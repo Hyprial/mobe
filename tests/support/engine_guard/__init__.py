@@ -10,9 +10,17 @@ Decision: the unit is the test module, because module-scoped fixtures may own
 an engine across tests.  The check runs after the last teardown of the module
 in this worker, when every function, class and module fixture has finished.
 
-Decision: an owner that called ``shutdown`` with a short limit and ran out of
-time did close its engine.  Such a call is given ``CLOSE_SECONDS`` more before
-the count, so the verdict does not depend on the load of the machine.
+Decision (2026-12-22, #1923): an engine keeps the result of its first
+``shutdown``, so a second call cannot repair one that ran out of time.  The
+guard's own first call for a module host therefore waits ``CLOSE_SECONDS``: 2
+seconds failed a module on a busy machine.  A host that needs longer is stuck
+and fails the module; the hosts after it get only ``LEFTOVER_SECONDS``.
+
+Decision (2026-12-22, #1923): the time of that close is always reported, in the
+terminal summary and as the ``engine_close`` property of the module's last test.
+Above ``SLOW_SECONDS`` the report holds the Python stack of every thread, taken
+while the close was still waiting, to tell a slow engine from a stuck one.  It
+travels on the test report because xdist drops what a worker prints.
 
 Decision (2026-12-22, #1761): a shutdown that a product finalizer runs
 (``release_off_turn``) is not a close by the owner.  It happens only if the
@@ -49,6 +57,8 @@ import json
 import os
 import sys
 import threading
+import time
+import traceback
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -57,7 +67,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 KNOWN_LEAKS = ROOT / "scripts" / "ci" / "engine-leaks-baseline.json"
-CLOSE_SECONDS = 2.0
+CLOSE_SECONDS = 30.0
+SLOW_SECONDS = 2.0
+LEFTOVER_SECONDS = 2.0
+CLOSE_PROPERTY = "engine_close"
 DEPTH = int(os.environ.get("MOBE_ENGINE_GUARD_DEPTH", "6"))
 PLUMBING = (
     "/core/engine/",
@@ -78,11 +91,35 @@ def own_for_module(host: Any) -> Any:
     return host
 
 
-def _close_module_hosts() -> None:
+def _thread_stacks() -> str:
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    return "\n".join(
+        f"thread {names.get(ident, ident)}:\n{''.join(traceback.format_stack(frame))}"
+        for ident, frame in sys._current_frames().items()
+    )
+
+
+def _close_module_hosts() -> dict[str, Any] | None:
+    """Close the hosts the module owns; say how long that took and what was slow."""
+
     hosts = _MODULE_HOSTS[:]
     _MODULE_HOSTS.clear()
+    if not hosts:
+        return None
+    limit, longest, stacks = CLOSE_SECONDS, 0.0, []
     for host in reversed(hosts):
-        host.shutdown(CLOSE_SECONDS)
+        watch = threading.Timer(SLOW_SECONDS, lambda: stacks.append(_thread_stacks()))
+        watch.daemon = True
+        started = time.monotonic()
+        watch.start()
+        try:
+            done = host.shutdown(limit)
+        finally:
+            watch.cancel()
+        longest = max(longest, time.monotonic() - started)
+        if not done:
+            limit = LEFTOVER_SECONDS
+    return {"hosts": len(hosts), "seconds": round(longest, 3), "stacks": stacks}
 
 
 def _only_finalizer() -> bool:
@@ -153,7 +190,7 @@ class EngineLedger:
             asked = set(self._asked)
             leaked, self._dropped = self._dropped, []
         for engine, origin in left:
-            done = engine.shutdown(CLOSE_SECONDS)
+            done = engine.shutdown(LEFTOVER_SECONDS)
             if id(engine) not in asked or not done:
                 leaked.append((engine, origin))
         with self._lock:
@@ -192,6 +229,32 @@ class EngineGuard:
         self._passed: Counter[str] = Counter()
         self._left: Counter[str] = Counter()
         self._deselected: set[str] = set()
+        self._closes: list[tuple[str, dict[str, Any]]] = []
+
+    def pytest_runtest_logreport(self, report) -> None:
+        if report.when == "teardown":
+            module = report.nodeid.split("::", 1)[0]
+            self._closes += [
+                (module, json.loads(value))
+                for name, value in report.user_properties
+                if name == CLOSE_PROPERTY
+            ]
+
+    def pytest_terminal_summary(self, terminalreporter) -> None:
+        if not self._closes:
+            return
+        module, slowest = max(self._closes, key=lambda entry: entry[1]["seconds"])
+        terminalreporter.write_line(
+            f"engine guard: closed the hosts of {len(self._closes)} module(s);"
+            f" slowest close {slowest['seconds']:.3f} s in {module}"
+        )
+        for module, close in self._closes:
+            if close["stacks"]:
+                terminalreporter.write_line(
+                    f"WARNING: {module} took {close['seconds']:.3f} s to close an actor engine"
+                    f" (slow above {SLOW_SECONDS:g} s, failed above {CLOSE_SECONDS:g} s);"
+                    f" threads while it waited:\n" + "\n".join(close["stacks"])
+                )
 
     def pytest_deselected(self, items) -> None:
         self._deselected.update(_module(item) for item in items)
@@ -217,7 +280,9 @@ class EngineGuard:
                 self._settle(item)
 
     def _settle(self, item) -> None:
-        _close_module_hosts()
+        close = _close_module_hosts()
+        if close is not None:
+            item.user_properties.append((CLOSE_PROPERTY, json.dumps(close)))
         left = self._ledger.take()
         module = _module(item)
         self._left[module] += len(left)
@@ -237,6 +302,8 @@ class EngineGuard:
         if len(left) <= allowance:
             return
         lines = "\n".join(f"  opened at {origin}" for _, origin in left)
+        if close is not None:
+            lines += f"\n  slowest close of a module host: {close['seconds']:.3f} s (limit {CLOSE_SECONDS:g} s)"
         pytest.fail(
             f"{module} left {len(left)} actor engine(s) without a successful shutdown"
             f" (allowed: {allowance}):\n{lines}\n"

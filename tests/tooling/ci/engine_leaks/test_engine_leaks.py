@@ -78,6 +78,30 @@ def test_drops_an_owner_that_borrows_a_module_host():
     gc.collect()
 """
 
+HELD_HOST = """
+import threading
+import time
+from tests.support import engine_guard
+
+engine_guard.CLOSE_SECONDS = {limit}
+engine_guard.SLOW_SECONDS = 0.2
+
+class Held:
+    def __init__(self, host):
+        self.host = host
+
+    def shutdown(self, timeout):
+        return hold_the_close(self.host, timeout)
+
+def hold_the_close(host, timeout):
+    time.sleep(min(timeout, {needs}))
+    return timeout >= {needs} and host.shutdown(timeout)
+
+def test_lends_a_host():
+    from mobe.kernel import create_actor_host
+    engine_guard.own_for_module(Held(create_actor_host()))
+"""
+
 
 def _session(
     tmp_path: Path, files: dict[str, str], allowed: dict[str, int] | None = None, *options: str
@@ -128,6 +152,32 @@ def test_a_finalizer_is_not_a_close_whenever_it_runs(tmp_path: Path, text: str) 
 def test_a_finalizer_after_or_for_a_real_owner_is_no_leak(tmp_path: Path, text: str) -> None:
     result = _session(tmp_path, {"test_owned.py": text})
     assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("workers", [(), ("-n", "1")])
+def test_a_quick_close_reports_its_time_and_no_stacks(tmp_path: Path, workers: tuple[str, ...]) -> None:
+    result = _session(tmp_path, {"test_owned.py": MODULE_OWNED}, None, *workers)
+    assert result.returncode == 0, result.stdout
+    assert "engine guard: closed the hosts of 1 module(s); slowest close 0." in result.stdout
+    assert "threads while it waited" not in result.stdout
+
+
+@pytest.mark.parametrize("workers", [(), ("-n", "1")])
+def test_a_slow_close_passes_and_shows_the_threads(tmp_path: Path, workers: tuple[str, ...]) -> None:
+    text = HELD_HOST.format(limit=20.0, needs=0.6)
+    result = _session(tmp_path, {"test_slow.py": text}, None, *workers)
+    assert result.returncode == 0, result.stdout
+    assert "WARNING: test_slow.py took 0." in result.stdout
+    assert "in hold_the_close" in result.stdout
+
+
+def test_a_stuck_close_still_fails_and_shows_the_threads(tmp_path: Path) -> None:
+    text = HELD_HOST.format(limit=0.5, needs=60.0)
+    result = _session(tmp_path, {"test_stuck.py": text})
+    assert result.returncode == 1, result.stdout
+    assert "test_stuck.py left 1 actor engine(s) without a successful shutdown" in result.stdout
+    assert "slowest close of a module host: 0.5" in result.stdout
+    assert "in hold_the_close" in result.stdout
 
 
 def test_a_listed_module_that_is_clean_fails_until_its_row_is_deleted(tmp_path: Path) -> None:
