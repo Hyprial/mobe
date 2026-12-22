@@ -8,6 +8,11 @@
 #   document as well.  The blocks root counts too, because whoever has the map
 #   can write it.  Code outside a function belongs to ``<module>``.
 #   In ``space_state.py`` "blocks" is the name of a write option, not the root.
+# - ``_ContentDocument.update`` wraps ``apply_update`` under a name that dicts
+#   and sets share, so every ``.update(`` with one argument is counted per
+#   function: a new one, or one more in a known function, must be reviewed.
+# - ``recording`` must not run inside a transaction or ``local_commit`` either,
+#   so a ``with`` around it that opens one counts as well.
 # - Naming the two recorded places is not enough: the change must be lexically
 #   in the body of ``recording``, and ``recording`` must be entered before the
 #   transaction, because the events come when the transaction ends.
@@ -48,7 +53,21 @@ KNOWN = {
     ("space_state.py", "_make_space_operation", "root"),
     ("space_state.py", "_execute_space_operation", "root"),
 }
+WRAPPED = {
+    ("journal.py", "_add_paths"): 1,
+    ("effects.py", "drain_broadcasts"): 1,
+    ("projection.py", "_content_pending"): 2,
+    ("coordinator/remote.py", "_restore_before"): 1,
+    ("coordinator/host.py", "_row"): 1,
+    ("coordinator/host.py", "read_vectors"): 1,
+    ("coordinator/tree_ops.py", "_holder_hints"): 2,
+    ("coordinator/tree_ops.py", "_publish_snapshots"): 1,
+    ("coordinator/registry.py", "forget_vectors"): 1,
+    ("coordinator/registry.py", "refresh_vectors"): 1,
+    ("coordinator/registry.py", "updated"): 1,
+}
 _WRITERS = {"replace_blocks", "replace_atomic_json"}
+_OPENERS = {"transaction", "local_commit"}
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
@@ -83,6 +102,20 @@ def _owned(node: ast.AST, owner: str = "<module>") -> Iterator[tuple[str, ast.AS
         yield from _owned(child, inner)
 
 
+def _wrapped(sources: Sources) -> dict[tuple[str, str], int]:
+    """Calls of an ``update`` method with one argument, per function."""
+
+    found: dict[tuple[str, str], int] = {}
+    for path, text in sources.items():
+        for owner, node in _owned(ast.parse(text)):
+            if (
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "update"
+                and len(node.args) == 1 and not node.keywords
+            ):
+                found[path, owner] = found.get((path, owner), 0) + 1
+    return found
+
+
 def _sites(sources: Sources) -> set[tuple[str, str, str]]:
     return {
         (path, owner, kind)
@@ -107,12 +140,23 @@ def _recorded(function: ast.AST) -> set[ast.AST]:
         for target in node.targets if isinstance(target, ast.Name)
     }
     inside: set[ast.AST] = set()
-    for node in ast.walk(function):
-        if isinstance(node, ast.With):
-            first = node.items[0].context_expr
-            if _calls(first, "recording") or _name(first) in named:
-                inside.update(step for line in node.body for step in _here(line))
+    for node, around in _withs(function, ()):
+        first = node.items[0].context_expr
+        opened = any(_calls(item.context_expr, opener) for outer in around for item in outer.items for opener in _OPENERS)
+        if (_calls(first, "recording") or _name(first) in named) and not opened:
+            inside.update(step for line in node.body for step in _here(line))
     return inside
+
+
+def _withs(node: ast.AST, around: tuple[ast.With, ...]) -> Iterator[tuple[ast.With, tuple[ast.With, ...]]]:
+    """Every ``with`` below *node*, with the ones it runs inside."""
+
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.With):
+            yield child, around
+            yield from _withs(child, (*around, child))
+        elif not isinstance(child, (*_FUNCTIONS, ast.Lambda)):
+            yield from _withs(child, around)
 
 
 def _here(node: ast.AST) -> Iterator[ast.AST]:
@@ -135,11 +179,12 @@ def _unrecorded(sources: Sources) -> list[str]:
 
 
 def _wrong(sources: Sources) -> bool:
-    return _sites(sources) != KNOWN or bool(_unrecorded(sources))
+    return _sites(sources) != KNOWN or _wrapped(sources) != WRAPPED or bool(_unrecorded(sources))
 
 
 def test_no_new_place_changes_a_document_unseen() -> None:
     assert _sites(_package()) == KNOWN
+    assert _wrapped(_package()) == WRAPPED
 
 
 def test_the_two_places_that_change_a_content_document_record_it() -> None:
@@ -181,6 +226,14 @@ MUTANTS = {
     "map write by the constant": _added("\n\ndef _other(doc):\n    doc.get(block_map.ROOT, type=Map)[\"x\"] = \"1\"\n"),
     "map write by index": _added('\n\ndef _other(doc):\n    doc["blocks"]["x"] = "1"\n'),
     "helper": _added("\n\ndef _other(doc, text):\n    block_map.replace_blocks(doc, text)\n"),
+    "inside a transaction": _replaced(
+        REMOTE,
+        "            with registry.journal.recording(doc_id, document):\n" + _RECORDED,
+        "            with document.transaction():\n                with registry.journal.recording(doc_id, document):\n"
+        "    " + _RECORDED,
+    ),
+    "wrapper": _added("\n\ndef _other(content, update):\n    content.update(update)\n"),
+    "wrapper once more": _replaced(REMOTE, _RECORDED, _RECORDED + "                document.update(update)\n"),
 }
 
 
