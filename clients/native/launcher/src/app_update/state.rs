@@ -4,10 +4,10 @@
 use super::{Build, Operations, Paths, Reason};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CStr, CString, OsStr, OsString};
-use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const NOTE: &str = ".mobe.app.swapped.json";
@@ -64,17 +64,46 @@ pub(super) fn is_bounded_file(path: &Path, limit: u64) -> bool {
         .is_ok_and(|metadata| metadata.len() <= limit)
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
+/// The bytes of a regular file of at most `limit` bytes, opened without
+/// following a link. `None` for anything else.
+pub(super) fn read_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     open_file(path)
         .ok()?
         .take(limit + 1)
         .read_to_end(&mut data)
         .ok()?;
-    if data.len() as u64 > limit {
-        return None;
+    (data.len() as u64 <= limit).then_some(data)
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
+    serde_json::from_slice(&read_bounded(path, limit)?).ok()
+}
+
+/// Rename without ever replacing what is at `to`: when something is already
+/// there, even an empty directory, the call fails and nothing moves.
+pub(super) fn move_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
-    serde_json::from_slice(&data).ok()
+}
+
+/// A new private directory directly inside `parent`, with a name nobody has
+/// used: `prefix` followed by six letters or digits chosen by `mkdtemp`.
+pub(super) fn make_private_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let template = parent.join(format!("{prefix}XXXXXX"));
+    let mut bytes = CString::new(template.as_os_str().as_bytes())?.into_bytes_with_nul();
+    let ptr = unsafe { libc::mkdtemp(bytes.as_mut_ptr().cast()) };
+    if ptr.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(PathBuf::from(OsString::from_vec(
+        unsafe { CStr::from_ptr(ptr) }.to_bytes().to_vec(),
+    )))
 }
 
 pub(super) fn receipt_matches(path: &Path, build: &Build) -> bool {
@@ -158,33 +187,6 @@ impl FileId {
             return Err(io::Error::other("file changed"));
         }
         fs::remove_file(path)
-    }
-}
-
-pub(super) struct Lock {
-    path: PathBuf,
-    id: FileId,
-}
-
-impl Lock {
-    pub(super) fn take(target: &Path) -> io::Result<Option<Self>> {
-        let path = target.with_file_name(".mobe.app.install-lock");
-        match DirBuilder::new().mode(0o700).create(&path) {
-            Ok(()) => {
-                let id = FileId::dir(&path).ok_or_else(|| io::Error::other("lock changed"))?;
-                Ok(Some(Self { path, id }))
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        if FileId::dir(&self.path) == Some(self.id) {
-            let _ = fs::remove_dir(&self.path);
-        }
     }
 }
 

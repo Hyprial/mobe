@@ -3,18 +3,22 @@
 //! until the replacement loads the real GUI page. This module never prepares
 //! updates, writes installation receipts, or controls a daemon.
 
+mod lock;
+#[cfg(test)]
+mod lock_tests;
 mod state;
 mod system;
 #[cfg(test)]
 mod tests;
 
+use lock::Lock;
 use serde::{Deserialize, Serialize};
-use state::{FileId, Lock, Pending, SwapNote};
+use state::{FileId, Pending, SwapNote};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use system::System;
 
 const CHILD_BUDGET: Duration = Duration::from_secs(60);
@@ -135,6 +139,18 @@ trait Operations {
         Instant::now()
     }
 
+    /// The wall-clock time the lock is judged by. Tests pass their own.
+    fn wall_clock(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    /// `Some(true)`: the process is running and started at `start`. `Some(false)`:
+    /// it is gone, or the number belongs to a process started at another time.
+    /// `None`: the process table could not be read. Tests pass their own.
+    fn process_holds(&self, pid: u32, start: &str) -> Option<bool> {
+        lock::process_holds(pid, start)
+    }
+
     fn metadata(&self, app: &Path, deadline: Instant) -> Result<Build, Reason>;
     fn other_running(&self, target: &Path, deadline: Instant) -> Result<bool, Reason>;
     fn copy(&self, source: &Path, dest: &Path, deadline: Instant) -> Result<(), Reason>;
@@ -163,7 +179,7 @@ impl AppUpdateCleanup {
         if !state::real_ancestors(&paths.target) {
             return;
         }
-        let Ok(Some(_lock)) = Lock::take(&paths.target) else {
+        let Ok(Some(_lock)) = Lock::take(&paths.target, &System) else {
             return;
         };
         if !state::private_stage(&paths.staging)
@@ -302,9 +318,10 @@ fn update(paths: &Paths, ops: &impl Operations) -> Result<Outcome, Reason> {
     {
         return Ok(NO_UPDATE);
     }
-    let Some(_lock) = Lock::take(&paths.target).map_err(|_| Reason::Lock)? else {
+    let Some(lock) = Lock::take(&paths.target, ops).map_err(|_| Reason::Lock)? else {
         return Ok(NO_UPDATE);
     };
+    lock.remove_leftover_copies();
 
     let previous = FileId::dir(&paths.target).ok_or(Reason::Changed)?;
     let staged = paths.staging.join("mobe.app");
