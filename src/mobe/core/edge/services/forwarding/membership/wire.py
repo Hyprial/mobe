@@ -131,14 +131,21 @@ class MembershipWireMixin:
     def set_dm_roster_source(self, source: Callable[[str, str, str, dict], dict | None]) -> None:
         self._dm_roster_source = source
 
-    def _reply_to_dm_roster_read(self, raw: bytes) -> bool:
-        if len(raw) > CONTROL_FRAME_MAX_BYTES or b'"dm-roster-read"' not in raw:
+    def _reply_to_admission_read(self, raw: bytes) -> bool:
+        """Consume private callbacks before queueing; old v8 policy reads get no reply."""
+        if len(raw) > CONTROL_FRAME_MAX_BYTES or not (
+            b'"dm-roster-read"' in raw or b'"org-admission-read"' in raw
+        ):
             return False
         try:
             event = json.loads(raw, object_pairs_hook=unique_object)
         except (UnicodeDecodeError, ValueError):
             return False
-        if not isinstance(event, dict) or event.get("event") != "dm-roster-read":
+        if not isinstance(event, dict):
+            return False
+        if event.get("event") == "org-admission-read":
+            return event.get("v") == FORWARD_PROTOCOL_VERSION
+        if event.get("event") != "dm-roster-read":
             return False
         request_id, data = event.get("requestId"), event.get("data")
         fields = {"tailnetId", "spaceId", "requesterDeviceId", "query"}

@@ -214,7 +214,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         assert self._process.stdout is not None
         try:
             for line in self._process.stdout:
-                if not self._reply_to_dm_roster_read(line):
+                if not self._reply_to_admission_read(line):
                     self._events.put(line)
         finally:
             self._events.put(None)

@@ -47,6 +47,31 @@ def _up(tmp_path: Path) -> dict[str, object]:
     }
 
 
+def test_old_sidecar_startup_drops_retired_read_and_answers_roster(tmp_path: Path) -> None:
+    receipt = tmp_path / "commands.jsonl"
+    calls = []
+
+    def roster(*args):
+        calls.append(args)
+        return {"seats": []}
+
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={"FAKE_FORWARD_RECEIPT": str(receipt), "FAKE_FORWARD_STARTUP_CALLBACKS": "1"},
+        dm_roster_source=roster,
+    )
+    try:
+        assert controller.status() == ((), {})
+        assert calls == [("root", "child", "peer", {})]
+        commands = [json.loads(line) for line in receipt.read_text().splitlines()]
+        assert [cmd["op"] for cmd in commands] == ["up", "dm-roster-description", "status"]
+        assert commands[1] == {
+            "v": 8, "op": "dm-roster-description", "requestId": "dm-2", "description": {"seats": []},
+        }
+    finally:
+        controller.close()
+
+
 def test_controller_owns_v5_process_and_exact_map_lifecycle(tmp_path: Path, forwarding_slots) -> None:
     receipt = tmp_path / "receipt.jsonl"
     up = _up(tmp_path)

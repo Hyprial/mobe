@@ -322,6 +322,10 @@ for raw in sys.stdin:
             resolve_slot_spec(str(spec)) for spec in command.get("slots") or []
         ]
         emit(**{"event": "state", "state": "Starting"})
+        if os.environ.get("FAKE_FORWARD_STARTUP_CALLBACKS") == "1":
+            scope = {"tailnetId": "root", "spaceId": "child"}
+            emit(event="org-admission-read", requestId="1", data={**scope, "requester": "alice"})
+            emit(event="dm-roster-read", requestId="dm-2", data={**scope, "requesterDeviceId": "peer", "query": {}})
         emit(command, **state_event("Running"))
         code = int(os.environ.get("FAKE_FORWARD_EXIT_AFTER_READY", "0"))
         if code:

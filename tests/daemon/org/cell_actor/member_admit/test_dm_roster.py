@@ -133,16 +133,18 @@ def test_private_callback_is_correlated_and_cannot_serve_a_descriptor(monkeypatc
     retired = {"v": 8, "event": "org-admission-read", "requestId": "dm-4", "data": {
         "tailnetId": root, "spaceId": root, "requester": BOB_UID,
     }}
-    assert not client._reply_to_dm_roster_read(json.dumps(retired).encode())
+    assert client._reply_to_admission_read(json.dumps(retired).encode())
+    assert not client._reply_to_admission_read(json.dumps(retired | {"v": 7}).encode())
+    assert not client._reply_to_admission_read(json.dumps({"v": 8, "event": "state", "note": retired["event"]}).encode())
     assert sent == []
     event = {"v": 8, "event": "dm-roster-read", "requestId": "dm-4", "data": {
         "tailnetId": root, "spaceId": root, "requesterDeviceId": "node-b", "query": query,
     }}
-    assert client._reply_to_dm_roster_read(json.dumps(event).encode())
+    assert client._reply_to_admission_read(json.dumps(event).encode())
     assert sent == [{"v": 8, "op": "dm-roster-description", "requestId": "dm-4",
                      "description": _read(app, root, root, query)}]
     event["data"]["query"]["grants"][0]["decision"]["state"] = "withdrawn"
-    assert client._reply_to_dm_roster_read(json.dumps(event).encode())
+    assert client._reply_to_admission_read(json.dumps(event).encode())
     assert sent[-1]["description"] is None
 
 
