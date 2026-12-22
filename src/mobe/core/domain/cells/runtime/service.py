@@ -664,8 +664,7 @@ class CellRuntime:
                     continue
                 for copy in copies:
                     if kind == "agent" and self._agents is not None:
-                        if space.space_id not in self._agents.unreadable:
-                            changed = self._agents.observe(space, copy) or changed
+                        changed = self._agents.observe(space, copy) or changed
                     else:
                         changed = self._observe(copy) or changed
         if scan_failed:
@@ -752,10 +751,16 @@ class CellRuntime:
                 if cell.kind == "agent" or space_id == cell.param("org.directorySpace"):
                     places.setdefault((space_id, cell.kind), {})[cell.cell_id] = cell
         for (space_id, kind), cells in places.items():
-            for cell_id, state in documents.tend(space_id, kind, tuple(cells)).items():
+            try:
+                states = documents.tend(space_id, kind, tuple(cells))
+            except StorageError:
+                if kind == "agent" and self._agents is not None:
+                    self._agents.unreadable.add(space_id)
+                continue
+            for cell_id, state in states.items():
                 if kind == "agent" and self._agents is not None:
                     if state == "unknown":
-                        self._agents.unreadable.add(space_id)
+                        self._agents.deferred.add((cell_id, space_id))
                     if state == "missing":
                         self._agents.missing(cells[cell_id], space_id)
                     continue

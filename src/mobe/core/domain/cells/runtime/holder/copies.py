@@ -4,6 +4,8 @@ Only the cache carries work across restarts. A copy version may suppress a
 future scan, so record it after the local commit. An outstanding correction
 is then retried by the ordinary dirty flush. The runtime lock protects the
 identity check and the local commit, never an organization write.
+A pending first write needs no repair until a document blocks it. Tending
+an empty path would start the repair delay before the first create attempt.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ class AgentCopies:
         self.written: dict[tuple[str, str], int] = {}
         self.membership: dict[str, bool | None] = {}
         self.unreadable: set[str] = set()
+        self.deferred: set[tuple[str, str]] = set()
         self._targets: dict[CellScope, tuple[SpaceRef, ...]] = {}
         self._repair_unavailable: set[CellScope] = set()
 
@@ -53,6 +56,7 @@ class AgentCopies:
         self.wait.expire()
         self.membership.clear()
         self.unreadable.clear()
+        self.deferred.clear()
         self._targets.clear()
         self._repair_unavailable.clear()
         snapshot = getattr(self.registry, "begin_pass", None)
@@ -130,11 +134,23 @@ class AgentCopies:
         except Exception:
             self._repair_unavailable.add(cell.scope)
             return ()
-        return tuple(
-            space
-            for space in targets
-            if not self.wait.active((cell.cell_id, space.space_id))
-        )
+        cid = cell.cell_id
+        with self.rt._lock:
+            dirty = cid in self.rt._dirty
+            copies = self.rt._cache.copies(cid) if dirty else {}
+            return tuple(
+                space
+                for space in targets
+                if not self.wait.active((cid, space.space_id))
+                and (
+                    not dirty
+                    or space.space_id in copies
+                    or (space.space_id, cid) in self.rt._blocked
+                )
+            )
+
+    def unavailable(self, cid: str, sid: str) -> bool:
+        return sid in self.unreadable or (cid, sid) in self.deferred
 
     def missing(self, cell: Cell, space: str) -> None:
         rt = self.rt
@@ -150,7 +166,7 @@ class AgentCopies:
 
     def check_missing(self, cell: Cell, space: SpaceRef) -> None:
         sid = space.space_id
-        if sid in self.unreadable or self.held(cell) is not True:
+        if self.unavailable(cell.cell_id, sid) or self.held(cell) is not True:
             return
         action = self.action(cell, sid, "none")
         if action is Action.A8_RETIRED:
@@ -206,12 +222,14 @@ class AgentCopies:
     def observe(
         self, space: SpaceRef, found: ReadResult, *, intent: Cell | None = None
     ) -> bool:
+        sid = space.space_id
+        cid = found.cell_id if isinstance(found, Rejection) else found.cell.cell_id
+        if self.unavailable(cid, sid):
+            return False
         if found.old_layout:
             return self._old(space, found)
         rt = self.rt
-        sid = space.space_id
         incoming = found.cell if isinstance(found, RemoteCopy) else None
-        cid = found.cell_id if isinstance(found, Rejection) else found.cell.cell_id
         key = (cid, sid)
         with rt._lock:
             local = rt._cells.get(cid)
@@ -318,6 +336,8 @@ class AgentCopies:
         key = (cell.cell_id, sid)
         if self.held(cell) is not True or rt.lookup(cell.cell_id) is not cell:
             return False
+        if self.unavailable(cell.cell_id, sid):
+            return False
         expect = rt._cache.copies(cell.cell_id).get(sid)
         if expect is not None and self.written.get(key) == cell.revision:
             return self.action(cell, sid, "written") is Action.A12_WRITTEN
@@ -325,8 +345,6 @@ class AgentCopies:
             self.wait.active(key)
             and self.action(cell, sid, "edit") is Action.A13_KEEP_EDIT
         ):
-            return False
-        if sid in self.unreadable:
             return False
         try:
             rt._mirror.stat(space, cell.kind, cell.cell_id)
@@ -338,7 +356,15 @@ class AgentCopies:
             self._write(space, cell, expect)
             return True
         except StorageError as error:
-            if error.code not in {"stale-write", "unknown-doc", "not-found"}:
+            collision = expect is None and error.code in {
+                "ambiguous-path",
+                "already-exists",
+            }
+            if not collision and error.code not in {
+                "stale-write",
+                "unknown-doc",
+                "not-found",
+            }:
                 return rt._write_failed(space, cell, error.code)
         except Exception as error:
             return rt._write_failed(space, cell, type(error).__name__)
