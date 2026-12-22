@@ -55,7 +55,13 @@ def auto_upgrade_doctor_check(services) -> JsonObject | None:
     when = _upgrade_time(last.get("at"))
     retry_at = _upgrade_time(status.get("retryAt"))
     detail = f"Last automatic upgrade at {when}: {reason}." if when else f"Last automatic upgrade: {reason}."
-    detail += f" Next retry at {retry_at}." if retry_at else " No retry scheduled."
+    if retry_at:
+        detail += f" Next retry at {retry_at}."
+    else:
+        detail += " No retry is scheduled."
+        next_run = _upgrade_time(status.get("nextRunAt"))
+        if status.get("autoUpgradeEnabled") is True and next_run:
+            detail += f" Next regular run at {next_run}."
     return {
         "name": "auto-upgrade", "status": "warn", "detail": detail,
         "action": {"command": "mobe daemon upgrade", "description": "Run the upgrade manually."},

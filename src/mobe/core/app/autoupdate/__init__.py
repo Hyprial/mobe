@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -282,12 +283,18 @@ class InProcessAutoUpdateScheduler:
 
     def _execute(self, reason: str, *, run_id: str | None = None) -> subprocess.CompletedProcess[str]:
         environment = self._child_environment(reason)
+        environment.pop(AUTOUPDATE_RUN_ID_ENV, None)
         if run_id is not None:
             environment[AUTOUPDATE_RUN_ID_ENV] = run_id
-        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        log_path = self.state_dir / LOG_FILENAME
-        with log_path.open("a", encoding="utf-8") as stream:
-            os.chmod(log_path, 0o600)
+        with ExitStack() as stack:
+            try:
+                self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                log_path = self.state_dir / LOG_FILENAME
+                stream = stack.enter_context(log_path.open("a", encoding="utf-8"))
+                os.chmod(log_path, 0o600)
+            except OSError:
+                self._emit("warning", "autoupdate.run.log_unavailable")
+                stream = subprocess.DEVNULL
             return self.runner(
                 [
                     sys.executable,
@@ -601,7 +608,7 @@ def read_last_run(state_dir: Path) -> Json | None:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         return {"ok": False, "error": f"cannot read last run {path}: {error}"}
     try:
         record = json.loads(raw)

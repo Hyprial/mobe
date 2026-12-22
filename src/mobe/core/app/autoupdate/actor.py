@@ -67,7 +67,7 @@ class AutoUpdateAuthority:
             raise ValueError("auto-update requires an actor host and scheduler")
         self._policy = InProcessAutoUpdateScheduler(**options)
         self._mobe_home = self._policy._mobe_home
-        self._journal = RetryJournal(self._policy.state_dir)
+        self._journal = RetryJournal(self._policy.state_dir, self._policy._emit)
         self.settings = updates.UpdateSettings(self._policy._resolved_home(), on_disabled=self._cancel_retries)
         self._guard = threading.Lock()
         self._policy_reads: dict[str, _PolicyRead] = {}
@@ -286,7 +286,7 @@ class AutoUpdateAuthority:
 
     def _read_policy(self, command: ReadPolicy):
         enabled = self._policy._auto_upgrade_enabled()
-        view = self._journal.observe(enabled, self._policy.now(), recover=command.recover)
+        view = self._journal.observe(enabled, self._policy.now())
         return UpdateCompleted(enabled, view, recovered=command.recover)
 
     def _cancel_retries(self):
@@ -302,9 +302,16 @@ class AutoUpdateAuthority:
             skip_reason = updates.AUTOUPGRADE_DISABLED_REASON
             self._policy._emit("warning", "autoupdate.run.skipped", trigger=reason, reason=skip_reason)
             return UpdateCompleted(False, self._journal.observe(False, now), skip_reason=skip_reason)
-        run_id = self._journal.begin(reason, now, command.next_slot)
-        if run_id is None:
-            return UpdateCompleted(True, self._journal.observe(True, now))
+        try:
+            run_id = self._journal.begin(reason, now, command.next_slot)
+        except OSError as error:
+            view = self._journal.unavailable(now, error)
+            if reason == "retry":
+                return UpdateCompleted(True, view)
+            run_id = None
+        else:
+            if run_id is None:
+                return UpdateCompleted(True, self._journal.observe(True, now))
         exit_code = None
         self._policy._emit("info", "autoupdate.run.started", trigger=reason)
         try:
@@ -315,7 +322,9 @@ class AutoUpdateAuthority:
         except Exception as error:
             self._policy._emit("error", "autoupdate.run.failed", trigger=reason, errorType=type(error).__name__)
         enabled = self._policy._auto_upgrade_enabled()
-        view = self._journal.finish(run_id, self._policy.now(), enabled=enabled, result_missing=exit_code != 0)
+        now = self._policy.now()
+        view = (self._journal.observe(enabled, now) if run_id is None else
+                self._journal.finish(run_id, now, enabled=enabled, result_missing=exit_code != 0))
         return UpdateCompleted(enabled, view, exit_code)
 
     def _schedule(self):

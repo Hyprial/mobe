@@ -131,18 +131,35 @@ def _relocate(staged: Path, live: Path) -> None:
             script.chmod(mode)
 
 
+def _original_still_live(live: Path, backup: Path, original: os.stat_result) -> bool:
+    """Prove a failed first rename left the original at the live path."""
+    try:
+        try:
+            backup.lstat()
+        except FileNotFoundError:
+            return os.path.samestat(original, live.lstat())
+    except OSError:
+        pass
+    return False
+
+
 @contextmanager
 def _switched(live: Path, staged: Path) -> Iterator[None]:
+    exchange = file_modes_are_significant()
+    backup = staged if exchange else staged.parent / "previous"
+    original = None if exchange else live.lstat()
     preserve = staged.parent / _PRESERVE
     preserve.touch(exist_ok=False)
     safe_to_remove = False
     try:
-        if file_modes_are_significant():
-            manysys.exchange_directories(live, staged)
-            backup = staged
-        else:
-            backup = staged.parent / "previous"
-            live.rename(backup)
+        try:
+            if exchange:
+                manysys.exchange_directories(live, staged)
+            else:
+                live.rename(backup)
+        except OSError:
+            safe_to_remove = exchange or (original is not None and _original_still_live(live, backup, original))
+            raise
         try:
             if backup != staged:
                 staged.rename(live)

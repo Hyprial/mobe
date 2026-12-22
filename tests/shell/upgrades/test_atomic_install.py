@@ -338,6 +338,40 @@ def test_abandoned_stage_pruning_preserves_the_only_old_tool(tmp_path, monkeypat
     assert backup.read_text() == "old"
 
 
+@pytest.mark.parametrize(("exchange", "moved"), [(True, False), (False, False), (False, True)])
+def test_failed_first_switch_cleans_only_verified_unchanged_stage(tmp_path, monkeypatch, exchange, moved):
+    staging = updates.staging
+    monkeypatch.setattr(staging, "file_modes_are_significant", lambda: exchange)
+    live = tmp_path / "mobe"
+    live.mkdir()
+    (live / "version").write_text("old")
+    rename = Path.rename
+
+    def fail_switch(source, target):
+        if moved:
+            rename(source, target)
+        raise OSError("first switch failed")
+
+    if exchange:
+        monkeypatch.setattr(staging.manysys, "exchange_directories", fail_switch)
+    else:
+        monkeypatch.setattr(Path, "rename", fail_switch)
+    with pytest.raises(OSError, match="first switch failed"):
+        with staging.staging_directory(tmp_path) as stage:
+            candidate = stage / "mobe"
+            candidate.mkdir()
+            (candidate / "version").write_text("new")
+            with staging._switched(live, candidate):
+                pytest.fail("failed switch must not publish")
+
+    if moved:
+        assert (stage / "previous" / "version").read_text() == "old"
+        assert (stage / ".preserve").is_file()
+    else:
+        assert (live / "version").read_text() == "old"
+        assert not stage.exists()
+
+
 def test_noop_upgrade_prunes_abandoned_staging_and_keeps_an_active_stage(tools, tmp_path, monkeypatch):
     staging = updates.staging
     _offer(monkeypatch, _wheel(tmp_path, "0.5.6.1"))

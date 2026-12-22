@@ -9,7 +9,7 @@ import pytest
 
 import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority
-from mobe.kernel import secure_private_directory
+from mobe.kernel import ProcessFileLock, secure_private_directory
 from tests.support.upgrade_channel import pin_install_kind, script_installation, script_receipt
 
 
@@ -258,6 +258,124 @@ def _start_update(actor_host, home, state, clock, runner):
     actor.start()
     actor.expect(lambda status: status["autoUpgradeEnabled"] is not None)
     return actor, calendar
+
+
+@pytest.mark.parametrize("damage", ["empty", "json", "list", "missing", "date", "extra", "unreadable", "lock", "directory"])
+def test_unusable_retry_state_does_not_block_upgrade(tmp_path, private_home, actor_host, monkeypatch, damage):
+    first = datetime(2026, 12, 22, 3, 17)
+    clock = [first - timedelta(seconds=1)]
+    state = tmp_path / "state"
+    state.mkdir()
+    schedule = state / "autoupdate-schedule.json"
+    discarded = schedule.with_suffix(".invalid")
+    discarded.write_text("older-record")
+    attempt = {
+        "runId": "fixture-run", "trigger": "schedule", "retryCount": 0,
+        "startedAt": "2026-12-21T15:17:00", "finishedAt": "2026-12-21T15:18:00",
+        "expiresAt": first.isoformat(),
+    }
+    data = {"revision": 9, "attempt": attempt}
+    if damage == "missing":
+        del attempt["finishedAt"]
+    if damage == "date":
+        attempt["startedAt"] = "invalid-date"
+    if damage == "extra":
+        data["extra"] = {"future": True}
+        attempt["extra"] = [None]
+    text = {"empty": "", "json": "{", "list": "[]"}.get(damage, json.dumps(data))
+    schedule.write_text(text)
+    if damage == "unreadable":
+        read_text = type(schedule).read_text
+
+        def deny_read(path, *args, **kwargs):
+            if path == schedule:
+                raise PermissionError("fixture read denied")
+            return read_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(type(schedule), "read_text", deny_read)
+    if damage == "lock":
+        (state / "autoupdate-schedule.lock").mkdir()
+    if damage == "directory":
+        shutil.rmtree(state)
+        state.touch()
+    calls = []
+
+    def runner(argv, *, env, **_kwargs):
+        calls.append(env["MOBE_AUTOUPDATE_TRIGGER"])
+        if damage in {"unreadable", "lock", "directory"}:
+            assert "MOBE_AUTOUPDATE_RUN_ID" not in env
+        return subprocess.CompletedProcess(argv, 0)
+
+    calendar = _Calendar()
+    events = []
+    actor = _ObservedUpdate(
+        actor_host=actor_host, scheduler=calendar, mobe_home=private_home,
+        state_dir=state, now=lambda: clock[0], runner=runner,
+        logger=lambda level, event, **fields: events.append((level, event, fields)),
+    )
+    corrupt = damage in {"empty", "json", "list", "missing", "date"}
+    try:
+        if corrupt:
+            assert actor.settings.configure({"enabled": False})["autoUpgradeEnabled"] is False
+            assert discarded.read_text() == text
+            assert actor.settings.configure({"enabled": True})["autoUpgradeEnabled"] is True
+            schedule.write_text(text)
+        actor.start()
+        actor.expect(lambda status: status["autoUpgradeEnabled"] is True)
+        invalid_events = [event for event in events if event[1] == "autoupdate.schedule.invalid"]
+        assert invalid_events == ([("warning", "autoupdate.schedule.invalid", {})] * 2 if corrupt else [])
+        assert actor.status()["nextRunAt"] == first.isoformat()
+        clock[0] = first
+        calendar.fire()
+        actor.expect(lambda status: status["lastExitCode"] == 0)
+        assert actor.trigger("manual")
+        actor.expect(lambda status: status["lastTrigger"] == "manual" and not status["active"])
+        assert actor.status()["nextRunAt"] == first.replace(hour=15).isoformat()
+        assert actor.status()["retryAt"] is None
+        assert calls == ["schedule", "manual"]
+        if damage in {"extra", "unreadable", "lock"}:
+            assert discarded.read_text() == "older-record"
+        if damage == "extra":
+            assert json.loads(schedule.read_text())["extra"] == data["extra"]
+    finally:
+        assert actor.stop(timeout=3)
+
+
+@pytest.mark.parametrize("disable_while_busy", [False, True])
+def test_busy_retry_journal_recovers_after_release(tmp_path, private_home, actor_host, disable_while_busy):
+    first = datetime(2026, 12, 22, 3, 17)
+    clock = [first - timedelta(seconds=1)]
+    state = tmp_path / "state"
+    calls = []
+    runner = _runner(state, clock, iter(["UPGRADE_FAILED", None]), calls)
+    actor, calendar = _start_update(actor_host, private_home, state, clock, runner)
+    retry_at = first + timedelta(minutes=15)
+    try:
+        clock[0] = first
+        calendar.fire()
+        actor.expect(lambda status: status["retryAt"] == retry_at.isoformat())
+        with ProcessFileLock(state / "autoupdate-schedule.lock") as lock:
+            lock.acquire(0)
+            if disable_while_busy:
+                assert actor.settings.configure({"enabled": False})["autoUpgradeEnabled"] is False
+                assert actor.settings.configure({"enabled": True})["autoUpgradeEnabled"] is True
+            else:
+                assert actor._auto_upgrade_enabled() is True
+            assert actor.status()["retryAt"] is None
+            assert not (state / "autoupdate-schedule.invalid").exists()
+        calendar.fire()
+        if disable_while_busy:
+            actor.expect(lambda status: status["autoUpgradeEnabled"] is True)
+            assert actor.status()["retryAt"] is None
+            assert "retry" not in json.loads((state / "autoupdate-schedule.json").read_text())
+        else:
+            actor.expect(lambda status: status["retryAt"] == retry_at.isoformat())
+            clock[0] = retry_at
+            calendar.fire()
+            actor.expect(lambda status: status["lastExitCode"] == 0)
+            assert calls == ["schedule", "retry"]
+    finally:
+        assert actor.stop(timeout=3)
 
 
 @pytest.mark.parametrize("disable", [False, True])

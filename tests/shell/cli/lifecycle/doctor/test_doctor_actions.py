@@ -61,7 +61,9 @@ def test_doctor_renders_a_sanitized_auto_upgrade_warning(monkeypatch, tmp_path, 
     running = True
     status = {
         "running": True,
+        "autoUpgradeEnabled": True,
         "retryAt": "2026-12-22T03:32:00",
+        "nextRunAt": "2026-12-22T03:32:00",
         "lastRun": {
             "ok": False, "code": code, "at": "2026-12-22T03:17:00",
             "error": "https://fixture:raw-marker@dl.hyprial.com/", "data": {"path": "/raw-marker"},
@@ -85,19 +87,25 @@ def test_doctor_renders_a_sanitized_auto_upgrade_warning(monkeypatch, tmp_path, 
     row = _needs_action(check())
     assert row["status"] == "warn"
     assert row["action"]["command"] == "mobe daemon upgrade"
-    assert all(text in row["detail"] for text in (reason, "03:17", "03:32"))
+    assert all(text in row["detail"] for text in (reason, "03:17", "Next retry at 2026-12-22 03:32"))
+    assert "regular run" not in row["detail"]
     assert "raw-marker" not in json.dumps(row)
 
     status["lastRun"]["at"] = status["retryAt"] = "/raw-marker"
     assert "raw-marker" not in json.dumps(check())
 
+    status.update(retryAt=None, autoUpgradeEnabled=True, nextRunAt="2026-12-22T15:17:00")
+    assert "No retry is scheduled. Next regular run at 2026-12-22 15:17." in check()["detail"]
+    status["autoUpgradeEnabled"] = False
+    assert "15:17" not in check()["detail"]
+
     status["lastRun"] = {"ok": True}
     assert check() is None
-    assert len(autoupdate_queries) == 3
+    assert len(autoupdate_queries) == 5
 
     running = False
     assert check() is None
-    assert len(autoupdate_queries) == 3
+    assert len(autoupdate_queries) == 5
 
 
 def test_maintenance_tick_stall_names_the_log_event_and_the_restart() -> None:
