@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +14,7 @@ from mobe.core.domain.cells.runtime import CellRuntime
 from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.daemon.cells.runtime.cell_runtime_support import ALICE, identity_for
 
 SRC = Path(__file__).resolve().parents[4] / "src" / "mobe"
@@ -55,7 +56,7 @@ def test_the_runtime_has_no_author_and_nothing_reads_one() -> None:
 
 
 def test_conversation_placement_never_needs_the_cell_authority() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     app = SimpleNamespace(owner="alice", user_id=None)
     assert OwnerHomePlacement(app, fs=fs).authority() == "user:alice"
     placement = (SRC / "core/app/composition/conversations/placement.py").read_text(
@@ -67,7 +68,7 @@ def test_conversation_placement_never_needs_the_cell_authority() -> None:
 
 def test_chat_space_lookup_requires_exact_members_and_preserves_private_history() -> None:
     alice, bob, carol = "user:alice", "user:bob", "user:carol"
-    fs = LocalOrgFs(author=alice, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=alice, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     placement = OwnerHomePlacement(SimpleNamespace(owner="alice"), fs=fs)
     private = placement.write_space(alice)
     assert private is not None

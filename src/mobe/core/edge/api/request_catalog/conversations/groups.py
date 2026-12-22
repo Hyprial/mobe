@@ -78,6 +78,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...ports import MessagePort
 from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
 from . import _HTTP, _IDENTITY, CALLER_ERRORS
 from .blocks import BLOCK_NOT_FOUND_ERROR
@@ -342,9 +343,9 @@ def conversations_members_remove(
 
 
 def conversations_post(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_message_send(
+    return app.submit_message(
         "message.send", dict(params), _trusted_message_origin=trusted_message_origin,
     )
 

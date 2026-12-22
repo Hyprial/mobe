@@ -62,7 +62,7 @@ def test_mismatched_live_generations_defer_without_stopping_either(pair):
     pair.launch('tui', uuid4().hex)
     pair.app._restore_harnesses()
     assert pair.app._harnesses.calls == 0
-    assert pair.app._ipc_agent_tui_attach(pair.params) == {'state': 'pending'}
+    assert pair.app.agent_tui_attach(pair.params) == {'state': 'pending'}
     assert len(pair.client.terminal_list(all=False)) == 2
     assert pair.app.desired_state.load().harnesses == (pair.row,)
 

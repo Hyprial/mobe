@@ -384,8 +384,8 @@ def test_send_and_lookup_remain_visible_to_network_gate() -> None:
     }
 
     for method, handler, short_name in (
-        ("message.send", message_send, "_ipc_message_send"),
-        ("message.send.lookup", message_send_lookup, "_ipc_message_send_lookup"),
+        ("message.send", message_send, "submit_message"),
+        ("message.send.lookup", message_send_lookup, "lookup_sent_message"),
     ):
         assert METHOD_REGISTRY.get(method).handler is handler
         name = handler.__module__ + "." + handler.__qualname__
@@ -448,7 +448,7 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     }
     producers = {method: f"{WORKFLOW_PRODUCERS}.{name}" for method, name in producers.items()}
     producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + ".autoupdate_trigger"
-    producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin._ipc_down"
+    producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin.lifecycle_down"
     producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin.ps"
     producers["ping"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_ping"
     producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_shutdown"

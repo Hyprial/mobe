@@ -127,7 +127,7 @@ def test_down_without_adapter_client_does_not_deactivate_or_release_agent(persis
         _run_lifecycle_operation=lambda operation: calls.append(("deactivate", operation)),
         _agent_name_for=lambda name: calls.append(("release-lookup", name)) or None,
     )
-    result = _LifecycleOpsMixin._ipc_down(app, {"target": "sprite", "provider": "lark"})
+    result = _LifecycleOpsMixin.lifecycle_down(app, {"target": "sprite", "provider": "lark"})
     assert calls == []
     assert result == {"ok": True, "removed": []}
 

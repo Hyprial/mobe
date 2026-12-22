@@ -40,6 +40,11 @@ Decision (2026-11-27): the files of this directory are not scanned for
 plugin, including shapes that are wrong on purpose, so the suite-wide marker
 check and the marker count skip the whole directory and judge only the test
 files that carry a marker.
+
+Decision (2026-12-22, KP-487): the suite-wide marker check and the marker
+count read ``tests/`` through ``suite_files``, which leaves out the temporary
+probe directories that other self-tests create and delete while the suite
+runs; ``scripts/ci/probe_dirs.py`` records which directories those are.
 """
 
 from __future__ import annotations
@@ -49,6 +54,8 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+
+from scripts.ci.probe_dirs import files_under
 
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -536,6 +543,16 @@ def marker_problems(tree: ast.Module, *, conftest: bool = False) -> list[tuple[i
 GATE = Path(__file__).resolve().parent
 
 
+def suite_files(tests: Path = TESTS, root: Path = ROOT) -> list[Path]:
+    """Every ``.py`` file under ``tests`` that the marker checks read, sorted.
+
+    The gate's own directory is left out, and so are the temporary probe
+    directories of the repository at ``root``.
+    """
+
+    return [path for path in files_under(tests, root) if path.suffix == ".py" and not path.is_relative_to(GATE)]
+
+
 def suite_marker_problems(tests: Path = TESTS, *, root: Path = ROOT) -> list[tuple[str, int, str]]:
     """``(file, line, problem)`` for every ``posix_only`` marker under ``tests`` that is misplaced or has no valid reason.
 
@@ -547,9 +564,7 @@ def suite_marker_problems(tests: Path = TESTS, *, root: Path = ROOT) -> list[tup
     """
 
     found: list[tuple[str, int, str]] = []
-    for path in sorted(tests.rglob("*.py")):
-        if path.is_relative_to(GATE):
-            continue
+    for path in suite_files(tests, root):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         name = path.relative_to(root).as_posix()
         if path.name == "conftest.py":

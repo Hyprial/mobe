@@ -207,7 +207,7 @@ class LegacyApp:
         self.agents = agents
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def _handle_agent_migration(self, method: str, params: dict[str, Any]) -> Any:
+    def agent_migration_request(self, method: str, params: dict[str, Any]) -> Any:
         self.calls.append((method, params))
         if self.error is not None:
             raise self.error
@@ -217,8 +217,8 @@ class LegacyApp:
             return deepcopy(self.result)
         return success_result(method)
 
-    def _handle_agent(self, method: str, params: dict[str, Any]) -> Any:
-        return self._handle_agent_migration(method, params)
+    def agent_request(self, method: str, params: dict[str, Any]) -> Any:
+        return self.agent_migration_request(method, params)
 
 
 class UserAgentRegistry:

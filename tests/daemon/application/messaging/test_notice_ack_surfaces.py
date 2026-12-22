@@ -52,10 +52,10 @@ def test_ipc_notice_ack_is_recipient_scoped_and_idempotent(
     facade.receive_system_notice(notice("other", recipient))
     monkeypatch.setattr(app, "_authenticated_message_caller", lambda *a, **kw: SimpleNamespace(subject=subject, via=via))
     params = {"actor": subject, "messageId": "target"}
-    result = app._ipc_message_ack("message.ack", params)
+    result = app.acknowledge_message("message.ack", params)
     assert result["acknowledged"] is allowed
     assert len(facade.system_notices(recipient)) == (1 if allowed else 2)
-    again = app._ipc_message_ack("message.ack", params)
+    again = app.acknowledge_message("message.ack", params)
     assert again["acknowledged"] is allowed
     if allowed:
         assert again["code"] == "MESSAGE_ALREADY_SETTLED"

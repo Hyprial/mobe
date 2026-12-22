@@ -88,8 +88,8 @@ class FakeMailboxWireContract:
     def __init__(self, *, expected_aud: str = "mobe") -> None:
         self._expected_aud = expected_aud
 
-    def build_create_mailbox(self) -> MailboxHttpRequest:
-        return MailboxHttpRequest(method="POST", path="/_fake/mailbox/create", json_body={})
+    def build_create_mailbox(self, purpose: str) -> MailboxHttpRequest:
+        return MailboxHttpRequest(method="POST", path="/_fake/mailbox/create", json_body={"purpose": purpose})
 
     def parse_create_mailbox(
         self, issuer: str, status: int, payload: Any

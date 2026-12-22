@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
@@ -31,6 +32,7 @@ from mobe.kernel import StateDatabase
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
 from mobe.kernel import HarnessLaunchSpec
+from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 
@@ -76,7 +78,7 @@ class _RecordingLauncher:
         return process
 
 
-class _AgentDirectory:
+class _AgentDirectory(AgentDirectoryReads):
     def __init__(self, *agents: Agent) -> None:
         self.items = list(agents)
 
@@ -147,7 +149,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         )
     )
 
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[tuple[str, dict[str, object]]] = []
     app = SimpleNamespace(

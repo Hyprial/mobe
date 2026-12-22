@@ -391,7 +391,7 @@ class _StatusViewsMixin:
                 # stay as the per-runtime detail they always were, but they no
                 # longer each answer "is it alive" their own way.
                 "agents": [
-                    self._agent_status_json(agent)
+                    self.agent_status_json(agent)
                     for agent in listed_agents(local_agents)
                 ],
                 "interactiveSessions": [],
@@ -597,7 +597,7 @@ class _StatusViewsMixin:
 
         return chat_directory_for_app(self)
 
-    def _ipc_targets(self, params) -> Any:
+    def list_message_targets(self, params) -> Any:
         kind = params.get("kind")
         if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
             raise DaemonRequestError(

@@ -213,10 +213,10 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             return tuple(self._inbox.pending_messages(key))
         return tuple(admitted_pending(key, now_ms=time.time_ns() // 1_000_000))
 
-    def _ipc_message_query(self, params, *, _trusted_message_origin=None) -> Any:
+    def query_messages(self, params, *, _trusted_message_origin=None) -> Any:
         return self._project_member_deliveries(params, _trusted_message_origin, self._message_query(params))
 
-    def _ipc_message_pending_list(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def list_pending_messages(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
             method=method,
@@ -340,7 +340,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             messages.append(row)
         return {"ok": True, "messages": messages, "daemonEpoch": self.epoch}
 
-    def _ipc_message_pending_batch(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def batch_pending_messages(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         """One coalesced, full-body snapshot of everything this caller has pending.
 
         A consuming *read* in the existing sense (one-way fetched stamp plus
@@ -474,7 +474,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             removed += inbox_batch.prune(Path(receipt.path))
         return removed
 
-    def _ipc_message_pending_wait(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def wait_pending_messages(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         """Hold until this caller has a message it has not seen, or a short bound.
 
         The doorbell for Channel children: ``message.pending.list`` stays the
@@ -558,7 +558,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
         finally:
             self._message_waits.release()
 
-    def _ipc_progress_list(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def list_message_progress(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
             method=method,
@@ -602,12 +602,12 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
                 events.append(record)
         return {"ok": True, "events": events, "daemonEpoch": self.epoch}
 
-    def _ipc_message_status(self, params, _trusted_message_origin: str | None = None) -> Any:
+    def read_message_status(self, params, _trusted_message_origin: str | None = None) -> Any:
         return self._delivery_status_result(
             params, trusted_origin=_trusted_message_origin
         )
 
-    def _ipc_message_ack(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def acknowledge_message(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
             method=method,
@@ -649,7 +649,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             **({"code": result.code} if result.code else {}),
         }
 
-    def _ipc_message_read_body(
+    def read_message_body(
         self, method, params, _trusted_message_origin: str | None = None
     ) -> Any:
         """Pull one message body by id (design §7).
@@ -769,7 +769,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             "fetched": fetched,
         }
 
-    def _ipc_message_settle_hint(
+    def record_settle_hint(
         self, method, params, _trusted_message_origin: str | None = None
     ) -> Any:
         """Answer a carrier whether an injected message still needs keeping.
@@ -845,13 +845,13 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
         reader = getattr(self._inbox, "has_fetched", None)
         return bool(reader(message_id)) if callable(reader) else False
 
-    def _ipc_outbox_list(self) -> Any:
+    def list_outbox_entries(self) -> Any:
         return {
             "ok": True,
             "entries": [_outbox_entry_json(item) for item in self._inbox.outbox_items()],
         }
 
-    def _ipc_outbox_prune(self, params) -> Any:
+    def prune_outbox_entries(self, params) -> Any:
         dry_run = params.get("dryRun") is True
         pruned = self._inbox.prune_outbox(
             undeliverable=_undeliverable_outbox_recipient,

@@ -10,7 +10,8 @@ it can fail composition, agent creation or messaging, also with OrgFS down.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import threading
 import uuid
 from pathlib import Path
@@ -24,6 +25,7 @@ from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
+from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.acceptance.acceptance_support import (
     Outage,
     boot_like_services,
@@ -47,8 +49,8 @@ def _agent(actor: str, owner: str = "alice") -> Agent:
     )
 
 
-class _Agents:
-    """The agent directory port the wiring reads: ``list`` and ``on_mutation``."""
+class _Agents(AgentDirectoryReads):
+    """The agent directory port the wiring reads."""
 
     def __init__(self, *agents: Agent) -> None:
         self.items = list(agents)
@@ -60,6 +62,9 @@ class _Agents:
         if self.failing:
             raise RuntimeError("agent projection unavailable")
         return tuple(self.items)
+
+    def get(self, actor: str) -> Agent | None:
+        return next((item for item in self.items if actor in (item.actor, item.uri, item.agent_id)), None)
 
     def on_mutation(self, listener: Any) -> Any:
         with self.lock:
@@ -76,13 +81,13 @@ class _Agents:
         self.items.append(agent)
         self.mutated(agent.actor)
 
-    def mutated(self, actor: str | None) -> None:
+    def mutated(self, *actors: str, changed: bool = True) -> None:
         for listener in tuple(self.listeners):
-            listener(actor)
+            listener(actors, changed)
 
 
 def _app(tmp_path: Path, agents: _Agents) -> Any:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[tuple[str, dict[str, Any]]] = []
     runtime = SimpleNamespace(facade=fs)
@@ -192,7 +197,7 @@ def test_a_mutation_that_names_no_agent_still_reconciles_every_agent(
         assert runtime is not None
         quiet = _agent("quiet")
         agents.items.append(quiet)
-        agents.mutated(None)
+        agents.mutated()
         assert runtime.lookup(quiet.cell_id) is not None
     finally:
         close_cell_runtime(app)

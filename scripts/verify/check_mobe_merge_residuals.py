@@ -93,6 +93,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+try:
+    from scripts.ci.probe_dirs import is_probe_path
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from scripts.ci.probe_dirs import is_probe_path
 ALLOWLIST_RELATIVE_PATH = "scripts/verify/mobe_rename_allowlist.json"
 CORE_LAYOUT_RELATIVE_PATH = "scripts/rename/core_layout.json"
 SCHEMA = 1
@@ -278,7 +284,7 @@ def _tracked_scope(tree: str | None) -> tuple[list[str], str]:
             label = resolved.stdout.decode().strip()
         return sorted(set(paths)), label
 
-    paths = sorted({relative for relative in paths if (ROOT / relative).is_file()})
+    paths = sorted({relative for relative in paths if not is_probe_path(relative) and (ROOT / relative).is_file()})
     head = _git("rev-parse", "HEAD", check=False)
     label = head.stdout.decode().strip() if head.returncode == 0 else "unknown"
     merge_head = _git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False)
