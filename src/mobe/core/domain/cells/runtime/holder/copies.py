@@ -107,10 +107,19 @@ class AgentCopies:
             self.wait.active((cell.cell_id, space)),
         )
 
-    def can_tend(self, cell: Cell, space: str) -> bool:
-        return self.action(
-            cell, space, "unverified"
-        ) is Action.A15_REPAIR and not self.wait.active((cell.cell_id, space))
+    def repair_spaces(self, cell: Cell) -> tuple[SpaceRef, ...]:
+        action = decide(self.held(cell), self._local(cell), "unverified", False)
+        if action is not Action.A15_REPAIR:
+            return ()
+        try:
+            targets = self.rt._spaces.write_spaces(cell.scope, self.rt._identity.writer)
+        except Exception:
+            return ()
+        return tuple(
+            space
+            for space in targets
+            if not self.wait.active((cell.cell_id, space.space_id))
+        )
 
     def missing(self, cell: Cell, space: str) -> None:
         rt = self.rt
@@ -142,9 +151,47 @@ class AgentCopies:
         if present is None:
             self.missing(cell, sid)
 
+    def _old(self, space: SpaceRef, found: ReadResult) -> bool:
+        if (
+            not isinstance(found, RemoteCopy)
+            or found.cell.authority != self.rt._authority
+        ):
+            return False
+        rt = self.rt
+        cell = found.cell
+        cid, sid = cell.cell_id, space.space_id
+        with rt._lock:
+            local = rt._cells.get(cid)
+            held = self.held(local or cell)
+            waiting = self.wait.active((cid, sid))
+            action = decide(held, self._local(local), "old", waiting)
+            if action is not Action.A17_MIGRATE or not held or waiting:
+                return False
+            if local is None and cell.retired:
+                return False
+            if local is not None and local.authority != cell.authority:
+                return False
+        try:
+            current = rt._mirror.stat(space, cell.kind, cid)
+        except Exception:
+            return False
+        with rt._lock:
+            if rt._cells.get(cid) is not local:
+                return False
+            if local is None:
+                rt._commit_local(cell)
+            if current is None:
+                self.missing(local or cell, sid)
+            if cid in rt._dirty or current != rt._cache.copies(cid).get(sid):
+                return local is None
+        rt._drop_old(found)
+        return False
+
     def observe(
         self, space: SpaceRef, found: ReadResult, *, intent: Cell | None = None
     ) -> bool:
+        if found.old_layout:
+            return self._old(space, found)
         rt = self.rt
         sid = space.space_id
         incoming = found.cell if isinstance(found, RemoteCopy) else None

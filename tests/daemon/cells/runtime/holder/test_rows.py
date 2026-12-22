@@ -5,7 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.composition.cells.agents import AgentCellRegistrar, DEFERRED, RECORDED
+from mobe.core.app.composition.cells.agents import (
+    AgentCellRegistrar,
+    DEFERRED,
+    RECORDED,
+)
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.documents import CellDocuments
@@ -13,6 +17,7 @@ from mobe.core.domain.cells.model import CellBinding, CellError, CellMember, Cel
 from mobe.core.domain.cells.ports import CellSpec
 from mobe.core.domain.cells.runtime import CellCache, CellRuntime
 from mobe.core.domain.cells.runtime.layout import cell_path
+from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_space_name
 from mobe.kernel import subject_cell_id
 from tests.daemon.cells.runtime.cell_runtime_support import (
@@ -376,6 +381,8 @@ def test_one_org_wait_does_not_rewrite_other_org(world):
     w.now += 5000
     rt.run_once()
     assert w.read().name == "edit" and w.read().revision == 7
+    rt.run_once()
+    assert not rt.dirty() and w.read(second) == w.read()
 
 
 def test_local_edit_during_holder_wait_is_written_after_wait(world):
@@ -455,6 +462,8 @@ class PowerLoss(BaseException):
             "stale-match": ["put", "copy", "clean"],
             "conflict": ["put", "copy", "write", "written", "clean"],
             "stale-conflict": ["put", "copy", "write", "written", "clean"],
+            "local-higher": ["put", "copy", "write", "written", "clean"],
+            "stale-local-higher": ["put", "copy", "write", "written", "clean"],
         }.items()
         for point in points
     ],
@@ -463,10 +472,14 @@ def test_restart_after_each_commit(world, monkeypatch, scenario, step):
     w = world
     rt = w.start()
     c = w.seed(rt)
+    higher = scenario.endswith("local-higher")
+    if higher:
+        c = rt.update(CID, name="newer")
+        rt.run_once()
     if scenario.startswith("stale"):
         c = rt.update(CID, name="intent")
     same = scenario.endswith("match")
-    remote = replace(c, revision=8, name=c.name if same else "other")
+    remote = replace(c, revision=1 if higher else 8, name=c.name if same else "other")
     w.put(remote)
     events = []
 
@@ -497,16 +510,26 @@ def test_restart_after_each_commit(world, monkeypatch, scenario, step):
     for _ in range(3):
         again.run_once()
     assert not again.dirty()
-    assert again.lookup(CID) == w.read() == replace(c, revision=8 if same else 9)
+    expected = c if higher else replace(c, revision=8 if same else 9)
+    assert again.lookup(CID) == w.read() == expected
 
 
 def test_f8_registrar_retries_after_transient_registry_unavailable(world):
     w = world
     w.held = None
     rt = w.start()
-    record = SimpleNamespace(agent_id=AID, actor="worker", owner=w.fs.author[5:], machine="prior",
-                             cell_id=CID, uri="member", capabilities={})
-    registry = SimpleNamespace(list=lambda: [record], get=lambda _: record, agent_set_revision=lambda: 1)
+    record = SimpleNamespace(
+        agent_id=AID,
+        actor="worker",
+        owner=w.fs.author[5:],
+        machine="prior",
+        cell_id=CID,
+        uri="member",
+        capabilities={},
+    )
+    registry = SimpleNamespace(
+        list=lambda: [record], get=lambda _: record, agent_set_revision=lambda: 1
+    )
     registrar = AgentCellRegistrar(rt, registry, None)
     try:
         assert registrar.settle(record.actor)["state"] == DEFERRED
@@ -519,3 +542,106 @@ def test_f8_registrar_retries_after_transient_registry_unavailable(world):
         assert w.read().param("agent.device") == record.machine
     finally:
         registrar.detach()
+
+
+@pytest.mark.parametrize("retired", [False, True])
+def test_f4_old_layout_copy_must_not_overwrite_or_retire_held_cell(world, retired):
+    w = world
+    rt = w.start(repair=True)
+    c = w.seed(rt)
+    write_as_older_release(
+        w.fs,
+        w.space,
+        w.old,
+        encode(replace(c, name="old", revision=9, retired=retired)),
+        w.fs.author,
+    )
+    for _ in range(3):
+        rt.run_once()
+    assert rt.lookup(CID) == w.read() == c
+    with pytest.raises(StorageError):
+        w.fs.stat(w.space, w.old)
+
+
+@pytest.mark.parametrize(
+    "held, retired", [(True, False), (True, True), (False, False), (None, False)]
+)
+def test_old_layout_without_local_copy_is_migrated(world, held, retired):
+    w = world
+    c = w.seed(w.start("source"))
+    w.fs.remove(w.space, w.path)
+    write_as_older_release(
+        w.fs, w.space, w.old, encode(replace(c, retired=retired)), w.fs.author
+    )
+    w.held = held
+    rt = w.start(repair=True)
+    for _ in range(3):
+        rt.run_once()
+    if held and not retired:
+        assert rt.lookup(CID) == w.read() == c
+        with pytest.raises(StorageError):
+            w.fs.stat(w.space, w.old)
+    else:
+        assert rt.lookup(CID) is None and not rt.dirty() and not w.cache.copies(CID)
+        assert w.fs.stat(w.space, w.old)
+
+
+@pytest.mark.parametrize("held", [None, False])
+def test_old_layout_with_local_cell_requires_readable_membership(world, held):
+    w = world
+    rt = w.start(repair=True)
+    c = w.seed(rt)
+    write_as_older_release(
+        w.fs, w.space, w.old, encode(replace(c, name="old", revision=9)), w.fs.author
+    )
+    w.held = held
+    rt.run_once()
+    assert rt.lookup(CID) == w.read() == c and not rt.dirty()
+    assert w.fs.stat(w.space, w.old)
+    w.held = True
+    rt.run_once()
+    with pytest.raises(StorageError):
+        w.fs.stat(w.space, w.old)
+
+
+@pytest.mark.parametrize("repair", [False, True])
+def test_non_holder_keeps_unverified_copy_and_last_valid_version(world, repair):
+    w = world
+    rt = w.start(repair=repair)
+    c = w.seed(rt)
+    before = w.cache.copies(CID)
+    w.held = False
+    w.fs.remove(w.space, w.path)
+    w.fs.invite(w.space, "user:other", "rw")
+    write_as_older_release(w.fs, w.space, w.path, "{}", "user:other")
+    for _ in range(2):
+        w.now += 6000
+        rt.run_once()
+        assert rt.lookup(CID) == c and not rt.dirty()
+        assert (
+            w.cache.copies(CID) == before
+            and "cell.document_blocked" not in w.log.names()
+        )
+        assert w.fs.read_text(w.space, w.path)[0] == "{}"
+
+
+def test_migration_retries_current_write_before_deleting_old_document(
+    world, monkeypatch
+):
+    w = world
+    c = w.seed(w.start("source"))
+    w.fs.remove(w.space, w.path)
+    write_as_older_release(w.fs, w.space, w.old, encode(c), w.fs.author)
+    rt = w.start(repair=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "write_text", unavailable)
+        rt.run_once()
+        rt.run_once()
+    assert w.cache.load()[CID] == (c, True)
+    assert w.fs.stat(w.space, w.old)
+    rt.close()
+    rt = w.start(repair=True)
+    rt.run_once()
+    assert rt.lookup(CID) == w.read() == c and not rt.dirty()
+    with pytest.raises(StorageError):
+        w.fs.stat(w.space, w.old)

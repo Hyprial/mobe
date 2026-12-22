@@ -561,7 +561,7 @@ class CellRuntime:
                     scan_failed = True
                     continue
                 for copy in copies:
-                    if kind == "agent" and self._agents is not None and not copy.old_layout:
+                    if kind == "agent" and self._agents is not None:
                         if space.space_id not in self._agents.unreadable:
                             changed = self._agents.observe(space, copy) or changed
                     else:
@@ -618,11 +618,15 @@ class CellRuntime:
         if waiting:
             self.kick()
             return changed
+        self._drop_old(found)
+        return changed
+
+    def _drop_old(self, found: RemoteCopy) -> None:
+        cell = found.cell
         if self._documents is not None and self._documents.drop_old(
             found.space_id, cell.cell_id, found.node_id
         ) is False:
             self._log("warn", "cell.old_document_kept", cell=cell.cell_id, space=found.space_id)
-        return changed
 
     def _tend_documents(self) -> None:
         """Write back this owner's cells whose document is gone or not the owner's."""
@@ -637,19 +641,11 @@ class CellRuntime:
             ]
         places: dict[tuple[str, str], dict[str, Cell]] = {}
         for cell in held:
-            spaces = self._cache.copies(cell.cell_id)
             if cell.kind == "agent" and self._agents is not None:
-                if self._agents.held(cell) is not True:
-                    continue
-                try:
-                    targets = self._spaces.write_spaces(cell.scope, self._identity.writer)
-                except Exception:
-                    continue
-                for space in targets:
-                    if self._agents.can_tend(cell, space.space_id):
-                        places.setdefault((space.space_id, cell.kind), {})[cell.cell_id] = cell
+                for space in self._agents.repair_spaces(cell):
+                    places.setdefault((space.space_id, cell.kind), {})[cell.cell_id] = cell
                 continue
-            for space_id in spaces:
+            for space_id in self._cache.copies(cell.cell_id):
                 if cell.kind == "agent" or space_id == cell.param("org.directorySpace"):
                     places.setdefault((space_id, cell.kind), {})[cell.cell_id] = cell
         for (space_id, kind), cells in places.items():
