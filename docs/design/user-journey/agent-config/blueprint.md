@@ -1,6 +1,6 @@
 # Agent 配置：服务蓝图
 
-当前状态：部分实现（#1702 衔接 AC-1 至 AC-4 的主 Agent 首次配置与启动，其他场景见 #1468）。AC-2、AC-3、AC-15 中[注册或启动 Magpie 前的确认](../../../reference/decisions.md#d-magpie-service-consent)仍在评审，尚未实现。
+当前状态：部分实现（#1702 衔接 AC-1 至 AC-4 的主 Agent 首次配置与启动，其他场景见 #1468）。AC-2、AC-3、AC-15 中[注册或启动 Magpie 前的确认](../../../reference/decisions.md#d-magpie-service-consent)已由负责人确认，尚未实现。
 
 > **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
 
