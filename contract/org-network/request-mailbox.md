@@ -52,6 +52,7 @@ it again answers 200. The daemon therefore:
 
 ## Compatibility
 
-A client without `purpose` and an issuer that requires it, or the reverse, get
-400 on create. Each environment switches both sides together. The issuer
-migration closes every existing mailbox once.
+The daemon always sends `purpose`. The issuer treats a request without it as
+`public`, so older clients keep working. An issuer that does not know the field
+answers 400. Production has accepted it since 2026-12-22; it does not store the
+purpose until its migration, which closes every existing mailbox once.
