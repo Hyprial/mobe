@@ -8,6 +8,10 @@
 #   says which, and from when.
 # - The cases build their groups with the store's own operations, so a plain
 #   text document, a move or a removal is what the daemon would see.
+# - A home of another device is joined and detached with the store's own calls;
+#   ``detach_space`` is the step of ``purge_space`` that removes the space.  A
+#   reopened store is a new facade object over the same store with a rebuilt
+#   registry: the index sees a facade it does not know, as after a restart.
 """Fixed traces: the new share sends what the old one sent, and its peer shows the same groups."""
 
 from __future__ import annotations
@@ -15,12 +19,15 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterator
 
 import pytest
 
-from mobe.core.domain.messaging.conversations.record.blocks import block_path, update_blocks
+from mobe.core.app.composition.cells import CellSpaces
+from mobe.core.domain.messaging.conversations.record.blocks import append_blocks, block_path, update_blocks
+from mobe.core.runtime.ports import DocumentChanges
 from mobe.kernel import mint_group_id
+from tests.daemon.orgfs.coordinator.support import Cluster, Node
 
 from ..support import Share
 from .old_sync import OldShare
@@ -318,3 +325,64 @@ def test_a_moved_parent_leaves_nothing_behind(pair: Pair) -> None:
     pair.wake(5)
     pair.until_the_check()
     assert _kept(pair) == set()
+
+
+class Reopened(DocumentChanges):
+    """Another facade object over the same store."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def watch_documents(self, prefix: str, sink: Any) -> Any:
+        return self.inner.watch_documents(prefix, sink)
+
+    def read_blocks_since(self, space_id: str, path: str, cursor: object | None = None) -> Any:
+        return self.inner.read_blocks_since(space_id, path, cursor)
+
+
+@pytest.fixture
+def device(pair: Pair) -> Iterator[Any]:
+    """A home of the same owner on another device, holding its own seated group."""
+
+    fs = pair.fs
+    other = Node(fs.author, "node-z")
+    home = CellSpaces(other.fs).private_space(fs.author).space_id
+    other.fs.mkdir(home, "conversations")
+    cid = mint_group_id()
+    rows = pair.share.log.read_status(pair.share.cid).entries
+    append_blocks(other.fs, home, cid, {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows})
+    fs.begin_join(home)
+    Cluster(home, [other, SimpleNamespace(fs=fs, node_id="node-y")]).settle()
+    yield SimpleNamespace(home=home, cid=cid)
+    other.close()
+
+
+def test_a_joined_and_a_detached_home_reach_the_peer_like_before(pair: Pair, device: Any) -> None:
+    pair.run(30)
+    assert device.cid not in pair.share.second.current()
+    pair.fs.complete_join(device.home)
+    assert device.cid in pair.wake(5)
+    pair.run(60)
+    assert pair.fs.detach_space(device.home)
+    assert device.cid not in pair.wake(5)
+    pair.run(VIEW_SECONDS + 300)
+    assert device.cid not in pair.share.second.current() and pair.share.count(MISSED) == 0
+
+
+def test_a_reopened_store_starts_a_new_index_and_sends_the_same(pair: Pair) -> None:
+    other = pair.block_group()
+    pair.wake(21)
+    space = pair.share.space_id
+    with pair.fs._space_lock(space):
+        pair.fs._require_rebuild(pair.fs._space(space), pair.fs._registry(space))
+        pair.fs._deliver_changes(space)
+    pair.share.placement._fs = Reopened(pair.fs)
+    pair.wake(5)
+    pair.share.say("after the reopen")
+    pair.fs.remove(space, block_path(other))
+    pair.run(VIEW_SECONDS + 300)
+    assert pair.share.index._feed.fs is pair.share.placement._fs
+    assert pair.share.count(MISSED) == 0

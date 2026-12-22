@@ -12,6 +12,11 @@
 #   content has not arrived must hold back a withdraw.
 # - The seed and the operations are in the assertion, so a failure can be run
 #   again.
+# - Plain text groups, a rename between two group paths, a moved parent and a
+#   copy whose earlier row has no seat came from the second review.  While the
+#   parent is aside nothing writes, so no write creates the directory again.
+#   Fixed cases of each, and a real join, purge and reopen, are in
+#   ``test_traces``.
 """Random operations: every wake hands the channel what the old share would have."""
 
 from __future__ import annotations
@@ -50,6 +55,9 @@ class World:
         self.spoken = next(row for row in rows if not row.system)
         self.serial = 0
         self.groups, self.aside, self.removed = [share.cid], [], []
+        self.texts: list[str] = []
+        self.renamed: list[tuple[str, str]] = []
+        self.parent_aside = False
         self.failing: set[str] = set()
         self.waiting: set[str] = set()
         self.base_route = share.route
@@ -197,6 +205,46 @@ class World:
         self.groups.remove(cid)
         self.removed.append((cid, node_id))
 
+    def text(self) -> None:
+        if self.texts and self.random.random() < 0.5:
+            cid = self.texts.pop(self.random.randrange(len(self.texts)))
+            self.fs.remove(self.share.space_id, block_path(cid), permanent=self.random.random() < 0.5)
+            return
+        cid = mint_group_id()
+        rows = (self.created, self.joined, self.spoken)
+        values = {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows}
+        self.fs.write_text(self.share.space_id, block_path(cid), json.dumps(values), blocks=False)
+        self.texts.append(cid)
+
+    def rename(self) -> None:
+        if self.renamed and self.random.random() < 0.6:
+            cid, other = self.renamed.pop()
+            self.fs.move(self.share.space_id, block_path(other), block_path(cid))
+            self.groups.append(cid)
+            return
+        cid, other = self.group(), mint_group_id()
+        self.fs.move(self.share.space_id, block_path(cid), block_path(other))
+        self.groups.remove(cid)
+        self.renamed.append((cid, other))
+
+    def parent(self) -> None:
+        source, target = ("conversations", "aside") if not self.parent_aside else ("aside", "conversations")
+        self.fs.move(self.share.space_id, source, target)
+        self.parent_aside = not self.parent_aside
+
+    def conflict(self) -> None:
+        cid = self.group()
+        seated = [row for row in self.log.read_status(cid).entries if row.system and row.system.seat]
+        if not seated:
+            return
+        row = self.random.choice(seated)
+        earlier = replace(row, created_at_ms=row.created_at_ms - 10, system=replace(row.system, scope=None, seat=None))
+        line = {row.entry_id: earlier.to_line().rstrip()}
+        if self.copied(cid):
+            update_blocks(self.fs, self.other, cid, lambda values: values.update(line))
+        else:
+            self.fs.write_text(self.other, block_path(cid), json.dumps(line), blocks=True, create_only=True)
+
     def metadata(self) -> None:
         self.serial += 1
         self.fs.update_space_meta(self.share.space_id, {"note": str(self.serial)})
@@ -251,7 +299,13 @@ class World:
         self.share.clock[0] += self.random.choice([1, 5, 19, 21, 61, 301])
 
     def step(self) -> None:
+        if self.parent_aside:
+            name = self.random.choice(["parent", "route", "answer", "wait", "wait", "home", "metadata"])
+            self.trail.append(name)
+            getattr(self, name)()
+            return
         name = self.random.choice([
+            "text", "rename", "parent", "conflict",
             "message", "message", "message", "seat", "seat", "leave", "join_without_a_seat", "delete_block", "edit",
             "child", "move", "remove", "metadata", "new_generation", "new_instance", "failed_read", "content",
             "home", "copy", "copy", "route", "route", "answer", "wait", "wait", "new_group",
