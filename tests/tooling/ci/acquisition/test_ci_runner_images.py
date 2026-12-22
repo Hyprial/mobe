@@ -119,7 +119,7 @@ def test_every_runs_on_label_is_registered():
 
 def test_every_native_wheel_matrix_runner_is_a_registered_github_hosted_vm():
     root = Path(__file__).resolve().parents[4]
-    workflow = yaml.safe_load((root / ".github/workflows/wheel-release.yml").read_text())
+    workflow = yaml.safe_load((root / ".github/workflows/wheel-build.yml").read_text())
     job = workflow["jobs"]["build"]
     expected = {
         "macos-15", "macos-15-intel", "windows-2025", "ubuntu-24.04", "ubuntu-24.04-arm",

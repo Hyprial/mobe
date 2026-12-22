@@ -759,6 +759,7 @@ test('native conformance selects engine inputs and keeps document test inputs on
     ['.github/workflows/gate-python.yml', true, true],
     ['.github/workflows/kp027-native-candidate.yml', true, false],
     ['.github/workflows/wheel-release.yml', true, false],
+    ['.github/workflows/wheel-build.yml', true, false],
     ['gui/src/App.tsx', false, false],
     ['sidecar/mobe-tailcat/internal/serve/main.go', false, false],
     ['.github/workflows/gate-gui.yml', true, false],

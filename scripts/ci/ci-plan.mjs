@@ -75,6 +75,7 @@ const nativeExactInputs = new Set([
   'scripts/ci/ci-ensure-cpython-mirror.sh', 'scripts/ci/ci-uv-cache.sh',
   '.github/workflows/native-conformance.yml', '.github/workflows/gate-python.yml',
   '.github/workflows/kp027-native-candidate.yml', '.github/workflows/wheel-release.yml',
+  '.github/workflows/wheel-build.yml',
 ]);
 export const nativeInput = path => path.startsWith('crates/') || path.startsWith('conformance/')
   || path.startsWith('src/mobe/_core/') || path.startsWith('src/mobe/core/engine/')
