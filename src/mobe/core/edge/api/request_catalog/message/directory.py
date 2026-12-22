@@ -69,6 +69,12 @@ TARGETS_SPEC = MethodSpec(
             "orgDirectoryStatus": {
                 "type": "object",
                 "additionalProperties": {"enum": ["ok", "partial", "unavailable"]},
+                "description": (
+                    "Completeness of each organization's agent list, by organization. "
+                    "ok: every current member's agent records arrived and were verified. "
+                    "partial: the listed agents are usable, but some may be missing or not yet verified. "
+                    "unavailable: the organization could not be read and none of its agents are listed."
+                ),
             },
         },
         "required": ["targets"],
