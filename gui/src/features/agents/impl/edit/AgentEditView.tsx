@@ -102,6 +102,20 @@ function Body({ model, actions, unconfirmed }: AgentEditViewProps) {
       无法确认可编辑的 Agent，请先核对通讯录。未继续配置或启动。
     </Notice>;
   }
+  if (model.firstStart) {
+    const { state, message } = model.firstStart;
+    return (
+      <div className="agent-edit__review">
+        <Notice tone={state === 'starting' ? 'info' : 'warning'} role="status" title="模型设置已保存">{message}</Notice>
+        <div className="agent-edit__footer">
+          {actions.onResumeStart && <Button variant="primary" onClick={actions.onResumeStart}>
+            {state === 'failed' ? '重试启动' : '核对运行状态'}
+          </Button>}
+          {actions.onDismissStart && <Button variant="secondary" onClick={actions.onDismissStart}>返回设置</Button>}
+        </div>
+      </div>
+    );
+  }
   if (model.status === 'loading') return <LoadingState />;
   if (model.status === 'error') {
     return <ErrorState message={model.error ?? '读取 Agent 失败。'} retryable onRetry={actions.onRetry} />;

@@ -1,11 +1,32 @@
 import { createTestAgentsApi as createAgentsApi } from '../../../unified-backend/agents-test-client';
 import { renderHook, waitFor } from '@testing-library/react';
-import { useAgentDirectory } from '../../../../src/features/agents/impl/api/use-agent-directory';
-import { describe, expect, it } from 'vitest';
+import { agentDirectoryOf, useAgentDirectory, type AgentsApi } from '../../../../src/features/agents';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AGENTS_LIST_ROWS_DATA } from '../../../fixtures/agents/agent-list';
 
 describe('agents directory (read-side wiring)', () => {
+  it.each([false, true])('tracks the first completed read until the last subscriber leaves (failed: %s)', async failed => {
+    const list = vi.fn().mockResolvedValue([]);
+    if (failed) list.mockRejectedValueOnce(new Error('initial read failed'));
+    const store = agentDirectoryOf({ list } as AgentsApi)!;
+    const leaveFirst = store.subscribe(vi.fn(), 2000);
+    const leaveLast = store.subscribe(vi.fn(), 2000);
+    expect(store.getSnapshot()).toMatchObject({ status: 'loading', hasCompletedRead: false });
+    await store.refresh();
+    expect(store.getSnapshot()).toMatchObject({ status: failed ? 'error' : 'ready', hasCompletedRead: true });
+    leaveFirst();
+    expect(store.getSnapshot().hasCompletedRead).toBe(true);
+    leaveLast();
+    expect(store.getSnapshot()).toEqual({ status: 'loading', hasCompletedRead: false, rows: [] });
+
+    const leaveNew = store.subscribe(vi.fn(), 2000);
+    expect(store.getSnapshot()).toMatchObject({ status: 'loading', hasCompletedRead: false });
+    await store.refresh();
+    expect(store.getSnapshot()).toMatchObject({ status: 'ready', hasCompletedRead: true });
+    leaveNew();
+  });
+
   it('updates observed runtime without navigation and stops reads on unmount', async () => {
     const api = createAgentsApi({
       async request(method) {

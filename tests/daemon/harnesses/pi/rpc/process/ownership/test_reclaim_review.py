@@ -18,6 +18,7 @@ import pytest
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.core.runtime.harness.streaming.protocol import _OBSERVER_STOP, _STOP
 from mobe.kernel import AdmissionResult
+from tests.support.actor_hosts import new_actor_host
 
 
 class _HeldEnterClient:
@@ -61,33 +62,40 @@ def _held_process(
         force_stopped=lambda: False,
         force_stop_join_seconds=0.01,
         on_turn_failure=observer,
-    actor_host_fallback=standalone_actor_host_registry)
+        actor_host=new_actor_host(),
+    )
     assert entered.wait(timeout=2.0)
     return process, release
 
 
-def _cleanup(process: StreamingTurnProcess, release: threading.Event) -> None:
-    process._stopping.set()
-    try:
-        process._io_requests.put_nowait(_STOP)
-    except queue.Full:
-        pass
-    release.set()
-    relay = process._turn_runtime._relay._thread
-    if relay.is_alive():
-        process._turn_runtime.drain(2.0)
-    process._thread.join(timeout=2.0)
-    observer = process._observer_thread
-    if observer is not None and observer.is_alive():
-        with process._observer_admission_lock:
-            process._observer_stop_requested.set()
-            assert process._observer_queue is not None
-            try:
-                process._observer_queue.put_nowait(_OBSERVER_STOP)
-            except queue.Full:
-                pass
-        observer.join(timeout=2.0)
-
+def _cleanup(*processes: tuple[StreamingTurnProcess, threading.Event]) -> None:
+    for process, release in processes:
+        process._stopping.set()
+        try:
+            process._io_requests.put_nowait(_STOP)
+        except queue.Full:
+            pass
+        release.set()
+    unfinished: list[str] = []
+    for process, _release in processes:
+        if not process._turn_runtime_drained.is_set() and not process._turn_runtime.drain(2.0):
+            unfinished.append(f"{process._thread.name}: turn runtime")
+        process._thread.join(timeout=2.0)
+        if process._thread.is_alive():
+            unfinished.append(f"{process._thread.name}: native thread")
+        observer = process._observer_thread
+        if observer is not None and observer.is_alive():
+            with process._observer_admission_lock:
+                process._observer_stop_requested.set()
+                assert process._observer_queue is not None
+                try:
+                    process._observer_queue.put_nowait(_OBSERVER_STOP)
+                except queue.Full:
+                    pass
+            observer.join(timeout=2.0)
+            if observer.is_alive():
+                unfinished.append(f"{process._thread.name}: observer")
+    assert unfinished == []
 
 def test_overloaded_observer_exits_after_refused_sentinel_and_owner_recovery() -> None:
     observed = threading.Event()
@@ -119,7 +127,7 @@ def test_overloaded_observer_exits_after_refused_sentinel_and_owner_recovery() -
         assert not observer_thread.is_alive()
     finally:
         recovered.set()
-        _cleanup(process, release)
+        _cleanup((process, release))
 
 
 def test_observer_drain_failure_still_cancels_timers_and_releases_waiters() -> None:
@@ -166,7 +174,7 @@ def test_observer_drain_failure_still_cancels_timers_and_releases_waiters() -> N
         recovered.set()
         timer.cancel()
         timer.join(timeout=2.0)
-        _cleanup(process, release)
+        _cleanup((process, release))
 
 
 def test_false_turn_runtime_drain_is_a_reclaim_error(
@@ -183,8 +191,10 @@ def test_false_turn_runtime_drain_is_a_reclaim_error(
         process._stopping.set()
         process._io_requests.put_nowait(_STOP)
         release.set()
-        original_drain(2.0)
+        drained = original_drain(2.0)
         process._thread.join(timeout=2.0)
+        assert drained
+        assert not process._thread.is_alive()
 
 
 def test_twenty_stuck_native_generations_only_leave_native_and_executor_threads() -> None:
@@ -207,8 +217,7 @@ def test_twenty_stuck_native_generations_only_leave_native_and_executor_threads(
         # and turn actors must not add another three threads per failed cycle.
         assert threading.active_count() - baseline <= (2 * cycles) + 2
     finally:
-        for process, release in processes:
-            _cleanup(process, release)
+        _cleanup(*processes)
 
 
 def test_reclaim_does_not_hold_the_admission_lock_while_offering_the_sentinel() -> None:
@@ -270,4 +279,4 @@ def test_reclaim_does_not_hold_the_admission_lock_while_offering_the_sentinel() 
         assert seen == ["first"] + ["second"] * queued
     finally:
         release_observer.set()
-        _cleanup(process, release)
+        _cleanup((process, release))

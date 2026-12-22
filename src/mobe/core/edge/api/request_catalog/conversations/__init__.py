@@ -142,6 +142,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import ConversationsPort
 from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
 from .group_schema import (
     DOCUMENT_ID_PATTERN,
@@ -450,12 +451,12 @@ CONVERSATIONS_HISTORY_SPEC = MethodSpec(
 
 
 def conversations_list(
-    app: Any,
+    app: ConversationsPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    return app._ipc_conversations_list(
+    return app.list_conversations(
         CONVERSATIONS_LIST_SPEC.name,
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -463,12 +464,12 @@ def conversations_list(
 
 
 def conversations_history(
-    app: Any,
+    app: ConversationsPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    return app._ipc_conversations_history(
+    return app.read_conversation_history(
         CONVERSATIONS_HISTORY_SPEC.name,
         dict(params),
         _trusted_message_origin=trusted_message_origin,

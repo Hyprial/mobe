@@ -392,7 +392,8 @@ def execute_confirmed_deletion(
 ) -> dict[str, Any]:
     """Run the journaled deletion phases for an already-confirmed operation."""
 
-    from ..request.store import existing_seat_issuances
+    from ..request.invitations.upkeep import mark_deleted_org
+    from ..request.store import MailboxStoreError, existing_seat_issuances
     from ..service import OrgNetworkError
     from ..state import finish_org_create
     from ..tailnet.seat_fence import withdraw_seat_grants
@@ -509,6 +510,10 @@ def execute_confirmed_deletion(
         operation["phase"] = "cleanup-pending"
         _durable_write(path, operation)
     if operation["phase"] == "cleanup-pending":
+        try:
+            mark_deleted_org(service._home, space_id)
+        except MailboxStoreError:
+            service._log("warn", "org", "org.mailbox.release_failed", phase="local-state", reason="unavailable")
         if operation.get("inheritedTailnet") is not None:
             clear_sub_org_removals(service._home, org)
         elif getattr(service, "_tailnet", None) is not None:

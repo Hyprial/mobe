@@ -64,7 +64,9 @@ def test_a_serving_session_is_relayed_in_process(tmp_path, monkeypatch) -> None:
             assert listed.status == 200 and listed.json["ok"] is True, listed.raw
 
         drive(local, scenario)
-        assert daemon.calls[-1] == ("conversations.list", {"from": canonical_user_uri(OWNER)})
+        assert [call for call in daemon.calls if call[0] == "conversations.list"] == [
+            ("conversations.list", {"from": canonical_user_uri(OWNER)})
+        ]
     finally:
         local.close()
 

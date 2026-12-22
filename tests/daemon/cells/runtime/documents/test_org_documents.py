@@ -12,17 +12,20 @@ import dataclasses
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from mobe.core.app.composition.cells.org_documents import OrgCellDocuments
+from mobe.core.app.composition.cells.documents import sole_authority
+from mobe.core.domain.cells.documents import CellDocuments
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
-from mobe.core.domain.cells.runtime.layout import kind_directory
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
+from mobe.core.runtime.ports import TailnetError
+from mobe.kernel import mint_cell_id
 
 from tests.daemon.cells.runtime.cell_runtime_support import ORG, runtime, uid_for
 from tests.daemon.orgfs.coordinator.support import OWNER, Cluster, Node, clone_node
@@ -35,31 +38,42 @@ class Org:
     """An owner node with a cell runtime, plus one other member's node."""
 
     def __init__(self, tmp_path: Path, *, second_device: bool = False) -> None:
-        self.owner = Node(OWNER, "owner-a")
+        self.owner = Node(OWNER, "owner-a", path_rules=CELL_PATH_RULES)
         self.space = self.owner.fs.create_space(f"{ORG}").space_id
         self.owner.fs.invite(self.space, MEMBER, "rw")
         self.owner.fs.mkdir(self.space, "directory")
         self.set_state("active")
         self.now = 0.0
+        self.sole: dict[str, bool | None] = {}
         self.cells, self.log = self.start(self.owner, tmp_path / "a.sqlite3")
         self.cell = self.cells.ensure(self.spec())
         self.cells.run_once()
         self.path = f"cells/org/{self.cell.cell_id}.json"
-        self.member = clone_node(self.owner, self.space, MEMBER, "member")
+        self.member = clone_node(self.owner, self.space, MEMBER, "member", path_rules=CELL_PATH_RULES)
         nodes = [self.owner, self.member]
         self.second: Node | None = None
         if second_device:
-            self.second = clone_node(self.owner, self.space, OWNER, "owner-b")
+            self.second = clone_node(self.owner, self.space, OWNER, "owner-b", path_rules=CELL_PATH_RULES)
             self.other_cells, self.other_log = self.start(self.second, tmp_path / "b.sqlite3")
             self.other_cells.run_once()
             nodes.append(self.second)
         self.cluster = Cluster(self.space, nodes)
         self.cluster.settle()
 
+    def close(self) -> None:
+        self.cells.close()
+        if self.second is not None:
+            self.other_cells.close()
+        for node in self.cluster.nodes.values():
+            node.close()
+
     def start(self, node: Node, database: Path) -> tuple[Any, Any]:
         return runtime(
             database.parent, node.fs, name=database.name,
-            org_documents=OrgCellDocuments(node.fs, OWNER, monotonic=lambda: self.now),
+            documents=CellDocuments(
+                node.fs, OWNER, lambda tailnet: self.sole.get(node.node_id, False) if tailnet == self.space else None,
+                monotonic=lambda: self.now,
+            ),
         )
 
     def spec(self) -> CellSpec:
@@ -102,10 +116,11 @@ class Org:
         )
 
     def without_rule(self, monkeypatch: pytest.MonkeyPatch, change: Any) -> None:
-        """Run *change* as a release that has no rule for ``cells/org``."""
+        """Run *change* as a release that has no rules for ``cells/``."""
 
         with monkeypatch.context() as patch:
-            patch.setattr(policy, "OWNER_CELL_DIR", "cells/none")
+            for node in self.cluster.nodes.values():
+                patch.setattr(node.fs, "_path_rules", None)
             change()
         self.cluster.settle()
 
@@ -135,13 +150,7 @@ def make_org(tmp_path: Path) -> Iterator[Callable[..., Org]]:
 
     yield make
     for org in made:
-        org.cells.close()
-        if org.second is not None:
-            org.other_cells.close()
-
-
-def test_the_rule_names_the_org_cell_directory() -> None:
-    assert policy.OWNER_CELL_DIR == kind_directory("org")
+        org.close()
 
 
 @pytest.mark.parametrize("change", ["write", "create", "remove", "purge", "remove-parent", "rename",
@@ -173,9 +182,10 @@ def test_another_member_cannot_change_the_directory(make_org: Callable[..., Org]
 
 def test_other_cell_directories_stay_open_to_members(make_org: Callable[..., Org]) -> None:
     org = make_org()
+    agent = mint_cell_id()
     org.member.fs.mkdir(org.space, "cells/agent")
-    org.member.fs.write_text(org.space, "cells/agent/x.json", "{}", create_only=True)
-    org.member.fs.remove(org.space, "cells/agent/x.json")
+    org.member.fs.write_text(org.space, f"cells/agent/{agent}.json", "{}", create_only=True)
+    org.member.fs.remove(org.space, f"cells/agent/{agent}.json")
     org.cells.run_once()
     assert org.add_member(org.cells).revision == 2
 
@@ -224,9 +234,9 @@ def test_an_undecodable_document_the_owner_wrote_is_left_alone(make_org: Callabl
 
 def test_a_device_leaves_documents_of_a_space_it_does_not_own(make_org: Callable[..., Org]) -> None:
     org = make_org()
-    documents = OrgCellDocuments(org.member.fs, MEMBER)
-    assert documents.tend(org.space, "c." + "a" * 26) == "unknown"
-    assert documents.tend(org.space, org.cell.cell_id) == "unknown"
+    documents = CellDocuments(org.member.fs, MEMBER)
+    assert documents.tend(org.space, "org", ["c." + "a" * 26]) == {"c." + "a" * 26: "unknown"}
+    assert documents.tend(org.space, "org", [org.cell.cell_id]) == {org.cell.cell_id: "unknown"}
     assert org.document(org.member) == (org.cell, (OWNER,))
 
 
@@ -401,3 +411,122 @@ def test_a_deleted_org_is_not_restored(make_org: Callable[..., Org]) -> None:
     org.cells.run_once()
     with pytest.raises(OrgFsError):
         org.document(org.owner)
+
+
+def test_the_sole_authority_device_keeps_its_org_cell(make_org: Callable[..., Org]) -> None:
+    org = make_org(second_device=True)
+    org.sole = {"owner-a": True}
+    other = org.add_member(org.other_cells)
+    org.other_cells.run_once()
+    org.cluster.settle()
+    for _ in range(3):
+        org.cells.run_once()
+        org.cluster.settle()
+        org.other_cells.run_once()
+        org.now += 60
+    held = org.cells.lookup(org.cell.cell_id)
+    assert held is not None and held.revision == other.revision + 1
+    assert held.members == org.cell.members and dict(held.params) == dict(org.cell.params)
+    assert org.other_cells.lookup(org.cell.cell_id) == held
+    assert org.document(org.member) == (held, (OWNER,))
+    assert "cell.org_copy_refused" in org.log.names()
+
+
+def test_one_of_several_authority_devices_adopts_the_change(make_org: Callable[..., Org]) -> None:
+    org = make_org(second_device=True)
+    other = org.add_member(org.other_cells)
+    org.other_cells.run_once()
+    org.cluster.settle()
+    org.cells.run_once()
+    assert org.cells.lookup(org.cell.cell_id) == other
+
+
+def test_an_unreadable_authority_status_changes_nothing(make_org: Callable[..., Org]) -> None:
+    org = make_org(second_device=True)
+    org.sole = {"owner-a": None}
+    other = org.add_member(org.other_cells)
+    org.other_cells.run_once()
+    org.cluster.settle()
+    for _ in range(3):
+        org.now += 60
+        org.cells.run_once()
+    assert org.cells.lookup(org.cell.cell_id) == org.cell
+    assert org.document(org.owner)[0] == other
+    org.sole = {}
+    org.now += 60
+    org.cells.run_once()
+    assert org.cells.lookup(org.cell.cell_id) == other
+
+
+def test_an_unreadable_authority_status_is_asked_for_now_and_then(
+    make_org: Callable[..., Org], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org = make_org(second_device=True)
+    asked: list[str] = []
+    monkeypatch.setattr(org.cells._documents, "_sole_authority", asked.append)
+    org.add_member(org.other_cells)
+    org.other_cells.run_once()
+    org.cluster.settle()
+    for _ in range(12):
+        org.cells.run_once()
+        org.now += 5
+    assert asked == [org.space] * 4
+    assert org.log.names().count("cell.org_copy_waiting") == 1
+
+
+def test_the_sole_authority_adopts_the_recorded_deletion(make_org: Callable[..., Org]) -> None:
+    org = make_org(second_device=True)
+    org.sole = {"owner-a": True}
+    org.set_state("deleted")
+    org.other_cells.retire(org.cell.cell_id)
+    org.other_cells.run_once()
+    org.cluster.settle()
+    org.cells.run_once()
+    held = org.cells.lookup(org.cell.cell_id)
+    assert held is not None and held.retired
+
+
+def test_two_devices_that_both_think_they_decide_do_not_write_every_pass(make_org: Callable[..., Org]) -> None:
+    org = make_org(second_device=True)
+    org.sole = {"owner-a": True, "owner-b": True}
+    org.add_member(org.other_cells)
+    for _ in range(120):
+        org.cells.run_once()
+        org.other_cells.run_once()
+        org.cluster.settle()
+        org.now += 5
+    assert org.document(org.owner)[0].revision < 30
+
+
+def _app(service: Any, *, isolated: bool = False) -> Any:
+    return SimpleNamespace(_tailnet_service=service, network_isolated=isolated)
+
+
+def _status(role: str = "authority", devices: tuple[str, ...] = ("a",), source: str = "live") -> Any:
+    row = SimpleNamespace(role=role, authority_device_ids=devices)
+    snapshot = SimpleNamespace(source=source, tailnet=lambda name: row if name == "net" else None)
+    return SimpleNamespace(status=lambda _selection, deadline: snapshot)
+
+
+def _failing(error: Exception) -> Any:
+    def status(_selection: Any, deadline: float) -> Any:
+        raise error
+
+    return SimpleNamespace(status=status)
+
+
+@pytest.mark.parametrize(("app", "expected"), [
+    (_app(_status()), True),
+    (_app(_status(devices=("a", "b"))), False),
+    (_app(_status(role="member")), False),
+    (_app(_status(source="unavailable")), None),
+    (_app(_status(), isolated=True), False),
+    (_app(None), False),
+    (_app(_failing(TailnetError("none", code="MEMBERSHIP_NOT_INITIALIZED"))), None),
+    (_app(_failing(TailnetError("down", code="AUTHORITY_UNAVAILABLE"))), None),
+    (_app(_failing(TimeoutError())), None),
+])
+def test_which_status_makes_a_device_the_sole_authority(app: Any, expected: bool | None) -> None:
+    assert sole_authority(app)("net") is expected
+    if expected:
+        assert sole_authority(app)("other") is False

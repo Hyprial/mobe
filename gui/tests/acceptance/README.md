@@ -50,7 +50,7 @@ env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
 - Concurrency: `test:acceptance` runs `node --test --test-concurrency=1 'tests/acceptance/**/*.acceptance.mjs'` (quoted so `/bin/sh` passes the recursive glob to Node's test runner). File-level execution is serialized (`--test-concurrency=1`) because source-mode `mobe gui` runs `npm run build` (`vite` with `emptyOutDir: true`) into the shared `gui/dist/` directory on every non-live launch, so running multiple acceptance files concurrently races on `gui/dist/assets`. Per-file isolated roots, ports, and homes are preserved so individual acceptance files can still be invoked standalone.
 - Driver filtering: set `MOBE_ACCEPTANCE_DRIVERS=contract-mock` or `MOBE_ACCEPTANCE_DRIVERS=daemon` to run one driver side; skipped legs/tests emit `NOT_RUN <name> <reason>`.
 
-The direct reply, group reply and latency scenarios send incoming Agent messages over local IPC without launching a harness. Only their isolated daemon processes set `MOBE_SENDER_AUTH_MODE=observe`, matching the polling control. These scenarios check message identity, delivery and rendering. The daemon sender tests cover session enforcement separately.
+The direct reply, group reply, remaining-unavailable and latency scenarios send incoming Agent messages over local IPC without launching a harness. Only their isolated daemon processes set `MOBE_SENDER_AUTH_MODE=observe`, matching the polling control. These scenarios check message identity, delivery and rendering. The daemon sender tests cover session enforcement separately.
 
 ## Reproduce group latency (#1284, #1286)
 

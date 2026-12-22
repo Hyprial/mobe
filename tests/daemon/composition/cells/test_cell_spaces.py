@@ -227,7 +227,7 @@ def test_a_uid_authority_cell_is_written_to_the_writer_owner_home(tmp_path: Any)
     cells.run_once()
     assert cells.dirty() == frozenset()
     (home,) = CellSpaces(fs).home_spaces("user:alice")
-    path = f"cells/agent/{cell.cell_id}.json"
+    path = f"cells/agent/alice/{cell.cell_id}.json"
     assert fs.document_authors(home.space_id, path) == ("user:alice",)
     assert json.loads(fs.read_text(home.space_id, path)[0])["authority"] == ALICE
     assert not any(info.owner.startswith("user:u.") for info in fs.spaces())

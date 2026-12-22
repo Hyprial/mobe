@@ -12,6 +12,34 @@ active, bound directory and returns the committed `{spaceId, name}` only after
 metadata readback. Creation, selection, invitations, membership, and deletion
 continue to use the stable UUID identity after a rename.
 
+## Registry rebuild
+
+The replicated directory metadata field `accountDefault` is `true` for the
+owner account's default organization and `false` for every other organization.
+Creation writes it; older organizations get it from the registry. A missing
+value means it was never recorded. It selects the registry type (`personal` or
+`group`) and changes nothing else.
+
+The registry is an index of the organization replicas. When the registry has no
+row for an active organization, a device of the directory and ACL owner
+registers it again with its original UUID. Devices of other members only
+restore their own member row. This is checked at sign-in, once after the daemon
+starts, and before a join address is published. Unfinished work is retried
+after one hour, doubling to at most one day; a finished check runs again after
+one day. Every check compares the active local seats with a fresh registry
+listing, so a row lost again is restored without a daemon restart.
+
+- A registered type wins over the field.
+- Without the field, the default organization is inferred only when exactly one
+  root organization uses the `same-account-auto` authority policy or still has
+  the name the daemon gave it. Otherwise unmarked organizations are not
+  registered and no new default organization is created; sign-in still succeeds.
+  An owned organization whose replica cannot be read yet has the same effect.
+- If another default organization is already registered, the original one stays
+  unregistered until the other is deleted.
+- A join that is committed locally succeeds when only the registry row is
+  missing. Other registry failures are still reported.
+
 ## Root authority policy
 
 New root organizations store `policy/authorities.json` in their bound ACL
@@ -27,18 +55,48 @@ the last entry fails with `LAST_AUTHORITY_REFUSED`. Concurrent changes
 reapply the selected additions and removals against the latest local
 document version. Membership and OrgFS access rights remain unchanged.
 
-## Org cell document
+## Cell documents
 
-The directory space holds the organization's cell at
-`cells/org/<c.id>.json`. Only the space owner may write, remove or move
-documents below `cells/org`; any other local writer gets `protected-path`.
-Nobody may move or rename `cells` or `cells/org`. Any member may create these
-two directories. Arriving updates are not refused by this rule, because a
-release without it may still send them.
+The directory space holds the organization's cell and its members' agent cells:
 
-The owner's device puts its own copy back when the document is missing or has
+| Path | Who may write, remove or move documents there |
+|---|---|
+| `cells/org/<c.id>.json` | the space owner |
+| `cells/agent/<owner>/<c.id>.json` | the user `<owner>`, the user name without `user:` |
+| `cells/agent/<c.id>.json` | any member; only older releases write here |
+
+Any other local writer gets `protected-path`. Any member may create `cells`,
+`cells/agent` and `cells/org`; nobody may move, rename or remove them, except
+that the space owner may remove an empty one while another directory has the
+same path. Arriving updates are not refused by these rules, because a release
+without them may still send them. Readers use a document only when every
+author is the writer in the table.
+
+The writer's device puts its own copy back when the document is missing or has
 another author, waiting longer each time up to 10 minutes. It leaves an
-undecodable document that only the owner wrote unchanged. It adopts a copy
+undecodable document that only the writer wrote unchanged.
+
+Two devices may each create the same path before they sync, which leaves two
+nodes with one path. Devices therefore read and write cell documents by node
+id. Of two documents they all use the one with the highest revision, then the
+latest update time, content and node id, and the writer removes the other. Of
+two directories they all put first the one the path's writer wrote last, then
+the smallest node id. Writers move their documents there. The path owner
+removes empty spares of `cells/agent/<owner>`, and the space owner those of the
+shared directories. A spare that still holds something is kept.
+
+An agent cell at the older path is merged when `<owner>` alone wrote it and the
+cell belongs to this device's user, and removed once the current document is
+written. Any other document there is left unchanged.
+
+A device that the Tailnet lists as the organization's only authority does not
+adopt a differing org cell: it writes its own copy at a higher revision. A
+sub-organization follows its root's Tailnet. With several authority devices, on
+a device that is not an authority, or without a Tailnet, the owner's devices
+adopt each other's copies. While the authority status cannot be read, a
+differing copy is neither adopted nor overwritten.
+
+For a retired org cell the owner's device first looks for evidence. It adopts a copy
 marked `retired` only when `directory/org.json`, written by the owner alone,
 says `deleted`. If the marker keeps another state for 10 minutes it writes its
 copy at a higher revision; if the marker cannot be read it waits. Document
