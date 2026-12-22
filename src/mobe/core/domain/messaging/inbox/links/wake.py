@@ -1,4 +1,8 @@
-"""Bounded recipient-online wake custody outside Presence and Inbox owners."""
+"""Bounded recipient-online wake custody outside Presence and Inbox owners.
+
+One effect-lane job handles all retained work and ends once none is left, so an
+idle coordinator waits for the next transition and never wakes on a timer.
+"""
 
 from __future__ import annotations
 
@@ -9,10 +13,16 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import uuid4
 
-from mobe.kernel import PortAdmission, PortCommandRejected
+from mobe.kernel import (
+    AdmissionResult,
+    EffectCompleted,
+    EffectRequest,
+    PortAdmission,
+    PortCommandRejected,
+)
 from mobe.core.runtime.ports.interface import (
     ActorOnlineTransition,
     PresenceProjection,
@@ -23,6 +33,9 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     PinnedEventClaim,
     WakeOutboxRecipientCommand,
 )
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost, EffectLane
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +74,14 @@ class _WakeIntent:
 class RecipientWakeCoordinator:
     """Coalesce online transitions and retain one exact Inbox mutation each.
 
-    Native RX and Presence only call :meth:`submit`, which never waits.  This
-    worker owns bounded retry/join custody. Overflow becomes one paged scan
+    Native RX and Presence only call :meth:`submit`, which never waits.  The
+    lane job owns bounded retry/join custody. Overflow becomes one paged scan
     intent rather than an unbounded recipient set.
+
+    ``_scheduled`` is true while a job will still look for work. The job clears it
+    in the same lock hold that finds none, so a later transition starts another
+    job. That job can wait beside one whose completion is not acknowledged yet,
+    hence the lane capacity of two.
     """
 
     def __init__(
@@ -73,6 +91,7 @@ class RecipientWakeCoordinator:
         recipients: _RecipientReader,
         presence: Callable[[], PresenceProjection],
         *,
+        actor_host: ActorHost,
         capacity: int = 128,
         page_size: int = 64,
         completion_timeout: float = 0.1,
@@ -99,13 +118,15 @@ class RecipientWakeCoordinator:
         self._scan_after: str | None = None
         self._scan_epoch = 0
         self._closing = False
-        self._closed = False
-        self._worker = threading.Thread(
-            target=self._run,
+        self._scheduled = False
+        self._jobs = 0
+        self._lane: EffectLane = actor_host.effect_lane(
             name="mobe-recipient-wake",
-            daemon=True,
+            execute=self._run,
+            complete=self._acknowledge,
+            capacity=2,
+            workers=1,
         )
-        self._worker.start()
 
     def submit(self, transition: ActorOnlineTransition) -> PortAdmission:
         """Nonblocking committed-transition admission."""
@@ -141,6 +162,7 @@ class RecipientWakeCoordinator:
 
     def _enqueue_locked(self, transition: ActorOnlineTransition) -> None:
         self._pending[transition.actor] = self._new_intent(transition)
+        self._schedule_locked()
         self._condition.notify_all()
 
     def _coalesce_locked(self, transition: ActorOnlineTransition) -> None:
@@ -169,34 +191,40 @@ class RecipientWakeCoordinator:
         self._overflow_generation = generation
         self._scan_after = None
         self._scan_epoch += 1
+        self._schedule_locked()
         self._condition.notify_all()
 
-    def _run(self) -> None:
+    def _schedule_locked(self) -> None:
+        if self._scheduled:
+            return
+        self._jobs += 1
+        admission = self._lane.submit(
+            EffectRequest(f"recipient-wake:{self._jobs}", 0, None)
+        )
+        self._scheduled = admission is AdmissionResult.ACCEPTED
+
+    def _acknowledge(self, completion: EffectCompleted[None]) -> AdmissionResult:
+        self._lane.acknowledge(completion.operation_id, completion.generation)
+        return AdmissionResult.ACCEPTED
+
+    def _run(self, _request: None) -> None:
         while True:
             with self._condition:
-                if (
-                    self._closing
-                    and not self._pending
-                    and self._overflow_generation is None
-                ):
-                    self._closed = True
+                intent = next(iter(self._pending.values()), None)
+                if intent is None and self._overflow_generation is None:
+                    self._scheduled = False
                     self._condition.notify_all()
                     return
-                intent = next(iter(self._pending.values()), None)
-                scan = intent is None and self._overflow_generation is not None
-                if intent is None and not scan:
-                    self._condition.wait(0.05)
-                    continue
             if intent is not None:
                 try:
                     self._settle(intent)
-                except Exception:
+                except BaseException:
                     logger.exception("recipient wake settlement failed")
                     self._wait_retry()
             else:
                 try:
                     self._recover_overflow()
-                except Exception:
+                except BaseException:
                     logger.exception("recipient wake overflow recovery failed")
                     self._wait_retry()
 
@@ -354,17 +382,17 @@ class RecipientWakeCoordinator:
             self._condition.wait(0.01)
 
     def close(self, timeout: float = 5.0) -> bool:
-        deadline = time.monotonic() + max(0.0, timeout)
+        """Refuse new transitions, then wait for the retained ones to settle.
+
+        The lane stops admission at once, so a job that outlives the timeout still
+        settles its work and ends the worker without another call.
+        """
+
         with self._condition:
             self._closing = True
+            self._lane.stop()
             self._condition.notify_all()
-            while not self._closed:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._condition.wait(remaining)
-        self._worker.join(max(0.0, deadline - time.monotonic()))
-        return not self._worker.is_alive()
+        return self._lane.close(timeout)
 
     @property
     def pending_count(self) -> int:
