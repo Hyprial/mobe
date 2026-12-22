@@ -45,7 +45,7 @@ mobe agent model configure NAME --harness HARNESS --mode MODE --model MODEL_ID [
 ### 不在范围内
 
 - 用已保存连接（`--connection` 与 `--config-revision`）的旧方式不变，两项仍须成对提供。
-- 列出模型时，daemon 可能按现有规则注册或启动 Magpie，命令帮助要写明。启动许可由 #1872 决定。
+- 列出模型时，daemon 可能按现有规则注册或启动 Magpie，命令帮助要写明。[#1872 的启动许可规则](magpie-service-consent.md)保留了 CLI 的现有行为。
 - 不新增 daemon 方法。另一种做法是让 daemon 提供「准备」方法，它会多一条线上契约，而现有两个方法已经够用。
 - 保存选择不等于启动。启动仍用 `mobe agent start`，`--mode` 须与启动方式一致。
 

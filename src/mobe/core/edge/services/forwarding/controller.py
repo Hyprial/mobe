@@ -81,7 +81,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         environ: Mapping[str, str] | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
-        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> None:
         if not command:
@@ -108,7 +107,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             raise ValueError("forwarding sidecar up request must name an addressFile")
         self._timeout = timeout
         self._on_exit = on_exit
-        self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = admission_source
         self._dm_roster_source = dm_roster_source
         self._expose_capable = False
         self._mobile_expose_capable = False
@@ -170,7 +168,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         environ: Mapping[str, str],
         *,
         on_exit: Callable[[int], None] | None = None,
-        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> Self:
         try:
@@ -197,7 +194,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             up,
             environ=environ,
             on_exit=on_exit,
-            admission_source=admission_source,
             dm_roster_source=dm_roster_source,
         )
 

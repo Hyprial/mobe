@@ -121,7 +121,7 @@ def iter_lines() -> Iterator[str]:
         params={**revoke, "expectedRevision": 1, "reason": "missing confirmation"},
     )
     yield command("membership-status", requestId="r", params=None)
-    yield command("org-admission-fetch", requestId="r", params={"tailnetId": "org-space"})
+    yield command("dm-roster", requestId="roster", params={"tailnetId": "org-space"})
 
     yield command("status", extra=1)
     yield command("map-peer", peer="a", address="tcPlaceholder")
