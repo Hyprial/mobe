@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.runtime.ports import KeySpace, TransportControl
+from mobe.core.runtime.ports import KeySpace, TransportClosed, TransportControl
 
 from .conftest import open_session
 from .support import (
@@ -615,3 +615,124 @@ def test_a_malformed_endpoint_is_refused_and_leaves_the_session_untouched(listen
     keys = KeySpace()
     registration = listener.subscribe(keys.inbox_all(unique_actor("actor")), Collector())
     registration.close()
+
+
+def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
+    listener, impl: str
+) -> None:
+    """When the native session dies underneath, health reports closed on both transports.
+
+    Shared fields match identically; the only recorded difference is that
+    ``counters`` contains only ``zenoh_link_delete`` on python while rust also
+    includes ``map_peer_remap``. Closing the authority afterwards remains safe.
+    """
+
+    listener._native.close()
+
+    health = listener.session_health()
+    assert health["state"] == "closed"
+    assert health["closed"] is True
+    assert health["rebuilding"] is False
+    assert health["rebuildingSinceMs"] is None
+    assert health["degraded"] is False
+    assert health["recoveryAttempts"] == 0
+    assert health["recoveryLastError"] is None
+    assert health["generation"] == 0
+    expected_counters = (
+        {"map_peer_remap": 0, "zenoh_link_delete": 0}
+        if impl == "rust"
+        else {"zenoh_link_delete": 0}
+    )
+    assert health["counters"] == expected_counters
+
+    listener.close()
+
+
+@pytest.mark.parametrize(
+    ("call", "py_type", "py_match"),
+    [
+        (lambda s, k: s.put(k.inbox("actor", "m"), b"payload"), "ZError", "session closed"),
+        (
+            lambda s, k: s.get(k.custody_receipt("sender", "m"), timeout=0.5),
+            "ZError",
+            "session closed",
+        ),
+        (
+            lambda s, k: s.query(f"{k.prefix}/feed-read/device", b"req", timeout=0.5),
+            "ZError",
+            "session closed",
+        ),
+        (
+            lambda s, k: s.get_liveliness(k.actor_liveliness("actor"), timeout=0.5),
+            "ZError",
+            "session closed",
+        ),
+        (
+            lambda s, k: s.subscribe(k.inbox_all(unique_actor("a")), Collector()),
+            "RuntimeError",
+            "session closed and reopen failed",
+        ),
+        (
+            lambda s, k: s.declare_queryable(k.custody_receipt("sender", "m"), lambda _s: None),
+            "RuntimeError",
+            "transport query registrations are closing",
+        ),
+        (
+            lambda s, k: s.declare_query_handler(
+                f"{k.prefix}/feed-read/device", lambda _s, _p: []
+            ),
+            "RuntimeError",
+            "transport query registrations are closing",
+        ),
+        (
+            lambda s, k: s.declare_liveliness(k.actor_liveliness(unique_actor("a"))),
+            "RuntimeError",
+            "session closed and reopen failed",
+        ),
+        (
+            lambda s, k: s.observe_liveliness(
+                k.actor_liveliness(unique_actor("a")), Collector()
+            ),
+            "RuntimeError",
+            "session closed and reopen failed",
+        ),
+    ],
+    ids=[
+        "put",
+        "get",
+        "query",
+        "get_liveliness",
+        "subscribe",
+        "declare_queryable",
+        "declare_query_handler",
+        "declare_liveliness",
+        "observe_liveliness",
+    ],
+)
+def test_a_dead_native_session_fails_closed_for_data_and_declarations(
+    listener, impl: str, call, py_type: str, py_match: str
+) -> None:
+    """Data and declaration calls fail closed after the native session dies underneath.
+
+    Rust uniformly raises ``TransportClosed('session closed')`` for every
+    operation. Python leaks raw ``ZError('session closed')`` for data calls and
+    raises ``RuntimeError`` for declarations. Neither leaks authority
+    registration or pending slots, and authority close remains idempotent.
+    """
+
+    listener._native.close()
+
+    with pytest.raises(Exception) as raised:
+        call(listener, KeySpace())
+
+    if impl == "rust":
+        assert isinstance(raised.value, TransportClosed)
+        assert "session closed" in str(raised.value)
+    else:
+        assert type(raised.value).__name__ == py_type
+        assert py_match in str(raised.value)
+
+    projection = listener.projection()
+    assert projection.registrations == 0
+    assert projection.pending == 0
+    listener.close()
