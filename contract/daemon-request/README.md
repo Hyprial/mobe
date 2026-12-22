@@ -376,7 +376,8 @@ Reset. `agent.reset.preview({name})` and `agent.reset({operationId})` are a
 confirmation pair with the same binding and replay rules as destruction
 (300-second preview, one daemon epoch, caller, transport session and Agent
 incarnation; execute accepts only the `operationId` and answers
-`PREVIEW_STALE` when the Agent changed). The preview lists `clears`
+`PREVIEW_STALE` when the Agent changed, or when a reset would now remove other
+items than the preview listed). The preview lists `clears`
 (`harness`, `modelBindings`, `cwd`, `launchSpecs`, `harnessArgs`,
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
 `runtimeCapabilities`), led by `customDeny` and then `customAllow` when a

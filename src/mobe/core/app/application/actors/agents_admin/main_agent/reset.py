@@ -12,7 +12,9 @@
 # - Confirmation mirrors destroy: the preview issues an operationId bound to
 #   caller, transport session and the Agent incarnation; execute accepts only
 #   that id, refuses a changed incarnation with PREVIEW_STALE and replays a
-#   completed result.
+#   completed result.  The id is also bound to the removed items the preview
+#   listed: a custom rule or extra member that appeared since is refused the
+#   same way, so nothing is removed unseen; other cell edits do not matter.
 # - #1731 (2026-12-21): preview and result carry ``displayName`` with the
 #   meaning it has in ``agent.list`` (null when the owner set none), and list
 #   ``main`` as kept only for the main Agent.
@@ -36,6 +38,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from mobe.core.app.application.actors.cell_admin import adapter_members, check_agent_cell_update
@@ -80,6 +83,12 @@ def _removed(agent: Any, cell: dict[str, Any] | None) -> dict[str, list[str]]:
             "members": members}
 
 
+def _previewed_version(agent: Any, removed: dict[str, list[str]]) -> str:
+    """What a confirmation covers: this incarnation and the items listed as removed."""
+
+    return json.dumps([agent.entity_token, removed["cleared"], removed["members"]])
+
+
 class _Completed(Exception):
     def __init__(self, record: Any) -> None:
         self.record = record
@@ -114,7 +123,7 @@ class _AgentResetMixin:
         removed = _removed(agent, self._reset_cell(agent))
         record = self._agent_reset_previews().issue(
             spec, {"name": agent.actor}, caller=caller, session=session,
-            summary=SUMMARY, resource_version=agent.entity_token,
+            summary=SUMMARY, resource_version=_previewed_version(agent, removed),
         )
         return {"ok": True, "actor": agent.uri, "agent": agent.actor,
                 "displayName": agent.display_name, "main": agent.is_main,
@@ -131,11 +140,15 @@ class _AgentResetMixin:
         claimed = False
         try:
             current = self.agents.current(record.params["name"])
-            if current is None or current.entity_token != record.resource_version:
-                raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent incarnation changed; preview again")
+            version = None if current is None else _previewed_version(
+                current, _removed(current, self._reset_cell(current)))
+            if version != record.resource_version:
+                raise DaemonRequestError(
+                    ipc_errors.PREVIEW_STALE,
+                    "the Agent or what this reset removes changed since the preview; preview again")
             self._refuse_unready_reset(current)
             receipt = registry.claim(spec, params, caller=caller, session=session,
-                                     resource_version=current.entity_token,
+                                     resource_version=version,
                                      expected_digest=record.params_digest)
             if receipt.completed:
                 raise _Completed(receipt)

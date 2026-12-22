@@ -16,7 +16,7 @@ import pytest
 
 from mobe.core.app.composition.cells.reconcile import member_launch_policy
 from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.application.actors.main_agent.test_reset import (
     call,
     reset,
@@ -131,3 +131,29 @@ def test_the_main_agent_has_no_deny_rule_after_a_reset(app):
     reset(app, "worker")
     start_claude(app)
     assert effective(app) == {"allowedTools": ALLOW}
+
+
+@pytest.mark.parametrize(("rules", "extra", "listed"), [
+    ({"allow": ALLOW, "deny": STRICTER}, (), "customDeny"),
+    ({"allow": ALLOW, "deny": DENY}, ("worker-codex",), "worker-codex"),
+], ids=["deny", "member"])
+def test_a_removal_the_preview_did_not_show_needs_a_new_preview(app, rules, extra, listed):
+    call(app, "agent.create", {"name": "worker"})
+    arrange(app, {"allow": ALLOW, "deny": DENY})
+    params = {"operationId": call(app, "agent.reset.preview", {"name": "worker"})["operationId"]}
+    arrange(app, rules, extra=extra)
+    before = call(app, "agent.cell.get", {"name": "worker"})["cell"]
+    with pytest.raises(DaemonRequestError) as caught:
+        call(app, "agent.reset", params)
+    assert caught.value.code == "PREVIEW_STALE"
+    assert call(app, "agent.cell.get", {"name": "worker"})["cell"] == before
+    preview, result = reset(app, "worker")
+    assert listed in [*preview["clears"], *preview["removedMembers"]]
+    assert result["cleared"] == preview["clears"] and result["removedMembers"] == preview["removedMembers"]
+
+
+def test_seeded_rules_added_after_the_preview_do_not_make_it_stale(app):
+    call(app, "agent.create", {"name": "worker"})
+    params = {"operationId": call(app, "agent.reset.preview", {"name": "worker"})["operationId"]}
+    arrange(app, {"allow": ALLOW, "deny": DENY})
+    assert call(app, "agent.reset", params)["reset"] is True

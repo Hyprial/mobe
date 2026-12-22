@@ -126,3 +126,13 @@ def test_a_predictable_failure_is_refused_before_any_change(app, monkeypatch, br
     assert call(app, "agent.reset", params)["reset"] is True
     assert touched == ["stop", "bindings"]
     assert app.agents.require("worker").model is None
+
+
+@posix_modes
+def test_a_completed_reset_replays_although_the_agent_is_no_longer_ready(app, monkeypatch):
+    configured(app, "worker")
+    params = {"operationId": call(app, "agent.reset.preview", {"name": "worker"})["operationId"]}
+    done = call(app, "agent.reset", params)
+    open_workspace(app, "worker", monkeypatch)
+    unreachable_org_source(app, "worker", monkeypatch)
+    assert call(app, "agent.reset", params) == done
