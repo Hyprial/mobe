@@ -18,11 +18,13 @@
 # - ``execute_mailbox_close`` pauses polling and atomically flips local state
 #   to ``closing`` under ``mailbox_space_lock`` before invoking
 #   ``close_mailbox(mailbox_id)``, preventing close-vs-issue races.
+# - A saved mailbox is reused only after the issuer confirms it is open
+#   (2026-12-21); issuer and local failures carry ``{phase, reason}``.
 """Org-cell join-request policy, public address read, and actor-safe transitions."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -30,13 +32,16 @@ import json
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mobe.core.runtime.ports import Scope, TailnetRow
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
+    MailboxCapabilityMissing,
+    MailboxError,
     MailboxNotLoggedIn,
+    MailboxPrincipalMismatch,
     ORG_META_DOC,
     RESOURCE_DIRECTORY_ALL,
     RESOURCE_ORG_MEMBERS,
@@ -53,7 +58,10 @@ from .address import (
     validate_org_id,
     validate_org_name,
 )
-from .ports import MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts
+from .invitations.upkeep import INVITE_PREFIX, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing
+from .ports import (
+    MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, mailbox_failure_cause,
+)
 from .store import (
     MailboxStoreError,
     mailbox_space_lock,
@@ -61,8 +69,12 @@ from .store import (
     write_private_mailbox,
 )
 
+if TYPE_CHECKING:
+    from ..service import OrgNetworkError
+
 _NON_ACTIVE_STATES = frozenset({"creating", "partial", "deleted"})
 _POLICY_OP_TIMEOUT_SECONDS = 30.0
+_PROBE_SECONDS = 10.0
 _POLICY_OP_GUARD = threading.Lock()
 _POLICY_OP_LOCKS: dict[str, list[Any]] = {}
 
@@ -394,12 +406,75 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestP
     )
 
 
-def create_request_mailbox(ports: RequestMailboxPorts, local_id: str) -> MailboxCreated:
-    """Translate definite creation refusals for both private and public mailboxes."""
+def mailbox_failure(log: Callable[..., None], operation: str, error: Exception) -> OrgNetworkError:
+    """Turn a failed mailbox step into its declared error and record the cause without its text."""
+    from ..service import OrgNetworkError
+
+    if isinstance(error, MailboxNotLoggedIn):
+        return OrgNetworkError(ipc_errors.IDENTITY_UNBOUND, "sign in again to the mailbox deployment")
+    if isinstance(error, MailboxPrincipalMismatch):
+        return OrgNetworkError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
+    phase, reason = mailbox_failure_cause(error)
+    unexpected = {"errorClass": type(error).__name__} if phase == "daemon" else {}
+    log("warn", "org", "org.mailbox.failed", operation=operation, phase=phase, reason=reason, **unexpected)
+    if phase in ("local-state", "daemon"):
+        text = f"This device could not process the request mailbox ({phase}: {reason}). Retry or run 'mobe doctor'."
+    else:
+        text = f"The invitation and request service is unavailable ({phase}: {reason}). Try again later."
+    return OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, text, {"phase": phase, "reason": reason})
+
+
+def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
+    """Ask the issuer before reusing a saved mailbox; an unanswered question raises."""
+
+    try:
+        ports.mailbox.list_requests(mailbox_id, limit=1, timeout=_PROBE_SECONDS)
+    except MailboxCapabilityMissing as error:
+        if error.detail != "capability-missing":
+            raise
+        return False
+    except MailboxError as error:
+        if not mailbox_is_gone(error):
+            raise
+        return False
+    return True
+
+
+def obtain_mailbox(service: Any, ports: RequestMailboxPorts, local_id: str, issuer: str) -> str | None:
+    """The saved mailbox if the issuer still has it open; a closed one is left for ``replace_mailbox``."""
+
+    found = _lookup_recovered(ports, local_id, issuer)
+    if found is None or releasing(service._home, found) or not _mailbox_is_open(ports, found):
+        return None
+    return found
+
+
+def replace_mailbox(service: Any, ports: RequestMailboxPorts, local_id: str) -> MailboxCreated:
+    """Create a mailbox, then forget the closed one it replaces.
+
+    The old record is dropped only after a successful create, so a refused
+    create leaves the mailbox recognisably closed for the next attempt.
+    """
+
+    stale = ports.mailbox.lookup_mailbox_for_org(local_id)
+    created = create_request_mailbox(service, ports, local_id)
+    if stale is not None and stale.mailbox_id != created.mailbox_id and not releasing(service._home, stale.mailbox_id):
+        forget_closed_mailbox(service._home, ports, local_id.removeprefix(INVITE_PREFIX), stale.mailbox_id)
+    return created
+
+
+def create_request_mailbox(service: Any, ports: RequestMailboxPorts, local_id: str) -> MailboxCreated:
+    """Create a mailbox, releasing an idle one first when the account has none left."""
     from ..service import OrgNetworkError
 
     try:
-        return ports.mailbox.create_mailbox(local_id)
+        try:
+            return ports.mailbox.create_mailbox(local_id)
+        except MailboxCapacityReached:
+            now_ms = int(service._now().timestamp() * 1000)
+            if not reclaim_one(service._home, ports, service._log, now_ms):
+                raise
+            return ports.mailbox.create_mailbox(local_id)
     except MailboxCapacityReached:
         raise OrgNetworkError(
             ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
@@ -426,7 +501,7 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
     issuer = _resolve_deployed_issuer(service, ports)
     now_ms = int(time.time() * 1000)
     try:
-        recovered_id = _lookup_recovered(ports, plan.space_id, issuer)
+        recovered_id = obtain_mailbox(service, ports, plan.space_id, issuer)
         if recovered_id is not None:
             with mailbox_space_lock(service._home, plan.space_id):
                 write_private_mailbox(
@@ -445,13 +520,14 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
             private is not None
             and private["state"] == "active"
             and private["issuer"] == issuer
+            and _mailbox_is_open(ports, private["mailboxId"])
         ):
             return issuer, private["mailboxId"]
-        created = create_request_mailbox(ports, plan.space_id)
+        created = replace_mailbox(service, ports, plan.space_id)
         created_issuer = validate_issuer(created.issuer)
         mailbox_id = validate_mailbox_id(created.mailbox_id)
         if created_issuer != issuer:
-            raise OrgNetworkError("AUTHORITY_UNREACHABLE", "mailbox creation returned unexpected issuer")
+            raise OrgNetworkError(ipc_errors.IDENTITY_CONFLICT, "mailbox creation returned unexpected issuer")
         with mailbox_space_lock(service._home, plan.space_id):
             write_private_mailbox(
                 service._home,
@@ -463,14 +539,10 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
                 now_ms=now_ms,
             )
         return created_issuer, mailbox_id
-    except MailboxNotLoggedIn:
-        raise OrgNetworkError(ipc_errors.IDENTITY_UNBOUND, "sign in again to the mailbox deployment") from None
     except OrgNetworkError:
         raise
-    except MailboxStoreError as error:
-        raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
     except Exception as error:  # noqa: BLE001
-        raise OrgNetworkError("AUTHORITY_UNREACHABLE", "mailbox creation failed") from error
+        raise mailbox_failure(service._log, "open-requests", error) from None
 
 
 def execute_mailbox_close(service: Any, plan: RequestPolicyPlan) -> None:
@@ -486,7 +558,7 @@ def execute_mailbox_close(service: Any, plan: RequestPolicyPlan) -> None:
         with mailbox_space_lock(service._home, plan.space_id):
             private = read_private_mailbox(service._home, plan.space_id)
     except MailboxStoreError as error:
-        raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
+        raise mailbox_failure(service._log, "close-requests", error) from None
 
     mailbox_id = (
         private["mailboxId"]
@@ -527,7 +599,7 @@ def execute_mailbox_close(service: Any, plan: RequestPolicyPlan) -> None:
     except OrgNetworkError:
         raise
     except Exception as error:  # noqa: BLE001
-        raise OrgNetworkError("AUTHORITY_UNREACHABLE", "mailbox close failed") from error
+        raise mailbox_failure(service._log, "close-requests", error) from None
 
 
 def commit_request_policy_set(
