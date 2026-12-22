@@ -78,6 +78,32 @@ def test_drops_an_owner_that_borrows_a_module_host():
     gc.collect()
 """
 
+MODULE_HOST_CLOSED_BY_A_FINALIZER_MEANWHILE = DROPPED + """
+import threading
+from tests.support.engine_guard import own_for_module
+
+started, closing, closed = threading.Event(), threading.Event(), threading.Event()
+
+class SlowOwner(Owner):
+    def close(self):
+        started.set()
+        assert closing.wait(10)
+        super().close()
+        closed.set()
+
+class ClosesFirst:
+    def shutdown(self, timeout):
+        closing.set()
+        return closed.wait(10)
+
+def test_drops_an_owner_whose_finalizer_overlaps_the_module_close():
+    owners = [SlowOwner(module_actor_host_registry)]
+    own_for_module(ClosesFirst())
+    dropper = threading.Thread(target=owners.clear)
+    dropper.start()
+    dropper.join()
+    assert started.wait(10)
+"""
 HELD_HOST = """
 import threading
 import time
@@ -148,7 +174,7 @@ def test_a_finalizer_is_not_a_close_whenever_it_runs(tmp_path: Path, text: str) 
     assert "test_dropped.py left 1 actor engine(s) without a successful shutdown" in result.stdout
 
 
-@pytest.mark.parametrize("text", [OWNER_CLOSED, MODULE_HOST_CLOSED_EARLY])
+@pytest.mark.parametrize("text", [OWNER_CLOSED, MODULE_HOST_CLOSED_EARLY, MODULE_HOST_CLOSED_BY_A_FINALIZER_MEANWHILE])
 def test_a_finalizer_after_or_for_a_real_owner_is_no_leak(tmp_path: Path, text: str) -> None:
     result = _session(tmp_path, {"test_owned.py": text})
     assert result.returncode == 0, result.stdout

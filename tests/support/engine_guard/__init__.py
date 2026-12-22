@@ -28,7 +28,9 @@ owner is garbage collected before the count, so accepting it made one unclosed
 fixture pass or fail with the order of the tests.  Such an engine is reported
 like one that was never shut down, whenever the collector ran.  A host the
 module owns (``own_for_module``) has an owner, so an early close by a finalizer
-is only early.
+is only early.  Such a host stays listed until the guard has closed it: a
+finalizer thread may be closing it at that moment, and was reported as a leak
+when the list was emptied first (#1923).
 
 Decision: a host from ``tests.support.actor_hosts.new_actor_host`` belongs to
 the module (``own_for_module``) and is closed before the count, because its
@@ -103,7 +105,6 @@ def _close_module_hosts() -> dict[str, Any] | None:
     """Close the hosts the module owns; say how long that took and what was slow."""
 
     hosts = _MODULE_HOSTS[:]
-    _MODULE_HOSTS.clear()
     if not hosts:
         return None
     limit, longest, stacks = CLOSE_SECONDS, 0.0, []
@@ -119,6 +120,7 @@ def _close_module_hosts() -> dict[str, Any] | None:
         longest = max(longest, time.monotonic() - started)
         if not done:
             limit = LEFTOVER_SECONDS
+    del _MODULE_HOSTS[: len(hosts)]
     return {"hosts": len(hosts), "seconds": round(longest, 3), "stacks": stacks}
 
 
