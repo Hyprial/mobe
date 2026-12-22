@@ -620,16 +620,6 @@ func ValidateResult(op string, data []byte) error {
 			return fail("BAD_REQUEST")
 		}
 		return nil
-	case admissionFetchOp:
-		var result AdmissionFetchResult
-		if err := decodeParams(data, &result); err != nil {
-			return err
-		}
-		if !ID(result.TailnetID, 1024) || !ID(result.SpaceID, 1024) || !ID(result.AuthorityDeviceID, 1024) ||
-			len(result.Description) == 0 || result.Description[0] != '{' {
-			return fail("BAD_REQUEST")
-		}
-		return nil
 	case "invite-decisions":
 		var out InviteDecisionsResult
 		if decodeFields(data, &out, true) != nil || !validInviteDecisionsResult(out) {
@@ -689,7 +679,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, admissionFetchOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp:
+	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp:
 		return true
 	}
 	return false
@@ -734,7 +724,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", previewOp, confirmOp, admissionFetchOp, dmRosterOp, memberSigningKeyOp:
+		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", previewOp, confirmOp, dmRosterOp, memberSigningKeyOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
@@ -783,8 +773,6 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		p = &ShutdownParams{}
 	case "tailnet-forget":
 		p = &ForgetParams{}
-	case admissionFetchOp:
-		p = &AdmissionFetchParams{}
 	case dmRosterOp:
 		p = &DMRosterParams{}
 	case signingKeySetOp:

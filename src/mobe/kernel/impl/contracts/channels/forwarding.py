@@ -81,7 +81,6 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "roster-fetch": MembershipBudget(35.0, ("roster-fetch",)),
     "member-announce": MembershipBudget(35.0, ("member-announce",)),
     "member-revoke": MembershipBudget(35.0, ("member-revoke",)),
-    "org-admission-fetch": MembershipBudget(35.0, ("org-admission-fetch",)),
     "dm-roster": MembershipBudget(35.0, ("dm-roster",)),
     "dm-seal": MembershipBudget(10.0, ("dm-seal",)),
     "dm-open": MembershipBudget(10.0, ("dm-open",)),

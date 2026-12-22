@@ -82,20 +82,24 @@ def changed_files(*paths):
 def test_tailcat_command_generation_is_limited_to_one_corpus():
     assert REGISTRY['tailcat-invalid-commands'] == {
         'outputs': ['contract/sidecar-tailcat/golden/invalid-commands.jsonl'],
-        'sources': ['scripts/verify/generate_tailcat_invalid_commands.py'],
+        'sources': ['scripts/verify/generate_tailcat_invalid_commands.py', 'contract/sidecar-tailcat/golden/commands.jsonl'],
     }
 
 
 def test_tailcat_generator_rebuilds_the_missing_corpus(tmp_path):
     spec = REGISTRY['tailcat-invalid-commands']
-    source, = spec['sources']
     output, = spec['outputs']
-    script = tmp_path / source
-    script.parent.mkdir(parents=True)
-    shutil.copyfile(ROOT / source, script)
+    for source in spec['sources']:
+        (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / source, tmp_path / source)
+    script = tmp_path / 'scripts/verify/generate_tailcat_invalid_commands.py'
     command = [sys.executable, '-I', str(script)]
     subprocess.run([*command, '--write'], cwd=tmp_path, check=True)
-    assert (tmp_path / output).read_bytes() == (ROOT / output).read_bytes()
+    generated = (tmp_path / output).read_bytes()
+    assert generated == (ROOT / output).read_bytes()
+    assert b'org-admission-' not in generated
+    roster, = (json.loads(line) for line in generated.splitlines() if b'"dm-roster"' in line)
+    assert roster['params'] == {'tailnetId': 'org-space'}
     subprocess.run(command, cwd=tmp_path, check=True)
     (tmp_path / output).write_bytes(b'{}\n')
     assert subprocess.run(command, cwd=tmp_path).returncode == 1

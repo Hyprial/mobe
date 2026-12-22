@@ -17,7 +17,6 @@
 {"v":8,"event":"state","state":"Running","serverPublic":"nodekey:a","clientPublic":"nodekey:b","peers":[{"peer":"dev-alice-laptop","localPort":51023}]}
 {"v":8,"event":"peer-mapped","requestId":"request-map-peer","peer":"dev-alice-laptop","localPort":51023}
 {"v":8,"event":"membership-result","op":"roster-fetch","data":{}}
-{"v":8,"event":"membership-result","requestId":"description","op":"org-admission-fetch","data":{"tailnetId":"org-space","spaceId":"org-space","authorityDeviceId":"owner-device","description":null}}
 {"v":8,"event":"readiness","readiness":{"sidecar":true,"control":true}}
 {"v":8,"event":"membership-changed","requestId":"not-an-event","tailnetId":"space","revision":1,"code":null}
 {"v":8,"event":"mobile-exposed","port":7449,"target":"local:0123456789abcdef0123456789abcdef","proxyProtocol":"v2"}

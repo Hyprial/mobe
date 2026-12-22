@@ -9,7 +9,7 @@
   },
   "tailcat-invalid-commands": {
     "outputs": ["contract/sidecar-tailcat/golden/invalid-commands.jsonl"],
-    "sources": ["scripts/verify/generate_tailcat_invalid_commands.py"]
+    "sources": ["scripts/verify/generate_tailcat_invalid_commands.py", "contract/sidecar-tailcat/golden/commands.jsonl"]
   },
   "gui": {
     "outputs": [
