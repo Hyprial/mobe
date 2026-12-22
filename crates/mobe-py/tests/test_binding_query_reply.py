@@ -180,3 +180,18 @@ def test_session_health_generation_counts_replacements(authorities):
         assert owner.session_health()["generation"] == 1
         owner.reconfigure_connect(())
         assert owner.session_health()["generation"] == 2
+
+
+def test_reconfigure_rebinds_while_a_peer_has_not_completed_the_handshake(authorities):
+    owner, _, _ = authorities
+    assert owner.session_health()["generation"] == 0
+    with socket.socket() as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.listen()
+        peer.settimeout(5)
+        endpoint = f"tcp/127.0.0.1:{peer.getsockname()[1]}"
+        owner.reconfigure_connect((endpoint,))
+        assert owner.session_health()["generation"] == 1
+        with closing(peer.accept()[0]):
+            owner.reconfigure_connect(())
+            assert owner.session_health()["generation"] == 2

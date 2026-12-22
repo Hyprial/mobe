@@ -3,6 +3,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::deadline::lock_before;
 use crate::{
     HealthSnapshot, Session, SessionFactory, SessionState, Sink, TransportConfig, TransportError,
     TransportEvent, TransportResult, TransportSample,
@@ -12,7 +13,6 @@ mod close;
 mod data;
 mod replay;
 
-use close::lock_before;
 use data::{ForegroundRebuild, DEFAULT_LOCK_WAIT};
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
@@ -115,6 +115,7 @@ struct Inner {
     config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
     session: Option<Arc<dyn Session>>,
+    retiring_session: Option<Arc<dyn Session>>,
     state: SessionState,
     generation: u64,
     recovery_attempts: u32,
@@ -175,6 +176,7 @@ impl SessionOwner {
                     config,
                     factory,
                     session: Some(session),
+                    retiring_session: None,
                     state: SessionState::Open,
                     generation: INITIAL_SESSION_GENERATION,
                     recovery_attempts: 0,
@@ -477,13 +479,14 @@ impl SessionOwner {
             (
                 Arc::clone(&inner.factory),
                 inner.config.clone(),
-                inner.session.take(),
+                inner.retire_session(),
                 inner.generation,
             )
         };
 
-        if let Some(session) = old_session {
-            let _ = factory.close(session, Some(Duration::from_secs(5)));
+        if let Err(error) = self.finish_retiring_session(factory.as_ref(), old_session, generation) {
+            self.fail_foreground_rebuild(generation, error.clone())?;
+            return Err(error);
         }
 
         let candidate_error = match factory.open(&config) {
@@ -539,19 +542,22 @@ impl SessionOwner {
             if background && inner.state != SessionState::Degraded {
                 return Ok(());
             }
+            if inner.state == SessionState::Rebuilding && inner.retiring_session.is_some() {
+                return Err(unavailable());
+            }
             inner.state = SessionState::Rebuilding;
             (
                 Arc::clone(&inner.factory),
                 inner.config.clone(),
-                inner.session.take(),
+                inner.retire_session(),
                 inner.generation,
             )
         };
 
-        if let Some(session) = old_session {
-            let _ = factory.close(session, Some(Duration::from_secs(5)));
-        }
-        let session = match factory.open(&config) {
+        let session = match self
+            .finish_retiring_session(factory.as_ref(), old_session, generation)
+            .and_then(|()| factory.open(&config))
+        {
             Ok(session) => session,
             Err(error) => {
                 let mut inner = lock_poison(&self.shared.inner);

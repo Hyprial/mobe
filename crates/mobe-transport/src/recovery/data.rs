@@ -3,15 +3,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::close::{lock_before, remaining};
+use super::close::SESSION_CLOSE_BUDGET;
 use super::{ensure_accepting, lock_poison, short_error, validate_rebuild, Inner, SessionOwner};
+use crate::deadline::{lock_before, remaining};
 use crate::{
     Session, SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent,
     TransportResult, TransportSample,
 };
 
 pub(super) const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30);
-const REOPEN_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(super) struct ForegroundRebuild {
@@ -51,7 +51,7 @@ impl Inner {
 struct Reopen {
     factory: Arc<dyn SessionFactory>,
     config: TransportConfig,
-    old_session: Arc<dyn Session>,
+    old_session: Option<Arc<dyn Session>>,
     generation: u64,
 }
 
@@ -123,16 +123,16 @@ impl SessionOwner {
         let reopen = Reopen {
             factory: Arc::clone(&inner.factory),
             config: inner.config.clone(),
-            old_session: inner.session.take().ok_or(TransportError::Closed)?,
+            old_session: inner.retire_session(),
             generation,
         };
         let rebuild = inner.begin_foreground_rebuild();
         drop(inner);
         if let Err(error) = spawn(self.clone(), reopen) {
-            self.fail_reopen(
+            self.fail_foreground_rebuild(
                 generation,
                 TransportError::Native(format!("could not start session reopen worker: {error}")),
-            );
+            )?;
         }
         rebuild.wait(end)
     }
@@ -144,11 +144,13 @@ impl SessionOwner {
             .map(drop)
     }
 
-    fn fail_reopen(&self, generation: u64, error: TransportError) {
+    pub(super) fn fail_foreground_rebuild(
+        &self,
+        generation: u64,
+        error: TransportError,
+    ) -> TransportResult<()> {
         let mut inner = lock_poison(&self.shared.inner);
-        if validate_rebuild(&inner, generation).is_err() {
-            return;
-        }
+        validate_rebuild(&inner, generation)?;
         inner.state = SessionState::Degraded;
         inner.recovery_attempts = 0;
         inner.recovery_last_error = Some(short_error(&error));
@@ -156,6 +158,7 @@ impl SessionOwner {
         inner.finish_foreground_rebuild(Err(error));
         drop(inner);
         self.start_recovery_worker();
+        Ok(())
     }
 
     fn run_reopen(&self, reopen: Reopen) {
@@ -165,21 +168,20 @@ impl SessionOwner {
             old_session,
             generation,
         } = reopen;
-        let _ = factory.close(old_session, Some(REOPEN_CLOSE_BUDGET));
-        if validate_rebuild(&lock_poison(&self.shared.inner), generation).is_err() {
-            return;
-        }
-        let session = match factory.open(&config) {
+        let session = match self
+            .finish_retiring_session(factory.as_ref(), old_session, generation)
+            .and_then(|()| factory.open(&config))
+        {
             Ok(session) => session,
             Err(error) => {
-                self.fail_reopen(generation, error);
+                let _ = self.fail_foreground_rebuild(generation, error);
                 return;
             }
         };
         let mut inner = lock_poison(&self.shared.inner);
         if validate_rebuild(&inner, generation).is_err() {
             drop(inner);
-            let _ = factory.close(session, Some(REOPEN_CLOSE_BUDGET));
+            let _ = factory.close(session, Some(SESSION_CLOSE_BUDGET));
             return;
         }
         inner.install_open_session(session, TransportEvent::SessionReopened);

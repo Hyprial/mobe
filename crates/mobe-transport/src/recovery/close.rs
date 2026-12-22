@@ -1,9 +1,26 @@
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
-use std::thread;
+// A rebuild retains the usual 5-second close attempt, then waits within an
+// 11-second total budget. Zenoh 1.9.0 allows 10 seconds for native close. The
+// extra second covers worker scheduling and shutdown of local callback workers.
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::SessionOwner;
-use crate::{SessionState, TransportError, TransportEvent, TransportResult};
+use super::{lock_poison, validate_rebuild, Inner, SessionOwner};
+use crate::deadline::{lock_before, remaining};
+use crate::{
+    Session, SessionFactory, SessionState, TransportError, TransportEvent, TransportResult,
+};
+
+pub(super) const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
+const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
+
+impl Inner {
+    pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
+        if let Some(session) = self.session.take() {
+            self.retiring_session = Some(session);
+        }
+        self.retiring_session.clone()
+    }
+}
 
 impl SessionOwner {
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
@@ -28,7 +45,10 @@ impl SessionOwner {
                     .unwrap_or_else(PoisonError::into_inner);
                 inner = next;
             }
-            inner.session.clone()
+            inner
+                .session
+                .clone()
+                .or_else(|| inner.retiring_session.clone())
         };
         if let Some(session) = session {
             session.close(Some(remaining(end)?))?;
@@ -36,33 +56,36 @@ impl SessionOwner {
         remaining(end)?;
         let mut inner = lock_before(&self.shared.inner, end)?;
         inner.session = None;
+        inner.retiring_session = None;
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
         Ok(())
     }
-}
 
-pub(super) fn remaining(end: Instant) -> TransportResult<Duration> {
-    end.checked_duration_since(Instant::now())
-        .filter(|duration| !duration.is_zero())
-        .ok_or(TransportError::Timeout)
-}
-
-pub(super) fn lock_before<T>(mutex: &Mutex<T>, end: Instant) -> TransportResult<MutexGuard<'_, T>> {
-    loop {
-        match mutex.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                thread::sleep(remaining(end)?.min(Duration::from_millis(1)));
+    pub(super) fn finish_retiring_session(
+        &self,
+        factory: &dyn SessionFactory,
+        session: Option<Arc<dyn Session>>,
+        generation: u64,
+    ) -> TransportResult<()> {
+        if let Some(session) = session {
+            let end = Instant::now() + REBUILD_CLOSE_BUDGET;
+            match factory.close(Arc::clone(&session), Some(SESSION_CLOSE_BUDGET)) {
+                Err(TransportError::Timeout) => factory.close(session, Some(remaining(end)?))?,
+                result => result?,
             }
         }
+        let mut inner = lock_poison(&self.shared.inner);
+        validate_rebuild(&inner, generation)?;
+        inner.retiring_session = None;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::{mpsc, Arc};
+    use std::thread;
 
     use super::*;
     use crate::{session::ZenohSessionFactory, TransportConfig};

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod config;
+mod deadline;
 pub mod diagnostics;
 mod events;
 mod keys;
