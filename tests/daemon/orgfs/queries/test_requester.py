@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import threading
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode
 from mobe.core.runtime.ports.transport.presence import ActorOnlineTransition
 
 from ..binding.support import seed
-from .support import KEYS, Serving, wait_until
+from .support import KEYS, Serving, background, wait_until
 
 ABSENT = "11111111-1111-4111-8111-111111111111"
 SPACES = 12
@@ -230,3 +231,95 @@ def test_a_pause_that_began_with_absence_but_now_has_another_cause_stays(asking:
     assert _held(asking, space)
     asking.runtime._apply_announce("node-b", {"spaces": [{"spaceId": space}]})  # noqa: SLF001
     assert _held(asking, space)
+
+
+def _announce(asking: Serving, space: str) -> None:
+    asking.runtime._apply_announce("node-b", {"spaces": [{"spaceId": space}]})  # noqa: SLF001
+
+
+@pytest.mark.parametrize(("first", "rest"), [
+    ("direct", "busy"), ("no-holder-online", "no-holder-online"), ("busy", "busy"),
+    ("no-holder-online", "busy"), ("no-holder-online", "unavailable"),
+])
+def test_an_announce_ends_a_pause_only_while_absence_is_its_cause(asking: Serving, first: str, rest: str) -> None:
+    space = asking.space("team")
+    sync = asking.runtime._meshes[space]  # noqa: SLF001
+    seen: list[str] = []
+    if first == "direct":
+        asking.wire.on_query = _refuse("no-holder-online", [])
+        with pytest.raises(SyncError):
+            sync.sync_from("node-b")
+    asking.wire.on_query = lambda key, payload: _refuse(rest if seen or first == "direct" else first, seen)(key, payload)
+    _pull_until_settled(asking, space)
+    assert _held(asking, space)
+    _announce(asking, space)
+    assert _held(asking, space) is (rest != "no-holder-online")
+    wait_until(sync.idle)
+
+
+def test_an_announce_while_the_absence_that_starts_a_pause_is_recorded_ends_it(
+    asking: Serving, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    space = asking.space("team")
+    sync = asking.runtime._meshes[space]  # noqa: SLF001
+    health = sync._supplier_sync_local_health  # noqa: SLF001
+    held, release = threading.Event(), threading.Event()
+    record = health.record_failure_detail
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        outcome = record(*args, **kwargs)
+        if outcome.hold_started:
+            held.set()
+            assert release.wait(5)
+        return outcome
+
+    monkeypatch.setattr(health, "record_failure_detail", recording)
+    asking.wire.on_query = _refuse("no-holder-online", [])
+    try:
+        assert sync.schedule_sync_from("node-b")
+        assert held.wait(5) and health.hold_remaining("node-b") > 0
+        _announce(asking, space)
+    finally:
+        release.set()
+    wait_until(sync.idle)
+    assert health.hold_remaining("node-b") == 0 and health.failure_count("node-b") == 0
+
+
+def test_an_announce_beside_a_busy_answer_never_clears_a_pause_for_busy(
+    asking: Serving, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    space = asking.space("team")
+    sync = asking.runtime._meshes[space]  # noqa: SLF001
+    health = sync._supplier_sync_local_health  # noqa: SLF001
+    answering, release, checked, finish = (threading.Event() for _ in range(4))
+    seen: list[str] = []
+
+    def reply(key: str, payload: bytes) -> Any:
+        if len(seen) == 2:
+            answering.set()
+            assert release.wait(5)
+        return _refuse("no-holder-online" if len(seen) < 2 else "busy", seen)(key, payload)
+
+    forget = health.forget
+
+    def forgetting(node: str) -> None:
+        checked.set()
+        assert finish.wait(5)
+        forget(node)
+
+    monkeypatch.setattr(health, "forget", forgetting)
+    asking.wire.on_query = reply
+    try:
+        assert sync.schedule_sync_from("node-b")
+        assert answering.wait(5) and health.failure_count("node-b") == 2
+        with background(lambda: _announce(asking, space)):
+            checked.wait(1.0)
+            release.set()
+            wait_until(sync.idle)
+            finish.set()
+    finally:
+        release.set()
+        finish.set()
+    count = health.failure_count("node-b")
+    assert count >= 1, "the busy answer was cleared with the absence before it"
+    assert (health.hold_remaining("node-b") > 0) is (count >= FAILURES)
