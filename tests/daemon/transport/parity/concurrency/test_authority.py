@@ -41,6 +41,22 @@ from ._blocked import (
 )
 
 
+def _wait_until_visible(owner, token: str, *, timeout: float = 10.0) -> None:
+    """Wait until ``owner``'s liveliness query answers with ``token``.
+
+    A declared token reaches the other session after the declare returned, so
+    one query at once can still see nothing: visibility is an event to wait
+    for, not a fact of the return of ``declare_liveliness``.
+    """
+
+    limit = time.monotonic() + timeout
+    while time.monotonic() < limit:
+        if token in [sample.key for sample in owner.get_liveliness(token, timeout=1.0)]:
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"the token {token} never became visible to the asking session")
+
+
 def _answering(peer, owner, key: str, answer: bytes):
     """Declare a handler that answers at once and wait until it is served."""
 
@@ -96,9 +112,7 @@ def test_get_liveliness_is_answered_while_a_query_is_blocked(pair) -> None:
     keys = KeySpace()
     token = keys.actor_liveliness(unique_actor("live"))
     peer.declare_liveliness(token)
-    assert [sample.key for sample in owner.get_liveliness(token, timeout=2.0)] == [token], (
-        "the token was never visible to the asking session"
-    )
+    _wait_until_visible(owner, token)
     blocked = Blocked(owner, peer, handler_key("blocked"))
     try:
         blocked.hold()
@@ -137,8 +151,10 @@ def test_four_queries_are_in_their_handlers_at_once(pair) -> None:
     owner, peer = pair
     held = [Blocked(owner, peer, handler_key(f"parallel-{index}")) for index in range(4)]
     try:
+        for one in held:
+            one.prove_served()
         for index, one in enumerate(held, start=1):
-            one.hold()
+            one.send()
             assert one.gate.entered == 1, "a key got two requests at once"
             assert sum(other.gate.entered for other in held) == index, (
                 f"only {sum(other.gate.entered for other in held)} of {index} queries "

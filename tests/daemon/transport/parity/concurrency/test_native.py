@@ -42,17 +42,24 @@ import pytest
 
 from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
 
+from mobe.core.runtime.ports import KeySpace
+
 from ..conftest import _default_config
-from ..support import free_endpoint
+from ..support import Collector, free_endpoint, reach, unique_actor
 from ._blocked import BLOCKED_TIMEOUT, Result, assert_well_before_query_timeout, handler_key
 
 
 class NativePair:
-    """Two native sessions of one implementation, connected only to each other."""
+    """Two native sessions of one implementation, connected only to each other.
+
+    ``keep`` holds every declaration handle a test obtains on either session
+    for the life of the pair, so no test has to remember to.
+    """
 
     def __init__(self, impl: str) -> None:
         self.impl = impl
         self.endpoint = free_endpoint()
+        self._handles: list[object] = []
         config = _default_config()
         self.owner = build_native_transport(
             replace(config, listen=(self.endpoint,), connect=()), implementation=impl
@@ -72,6 +79,18 @@ class NativePair:
     def close(self) -> None:
         self.peer.close()
         self.owner.close()
+
+    def keep(self, handle):
+        """Hold a declaration handle until the pair is closed, and return it."""
+
+        self._handles.append(handle)
+        return handle
+
+
+def _forget(sample) -> None:
+    """The callback of a subscription that exists only to be declared."""
+
+    del sample
 
 
 @pytest.fixture
@@ -100,7 +119,7 @@ class Parked:
         self.errors: list[str] = []
         self.started = threading.Event()
         self.release = threading.Event()
-        self.handle = pair.peer.declare_query_handler(key, self._handler, generation=1)
+        self.handle = pair.keep(pair.peer.declare_query_handler(key, self._handler, generation=1))
         self.result = Result(self._ask)
 
     def _handler(self, selector, payload) -> list[tuple[str, bytes]]:
@@ -127,18 +146,22 @@ class Parked:
         raise AssertionError(f"nothing served a readiness request for {self.key}")
 
     def hold(self) -> None:
-        """Send the query in a thread and wait until it is inside its handler."""
+        """Prove the declaration is served, then send the query and wait until it is parked."""
 
         self.prove_served()
+        self.send()
+
+    def send(self) -> None:
+        """Send the query in a thread and wait until it is inside its handler.
+
+        A test that parks several queries proves every declaration first and
+        calls this for each: once one query holds the session, a readiness
+        request sent for the next would wait behind it on a transport that
+        serves one query at a time, and the test would report the wrong cause.
+        """
+
         self.result.start()
         assert self.started.wait(10), "the query never reached the handler"
-
-    def finish(self) -> list:
-        """Let the handler answer, wait for the query to return; re-raise its error."""
-
-        self.release.set()
-        self.result.wait()
-        return self.result.value
 
 
 def test_a_declaration_during_a_blocked_query_does_not_wait_for_it(native) -> None:
@@ -146,7 +169,7 @@ def test_a_declaration_during_a_blocked_query_does_not_wait_for_it(native) -> No
     try:
         parked.hold()
         began = time.monotonic()
-        handle = native.owner.subscribe("mobe/v1/inbox/native-probe/**", lambda sample: None, generation=1)
+        native.keep(native.owner.subscribe("mobe/v1/inbox/native-probe/**", _forget, generation=1))
         seconds = time.monotonic() - began
         assert_well_before_query_timeout(seconds, "a declaration")
         assert not parked.result.done, "the declaration ended the blocked query"
@@ -154,7 +177,6 @@ def test_a_declaration_during_a_blocked_query_does_not_wait_for_it(native) -> No
         parked.release.set()
         parked.result.wait()
 
-    assert handle is not None
     assert [(s.key, s.payload) for s in parked.result.value] == [(parked.key, b"late")], (
         "the declaration must leave the blocked query alive to receive its answer"
     )
@@ -207,3 +229,32 @@ def test_reconfigure_during_a_blocked_query_does_not_wait_and_ends_the_query(nat
     assert_well_before_query_timeout(seconds, "a reconfiguration")
     assert parked.result.value == []
     assert parked.errors == [], "a reconfiguration ended the blocked query with an error name"
+
+
+def test_a_put_is_delivered_while_four_queries_are_blocked_at_once(native) -> None:
+    parked = [Parked(native, handler_key(f"blocked-{index}")) for index in range(4)]
+    keys = KeySpace()
+    actor = unique_actor("actor")
+    seen = Collector()
+    native.keep(native.peer.subscribe(keys.inbox_all(actor), seen, generation=1))
+    try:
+        for one in parked:
+            one.prove_served()
+        reach(native.owner, seen, keys, actor)
+        for one in parked:
+            one.send()
+        began = time.monotonic()
+        native.owner.put(keys.inbox(actor, "during"), b"during")
+        delivered = seen.wait_until(lambda collector: collector.holds(b"during"), timeout=1.0)
+        seconds = time.monotonic() - began
+    finally:
+        for one in parked:
+            one.release.set()
+        for one in parked:
+            one.result.wait()
+
+    assert_well_before_query_timeout(seconds, "a put")
+    assert delivered, "the put was not delivered while four queries were blocked"
+    for one in parked:
+        assert [(s.key, s.payload) for s in one.result.value] == [(one.key, b"late")]
+        assert one.errors == []

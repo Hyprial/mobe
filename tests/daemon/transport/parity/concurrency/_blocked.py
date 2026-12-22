@@ -49,10 +49,17 @@ def handler_key(tag: str) -> str:
 class Gate:
     """A query handler that blocks every request until the test releases it.
 
-    ``entered`` is the number of requests inside the handler right now.
+    A readiness request (``payload == READY``) is answered at once and is not
+    counted: it is how a test proves the declaration is served before it sends
+    the query it wants to park, because a query sent before its declaration has
+    reached the asking session never reaches the handler at all.
+
+    ``entered`` is the number of parked requests inside the handler right now.
     ``wait_entered(n)`` is the event that proves ``n`` requests are blocked in
     their handlers at once.
     """
+
+    READY = b"ready"
 
     def __init__(self, key: str) -> None:
         self.key = key
@@ -66,7 +73,9 @@ class Gate:
             return self._entered
 
     def __call__(self, selector, payload):
-        del selector, payload
+        del selector
+        if payload == self.READY:
+            return [(self.key, self.READY)]
         with self._condition:
             self._entered += 1
             self._condition.notify_all()
@@ -139,7 +148,24 @@ class Blocked:
         return self.owner.query(self.key, payload, errors=errors, timeout=BLOCKED_TIMEOUT), errors
 
     def hold(self, payload: bytes = b"") -> Result:
-        """Send one query in a thread and wait until its handler has started."""
+        """Prove the handler is served, then park one query in it."""
+
+        self.prove_served()
+        return self.send(payload)
+
+    def prove_served(self) -> None:
+        """Wait until the handler answers a readiness request for its key."""
+
+        limit = time.monotonic() + 10.0
+        while time.monotonic() < limit:
+            samples, _ = self.ask(Gate.READY)
+            if any(sample.payload == Gate.READY for sample in samples):
+                return
+            time.sleep(0.02)
+        raise AssertionError(f"nothing served a readiness request for {self.key}")
+
+    def send(self, payload: bytes = b"") -> Result:
+        """Send one query in a thread and wait until it is inside its handler."""
 
         result = Result(lambda: self.ask(payload))
         self.results.append(result)
