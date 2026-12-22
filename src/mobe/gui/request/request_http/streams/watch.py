@@ -22,6 +22,10 @@ watcher, so its first frame wakes the watcher as an end does.  A view is
 proved only after one probe or fetch that began after the open frame, because the
 frames carry no readiness.  A stream that cannot open leaves the probe in place
 and is retried with backoff from 1 s to 30 s.
+
+Decision (2026-12-22, #1981): successful daemon probes are shared by
+requests that entered refresh before the probe started, for the same
+binding and catalog view only.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from mobe.kernel import canonical_user_uri, connect_local_ipc, ipc_errors
 from ..errors import HttpFailure
 
 if TYPE_CHECKING:
-    from ..catalog import CatalogView
+    from ..catalog import Backend, CatalogView
     from ..server import RequestHttpServer, _Binding
 
 HEALTH_SECONDS = 45.0
@@ -100,6 +104,33 @@ def _state(packet: Any) -> tuple[Any, ...] | None:
     return kind, epoch, phase, seq
 
 
+class SharedProbe:
+    """The last probe, for requests that were waiting when it began; guarded by ``_refresh_lock``.
+
+    Only ``started`` is read without the lock, by a request before it waits.
+    """
+
+    def __init__(self) -> None:
+        self.started = 0
+        self.kept: tuple[_Binding, CatalogView, Backend] | None = None
+
+    def begin(self) -> None:
+        self.started += 1
+        self.kept = None
+
+    def keep(self, binding: _Binding, view: CatalogView, backend: Backend) -> None:
+        self.kept = (binding, view, backend)
+
+    def serves(self, seen: int, binding: _Binding, view: CatalogView) -> Backend | None:
+        kept = self.kept
+        if kept is None or self.started <= seen or kept[0] is not binding or kept[1] is not view:
+            return None
+        return kept[2]
+
+    def discard(self) -> None:
+        self.kept = None
+
+
 class HostStream:
     """State of the internal subscription; every field is guarded by the server's ``_refresh_lock``."""
 
@@ -111,6 +142,7 @@ class HostStream:
         self._last = 0.0
         self._state: tuple[str, str] | None = None
         self._proved: tuple[int, CatalogView] | None = None
+        self.probes = SharedProbe()
         self._frames: Any = None
         self._wake = threading.Event()
         self.ended = threading.Event()

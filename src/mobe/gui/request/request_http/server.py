@@ -490,6 +490,7 @@ class RequestHttpServer:
 
         A healthy host stream that proved the current view stands in for the probe (#1545).
         """
+        probe_seen = self._host_stream.probes.started
         with self._refresh_lock:
             if binding is not None:
                 self._still(binding)
@@ -503,10 +504,15 @@ class RequestHttpServer:
                     if stream.proves(current):
                         stream.local.skipped = True
                         return current, current.backend.phase
+                    if (probe := stream.probes.serves(probe_seen, self._binding, current)) is not None:
+                        return current, probe.phase
+                    stream.probes.begin()
                     probe = ping_backend(self._probe(self.request_once, 5), str(self.config.socket_path))
                     if probe == current.backend:
+                        stream.probes.keep(self._binding, current, probe)
                         stream.prove(session, current)
                         return current, probe.phase
+                stream.probes.discard()
                 view = self._fetch(self.request_once)
             except (RequestPortError, DaemonRequestError, OSError, TimeoutError) as error:
                 raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the daemon is not reachable", dispatch="not-dispatched") from error
@@ -514,16 +520,9 @@ class RequestHttpServer:
                 raise HttpFailure("CATALOG_STALE", problem.message, dispatch="not-dispatched") from problem
             except StartupRefusal as refusal:
                 if refusal.code == "BACKEND_UNAVAILABLE":
-                    raise HttpFailure(
-                        ipc_errors.DAEMON_UNAVAILABLE,
-                        "the daemon is not reachable",
-                        dispatch="not-dispatched",
-                    ) from refusal
+                    raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the daemon is not reachable", dispatch="not-dispatched") from refusal
                 raise HttpFailure(
-                    "CATALOG_STALE",
-                    refusal.message,
-                    dispatch="not-dispatched",
-                    data={"reason": refusal.reason},
+                    "CATALOG_STALE", refusal.message, dispatch="not-dispatched", data={"reason": refusal.reason}
                 ) from refusal
             self._apply_view(view)
             stream.prove(session, view)
