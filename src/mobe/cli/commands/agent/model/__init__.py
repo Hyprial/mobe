@@ -59,9 +59,9 @@ def configure(
     if harness == "jev":
         if mode != "headless" or connection is not None or config_revision is not None:
             raise typer.BadParameter("Jev requires headless mode and a gateway model ID without connection options.")
-    elif connection is None or config_revision is None:
-        raise typer.BadParameter("Supply --connection and --config-revision for a saved connection.")
-    else:
+    elif (connection is None) != (config_revision is None):
+        raise typer.BadParameter("Supply --connection and --config-revision together.")
+    elif connection is not None and config_revision is not None:
         configuration.update(authKind="connection", connectionRef=connection, configRevision=config_revision)
     params = {
         **target(name, member, operation_id), "expectedBindingRevision": binding_revision,
