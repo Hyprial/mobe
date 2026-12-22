@@ -1,0 +1,19 @@
+{
+  "counts": {
+    "1_issues_without_record": 121,
+    "1_issues_with_multiple_records": 4,
+    "2_records_without_link_awaiting_review": 4,
+    "2_records_without_link_other": 0,
+    "2_links_to_staging_mapped": 0,
+    "2_links_to_staging_unmapped": 0,
+    "2_dangling_links": 0,
+    "3_key_mismatches": 0,
+    "4_state_mismatches": 0,
+    "5_title_mismatches": 0,
+    "6_issues_missing_from_board": 0,
+    "6_board_item_mismatches": 0,
+    "7_duplicate_keys": 0,
+    "issues_total": 153,
+    "records_total": 40
+  }
+}
