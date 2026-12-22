@@ -341,6 +341,23 @@ def test_a_command_this_sidecar_does_not_have_keeps_the_last_health_answer(daemo
         supervisor.close()
 
 
+def test_an_invitation_check_this_sidecar_does_not_have_keeps_readiness(daemon, monkeypatch):
+    """Second place of the same rule: the invitation preview is refused before sending."""
+    sent, supervisor = _supervised(daemon, monkeypatch)
+    rpc = daemon.app._tailnet_service._rpc
+    try:
+        supervisor.membership_request("membership-status", {})
+        before = rpc.current_observation()
+        assert before[0] is True and not supervisor.invite_preview_capable
+        with pytest.raises(ForwardingSidecarError) as refused:
+            supervisor.membership_request("invite-preview-v1", {})
+        assert refused.value.code == "SERVICE_UNAVAILABLE"
+        assert [op for _, op in sent] == ["membership-status"]
+        assert rpc.current_observation() == before
+    finally:
+        supervisor.close()
+
+
 @pytest.mark.parametrize("timing", ["after-success", "awaiting-answer", "before-the-request", "old-refused"])
 def test_a_sidecar_restart_never_leaves_the_new_sidecar_without_the_key(daemon, monkeypatch, timing):
     """At least once: the new sidecar gets the key, possibly twice; the sidecar acts only on a changed value."""
