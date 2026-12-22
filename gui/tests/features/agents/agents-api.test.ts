@@ -159,6 +159,17 @@ describe('agents read api mapping', () => {
     });
   });
 
+  it('rechecks a bound first start using only an observed current starting state', async () => {
+    const { port } = portWith([
+      { actor: 'current', runState: { state: 'starting', certainty: 'observed', observationHealth: 'current' } },
+      { actor: 'stale', runState: { state: 'starting', certainty: 'observed', observationHealth: 'stale' } },
+      { actor: 'guessed', runState: { state: 'starting', certainty: 'inferred', observationHealth: 'current' } },
+      { actor: 'stopping', runState: { state: 'stopping', certainty: 'observed', observationHealth: 'current' } },
+    ]);
+    const rows = await createAgentsApi(port).list();
+    expect(rows.map(row => row.runState.starting)).toStrictEqual([true, undefined, undefined, undefined]);
+  });
+
   it('maps a row without runState to unknown, never online', async () => {
     const { port } = portWith(AGENTS_LIST_ROW_NO_RUNSTATE);
     const api = createAgentsApi(port);
@@ -226,6 +237,14 @@ describe('agents read api mapping', () => {
       revision: 3,
     });
     expect(grantRowsToProviderGrants([])).toEqual([]);
+  });
+
+  it('distinguishes an explicitly empty last harness from a missing or invalid field', async () => {
+    const { port } = portWith([
+      { actor: 'first', lastHarness: null }, { actor: 'old' },
+      { actor: 'invalid', lastHarness: false }, { actor: 'used', lastHarness: 'codex' },
+    ]);
+    expect((await createAgentsApi(port).list()).map(row => row.lastHarness)).toStrictEqual([null, undefined, undefined, 'codex']);
   });
 
   it('does not turn arbitrary capability object keys into product badges', async () => {

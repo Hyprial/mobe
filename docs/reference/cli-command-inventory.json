@@ -11355,7 +11355,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.service.grants",
-      "help": "Grant one locally exposed service port to an org device or ``@members``.",
+      "help": "Grant one locally exposed service port to one member device or ``@members``.",
       "params": [
         {
           "opts": [
@@ -11403,7 +11403,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Recipient '<owner>/<deviceId>' or '@members'.",
+          "help": "Recipient: one device of one member as '<owner>/<deviceId>', or '@members' for every member device. A one-device grant does not follow the member to another device; grant again when they change devices.",
           "nargs": 1,
           "metavar": null,
           "default": null,

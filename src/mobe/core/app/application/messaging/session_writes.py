@@ -62,7 +62,7 @@ class _SessionWrites:
         self._principal(actor)
         params = {"from": actor, "conversationId": conversation_id, "limit": 100}
         while True:
-            page = self.app._ipc_conversations_history("conversations.history", params, "daemon")
+            page = self.app.read_conversation_history("conversations.history", params, "daemon")
             if page["pageCompleteness"] != "complete":
                 raise SessionPluginTransientError("conversation is incomplete")
             yield from page["entries"]

@@ -280,7 +280,7 @@
 | KP-446 | 转发监督器关闭时，重启定时器可能向已关闭的状态单元提交请求 | 保留线程警告，待排查关闭竞态；核实 2026-12-14 |
 | KP-447 | GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用 | 待测（2026-12-13）。新旧版本各单跑 5 次均通过，保留断言并记录调用时序；核实 2026-12-14 |
 | KP-448 | OrgFS 创建空间的通告丢失后，读者加入未能恢复 | 已修复（本地焦点验证 2026-12-19；待 CI 与新组织实机复验） |
-| KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 待修（2026-12-13）。由卡片 `af23508b` 跟踪；核实 2026-12-14 |
+| KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 修复中（2026-12-22）。由卡片 `af23508b` 跟踪 |
 | KP-450 | Tailnet 快速合入后，架构评审可能没有对应 PR 头的结论 | 按提交核对分片与评审，缺失结论保留 UNKNOWN；核实 2026-12-14 |
 | KP-451 | 归档的 v8 演练 #826 有 21 个 pytest 用例失败 | 已修复（unreleased (dev)，#846、#851） |
 | KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待核实 |
@@ -296,7 +296,7 @@
 | KP-462 | E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败 | HARNESS；夹具、清理与产品错误码在 0.5.6.1 后处理 |
 | KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 核验邀请双机互发和回执通过，旧组织与发布包待复验 |
 | KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，两种入口已通过双 Pi 复验 |
-| KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
+| KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 已修复（只改测试，unreleased (dev)，#1951） |
 | KP-466 | 运行中的 turn 收到排队批次后，测试首次派发计数为 0，预期为 1 | 登记观察，原因 UNKNOWN，2026-12-16 |
 | KP-467 | 脚本安装升级失败后 `mobe` 命令消失 | 修复中，已验证重跑安装脚本可恢复，2026-12-16 |
 | KP-468 | Discord 网关收到关闭码 4002 后，测试等待第二次连接超时 | 待查，原因 UNKNOWN，2026-12-17 |
@@ -334,7 +334,7 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
-| KP-365 | 已有成员在第二台设备上用邀请加入时收到 `MEMBER_CONFLICT` | 核验邀请可登记新设备。历史 v3 首次入组缺少账号证明时仍拒绝，保留原席位。 |
+| KP-365 | 已有成员在第二台设备上用邀请加入时收到 `MEMBER_CONFLICT` | 核验邀请可登记新设备。#1773 已定新编号忽略同名墓碑，原机凭所有者新邀请可重新加入，待实现。原席位缺证仍受保护。 |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定；核实 2026-12-14 |
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份；核实 2026-12-14 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后；核实 2026-12-14 |
@@ -4372,7 +4372,8 @@
 
 ## KP-365 已有成员的第二台设备不能用一次性链接加入
 
-- 决定。核验邀请可登记新设备。历史 v3 首次入组缺少账号证明时仍拒绝，保留原席位。
+- 决定。核验邀请可登记新设备。已有席位须核验同一账号主体和同代席位。历史 v3 缺少账号证明或主体不符时仍拒绝，保留原席位、角色和加入时间。
+- 2026-12-22 补充决定（#1773，待实现）。新编号不受同名墓碑影响。主动退出或被移除后，原账号凭所有者新发的核验邀请可以在原机重新加入，允许沿用原编号。旧号须证明原设备身份，旧邀请和旧回执不能恢复已撤销资格。原席位已删则新建，不沿用原角色。见[设备准入](decisions.md#d-org-device-admission)和[原机重新加入](decisions.md#d-org-rejoin)。下列测试记录仅对应各自版本。
 - 2026-12-17 核验邀请。#1153 集成线在隔离环境验证。首次通过地址申请或核验邀请加入的成员，可在关闭公开申请时用新签发的 v4 邀请加入第二台设备。原成员、角色和加入时间保持不变，链接不可重复使用。网页默认核验账号，命令行使用 `mobe org invite <org> --verify-account`。#1136 跟踪[浏览器和命令行复验](../notes/org-invite-2026-12-17/verified.md)。线上签发方、跨物理机与发布包尚未复验。
 - 2026-12-17 补测。#865 在 2026-12-14 通过的 E2E-034 staging S1 使用 `org.request`。在 dev `359498bca` 上，已有成员用另一台设备提交全新的普通邀请，仍被拒绝，刷新后组织为空。首次由地址申请加入的成员可在组织开放申请后用当前地址再次申请。首次用普通 v3 邀请加入，缺少已核验账号的成员无法据此认领原席位。保留原设备和成员资格，联系组织所有者核实。由组织与 GUI 维护线跟进[两种入组方式的对照](../design/gui-org-invite-2026-12-17.md)。
 - 原核实依据（2026-12-14）。修复前，`sidecar/mobe-tailcat/internal/membership/store.go:349-352` 与 `src/mobe/core/domain/cells/kinds/org/network/request/issuer.py:309-313` 对已有成员的第二台设备兑换一次性链接返回 `MEMBER_CONFLICT`，E2E-034 N1a（#633）记录 `FAIL(KP-365)`。
@@ -5078,8 +5079,8 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-449 PAC 旧投递扫描可能漏掉排在共享表积压之后的有效投递
 
-- 决定：待修（2026-12-13）。由卡片 `af23508b` 跟踪；核实 2026-12-14
-- 核实依据：`src/mobe/core/domain/pac/graphs/authority/__init__.py:894-915` 先取 128 行再按通道过滤。若前 128 行均属其他通道，本轮看不到后续匹配项。
+- 决定：修复中（2026-12-22）。由卡片 `af23508b` 跟踪
+- 核实依据：`src/mobe/core/domain/pac/graphs/authority/__init__.py` 中的 `_scan_deliveries` 已将 workflow 图排除、已关闭图仅保留 `actor_alert`、缺失图排除以及 `flag_events` / `plan_json($.graphId)` 解析下推到 SQL 并在 `LIMIT 128` 前过滤；`tests/daemon/scaling/test_pac_process_cost_contracts.py::test_legacy_delivery_scan_returns_row_after_dead_prefix` 已移除严格 XFAIL，并移除 `tests/tooling/architecture/performance/test_whole_store_work.py` 中的 `_scan_deliveries` R3 例外。
 
 - 现象与影响。`src/mobe/core/domain/pac/graphs/authority/__init__.py:894–920` 中的 `_scan_deliveries` 先按顺序截取 128 行，再排除由工作流处理的记录。若前面排满无效记录，多次扫描仍可能取不到后面的有效投递。
 - 依据。`tests/daemon/scaling/test_pac_process_cost_contracts.py::test_legacy_delivery_scan_returns_row_after_dead_prefix` 比较前置 40 行和 160 行的场景。#823 运行 `49110301683`、#830 运行 `49112503677` 的 pytest (4) 均记录原有严格 XFAIL。
@@ -5263,7 +5264,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-465 macOS 双 daemon 迁移后未记录 Magpie 状态探测
 
-- 决定（2026-12-16）。待核实。保留原断言，单独排查拒绝发生的阶段和探测条件。
+- 决定：已修复（只改测试，unreleased (dev)，#1951）。原断言保留。
+- 原因（2026-12-22 查明）。夹具绑定一个端口但不监听，用来表示网关离线。Linux 对这种端口立即拒绝连接，网关错误为 `gateway_offline`，随后查询 `magpie daemon status`。macOS 上连接超时，错误为 `gateway_response`，不再查询。夹具改为使用没有进程占用的端口后，两个系统都立即拒绝。没有证据说明产品有错；网关连接超时时不查询服务状态，仍是产品现有行为。
+- 原决定（2026-12-16）。待核实。保留原断言，单独排查拒绝发生的阶段和探测条件。
 - 复现。在 macOS 上以 Python 3.12、已构建的原生 actor 扩展和隔离的临时 home 执行 `uv run --no-sync pytest -q tests/integration/teleport/test_logical_model.py::test_logical_session_moves_before_offline_start`。用例通过真实的两个 daemon 和回环 Zenoh 迁移已提交的会话，网关保持离线，Magpie 命令由测试替身记录。
 - 现象。目标端已保存停止态，迁移的会话内容逐字节一致，源端已移除该 Agent。显式启动返回预期的 `SERVICE_UNAVAILABLE`，但第 123 行期望观测到 `magpie daemon status`，实际记录为空。独立复查的报错阶段为 `harness.ensure`，消息含 `admission/gateway-unavailable`。目标端仍为 `stopped`，没有运行中的进程。
 - 依据。#1000 的 `ac30a163c1` 与 #997 的 `d1abc30400` 均复现。对照使用 #993 的 `d5f2beb401`，其产品、测试与 E2E runner 和 #991 前的 `c45ef8ac2b` 相同，同一断言也失败。在 #1000 上单独运行整个 `tests/integration/teleport` 得到 12 passed、1 failed。缺少探测记录的原因尚未确认。

@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "244ca20b25d46395ccabfd37daf7f443d0b53905",
+  "rules": [
+    {
+      "rule_id": "port-conversations.member-rename.list_conversations",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_conversations_list",
+      "new_name": "list_conversations",
+      "paths": [
+        "src/mobe/core/app/application/messaging/feed/service.py",
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/__init__.py",
+        "tests/daemon/feed/support.py",
+        "tests/daemon/feed/test_feed_interactions.py",
+        "tests/daemon/mobile/test_listener_e2e.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.read_conversation_history",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 9,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_conversations_history",
+      "new_name": "read_conversation_history",
+      "paths": [
+        "src/mobe/core/app/application/messaging/feed/service.py",
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/app/application/messaging/session_writes.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/__init__.py",
+        "tests/daemon/feed/support.py",
+        "tests/daemon/feed/test_feed_index_hygiene.py",
+        "tests/daemon/feed/test_feed_interactions.py",
+        "tests/daemon/mobile/test_listener_e2e.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.create_conversation",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_conversations_create",
+      "new_name": "create_conversation",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.get_conversation",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_conversations_get",
+      "new_name": "get_conversation",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py",
+        "tests/daemon/mobile/test_listener_e2e.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.add_conversation_member",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_conversations_members_add",
+      "new_name": "add_conversation_member",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.remove_conversation_member",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_conversations_members_remove",
+      "new_name": "remove_conversation_member",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.dispatch_group_request",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_group_request",
+      "new_name": "dispatch_group_request",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/surface/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.handle_group_admission",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_group_admission",
+      "new_name": "handle_group_admission",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.edit_conversation_block",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_conversations_block_edit",
+      "new_name": "edit_conversation_block",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/blocks/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-conversations.member-rename.set_conversation_member_publish",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication conversations-domain members to public ConversationsPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_conversations_members_publish_set",
+      "new_name": "set_conversation_member_publish",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/blocks/__init__.py"
+      ]
+    }
+  ]
+}

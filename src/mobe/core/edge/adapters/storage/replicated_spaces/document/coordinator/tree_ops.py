@@ -554,6 +554,7 @@ class StateTreeOps:
         item = self._one(space, node)
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
+        self._check_shared_directory_removal(space, item)
         registry = self._registry(space_id)
         old_path = self._path(space, item.node_id)
         affected = [item.node_id]
@@ -576,6 +577,7 @@ class StateTreeOps:
         item = self._one(space, node, include_deleted=True)
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
+        self._check_shared_directory_removal(space, item)
         space_id = space.info.space_id
         registry = self._registry(space_id)
         targets = [item.node_id] + [
