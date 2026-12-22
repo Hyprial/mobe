@@ -14,6 +14,7 @@ import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '..
 import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock/index.ts';
 import {
   createProviderAccountsApi,
+  LocalModelAccounts,
   ProviderRequestError,
   useProviderKeysController,
   type ProviderAccountsApi,
@@ -301,6 +302,40 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     expect(api.setEnabled).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('已停用。')).toBeNull();
     expect(screen.getByText(/已不存在/)).toBeInTheDocument();
+  });
+
+  it.each(['leave', 'reconnect'] as const)('stops the refresh notice from reading old accounts after %s', async (change) => {
+    const running = async () => ({
+      tool: 'magpie', state: 'installed', service: 'running', version: '0.1.6569',
+      automatic: false, compatibility: 'supported', platform: 'Darwin/arm64',
+    } as const);
+    const api = makeApi({ tools: { inspect: vi.fn(running) } });
+    const other = makeApi({ tools: { inspect: vi.fn(running) } });
+    function Device() {
+      const [current, setCurrent] = useState<ProviderAccountsApi | null>(api);
+      return <>
+        <button onClick={() => setCurrent(change === 'leave' ? null : other)}>离开原连接</button>
+        {current && <LocalModelAccounts api={current} />}
+      </>;
+    }
+    renderWithNotifications(<Device />);
+    fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+    const refresh = await screen.findByRole('button', { name: '刷新列表' });
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(refresh); });
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(api.catalog).toHaveBeenCalledTimes(3);
+    await act(async () => { fireEvent.click(screen.getByText('离开原连接')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新列表' })); });
+    expect.soft(api.tools?.inspect).toHaveBeenCalledTimes(3);
+    expect.soft(api.list).toHaveBeenCalledTimes(3);
+    expect.soft(api.catalog).toHaveBeenCalledTimes(3);
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+    const expected = change === 'leave' ? 0 : 1;
+    expect(other.tools?.inspect).toHaveBeenCalledTimes(expected);
+    expect(other.list).toHaveBeenCalledTimes(expected);
+    expect(other.catalog).toHaveBeenCalledTimes(expected);
+    expect(screen.getByText('刷新列表暂不可用。')).toBeVisible();
   });
 
   it('never dispatches on account scope or false canSetEnabled capability booleans', async () => {

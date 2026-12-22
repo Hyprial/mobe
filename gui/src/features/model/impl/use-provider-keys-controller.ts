@@ -17,7 +17,8 @@
  * - Duplicate switch clicks are blocked via `switchBusy` until both verified read-back and the post-write
  *   directory refresh settle; if the refreshed list still shows the old state or the target disappeared (such
  *   as against the stateless Contract Mock), the controller reports an unconfirmed/changed warning with refresh
- *   guidance instead of success and never auto-retries.
+ *   guidance instead of success and never auto-retries. Its refresh action expires with the originating view
+ *   or connection, even when the shell still displays the notification.
  * - `onOpenAdd` preserves caller inputs for V1 compatibility: an existing row passes `keepExisting: true` (pins
  *   the provider name and appends by omitting `new`), a new preset intent passes `new: true` (create-only `new:
  *   true`), and a manual entry detects whether the typed ID is already listed so existing IDs append explicitly
@@ -534,7 +535,16 @@ export function useProviderKeysController(
           notify({
             tone: 'warning',
             text: observed === 'missing' ? PAGE_COPY.switchTargetChanged : PAGE_COPY.switchStateUnconfirmed,
-            action: { label: '刷新列表', onSelect: () => { void refresh(); } },
+            action: {
+              label: '刷新列表',
+              onSelect: () => {
+                if (mine !== epoch.current) {
+                  notifyUnavailable('刷新列表', { source: 'user.provider.list' });
+                  return;
+                }
+                void refresh();
+              },
+            },
           });
         });
       },
