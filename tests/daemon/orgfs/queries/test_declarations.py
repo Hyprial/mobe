@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
+from typing import Any
 
 import pytest
 
@@ -212,4 +214,45 @@ def test_a_kept_handler_is_retired_once_the_new_pair_serves(tmp_path: Path) -> N
         assert queries._unretired == []  # noqa: SLF001
         serving.node.create("first")
     finally:
+        serving.close()
+
+
+def test_a_close_while_maintenance_checks_a_ready_pair_logs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serving = Serving(tmp_path).bind()
+    queries = serving.runtime._node_queries  # noqa: SLF001
+    lock = queries._state  # noqa: SLF001
+    left, resume = threading.Event(), threading.Event()
+
+    class Pausing:
+        """The node's state lock; the first time ``open`` leaves it, it waits."""
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(lock, name)
+
+        def __enter__(self) -> Any:
+            return lock.__enter__()
+
+        def __exit__(self, *args: Any) -> Any:
+            pause = queries._opening and not left.is_set()  # noqa: SLF001
+            result = lock.__exit__(*args)
+            if pause:
+                left.set()
+                assert resume.wait(5)
+            return result
+
+    monkeypatch.setattr(queries, "_state", Pausing())
+    try:
+        with background(serving.runtime._start_missing_syncs) as maintained:  # noqa: SLF001
+            assert left.wait(5)
+            with background(serving.runtime.close) as closed:
+                wait_until(lambda: queries._closing)  # noqa: SLF001
+                resume.set()
+            assert closed == [None], closed
+        assert maintained == [None], maintained
+        assert serving.node.events("orgfs.queries.not-declared") == []
+        assert serving.wire.handlers == []
+    finally:
+        resume.set()
         serving.close()

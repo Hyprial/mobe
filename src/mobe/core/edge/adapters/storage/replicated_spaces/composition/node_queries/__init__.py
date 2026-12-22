@@ -32,6 +32,8 @@
 #   close that still cannot retire it fails and keeps it for the next close.
 #   Once the new pair serves, each maintenance tries again, serialised with
 #   open and close; the pair keeps serving meanwhile (lead ruling r3 item 2).
+#   Lead ruling r4 item 4: a pass decides under the lock what it does and acts
+#   on that decision only; ``_opening`` ends in ``finally``.
 """The two query handlers of one node and the space each request belongs to."""
 
 from __future__ import annotations
@@ -108,17 +110,25 @@ class NodeQueries:
             if self._opening or self._closing:
                 return self._ready
             self._opening = True
-            if self._ready:
-                retry = bool(self._unretired)
-            else:
-                attempt = self._attempt = object()
-        if self._ready:
-            if retry:
+            retire_only = self._ready
+            attempt = object()
+            if not retire_only:
+                self._attempt = attempt
+        try:
+            if retire_only:
                 self._retire([])
+                with self._state:
+                    return self._ready
+            return self._declare(session, attempt)
+        finally:
             with self._state:
                 self._opening = False
+                self._declared = 0
                 self._state.notify_all()
-            return True
+
+    def _declare(self, session: TransportSession, attempt: object) -> bool:
+        """Declare both handlers for ``attempt``; retire them again when that fails."""
+
         self._retire([])
         declared: list[Registration] = []
         failure: Exception | None = None
@@ -141,12 +151,10 @@ class NodeQueries:
         if not opened:
             self._retire(declared)
         with self._state:
-            self._opening = False
             self._declared = 0
             self._ready = opened
             report = failure is not None and not self._failing
             self._failing = failure is not None
-            self._state.notify_all()
         if report:
             self._log("warn", "orgfs.queries.not-declared", node=self._node_id,
                       detail=f"{type(failure).__name__}: {failure}")
