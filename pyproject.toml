@@ -56,7 +56,7 @@ adapter-dingtalk = ["dingtalk-stream==0.24.3"]
 adapter-matrix = ["matrix-nio[e2e]==0.26.0", "vodozemac==0.10.0"]
 adapter-wecom = ["wecom-aibot-python-sdk==1.0.2"]
 test = [
-    "pytest>=8.4,<9",
+    "pytest>=8.4,<10",
     "pytest-xdist>=3.8,<4",
     "ruff>=0.12,<1",
 ]
