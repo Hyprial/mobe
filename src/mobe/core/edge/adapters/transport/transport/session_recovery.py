@@ -10,8 +10,10 @@ when a full mailbox refuses ``tell``), and close-time cancellation.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import zenoh
@@ -20,6 +22,8 @@ from mobe.kernel import AdmissionResult, capped_exponential
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
+
+logger = logging.getLogger(__name__)
 
 _FALLBACK_REOPEN_LOCK = threading.Lock()
 _RECOVERY_TIMER_KEY = "callback-history"
@@ -152,7 +156,7 @@ class SessionRecoveryMixin:
             close_hook()
 
     def _on_native_rebuilt(self) -> None:
-        self._recovery_scheduler.schedule(
+        self._schedule_recovery_timer(
             _REOPEN_TIMER_KEY,
             0,
             0.0,
@@ -180,19 +184,17 @@ class SessionRecoveryMixin:
                 self._recovery_queued = False
                 if result is AdmissionResult.OVERLOADED:
                     rearm_generation = self._generation
-        if rearm_generation is not None:
-            key = _REOPEN_TIMER_KEY if reset_backoff else _RECOVERY_TIMER_KEY
-            callback = (
-                self._send_reopen_recovery_notice
-                if reset_backoff
-                else self._send_recovery_notice
-            )
-            self._recovery_scheduler.schedule(
-                key,
+        if rearm_generation is None:
+            return
+        if reset_backoff:
+            self._schedule_recovery_timer(
+                _REOPEN_TIMER_KEY,
                 rearm_generation,
                 self._REFRESH_BACKOFF_INITIAL_SECONDS,
-                callback,
+                self._send_reopen_recovery_notice,
             )
+        else:
+            self._arm_callback_recovery(rearm_generation, self._REFRESH_BACKOFF_INITIAL_SECONDS)
 
     def _handle_recovery_notice(self) -> None:
         cancel_backoff = False
@@ -253,12 +255,7 @@ class SessionRecoveryMixin:
             )
             self._recover_after = time.monotonic() + delay
             generation = self._generation
-        self._recovery_scheduler.schedule(
-            _RECOVERY_TIMER_KEY,
-            generation,
-            delay,
-            self._send_recovery_notice,
-        )
+        self._arm_callback_recovery(generation, delay)
 
     def _schedule_recovery(self) -> None:
         if not self._recovery_allowed():
@@ -275,12 +272,26 @@ class SessionRecoveryMixin:
             )
             self._recover_after = now + delay
             generation = self._generation
-        self._recovery_scheduler.schedule(
-            _RECOVERY_TIMER_KEY,
-            generation,
-            delay,
-            self._send_recovery_notice,
-        )
+        self._arm_callback_recovery(generation, delay)
+
+    def _arm_callback_recovery(self, generation: int, delay: float) -> None:
+        with self._guard:
+            if self._closing or self._closed:
+                return
+            self._schedule_recovery_timer(
+                _RECOVERY_TIMER_KEY, generation, delay, self._send_recovery_notice,
+            )
+
+    def _schedule_recovery_timer(
+        self, key: str, generation: int, delay: float, callback: Callable[[int], None],
+    ) -> None:
+        try:
+            self._recovery_scheduler.schedule(key, generation, delay, callback)
+        except RuntimeError as error:
+            if error.args != ("can't start new thread",):
+                raise
+            self._recovery_scheduler.cancel(key)
+            logger.warning("Could not start callback recovery timer %s: %s", key, error)
 
     def _cancel_recovery(self) -> None:
         self._unhook_native_rebuild()
