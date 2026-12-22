@@ -319,6 +319,7 @@
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
+| KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5527,3 +5528,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
   第一段打印 `unraisable: ...` 和 `[['a']]`；把 `elsewhere(held.clear)` 换成 `held.clear()`，两者都不出现。第二段在线程里抛出 `PanicException`。守卫测试是 `tests/daemon/orgfs/block_journal/test_threads.py`。
 - 负责人。OrgFS 存储维护者（#1667）。
+
+## KP-491 机器标识缺失时，复制的 home 发现不了，或误换一次身份
+
+- 现象。机器标识指 Linux 的 machine-id、macOS 的 IOPlatformUUID、Windows 的 MachineGuid。没有标识时用主机名和网卡算出的备用值。
+  1. 漏检：home 从有标识的机器复制到没有标识的机器（例如容器），只记一条警告，不更换设备和用户密钥。
+  2. 误换：机器原来没有标识，后来有了，同时又改过主机名或网卡。存储的备用值与本机现在算出的不同，按另一台机器处理，更换一次设备密钥。用户签名密钥下次登录时换新，原私钥无法找回；加密密钥会停在隔离状态。
+- 影响。第 1 项影响把 home 复制进容器或精简系统的用户。第 2 项需要两种变化同时发生，预计少见，没有统计。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。第 2 项可在改主机名或网卡之前，先让 daemon 在有标识的状态下启动一次。
+- 决定。已接受。第 1 项不能简单收紧：同一台 Linux 机器的标识文件也可能一时为空，误换会丢失签名私钥。等 #1938 让被隔离的密钥可以恢复后，再考虑收紧。
+- 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
+- 依据。#1937 的协调者裁定，见[决策](decisions.md#d-machine-identity-unknown)。读代码与单元测试得出，没有在真实容器中复现。
+- 负责人。#1937、#1938 的负责线。

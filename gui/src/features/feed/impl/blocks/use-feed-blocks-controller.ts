@@ -77,6 +77,15 @@ function withoutItem(state: ListState, blockKey: string): ListState {
   return { ...state, items, total, status };
 }
 
+/** Refresh the items already shown. Order, membership and paging stay as they are. */
+function refreshRelated(
+  current: readonly FeedRelatedEvent[],
+  fresh: readonly FeedRelatedEvent[],
+): readonly FeedRelatedEvent[] {
+  const byId = new Map(fresh.map((item) => [item.eventId, item]));
+  return current.map((item) => byId.get(item.eventId) ?? item);
+}
+
 function refFailureCopy(code: string | null): string {
   if (isBlockGone(code)) return FEED_COPY.postUnavailable;
   if (code === NOT_JOINED) return FEED_COPY.notJoined;
@@ -123,6 +132,9 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const routedBlockKey = useRef(focusBlockKey);
   routedBlockKey.current = focusBlockKey;
   const generation = useRef(0);
+  /* The list also refreshes itself, so only this tells whether the user left the view. */
+  const viewKey = useRef(listKey);
+  viewKey.current = listKey;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -132,6 +144,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const setItems = useCallback((change: (items: readonly FeedItem[]) => readonly FeedItem[]) => {
     setState((current) => ({ ...current, items: change(current.items) }));
   }, []);
+
+  const readRelated = useCallback(async () => {
+    if (!feed) return null;
+    return feed.related({ limit: 20, ...(viewedOrg === null ? {} : { org: viewedOrg }) });
+  }, [feed, viewedOrg]);
 
   const refused = useCallback((subject: string, outcome: { readonly source: string; readonly code: string }) => {
     notifyUnavailable(subject, { source: outcome.source, code: outcome.code });
@@ -157,8 +174,9 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     setTargetedBlockKey(null);
     const params = feedListParams(route.filter, viewedOrg);
     if (params === null) {
-      void feed.related({ limit: 20, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
-        if (!live) return;
+      const started = generation.current;
+      void readRelated().then((outcome) => {
+        if (!live || generation.current !== started || outcome === null) return;
         if (outcome.status !== 'ok') {
           setState({ ...LOADING, ...failedRead(outcome) });
           return;
@@ -203,7 +221,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       });
     }
     return () => { live = false; };
-  }, [feed, key, viewedOrg, listKey, reload, failedRead, recover]);
+  }, [feed, key, viewedOrg, listKey, reload, failedRead, recover, readRelated]);
 
   const loadMore = useCallback(() => {
     const current = stateRef.current;
@@ -249,20 +267,37 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     });
   }, [feed, refused, route.filter, toast, viewedOrg, recover]);
 
-  const reread = useCallback(async (block: FeedBlockRef) => {
-    if (!feed) return;
+  const reread = useCallback(async (
+    block: FeedBlockRef, announceGone = true, view = viewKey.current,
+  ): Promise<boolean | null> => {
+    if (!feed || viewKey.current !== view) return null;
     const blockKey = feedBlockKey(block);
-    const started = generation.current;
     const outcome = await feed.get(block, viewedOrg);
-    if (!mounted.current || generation.current !== started) return;
+    if (!mounted.current || viewKey.current !== view) return null;
     if (outcome.status === 'ok') {
       const fresh = outcome.value.item;
-      setItems((items) => items.map((item) => (feedBlockKey(item) === blockKey ? fresh : item)));
-    } else if (outcome.status === 'error' && isBlockGone(outcome.code)) {
-      setState((s) => withoutItem(s, blockKey));
-      toast(FEED_COPY.postUnavailable);
+      setState((s) => {
+        const removed = (list === 'liked' && fresh.liked === false)
+          || (list === 'saved' && fresh.saved === false);
+        return removed
+          ? withoutItem(s, blockKey)
+          : { ...s, items: s.items.map((item) => (feedBlockKey(item) === blockKey ? fresh : item)) };
+      });
+      return true;
     }
-  }, [feed, setItems, toast, viewedOrg]);
+    if (outcome.status === 'error' && isBlockGone(outcome.code)) {
+      setState((s) => withoutItem(s, blockKey));
+      if (announceGone) toast(FEED_COPY.postUnavailable);
+      return true;
+    }
+    return false;
+  }, [feed, list, toast, viewedOrg]);
+
+  const reportUnknownWrite = useCallback(async (block: FeedBlockRef, view: string) => {
+    const rereadSucceeded = await reread(block, false, view);
+    if (!mounted.current) return;
+    toast(rereadSucceeded ? FEED_COPY.unknownWriteRead : FEED_COPY.unknownWriteReadFailed);
+  }, [reread, toast]);
 
   const itemOf = (blockKey: string) => stateRef.current.items.find((item) => feedBlockKey(item) === blockKey);
 
@@ -279,6 +314,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     if (!feed || !item || item.remoteOnly || pending.get(blockKey)?.[field]) return;
     const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
     const started = generation.current;
+    const view = viewKey.current;
     markPending(blockKey, field, true);
     const request: Promise<FeedWriteOutcome<{ liked?: boolean; likeCount?: number; saved?: boolean }>> = field === 'like'
       ? feed.setLiked(block, !item.liked)
@@ -304,22 +340,26 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         refused(field === 'like' ? '喜欢' : '收藏', outcome);
         return;
       }
+      if (outcome.status === 'unknown') {
+        void reportUnknownWrite(block, view);
+        return;
+      }
       toast(FEED_COPY.writeFailed);
-      void reread(block);
+      void reread(block, true, view);
     });
-  }, [feed, list, markPending, pending, refused, reread, setItems, toast]);
+  }, [feed, list, markPending, pending, refused, reread, reportUnknownWrite, setItems, toast]);
 
   const unpublish = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
     if (!feed || !item || !item.canUnpublish || pending.get(blockKey)?.unpublish) return;
     const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
-    const started = generation.current;
+    const view = viewKey.current;
     markPending(blockKey, 'unpublish', true);
     void feed.setPublished({ conversationId: item.conversationId, blockId: item.blockId, published: false }).then((outcome) => {
       if (!mounted.current) return;
       markPending(blockKey, 'unpublish', false);
       if (outcome.status === 'accepted') {
-        if (generation.current === started && outcome.value.published === false) {
+        if (viewKey.current === view && outcome.value.published === false) {
           setState((s) => withoutItem(s, blockKey));
         }
         toast(FEED_COPY.unpublished);
@@ -330,27 +370,57 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         refused('下架', outcome);
         return;
       }
+      if (outcome.status === 'unknown') {
+        void reportUnknownWrite(block, view).then(() => {
+          if (mounted.current) void refreshFeedStatus(feed, viewedOrg);
+        });
+        return;
+      }
       toast(FEED_COPY.writeFailed);
-      void reread(block);
+      void reread(block, true, view);
     });
-  }, [feed, markPending, pending, refused, reread, toast, viewedOrg]);
+  }, [feed, markPending, pending, refused, reread, reportUnknownWrite, toast, viewedOrg]);
 
   const markBlockRead = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
     if (!feed || !item || item.remoteOnly) return;
+    const view = viewKey.current;
     void feed.markRead([{ conversationId: item.conversationId, blockId: item.blockId }]).then((outcome) => {
-      if (!mounted.current || outcome.status !== 'accepted') return;
+      if (!mounted.current) return;
+      if (outcome.status === 'unknown') {
+        const rereadResult = viewKey.current === view
+          ? reread({ conversationId: item.conversationId, blockId: item.blockId }, false, view)
+          : Promise.resolve(null);
+        void rereadResult.then(() => {
+          if (mounted.current) void refreshFeedStatus(feed, viewedOrg);
+        });
+        return;
+      }
+      if (outcome.status !== 'accepted') return;
       const cleared = new Set(outcome.value.cleared.map((entry) => feedBlockKey(entry)));
       setItems((items) => items.map((entry) => (cleared.has(feedBlockKey(entry)) ? { ...entry, unread: false } : entry)));
       void refreshFeedStatus(feed, viewedOrg);
     });
-  }, [feed, setItems, viewedOrg]);
+  }, [feed, reread, setItems, viewedOrg]);
 
   const markRelatedRead = useCallback((eventId: string) => {
     const event = stateRef.current.related.find((item) => item.eventId === eventId);
     if (!feed || !event) return;
+    const view = viewKey.current;
     void feed.markRead([{ conversationId: event.conversationId, blockId: event.messageId }]).then((outcome) => {
-      if (!mounted.current || outcome.status !== 'accepted') return;
+      if (!mounted.current) return;
+      if (outcome.status === 'unknown') {
+        const relatedResult = viewKey.current === view ? readRelated() : Promise.resolve(null);
+        void relatedResult.then((fresh) => {
+          if (!mounted.current) return;
+          if (fresh !== null && viewKey.current === view && fresh.status === 'ok') {
+            setState((s) => ({ ...s, related: refreshRelated(s.related, fresh.value.items) }));
+          }
+          void refreshFeedStatus(feed, viewedOrg);
+        });
+        return;
+      }
+      if (outcome.status !== 'accepted') return;
       const cleared = new Set(outcome.value.cleared.map((entry) => feedBlockKey(entry)));
       setState((s) => ({
         ...s,
@@ -361,7 +431,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       }));
       void refreshFeedStatus(feed, viewedOrg);
     });
-  }, [feed, viewedOrg]);
+  }, [feed, readRelated, viewedOrg]);
 
   const markBlockReadRef = useRef(markBlockRead);
   markBlockReadRef.current = markBlockRead;

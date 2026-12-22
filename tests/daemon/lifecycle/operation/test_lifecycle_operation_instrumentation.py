@@ -15,9 +15,15 @@ here rather than assumed.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
+import threading
 from typing import Any
 
+import pytest
+
+from mobe.kernel import DaemonRequestError
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.core.app.application import DaemonApplication
 from mobe.core.runtime.harness.runtime.ports import HarnessLaunchProjection
@@ -31,6 +37,11 @@ from mobe.core.edge.adapters.transport.network.route_ports import RouteSpec
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from mobe.core.app.lifecycle.lifecycle_coordinator import ReservationCompleted
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _start
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
+    real_rig as real_rig,
+)
 
 
 class _Recorder:
@@ -211,10 +222,115 @@ def test_a_settled_operation_records_how_long_it_took(tmp_path: Path) -> None:
         _close_app(app)
 
 
+def test_unknown_reservation_logs_writer_waiting_for_lock(real_rig, monkeypatch):
+    app, launcher = real_rig
+    recorder = _Recorder()
+    monkeypatch.setattr(app, "_log", recorder)
+    store = app._state_persistence._journal_store
+    db = store._state_db
+    reserve = store.reserve
+    before_write = threading.Event()
+    proceed = threading.Event()
+
+    def reserve_with_barrier(operation):
+        before_write.set()
+        assert proceed.wait(10)
+        return reserve(operation)
+
+    monkeypatch.setattr(store, "reserve", reserve_with_barrier)
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        started = caller.submit(_start, app)
+        try:
+            assert before_write.wait(10)
+            with db._write_lock:
+                proceed.set()
+                with pytest.raises(DaemonRequestError) as failure:
+                    started.result(timeout=10)
+                assert launcher.launches == []
+        finally:
+            proceed.set()
+
+    event = recorder.named("daemon.lifecycle.reservation.outcome_unknown")
+    assert event is not None
+    assert failure.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+    assert failure.value.data == {"operationId": event["operationId"]}
+    assert event["reservationLookup"] == "row_missing"
+    assert event["reservationBudgetMs"] == 2000
+    assert event["reservationStage"] == "writeLockWait"
+    timings = event["reservationTimingsMs"]
+    assert {"admission", "workerPickup", "writerPickup", "writeLockWait"} <= timings.keys()
+    assert timings["writeLockWait"] > 0
+    assert "commit" not in timings
+
+
+@pytest.mark.parametrize("lookup_fails", [True, False], ids=["lookup-error", "readable"])
+def test_late_reservation_reply_logs_only_a_failed_lookup(real_rig, monkeypatch, lookup_fails):
+    app, launcher = real_rig
+    recorder = _Recorder()
+    monkeypatch.setattr(app, "_log", recorder)
+    manager = app._lifecycle_manager
+    journal = manager._store
+    deliver = manager._deliver
+    load = journal.load_reservation
+    reply_parked = threading.Event()
+    release = threading.Event()
+    caller = threading.current_thread()
+    target_id = None
+
+    def deliver_after_lookup(completion):
+        nonlocal target_id
+        if isinstance(completion, ReservationCompleted) and completion.operation.operation_id.startswith("lifecycle-start:"):
+            target_id = completion.operation.operation_id
+            reply_parked.set()
+            assert release.wait(10)
+        return deliver(completion)
+
+    secret = "private message /some/private/home"
+
+    def load_then_release(operation_id):
+        if threading.current_thread() is not caller or not operation_id.startswith("lifecycle-start:"):
+            return load(operation_id)
+        try:
+            assert reply_parked.is_set() and operation_id == target_id
+            row = load(operation_id)
+            if lookup_fails:
+                error = sqlite3.OperationalError(secret)
+                error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise error
+            return row
+        finally:
+            release.set()
+
+    monkeypatch.setattr(manager, "_deliver", deliver_after_lookup)
+    monkeypatch.setattr(journal, "load_reservation", load_then_release)
+    try:
+        if lookup_fails:
+            with pytest.raises(DaemonRequestError) as failure:
+                _start(app)
+            assert failure.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+            assert failure.value.data == {"operationId": target_id}
+            assert secret not in str(failure.value)
+            event = recorder.named("daemon.lifecycle.reservation.outcome_unknown")
+            assert event is not None
+            assert event["reservationLookup"] == "lookup_failed"
+            assert event["reservationLookupErrorType"] == "OperationalError"
+            assert event["reservationLookupSqliteCode"] == sqlite3.SQLITE_BUSY
+            assert event["reservationBudgetMs"] == 2000
+            assert event["reservationStage"] == "reply"
+            timings = event["reservationTimingsMs"]
+            assert {"admission", "writerPickup", "writeLockWait", "begin", "commit", "reply"} <= timings.keys()
+            assert secret not in str(event)
+        else:
+            _start(app)
+            assert recorder.named("daemon.lifecycle.reservation.outcome_unknown") is None
+            assert len(launcher.launches) == 1
+    finally:
+        release.set()
+    assert reply_parked.is_set() and target_id is not None
+
+
 def _raises_lifecycle_error(app: DaemonApplication) -> None:
     """Drive one failing call; the code it raises is pinned elsewhere."""
-
-    import pytest
 
     with pytest.raises(Exception):
         app._run_lifecycle_operation(_operation())

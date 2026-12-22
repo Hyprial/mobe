@@ -12,6 +12,7 @@ from .node.identity import IdentityPort
 from .node.maintenance import MaintenancePort
 from .node.mobile import MobilePort
 from .node.network import NetworkPort
+from .organization import OrgPort, OrgRequestService
 from .pac.routine import RoutinePort
 from .pac.workflow import WorkflowPort
 
@@ -32,6 +33,8 @@ __all__ = [
     "MessagePort",
     "MobilePort",
     "NetworkPort",
+    "OrgPort",
+    "OrgRequestService",
     "RoutinePort",
     "RoutineWorkflowPort",
     "WorkflowPort",

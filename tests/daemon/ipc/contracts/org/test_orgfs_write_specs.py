@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator
 from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import ipc_errors
+from tests.support.application_port.organization import FakeOrgPort
 
 _WRITE_METHODS = (
     "orgfs.create",
@@ -162,8 +163,8 @@ def test_export_and_import_use_the_trusted_local_owner_selector() -> None:
 def test_each_write_handler_forwards_to_the_orgfs_bridge(method: str) -> None:
     calls: list[tuple[str, dict[str, Any], str | None]] = []
 
-    class App:
-        def _handle_orgfs(
+    class App(FakeOrgPort):
+        def dispatch_orgfs(
             self, name: str, params: dict[str, Any], *, trusted_origin: str | None
         ) -> dict[str, Any]:
             calls.append((name, dict(params), trusted_origin))
@@ -294,8 +295,8 @@ def test_import_and_export_keep_the_session_fence_errors() -> None:
 def test_mcp_session_envelope_reaches_the_write_bridge_unchanged() -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
-    class App:
-        def _handle_orgfs(
+    class App(FakeOrgPort):
+        def dispatch_orgfs(
             self, name: str, params: dict[str, Any], *, trusted_origin: str | None
         ) -> dict[str, Any]:
             calls.append((name, dict(params)))
