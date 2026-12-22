@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport, session_actor
 from mobe.core.edge.adapters.transport.transport.session_actor import (
     ChangeRebuildHook,
     Declare,
@@ -344,6 +344,152 @@ def test_failed_retire_preserves_registration_for_retry(single_registration_owne
         owner.subscribe("sample/overflow", lambda _sample: None)
     registration.close()
     assert native.registrations[0].closed
+    owner.subscribe("sample/recovered", lambda _sample: None).close()
+
+
+@pytest.mark.parametrize("kind", ["subscribe", "on_rebuild", "on_rebuild_complete"])
+def test_registration_operation_id_failure_does_not_reserve_credit(
+    single_registration_owner, monkeypatch, kind,
+):
+    native, owner = single_registration_owner
+    token = session_actor.uuid4()
+    error = OSError("operation id unavailable")
+    calls = iter((token, error))
+
+    def next_uuid():
+        result = next(calls)
+        if result is error:
+            raise error
+        return result
+
+    register = getattr(owner, kind)
+    args = ("sample/id", lambda _sample: None) if kind == "subscribe" else (lambda: None,)
+    with monkeypatch.context() as patch:
+        patch.setattr(session_actor, "uuid4", next_uuid)
+        with pytest.raises(OSError) as caught:
+            register(*args)
+
+    assert caught.value is error
+    assert native.registrations == []
+    assert owner.projection().pending == 0
+    assert not owner._hooks and not owner._completion_hooks
+    assert owner._callbacks == {}
+    assert owner.callback_pool_snapshot().registrations == 0
+    registration = register(*args)
+    if kind == "subscribe":
+        registration.close()
+    else:
+        registration()
+
+
+@pytest.mark.parametrize("boundary", ["wait", "tell"])
+@pytest.mark.parametrize("native_fails", [False, True], ids=["success", "failure"])
+def test_registration_interrupted_after_enqueue_settles_from_receipt(
+    single_registration_owner, monkeypatch, boundary, native_fails,
+):
+    native, owner = single_registration_owner
+    entered = threading.Event()
+    release = threading.Event()
+    error = OSError("late native failure")
+    interrupt = KeyboardInterrupt()
+    cell_type = type(owner._cell)
+    original_tell = cell_type.tell
+    original_subscribe = native.subscribe
+
+    def subscribe(key, callback):
+        entered.set()
+        assert release.wait(3)
+        if native_fails:
+            raise error
+        return original_subscribe(key, callback)
+
+    def wait(_command, reply, _timeout):
+        assert entered.wait(3)
+        assert not reply.ready.is_set()
+        raise interrupt
+
+    def tell(cell, command):
+        result = original_tell(cell, command)
+        if cell is owner._cell and isinstance(getattr(command, "payload", None), Declare):
+            assert result is AdmissionResult.ACCEPTED
+            raise interrupt
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native, "subscribe", subscribe)
+        if boundary == "wait":
+            patch.setattr(owner, "_wait", wait)
+        else:
+            patch.setattr(cell_type, "tell", tell)
+        try:
+            with pytest.raises(KeyboardInterrupt) as caught:
+                owner.subscribe("sample/interrupted", lambda _sample: None)
+            assert caught.value is interrupt
+            assert entered.wait(3)
+            with owner._guard:
+                assert len(owner._pending) == 1
+                reply, = owner._pending.values()
+                assert len(owner._callbacks) == 1
+            assert owner.callback_pool_snapshot().registrations == 1
+        finally:
+            release.set()
+        assert reply.ready.wait(3)
+
+    assert owner.projection().pending == 0
+    if native_fails:
+        assert reply.error is error
+        assert owner.projection().registrations == 0
+        assert owner._callbacks == {}
+        assert owner.callback_pool_snapshot().registrations == 0
+        owner.subscribe("sample/recovered", lambda _sample: None).close()
+    else:
+        assert reply.error is None
+        assert len(native.registrations) == 1
+        assert owner.projection().registrations == 1
+        assert len(owner._callbacks) == 1
+        assert owner.callback_pool_snapshot().registrations == 1
+        with pytest.raises(RuntimeError, match="declaration capacity exhausted"):
+            owner.subscribe("sample/overflow", lambda _sample: None)
+
+
+def test_failed_registration_drains_queued_callback_without_invoking_it(
+    single_registration_owner, monkeypatch,
+):
+    native, owner = single_registration_owner
+    entered = threading.Event()
+    release = threading.Event()
+    seen = []
+
+    def callback(sample):
+        seen.append(sample.payload)
+        entered.set()
+        assert release.wait(3)
+
+    def subscribe(key, observed):
+        observed(TransportSample(key, b"running"))
+        assert entered.wait(3)
+        observed(TransportSample(key, b"queued"))
+        raise OSError("native subscribe failed after callbacks")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(native, "subscribe", subscribe)
+            with pytest.raises(OSError, match="native subscribe failed after callbacks"):
+                owner.subscribe("sample/fail", callback)
+        assert owner.projection().pending == 0
+        assert owner._callbacks == {}
+        snapshot = owner.callback_pool_snapshot()
+        assert (snapshot.registrations, snapshot.retired, snapshot.outstanding) == (1, 1, 2)
+        with pytest.raises(RuntimeError, match="declaration capacity exhausted"):
+            owner.subscribe("sample/overflow", lambda _sample: None)
+    finally:
+        release.set()
+
+    pool = owner._callback_pool
+    with pool._guard:
+        assert pool._guard.wait_for(lambda: not pool._slots, timeout=3)
+    assert seen == [b"running"]
+    assert owner.callback_pool_snapshot().outstanding == 0
     owner.subscribe("sample/recovered", lambda _sample: None).close()
 
 
