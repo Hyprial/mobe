@@ -4960,15 +4960,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-436 OrgFS join 错误排序用例偶发返回 `supplier-not-online`
 
-- 决定：已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败；核实 2026-12-14
-- 核实依据：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py:19-34` 在创建和邀请后直接加入。原延迟实验可触发 `supplier-not-online`，此用例仍未等待 owner 就绪。
+- 决定：已修（2026-12-22）。测试在加入前调用 `owner.sync(space_id)` 等待 owner mesh 就绪，保留 `supplier-not-member` 断言；真实触发时序仍按原记录标为推断。
+- 核实依据：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py` 在创建和邀请后调用 `owner.sync(space_id)`，再断开 `node-z` 并加入。`_mesh` 对进行中的 `_create_mesh_sync` 等待完成后才返回，因此该调用建立了 owner mesh 的测试屏障。
 
-- 用例：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py::test_a_node_gate_refusal_outranks_a_later_offline_holder`。用例要求较早的在线 `node-a` 成员资格拒绝优先于较晚的离线 `node-z`。错误码为 `not-a-member`，第 32 行预期 `reason=supplier-not-member`，CI 实际返回 `reason=supplier-not-online`。
-- CI 记录：2026-12-12 #728，gate `48982614821`，提交 `6f27c45eaf37a403d5d8caf99ce164cc7b9b9ce7`。第 1 次的 shard 1 为 9,582 通过、13 跳过、1 失败。只重跑失败作业的第 2 次在同一提交上通过，shard 1 为 9,583 通过、13 跳过、0 失败。
+- 用例：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py::test_a_node_gate_refusal_outranks_a_later_offline_holder`。用例要求较早的在线 `node-a` 成员资格拒绝优先于较晚的离线 `node-z`。错误码为 `not-a-member`，第 33 行预期 `reason=supplier-not-member`，CI 实际返回 `reason=supplier-not-online`。
+- CI 记录：2026-12-12 #728，gate `48982614821`，提交 `6f27c45eaf37a403d5d8caf99ce164cc7b9b9ce7`。第 1 次的 shard 1 为 9,582 通过、13 跳过、1 失败。只重跑失败作业的第 2 次在同一提交上通过，shard 1 为 9,583 通过、13 跳过、0 失败。该原始 CI 运行没有延迟探针，具体触发时序仍未被原始运行直接证明。
 - 原样对照：该用例与 `src/mobe/core/edge/adapters/storage/replicated_spaces/` 在 dev 基线 `cb8845ae9d625e04500624922214105cc24b6a40` 和 #728 候选提交上逐字节一致。隔离的 macOS 测试环境中，两边分别把该文件的两个用例跑了五遍，各 10 通过、0 失败。两边用四个 worker 跑 `tests/daemon/orgfs/runtime_state/`，各 121 通过、0 失败。
 - 时序探针：在仓库外用 pytest 插件把 `node-a` 的 `_create_mesh_sync` 挂起至用例结束，最多等待 2 秒，并记录原有分类函数的返回值。基线和候选提交各 3/3 复现同一断言失败。六次中 `node-a` 都返回 `no-holder-online`，无 `reason`。随后 `node-z` 被分类为 `not-a-member`，带 `reason=supplier-not-online`。`_fill_joined_space` 选中排序更高的后者。
-- 结论：两棵源码树均可在 owner mesh 尚未就绪时产生这条失败。原始 CI 运行未打探针，具体触发时序待确认。与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。
-- 原决定：随 B6d 登记，保留现有断言。
+- 修复验证：在本地基线 `244ca20b25d46395ccabfd37daf7f443d0b53905` 的工作树中，同一延迟探针在加入 `owner.sync(space_id)` 前 3/3 为 RED，均得到 `supplier-not-online`；加入屏障后 3/3 为 GREEN，均得到 `supplier-not-member`。这证明测试等待了延迟的 owner mesh 创建完成，不能据此宣称已证明原始 CI 的具体调度时序。
+- 结论：问题是该测试缺少 owner mesh 就绪屏障，与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。产品代码未修改。
+- 原决定：随 B6d 登记，现已改为测试修复并保留原有断言。
 
 ## KP-437 首次登录测试可能先于驱动首次轮询检查记录
 
