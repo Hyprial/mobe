@@ -197,9 +197,9 @@ Meaning:
   `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
   revocation could not revoke as `{org, grantId, code}`, with `grantId` null
   when an org's grants could not be listed and `org` `*` when the whole step
-  failed. `code` is one of `SERVICE_NOT_AUTHORIZED`, `SERVICE_NOT_REGISTERED`
-  and `SERVICE_UNAVAILABLE`; a whole-step failure that carries none of them is
-  reported as `SERVICE_UNAVAILABLE`. Those grants may still be effective; `mobe org service unexpose` prints
+  failed. `code` is one of `SERVICE_NOT_AUTHORIZED`, `SERVICE_NOT_REGISTERED`,
+  `SERVICE_UNAVAILABLE` or `SUBMIT_OUTCOME_UNKNOWN`; a whole-step failure that
+  carries none of them is reported as `SERVICE_UNAVAILABLE`. Those grants may still be effective; `mobe org service unexpose` prints
   them with how to revoke them. An empty list means every effective grant for
   the port was revoked.
 - **Pending device body**: during recipient maintenance, an unchanged and
@@ -323,6 +323,13 @@ Binding and refusals:
 | Admission keys per port | 4096 | exposing side push | the port keeps its previous set |
 | `service.note` | 512 characters | document | invalid document |
 | Sealed secret | 1..16384 bytes | envelope | refused when sealing |
+
+A grant or revoke that reaches the OrgFS document write and cannot establish
+whether the document was saved returns `SUBMIT_OUTCOME_UNKNOWN` with
+`commitState` set to `saved` or `unknown`. A failure proved to occur before the
+write remains `SERVICE_UNAVAILABLE`. The CLI shows the error and does not send
+the request again. The user can check the current state with
+`mobe org service grants --org <org> --include-revoked`.
 
 "Unknown" is never "no grant": an unknown answer neither admits nor withdraws.
 
