@@ -30,6 +30,8 @@
 # - Lead ruling r2 item 4: a handler of a failed attempt whose retirement
 #   fails is kept.  The next declaration and the close retire it first; a
 #   close that still cannot retire it fails and keeps it for the next close.
+#   Once the new pair serves, each maintenance tries again, serialised with
+#   open and close; the pair keeps serving meanwhile (lead ruling r3 item 2).
 """The two query handlers of one node and the space each request belongs to."""
 
 from __future__ import annotations
@@ -103,10 +105,20 @@ class NodeQueries:
         """Declare both handlers unless they are declared; answer whether they are."""
 
         with self._state:
-            if self._ready or self._opening or self._closing:
+            if self._opening or self._closing:
                 return self._ready
             self._opening = True
-            attempt = self._attempt = object()
+            if self._ready:
+                retry = bool(self._unretired)
+            else:
+                attempt = self._attempt = object()
+        if self._ready:
+            if retry:
+                self._retire([])
+            with self._state:
+                self._opening = False
+                self._state.notify_all()
+            return True
         self._retire([])
         declared: list[Registration] = []
         failure: Exception | None = None

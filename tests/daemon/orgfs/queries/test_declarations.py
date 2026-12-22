@@ -191,3 +191,25 @@ def test_a_handler_that_could_not_be_retired_is_retired_later(tmp_path: Path) ->
         assert _registrations(serving) == base - 2
     finally:
         serving.close()
+
+
+def test_a_kept_handler_is_retired_once_the_new_pair_serves(tmp_path: Path) -> None:
+    serving = Serving(tmp_path)
+    serving.node.declarations = 70
+    serving.wire.refuse = lambda key: QUERIES[1] in key
+    failures = _closing_fails_once(serving)
+    failures[0] = 3
+    serving.bind()
+    try:
+        serving.wire.refuse = lambda _key: False
+        _maintain(serving)
+        _maintain(serving)
+        queries = serving.runtime._node_queries  # noqa: SLF001
+        assert failures == [0], "rollback, then two maintenances failed to retire it"
+        assert queries.ready and queries.missing == 0
+        _maintain(serving)
+        assert len(serving.wire.handlers) == 2
+        assert queries._unretired == []  # noqa: SLF001
+        serving.node.create("first")
+    finally:
+        serving.close()
