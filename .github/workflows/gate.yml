@@ -183,14 +183,8 @@ jobs:
           fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_module_boundaries.py \
             --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
-      - name: OrgFS and Tailcat business calls
-        env:
-          LAYERING_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          go version
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_orgfs_layering.py \
-            --base-ref "${LAYERING_BASE_SHA}"
+            --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
       - name: Application port (edge.api)
         env:
           APPLICATION_PORT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
