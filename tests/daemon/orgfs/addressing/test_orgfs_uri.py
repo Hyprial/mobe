@@ -11,7 +11,7 @@
 #   kernel registry declares them by shape and ``ORGFS_ERROR_CODES`` must stay
 #   a subset of the frozen kebab list (test_legacy_error_codes).
 # - ``orgfs.restore`` takes no ``version`` (design §1.1).
-"orgfs node URIs through the production entries (design §9).\n\n``DaemonApplication._handle_orgfs`` is the seam both the CLI and the MCP\nserver call into, so these tests cover every surface at once (the CLI's own\nforms live in tests/shell/cli/orgfs/test_orgfs_uri_cli.py).  Each test names the\nkill-mutation that must turn it red.\n"
+"orgfs node URIs through the production entries (design §9).\n\n``DaemonApplication.dispatch_orgfs`` is the seam both the CLI and the MCP\nserver call into, so these tests cover every surface at once (the CLI's own\nforms live in tests/shell/cli/orgfs/test_orgfs_uri_cli.py).  Each test names the\nkill-mutation that must turn it red.\n"
 
 from __future__ import annotations
 
@@ -53,8 +53,8 @@ def _close(application: DaemonApplication) -> None:
 
 
 def _create_doc(application: DaemonApplication, name: str = "team") -> tuple[str, dict]:
-    space_id = application._handle_orgfs("orgfs.create", {"name": name})["space_id"]
-    written = application._handle_orgfs(
+    space_id = application.dispatch_orgfs("orgfs.create", {"name": name})["space_id"]
+    written = application.dispatch_orgfs(
         "orgfs.write",
         {"spaceId": space_id, "path": "readme.md", "text": "hello"},
     )
@@ -71,13 +71,13 @@ def test_stat_and_resolve_round_trip_through_daemon(tmp_path) -> None:
         expected = canonical_orgfs_uri(OWNER, space_id, written["node_id"])
         assert written["uri"] == expected
 
-        by_uri = application._handle_orgfs(
+        by_uri = application.dispatch_orgfs(
             "orgfs.stat", {"spaceId": space_id, "node": expected}
         )
         assert by_uri["node_id"] == written["node_id"]
         assert by_uri["uri"] == expected
 
-        resolved = application._handle_orgfs(
+        resolved = application.dispatch_orgfs(
             "orgfs.resolve", {"spaceId": space_id, "path": expected}
         )
         assert [node["uri"] for node in resolved["nodes"]] == [expected]
@@ -92,10 +92,10 @@ def test_cross_space_and_malformed_uris_are_typed_errors(tmp_path) -> None:
     application = _application(tmp_path)
     try:
         space_a, written = _create_doc(application, "a")
-        space_b = application._handle_orgfs("orgfs.create", {"name": "b"})["space_id"]
+        space_b = application.dispatch_orgfs("orgfs.create", {"name": "b"})["space_id"]
 
         with pytest.raises(DaemonRequestError) as cross:
-            application._handle_orgfs(
+            application.dispatch_orgfs(
                 "orgfs.stat", {"spaceId": space_b, "node": written["uri"]}
             )
         assert cross.value.code == "cross-space-uri"
@@ -107,7 +107,7 @@ def test_cross_space_and_malformed_uris_are_typed_errors(tmp_path) -> None:
             "someone-else@example.com", space_a, written["node_id"]
         )
         with pytest.raises(DaemonRequestError) as owner_mismatch:
-            application._handle_orgfs(
+            application.dispatch_orgfs(
                 "orgfs.stat", {"spaceId": space_a, "node": forged}
             )
         assert owner_mismatch.value.code == "cross-space-uri"
@@ -115,7 +115,7 @@ def test_cross_space_and_malformed_uris_are_typed_errors(tmp_path) -> None:
         assert owner_mismatch.value.data["uriOwner"] == "someone-else@example.com"
 
         with pytest.raises(DaemonRequestError) as malformed:
-            application._handle_orgfs(
+            application.dispatch_orgfs(
                 "orgfs.stat", {"spaceId": space_a, "node": "orgfs:not-a-uri"}
             )
         assert malformed.value.code == "invalid-uri"
@@ -124,7 +124,7 @@ def test_cross_space_and_malformed_uris_are_typed_errors(tmp_path) -> None:
         # a URI never triggers a join.
         ghost = canonical_orgfs_uri(OWNER, str(uuid.uuid4()), "root")
         with pytest.raises(DaemonRequestError) as unjoined:
-            application._handle_orgfs(
+            application.dispatch_orgfs(
                 "orgfs.stat",
                 {"spaceId": parse_orgfs_uri(ghost)[1], "node": ghost},
             )
@@ -142,12 +142,12 @@ def test_write_with_uri_of_nonexistent_node_creates_nothing(tmp_path) -> None:
         space_id, _written = _create_doc(application)
         ghost_uri = canonical_orgfs_uri(OWNER, space_id, "0" * 32)
         with pytest.raises(DaemonRequestError) as rejected:
-            application._handle_orgfs(
+            application.dispatch_orgfs(
                 "orgfs.write",
                 {"spaceId": space_id, "path": ghost_uri, "text": "sneaky"},
             )
         assert rejected.value.code == "unknown-doc"
-        listing = application._handle_orgfs("orgfs.ls", {"spaceId": space_id, "path": ""})
+        listing = application.dispatch_orgfs("orgfs.ls", {"spaceId": space_id, "path": ""})
         assert [node["name"] for node in listing["nodes"]] == ["readme.md"]
     finally:
         _close(application)
@@ -159,23 +159,23 @@ def test_orgfs_ls_recursive_returns_descendants_through_the_daemon_entry(
     application = _application(tmp_path)
     try:
         space_id, _written = _create_doc(application)
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.mkdir", {"spaceId": space_id, "path": "docs"}
         )
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.mkdir", {"spaceId": space_id, "path": "docs/nested"}
         )
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.write",
             {"spaceId": space_id, "path": "docs/nested/guide.md", "text": "guide"},
         )
 
-        direct = application._handle_orgfs(
+        direct = application.dispatch_orgfs(
             "orgfs.ls", {"spaceId": space_id, "path": ""}
         )
         assert [node["path"] for node in direct["nodes"]] == ["docs", "readme.md"]
 
-        recursive = application._handle_orgfs(
+        recursive = application.dispatch_orgfs(
             "orgfs.ls", {"spaceId": space_id, "path": "", "recursive": True}
         )
         assert [(node["path"], node["kind"]) for node in recursive["nodes"]] == [
@@ -194,34 +194,34 @@ def test_uri_is_stable_across_move_trash_and_restore(tmp_path) -> None:
         space_id, written = _create_doc(application)
         uri = written["uri"]
 
-        moved = application._handle_orgfs(
+        moved = application.dispatch_orgfs(
             "orgfs.move",
             {"spaceId": space_id, "sourcePath": uri, "destinationPath": "guide.md"},
         )
         assert moved["uri"] == uri
 
-        application._handle_orgfs("orgfs.remove", {"spaceId": space_id, "node": uri})
+        application.dispatch_orgfs("orgfs.remove", {"spaceId": space_id, "node": uri})
         # Trashed node on live surfaces: unknown-doc, exactly the id: contract.
         with pytest.raises(DaemonRequestError) as trashed:
-            application._handle_orgfs("orgfs.stat", {"spaceId": space_id, "node": uri})
+            application.dispatch_orgfs("orgfs.stat", {"spaceId": space_id, "node": uri})
         assert trashed.value.code == "unknown-doc"
 
-        trash = application._handle_orgfs("orgfs.trash", {"spaceId": space_id})
+        trash = application.dispatch_orgfs("orgfs.trash", {"spaceId": space_id})
         assert [node["uri"] for node in trash["nodes"]] == [uri]
 
-        restored = application._handle_orgfs(
+        restored = application.dispatch_orgfs(
             "orgfs.restore",
             {"spaceId": space_id, "node": uri},
         )
         assert restored["uri"] == uri
         assert (
-            application._handle_orgfs("orgfs.stat", {"spaceId": space_id, "node": uri})[
+            application.dispatch_orgfs("orgfs.stat", {"spaceId": space_id, "node": uri})[
                 "uri"
             ]
             == uri
         )
 
-        root = application._handle_orgfs(
+        root = application.dispatch_orgfs(
             "orgfs.stat",
             {"spaceId": space_id, "node": canonical_orgfs_uri(OWNER, space_id, "root")},
         )

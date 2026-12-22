@@ -990,7 +990,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       ...(input.modelPorts?.configureMember ? { onRetryModel: () => { void retryModel(); } } : {}),
       onAbandonModel: abandonModel,
     } : {}),
-    ...(input.onDelete ? { onDelete: input.onDelete } : {}),
+    ...(input.onDelete && agentId && directoryRow(state.agentDirectory, agentId)?.main === false
+      ? { onDelete: input.onDelete } : {}),
     ...(input.onOpenDevice ? { onOpenDevice: input.onOpenDevice } : {}),
     onRetry: () => { void load(); },
   };
