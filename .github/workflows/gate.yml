@@ -66,7 +66,8 @@
 #   tests that need it report BLOCKED as a failure when it is absent.
 # - `gate` is the single job a branch rule requires. It fails unless every
 #   other job succeeded, so adding a job does not need a rule change. Its one
-#   step requires success from static, pytest, actor-turn-audit and gui-unit.
+#   step requires success from static, pytest, actor-turn-audit, gui-unit,
+#   native-conformance and sidecar-go.
 #   Skipped, cancelled, failure, timed_out and an empty result fail.
 # - gui-unit checks gui/src web APIs against the WebView floor in
 #   scripts/ci/gui-webview-floor.json before building (#1373 follow-up,
@@ -129,6 +130,16 @@
 #   Pushes always run it. The conformance build never leaves this job.
 # - gui-unit builds the ordinary engine: its loopback tests start a daemon.
 #   No Rust cache (design decision 3 of native-only-actor-backend).
+# - sidecar-go (2026-12-22, #1843) runs the sidecar's membership and protocol
+#   Go tests (./internal/membership/... ./internal/proto) inside the merge gate
+#   when sidecar/mobe-tailcat/ or contract/sidecar-tailcat/ changes on a pull
+#   request, and always on pushes. It always starts because the gate accepts no
+#   skipped job; scripts/ci/sidecar_go_tests.py selects its steps from the pull
+#   request diff and verifies the run unconditionally. Go is installed from
+#   sidecar/mobe-tailcat/go.mod with cache: false via actions/setup-go pinned
+#   to the same commit SHA as mobile-guard.yml, with GOTOOLCHAIN=local and
+#   GOFLAGS=-mod=readonly so Go neither downloads another toolchain nor mutates
+#   go.mod/go.sum.
 name: gate
 
 on:
@@ -598,6 +609,43 @@ jobs:
             --verdict "${RUNNER_TEMP}/native-verdict.json" \
             --junit "${RUNNER_TEMP}/native-port.xml"
 
+  sidecar-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Decide whether a sidecar or contract input changed
+        id: scope
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/sidecar_go_tests.py scope
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.scope.outputs.selected == 'true'
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Run the sidecar membership and protocol Go tests
+        if: steps.scope.outputs.selected == 'true'
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          set -euo pipefail
+          go version
+          cd sidecar/mobe-tailcat
+          go test ./internal/membership/... ./internal/proto | tee "${RUNNER_TEMP}/sidecar-go.out"
+      - name: Require a passing Go test run or an explicit non-selection
+        env:
+          SELECTED: ${{ steps.scope.outputs.selected }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/sidecar_go_tests.py verify \
+            --selected "${SELECTED}" \
+            --output "${RUNNER_TEMP}/sidecar-go.out"
+
   actor-turn-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -631,7 +679,7 @@ jobs:
 
   gate:
     if: always()
-    needs: [static, pytest, actor-turn-audit, gui-unit, native-conformance]
+    needs: [static, pytest, actor-turn-audit, gui-unit, native-conformance, sidecar-go]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -642,11 +690,13 @@ jobs:
           AUDIT: ${{ needs.actor-turn-audit.result }}
           GUI_UNIT: ${{ needs.gui-unit.result }}
           NATIVE_CONFORMANCE: ${{ needs.native-conformance.result }}
+          SIDECAR_GO: ${{ needs.sidecar-go.result }}
         run: |
           set -euo pipefail
-          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT} native-conformance=${NATIVE_CONFORMANCE}"
+          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT} native-conformance=${NATIVE_CONFORMANCE} sidecar-go=${SIDECAR_GO}"
           test "${STATIC}" = success
           test "${PYTEST}" = success
           test "${AUDIT}" = success
           test "${GUI_UNIT}" = success
           test "${NATIVE_CONFORMANCE}" = success
+          test "${SIDECAR_GO}" = success

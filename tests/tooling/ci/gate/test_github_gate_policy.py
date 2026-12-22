@@ -63,8 +63,23 @@ def test_a_second_workflow_is_checked_alongside_the_gate(tree):
 def test_the_gate_is_present_and_is_the_merge_gate():
     assert policy.gate_path().is_file()
     assert GATE["name"] == "gate"
-    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "actor-turn-audit", "gui-unit", "native-conformance", "gate"}
-    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit", "gui-unit", "native-conformance"]
+    assert set(policy.jobs_of(GATE)) == {
+        "static",
+        "pytest",
+        "actor-turn-audit",
+        "gui-unit",
+        "native-conformance",
+        "sidecar-go",
+        "gate",
+    }
+    assert policy.jobs_of(GATE)["gate"]["needs"] == [
+        "static",
+        "pytest",
+        "actor-turn-audit",
+        "gui-unit",
+        "native-conformance",
+        "sidecar-go",
+    ]
 
 
 def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():

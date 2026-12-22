@@ -56,8 +56,9 @@ REQUIRED_GATE_ENV = {
     "AUDIT": "${{ needs.actor-turn-audit.result }}",
     "GUI_UNIT": "${{ needs.gui-unit.result }}",
     "NATIVE_CONFORMANCE": "${{ needs.native-conformance.result }}",
+    "SIDECAR_GO": "${{ needs.sidecar-go.result }}",
 }
-ADDITIONAL_RESULTS = ("AUDIT", "GUI_UNIT", "NATIVE_CONFORMANCE")
+ADDITIONAL_RESULTS = ("AUDIT", "GUI_UNIT", "NATIVE_CONFORMANCE", "SIDECAR_GO")
 
 
 def gate_summary_script(document: dict[str, Any]) -> str:
