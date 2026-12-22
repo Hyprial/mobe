@@ -356,10 +356,13 @@ On macOS, the shell checks for `pending.json` in
 startup. With no pending file it continues without further update work. When
 a prepared bundle matches the installation receipt, the shell verifies a
 copy beside the installed app and replaces the app under the installer's lock.
-If opening the replacement fails, the shell restores the previous bundle and
-continues startup. After a successful open, it retains the backup until the
-replacement loads its GUI session. Then it removes the recorded backup and
-the matching staging directory. The shell neither downloads bundles nor writes
+The shell requires at least 15 seconds to remain in the update budget before
+it exchanges the bundles. If opening the replacement fails, the shell restores
+the previous bundle and continues startup. After a successful open, the shell
+removes the recorded backup and matching staging directory once the replacement
+loads its GUI session. If an earlier swap record remains, a later verified
+update can retire it under the lock. The shell only deletes a backup when it
+matches the recorded identity. The shell neither downloads bundles nor writes
 the installation receipt.
 
 ## Launch smokes

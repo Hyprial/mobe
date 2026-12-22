@@ -1,7 +1,7 @@
 //! Validate pending-update data and bind cleanup to the exact filesystem objects
 //! that took part in a swap. The cleanup record never supplies a path to delete.
 
-use super::{Build, Paths, Reason};
+use super::{Build, Operations, Paths, Reason};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
@@ -11,6 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const NOTE: &str = ".mobe.app.swapped.json";
+const PREVIOUS_NOTE: &str = ".mobe.app.swapped.previous.json";
 const LIMIT: u64 = 4096;
 
 #[derive(Deserialize)]
@@ -128,7 +129,7 @@ pub(super) struct FileId {
 }
 
 impl FileId {
-    fn of(metadata: Metadata) -> Self {
+    fn of(metadata: &Metadata) -> Self {
         Self {
             device: metadata.dev(),
             inode: metadata.ino(),
@@ -137,12 +138,12 @@ impl FileId {
 
     pub(super) fn dir(path: &Path) -> Option<Self> {
         let metadata = fs::symlink_metadata(path).ok()?;
-        metadata.is_dir().then(|| Self::of(metadata))
+        metadata.is_dir().then(|| Self::of(&metadata))
     }
 
     pub(super) fn file(path: &Path) -> Option<Self> {
         let metadata = fs::symlink_metadata(path).ok()?;
-        metadata.is_file().then(|| Self::of(metadata))
+        metadata.is_file().then(|| Self::of(&metadata))
     }
 
     pub(super) fn remove_dir(self, path: &Path) -> io::Result<()> {
@@ -234,7 +235,7 @@ impl SwapNote {
             .create_new(true)
             .mode(0o600)
             .open(&note)?;
-        let id = FileId::of(file.metadata()?);
+        let id = FileId::of(&file.metadata()?);
         if let Err(error) = file.write_all(&data).and_then(|()| file.sync_all()) {
             let _ = id.remove_file(&note);
             return Err(error);
@@ -243,12 +244,13 @@ impl SwapNote {
     }
 
     pub(super) fn read(paths: &Paths) -> Option<(Self, FileId)> {
-        let file = open_file(&Self::path(paths)).ok()?;
+        let path = Self::path(paths);
+        if !private_record(&fs::symlink_metadata(&path).ok()?) {
+            return None;
+        }
+        let file = open_file(&path).ok()?;
         let metadata = file.metadata().ok()?;
-        if metadata.uid() != unsafe { libc::geteuid() }
-            || metadata.mode() & 0o077 != 0
-            || metadata.nlink() != 1
-        {
+        if !private_record(&metadata) {
             return None;
         }
         let mut data = Vec::new();
@@ -257,7 +259,46 @@ impl SwapNote {
             return None;
         }
         let note: Self = serde_json::from_slice(&data).ok()?;
-        (token_valid(&note.token) && note.build.valid()).then(|| (note, FileId::of(metadata)))
+        (token_valid(&note.token) && note.build.valid()).then(|| (note, FileId::of(&metadata)))
+    }
+
+    pub(super) fn settle(paths: &Paths, ops: &impl Operations) -> io::Result<bool> {
+        let path = Self::path(paths);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let id = FileId::of(&metadata);
+        if let Some((note, read_id)) = Self::read(paths) {
+            if read_id != id {
+                return Err(io::Error::other("cleanup record changed"));
+            }
+            let old = note.old_path(paths);
+            match fs::symlink_metadata(&old) {
+                Ok(metadata) if metadata.is_dir() && FileId::of(&metadata) == note.previous => {
+                    note.previous.remove_dir(&old)?;
+                    id.remove_file(&path)?;
+                    return Ok(true);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    id.remove_file(&path)?;
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        if FileId::of(&fs::symlink_metadata(&path)?) != id {
+            return Err(io::Error::other("cleanup record changed"));
+        }
+        let aside = path.with_file_name(PREVIOUS_NOTE);
+        match fs::symlink_metadata(&aside) {
+            Ok(metadata) if private_record(&metadata) => fs::rename(&path, &aside)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ops.move_to(&path, &aside)?,
+            Ok(_) => return Err(io::Error::other("previous cleanup record is not private")),
+            Err(error) => return Err(error),
+        }
+        Ok(true)
     }
 
     pub(super) fn remove(paths: &Paths, id: FileId) {
@@ -277,6 +318,13 @@ impl SwapNote {
             && FileId::file(&paths.staging.join("pending.json")) == Some(self.pending)
             && FileId::dir(&self.old_path(paths)) == Some(self.previous)
     }
+}
+
+fn private_record(metadata: &Metadata) -> bool {
+    metadata.is_file()
+        && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o077 == 0
+        && metadata.nlink() == 1
 }
 
 pub(super) fn write_failure(paths: &Paths, reason: Reason) {

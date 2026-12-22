@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use system::{System, BUNDLE_ID};
 
 const CHILD_BUDGET: Duration = Duration::from_secs(60);
+const MIN_OPEN_BUDGET: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +113,10 @@ impl Reason {
 }
 
 trait Operations {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
     fn metadata(&self, app: &Path, deadline: Instant) -> Result<Build, Reason>;
     fn other_running(&self, target: &Path, deadline: Instant) -> Result<bool, Reason>;
     fn copy(&self, source: &Path, dest: &Path, deadline: Instant) -> Result<(), Reason>;
@@ -240,7 +245,7 @@ fn apply_present(paths: &Paths, ops: &impl Operations) -> Outcome {
 }
 
 fn update(paths: &Paths, ops: &impl Operations) -> Result<Outcome, Reason> {
-    let deadline = Instant::now() + CHILD_BUDGET;
+    let deadline = ops.now() + CHILD_BUDGET;
     if !state::real_ancestors(&paths.target) {
         return Ok(NO_UPDATE);
     }
@@ -323,6 +328,43 @@ fn publish_copy(
     if ops.other_running(&paths.target, deadline)? {
         return Err(Reason::Busy);
     }
+    validate_inputs(paths, copy, note)?;
+    require_launch_budget(ops, deadline)?;
+    if SwapNote::settle(paths, ops).map_err(|_| Reason::Note)? {
+        if ops.other_running(&paths.target, deadline)? {
+            return Err(Reason::Busy);
+        }
+        validate_inputs(paths, copy, note)?;
+        require_launch_budget(ops, deadline)?;
+    }
+    let note_id = note.store(paths).map_err(|_| Reason::Note)?;
+    let old = note.old_path(paths);
+    let target = &paths.target;
+    let result = require_launch_budget(ops, deadline)
+        .and_then(|()| swap(ops, copy, target, &old))
+        .and_then(|()| {
+            if let Err(reason) = ops.open(target, deadline) {
+                rollback(ops, target, &old, copy)?;
+                return Err(reason);
+            }
+            Ok(())
+        });
+    if result.is_err()
+        && !(result == Err(Reason::Rollback) && FileId::dir(&old) == Some(note.previous))
+    {
+        SwapNote::remove(paths, note_id);
+    }
+    result
+}
+
+fn require_launch_budget(ops: &impl Operations, deadline: Instant) -> Result<(), Reason> {
+    if deadline.saturating_duration_since(ops.now()) < MIN_OPEN_BUDGET {
+        return Err(Reason::Timeout);
+    }
+    Ok(())
+}
+
+fn validate_inputs(paths: &Paths, copy: &Path, note: &SwapNote) -> Result<(), Reason> {
     if !state::private_stage(&paths.staging)
         || FileId::dir(&paths.staging) != Some(note.stage)
         || FileId::file(&paths.staging.join("pending.json")) != Some(note.pending)
@@ -334,23 +376,7 @@ fn publish_copy(
     {
         return Err(Reason::Changed);
     }
-    if Instant::now() >= deadline {
-        return Err(Reason::Timeout);
-    }
-    let note_id = note.store(paths).map_err(|_| Reason::Note)?;
-    let old = note.old_path(paths);
-    let target = &paths.target;
-    let result = swap(ops, copy, target, &old).and_then(|()| {
-        if let Err(reason) = ops.open(target, deadline) {
-            rollback(ops, target, &old, copy)?;
-            return Err(reason);
-        }
-        Ok(())
-    });
-    if result.is_err() {
-        SwapNote::remove(paths, note_id);
-    }
-    result
+    Ok(())
 }
 
 fn swap(ops: &impl Operations, copy: &Path, target: &Path, old: &Path) -> Result<(), Reason> {

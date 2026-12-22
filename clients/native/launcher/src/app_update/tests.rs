@@ -77,6 +77,9 @@ struct Fake {
     no_swap: Cell<bool>,
     bad_second_rename: Cell<bool>,
     open_timeout: Cell<bool>,
+    rollback_failure: Cell<bool>,
+    remaining_before_swap: Cell<Option<Duration>>,
+    clock: Cell<Option<Instant>>,
 }
 
 impl Fake {
@@ -93,6 +96,10 @@ impl Fake {
 }
 
 impl Operations for Fake {
+    fn now(&self) -> Instant {
+        self.clock.get().unwrap_or_else(Instant::now)
+    }
+
     fn metadata(&self, _: &Path, _: Instant) -> Result<Build, Reason> {
         self.calls.borrow_mut().push("running-metadata");
         if self.no_metadata.get() {
@@ -117,7 +124,10 @@ impl Operations for Fake {
         self.step("copy", Reason::Copy)
     }
 
-    fn verified_build(&self, copy: &Path, _: Instant) -> Result<Build, Reason> {
+    fn verified_build(&self, copy: &Path, deadline: Instant) -> Result<Build, Reason> {
+        if let Some(remaining) = self.remaining_before_swap.get() {
+            self.clock.set(Some(deadline - remaining));
+        }
         assert!(copy
             .file_name()
             .unwrap()
@@ -139,6 +149,14 @@ impl Operations for Fake {
     }
 
     fn exchange(&self, a: &Path, b: &Path) -> io::Result<bool> {
+        if self.rollback_failure.get()
+            && a.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".mobe.app.old.")
+        {
+            return Err(io::Error::other("injected failed rollback"));
+        }
         if self.no_swap.get() {
             Ok(false)
         } else {
@@ -388,6 +406,161 @@ fn only_a_loaded_replacement_cleans_the_recorded_backup_and_stage() {
     assert!(!fixture.paths.staging.exists());
     assert!(!SwapNote::path(&fixture.paths).exists());
     assert!(unrelated.exists());
+}
+
+fn reinstall(fixture: &Fixture) -> SwapNote {
+    fixture.stage();
+    assert!(matches!(fixture.run(), Outcome::Relaunched));
+    let (note, _) = SwapNote::read(&fixture.paths).unwrap();
+    fs::rename(
+        &fixture.paths.target,
+        fixture.root.path().join("replaced-by-installer"),
+    )
+    .unwrap();
+    fs::create_dir(&fixture.paths.target).unwrap();
+    fs::write(fixture.paths.target.join("bytes"), b"reinstalled app").unwrap();
+    fixture.fake.calls.borrow_mut().clear();
+    note
+}
+
+fn aside_path(paths: &Paths) -> PathBuf {
+    SwapNote::path(paths).with_file_name(".mobe.app.swapped.previous.json")
+}
+
+#[test]
+fn review_reinstall_allows_another_update_after_gui_never_loaded() {
+    for backup_missing in [false, true] {
+        let fixture = Fixture::new();
+        let note = reinstall(&fixture);
+        let old = note.old_path(&fixture.paths);
+        if backup_missing {
+            fs::remove_dir_all(&old).unwrap();
+        }
+        assert!(matches!(fixture.run(), Outcome::Relaunched));
+        assert!(!old.exists());
+        assert!(!aside_path(&fixture.paths).exists());
+        let (new_note, _) = SwapNote::read(&fixture.paths).unwrap();
+        assert_eq!(
+            fs::read(new_note.old_path(&fixture.paths).join("bytes")).unwrap(),
+            b"reinstalled app"
+        );
+        assert_eq!(
+            fs::read_dir(fixture.paths.target.parent().unwrap())
+                .unwrap()
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn review_ambiguous_backup_is_preserved_and_its_record_is_moved_aside() {
+    let fixture = Fixture::new();
+    let note = reinstall(&fixture);
+    let old = note.old_path(&fixture.paths);
+    fs::rename(&old, fixture.root.path().join("original-backup")).unwrap();
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("bytes"), b"unrelated bundle").unwrap();
+    let record = fs::read(SwapNote::path(&fixture.paths)).unwrap();
+    let aside = aside_path(&fixture.paths);
+    fs::copy(SwapNote::path(&fixture.paths), &aside).unwrap();
+    fs::write(&aside, b"previous record").unwrap();
+    assert!(matches!(fixture.run(), Outcome::Relaunched));
+    assert_eq!(fs::read(old.join("bytes")).unwrap(), b"unrelated bundle");
+    assert_eq!(fs::read(&aside).unwrap(), record);
+}
+
+#[test]
+fn review_unreadable_and_nonprivate_records_are_moved_without_following_them() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    for kind in ["malformed", "nonprivate", "symlink", "directory"] {
+        let fixture = Fixture::new();
+        fixture.stage();
+        let path = SwapNote::path(&fixture.paths);
+        let aside = aside_path(&fixture.paths);
+        let outside = fixture.root.path().join("untouched");
+        fs::write(&outside, b"untouched").unwrap();
+        match kind {
+            "symlink" => symlink(&outside, &path).unwrap(),
+            "directory" => {
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("bytes"), b"keep folder").unwrap();
+            }
+            _ => {
+                fs::write(&path, b"broken record").unwrap();
+                fs::set_permissions(
+                    &path,
+                    fs::Permissions::from_mode(if kind == "nonprivate" { 0o644 } else { 0o600 }),
+                )
+                .unwrap();
+            }
+        }
+        assert!(matches!(fixture.run(), Outcome::Relaunched), "{kind}");
+        assert!(SwapNote::read(&fixture.paths).is_some());
+        assert_eq!(fs::read(&outside).unwrap(), b"untouched");
+        match kind {
+            "symlink" => assert_eq!(fs::read_link(&aside).unwrap(), outside),
+            "directory" => assert_eq!(fs::read(aside.join("bytes")).unwrap(), b"keep folder"),
+            _ => assert_eq!(fs::read(&aside).unwrap(), b"broken record"),
+        }
+    }
+}
+
+#[test]
+fn review_unowned_aside_blocks_recovery_and_both_entries_are_preserved() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    fixture.stage();
+    let path = SwapNote::path(&fixture.paths);
+    let aside = aside_path(&fixture.paths);
+    let outside = fixture.root.path().join("untouched");
+    fs::write(&path, b"broken record").unwrap();
+    fs::write(&outside, b"untouched").unwrap();
+    symlink(&outside, &aside).unwrap();
+    assert!(matches!(fixture.run(), Outcome::Continue(None)));
+    fixture.assert_original();
+    assert!(!fixture.fake.calls.borrow().contains(&"open"));
+    assert_eq!(fs::read(path).unwrap(), b"broken record");
+    assert_eq!(fs::read_link(&aside).unwrap(), outside);
+    assert_eq!(fs::read(&outside).unwrap(), b"untouched");
+}
+
+#[test]
+fn review_failed_rollback_retains_the_record_for_the_exact_old_bundle() {
+    let fixture = Fixture::new();
+    fixture.stage();
+    fixture.fake.fault.set(Some(Reason::Open));
+    fixture.fake.rollback_failure.set(true);
+    assert!(matches!(fixture.run(), Outcome::Continue(None)));
+    let (note, _) = SwapNote::read(&fixture.paths).expect("rollback discarded the cleanup record");
+    let old = note.old_path(&fixture.paths);
+    assert_eq!(FileId::dir(&old), Some(note.previous));
+    assert_eq!(fs::read(old.join("bytes")).unwrap(), b"original app");
+    assert!(fs::read_to_string(&fixture.paths.log)
+        .unwrap()
+        .contains(Reason::Rollback.code()));
+}
+
+#[test]
+fn review_launch_requires_fifteen_seconds_before_the_exchange() {
+    let fixture = Fixture::new();
+    fixture.stage();
+    fixture
+        .fake
+        .remaining_before_swap
+        .set(Some(Duration::from_secs(14)));
+    assert_failure(&fixture, Reason::Timeout);
+    assert!(!fixture.fake.calls.borrow().contains(&"open"));
+    assert!(!SwapNote::path(&fixture.paths).exists());
+
+    fixture
+        .fake
+        .remaining_before_swap
+        .set(Some(Duration::from_secs(16)));
+    assert!(matches!(fixture.run(), Outcome::Relaunched));
+    assert!(fixture.fake.calls.borrow().contains(&"open"));
 }
 
 #[test]
