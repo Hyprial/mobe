@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import sys
 from typing import Any
 from uuid import UUID
 
 import typer
 
+from mobe.cli.commands.common.ensure.scope import ACCOUNT_REQUIRED
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import CliError, JsonObject
-from mobe.cli.commands.org.member.render import explain_org_readiness, join_progress, request_progress
-from mobe.cli.output import CliResult
+from mobe.cli.commands.org.member.render import (
+    INVITATION_DISCLOSURE,
+    INVITATION_NOT_SUBMITTED,
+    confirm_invitation,
+    explain_org_readiness,
+    join_progress,
+    request_progress,
+)
+from mobe.cli.output import CliResult, notice
 from mobe.error import codes
+from mobe.kernel import MOBEHomeNotInitialized, account_invitation_payload
 
 
 def _validated_org(value: str) -> str:
@@ -91,6 +101,7 @@ def _org_join_via_ipc(
     *,
     json_output: bool,
     announce: Callable[[float], None] | None = None,
+    allow_missing_home: bool = False,
 ) -> None:
     """Shared daemon join path for ``org join`` and one-step ``org request``."""
     services = get_services()
@@ -99,11 +110,12 @@ def _org_join_via_ipc(
         services = get_services()
         from mobe.core.app.invites.join import request_join
 
+        params = build_params()
         try:
             result = request_join(
                 services.runtime,
                 method,
-                build_params(),
+                params,
                 announce=announce or join_progress(json_output=json_output),
             )
         except CliError as error:
@@ -119,7 +131,68 @@ def _org_join_via_ipc(
             explain_org_readiness(json_output=json_output)
         return {"ok": True, **result}
 
-    services.runtime.execute(operation, json_output=json_output)
+    services.runtime.execute(operation, json_output=json_output, allow_missing_home=allow_missing_home)
+
+
+def _invitation_status() -> JsonObject:
+    services = get_services()
+    try:
+        status = services.runtime.request('onboarding.status', {})
+    except (CliError, RuntimeError, OSError):
+        notice('请检查登录状态。' + INVITATION_NOT_SUBMITTED)
+        raise
+    if not isinstance(status, dict) or type(status.get('authenticated')) is not bool:
+        raise CliError('INVALID_RESPONSE', '请检查登录状态。' + INVITATION_NOT_SUBMITTED)
+    return status
+
+
+def _ready_owner(status: JsonObject) -> str:
+    owner = status.get('owner')
+    if not status['authenticated'] or not isinstance(owner, str) or not owner.strip():
+        raise CliError(ACCOUNT_REQUIRED, '请先运行 mobe login，再重试。' + INVITATION_NOT_SUBMITTED,
+                       {'nextSteps': ['mobe login']})
+    if status.get('phase') != 'serving' or status.get('deviceReady') is not True:
+        raise CliError(codes.DEVICE_ENSURE_FAILED, '设备尚未就绪，请检查登录和 daemon 状态。' + INVITATION_NOT_SUBMITTED)
+    return owner
+
+
+def _invitation_params(link: str, *, json_output: bool) -> JsonObject:
+    services = get_services()
+    invitation = _read_link_argument(link)
+    if account_invitation_payload(invitation) is None:
+        services.require_initialized_mobe_home()
+        return {'link': invitation}
+
+    interactive = not json_output and services._stdin_isatty() and sys.stderr.isatty()
+    try:
+        services.require_initialized_mobe_home()
+    except MOBEHomeNotInitialized:
+        status: JsonObject = {'authenticated': False}
+    else:
+        status = _invitation_status()
+    needs_login = not status['authenticated']
+    if needs_login and interactive:
+        from mobe.cli.commands.login.commands import run_login
+
+        notice(INVITATION_DISCLOSURE)
+        try:
+            run_login()
+        except (Exception, KeyboardInterrupt):
+            notice('请检查登录状态。' + INVITATION_NOT_SUBMITTED)
+            raise
+        status = _invitation_status()
+
+    owner = _ready_owner(status)
+    username = status.get('username')
+    account = username.strip() if isinstance(username, str) else ''
+    if not confirm_invitation(account or owner, interactive=interactive, disclosed=needs_login):
+        raise CliError('CONFIRMATION_REQUIRED', '已取消。' + INVITATION_NOT_SUBMITTED)
+    current = _invitation_status()
+    if current.get('owner') != owner:
+        raise CliError(codes.IDENTITY_CONFLICT, '当前账号已变化。' + INVITATION_NOT_SUBMITTED)
+    _ready_owner(current)
+    return {'link': invitation}
+
 
 def org_join(
     link: str = typer.Argument(
@@ -135,8 +208,9 @@ def org_join(
     """Join an org from any invite-link form (§5.1/§5.2 path 1)."""
     _org_join_via_ipc(
         "org.join",
-        lambda: {"link": _read_link_argument(link)},
+        lambda: _invitation_params(link, json_output=json_output),
         json_output=json_output,
+        allow_missing_home=True,
     )
 
 

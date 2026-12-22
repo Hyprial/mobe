@@ -9,6 +9,7 @@ changes only the attributed module.
 
 from __future__ import annotations
 
+from getpass import getpass
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -336,7 +337,7 @@ def _read_link_argument(link: str) -> str:
 
     text = link
     if text == "-":
-        text = sys.stdin.read().strip()
+        text = (getpass('邀请码或邀请链接（输入隐藏）：') if services._stdin_isatty() else sys.stdin.read()).strip()
     if not text:
         raise services.CliError(
             codes.INVALID_ARGUMENT, "empty invite link"
