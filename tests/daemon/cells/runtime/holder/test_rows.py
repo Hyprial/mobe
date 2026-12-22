@@ -268,6 +268,48 @@ def test_same_content_with_new_revision_is_not_a_conflict(world, stale):
     assert w.fs.stat(w.space, w.path).version == version
 
 
+@pytest.mark.parametrize("stale", [True, False])
+def test_lower_matching_copy_waits_for_write_of_local_revision(world, stale):
+    w = world
+    other = w.fs.create_space(org_space_name("group-second")).space_id
+    rt = w.start()
+    original = w.seed(rt)
+    if stale:
+        w.now += 1
+    rt.update(CID, name="intermediate")
+    final = rt.update(CID, name=original.name)
+    if not stale:
+        rt.run_once()
+    row = w.put(replace(original, updated_at_ms=original.updated_at_ms + 1))
+    rt.run_once()
+    match = replace(final, updated_at_ms=original.updated_at_ms + 1)
+    assert w.cache.load()[CID] == (match, True) and CID in rt.dirty()
+    assert w.cache.copies(CID)[w.space] == (row.node_id, str(row.version))
+    assert w.read().revision == 1 and w.read(other).revision == 3
+    version = w.fs.stat(other, w.path).version
+    rt.run_once()
+    assert rt.lookup(CID) == w.read() == match and not rt.dirty()
+    assert w.fs.stat(other, w.path).version == version and not w.warnings()
+
+
+def test_matching_copy_in_conflict_wait_is_not_recorded(world):
+    w = world
+    rt = w.start()
+    c = w.seed(rt)
+    w.put(replace(c, name="conflict"))
+    rt.run_once()
+    corrected = rt.lookup(CID)
+    before = w.cache.copies(CID)
+    remote = replace(corrected, revision=9)
+    w.put(remote)
+    rt.run_once()
+    assert rt.lookup(CID) == corrected and w.cache.copies(CID) == before
+    w.now += 5000
+    rt.run_once()
+    assert rt.lookup(CID) == remote and w.cache.copies(CID) != before
+    assert w.warnings() == 1
+
+
 @pytest.mark.parametrize("revision, retired", [(1, False), (2, True), (8, False)])
 def test_held_content_conflict_is_rewritten_above_both_revisions(
     world, revision, retired
@@ -459,6 +501,8 @@ class PowerLoss(BaseException):
         (case, point)
         for case, points in {
             "match": ["put", "copy"],
+            "lower-match": ["put", "copy", "write", "written", "clean"],
+            "stale-lower-match": ["put", "copy", "write", "written", "clean"],
             "stale-match": ["put", "copy", "clean"],
             "conflict": ["put", "copy", "write", "written", "clean"],
             "stale-conflict": ["put", "copy", "write", "written", "clean"],
@@ -472,7 +516,7 @@ def test_restart_after_each_commit(world, monkeypatch, scenario, step):
     w = world
     rt = w.start()
     c = w.seed(rt)
-    higher = scenario.endswith("local-higher")
+    higher = scenario.endswith(("local-higher", "lower-match"))
     if higher:
         c = rt.update(CID, name="newer")
         rt.run_once()

@@ -282,12 +282,17 @@ class AgentCopies:
                     revision=max(local.revision, incoming.revision),
                     updated_at_ms=max(local.updated_at_ms, incoming.updated_at_ms),
                 )
+                behind = incoming.revision < match.revision
+                if behind or match != local:
+                    rt._cache.put(match, dirty=behind or cid in rt._dirty)
                 if match != local:
-                    rt._cache.put(match, dirty=cid in rt._dirty)
                     rt._cells[cid] = match
                     rt._publish(cid)
                     changed = True
-                if intent is not None or incoming.revision == match.revision:
+                if behind:
+                    rt._dirty.add(cid)
+                    self.written.pop(key, None)
+                else:
                     self.written[key] = match.revision
             elif action is Action.A10_CORRECT:
                 winner = local
