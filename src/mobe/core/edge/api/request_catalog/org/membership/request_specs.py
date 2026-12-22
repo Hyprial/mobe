@@ -174,5 +174,6 @@ def org_request(app: Any, params: Mapping[str, Any], *, trusted_message_origin: 
     from .. import ORG_REQUEST_SPEC
 
     return _admission(app).request(
-        params["address"], deadline_seconds=ORG_REQUEST_SPEC.call_timeout_seconds
+        params["address"], deadline_seconds=ORG_REQUEST_SPEC.call_timeout_seconds,
+        declared_errors=ORG_REQUEST_SPEC.errors,
     )
