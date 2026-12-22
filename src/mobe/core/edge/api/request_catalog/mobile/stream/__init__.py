@@ -18,6 +18,7 @@ import weakref
 
 from mobe.kernel import DaemonRequestError, MethodSpec, SchemaValidator, canonical_user_uri, ipc_errors
 
+from ....ports import MobilePort
 from ..codec import canonical_json_bytes
 from ..methods import _store
 from ..state import MobileAccessError
@@ -76,7 +77,7 @@ _APP_QUOTAS: weakref.WeakKeyDictionary[Any, _MobileStreamQuota] = weakref.WeakKe
 _FALLBACK_QUOTAS: dict[int, _MobileStreamQuota] = {}
 
 
-def _quota_for_app(app: Any) -> _MobileStreamQuota:
+def _quota_for_app(app: MobilePort) -> _MobileStreamQuota:
     with _QUOTA_LOCK:
         try:
             quota = _APP_QUOTAS.get(app)
@@ -150,7 +151,7 @@ def _write_stream_error(stream: Any, payload: Mapping[str, Any]) -> bool:
 
 
 def _validate_stream_request(
-    app: Any,
+    app: MobilePort,
     session: HelloSession,
     frame: Mapping[str, Any],
     *,
@@ -261,7 +262,7 @@ def _validate_stream_request(
         ), None
     if next(_validator_for(("params", expected_rev), params_schema).iter_errors(params), None) is not None:
         return error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="params do not match mobile schema", method=rpc_name), None
-    owner = getattr(app, "owner", None)
+    owner = app.owner
     if not isinstance(owner, str) or not owner.strip():
         return error_frame(
             request_id=raw_id, code=ipc_errors.CALLER_NOT_AUTHORIZED,
@@ -274,7 +275,7 @@ def _validate_stream_request(
 
 
 def serve_stream_request(
-    app: Any,
+    app: MobilePort,
     session: HelloSession,
     frame: Mapping[str, Any],
     *,
@@ -314,8 +315,8 @@ def serve_stream_request(
         )
 
     raw_id, rpc_name, invoke_params, spec, expected_rev, owner_uri = validated
-    open_subscription = getattr(app, "open_subscription", None)
-    if not callable(open_subscription):
+    open_subscription = app.open_subscription
+    if open_subscription is None:
         return _write_stream_error(
             stream,
             error_frame(
@@ -338,7 +339,7 @@ def serve_stream_request(
         current_owner_uid = _serving_owner_uid(app)
         if current_owner_uid is None or current_owner_uid != session.owner_uid:
             return False
-        current_owner = getattr(app, "owner", None)
+        current_owner = app.owner
         if not isinstance(current_owner, str) or not current_owner.strip() or canonical_user_uri(current_owner) != owner_uri:
             return False
         current_host = resolve_expected_target_host(app, current_owner_uid, resolver=expected_target_host_resolver)

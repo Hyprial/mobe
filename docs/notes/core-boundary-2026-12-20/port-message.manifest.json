@@ -1,0 +1,323 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "21231f54d51208c3488745d27be1605f58658d58",
+  "rules": [
+    {
+      "rule_id": "port-message.member-rename.submit_message",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 20,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/send.py",
+      "class_name": "_MessageSendMixin",
+      "old_name": "_ipc_message_send",
+      "new_name": "submit_message",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/send.py",
+        "src/mobe/core/app/application/messaging/session_writes.py",
+        "src/mobe/core/edge/api/request_catalog/conversations/groups.py",
+        "src/mobe/core/edge/api/request_catalog/message/send/specs.py",
+        "tests/daemon/ipc/contracts/chat_send/test_send_contract.py",
+        "tests/daemon/mobile/test_listener_e2e.py",
+        "tests/daemon/mobile/test_wire_admission.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.lookup_sent_message",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/lookup/__init__.py",
+      "class_name": "_MessageSendLookupMixin",
+      "old_name": "_ipc_message_send_lookup",
+      "new_name": "lookup_sent_message",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/lookup/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/daemon/message_lookup.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.lookup_message_by_key",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/lookup/__init__.py",
+      "class_name": "_MessageSendLookupMixin",
+      "old_name": "_ipc_message_send_key_lookup",
+      "new_name": "lookup_message_by_key",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/lookup/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/message/send/specs.py",
+        "tests/daemon/delivery/message/test_send_lookup.py",
+        "tests/daemon/mobile/test_listener_e2e.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.query_messages",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_query",
+      "new_name": "query_messages",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/query.py",
+        "tests/daemon/ipc/contracts/message/test_message_query_http.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.list_pending_messages",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_pending_list",
+      "new_name": "list_pending_messages",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/app/golden/wire.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py",
+        "tests/daemon/ipc/contracts/message/consumer/test_consumer_real_results.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.batch_pending_messages",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_pending_batch",
+      "new_name": "batch_pending_messages",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/batch.py",
+        "tests/daemon/application/transport/channel/summary/batch/test_pending_batch.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.wait_pending_messages",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_pending_wait",
+      "new_name": "wait_pending_messages",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.list_message_progress",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_progress_list",
+      "new_name": "list_message_progress",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/progress/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.read_message_status",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_status",
+      "new_name": "read_message_status",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/status.py",
+        "tests/daemon/ipc/contracts/test_message_status_contract.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.acknowledge_message",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_ack",
+      "new_name": "acknowledge_message",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/application/messaging/test_notice_ack_surfaces.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.read_message_body",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_read_body",
+      "new_name": "read_message_body",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/app/golden/wire.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.record_settle_hint",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_message_settle_hint",
+      "new_name": "record_settle_hint",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.list_outbox_entries",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_outbox_list",
+      "new_name": "list_outbox_entries",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/query.py",
+        "tests/daemon/application/messaging/test_outbox_list_hold_reason.py",
+        "tests/daemon/ipc/contracts/message/test_outbox_list_spec.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.prune_outbox_entries",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+      "class_name": "_MessageQueriesMixin",
+      "old_name": "_ipc_outbox_prune",
+      "new_name": "prune_outbox_entries",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/queries.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.list_message_targets",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_targets",
+      "new_name": "list_message_targets",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/groups/remote/seats.py",
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/message/directory.py",
+        "tests/daemon/mobile/test_wire_admission.py",
+        "tests/daemon/org_membership/reads/test_agent_org_labels.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.submit_message_reply",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/reply/__init__.py",
+      "class_name": "_MessageReplyMixin",
+      "old_name": "_ipc_message_reply",
+      "new_name": "submit_message_reply",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/reply/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py",
+        "tests/daemon/ipc/contracts/message/consumer/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.admit_member_delivery_retry",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/recovery.py",
+      "class_name": "_MemberDeliveryRecoveryMixin",
+      "old_name": "_admit_member_delivery_retry",
+      "new_name": "admit_member_delivery_retry",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/recovery.py",
+        "src/mobe/core/edge/api/request_catalog/message/recovery/__init__.py",
+        "tests/daemon/cells/user/devices/test_operator_topology.py"
+      ]
+    },
+    {
+      "rule_id": "port-message.member-rename.retry_delivery_to_member",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication message-domain members to public MessagePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/recovery.py",
+      "class_name": "_MemberDeliveryRecoveryMixin",
+      "old_name": "_ipc_member_delivery_retry",
+      "new_name": "retry_delivery_to_member",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/recovery.py",
+        "src/mobe/core/edge/api/request_catalog/message/recovery/__init__.py"
+      ]
+    }
+  ]
+}

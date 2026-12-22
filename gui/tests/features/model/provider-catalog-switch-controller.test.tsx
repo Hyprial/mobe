@@ -96,6 +96,43 @@ afterEach(() => {
 });
 
 describe('catalog reads, fail-closed null state, legacy fallback and generation fencing', () => {
+  it('does not restart a manual recovery while its read is pending', async () => {
+    const read = deferred<readonly ProviderEntry[]>();
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-offline'))
+      .mockReturnValue(read.promise);
+    const inspect = vi.fn().mockResolvedValue({ tool: 'magpie', state: 'installed', service: 'unregistered' });
+    const { get } = mountController(makeApi({ list, tools: { inspect } }));
+    await waitFor(() => expect(get().model.recovery?.title).toBe('Magpie 服务未注册'));
+    act(() => {
+      get().actions.onRefresh();
+      get().actions.onRefresh();
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => read.resolve([]));
+    expect(get().model.recovery).toBeUndefined();
+  });
+
+  it('drops a late Magpie diagnostic when the connection changes', async () => {
+    const probe = deferred<Awaited<ReturnType<NonNullable<ProviderAccountsApi['tools']>['inspect']>>>();
+    const inspect = vi.fn(() => probe.promise);
+    const old = makeApi({
+      list: vi.fn().mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'service-unavailable')),
+      tools: { inspect },
+    });
+    const { get, swap } = mountController(old);
+    await waitFor(() => expect(inspect).toHaveBeenCalledTimes(1));
+    swap(makeApi());
+    await waitFor(() => expect(get().model.gateway).toBe('running'));
+    await act(async () => probe.resolve({
+      tool: 'magpie', state: 'installed', service: 'unregistered', compatibility: 'unknown', version: '0.1.6569',
+      automatic: false, platform: 'Darwin/arm64',
+    }));
+    expect(get().model.gateway).toBe('running');
+    expect(get().model.recovery).toBeUndefined();
+    expect(get().model.catalog).toEqual(DECLARED_CATALOG);
+  });
+
   it('refuses stale editing, sends a confirmed removal once, and latches an uncertain outcome', async () => {
     const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
     const pending = deferred<void>();

@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.actors import ActorHostRegistry
+from mobe.core.domain.cells.kinds.user.interface import LocalMailbox
 from mobe.core.domain.cells.kinds.org import interface as org_interface
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
@@ -136,6 +137,11 @@ class _FakeMailboxPort:
         if self._on_lookup is not None:
             self._on_lookup()
         return self._by_org_id.get(org_id)
+
+    def local_mailboxes(self) -> tuple[LocalMailbox, ...]:
+        return tuple(
+            LocalMailbox(org_id, row.mailbox_id, row.created_at_ms or 0) for org_id, row in self._by_org_id.items()
+        )
 
     def list_requests(
         self, mailbox_id: str, *, cursor: str | None = None, limit: int | None = None, timeout: float | None = None
@@ -555,19 +561,19 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             (MailboxRateLimited(retry_after_ms=0), "RATE_LIMITED", {"retryAfterMs": 5000}),
             (MailboxRateLimited(), "RATE_LIMITED", {"retryAfterMs": 5000}),
             (MailboxConflict("request-not-pending", status_code=409, remote_error="request_not_pending"),
-             None, None),
+             "SERVICE_UNAVAILABLE", {"phase": "mailbox", "reason": "refused"}),
         ):
             with monkeypatch.context() as patch:
                 refuse = Mock(side_effect=failure)
                 patch.setattr(mailbox_port, "create_mailbox", refuse)
                 with pytest.raises(DaemonRequestError) as denied:
                     issue_for_account(owner_app, ORG)
-                assert denied.value.code == (code or "SERVICE_UNAVAILABLE")
+                assert denied.value.code == code
                 assert denied.value.data == details
                 assert refuse.call_count == 1
                 with pytest.raises(DaemonRequestError) as blocked:
                     ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
-                assert blocked.value.code == (code or "AUTHORITY_UNREACHABLE")
+                assert blocked.value.code == code
                 assert blocked.value.data == details
                 assert refuse.call_count == 2
                 assert not read_accept_requests(owner_rt.facade, space_id)

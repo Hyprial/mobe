@@ -6,6 +6,15 @@ refused), every refusal is a plain response equal to the socket's, the app needs
 no lifespan and never runs the daemon call on the loop, the concurrency budget
 still answers 429, and the session host's ``UpstreamClient`` works over the
 ASGI transport (a wrong bearer is ``UPSTREAM_AUTH_REJECTED``).
+
+Decision (2026-12-22, #1512, #1671): the shared fake daemon's ``ping``
+carries ``catalogReadiness``, as every current daemon's does.  Without it the
+server takes the path for a daemon that predates that field and refetches and
+rebuilds the whole catalog for every request, one at a time under its refresh lock.
+The budget then filled in series, about 1.5 s idle and over 10 s on a starved
+runner, which failed the wait although nothing was wrong.  The case checks that no
+request refetched the catalog, which does not depend on load, and a request that
+ends before the budget is full fails at once with its answer.
 """
 
 from __future__ import annotations
@@ -165,7 +174,7 @@ def test_concurrency_budget_is_still_enforced_in_process(tmp_path) -> None:
 
     def hold(params: dict[str, Any]) -> dict[str, Any]:
         started.release()
-        assert release.wait(10)
+        assert release.wait(60)
         return {
             "ok": True,
             "participant": params["from"],
@@ -183,9 +192,11 @@ def test_concurrency_budget_is_still_enforced_in_process(tmp_path) -> None:
             )
             for _ in range(budget)
         ]
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 45.0
         for _ in range(budget):
             while not started.acquire(blocking=False):
+                ended = [task.result() for task in pending if task.done()]
+                assert not ended, f"a request ended before the budget was full: {ended}"
                 assert time.monotonic() < deadline, "the budget was never filled"
                 await asyncio.sleep(0.005)
         status, body = await acall(server.asgi_app(), "GET", "/healthz", None)
@@ -195,6 +206,7 @@ def test_concurrency_budget_is_still_enforced_in_process(tmp_path) -> None:
 
     try:
         assert asyncio.run(run()) == (429, "HTTP_BUSY")
+        assert [method for method, _ in daemon.calls].count("daemon.catalog") == 1
     finally:
         release.set()
         server.shutdown()

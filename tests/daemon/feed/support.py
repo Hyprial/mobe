@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 from types import SimpleNamespace
 
@@ -69,7 +70,7 @@ class FakeFeedApp(_FeedMixin):
             raise DaemonRequestError(ipc_errors.CONVERSATION_NOT_MEMBER, "not a member")
         return conv
 
-    def _ipc_conversations_list(self, method, params, _trusted_message_origin=None):
+    def list_conversations(self, method, params, _trusted_message_origin=None):
         heads = [{"conversationId": cid, "messages": len(c.entries)}
                  for cid, c in self.conversations.items()
                  if any(m["memberId"] == params["from"] for m in c.members)]
@@ -79,7 +80,7 @@ class FakeFeedApp(_FeedMixin):
         conv = self._visible(cid, params["from"])
         return {"title": "release", "members": conv.members, "canManageMembers": params["from"] == OWNER_ID}
 
-    def _ipc_conversations_history(self, method, params, _trusted_message_origin=None):
+    def read_conversation_history(self, method, params, _trusted_message_origin=None):
         self.history_calls += 1
         conv = self._visible(params["conversationId"], params["from"])
         return {"entries": [dict(e) for e in conv.entries], "recordAvailable": True}
@@ -87,7 +88,7 @@ class FakeFeedApp(_FeedMixin):
 
 def build_demo_app():
     app = FakeFeedApp()
-    fs = LocalOrgFs(author=OWNER_ID, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER_ID, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     app._conversation_placement = OwnerHomePlacement(app, fs=fs)
     space = app._conversation_placement.write_space(OWNER_ID)
     fs.create_space(ORG_EMPTY)

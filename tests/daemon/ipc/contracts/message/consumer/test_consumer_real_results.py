@@ -113,7 +113,7 @@ def test_pending_list_real_message_and_notice_rows_match_the_producer(tmp_path: 
     app = application(tmp_path, inbox)
     register_member(app)
     params = {"actor": "alice", "sessionRef": "session-1"}
-    expected = app._ipc_message_pending_list("message.pending.list", dict(params))
+    expected = app.list_pending_messages("message.pending.list", dict(params))
 
     actual = app.handle("message.pending.list", params)
 

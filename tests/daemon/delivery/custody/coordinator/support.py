@@ -7,7 +7,7 @@ from collections.abc import Callable
 from tests.support.runtime.waiting_support import Budget
 
 
-from mobe.kernel import ActorEngineConfig, ActorHost, create_actor_host
+from mobe.kernel import ActorHost
 from mobe.core.engine import (
     STATE_AUTHORITY,
     AdmissionResult,
@@ -25,7 +25,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports import (
     CloseInboxCommand,
     InboxClosed,
 )
-from tests.support.actor_hosts import InterceptingHost
+from tests.support.actor_hosts import InterceptingHost, new_actor_host
 
 
 class _Events:
@@ -197,7 +197,7 @@ def _wait_until(
 
 
 def _build_host() -> ActorHost:
-    config = ActorEngineConfig(
+    return new_actor_host(
         policies={
             STATE_AUTHORITY: SupervisionPolicy(
                 max_restarts=3,
@@ -209,7 +209,6 @@ def _build_host() -> ActorHost:
         },
         random_source=lambda: 0.5,
     )
-    return create_actor_host(config)
 
 
 def _actor_host() -> InterceptingHost:

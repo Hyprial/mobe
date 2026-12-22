@@ -13,6 +13,7 @@ from mobe.core.edge.services.forwarding.policy import (
     FORWARD_PROTOCOL_VERSION,
     ForwardingSidecarError,
 )
+from mobe.core.edge.services.forwarding.replies import ReplyDispatcher
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 
@@ -20,6 +21,7 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, Or
 def fake_wire(monkeypatch, durations):
     controller = object.__new__(ForwardingSidecarController)
     controller._write_lock = threading.Lock()
+    controller._replies = ReplyDispatcher()
     sent = []
     clock = [100.0]
     controller._send = sent.append
@@ -37,7 +39,10 @@ def fake_wire(monkeypatch, durations):
         assert match(response)
         return response
 
-    controller._await_response = reply
+    controller._next = lambda waiter, *, deadline: reply(
+        lambda candidate: candidate.get("requestId") == waiter.request_id,
+        deadline=deadline,
+    )
     return controller
 
 

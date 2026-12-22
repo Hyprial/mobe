@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import ipaddress
 import os
 import stat
@@ -145,7 +146,7 @@ class _RpcCapableFakeApp(FakeDaemonApp):
         self.agents = None
         self.invocations: list[tuple[str, dict[str, Any]]] = []
         owner_uri = canonical_user_uri(self.owner or "")
-        self._conversation_placement = OwnerHomePlacement(self, fs=LocalOrgFs(author=owner_uri, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+        self._conversation_placement = OwnerHomePlacement(self, fs=LocalOrgFs(author=owner_uri, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
         owner_member = GroupMember(owner_uri, "user", self.owner or "", True, 1_700_000_000_000, owner_uri)
         group_log(self).append(
             GROUP_ID,
@@ -166,23 +167,23 @@ class _RpcCapableFakeApp(FakeDaemonApp):
         assert method == "ping"
         return {"running": True, "version": "0.5.5.5", "phase": "reconciled"}
 
-    def _ipc_conversations_list(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+    def list_conversations(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         return {"ok": True, "participant": params["from"], "conversations": [], "nextCursor": None}
 
-    def _ipc_conversations_get(self, params: dict[str, Any], *, trusted_origin: str | None = None) -> dict[str, Any]:
+    def get_conversation(self, params: dict[str, Any], *, trusted_origin: str | None = None) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import get_group
 
         return get_group(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_history(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+    def read_conversation_history(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         return {
             "ok": True, "conversationId": params["conversationId"],
             "entries": [], "nextCursor": None, "legacyConversationId": None,
         }
 
-    def _ipc_message_send(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+    def submit_message(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         conv_id = params.get("conversationId", DIRECT_ID)
         target = params["to"][0] if "to" in params else conv_id
@@ -194,7 +195,7 @@ class _RpcCapableFakeApp(FakeDaemonApp):
             ],
         }
 
-    def _ipc_message_send_key_lookup(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+    def lookup_message_by_key(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         return {"status": "accepted", "commandId": "cmd_1", "conversationId": DIRECT_ID, "messageId": "m_test_1"}
 

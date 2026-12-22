@@ -14,7 +14,7 @@ export interface ReviewSheetProps {
   readonly review: NonNullable<AgentEditReview>;
   readonly publish: AgentEditPublish;
   readonly modelSaveBlocked: string | null;
-  readonly actions: Pick<AgentEditActions, 'onPublish' | 'onBackToEdit' | 'onRefresh' | 'onRetryModel' | 'onAbandonModel'>;
+  readonly actions: Pick<AgentEditActions, 'onPublish' | 'onPublishAndStart' | 'onBackToEdit' | 'onRefresh' | 'onRetryModel' | 'onAbandonModel'>;
 }
 
 function PublishState({ publish, onRefresh }: { readonly publish: AgentEditPublish; readonly onRefresh: () => void }) {
@@ -59,7 +59,7 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
   const blocked = publish.state === 'conflict' || publish.state === 'unknown';
   return (
     <div className="agent-edit__review">
-      <h2 className="agent-edit__review-title">发布前确认</h2>
+      <h2 className="agent-edit__review-title">{actions.onPublishAndStart ? '保存前确认' : '发布前确认'}</h2>
       {review.overlaps?.length ? (
         <Notice tone="warning" title="双方都修改了这些内容">
           {`${review.overlaps.join('、')}。草稿保留了你的改动，请核对。`}
@@ -78,7 +78,9 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
           </ul>
         </section>
       ))}
-      {review.from !== null ? (
+      {actions.onPublishAndStart && !blocked ? (
+        <p className="agent-edit__note">启动成功后会回到对话，草稿不会自动发送。</p>
+      ) : review.from !== null ? (
         <p className="agent-edit__note">
           {`当前 cell 版本为 r${review.from}。发布后会显示实际版本。如果版本冲突，草稿会保留，请刷新后重新确认。`}
         </p>
@@ -86,7 +88,12 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
       <PublishState publish={publish} onRefresh={actions.onRefresh} />
       {modelSaveBlocked && !blocked ? <Notice tone="warning" role="status">{modelSaveBlocked}</Notice> : null}
       <div className="agent-edit__footer">
-        {actions.onPublish && !blocked ? (
+        {actions.onPublishAndStart && !blocked ? (
+          <>
+            <Button variant="primary" loading={busy} disabled={modelSaveBlocked !== null} onClick={actions.onPublishAndStart}>保存并启动</Button>
+            <Button variant="secondary" disabled={busy || modelSaveBlocked !== null} onClick={actions.onPublish}>仅保存</Button>
+          </>
+        ) : actions.onPublish && !blocked ? (
           <Button variant="primary" loading={busy} disabled={modelSaveBlocked !== null} onClick={actions.onPublish}>发布</Button>
         ) : null}
         {publish.state !== 'unknown' ? (

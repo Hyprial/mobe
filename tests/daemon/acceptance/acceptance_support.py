@@ -10,7 +10,9 @@ runtime and the conversation recorder reach as the app's own OrgFS runtime.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.domain.cells.runtime.layout import cell_path
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 import sqlite3
 from contextlib import closing
@@ -87,7 +89,7 @@ class CellOrgFs(FlakyOrgFs):
 def attach_cell_orgfs(app: Any, monkeypatch: pytest.MonkeyPatch) -> CellOrgFs:
     """Make an isolated ``LocalOrgFs`` (behind ``CellOrgFs``) the app's OrgFS runtime."""
 
-    fs = CellOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    fs = CellOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     monkeypatch.setattr(app, "_require_orgfs_runtime", fs.runtime, raising=False)
     return fs
 
@@ -159,7 +161,7 @@ class OrgCellDocs:
     """Cell documents written by hand into the org directory space on OrgFS.
 
     This is the owner's data path in phase A: a ``mobe-cell/v1`` document
-    at ``cells/<kind>/<c.id>.json`` in the ``group-<org>`` space, authored as
+    at its ``cell_path`` in the ``group-<org>`` space, authored as
     the local OrgFS principal.  Nothing goes through ``CellRuntime``; the
     runtime only sees what its OrgFS scan reads back.
     """
@@ -173,9 +175,8 @@ class OrgCellDocs:
         self._versions: dict[str, str] = {}
         self._now_ms = 1_000
 
-    @staticmethod
-    def path(cell: Cell) -> str:
-        return f"cells/{cell.kind}/{cell.cell_id}.json"
+    def path(self, cell: Cell) -> str:
+        return cell_path(cell.kind, cell.cell_id, self.fs.author)
 
     def write_agent(self, agent: Any, params: dict[str, Any], *, revision: int = 2) -> Cell:
         """Write an ``agent`` cell document directly to OrgFS before runtime composition."""
@@ -205,7 +206,7 @@ class OrgCellDocs:
         written over the version read.
         """
 
-        path = f"cells/agent/{agent.cell_id}.json"
+        path = cell_path("agent", agent.cell_id, self.fs.author)
         content, version = self.fs.read_text(self.space_id, path)
         held = decode(content)
         assert held.binding == CellBinding.subject(str(agent.agent_id))
@@ -239,7 +240,8 @@ class OrgCellDocs:
         return self._now_ms
 
     def _write(self, cell: Cell) -> Cell:
-        for directory in ("cells", f"cells/{cell.kind}"):
+        parts = self.path(cell).split("/")[:-1]
+        for directory in ("/".join(parts[:depth]) for depth in range(1, len(parts) + 1)):
             try:
                 self.fs.mkdir(self.space_id, directory)
             except OrgFsError:

@@ -1,0 +1,25 @@
+{
+  "modules": {
+    "tests/daemon/alarms/test_operator_alarm_owner_dm.py": 11,
+    "tests/daemon/application/composition/runtime/test_daemon_runtime.py": 21,
+    "tests/daemon/application/ports/test_daemon_agent_sdk.py": 5,
+    "tests/daemon/application/restore/test_daemon_restore_settlement.py": 1,
+    "tests/daemon/cells/interactive_admission/test_interactive_cell_gate.py": 2,
+    "tests/daemon/composition/cell_delivery/test_real_port.py": 3,
+    "tests/daemon/composition/cells/test_cell_runtime_wiring.py": 3,
+    "tests/daemon/delivery/message/test_authenticated_message_sender.py": 1,
+    "tests/daemon/inbox/admission/test_inbox_dispatch_ttl_refresh.py": 6,
+    "tests/daemon/inbox/idempotency/test_agent_send_idempotency.py": 1,
+    "tests/daemon/ipc/cost/test_runtime_cpu_accounting.py": 4,
+    "tests/daemon/org_membership/reads/test_agent_org_labels.py": 2,
+    "tests/daemon/organizations/invite/test_hosted_registry_upgrade.py": 1,
+    "tests/daemon/pac/graphs/test_pac_graph_authority.py": 1,
+    "tests/daemon/queries/test_query_actor.py": 1,
+    "tests/daemon/routing/addressing/test_id_form_presence.py": 1,
+    "tests/daemon/sessions/test_session_ref_resume.py": 10,
+    "tests/daemon/squire/addressing/routing/delivery/test_delivery.py": 1,
+    "tests/identity/agents/home/roots/test_agent_home_census.py": 2,
+    "tests/integration/transfer/landing/wiring/test_launch_wiring.py": 1,
+    "tests/kernel/actors/effects/test_effect_lane.py": 2
+  }
+}

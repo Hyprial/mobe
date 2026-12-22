@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,7 +24,7 @@ from .mailbox import (
     _MailboxOpenSidecar,
     _MailboxSealSidecar,
 )
-from .membership import MembershipWireMixin
+from .membership import MembershipWireMixin, RosterRead
 from .policy import ADMISSION_KEYS, ForwardingSidecarError, membership_wait_seconds
 from .services import (
     ServiceControlError,
@@ -97,11 +97,6 @@ class _MembershipSidecar:
     params: Mapping[str, Any]
     timeout: float
     deadline: float
-
-
-@dataclass(frozen=True, slots=True)
-class _RosterRead:
-    wait: Callable[[float], dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,7 +325,7 @@ class ForwardingControllerAuthority:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
         try:
             ready = reply.ready.wait(wait_timeout)
-            if ready and isinstance(command, _MembershipSidecar) and isinstance(reply.value, _RosterRead):
+            if ready and isinstance(command, _MembershipSidecar) and isinstance(reply.value, RosterRead):
                 value = reply.value.wait(max(0.0, command.deadline - time.monotonic()))
                 with self._guard:
                     if self._close_reply is not None:
@@ -344,11 +339,15 @@ class ForwardingControllerAuthority:
                 return value
         finally:
             if membership and command.op == "dm-roster":
+                roster_read = None
                 with self._guard:
-                    if isinstance(reply.value, _RosterRead):
+                    if isinstance(reply.value, RosterRead):
+                        roster_read = reply.value
                         self._pending.pop(operation_id, None)
                     else:
                         reply.abandoned = True
+                if roster_read is not None:
+                    roster_read.release()
         if not ready and closing:
             interrupt = getattr(self._controller, "interrupt_for_close", None)
             if callable(interrupt):
@@ -424,7 +423,9 @@ class ForwardingControllerAuthority:
                     if reply is not None:
                         reply.leg = command.op
                 if command.op == "dm-roster" and isinstance(self._controller, MembershipWireMixin):
-                    value = _RosterRead(self._controller.start_roster_read(command.params, deadline=command.deadline))
+                    value = self._controller.start_roster_read(
+                        command.params, deadline=command.deadline
+                    )
                 else:
                     value = self._controller.membership_request(
                         command.op, command.params, timeout=remaining
@@ -518,16 +519,20 @@ class ForwardingControllerAuthority:
         except BaseException as caught:
             value = None
             error = safe_service_error(caught) if isinstance(command, _SERVICE_COMMANDS) else caught
+        release_roster = False
         with self._guard:
             reply = self._pending.get(command.operation_id)
             if reply is not None:
-                if not isinstance(value, _RosterRead) or reply.abandoned:
+                if not isinstance(value, RosterRead) or reply.abandoned:
                     del self._pending[command.operation_id]
                 if isinstance(command, _StatusSidecar) and self._tail_status is reply:
                     self._tail_status = None
+                release_roster = isinstance(value, RosterRead) and reply.abandoned
                 reply.value = value
                 reply.error = error
                 reply.ready.set()
+        if release_roster:
+            value.release()
 
     def status(self) -> tuple[tuple[str, ...], dict[str, str]]:
         result = self._call(_StatusSidecar(uuid.uuid4().hex))

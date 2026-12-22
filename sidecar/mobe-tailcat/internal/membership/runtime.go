@@ -1,5 +1,8 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
+// An announcement after a verified join can advance the authority's revision.
+// While another network is slow, fetch that new roster on the existing tick.
+// The receipt alone never refreshes a lease or allows a direct message.
 package membership
 
 import (
@@ -11,7 +14,6 @@ import (
 	"io"
 	"net"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
@@ -74,6 +76,11 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		defer cancel()
 		data, err := m.publishDMRoster(ctx, r, peer)
+		_ = json.NewEncoder(conn).Encode(response(r, data, err))
+		return
+	}
+	if err == nil && r.Op == memberSigningKeyOp {
+		data, err := m.acceptSigningKey(r, peer)
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
 		return
 	}
@@ -222,7 +229,7 @@ func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 }
 
 func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
-	var params AdmissionFetchParams
+	var params DMRosterParams
 	_ = json.Unmarshal(r.Params, &params)
 	m.mu.Lock()
 	tn := m.store.Tailnets[params.TailnetID]
@@ -234,14 +241,18 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 		m.mu.Unlock()
 		return nil, err
 	}
-	pin, self := tn.Authority, m.self
+	pin, self, network := tn.Authority, m.self, m.keySchedule.Current(tn.TailnetID)
+	refused := params.SigningKeys && m.keySchedule.KeysRefused(tn.TailnetID, pin.DeviceID)
 	m.mu.Unlock()
 	if isAuthority(pin, self) {
 		return m.publishDMRoster(ctx, r, "")
 	}
+	if refused {
+		return nil, fail("PEER_UPGRADE_REQUIRED")
+	}
 	data, err := m.exchange(ctx, pin, r, self)
 	if err != nil {
-		return nil, err
+		return nil, m.keyedReadError(params, pin, network, err)
 	}
 	var out DMRoster
 	_ = json.Unmarshal(data, &out)
@@ -263,6 +274,10 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 	if err := checkDMDevices(tn, out, self.DeviceID); err != nil {
 		return nil, err
 	}
+	if (out.SigningKeys != nil) != params.SigningKeys {
+		return nil, fail("BAD_REQUEST")
+	}
+	m.noteOwnKeyLocked(out, network)
 	return data, nil
 }
 
@@ -337,8 +352,9 @@ func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string)
 func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	var params AdmissionFetchParams
-	_ = json.Unmarshal(r.Params, &params)
+	var request DMRosterParams
+	_ = json.Unmarshal(r.Params, &request)
+	params := AdmissionFetchParams{request.TailnetID, request.SpaceID}
 	m.mu.Lock()
 	query, err := m.dmQueryLocked(r, peer, params)
 	provider, sender := m.admissionDescription, m.self
@@ -396,9 +412,15 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 	if err := checkDMDevices(tn, out, sender.DeviceID); err != nil {
 		return nil, err
 	}
+	if request.SigningKeys {
+		m.addSigningKeysLocked(&out)
+	}
 	result, err := bounded(out)
 	if err == nil {
 		err = ValidateResult(dmRosterOp, result)
+	}
+	if request.SigningKeys && r.Sender != nil && Code(err) == "BAD_REQUEST" {
+		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	return result, err
 }
@@ -493,7 +515,7 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 		if result.Code == "" {
 			return nil, fail("BAD_REQUEST")
 		}
-		return nil, fail(result.Code)
+		return nil, &Error{Value: result.Code, Remote: true}
 	}
 	if result.Event != "membership-result" || result.Data == nil || ValidateResult(r.Op, result.Data) != nil {
 		return nil, fail("BAD_REQUEST")
@@ -562,12 +584,13 @@ func (m *Manager) Run(ctx context.Context) {
 	refresh := time.NewTicker(60 * time.Second)
 	defer refresh.Stop()
 	workerDone := make(chan struct{}, 1)
+	announcements := make(chan struct{}, 1)
 	running, periodic := false, false
-	start := func(announcedOnly bool) {
+	start := func(work func()) {
 		running = true
-		go func() { m.refresh(ctx, announcedOnly); workerDone <- struct{}{} }()
+		go func() { work(); workerDone <- struct{}{} }()
 	}
-	start(false)
+	start(func() { m.refresh(ctx, false, announcements) })
 	for {
 		select {
 		case <-ctx.Done():
@@ -581,75 +604,79 @@ func (m *Manager) Run(ctx context.Context) {
 			periodic = true
 		case <-ticker.C:
 			m.Expire()
+			if running && !periodic && m.hasPendingRosters() {
+				select {
+				case announcements <- struct{}{}:
+				default:
+				}
+			}
 		}
 		if !running && (periodic || m.hasPendingRosters()) {
-			start(!periodic)
+			announcedOnly := !periodic
+			start(func() { m.refresh(ctx, announcedOnly, announcements) })
 			periodic = false
-		}
-	}
-}
-func (m *Manager) Expire() {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return
-	}
-	changes := map[string]uint64{}
-	for id, link := range m.replicaLinks {
-		if !time.Now().Before(link.until) {
-			delete(m.replicaLinks, id)
-			if tn := m.store.Tailnets[id]; tn != nil {
-				changes[id] = tn.Revision
-			}
-		}
-	}
-	for id, end := range m.leases {
-		if !time.Now().Before(end) {
-			delete(m.leases, id)
-			m.codes[id] = "MEMBERSHIP_LEASE_EXPIRED"
-			if tn := m.store.Tailnets[id]; tn != nil {
-				changes[id] = tn.Revision
-			}
-		}
-	}
-	hook := m.changed
-	m.mu.Unlock()
-	if hook != nil {
-		for id, rev := range changes {
-			hook(id, rev, "MEMBERSHIP_LEASE_EXPIRED")
+		} else if !running && m.takeKeysPending() {
+			start(func() { m.submitPendingKeys(ctx) })
 		}
 	}
 }
 func (m *Manager) Refresh(ctx context.Context) {
-	m.refresh(ctx, false)
+	m.refresh(ctx, false, nil)
 }
 
-func (m *Manager) refresh(ctx context.Context, announcedOnly bool) {
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
+func (m *Manager) refreshTargets(announcedOnly bool, active map[string]bool) []string {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	ids := []string{}
-	for id, tn := range m.store.Tailnets {
-		if announcedOnly {
-			hint, ok := m.pendingRosters[id]
-			if !ok || hint.pin != tn.Authority || hint.revision <= tn.Revision || tn.Closed || !m.activeIdentityLocked(tn) {
+	if announcedOnly {
+		for id, hint := range m.pendingRosters {
+			if active[id] {
 				continue
 			}
+			delete(m.pendingRosters, id)
+			tn := m.store.Tailnets[id]
+			if tn != nil && hint.pin == tn.Authority && hint.revision > tn.Revision && !tn.Closed && m.activeIdentityLocked(tn) {
+				ids = append(ids, id)
+			}
 		}
+		return ids
+	}
+	for id := range m.store.Tailnets {
 		if !m.suspended[id] {
 			ids = append(ids, id)
 		}
 	}
 	m.pendingRosters = nil
-	m.mu.Unlock()
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	for _, id := range ids {
-		if ctx.Err() != nil {
-			return
+	return ids
+}
+
+func (m *Manager) refresh(ctx context.Context, announcedOnly bool, announcements <-chan struct{}) {
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+	active := make(map[string]bool)
+	done := make(chan string)
+	start := func(only bool) {
+		for _, id := range m.refreshTargets(only, active) {
+			if ctx.Err() != nil {
+				return
+			}
+			active[id] = true
+			go func() {
+				m.refreshTailnet(ctx, id, only)
+				done <- id
+			}()
 		}
-		workers.Add(1)
-		go func() { defer workers.Done(); m.refreshTailnet(ctx, id, announcedOnly) }()
+	}
+	start(announcedOnly)
+	for len(active) > 0 {
+		select {
+		case id := <-done:
+			delete(active, id)
+		case <-announcements:
+			if ctx.Err() == nil {
+				start(true)
+			}
+		}
 	}
 }
 func (m *Manager) refreshTailnet(ctx context.Context, id string, announcedOnly bool) {
@@ -675,6 +702,7 @@ func (m *Manager) refreshTailnet(ctx context.Context, id string, announcedOnly b
 		_, _ = m.Execute(ctx, Request{V: ProtocolVersion, Op: "member-announce", RequestID: randomToken(), Params: marshal(AnnounceParams{randomToken(), id, addr, map[string]string{}})})
 	}
 	m.refreshAuthorityPeers(ctx, id)
+	m.submitSigningKey(ctx, id, true)
 }
 
 func readReply(ctx context.Context, conn net.Conn, r Request) (Response, error) {

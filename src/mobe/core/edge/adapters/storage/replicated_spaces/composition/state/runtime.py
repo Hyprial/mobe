@@ -37,7 +37,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import json
 from pathlib import Path
 import threading
 from threading import Lock, RLock
@@ -47,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from mobe.kernel import ActorCell, EffectRequest, ipc_errors, release_off_turn
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.runtime.ports import PathRules, SpaceAdmissionSnapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
@@ -57,6 +56,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge i
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
     OrgFsActorHostCustody,
     _DirectoryEffectBatch,
@@ -70,6 +70,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout_autho
 from mobe.core.edge.adapters.storage.replicated_spaces.state import FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
 from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
 
 if TYPE_CHECKING:
@@ -83,6 +84,7 @@ class OrgFsRuntime(
     StateLifecycle,
     StateContent,
     RuntimeDirectory,
+    RuntimeBinding,
     RuntimeLifecycle,
     RuntimeCheckout,
     RuntimeSpacePurge,
@@ -106,6 +108,8 @@ class OrgFsRuntime(
         actor_host_factory: Callable[[], Any] | None = None,
         device_owner_hint: Callable[[str], str | None] | None = None,
         on_remote_document: Callable[[str], None] | None = None,
+        scheduler: WindowTimer | None = None,
+        path_rules: PathRules | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.node_id = node_id
@@ -136,9 +140,12 @@ class OrgFsRuntime(
             actor_host=self._actor_hosts.host,
             logger=logger,
             on_remote_document=on_remote_document,
+            path_rules=path_rules,
         )
         self.facade.mesh = self
+        self.facade.space_room = self
         self._resource_lock = RLock()
+        self._init_binding(scheduler)
         self._closing = False
         self._closed = False
         self._closed_event = threading.Event()
@@ -324,6 +331,8 @@ class OrgFsRuntime(
                 raise TimeoutError("orgfs checkout I/O did not drain")
         with self._checkout_lock:
             self._checkouts.clear()
+        if not self._announce_window.close_window(CLOSE_TIMEOUT_SECONDS):
+            raise TimeoutError("orgfs announce did not drain")
         self._withdraw_announcement()
         for name in ("_announce_registration", "_liveliness_registration"):
             registration = getattr(self, name)
@@ -363,18 +372,10 @@ class OrgFsRuntime(
     def _withdraw_announcement(self) -> None:
         if self._session is None:
             return
-        payload = {
-            "schemaVersion": 1,
-            "type": "orgfs-announce",
-            "protocol": 3,
-            "node": self.node_id,
-            "durable": True,
-            "spaces": [],
-        }
         try:
             self._session.put(
                 KeySpace().orgfs_announce(self.node_id),
-                json.dumps(payload, separators=(",", ":")).encode(),
+                announce_payload(self.node_id, ()),
             )
         except Exception:
             pass

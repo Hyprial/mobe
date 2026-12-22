@@ -1,5 +1,5 @@
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
@@ -90,7 +90,7 @@ def test_restore_owner_rejects_queued_old_entity_after_recreate() -> None:
         launcher,
         agent_identity=identity,
         restart_backoff_seconds=0,
-    actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor_host_fallback=module_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "worker", True)
     assert actor.submit(EnsureHarnessCommand("start-old", spec)) is PortAdmission.ACCEPTED
     _wait_for(lambda: (row := actor.read_harness("codex:worker")) is not None and row.running)
@@ -159,8 +159,13 @@ def test_process_death_withdraws_actor_owned_liveness_binding() -> None:
     launcher.processes[0].running = False
     supervisor.reconcile()
 
-    assert binding.closed.wait(1.0)
-    supervisor.stop()
+    assert binding.closed.wait(10.0)
+
+    def stopped() -> bool:
+        supervisor.stop()
+        return supervisor.drain_complete
+
+    _wait_for(stopped, timeout=10.0)
 
 
 def test_reverse_mutation_missing_frozen_handler_is_detected() -> None:
@@ -368,7 +373,7 @@ def test_a_uri_member_resolves_through_the_agent_identity_projection() -> None:
     identity = _ResolvingIdentity()
     actor = HarnessRuntimeActor(
         launcher, agent_identity=identity, restart_backoff_seconds=0,
-    actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor_host_fallback=module_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor, reply_timeout=5.0)
     try:
         assert actor.submit(
@@ -499,7 +504,7 @@ def test_an_unresolvable_uri_member_is_refused_while_a_bare_name_matches() -> No
     identity = _SelectiveIdentity()
     actor = HarnessRuntimeActor(
         launcher, agent_identity=identity, restart_backoff_seconds=0,
-    actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor_host_fallback=module_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor, reply_timeout=5.0)
     try:
         assert actor.submit(

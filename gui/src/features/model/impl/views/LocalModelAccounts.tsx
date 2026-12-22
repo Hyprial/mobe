@@ -3,14 +3,13 @@
  * - One surface for this device's model accounts and keys: the provider controller over `user.provider.*` and
  *   the shared provider view. Settings → 本机, the first-use card and the device page all mount this, so desktop
  *   and phone draw the same list; it carries no harness choice.
- * - Reset the account list and its dialogs as soon as the connection changes, before inspection returns.
- * - Both account reads can start the local service. Check Magpie first
- *   and bind a single approval to this read and device, including after a failed read.
+ * - Check the service before reading. Scope the recovery dialog to the current account list and connection.
  */
-import { useState, type ReactNode } from 'react';
-import { GatewayConsent, useGatewayConsent } from './GatewayConsent';
-import { useProviderKeysController } from '../use-provider-keys-controller';
+import { useState } from 'react';
+import { Dialog } from '../../../../components/primitives';
+import { CheckedProviderAccounts } from './CheckedProviderAccounts';
 import type { ProviderAccountsApi } from '../provider-accounts-api';
+import { DeviceTools } from './DeviceTools';
 import { ProviderKeysView, type ProviderKeysViewProps } from './ProviderKeysView';
 
 interface Props {
@@ -18,33 +17,23 @@ interface Props {
   readonly setup?: 'api-key' | 'subscription';
 }
 
-export function LocalModelAccounts({ api, setup }: Props) {
-  return <CheckedProviderAccounts api={api} showTool>{controller =>
-    <ProviderKeysView {...controller} setup={setup} />}</CheckedProviderAccounts>;
+export function LocalModelAccounts(props: Props) {
+  return <CheckedProviderAccounts api={props.api} showTool>{controller =>
+    <AccountList {...props} {...controller} />}</CheckedProviderAccounts>;
 }
 
-interface ReadProps {
-  readonly api: ProviderAccountsApi;
-  readonly intent?: ReactNode;
-  readonly showTool?: boolean;
-  readonly children: (props: ProviderKeysViewProps) => ReactNode;
-}
-
-export function CheckedProviderAccounts(props: ReadProps) {
-  const [source, setSource] = useState({ api: props.api, revision: 0 });
-  if (source.api !== props.api) {
-    setSource({ api: props.api, revision: source.revision + 1 });
-    return null;
-  }
-  return <Accounts key={source.revision} {...props} />;
-}
-
-function Accounts({ api, intent, showTool, children }: ReadProps) {
-  const { check, pending } = useGatewayConsent(api.tools);
-  const { model, actions } = useProviderKeysController(api, check);
-  if (pending) return <>
-    {intent}
-    <GatewayConsent pending={pending} showTool={!!showTool} onRecheck={actions.onRefresh} />
+function AccountList({ api, setup, model, actions }: Props & ProviderKeysViewProps) {
+  const [checking, setChecking] = useState<typeof model.recovery>();
+  const tools = api.tools && model.recovery?.checkTools ? model.recovery : undefined;
+  const close = () => setChecking(undefined);
+  return <>
+    <ProviderKeysView model={model} actions={actions} setup={setup}
+      onOpenTools={tools ? () => setChecking(tools) : undefined} />
+    {tools && checking === tools && (
+      <Dialog open title="第三方依赖" className="device-tools-dialog" onClose={close}
+        actions={[{ label: '返回本机模型账号', onClick: close }]}>
+        <DeviceTools api={api} magpieOnly />
+      </Dialog>
+    )}
   </>;
-  return children({ model, actions });
 }

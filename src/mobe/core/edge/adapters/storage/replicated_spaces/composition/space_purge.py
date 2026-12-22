@@ -318,7 +318,8 @@ class RuntimeSpacePurge:
         store = self.stores.detach(space_id)
         if store is not None:
             store.close()
-        self._announce_all()
+        self._forget_binding(space_id)
+        self._request_announce()
 
     @staticmethod
     def _directory_identity(value: os.stat_result) -> _DirectoryIdentity:

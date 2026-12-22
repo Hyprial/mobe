@@ -13,6 +13,10 @@ The caller supplies the exact root network and organization directory space.
 {"v":8,"op":"dm-roster","requestId":"lookup","params":{"tailnetId":"root","spaceId":"child"}}
 ```
 
+The optional parameter `signingKeys` accepts only `true` and adds the two
+fields under [Signing keys](#signing-keys). Without it the result is byte for
+byte what it was before that parameter existed.
+
 The usual `membership-result` echoes `op` and `requestId`. Its `data` has
 exactly the following fields.
 
@@ -50,6 +54,35 @@ in the order `deviceId`, `owner`, `masterPublic`, `serverPublic`, `uid`,
 and transport addresses are absent. Two readers of the same committed view
 obtain the same revision. The digest binds a snapshot. Trust comes from
 the authenticated connection to the pinned authority.
+
+## Signing keys
+
+With `"signingKeys": true` two fields follow `members`.
+
+| Field | Meaning |
+| --- | --- |
+| `signingRevision` | Lowercase hexadecimal SHA-256 over the compact Go JSON of `[tailnetId, spaceId, signingKeys]`. |
+| `signingKeys` | One `{deviceId, deviceUid, publicKey}` for each listed device that has submitted a key, ordered by `deviceId`. An empty list is `[]`. |
+
+The two fields come together: both absent, or both present and valid. A `null`
+list or an empty `signingRevision` is refused.
+
+The `revision` value and its calculation do not change, so readers with and
+without the parameter share one revision. `signingRevision` tells a reader
+whether a key changed during one exchange. A device without an entry has not
+submitted a key as its current member row (same owner and node keys); that is
+not an error. The authority adds the keys itself: the
+`dm-roster-read` callback and its reply are the same in both forms.
+[设备签名公钥](README.md#设备签名公钥) describes how keys are submitted and stored.
+
+An authority from before this parameter refuses the request with `BAD_REQUEST`.
+The local sidecar checked the request before sending it, so when the authority
+itself sent that code it returns `PEER_UPGRADE_REQUIRED` and answers the same way, without asking again, for 60
+successful roster refreshes (about one hour). Reads without the parameter
+continue to work. An authority that has the parameter answers a remote read with
+`signingKeys` with `AUTHORITY_UNREACHABLE` where the check of the resulting
+proof would have given `BAD_REQUEST`. All other codes stay as they are, and so
+do local reads and reads without the parameter.
 
 ## Publication
 

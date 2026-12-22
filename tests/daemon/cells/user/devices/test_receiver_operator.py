@@ -1,6 +1,7 @@
 """A pinned device selects a real named route from the committed login cell."""
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -28,7 +29,7 @@ LAPTOP = "d.22222222222242228222222222222222"
 
 @pytest.fixture
 def devices(tmp_path):
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     runtimes = []
 
     def open_home(device):
