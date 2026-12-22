@@ -458,6 +458,7 @@ type Manager struct {
 	DecisionStore
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
+	rosterWake           chan struct{}
 	derive               Derive
 	dial                 Dial
 	changed              Changed
