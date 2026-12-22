@@ -7722,7 +7722,9 @@
               "apply",
               "list",
               "approve",
-              "revoke"
+              "revoke",
+              "reception",
+              "setReception"
             ],
             "type": "string"
           },
@@ -7735,6 +7737,10 @@
             "type": "string"
           },
           "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "receptionVersion": {
             "minLength": 1,
             "type": "string"
           },
@@ -7760,6 +7766,7 @@
         "type": "object"
       },
       "selectors": [
+        "org",
         "recipient",
         "request",
         "title"

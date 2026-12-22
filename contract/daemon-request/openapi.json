@@ -34894,7 +34894,9 @@
                       "apply",
                       "list",
                       "approve",
-                      "revoke"
+                      "revoke",
+                      "reception",
+                      "setReception"
                     ],
                     "type": "string"
                   },
@@ -34907,6 +34909,10 @@
                     "type": "string"
                   },
                   "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "receptionVersion": {
                     "minLength": 1,
                     "type": "string"
                   },
@@ -35004,6 +35010,33 @@
                     },
                     "ok": {
                       "const": true
+                    },
+                    "reception": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "org": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "recipient": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "org",
+                        "recipient",
+                        "version"
+                      ],
+                      "type": "object"
                     }
                   },
                   "required": [
@@ -35333,6 +35366,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -149239,6 +149304,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the group document cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; inspect the affected state before writing again"
         }
       ],
       "httpBinding": {
@@ -149266,7 +149351,9 @@
               "apply",
               "list",
               "approve",
-              "revoke"
+              "revoke",
+              "reception",
+              "setReception"
             ],
             "type": "string"
           },
@@ -149294,6 +149381,10 @@
             "x-mobe-http-forbidden": true
           },
           "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "receptionVersion": {
             "minLength": 1,
             "type": "string"
           },
@@ -149369,6 +149460,33 @@
           },
           "ok": {
             "const": true
+          },
+          "reception": {
+            "additionalProperties": false,
+            "properties": {
+              "org": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipient": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "org",
+              "recipient",
+              "version"
+            ],
+            "type": "object"
           }
         },
         "required": [

@@ -146,6 +146,7 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | block author（块作者，`author`） | daemon 按已认证的发帖主体确定的唯一作者，可以是人或 agent。只有作者能编辑自己的块 | 作者与发布者可以不同。发布权限和对话管理权限均不授予编辑他人小结的权利 | docs/design/conversation-recap-blocks-2026-12-13.md（§2 / §4） |
 | recap tags（小结标签，`tags`） | 小结块上的标签，供读者在动态中筛选 | 作者在原块上编辑标签。动态沿用原块的标签与可见范围 | docs/design/conversation-recap-blocks-2026-12-13.md（§2 / §4 / §5） |
 | groupId（群标识） | 群的首个 `g.` 对话 ID。群内对话有自己的 `conversationId`，通过 `groupId` 找到唯一的成员表。 | 标题可以相同。每个对话独立保存历史和已读位置，成员变更只写在首个对话。 | src/mobe/core/domain/messaging/conversations/groups/log.py::GroupRead.group_id |
+| 接待设置 | 群创建者兼管理员明确指定本组织、本机已入群的一个 Agent，在原私聊核对完整群名。设置版本取自根群中的最新设置条目。 | 默认关闭。重新加入、换人、撤销都会使原授权失效。启用接待不会授予审批权。 | docs/design/reception-dm-admission-2026-12-21.md |
 | 签名日志 | 一台设备凭一次授权写下的条目序列：只追加，连续编号，带上一条的哈希，由设备签名。跨 owner 的群是全部签名日志中有效条目的并集 | 设计已批准，未实现（#1681）。不是 CRDT 文件，也不是审计日志 | docs/design/group-equal-replicas-2026-12-21.md（§3） |
 | 管理日志 | 创建设备写的签名日志，记录成员、公钥、截止位置和发布权限。只有创建设备能写 | 设计中（#1681）。创建者本人的消息不在其中 | docs/design/group-equal-replicas-2026-12-21.md（§3.3 / §4） |
 | 授权条目（`grant`） | 管理日志中允许某个公钥代表某个成员写入的条目。重新入群或换公钥得到新的授权 | 设计中（#1681）。不是组织席位，也不是用户密钥的用途登记 | docs/design/group-equal-replicas-2026-12-21.md（§4.2） |

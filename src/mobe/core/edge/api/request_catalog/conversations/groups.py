@@ -18,7 +18,7 @@ Decision notes (group chat design draft §3.1-§3.3, owner decisions §10,
   ``CONVERSATION_NOT_FOUND``.  A document that cannot be read or written
   now is ``DAEMON_UNAVAILABLE``: retry with the same key.
   A write whose commit cannot be decided is ``SUBMIT_OUTCOME_UNKNOWN``;
-  ``conversations.admission`` writes no group document and does not declare it.
+  ``conversations.admission`` can write a creator's reception setting to the root.
 - Mutations take an ``idempotencyKey``: ``create`` derives the group id
   from it, and an add or remove derives its entry id from it, so a replay
   answers the same group or the current member list and writes nothing.
@@ -386,17 +386,23 @@ def conversations_admission(
     return app.handle_group_admission(dict(params), trusted_message_origin)
 
 
+_ADMISSION_RESULT = _data(ok={"const": True}, items={"type": "array", "items": _data(
+    request=_STRING, applicant=_STRING, title=_STRING, recipient=_STRING, state=_STRING,
+    expiresAt={"type": "integer", "minimum": 0},
+)})
+_ADMISSION_RESULT["properties"]["reception"] = _data(
+    version=_STRING, org={"type": ["string", "null"]}, recipient={"type": ["string", "null"]},
+)
+
 _ADMISSION = _spec(
     "conversations.admission",
     _params(["conversationId", "action"], conversationId=GROUP_ID,
-            action={"enum": ["apply", "list", "approve", "revoke"], "type": "string"},
+            action={"enum": ["apply", "list", "approve", "revoke", "reception", "setReception"], "type": "string"},
+            receptionVersion=_STRING,
             request={**_STRING, "pattern": "^[0-9a-f]{32}$"}, title={**_STRING, "maxLength": 200},
             recipient=_STRING, org=_STRING, confirm={"type": "boolean"}),
-    _data(ok={"const": True}, items={"type": "array", "items": _data(
-        request=_STRING, applicant=_STRING, title=_STRING, recipient=_STRING, state=_STRING,
-        expiresAt={"type": "integer", "minimum": 0},
-    )}),
-    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNSUPPORTED, _UNAVAILABLE), mutates=True,
+    _ADMISSION_RESULT,
+    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNSUPPORTED, _UNAVAILABLE, OUTCOME_UNKNOWN_ERROR), mutates=True,
 )
 
 

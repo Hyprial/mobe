@@ -22,6 +22,8 @@ from mobe.core.domain.messaging.conversations.record.kinds import (
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import ORGFS_CONTENT_PENDING, is_group_id_segment
 
+from .reception import EVENT_RECEPTION, check_change
+
 
 class GroupPlacement(Protocol):
     """Where a group document is read from and written to."""
@@ -67,6 +69,8 @@ class GroupRead:
 
     def entry_for(self, reader: str, entry: GroupEntry) -> GroupEntry | None:
         """Limit a received entry and its quote to the reader's current admission."""
+        if entry.system and entry.system.event == EVENT_RECEPTION:
+            return None
         if self.projected_joins is None:
             return entry
         start = self._boundaries.get(reader)
@@ -80,7 +84,9 @@ class GroupRead:
 
     def for_member(self, reader: str) -> GroupRead:
         """Local documents retain their original history policy."""
-        if self.projected_joins is None:
+        if self.projected_joins is None and not any(
+            row.system and row.system.event == EVENT_RECEPTION for row in self.entries
+        ):
             return self
         rows = tuple(visible for row in self.entries if (visible := self.entry_for(reader, row)) is not None)
         return replace(self, entries=rows)
@@ -248,7 +254,8 @@ class GroupLog:
             if entry.entry_id not in present:
                 fresh.setdefault(entry.entry_id, entry.to_line().rstrip())
         if fresh:
-            scoped = any(row.sender_join or (row.system and row.system.seat) for row in entries)
+            scoped = any(row.sender_join or (row.system and (row.system.seat or row.system.event == EVENT_RECEPTION))
+                         for row in entries)
             shared = not existing.group_id and any(row.system and row.system.seat for row in existing.entries)
             if feed_block_id is None and not existing.group_id and not scoped and not shared:
                 stored = append_blocks(fs, space, group_id, fresh)
@@ -264,6 +271,9 @@ class GroupLog:
                     for entry in entries:
                         if entry.entry_id not in fresh or entry.entry_id in values:
                             continue
+                        if entry.system and entry.system.event == EVENT_RECEPTION:
+                            if len(entries) != 1 or not check_change(live, entry):
+                                raise self.MembershipChanged
                         if entry.sender_join:
                             joins = dict(live.state.join_ids)
                             if joins.get(entry.sender) != entry.sender_join or (

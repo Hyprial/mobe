@@ -37,7 +37,7 @@ def test_group_methods_and_their_errors() -> None:
     assert declared == {
         "conversations.admission": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED",
-            "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE",
+            "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.group.create": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE",
