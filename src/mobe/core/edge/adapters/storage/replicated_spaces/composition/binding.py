@@ -32,8 +32,12 @@
 # - Checking and declaring are two steps.  A created or joining space keeps its
 #   room reserved until it is bound; a declaration that still finds the
 #   transport full leaves a complete, unbound space that maintenance retries.
-#   A new space that waits only for the node's handlers keeps its room until
-#   it is bound, retired or cleaned, so the next creation cannot take it.
+#   A failed bind never gives the room back (lead ruling r3 item 1): it ends
+#   when the space is bound, when its creation or join is rolled back, or when
+#   it is purged.  A reserved space that binds counts only itself; admission
+#   and a space without a reservation also count every outstanding one.
+#   Reservations are not made again after a restart: a home may hold more
+#   spaces than fit, and startup does not fail or wait for it.
 """Announce coalescing and bounded binding of spaces to the transport."""
 
 from __future__ import annotations
@@ -208,7 +212,11 @@ class RuntimeBinding:
         return True
 
     def _has_room(self, space_id: str) -> bool:
-        """Whether the reserve is still free after this and every reserved space is bound."""
+        """Whether the reserve is still free after this space is bound.
+
+        A space that holds a reservation counts only itself; any other also
+        counts every reservation still outstanding (lead ruling r3 item 1a).
+        """
 
         room = self._registration_room
         if room is None:
@@ -216,7 +224,8 @@ class RuntimeBinding:
         declarations, callbacks = room()
         with self._resource_lock:
             bound = set(self._meshes)
-        spaces = len(self._room_reserved - bound - {space_id}) + 1
+        others = set() if space_id in self._room_reserved else self._room_reserved - bound - {space_id}
+        spaces = len(others) + 1
         missing = self._node_queries.missing
         return (
             declarations - DIRECTORY_HOOKS - missing - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
@@ -244,7 +253,7 @@ class RuntimeBinding:
 
     def _may_bind(self, space_id: str) -> bool:
         if not self._node_queries.ready:
-            self._note_unbound(space_id, BIND_FAILED, keep_room=True)
+            self._note_unbound(space_id, BIND_FAILED)
             return False
         with self._room_lock:
             if self._has_room(space_id):
@@ -257,13 +266,9 @@ class RuntimeBinding:
         with self._room_lock:
             self._unbound.pop(space_id, None)
 
-    def _note_unbound(
-        self, space_id: str, reason: str, error: Exception | None = None, *, keep_room: bool = False,
-    ) -> None:
-        """Remember why a space has no sync; one log line per reason."""
+    def _note_unbound(self, space_id: str, reason: str, error: Exception | None = None) -> None:
+        """Remember why a space has no sync; one log line per reason.  The room stays reserved."""
 
-        if not keep_room:
-            self.release_space_room(space_id)
         with self._room_lock:
             known = self._unbound.get(space_id)
             self._unbound[space_id] = reason

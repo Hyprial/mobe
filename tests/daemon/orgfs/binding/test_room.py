@@ -108,13 +108,20 @@ class _BlobHandlerRefused(Native):
     def __init__(self) -> None:
         super().__init__()
         self.refusing = True
+        self.refusing_updates = False
 
     def _handler(self, key: str, *args: object, **kwargs: object) -> object:
         if self.refusing and "blob" in str(key):
             raise RuntimeError("the transport refused the handler")
         return self._declare(key, *args, **kwargs)
 
+    def _subscription(self, key: str, *args: object, **kwargs: object) -> object:
+        if self.refusing_updates and "/fs3/update/" in str(key):
+            raise RuntimeError("the transport refused the subscription")
+        return self._declare(key, *args, **kwargs)
+
     declare_query_handler = declare_queryable = _handler
+    subscribe = _subscription
 
 
 def _listed_and_bound(node: Node) -> tuple[int, int]:
@@ -164,5 +171,78 @@ def test_without_node_handlers_only_the_room_they_leave_is_counted(tmp_path: Pat
             node.create("first")
         assert refused.value.code == spaces_full("x").code
         assert _listed_and_bound(node) == (0, 0)
+    finally:
+        node.close()
+
+
+def _created_while_the_handlers_are_missing(node: Node, wire: _BlobHandlerRefused, count: int) -> list[str]:
+    node.bind()
+    created = [node.create(f"space-{index}") for index in range(count)]
+    for space in created:
+        wait_until(lambda space=space: node.runtime._sync_blocked(space) is not None)  # noqa: SLF001
+    wire.refusing = False
+    return created
+
+
+def _create(node: Node, name: str) -> str:
+    try:
+        return node.create(name)
+    except OrgFsError as error:
+        return error.code
+
+
+@pytest.mark.parametrize("cause", ["update-refused", "room-taken"])
+def test_a_failed_bind_does_not_give_the_room_of_a_new_space_away(tmp_path: Path, cause: str) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=70, native=wire)
+    try:
+        (first,) = _created_while_the_handlers_are_missing(node, wire, 1)
+        assert _create(node, "refused") == spaces_full("x").code
+        if cause == "update-refused":
+            wire.refusing_updates = True
+            node.runtime._start_missing_syncs()  # noqa: SLF001 - what maintenance does
+            wire.refusing_updates = False
+        else:
+            taken = node.transport.subscribe("outside/one", lambda _sample: None)
+            node.runtime._start_missing_syncs()  # noqa: SLF001
+            taken.close()
+        assert node.runtime._sync_blocked(first) is not None  # noqa: SLF001
+        assert _create(node, "second") == spaces_full("x").code
+        node.runtime._start_missing_syncs()  # noqa: SLF001
+        wait_until(lambda: _listed_and_bound(node) == (1, 1))
+        for index in range(64):
+            node.transport.subscribe(f"other/{index}", lambda _sample: None)
+    finally:
+        node.close()
+
+
+def test_purging_a_new_unbound_space_frees_its_place(tmp_path: Path) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=70, native=wire)
+    try:
+        (first,) = _created_while_the_handlers_are_missing(node, wire, 1)
+        wire.refusing_updates = True
+        node.runtime._start_missing_syncs()  # noqa: SLF001
+        assert _create(node, "second") == spaces_full("x").code
+        assert node.runtime.purge_space(first)["purged"]
+        wire.refusing_updates = False
+        assert _create(node, "after") != spaces_full("x").code
+    finally:
+        node.close()
+
+
+def test_two_reserved_spaces_do_not_wait_for_each_other(tmp_path: Path) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=71, native=wire)
+    try:
+        first, second = _created_while_the_handlers_are_missing(node, wire, 2)
+        taken = node.transport.subscribe("outside/one", lambda _sample: None)
+        node.runtime._start_missing_syncs()  # noqa: SLF001
+        assert _listed_and_bound(node) == (2, 1)
+        assert _create(node, "third") == spaces_full("x").code
+        taken.close()
+        node.runtime._start_missing_syncs()  # noqa: SLF001
+        wait_until(lambda: _listed_and_bound(node) == (2, 2))
+        assert {first, second} == set(node.runtime._meshes)  # noqa: SLF001
     finally:
         node.close()
