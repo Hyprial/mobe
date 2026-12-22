@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from .messaging.message import MessagePort
 from .node.adapter import AdapterPort, AdapterRemoval
 from .node.agent import AgentDirectory, AgentPort
 from .node.identity import IdentityPort
@@ -25,6 +26,7 @@ __all__ = [
     "AgentPort",
     "IdentityPort",
     "MaintenancePort",
+    "MessagePort",
     "NetworkPort",
     "RoutinePort",
     "RoutineWorkflowPort",

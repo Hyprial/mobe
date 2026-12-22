@@ -463,7 +463,7 @@
 - 现象：`message.send.lookup` 和 `message.send` 走 `METHOD_REGISTRY.invoke`，网络门（`scripts/ci/check_network_reachability.py`）只从 `router.handle` 函数体解析调用边，看不到注册 handler 的子树。移除旧 send 分支后，旧 root 的八条静态可达指纹不再出现，其中一条是 Discord heartbeat 的同名保守别名。
 - 影响：lookup 当前只读本地 SQLite；send 仍可能触发网络发送。旧 root 指纹消失不表示 send 无网络效应，而是扫描器的注册派发盲区。
 - 追加一例（2026-12-07，网络门按类型注解解析接收者）：`teleport.run` 的 handler 按设计经 `TeleportLink._ask` 向目标节点发 query。网络门此前只靠 staging handler `_serve` 里 `receiver.abort` 的同名匹配看见这条路径；`receiver` 注解为 `StagingReceiver`，其 `abort` 只删本地暂存，改为按注解解析后两条基线指纹（`b64ffa15…`、`e71eecdb…`）失效并删除。`teleport.run` 的真实网络路径因同一注册派发盲区对静态网关不可见；修改其网络效应时须人工审查。
-- 规避：测试分别钉住真实 registry 中 send 和 lookup 的 handler，以及 handler 到各自 `_ipc_message_send` / `_ipc_message_send_lookup` 的调用边；另实测 Discord heartbeat 到其 transport 的发送。修改 send 或 lookup 子树的网络效应时须人工审查。
+- 规避：测试分别钉住真实 registry 中 send 和 lookup 的 handler，以及 handler 到各自 `submit_message` / `lookup_sent_message` 的调用边；另实测 Discord heartbeat 到其 transport 的发送。修改 send 或 lookup 子树的网络效应时须人工审查。
 - 原决定：待修。网络门需把声明的 handler 也作为 root（或采用等价规则），届时恢复 root 级可见性断言。
 - 负责人：R&D 负责人（emergent-org-structure-refactor）。
 
@@ -5234,6 +5234,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 清理与级联。S3 在创建子组织、验证继承、设置接收策略并读取地址均成功后才登记子组织。子组织已创建而后续调用失败时，finalizer 只尝试清理根组织。S4–S9 复用该 home，均在启动检查报 `STAGING_FIXTURE_ORG_STATE_RETAINED`。隔离的双 daemon 配额复现让第六次创建在 `org.request_policy.set` 被拒，daemon 仍能响应。原 finalizer 留下根组织、子组织及根组织的一个活跃 Tailnet，重启触发同一检查。按子组织、根组织的顺序清理并让模拟 issuer 的一小时窗口过去后，同一 home 能完成子组织设置。
 - 夹具规避与修复。使用获准的夹具账号分摊场景，或按每个 UID 的剩余滚动配额安排运行。创建成功后立即将组织纳入失败清理，保留子组织先于根组织的顺序，并验证复用前的清理结果。负责人为 E2E-034 夹具维护者。
 - 产品修复（0.5.6.1 后）。mailbox 客户端已将 HTTP 429 `rate_limited` 归类并取得重试信息，组织接收策略目前将该拒绝报为 `AUTHORITY_UNREACHABLE`。为 mailbox 限流返回独立的可重试错误码并保留重试信息。负责人为组织请求维护者。
+- 更新（2026-12-21，#1765）。限流的独立错误码由 #1703 交付。同时打开数满额时，daemon 先释放本机闲置的邀请信箱，删除组织会关闭它的两个信箱。创建配额按创建时间计算，关闭信箱不会退回，本条的夹具安排仍然需要。
 
 ## KP-463 同组织两人从名册进聊天，站内不能互发私信
 
