@@ -10135,6 +10135,155 @@
         }
       ]
     },
+    "conversations.reception": {
+      "path": "/daemon/request/conversations.reception",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "action": "send",
+            "operation": "11111111111111111111111111111111",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "text": "我想进群"
+          },
+          {
+            "action": "result",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "action": "result",
+            "org": "support",
+            "recipient": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "action": {
+            "enum": [
+              "send",
+              "displayed",
+              "forget",
+              "result"
+            ],
+            "type": "string"
+          },
+          "document": {
+            "minLength": 1,
+            "pattern": "^c\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "operation": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "receipt": {
+            "description": "Single-use local display receipt. Held only by the GUI session host.",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "recipient": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "replyId": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 220,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient",
+          "org",
+          "action"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "document",
+        "receipt",
+        "replyId"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "The question and reply were stored in this private chat",
+          "kind": "success",
+          "name": "prompt",
+          "params": {
+            "action": "send",
+            "operation": "11111111111111111111111111111111",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "text": "我想进群"
+          },
+          "result": {
+            "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAt": 1790000420000,
+            "messageId": "11111111111111111111111111111111",
+            "ok": true,
+            "phase": "prompt",
+            "replyId": "22222222222222222222222222222222"
+          }
+        },
+        {
+          "description": "No request in this chat",
+          "kind": "empty",
+          "name": "none",
+          "params": {
+            "action": "result",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "reason": "No confirmation by this local account and device",
+          "result": {
+            "ok": true,
+            "phase": "none"
+          }
+        },
+        {
+          "description": "No explicit organization",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "org is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-org",
+          "params": {
+            "action": "result",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "The caller cannot represent this account",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "requires the original local operator"
+          },
+          "kind": "domain-error",
+          "name": "other-operator",
+          "params": {
+            "action": "result",
+            "org": "support",
+            "recipient": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
     "conversations.title.set": {
       "path": "/daemon/request/conversations.title.set",
       "paramsSchema": {

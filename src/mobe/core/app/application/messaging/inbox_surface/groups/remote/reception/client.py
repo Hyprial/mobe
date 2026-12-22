@@ -66,7 +66,9 @@ def _validate_turn(result, op, now):
 class Connection:
     def __init__(self, app, caller, org, agent):
         self.app, self.caller, self.org, self.agent = app, caller, org, agent
-        self.channel = app._direct_messages.groups.reception
+        groups = getattr(getattr(app, "_direct_messages", None), "groups", None)
+        self.channel = getattr(groups, "reception", None)
+        require(self.channel)
         self.route, self.bound = self._resolve()
         self.user = self.bound["user"]
         self.slot = dialog.slot(self.bound)
@@ -116,8 +118,11 @@ class Connection:
             db.execute("UPDATE reception_outgoing SET receipt=? WHERE op=?", (token, row["op"]))
         return token
 
-    def forget(self, reply):
+    def forget(self, reply, document=None):
         with store(self.app) as db:
+            if document is not None:
+                _, profile = _pending(db, self.bound, "reply", reply)
+                require(profile["records"][-1]["cell"] == document)
             db.execute("""UPDATE reception_outgoing SET live=0, receipt=NULL
                        WHERE slot=? AND reply=? AND phase IN ('prompt','offered')""", (self.slot, reply))
 
@@ -145,7 +150,13 @@ class Connection:
             require(action != "confirm" and (action != "cancel" or prior))
         if prior:
             originals.verify(self.app, self.user, self.agent, prior["records"])
-        version = self.probe(prior)
+        try:
+            version = self.probe(prior)
+        except RecordOutcomeUnknown:
+            if prior:
+                raise
+            self.current()
+            return {"phase": "ordinary"}
         if prior:
             require(version == prior["version"])
         if version is None:

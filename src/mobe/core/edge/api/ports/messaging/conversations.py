@@ -49,6 +49,10 @@ class ConversationsPort(Protocol):
         self, params: dict[str, Any], trusted_origin: str | None
     ) -> Any: ...
 
+    def handle_reception(
+        self, params: dict[str, Any], trusted_origin: str | None
+    ) -> Any: ...
+
     def edit_conversation_block(
         self, params: dict[str, Any], _trusted_message_origin: str | None = None
     ) -> Any: ...

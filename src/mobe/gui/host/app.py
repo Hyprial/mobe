@@ -709,6 +709,8 @@ class HostApp:
 
             return StreamReply(self.upstream, config, session, request_id, f"{REQUEST_PREFIX}/{name}{route.query}",
                                name, raw, validate)
+        if name == "conversations.reception":
+            raw, turn = session.reception.begin(params, self.store.now)
         if name == "org.join.confirm":
             operation = params.get("operationId")
             if (
@@ -732,6 +734,10 @@ class HostApp:
                 else metadata.timeout_seconds + DECLARED_DEADLINE_MARGIN_SECONDS,
             )
             assert_current(write)
+            if name == "conversations.reception":
+                if self._authenticate(request) is not session:
+                    raise HostFailure(409, "GUI_SESSION_CHANGED", "private session changed", dispatch="unknown")
+                return session.reception.finish(turn, result, self.store.now)
             if name == "org.join.preview" and result.status == 200:
                 self._authenticate(request)
                 payload = json.loads(result.body)

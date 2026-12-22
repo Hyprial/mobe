@@ -232,6 +232,35 @@ def _associated(method: str, params: dict[str, Any], result: dict[str, Any]) -> 
 
 GROUP_EXAMPLES = (
     MethodExampleSet(
+        method="conversations.reception",
+        cases=(
+            MethodExample(
+                name="prompt", kind="success", description="The question and reply were stored in this private chat",
+                params={"from": OPERATOR, "recipient": WORKER_ADDRESS, "org": "support",
+                        "action": "send", "text": "我想进群", "operation": "1" * 32},
+                result={"ok": True, "phase": "prompt", "messageId": "1" * 32, "replyId": "2" * 32,
+                        "document": "c." + "a" * 26, "conversationId": "dc." + "b" * 26,
+                        "expiresAt": CREATED_AT_MS + 300000},
+            ),
+            MethodExample(
+                name="none", kind="empty", description="No request in this chat",
+                reason="No confirmation by this local account and device",
+                params={"from": OPERATOR, "recipient": WORKER_ADDRESS, "org": "support", "action": "result"},
+                result={"ok": True, "phase": "none"},
+            ),
+            MethodExample(
+                name="missing-org", kind="invalid-params", description="No explicit organization",
+                params={"from": OPERATOR, "recipient": WORKER_ADDRESS, "action": "result"},
+                error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "org is required"),
+            ),
+            MethodExample(
+                name="other-operator", kind="domain-error", description="The caller cannot represent this account",
+                params={"from": OPERATOR, "recipient": REVIEWER_ADDRESS, "org": "support", "action": "result"},
+                error=MethodExampleError(ipc_errors.CALLER_NOT_AUTHORIZED, "requires the original local operator"),
+            ),
+        ),
+    ),
+    MethodExampleSet(
         method="conversations.admission",
         cases=(
             MethodExample(

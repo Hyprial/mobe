@@ -44889,6 +44889,575 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/conversations.reception": {
+      "post": {
+        "operationId": "conversations.reception",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "none": {
+                  "description": "No request in this chat",
+                  "summary": "none",
+                  "value": {
+                    "action": "result",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "other-operator": {
+                  "description": "The caller cannot represent this account",
+                  "summary": "other-operator",
+                  "value": {
+                    "action": "result",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "prompt": {
+                  "description": "The question and reply were stored in this private chat",
+                  "summary": "prompt",
+                  "value": {
+                    "action": "send",
+                    "operation": "11111111111111111111111111111111",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "text": "我想进群"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "action": "send",
+                    "operation": "11111111111111111111111111111111",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "text": "我想进群"
+                  },
+                  {
+                    "action": "result",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "action": "result",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "send",
+                      "displayed",
+                      "forget",
+                      "result"
+                    ],
+                    "type": "string"
+                  },
+                  "document": {
+                    "minLength": 1,
+                    "pattern": "^c\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "operation": {
+                    "minLength": 1,
+                    "pattern": "^[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "receipt": {
+                    "description": "Single-use local display receipt. Held only by the GUI session host.",
+                    "minLength": 1,
+                    "pattern": "^[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "recipient": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "replyId": {
+                    "minLength": 1,
+                    "pattern": "^[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "text": {
+                    "maxLength": 220,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "recipient",
+                  "org",
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                      "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "expiresAt": 1790000420000,
+                      "messageId": "11111111111111111111111111111111",
+                      "ok": true,
+                      "phase": "prompt",
+                      "replyId": "22222222222222222222222222222222"
+                    },
+                    {
+                      "ok": true,
+                      "phase": "none"
+                    }
+                  ],
+                  "properties": {
+                    "conversationId": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "document": {
+                      "minLength": 1,
+                      "pattern": "^c\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "groupId": {
+                      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                      "pattern": "^g\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    },
+                    "messageId": {
+                      "minLength": 1,
+                      "pattern": "^[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    "ok": {
+                      "const": true
+                    },
+                    "phase": {
+                      "enum": [
+                        "none",
+                        "ordinary",
+                        "prompt",
+                        "offered",
+                        "canceled",
+                        "unavailable",
+                        "displayed",
+                        "forgotten",
+                        "invalid",
+                        "unknown",
+                        "pending",
+                        "approved",
+                        "revoked",
+                        "consumed",
+                        "expired"
+                      ],
+                      "type": "string"
+                    },
+                    "receipt": {
+                      "description": "Single-use local display receipt. Held only by the GUI session host.",
+                      "minLength": 1,
+                      "pattern": "^[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    "replyId": {
+                      "minLength": 1,
+                      "pattern": "^[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "phase"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "conversations.reception result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.conversations: conversations.reception",
+        "tags": [
+          "daemon.conversations"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "The question and reply were stored in this private chat",
+            "kind": "success",
+            "name": "prompt",
+            "params": {
+              "action": "send",
+              "operation": "11111111111111111111111111111111",
+              "org": "support",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+              "text": "我想进群"
+            },
+            "result": {
+              "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expiresAt": 1790000420000,
+              "messageId": "11111111111111111111111111111111",
+              "ok": true,
+              "phase": "prompt",
+              "replyId": "22222222222222222222222222222222"
+            }
+          },
+          {
+            "description": "No request in this chat",
+            "kind": "empty",
+            "name": "none",
+            "params": {
+              "action": "result",
+              "org": "support",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+            },
+            "reason": "No confirmation by this local account and device",
+            "result": {
+              "ok": true,
+              "phase": "none"
+            }
+          },
+          {
+            "description": "No explicit organization",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "org is required"
+            },
+            "kind": "invalid-params",
+            "name": "missing-org",
+            "params": {
+              "action": "result",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "The caller cannot represent this account",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "requires the original local operator"
+            },
+            "kind": "domain-error",
+            "name": "other-operator",
+            "params": {
+              "action": "result",
+              "org": "support",
+              "recipient": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "local-owner-user-selector",
+            "param": "from"
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/conversations.title.set": {
       "post": {
         "operationId": "conversations.title.set",
@@ -155492,6 +156061,379 @@
           "params": {
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "throughMessageId": "msg-conversation-1-reply"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "requires the original local operator"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "cannot verify the private conversation now"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; inspect the affected state before writing again"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "local-owner-user-selector",
+          "param": "from"
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "group-conversation-key"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "conversations.reception",
+      "owner": "daemon.conversations",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "send",
+              "displayed",
+              "forget",
+              "result"
+            ],
+            "type": "string"
+          },
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "document": {
+            "minLength": 1,
+            "pattern": "^c\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "operation": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "receipt": {
+            "description": "Single-use local display receipt. Held only by the GUI session host.",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "recipient": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "replyId": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "text": {
+            "maxLength": 220,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient",
+          "org",
+          "action"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "conversationId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "document": {
+            "minLength": 1,
+            "pattern": "^c\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "expiresAt": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "groupId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "messageId": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          },
+          "phase": {
+            "enum": [
+              "none",
+              "ordinary",
+              "prompt",
+              "offered",
+              "canceled",
+              "unavailable",
+              "displayed",
+              "forgotten",
+              "invalid",
+              "unknown",
+              "pending",
+              "approved",
+              "revoked",
+              "consumed",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "receipt": {
+            "description": "Single-use local display receipt. Held only by the GUI session host.",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "replyId": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-examples": [
+        {
+          "description": "The question and reply were stored in this private chat",
+          "kind": "success",
+          "name": "prompt",
+          "params": {
+            "action": "send",
+            "operation": "11111111111111111111111111111111",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "text": "我想进群"
+          },
+          "result": {
+            "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAt": 1790000420000,
+            "messageId": "11111111111111111111111111111111",
+            "ok": true,
+            "phase": "prompt",
+            "replyId": "22222222222222222222222222222222"
+          }
+        },
+        {
+          "description": "No request in this chat",
+          "kind": "empty",
+          "name": "none",
+          "params": {
+            "action": "result",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "reason": "No confirmation by this local account and device",
+          "result": {
+            "ok": true,
+            "phase": "none"
+          }
+        },
+        {
+          "description": "No explicit organization",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "org is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-org",
+          "params": {
+            "action": "result",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "The caller cannot represent this account",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "requires the original local operator"
+          },
+          "kind": "domain-error",
+          "name": "other-operator",
+          "params": {
+            "action": "result",
+            "org": "support",
+            "recipient": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa"
           }
         }
       ]
