@@ -14,6 +14,10 @@ The codec checks the exact envelope, binding, scope, member and parameter
 fields before constructing a Cell. The existing Cell limits on size,
 revision, timestamp and JSON values apply.
 
+A profile name update commits the local cache before asynchronous OrgFS
+replication. A local cache failure returns `DAEMON_UNAVAILABLE`, and the
+profile request has no caller-observed OrgFS commit outcome.
+
 A reader recomputes the Cell ID and matches both issuer and subject to its
 committed identity. The serving subject, issuer and OrgFS writer must also
 match the pinned home account. Missing or inconsistent binding facts prevent
@@ -68,7 +72,10 @@ Cell update, the device can sign the same choice against the new revision
 and roster. Each signature covers that exact revision and roster. The Cell
 revision check commits the selection before the journal admits any work.
 The journal can reconstruct the initial admission fence from the committed
-selection after a restart. Subsequent transfers need the current receiver and
+selection after a restart. Public receiver vote and selection requests commit
+their local journal or cell-cache state synchronously, while OrgFS replication
+runs asynchronously. They return ordinary availability errors and do not expose
+an unknown OrgFS commit outcome. Subsequent transfers need the current receiver and
 the new receiver. The destination signs its readiness for the proposed
 revision and target. The old device durably fences admission and signs its
 settled operation receipts for that successor. An unresolved native outcome
@@ -287,10 +294,15 @@ binding. A login generation change requires a new status check.
 
 Approval records the exact signed operation in the private local state
 directory and appends its public event in the owner's private OrgFS space.
-A retry of that event repairs an interrupted append. Status reports a device's
-state only when the visible owner-home events match the locally approved
-history. A missing revocation or an event approved solely on another home
-leaves that corroboration unavailable. The returned `scope` is `local`.
+`user.device.registerLocal` uses the same write path. A definite failure before
+the private approval is stored keeps its ordinary error. If the private approval
+may already exist or a later step fails, the daemon returns
+`SUBMIT_OUTCOME_UNKNOWN` with `commitState`. Check `user.device.status` before
+another operation. Repeating the same signed event can repair an interrupted
+append. Status reports a device's state only when the visible owner-home events
+match the locally approved history. A missing revocation or an event approved
+solely on another home leaves that corroboration unavailable. The returned
+`scope` is `local`.
 Receiver selection, authorization for an external push and transfer to another
 device retain their separate admission checks.
 

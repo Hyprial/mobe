@@ -47,8 +47,8 @@ def test_corrupt_current_fails_closed_before_resolving_document_space(org_daemon
 
 def test_documents_on_space_outside_active_orgs_remain_readable(org_daemon):
     app, _space = org_daemon
-    plain = app._handle_orgfs("orgfs.create", {"name": "plain-space"})["space_id"]
-    app._handle_orgfs("orgfs.mkdir", {"spaceId": plain, "path": "work"})
+    plain = app.dispatch_orgfs("orgfs.create", {"name": "plain-space"})["space_id"]
+    app.dispatch_orgfs("orgfs.mkdir", {"spaceId": plain, "path": "work"})
     selected = app.handle("org.resolve", {"spaceId": plain})
     assert any("observe" in notice.lower() for notice in selected["notices"])
     result = app.handle("orgfs.ls", {"spaceId": selected["spaceId"], "path": "work"})

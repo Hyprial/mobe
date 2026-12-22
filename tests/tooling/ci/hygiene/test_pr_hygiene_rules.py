@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "scripts" / "ci" / "check_pr_hygiene.py"
@@ -57,6 +58,57 @@ def test_workflows_do_not_reintroduce_release_first_admission():
         if "source-branch --base-ref" in step.get("run", "")
     ]
     assert invocations == []
+
+
+@pytest.mark.parametrize(
+    ("login", "head_repo", "files", "changed_files", "expected"),
+    [
+        ("dependabot[bot]", "org/project", [{"filename": "uv.lock"}, {"filename": "pyproject.toml"}], 2, True),
+        ("developer", "org/project", [{"filename": "uv.lock"}], 1, False),
+        ("dependabot[bot]", "other/project", [{"filename": "uv.lock"}], 1, False),
+        ("dependabot[bot]", "org/project", [{"filename": "README.md"}], 1, False),
+        ("dependabot[bot]", "org/project", [{"filename": "uv.lock"}], 2, False),
+        ("dependabot[bot]", "org/project", [{"filename": "uv.lock", "status": "renamed"}], 1, False),
+        ("dependabot[bot]", "org/project", [{"filename": "uv.lock", "previous_filename": "README.md"}], 1, False),
+        ("dependabot[bot]", "org/project", [{"filename": "uv.lock"}, {"filename": "uv.lock"}], 2, False),
+        ("dependabot[bot]", "org/project", [{"filename": "uv.lock"}], True, False),
+        ("dependabot[bot]", "org/project", [], 0, False),
+        ("dependabot[bot]", None, [{"filename": "uv.lock"}], 1, False),
+    ],
+)
+def test_dependabot_body_exemption(login, head_repo, files, changed_files, expected, tmp_path, monkeypatch):
+    pr = {
+        "user": {"login": login, "type": "Bot"},
+        "head": {"repo": {"full_name": head_repo} if head_repo else None},
+        "base": {"repo": {"full_name": "org/project"}},
+        "changed_files": changed_files,
+        "body": "Submitted-by: agent:dependabot[bot]",
+    }
+    assert hygiene.dependabot_body_exempt(pr, files, "org/project") is expected
+    monkeypatch.setenv("GITHUB_REPOSITORY", "org/project")
+    body_path = tmp_path / "body.txt"
+    pr_path = tmp_path / "pr.json"
+    files_path = tmp_path / "files.json"
+    body_path.write_text("Dependency update", encoding="utf-8")
+    pr_path.write_text(json.dumps(pr), encoding="utf-8")
+    files_path.write_text(json.dumps(files), encoding="utf-8")
+    assert hygiene.main([
+        "submitted-by", "--body-file", str(body_path), "--pr-number", "10", "--created-at", CUTOFF,
+        "--pr-file", str(pr_path), "--files-file", str(files_path), "--config", str(identity_config(tmp_path)),
+    ]) == (0 if expected else 1)
+
+
+def test_dependabot_groups_security_updates_for_every_ecosystem():
+    config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    entries = {entry["package-ecosystem"]: entry for entry in config["updates"]}
+    assert set(entries) == {"uv", "npm", "cargo", "gomod"} and len(config["updates"]) == 4
+    for name, entry in entries.items():
+        assert "target-branch" not in entry, f"{name}: GitHub then ignores the entry for security updates"
+        security = [group for group in entry["groups"].values() if group["applies-to"] == "security-updates"]
+        assert security == [{"applies-to": "security-updates", "patterns": ["*"]}], name
+        assert entry["open-pull-requests-limit"] == (2 if name == "uv" else 0), name
+        for directory in entry.get("directories", [entry.get("directory")]):
+            assert (ROOT / directory.strip("/").removesuffix("/**")).is_dir(), directory
 
 
 def identity_config(tmp_path: Path, **overrides) -> Path:

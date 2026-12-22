@@ -52,7 +52,15 @@ class Context:
             TailnetMember(self.record.owner, self.record.device_id, "active"),
             pin,
         )
-        config = DeviceAuthorityConfig(origin, "127.0.0.1", self.ca.pem, 1, 1, 1, 1)
+        config = DeviceAuthorityConfig(
+            origin,
+            "127.0.0.1",
+            self.ca.pem,
+            connect_timeout=5.0,
+            handshake_timeout=5.0,
+            read_timeout=1.0,
+            write_timeout=1.0,
+        )
         self.binding = TailnetAuthorityBinding(
             pin, config, b.POLICY_ISSUER, b.TRUST_BUNDLE_ID
         )
