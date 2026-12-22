@@ -1,7 +1,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,6 @@ use crate::{
 };
 
 const QUERY_WORKER_COUNT: usize = 4;
-const QUERY_QUEUE_CAPACITY: usize = 512;
 const QUERY_HANDLER_CAPACITY: usize = 256;
 
 type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
@@ -42,11 +41,89 @@ impl Drop for HandlerPlace {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Admission {
+    #[default]
+    Open,
+    Paused,
+    Closed,
+}
+
+#[derive(Default)]
+struct QueryAdmission {
+    state: Mutex<AdmissionState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    mode: Admission,
+    outstanding: usize,
+}
+
+impl QueryAdmission {
+    fn set_mode(&self, mode: Admission) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.mode != Admission::Closed {
+            state.mode = mode;
+            self.changed.notify_all();
+        }
+    }
+
+    fn reserve(self: &Arc<Self>) -> TransportResult<QueryPlace> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.mode {
+            Admission::Closed => Err(TransportError::Closed),
+            Admission::Paused => Err(TransportError::Overloaded),
+            Admission::Open => {
+                state.outstanding += 1;
+                Ok(QueryPlace(self.clone()))
+            }
+        }
+    }
+
+    fn drain(&self, deadline: Instant, rebuilding: bool) -> TransportResult<()> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(
+                state,
+                deadline.saturating_duration_since(Instant::now()),
+                |state| state.outstanding > 0 && !(rebuilding && state.mode == Admission::Closed),
+            )
+            .unwrap_or_else(PoisonError::into_inner);
+        if rebuilding && state.mode == Admission::Closed {
+            return Err(TransportError::Closed);
+        }
+        if state.outstanding == 0 {
+            return Ok(());
+        }
+        Err(if rebuilding {
+            TransportError::RebuildQueryDrainTimeout
+        } else {
+            TransportError::CloseQueryDrainTimeout
+        })
+    }
+}
+
+struct QueryPlace(Arc<QueryAdmission>);
+
+impl Drop for QueryPlace {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.outstanding -= 1;
+        if state.outstanding == 0 {
+            self.0.changed.notify_all();
+        }
+    }
+}
+
 struct QueryTask {
     query: zenoh::query::Query,
     handler: Handler,
     events: crate::events::EventRecorder,
     place: HandlerPlace,
+    pool_place: QueryPlace,
 }
 
 impl QueryTask {
@@ -55,6 +132,7 @@ impl QueryTask {
             query,
             handler,
             events,
+            pool_place: _pool_place,
             place: _place,
         } = self;
         match handler {
@@ -65,13 +143,15 @@ impl QueryTask {
 }
 
 pub(crate) struct QueryPool {
+    capacity: usize,
+    admission: Arc<QueryAdmission>,
     sender: Mutex<Option<SyncSender<QueryTask>>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl QueryPool {
-    pub(crate) fn new() -> TransportResult<Self> {
-        let (sender, receiver) = sync_channel::<QueryTask>(QUERY_QUEUE_CAPACITY);
+    pub(crate) fn new(capacity: usize) -> TransportResult<Self> {
+        let (sender, receiver) = sync_channel::<QueryTask>(capacity);
         let receiver = Arc::new(Mutex::new(receiver));
         let mut workers = Vec::with_capacity(QUERY_WORKER_COUNT);
         for worker in 0..QUERY_WORKER_COUNT {
@@ -83,6 +163,8 @@ impl QueryPool {
             workers.push(handle);
         }
         Ok(Self {
+            capacity,
+            admission: Arc::default(),
             sender: Mutex::new(Some(sender)),
             workers: Mutex::new(workers),
         })
@@ -103,7 +185,7 @@ impl QueryPool {
             .lock()
             .map(|workers| workers.len())
             .unwrap_or(0);
-        vec![(workers, QUERY_QUEUE_CAPACITY)]
+        vec![(workers, self.capacity)]
     }
 
     pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
@@ -163,6 +245,7 @@ fn declare_handler(
     use zenoh::Wait;
 
     let sender = session.query_pool.sender()?;
+    let admission = session.query_pool.admission.clone();
     let outstanding = Arc::new(AtomicUsize::new(0));
     let overflow_count = Arc::clone(&session.overflow_count);
     let events = session.events.clone();
@@ -172,22 +255,26 @@ fn declare_handler(
         .declare_queryable(key_expr)
         .complete(true)
         .callback(move |query| {
-            if let Some(place) = HandlerPlace::acquire(&outstanding) {
+            let submit = || -> TransportResult<()> {
+                let pool_place = admission.reserve()?;
+                let place =
+                    HandlerPlace::acquire(&outstanding).ok_or(TransportError::Overloaded)?;
                 let task = QueryTask {
                     query,
                     handler: handler.clone(),
                     events: events.clone(),
                     place,
+                    pool_place,
                 };
                 match sender.try_send(task) {
-                    Ok(()) | Err(TrySendError::Disconnected(_)) => return,
-                    Err(TrySendError::Full(task)) => drop(task),
+                    Err(TrySendError::Full(_)) => Err(TransportError::Overloaded),
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => Ok(()),
                 }
-            } else {
-                drop(query);
+            };
+            if submit() == Err(TransportError::Overloaded) {
+                overflow_count.fetch_add(1, Ordering::Relaxed);
+                events.record_query_overflow(&overflow_key);
             }
-            overflow_count.fetch_add(1, Ordering::Relaxed);
-            events.record_query_overflow(&overflow_key);
         })
         .wait()
         .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -315,8 +402,32 @@ fn process_multi(
 }
 
 impl Session for ZenohSession {
+    fn is_closed(&self) -> bool {
+        self.session.is_closed()
+    }
+
+    fn pause_query_admission(&self) {
+        self.query_pool.admission.set_mode(Admission::Paused);
+    }
+
+    fn resume_query_admission(&self) {
+        self.query_pool.admission.set_mode(Admission::Open);
+    }
+
+    fn stop_query_admission(&self) {
+        self.query_pool.admission.set_mode(Admission::Closed);
+    }
+
+    fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
+        self.query_pool.admission.drain(deadline, true)
+    }
+
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        self.stop_query_admission();
+        if !self.session.is_closed() {
+            self.query_pool.admission.drain(end, false)?;
+        }
         self.close_native(end)?;
         if !self
             .query_pool

@@ -28,6 +28,7 @@ fn switched_config_matches_python_json5() {
         multicast_enabled: true,
         gossip_enabled: true,
         shared_memory: true,
+        ..TransportConfig::default()
     };
     let expected = concat!(
         "{\"mode\":\"peer\",\"listen\":{\"endpoints\":[\"tcp/127.0.0.1:7447\"]},",
