@@ -25,6 +25,7 @@ import pytest
 
 import mobe.core.edge.adapters.harness.agent_sdk as agent_sdk_module
 from mobe.kernel import HarnessLaunchSpec
+from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.edge.adapters.harness.agent_sdk import (
     AGENT_SDK_VERSION,
     IsolatedAgentSdkClient,
@@ -98,6 +99,60 @@ def test_sdk_worker_command_is_isolated_and_version_pinned() -> None:
     assert "--no-project" in command
     assert f"claude-agent-sdk=={AGENT_SDK_VERSION}" in command
     assert command[-1] == str(WORKER)
+
+
+def test_sdk_worker_commands_share_one_daemon_cache_outside_agent_homes(
+    tmp_path: Path,
+) -> None:
+    shared_cache = tmp_path / "mobe-home" / "state" / "xdg" / "cache" / "uv"
+    first_agent_home = tmp_path / "mobe-home" / "agents" / "first"
+    second_agent_home = tmp_path / "mobe-home" / "agents" / "second"
+
+    first = sdk_worker_command(cache_dir=shared_cache)
+    second = sdk_worker_command(cache_dir=shared_cache)
+
+    for command in (first, second):
+        index = command.index("--cache-dir")
+        assert command[index + 1] == str(shared_cache)
+        assert not Path(command[index + 1]).is_relative_to(first_agent_home)
+        assert not Path(command[index + 1]).is_relative_to(second_agent_home)
+    assert first == second
+
+
+def test_managed_agent_clients_share_the_daemon_sdk_cache(
+    tmp_path: Path,
+) -> None:
+    mobe_home = tmp_path / "mobe-home"
+    channels = tuple(
+        build_worker_channel(
+            actor=f"agent:worker:node:{name}",
+            session_ref=f"session-{name}",
+            mobe_home=mobe_home,
+            state_dir=tmp_path / "state",
+        )
+        for name in ("first", "second")
+    )
+
+    clients = tuple(
+        IsolatedAgentSdkClient(
+            HarnessLaunchSpec(
+                harness="claude", name=name, headless=True, cwd=str(tmp_path)
+            ),
+            worker_channel=channel,
+            uv_executable="/opt/uv/bin/uv",
+        )
+        for name, channel in zip(("first", "second"), channels, strict=True)
+    )
+
+    commands = tuple(client.command for client in clients)
+    cache_values = tuple(
+        command[command.index("--cache-dir") + 1] for command in commands
+    )
+    assert cache_values == (
+        str(mobe_home / "state" / "xdg" / "cache" / "uv"),
+    ) * 2
+    assert not Path(cache_values[0]).is_relative_to(mobe_home / "agents" / "first")
+    assert not Path(cache_values[0]).is_relative_to(mobe_home / "agents" / "second")
 
 
 def test_sdk_worker_command_requires_uv_with_a_clear_error(
