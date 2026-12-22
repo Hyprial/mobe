@@ -195,3 +195,33 @@ def test_a_group_screen_needs_only_http_calls(golden_daemon, monkeypatch) -> Non
     assert [head["conversationId"] for head in listed if head["kind"] == "group"] == [group]
     entries = answers["conversations.history"][1]["result"]["entries"]
     assert entries[-1]["message"] == "please cut the release"
+
+
+def test_http_post_rejects_lone_surrogate_and_accepts_surrogate_pair_emoji(
+    golden_daemon, monkeypatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    server = http_server(booted)
+
+    bad_text = json.loads('"\\ud800"')
+    _, refused_post = http_call(
+        server,
+        "conversations.post",
+        {"conversationId": group, "message": bad_text, "summary": "valid summary",
+         "idempotencyKey": FIRST_KEY},
+    )
+
+    assert (refused_post["ok"], refused_post["code"], refused_post["dispatch"]) == (
+        False, "INVALID_ARGUMENT", "dispatched",
+    )
+    assert [entry for entry in _entries(booted, group)
+            if entry["messageClass"] == "interaction"] == []
+
+    emoji = json.loads('"\\ud83d\\ude00"')
+    good_text = f"release {emoji}"
+    status, posted = http_call(server, "conversations.post", _post(good_text, SECOND_KEY, group))
+
+    assert status == 200, posted
+    assert [entry["message"] for entry in _entries(booted, group)
+            if entry["messageClass"] == "interaction"] == [good_text]

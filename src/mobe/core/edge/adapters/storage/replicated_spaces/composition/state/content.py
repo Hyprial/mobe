@@ -74,6 +74,7 @@ class StateContent:
             tuple(sorted(online)),
             base.content_pending,
             base.rejected_updates,
+            self._sync_blocked(space_id),
         )
 
     def _online_holders(self, space_id: str) -> tuple[str, ...]:

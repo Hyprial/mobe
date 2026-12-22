@@ -119,6 +119,44 @@ def _repair_org(value: str) -> str:
     return value
 
 
+_RESUME_HINT = (
+    "An interrupted deletion can be continued with the full organization UUID."
+)
+
+
+def _validated_org_for_resume(value: str) -> tuple[str, Exception | None]:
+    """Resolve an active org, or preserve an exact UUID for lifecycle resume."""
+    services = get_services()
+    try:
+        return _validated_org(value), None
+    except services.CliError as error:
+        if error.code != codes.INVALID_ARGUMENT:
+            raise
+        candidate = (
+            value if value.startswith(ORG_SPACE_PREFIX) else f"{ORG_SPACE_PREFIX}{value}"
+        )
+        try:
+            candidate = _repair_org(candidate)
+        except services.CliError:
+            raise services.CliError(error.code, f"{error}. {_RESUME_HINT}", error.data)
+        listing = services.runtime.request("org.list")
+        if isinstance(listing, dict):
+            rows = listing.get("orgs")
+            space_id = candidate.removeprefix(ORG_SPACE_PREFIX)
+            if isinstance(rows, list) and any(
+                isinstance(row, dict)
+                and row.get("org") in {candidate, value}
+                or isinstance(row, dict)
+                and row.get("spaceId") == space_id
+                for row in rows
+            ):
+                raise error
+            left = listing.get("leftOrgs")
+            if isinstance(left, list) and candidate in left:
+                raise error
+        return candidate, error
+
+
 @org_app.command("create")
 def org_create(
     name: str = typer.Argument(..., help="Display name for the new organization."),
@@ -341,7 +379,7 @@ def org_delete(
         services = get_services()
         from .removal import ConfirmationPrompt, confirmed_removal
 
-        validated_org = _validated_org(org)
+        validated_org, resolver_error = _validated_org_for_resume(org)
 
         def describe(preview: JsonObject) -> str:
             if preview.get("tailnetPhase") == "inherited":
@@ -368,9 +406,14 @@ def org_delete(
             bind_devices=False,
             interactive=not json_output,
         )
-        result = confirmed_removal(
-            services, "org.delete", {"org": validated_org}, yes=yes, prompt=prompt
-        )
+        try:
+            result = confirmed_removal(
+                services, "org.delete", {"org": validated_org}, yes=yes, prompt=prompt
+            )
+        except services.CliError as error:
+            if resolver_error is not None and error.code == "ORG_ACTION_NOT_AUTHORIZED":
+                raise resolver_error
+            raise
         return {"ok": True, **result}
 
     services.runtime.execute(operation, json_output=json_output)

@@ -318,6 +318,7 @@
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
+| KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -4961,15 +4962,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-436 OrgFS join 错误排序用例偶发返回 `supplier-not-online`
 
-- 决定：已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败；核实 2026-12-14
-- 核实依据：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py:19-34` 在创建和邀请后直接加入。原延迟实验可触发 `supplier-not-online`，此用例仍未等待 owner 就绪。
+- 决定：已修（2026-12-22）。测试在加入前调用 `owner.sync(space_id)` 等待 owner mesh 就绪，保留 `supplier-not-member` 断言；真实触发时序仍按原记录标为推断。
+- 核实依据：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py` 在创建和邀请后调用 `owner.sync(space_id)`，再断开 `node-z` 并加入。`_mesh` 对进行中的 `_create_mesh_sync` 等待完成后才返回，因此该调用建立了 owner mesh 的测试屏障。
 
-- 用例：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py::test_a_node_gate_refusal_outranks_a_later_offline_holder`。用例要求较早的在线 `node-a` 成员资格拒绝优先于较晚的离线 `node-z`。错误码为 `not-a-member`，第 32 行预期 `reason=supplier-not-member`，CI 实际返回 `reason=supplier-not-online`。
-- CI 记录：2026-12-12 #728，gate `48982614821`，提交 `6f27c45eaf37a403d5d8caf99ce164cc7b9b9ce7`。第 1 次的 shard 1 为 9,582 通过、13 跳过、1 失败。只重跑失败作业的第 2 次在同一提交上通过，shard 1 为 9,583 通过、13 跳过、0 失败。
+- 用例：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py::test_a_node_gate_refusal_outranks_a_later_offline_holder`。用例要求较早的在线 `node-a` 成员资格拒绝优先于较晚的离线 `node-z`。错误码为 `not-a-member`，第 33 行预期 `reason=supplier-not-member`，CI 实际返回 `reason=supplier-not-online`。
+- CI 记录：2026-12-12 #728，gate `48982614821`，提交 `6f27c45eaf37a403d5d8caf99ce164cc7b9b9ce7`。第 1 次的 shard 1 为 9,582 通过、13 跳过、1 失败。只重跑失败作业的第 2 次在同一提交上通过，shard 1 为 9,583 通过、13 跳过、0 失败。该原始 CI 运行没有延迟探针，具体触发时序仍未被原始运行直接证明。
 - 原样对照：该用例与 `src/mobe/core/edge/adapters/storage/replicated_spaces/` 在 dev 基线 `cb8845ae9d625e04500624922214105cc24b6a40` 和 #728 候选提交上逐字节一致。隔离的 macOS 测试环境中，两边分别把该文件的两个用例跑了五遍，各 10 通过、0 失败。两边用四个 worker 跑 `tests/daemon/orgfs/runtime_state/`，各 121 通过、0 失败。
 - 时序探针：在仓库外用 pytest 插件把 `node-a` 的 `_create_mesh_sync` 挂起至用例结束，最多等待 2 秒，并记录原有分类函数的返回值。基线和候选提交各 3/3 复现同一断言失败。六次中 `node-a` 都返回 `no-holder-online`，无 `reason`。随后 `node-z` 被分类为 `not-a-member`，带 `reason=supplier-not-online`。`_fill_joined_space` 选中排序更高的后者。
-- 结论：两棵源码树均可在 owner mesh 尚未就绪时产生这条失败。原始 CI 运行未打探针，具体触发时序待确认。与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。
-- 原决定：随 B6d 登记，保留现有断言。
+- 修复验证：在本地基线 `244ca20b25d46395ccabfd37daf7f443d0b53905` 的工作树中，同一延迟探针在加入 `owner.sync(space_id)` 前 3/3 为 RED，均得到 `supplier-not-online`；加入屏障后 3/3 为 GREEN，均得到 `supplier-not-member`。这证明测试等待了延迟的 owner mesh 创建完成，不能据此宣称已证明原始 CI 的具体调度时序。
+- 结论：问题是该测试缺少 owner mesh 就绪屏障，与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。产品代码未修改。
+- 原决定：随 B6d 登记，现已改为测试修复并保留原有断言。
 
 ## KP-437 首次登录测试可能先于驱动首次轮询检查记录
 
@@ -5481,3 +5483,37 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。先用真实边车和慢速授权设备复现，再单独设计长操作并行（#1887）。
 - 依据。#1754 的[实测记录](../notes/sidecar-reply-dispatch-2026-12-22/README.md)与[设计](../design/sidecar-reply-dispatch-2026-12-22.md)第 2 节。
 - 负责人。待定。
+
+## KP-490 pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发
+
+- 现象。`Map.observe` 返回的 `Subscription` 只能由创建它的线程处理。持有它的是 `Map` 包装对象（`_subscriptions`），所以只丢掉返回值不会取消订阅，在同一线程上也一样。包装对象在创建线程上释放时，订阅正常结束；在另一个线程上释放时，订阅泄漏，回调继续触发，Python 报告一条无法抛出的 `RuntimeError: ... is unsendable, but is being dropped on another thread`。在另一个线程上调用 `unobserve` 会在 Rust 侧 panic。在另一个线程上写文档没有问题，回调照常执行。
+- 影响。订阅若跟随 `Doc` 实例保存，就会泄漏：读线程装入文档，space 线程淘汰或更换实例。测试仍会通过，只多出 `PytestUnraisableExceptionWarning`。
+- 规避。只在一次修改的前后订阅，并在同一线程、同一次调用内用 `unobserve` 取消。`BlockJournal.recording` 是产品代码中唯一的订阅处；它必须放在事务之外，因为事件在事务结束时才发出。
+- 决定。不修，属于上游限制。升级 pycrdt 时用下面的脚本重新核对。
+- 依据。2026-12-22 在 pycrdt 0.14.9、Python 3.12、macOS arm64 上实测，只对这个版本成立。最小复现：
+
+  ```python
+  import sys, threading
+  from pycrdt import Doc, Map
+
+  sys.unraisablehook = lambda args: print("unraisable:", args.exc_value)
+
+  def elsewhere(work):
+      thread = threading.Thread(target=work)
+      thread.start()
+      thread.join()
+
+  doc, hits = Doc(), []
+  held = [doc.get("blocks", type=Map)]
+  held[0].observe(lambda event: hits.append(list(event.keys)))
+  elsewhere(held.clear)
+  doc.get("blocks", type=Map)["a"] = "1"
+  print("fires after the release:", hits)
+
+  blocks = doc.get("blocks", type=Map)
+  subscription = blocks.observe(lambda event: None)
+  elsewhere(lambda: blocks.unobserve(subscription))
+  ```
+
+  第一段打印 `unraisable: ...` 和 `[['a']]`；把 `elsewhere(held.clear)` 换成 `held.clear()`，两者都不出现。第二段在线程里抛出 `PanicException`。守卫测试是 `tests/daemon/orgfs/block_journal/test_threads.py`。
+- 负责人。OrgFS 存储维护者（#1667）。

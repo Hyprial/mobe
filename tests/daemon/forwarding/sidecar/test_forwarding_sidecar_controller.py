@@ -125,7 +125,8 @@ def test_invalid_forwarding_values_are_rejected_locally_without_buffering(
         with pytest.raises(ForwardingSidecarError, match="BAD_REQUEST"):
             getattr(controller, operation)(*arguments)
         assert time.monotonic() - started < 1.0
-        assert list(controller._response_buffer) == []  # noqa: SLF001
+        assert not controller._replies._waiters
+        assert controller._replies._untagged_waiter is None
         commands = [json.loads(line) for line in receipt.read_text().splitlines()]
         assert [item["op"] for item in commands] == ["up"]
     finally:

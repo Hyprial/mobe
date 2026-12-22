@@ -105,6 +105,11 @@ only. Broadcasts are not acknowledged and can be lost; pulls repair the loss.
 When the frame would exceed 2 MiB, each entry of `spaces` carries `spaceId`
 only.
 
+A node lists only the spaces it can serve now. Changes within one second are
+combined into one announce. An empty list says that the node serves no space;
+a receiver then forgets it as a holder of every space. A shorter list that is
+not empty does not remove the node as a holder of the missing spaces.
+
 ## Blob
 
 Request for one chunk of a binary content or of a temporary sync blob:
