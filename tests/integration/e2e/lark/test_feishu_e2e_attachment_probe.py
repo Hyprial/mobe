@@ -135,3 +135,4 @@ def test_nontext_probe_checks_agent_text_at_the_harness_boundary(
                 assert result["agent_text_digest"] == runner.text_digest(agent_text)
     finally:
         adapter.close()
+        assert runner._scenarios_probes._PROBE_HOSTS.shutdown(5.0)

@@ -47,6 +47,7 @@ def _close_applications():  # type: ignore[no-untyped-def]
         if app._orgfs_runtime is not None:
             app._orgfs_runtime.close()
         app.agents.close()
+        app._actor_hosts.shutdown(5.0)
 
 
 class _HostPresence:

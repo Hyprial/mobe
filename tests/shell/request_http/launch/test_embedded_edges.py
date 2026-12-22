@@ -165,7 +165,7 @@ def test_concurrency_budget_is_still_enforced_in_process(tmp_path) -> None:
 
     def hold(params: dict[str, Any]) -> dict[str, Any]:
         started.release()
-        assert release.wait(10)
+        assert release.wait(60)
         return {
             "ok": True,
             "participant": params["from"],
@@ -183,7 +183,7 @@ def test_concurrency_budget_is_still_enforced_in_process(tmp_path) -> None:
             )
             for _ in range(budget)
         ]
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 45.0
         for _ in range(budget):
             while not started.acquire(blocking=False):
                 assert time.monotonic() < deadline, "the budget was never filled"

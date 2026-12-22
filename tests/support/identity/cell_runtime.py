@@ -116,3 +116,19 @@ class CellRuntimeApp(SimpleNamespace):
 
     def current_cell_runtime(self) -> Any:
         return getattr(self, "_cell_runtime", None)
+
+
+class AgentDirectoryReads:
+    """The reads a directory double derives from its ``list()``: the lookup by id and the set count."""
+
+    _moves = 0
+    _counted: frozenset[tuple[str, str]] = frozenset()
+
+    def by_agent_id(self, agent_id: str) -> Any:
+        return next((item for item in type(self).list(self) if item.agent_id == agent_id), None)
+
+    def agent_set_revision(self) -> int:
+        current = frozenset((item.actor, item.entity_token) for item in type(self).list(self))
+        self._moves += len(self._counted ^ current)
+        self._counted = current
+        return self._moves

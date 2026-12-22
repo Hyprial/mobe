@@ -20,10 +20,10 @@ import mobe
 SOURCE = Path(mobe.__file__).parent
 PROVIDER_GRANT_SITES = {
     "core/app/application/actors/agents_admin/provider_credential.py": (
-        "handle_provider_login", "application._handle_agent",
+        "handle_provider_login", "application.agent_request",
     ),
     "core/app/application/actors/agents_admin/registry_ops.py": (
-        "_handle_agent", "GrantAgentSecretCommand",
+        "agent_request", "GrantAgentSecretCommand",
     ),
     "core/domain/cells/kinds/agent/registry/secret_grants/__init__.py": (
         "grant_secret", "self._db.execute",

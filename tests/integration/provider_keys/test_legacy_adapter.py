@@ -31,8 +31,8 @@ def _legacy_calls(daemon) -> dict:
     agent = daemon.agents.create("pi-deepseek")
     expected = {"uri": str(agent.uri), "createdAtMs": agent.created_at_ms}
     create_user_provider(daemon.mobe_home, "deepseek", {"key": GUI_SECRET})
-    granted = daemon._handle_agent("agent.secret.grant", {**USER_GRANT, "expectedAgent": expected})
-    listed = daemon._handle_agent("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
+    granted = daemon.agent_request("agent.secret.grant", {**USER_GRANT, "expectedAgent": expected})
+    listed = daemon.agent_request("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
     providers = Path(daemon.mobe_home) / "secrets" / "providers"
     entry = providers / "deepseek.json"
     return {
@@ -40,7 +40,7 @@ def _legacy_calls(daemon) -> dict:
         "entry": json.loads(entry.read_text(encoding="utf-8")),
         "modes": (stat.S_IMODE(providers.stat().st_mode), stat.S_IMODE(entry.stat().st_mode)),
         "stored": daemon._agent_registry.secret_grant("pi-deepseek", GRANT_ID) is not None,
-        "replay": daemon._handle_agent("agent.secret.list", {"actor": "pi-deepseek"}),
+        "replay": daemon.agent_request("agent.secret.list", {"actor": "pi-deepseek"}),
     }
 
 
@@ -59,7 +59,7 @@ def test_closed_gate_keeps_legacy_behavior(world, tmp_path, gate):
     daemon = owner_daemon(world, tmp_path / "daemon-state")
     try:
         observed = _legacy_calls(daemon)
-        assert daemon._handle_agent("agent.secret.revoke", {"actor": "pi-deepseek", "grantId": GRANT_ID}) == \
+        assert daemon.agent_request("agent.secret.revoke", {"actor": "pi-deepseek", "grantId": GRANT_ID}) == \
             {"ok": True, "revoked": True}
         assert invoke(daemon, "agent.secret.list", {"actor": "pi-deepseek"}) == {"ok": True, "grants": []}
     finally:

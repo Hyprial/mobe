@@ -83,7 +83,6 @@ from mobe.kernel import canonical_agent_uri
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.golden.snapshot import Golden
 from tests.support.orgfs_fakes.app import OrgFsWithMeta
-from tests.support.actor_hosts import new_actor_host
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 from tests.support.pac import load_authored_workflow
 from tests.support.members import bring_member_online
@@ -532,7 +531,7 @@ def build_golden_daemon(
                 "notice_recipient_resolver": lambda name: app._resolve_agent_alias(
                     normalize_agent_recipient(name)
                 ),
-            }, actor_host=new_actor_host(),
+            }, actor_host=app._actor_hosts.host_for("golden-inbox"),
         )
         app._inbox = DeliveryCustodyFacade(coordinator, database)
         app._inbox_coordinator = coordinator

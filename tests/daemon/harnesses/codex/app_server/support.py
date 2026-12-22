@@ -5,7 +5,7 @@
 # Windows process has no process group to probe.
 from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 import importlib
 import json
@@ -124,7 +124,7 @@ def fake_process(
         command=(sys.executable, str(FAKE_CODEX)),
         env=environment,
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
+    actor_host_fallback=module_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
 
 
 def wait_for_results(

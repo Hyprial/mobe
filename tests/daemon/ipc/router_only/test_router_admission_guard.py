@@ -26,7 +26,7 @@ class _Router:
         self.reached: list[str] = []
 
     def __getattr__(self, name: str):
-        if name in ("_handle_agent", "_handle_agent_migration"):
+        if name in ("agent_request", "agent_migration_request"):
             mixin = _REAL_HANDLERS[name]
             return types.MethodType(mixin, self)
         if not name.startswith(("_ipc_", "workflow_caller")):
@@ -40,8 +40,8 @@ class _Router:
 
 
 _REAL_HANDLERS = {
-    "_handle_agent": agents_registry_ops._AgentRegistryOpsMixin._handle_agent,
-    "_handle_agent_migration": agents_migration._AgentMigrationMixin._handle_agent_migration,
+    "agent_request": agents_registry_ops._AgentRegistryOpsMixin.agent_request,
+    "agent_migration_request": agents_migration._AgentMigrationMixin.agent_migration_request,
 }
 
 

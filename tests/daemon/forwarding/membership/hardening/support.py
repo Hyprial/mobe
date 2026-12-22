@@ -5,7 +5,8 @@ org markers, receipts and settings are real files under a disposable home.
 """
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,7 @@ class LegacyHome:
         address_path(self.home).write_text('address-of-' + device)
         self.sidecar = FakeMembershipSidecar(owner=owner, device_id=device)
         self.sidecar.local['address'] = 'address-of-' + device
-        self.runtime = OrgFsRuntime(self.state_dir, node_id=device, author='user:' + owner, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        self.runtime = OrgFsRuntime(self.state_dir, node_id=device, author='user:' + owner, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         self.events: list[tuple[str, str, dict]] = []
         self.supervisor_starts = 0
 
@@ -59,7 +60,7 @@ class LegacyHome:
 
     def reopen(self) -> None:
         self.runtime.close()
-        self.runtime = OrgFsRuntime(self.state_dir, node_id=self.device, author='user:' + self.owner, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        self.runtime = OrgFsRuntime(self.state_dir, node_id=self.device, author='user:' + self.owner, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
 
     def seed_org(self, org: str, rows: list[dict], *, state: str | None = 'active',
                  members: tuple[str, ...] = (), space_owner: str | None = None) -> str:
