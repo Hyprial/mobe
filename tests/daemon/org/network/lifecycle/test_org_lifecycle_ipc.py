@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 
 import pytest
 
@@ -26,7 +27,13 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_network,
     ipc_org_repair,
 )
+from mobe.core.domain.cells.kinds.org.network.request import OrgAddressV2, RequestMailboxPorts, read_private_mailbox
+from mobe.core.domain.cells.kinds.org.network.request.invitations import (
+    AccountInvitation, invitation_box, register_invitation,
+)
+from mobe.core.domain.cells.kinds.org.network.request.store import write_private_mailbox
 from mobe.core.domain.cells.kinds.org.network.state import begin_org_create
+from mobe.core.domain.cells.kinds.user.interface import LocalMailbox, MailboxUnavailable
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog.registry import _build_registry
 from mobe.identity import ORG_META_DOC
@@ -39,6 +46,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     _OrgApp,
 )
 from tests.support.org_keys import create_params, org_key
+from tests.support.tailnet_membership import key
 
 ORG = org_key("acme")
 
@@ -151,6 +159,62 @@ def test_authority_finishes_a_marker_deleted_org_through_the_actor(
 
     assert done["phase"] == "complete"
     assert app._forwarding_supervisor.tailnets[created["spaceId"]]["closed"] is True
+
+
+class _Mailboxes:
+    """An issuer port holding the deleted organization's two mailboxes and another org's."""
+
+    def __init__(self, space_id: str) -> None:
+        self.rows = [
+            LocalMailbox(space_id, "mbx-public", 1), LocalMailbox("invite:" + space_id, "mbx-invite", 1),
+            LocalMailbox("invite:other", "mbx-other", 1),
+        ]
+        self.closed: list[str] = []
+        self.offline = False
+
+    def local_mailboxes(self) -> tuple[LocalMailbox, ...]:
+        return tuple(self.rows)
+
+    def close_mailbox(self, mailbox_id: str, *, timeout: float | None = None) -> None:
+        if self.offline:
+            raise MailboxUnavailable("network-unreachable")
+        self.closed.append(mailbox_id)
+        self.rows = [row for row in self.rows if row.mailbox_id != mailbox_id]
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_deleting_an_org_closes_both_mailboxes_even_with_an_active_invitation(
+    app: _OrgApp, monkeypatch: pytest.MonkeyPatch, offline: bool,
+) -> None:
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import mailbox_upkeep
+
+    space_id = ipc_org_create(app, create_params(ORG))["spaceId"]
+    mailboxes = _Mailboxes(space_id)
+    mailboxes.offline = offline
+    ports = RequestMailboxPorts(mailbox=mailboxes, verifier=None, issuer=None)
+    monkeypatch.setattr(app, "_request_mailbox_ports", ports, raising=False)
+    monkeypatch.setattr(app, "network_isolated", False, raising=False)
+    now = int(time.time() * 1000)
+    issuer = "https://auth.example.com"
+    write_private_mailbox(
+        app.mobe_home, org=ORG, space_id=space_id, issuer=issuer, mailbox_id="mbx-public", state="active", now_ms=now,
+    )
+    ticket = AccountInvitation.create(OrgAddressV2(space_id, issuer, "mbx-invite", key("pin")), now + 3_000_000)
+    register_invitation(app.mobe_home, ticket, tailnet_id=space_id, now_ms=now)
+
+    preview = ipc_org_delete(app, {"org": ORG})
+    assert mailboxes.closed == []
+    done = ipc_org_delete(app, {"org": ORG, "confirmed": True, "operationId": preview["operationId"]})
+
+    assert done["phase"] == "complete"
+    if offline:
+        assert mailboxes.closed == []
+        mailboxes.offline = False
+        monkeypatch.setattr(mailboxes, "rows", mailboxes.rows[:2])
+        mailbox_upkeep(app.mobe_home, ports, lambda *_a, **_k: None)()
+    assert sorted(mailboxes.closed) == ["mbx-invite", "mbx-public"]
+    assert read_private_mailbox(app.mobe_home, space_id)["state"] == "closed"
+    assert invitation_box(app.mobe_home, space_id) is None
 
 
 def test_repair_of_an_incomplete_legacy_org_creates_no_org_cell(app: _OrgApp) -> None:

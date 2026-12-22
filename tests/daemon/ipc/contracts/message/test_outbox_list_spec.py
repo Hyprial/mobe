@@ -19,7 +19,7 @@ class _Inbox:
 def test_registered_outbox_preserves_reader_and_ignores_extra_fields(app, origin):
     app._inbox = _Inbox()
     app._restore_done.set()
-    expected = app._ipc_outbox_list()
+    expected = app.list_outbox_entries()
     binding = METHOD_REGISTRY.get("outbox.list")
     assert binding is not None
     assert "outbox.list" in MIGRATED_METHODS
@@ -37,7 +37,7 @@ def test_socket_preserves_wire_validation_and_restore(plan_socket):
 
     plan_socket._inbox = _Inbox()
     good = request(plan_socket.socket_path, frame("outbox.list", {"actor": None}))
-    assert good["result"] == plan_socket._ipc_outbox_list()
+    assert good["result"] == plan_socket.list_outbox_entries()
     invalid = request(plan_socket.socket_path, {"version": 1, "id": "bad", "method": "outbox.list", "params": []})
     from mobe.core.edge.api.request_catalog.registry import daemon_openapi
 
@@ -68,7 +68,7 @@ def test_missing_binding_fails_closed(app, monkeypatch):
     app._inbox = _Inbox()
     app._restore_done.set()
     monkeypatch.delitem(METHOD_REGISTRY._bindings, "outbox.list")
-    monkeypatch.setattr(app, "_ipc_outbox_list", lambda: pytest.fail("legacy handler reached"))
+    monkeypatch.setattr(app, "list_outbox_entries", lambda: pytest.fail("legacy handler reached"))
     with pytest.raises(DaemonRequestError) as error:
         app.handle("outbox.list", {})
     assert error.value.code == "METHOD_NOT_FOUND"

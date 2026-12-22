@@ -20,6 +20,12 @@ def test_mount_reads_preserve_pending_message_sender_grants_and_home(composed, t
     agent = domains.agent.read_agent("worker")
     binding = domains.agent.read_binding(spec.actor)
     routes = app._routes.owners(spec.actor)
+    database = app.state_db.path.relative_to(app.mobe_home)
+    companions = {database.with_name(f"{database.name}{suffix}") for suffix in ("-wal", "-shm")}
+
+    def home_files():
+        return {path.relative_to(app.mobe_home) for path in app.mobe_home.rglob("*")} - companions
+
     inbox = InboxService(tmp_path / "cell-inbox.sqlite3", MemoryDeliveryTransport())
     try:
         inbox.receive(InboxMessage(
@@ -31,7 +37,9 @@ def test_mount_reads_preserve_pending_message_sender_grants_and_home(composed, t
         pending = inbox.pending_all()
         assert pending[0].message_id == "cell-pending"
         assert pending[0].sender == "agent:sender:node:source"
-        before_files = {p.relative_to(app.mobe_home) for p in app.mobe_home.rglob("*")}
+        with app.state_db.read() as reader:
+            reader.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            before_files = home_files()
         first = domains.cells.snapshot(spec.actor)
         for _ in range(5):
             assert domains.cells.snapshot(spec.actor) == first
@@ -52,7 +60,7 @@ def test_mount_reads_preserve_pending_message_sender_grants_and_home(composed, t
         assert domains.agent.read_agent("worker") == agent
         assert domains.agent.read_binding(spec.actor) == binding
         assert app._routes.owners(spec.actor) == routes
-        assert {p.relative_to(app.mobe_home) for p in app.mobe_home.rglob("*")} == before_files
+        assert home_files() == before_files
         assert launcher.starts == 1 and launcher.processes[0].running
     finally:
         inbox.close()
