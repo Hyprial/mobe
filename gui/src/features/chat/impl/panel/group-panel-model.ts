@@ -52,6 +52,7 @@ export interface GroupPanelModel {
 }
 
 export interface GroupPanelActions {
+  readonly reception?: import('../admission/ReceptionSettings').ReceptionAccess;
   readonly review?: import('../admission/Admission').Review;
   readonly onClose: () => void;
   readonly onBack: () => void;
