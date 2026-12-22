@@ -50,10 +50,13 @@ export const PAGE_COPY = {
   subscriptionHint: '下一步会给出登录网址或验证码，按提示在浏览器里完成授权即可。',
 } as const;
 
+export const READ_PARAMETER_REFUSAL = '后台未接受这次读取参数，请核对客户端与后台版本';
+
 export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: UserProviderToolsInspectResult | null): GatewayRecovery | undefined {
   const retry = PAGE_COPY.recheck;
   const identity = reason === 'gateway-identity';
-  const warning = identity ? '未能核对网关身份。' : '';
+  const identityHint = '请核对本机 Magpie 实例和当前系统用户，再重新检查。';
+  const warning = identity ? '未能核对网关身份。' + identityHint : '';
   switch (reason) {
     case 'authorization-rejected':
       return { title: 'Magpie 拒绝了访问请求', hint: '请核对本机 Magpie 的访问权限后重试。无需重新填写模型 API Key。', retry };
@@ -75,11 +78,16 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
         return { title: 'Magpie 未安装', hint: warning + '请在「第三方依赖」中安装 Magpie，完成后重新检查。', retry, checkTools: true };
       }
       if (identity) {
-        return { title: '未能核对网关身份', hint: '请核对当前用户的 Magpie 服务和本机配置，再重新检查。', retry, checkTools: true };
+        return { title: '未能核对网关身份', hint: identityHint, retry, checkTools: true };
       }
       if (tool?.state !== 'installed') return undefined;
       if (tool.compatibility === 'unsupported') {
         return { title: 'Magpie 版本过低', hint: '请在「第三方依赖」中查看升级指引，升级后重试。', retry, checkTools: true };
+      }
+      if (reason === 'gateway-offline') {
+        const title = tool.service === 'unregistered' ? 'Magpie 服务未注册'
+          : tool.service === 'stopped' ? 'Magpie 服务未启动' : '未能连接本机 Magpie';
+        return { title, hint: '请重新检查。如果需要注册或启动服务，mobe 会先征求你的同意。', retry };
       }
       if (tool.service === 'unregistered') {
         return {

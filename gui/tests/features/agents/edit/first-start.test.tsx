@@ -88,11 +88,12 @@ async function editRoute(harness: 'codex' | 'pi' = 'codex') {
   const { connection } = await connectContractMock({ scenario: 'success' });
   const capabilities = createConnectedGuiCapabilities(connection);
   const chat = renderHook(() => useSharedConnectedChat(capabilities)).result.current!;
+  const readModelChoices = vi.fn(async () => ({
+    models: [{ kind: 'model' as const, id: 'group/one', name: 'one', provider: 'group', label: 'Group' }],
+  }));
   const ports = { agents: {
     edit: world.input.ports, drafts: world.input.drafts, panel: {},
-    model: { ...world.input.modelPorts, readModelChoices: async () => ({
-      models: [{ kind: 'model', id: 'group/one', name: 'one', provider: 'group', label: 'Group' }],
-    }) },
+    model: { ...world.input.modelPorts, readModelChoices },
   } };
   const edit = agentsModule.pages!['agent-edit']!;
   const lastChat: ChatRoute = { page: 'chat', targetUri: uri, draftId: chat.tabDrafts.create(uri) };
@@ -111,7 +112,11 @@ async function editRoute(harness: 'codex' | 'pi' = 'codex') {
   fireEvent.click(await screen.findByText('选择 harness'));
   fireEvent.click(await screen.findByText(harness === 'pi' ? 'Pi' : 'Codex'));
   fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+  const allow = await screen.findByRole('button', { name: '允许并读取模型' });
+  expect(readModelChoices).not.toHaveBeenCalled();
+  fireEvent.click(allow);
   fireEvent.click(await screen.findByText('group/one'));
+  expect(readModelChoices).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: '完成' }));
   fireEvent.click(screen.getByRole('button', { name: '检查并发布' }));
   const save = () => fireEvent.click(screen.getByRole('button', { name: '保存并启动' }));

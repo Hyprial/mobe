@@ -241,20 +241,28 @@ func TestDMRosterAfterClientAnnouncement(t *testing.T) {
 	}
 }
 
-func TestJoiningDMRosterWhileAnotherAuthorityIsSlow(t *testing.T) {
-	t.Run("new authority", func(t *testing.T) { checkJoiningDMRoster(t, false) })
-	t.Run("duplicate while fetching", func(t *testing.T) { checkJoiningDMRoster(t, true) })
+func TestJoiningDMRosterBeforeFirstTick(t *testing.T) {
+	checkJoiningDMRoster(t, rosterTiming{})
 }
 
-func checkJoiningDMRoster(t *testing.T, repeat bool) {
+func TestJoiningDMRosterWhileAnotherAuthorityIsSlow(t *testing.T) {
+	t.Run("new authority", func(t *testing.T) { checkJoiningDMRoster(t, rosterTiming{busy: true}) })
+	t.Run("duplicate while fetching", func(t *testing.T) { checkJoiningDMRoster(t, rosterTiming{busy: true, repeat: true}) })
+	t.Run("startup announcement", func(t *testing.T) { checkJoiningDMRoster(t, rosterTiming{busy: true, startup: true}) })
+}
+
+type rosterTiming struct {
+	busy, repeat, startup bool
+}
+
+func checkJoiningDMRoster(t *testing.T, timing rosterTiming) {
 	synctest.Test(t, func(t *testing.T) {
 		f, server, _ := dmPair(t, true, false)
 		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
 			return dmProof(f, true), nil
 		})
 		slow := newPeerFixture(t, true).invite.Authority
-		var stalled, dials atomic.Int32
-		var hold atomic.Bool
+		var stalled, dials, holdOnDial atomic.Int32
 		release := make(chan struct{})
 		client := f.client(t, func(ctx context.Context, pin membership.Authority) (net.Conn, error) {
 			switch pin {
@@ -263,8 +271,7 @@ func checkJoiningDMRoster(t *testing.T, repeat bool) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			case f.invite.Authority:
-				dials.Add(1)
-				if hold.Swap(false) {
+				if dials.Add(1) == holdOnDial.Load() {
 					select {
 					case <-release:
 					case <-ctx.Done():
@@ -294,28 +301,43 @@ func checkJoiningDMRoster(t *testing.T, repeat bool) {
 				Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
 			})
 		}
-		initNetwork("unrelated", slow)
+		var wantStalled int32
+		if timing.busy {
+			initNetwork("unrelated", slow)
+			wantStalled = 1
+		}
+		if timing.startup {
+			initNetwork("root", f.invite.Authority)
+		}
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
+		start := time.Now()
 		go client.Run(ctx)
 		synctest.Wait()
-		if stalled.Load() != 1 {
-			t.Fatal("expected one unrelated fetch in progress")
+		if stalled.Load() != wantStalled {
+			t.Fatal("unexpected number of unrelated fetches")
 		}
 
-		initNetwork("root", f.invite.Authority)
-		execute("roster-fetch", membership.FetchParams{TailnetID: "root"})
 		announce := membership.AnnounceParams{
 			OperationID: "join", TailnetID: "root", Address: f.sender.Address, ClientPublicByServer: map[string]string{},
 		}
-		execute("member-announce", announce)
-		hold.Store(repeat)
-		time.Sleep(2 * time.Second)
-		synctest.Wait()
-		if repeat {
-			if hold.Load() {
-				t.Fatal("the announced roster did not start loading")
+		if !timing.startup {
+			initNetwork("root", f.invite.Authority)
+			execute("roster-fetch", membership.FetchParams{TailnetID: "root"})
+			wantDials := dials.Load() + 2
+			if timing.repeat {
+				holdOnDial.Store(wantDials)
 			}
+			execute("member-announce", announce)
+			synctest.Wait()
+			if dials.Load() != wantDials {
+				t.Fatal("expected one announcement and one roster fetch")
+			}
+		}
+		if !time.Now().Equal(start) {
+			t.Fatal("the announced roster should start loading without waiting for a timer")
+		}
+		if timing.repeat {
 			execute("member-announce", announce)
 			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
 			requireCode(t, err, "ROSTER_ROLLBACK")
@@ -338,7 +360,7 @@ func checkJoiningDMRoster(t *testing.T, repeat bool) {
 		if membership.DecodeFields(raw, &result) != nil || result.TailnetRevision != 3 || len(result.Members) != 2 {
 			t.Fatal("expected both verified identities at the announced revision")
 		}
-		if stalled.Load() != 1 {
+		if stalled.Load() != wantStalled {
 			t.Fatal("the announcement triggered an unrelated roster fetch")
 		}
 	})

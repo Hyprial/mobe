@@ -38,6 +38,16 @@ function login(params: Record<string, unknown>) {
   });
 }
 
+it.each(['codex', 'claude', 'pi'])('previews Magpie consent and the %s model directory', (harness) => {
+  const mock = createContractMock(real, { scenario: 'success' });
+  for (const tool of ['magpie', harness]) {
+    const reply = mock.handle('user.provider.tools.inspect', { tool });
+    expect(reply.status).toBe(200);
+    expect(reply.payload).toMatchObject({ result: { tool } });
+  }
+  expect(mock.handle('user.provider.models', { harness }).status).toBe(200);
+});
+
 it('offers a matching sign-in example for every subscription shown by the provider catalog', () => {
   const mock = createContractMock(real, { scenario: 'success' });
   const catalog = mock.selectedCase('user.provider.catalog')?.result as {
