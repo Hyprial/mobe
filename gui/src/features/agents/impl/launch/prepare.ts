@@ -15,6 +15,7 @@ import {
   MODEL_CONFIGURING_TEXT,
   MODEL_INTENT_CHANGED_TEXT,
   modelReadFailureText,
+  type AgentModelConfiguration,
   type HarnessModelPorts,
 } from '../api/model-binding';
 import { draftFromCell, effectiveEntry, harnessRefs, type CellDocument, type CellDraft } from '../edit/cell-draft';
@@ -28,6 +29,7 @@ export interface LaunchIdentity {
 }
 
 interface LaunchInput {
+  readonly expectedModel?: AgentModelConfiguration;
   readonly agent: LaunchIdentity;
   readonly name: string;
   readonly cell: CellDocument;
@@ -124,6 +126,10 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
     if (!active() || status.member !== member || (agent.agentId && status.agentId !== agent.agentId)
         || status.cell.revision !== cell.revision) return { reason: START_REFRESH };
     if (status.operation?.phase === 'prepared' || status.cleanupPending) return { reason: MODEL_CONFIGURING_TEXT };
+    const expected = input.expectedModel;
+    const bound = status.binding?.configuration;
+    if (expected && (bound?.harness !== expected.harness || bound.mode !== expected.mode
+        || bound.model !== expected.model.trim())) return { reason: START_REFRESH };
     if (status.binding === null && data?.model) return { reason: MODEL_INTENT_CHANGED_TEXT };
     if (status.binding) {
       if (status.cell.intentMatches !== true) return { reason: MODEL_INTENT_CHANGED_TEXT };

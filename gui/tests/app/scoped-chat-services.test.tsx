@@ -168,7 +168,14 @@ it('keeps both creation actions before the current invitation and locates servic
   expect(await screen.findByText('模型网关 (model-gateway)')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '共享给组织' }));
   const dialog = within(screen.getByRole('dialog'));
-  fireEvent.click(dialog.getByRole('radio', { name: '整个组织' }));
+  expect(dialog.getByRole('radio', { name: '某个成员的一台设备', checked: true })).toBeVisible();
+  const scope = dialog.getByRole('group', { name: '共享范围' });
+  expect(scope).toHaveAccessibleDescription('授权只对所选的这一台设备有效。对方换设备或使用另一台设备时，需要重新授权。');
+  const note = dialog.getByText(/需要重新授权/);
+  expect(note.compareDocumentPosition(dialog.getByRole('combobox', { name: '选择设备' })))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(dialog.getByRole('radio', { name: '整个组织的所有设备' }));
+  expect(dialog.queryByText(/需要重新授权/)).toBeNull();
   await waitFor(() => expect(dialog.getByRole('button', { name: '确认共享' })).toBeEnabled());
   for (const name of ['3 天', '7 天', '30 天', '永久']) expect(dialog.getByRole('radio', { name })).toBeEnabled();
   fireEvent.keyDown(document, { key: 'Escape' });

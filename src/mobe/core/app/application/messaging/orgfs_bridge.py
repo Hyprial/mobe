@@ -52,6 +52,7 @@ from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import ORGFS_CONTENT_WAIT_S
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
 from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     read_org_acl_grants,
@@ -346,6 +347,7 @@ class _OrgFsBridgeMixin:
                 actor_host=self._actor_hosts.host_for("orgfs"),
                 on_remote_document=self._notify_replicated_history,
                 scheduler=getattr(self, "_maintenance_scheduler", None),
+                path_rules=CELL_PATH_RULES,
             )
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
