@@ -272,18 +272,19 @@ class DeliveryCustodyFacade:
             # succeeded while its actor completion is crossing the mailbox;
             # join only that same durable receipt for a small handoff grace.
             # Never resubmit the command or repeat external I/O.
-            deadline = (
-                time.monotonic() + _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS
-            )
+            deadline = time.monotonic() + _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS
             while True:
-                settled = self._reads.submission_result(
-                    correlation,
-                    message.message_id,
-                )
+                try:
+                    settled, read_failure = self._reads.submission_result(correlation, message.message_id), ""
+                except (sqlite3.Error, OSError) as failure:
+                    settled = None
+                    read_failure = f"receipt read failed: {type(failure).__name__}: {failure}"
                 if settled is not None:
                     return settled
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    if read_failure:
+                        error.add_note(read_failure)
                     raise
                 time.sleep(min(0.01, remaining))
         assert isinstance(event, SubmissionCompleted)
