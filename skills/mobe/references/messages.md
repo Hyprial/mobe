@@ -9,7 +9,9 @@ mobe message send --from USER_URI --to AGENT_URI --summary 'Status check' --json
 mobe message reply MESSAGE_ID --from USER_URI --summary 'Status response' --json 'Thanks; please proceed with the approved next step.'
 ```
 
-Always pass `--from USER_URI` from an operator shell: without it, `send` uses the verified interactive agent of that shell, which may not be the user. Choose the command that matches the task, not both. Replace `MESSAGE_ID` with the user's pending inbound message ID for a reply. Use a short, non-sensitive summary (at most 512 UTF-8 bytes). If the shell requires it, quote substituted values too. Do not put an agent's URI in `--from` to simulate that agent. A reply is linked to the original inbound message; a new send is not a substitute.
+Always pass `--from USER_URI` from an operator shell: without it, `send` uses the verified interactive agent of that shell, which may not be the user. Choose the command that matches the task, not both. Replace `MESSAGE_ID` with the user's pending inbound message ID for a reply. Use a short, non-sensitive summary (at most 512 UTF-8 bytes). If the shell requires it, quote substituted values too. Do not put an agent's URI in `--from` to simulate that agent. A reply is linked to the original inbound message; a new send is not a substitute. An Agent on another device of the same account can reply without device pairing, as long as both devices are in the organization where the Agent is published. Reading conversation history across devices still requires device pairing.
+
+The reply returns only while both devices can read the organization's member list. If one cannot, the reply waits and is sent after recovery, up to 12 hours after it was written; the daemon log names the reason (`group.application.route`).
 
 ## Groups and mentions
 
