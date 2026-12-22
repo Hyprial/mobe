@@ -298,7 +298,14 @@ func (e *Engine) mapPeerSlot(peer, address string, port int, slotSpec string) (M
 		if err != nil {
 			return Mapping{}, fmt.Errorf("%w: %s", ErrBadInput, err)
 		}
+		if hook := e.slotOpenedForTest; hook != nil {
+			hook()
+		}
 		e.mu.Lock()
+		if !e.up || e.slots[opened.id] != opened {
+			e.mu.Unlock()
+			return Mapping{}, ErrNotUp
+		}
 		slot = opened
 	}
 	if existing := e.mapped[peer]; existing != nil {
