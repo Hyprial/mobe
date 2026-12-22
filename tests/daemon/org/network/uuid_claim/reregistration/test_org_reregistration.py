@@ -16,6 +16,7 @@ from mobe.kernel import canonical_user_uri
 from ..support import OTHER_UID, UID, FakeOrgRegistryBackend, IsolatedOrgApp, canonical_uuid4
 
 ISSUER = "https://issuer.example.invalid"
+DAY = 24 * 3600.0
 
 
 class Registry(FakeOrgRegistryBackend):
@@ -306,7 +307,7 @@ def test_a_member_device_only_restores_its_own_row(home, monkeypatch):
     assert home.registry.human_members == {(team, UID)}
 
 
-def test_failures_back_off_from_an_hour_to_a_day_and_success_stops_the_checks(home, monkeypatch):
+def test_failures_back_off_from_an_hour_to_a_day_and_success_is_checked_daily(home, monkeypatch):
     team = home.ordinary()
     home.registry.lose_everything()
     online, reads = home.registry.list_orgs, []
@@ -324,9 +325,11 @@ def test_failures_back_off_from_an_hour_to_a_day_and_success_stops_the_checks(ho
             moments.append(step)
     assert moments == [0, 1, 3, 7, 15, 31, 55, 79]
     monkeypatch.setattr(home.registry, "list_orgs", lambda: reads.append("online") or online())
-    home.check(now=103 * hour)
-    home.check(now=500 * hour)
+    for step in (103, 126):
+        home.check(now=step * hour)
     assert reads.count("online") == 1 and home.registry.types() == {team: "group"}
+    home.check(now=127 * hour)
+    assert reads.count("online") == 2
 
 
 def test_a_pass_is_bounded_and_the_next_one_continues(home):
@@ -402,3 +405,101 @@ def test_a_join_still_reports_other_registry_failures(home, monkeypatch):
     with pytest.raises(DaemonRequestError):
         org_registry_changed(home.app, "join", {
             "spaceId": canonical_uuid4(), "steps": [{"kind": "join-org", "ok": True}]})
+
+
+@pytest.fixture
+def member_team(home, monkeypatch):
+    """An organization of another account in which this account only has a seat."""
+
+    from mobe.core.app.daemon_wiring.onboarding import org_reregistration
+
+    team = home.ordinary()
+    monkeypatch.setattr(org_reregistration, "owned_organizations", lambda _: {})
+
+    def register():
+        home.registry.creator_uid = OTHER_UID
+        home.registry.claim_org(team)
+        home.registry.creator_uid = UID
+
+    home.registry.lose_everything()
+    register()
+    return SimpleNamespace(org_id=team, register=register)
+
+
+@pytest.mark.parametrize("loss", ["organization", "member-row"])
+def test_a_member_row_lost_again_is_restored_without_a_restart(home, member_team, loss):
+    row = {(member_team.org_id, UID)}
+    for day in range(3):
+        home.check(now=day * DAY)
+        assert home.registry.human_members == row
+        if loss == "organization":
+            home.registry.lose_everything()
+            member_team.register()
+        home.registry.human_members.clear()
+
+
+def test_an_owned_organization_lost_again_is_restored_without_a_restart(home):
+    personal, team = home.default(), home.ordinary()
+    for day in range(3):
+        home.registry.lose_everything()
+        home.check(now=day * DAY)
+        assert home.registry.types() == {personal: "personal", team: "group"}
+        assert home.registry.human_members == {(personal, UID), (team, UID)}
+
+
+def test_an_owner_whose_member_row_alone_was_lost_gets_it_back(home):
+    team = home.ordinary()
+    home.check()
+    home.registry.human_members.clear()
+    home.check(now=DAY)
+    assert home.registry.human_members == {(team, UID)}
+
+
+def test_a_listed_member_row_is_not_submitted_again(home, member_team, monkeypatch):
+    home.check()
+    submitted = []
+    monkeypatch.setattr(home.registry, "upsert_self", submitted.append)
+    home.check(now=DAY)
+    assert submitted == []
+
+
+@pytest.mark.parametrize("ending", ["left", "removed"])
+def test_a_restored_member_row_is_not_restored_after_the_seat_ended(home, member_team, monkeypatch, ending):
+    from dataclasses import replace
+
+    from mobe.core.app.daemon_wiring.onboarding import org_reregistration
+
+    home.check()
+    assert home.registry.human_members == {(member_team.org_id, UID)}
+    home.registry.human_members.clear()
+    if ending == "left":
+        monkeypatch.setattr(org_reregistration, "left_organization_ids", lambda _: {member_team.org_id})
+    else:
+        read = org_reregistration.local_organizations
+        monkeypatch.setattr(org_reregistration, "local_organizations", lambda app: {
+            org_id: replace(item, seat="removed") for org_id, item in read(app).items()})
+    home.check(now=DAY)
+    assert home.registry.human_members == set()
+
+
+def test_every_member_row_is_reached_although_a_pass_is_bounded(home):
+    teams = {home.ordinary(f"T{index}") for index in range(12)}
+    now = 0.0
+    for _ in range(3):
+        home.registry.human_members.clear()
+        home.check(now=now)
+        assert len(home.registry.human_members) == 10
+        now += 3600.0
+        home.check(now=now)
+        now += DAY
+        assert home.registry.human_members == {(team, UID) for team in teams}
+
+
+def test_a_requested_organization_is_in_the_next_bounded_pass(home):
+    last = max(home.ordinary(f"T{index}") for index in range(12))
+    home.registry.human_members.clear()
+    home.lifecycle.reregistration.request_check(last)
+    home.check()
+    assert (last, UID) in home.registry.human_members and len(home.registry.human_members) == 10
+    home.check(now=3600.0)
+    assert len(home.registry.human_members) == 12

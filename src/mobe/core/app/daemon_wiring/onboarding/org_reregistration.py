@@ -13,6 +13,12 @@
 #   UUID first, so a creation that runs meanwhile is never seen as missing.
 # - Login and the background check share one lock. The lock is taken after the
 #   policy lock and never while calling back into policy operations.
+# - No success is remembered: the registry can lose a row again at any time, so
+#   every pass compares the seats with a fresh listing, and a finished check runs
+#   again after a day. The listing proves a member row only for organizations of
+#   other accounts, because the creator is listed without one; owned
+#   organizations therefore submit their member row in every pass. ``_after`` is
+#   only the position of a bounded pass, never a statement about the registry.
 # - Addresses are not published here. Forgetting that an address was published
 #   makes the mailbox worker of the authority device publish it again.
 """Rebuild the organization registry of the bound account from local replicas."""
@@ -75,8 +81,8 @@ class OrgReregistration:
         self._lock = threading.Lock()
         self._due = 0.0
         self._delay = _FIRST_RETRY_SECONDS
-        self._restored: set[str] = set()
-        self._principal: Any = None
+        self._after = ""
+        self._requested = ""
 
     def recover(self, registry: Any, principal: Any) -> tuple[dict[str, OrgRegistryRecord], bool]:
         """Return the registered organizations, and whether the default is still undecided."""
@@ -88,13 +94,13 @@ class OrgReregistration:
             return known, undecided
 
     def request_check(self, org_id: str) -> None:
-        """Let the next worker pass restore ``org_id``, without waiting for a retry."""
+        """Let the next worker pass start with ``org_id``, without waiting for a retry."""
 
-        self._restored.discard(org_id)
+        self._requested = org_id
         self._due, self._delay = 0.0, _FIRST_RETRY_SECONDS
 
     def check(self, *, clock: Callable[[], float] = time.monotonic) -> None:
-        """One bounded background pass; it stops once everything is registered."""
+        """One bounded background pass; a finished check is repeated after a day."""
 
         if clock() < self._due or not self._lifecycle.enabled or self._app.stop_event.is_set():
             return
@@ -104,7 +110,10 @@ class OrgReregistration:
         except Exception as error:  # noqa: BLE001
             complete = False
             self._app._log("warn", "org", "org.registry.check_failed", errorClass=type(error).__name__)
-        if not complete:
+        if complete:
+            self._due = min(self._due, clock() + _LAST_RETRY_SECONDS)
+            self._delay = _FIRST_RETRY_SECONDS
+        else:
             self._due = min(self._due, clock() + self._delay)
             self._delay = min(2 * self._delay, _LAST_RETRY_SECONDS)
 
@@ -115,15 +124,16 @@ class OrgReregistration:
         if registry is None:
             return True
         with self._lock:
-            if principal != self._principal:
-                self._restored.clear()
-                self._principal = principal
-            _, undecided, complete = self._recover(registry, principal)
+            known, undecided, complete = self._recover(registry, principal)
             left = left_organization_ids(self._app)
-            seats = sorted(
+            requested, self._requested = self._requested, ""
+            seats = sorted((
                 org_id for org_id, replica in local_organizations(self._app).items()
-                if replica.seat == "active" and org_id not in left and org_id not in self._restored
-            )
+                if replica.seat == "active" and org_id not in left
+                and (org_id > self._after or org_id == requested)
+                and (org_id not in known or known[org_id].creator is not None)
+            ), key=lambda org_id: (org_id != requested, org_id))
+            self._after = ""
             for org_id in seats[:_PASS_LIMIT]:
                 self._lifecycle.require_current(principal)
                 try:
@@ -132,9 +142,9 @@ class OrgReregistration:
                     if not is_missing_row(error):
                         raise
                     complete = False
-                else:
-                    self._restored.add(org_id)
-            return complete and not undecided and len(seats) <= _PASS_LIMIT
+            if len(seats) > _PASS_LIMIT:
+                self._after = seats[_PASS_LIMIT - 1]
+            return complete and not undecided and not self._after
 
     def _recover(self, registry: Any, principal: Any) -> tuple[dict[str, OrgRegistryRecord], bool, bool]:
         owned = owned_organizations(self._app)
@@ -179,7 +189,6 @@ class OrgReregistration:
         if record.org_id != item.space_id:
             return
         self._mark(item, record)
-        self._restored.discard(item.space_id)
         getattr(self._app, "_public_addresses", {}).pop(item.name, None)
         self._app._log("info", "org", "org.registry.registered_again", orgId=item.space_id)
 

@@ -25,7 +25,9 @@ row for an active organization, a device of the directory and ACL owner
 registers it again with its original UUID. Devices of other members only
 restore their own member row. This is checked at sign-in, once after the daemon
 starts, and before a join address is published. Unfinished work is retried
-after one hour, doubling to at most one day.
+after one hour, doubling to at most one day; a finished check runs again after
+one day. Every check compares the active local seats with a fresh registry
+listing, so a row lost again is restored without a daemon restart.
 
 - A registered type wins over the field.
 - Without the field, the default organization is inferred only when exactly one
