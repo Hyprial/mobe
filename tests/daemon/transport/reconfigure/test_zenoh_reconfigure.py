@@ -36,7 +36,7 @@ from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
-from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
+from mobe.core.edge.adapters.transport.transport.presence import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 from tests.support.runtime.native_transport import warm_native_transport_runtime
 from tests.support.runtime.native_transport.sessions import (

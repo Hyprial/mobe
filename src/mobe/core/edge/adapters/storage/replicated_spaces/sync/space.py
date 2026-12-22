@@ -101,7 +101,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.pull import SyncPullMixin
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import FrameError, covers
-from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSample, TransportSession
+from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSample
+from mobe.core.runtime.ports import ControlledTransportSession
 
 _KNOWN_PEER_LIMIT = 256
 
@@ -116,7 +117,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
 
     def __init__(
         self,
-        session: TransportSession,
+        session: ControlledTransportSession,
         keys: KeySpace,
         space_id: str,
         node_id: str,
@@ -178,9 +179,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._stop_rebuild: Callable[[], None] | None = None
         try:
             self._registrations = self._declare()
-            hook = getattr(session, "on_rebuild_complete", None)
-            if callable(hook):
-                self._stop_rebuild = hook(self._rebuild_completed)
+            self._stop_rebuild = session.on_rebuild_complete(self._rebuild_completed)
         except BaseException:
             self.close()
             raise

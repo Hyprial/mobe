@@ -430,7 +430,7 @@ def test_confirmed_live_token_wakes_durable_outbox_without_another_put(tmp_path)
 
 
 def test_directory_constructor_failure_retires_query_worker(monkeypatch):
-    from mobe.core.edge.adapters.transport.transport.zenoh import presence as module
+    from mobe.core.edge.adapters.transport.transport.presence import directory as module
 
     owners = []
     cleanup = []
@@ -460,7 +460,7 @@ def test_directory_constructor_failure_retires_query_worker(monkeypatch):
 
 
 def test_failed_constructor_stops_owner_after_accepted_query_settles(monkeypatch):
-    from mobe.core.edge.adapters.transport.transport.zenoh import presence as module
+    from mobe.core.edge.adapters.transport.transport.presence import directory as module
 
     owners = []
     stop_requested = threading.Event()

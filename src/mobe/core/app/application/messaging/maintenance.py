@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any
 from mobe.kernel import AdmissionResult, HarnessLaunchSpec, runtime_cpu_counters
 from mobe.core.edge.api.ipc.ipc_stats import owner_budget_rows
-from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
+from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted, TransportControl
 from mobe.kernel import ReadinessReport
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyFacade,
@@ -89,9 +89,11 @@ def _record_phase_cpu(owner: str, phase: str, *, cpu_seconds: float) -> None:
 class _MaintenanceMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _transport_lock_holder(self) -> Any:
-        lock_holder = getattr(getattr(self, "_transport", None), "lock_holder", None)
-        return lock_holder() if lock_holder is not None else None
+    _transport: TransportControl | None
+
+    def _transport_lock_holder(self) -> dict[str, object] | None:
+        transport = self._transport
+        return None if transport is None else transport.lock_holder()
 
     def _start_maintenance_scheduler(self) -> None:
         self._maintenance_watchdog.start(self.stop_event)
