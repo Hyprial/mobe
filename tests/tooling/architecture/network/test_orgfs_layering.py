@@ -43,11 +43,14 @@ def test_network(tree):
     sidecar.request('status', {})
     sidecar.membership_request('map-peer', {})
     sidecar.request('dm-seal', {})
-    sidecar._send({'op': 'status'})
     other = http.read
     other(target)
     http.request(config(), {})
 ''')
+    (root / WIRE).write_text('self._send({"op": "status"})')
+    worker = root / 'src/mobe/core/edge/adapters/platform/worker/daemon_link.py'
+    worker.parent.mkdir(parents=True)
+    worker.write_text('self._send(build_control_frame(payload))\nframe = build_control_frame(payload)\nself._send(frame)')
     (root / GO).write_text(GO_CALL + 'func net() { r.Op = "status"; map[string]func(){"map-peer":run}[r.Op](); '
                            'm.exchange(ctx, pin, Request{Op: "roster-fetch"}, self) }')
     check(root, base)
@@ -58,7 +61,7 @@ def test_network(tree):
     (PY, 'client = SidecarRpc(); client.request(action, {})'),
     (PY, 'op = "status"\nif flag: op = config()\nrpc.request(op, {})'),
     (PY, 'port.membership_request("new-business", {})'),
-    (PY, 'port._send({"op": "new-business"})'), (PY, 'port._send(config())'),
+    (WIRE, 'port._send({"op": "new-business"})'), (WIRE, 'port._send(config())'), (WIRE, 'self._send(frame)'),
     (PY, 'def f(port): reader = port.fetch_dm_roster; reader(target)'),
     (PY, CALL.replace('read(', 'moved(')), (PY, CALL.replace('target', 'other')),
     (PY, CALL.replace('port.fetch', 'if ok: port.fetch')),

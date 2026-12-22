@@ -60,7 +60,7 @@ def sources(root, sha):
                 if wanted(rel := path.relative_to(root).as_posix()):
                     yield rel, path.read_text(encoding='utf-8')
 
-def python_sites(node, add, scope, receivers):
+def python_sites(node, add, scope, receivers, forwarding):
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         scope += '.' + node.name
         receivers = receivers.copy()
@@ -78,13 +78,10 @@ def python_sites(node, add, scope, receivers):
         owner, _, method = ast.unparse(node.func).rpartition('.')
         if method in PORTS:
             add(scope, PORTS[method], method, ast.unparse(node))
-        elif method in {'membership_request', '_start_membership'} or (method == '_send' and len(node.args) == 1 and not node.keywords) or (
-            method == 'request' and (owner.split('.')[-1] in receivers or 'SidecarRpc(' in owner)
-        ):
+        elif (method in {'membership_request', '_start_membership'} or (forwarding and method == '_send' and len(node.args) == 1 and not node.keywords)
+              or method == 'request' and (owner.split('.')[-1] in receivers or 'SidecarRpc(' in owner)):
             action = next((k.value for k in node.keywords if k.arg == 'op'), node.args[0] if node.args else None)
             if method == '_send':
-                if isinstance(action, ast.Call) and ast.unparse(action.func) == 'build_control_frame':
-                    return
                 action = next((v for k, v in zip(action.keys, action.values) if isinstance(k, ast.Constant) and k.value == 'op'), None) if isinstance(action, ast.Dict) else None
             add(scope, action.value if isinstance(action, ast.Constant) and isinstance(action.value, str) else '<dynamic>', method, ast.unparse(node))
     elif isinstance(node, ast.Constant) and node.value in OPS:
@@ -94,7 +91,7 @@ def python_sites(node, add, scope, receivers):
         if isinstance(node, ast.If) and not (ast.unparse(node.test) == 'roster' and '_admission_source' in ast.unparse(node)):
             position += '/test' if child is node.test else ('/if:' if child in node.body else '/else:') + ast.unparse(node.test)
         if not (isinstance(node, ast.Subscript) and child is node.slice and isinstance(child, ast.Constant)):
-            python_sites(child, add, position, receivers)
+            python_sites(child, add, position, receivers, forwarding)
 
 def scan(files):
     required = {f'{PY}/core/edge/services/forwarding/membership/wire.py', f'{PY}/core/edge/services/tailnet/lifecycle/service.py',
@@ -112,7 +109,7 @@ def scan(files):
                 direction = 'callback' if op.endswith(('-read', '-description', '<callback>')) else 'request'
                 rows[path, scope, op, direction, purpose, site] += 1
         if path not in go:
-            python_sites(ast.parse(text, path), add, '<module>', {'rpc', '_rpc'})
+            python_sites(ast.parse(text, path), add, '<module>', {'rpc', '_rpc'}, path.startswith(f'{PY}/core/edge/services/forwarding/'))
         else:
             if not isinstance(manifest[path], list):
                 raise ValueError(path)
