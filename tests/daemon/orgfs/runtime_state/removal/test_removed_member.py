@@ -32,7 +32,7 @@ OWNERS = {
 
 class _FixedOwnerRuntime(OrgFsRuntime):
     def _device_owner_resolver(self, space_id: str) -> Any:
-        return OWNERS.get
+        return lambda node: (OWNERS.get(node), False)
 
 
 def _names(peer, space_id: str) -> set[str]:
