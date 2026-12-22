@@ -431,6 +431,45 @@ def _drain(queue):
         yield queue.get_nowait()
 
 
+def _verify_declaration_during_rebuild() -> None:
+    transport = _transport()
+    ready = threading.Event()
+    release = threading.Event()
+    outcome = SimpleQueue()
+
+    def pause_install():
+        ready.set()
+        release.wait(WAIT)
+
+    def reconfigure():
+        transport.reconfigure_connect([])
+        outcome.put(transport.session_health()["generation"])
+
+    hook = transport.on_rebuild(pause_install)
+    worker = threading.Thread(target=reconfigure, daemon=True)
+    try:
+        worker.start()
+        assert ready.wait(WAIT)
+        registration = _call_with_progress(
+            transport.declare_liveliness,
+            ("mobe/v1/liveliness/actor/rebuild", 19),
+            ready,
+            release,
+            window=(0.25, WAIT / 2),
+        )
+        registration.close()
+        assert outcome.get(timeout=WAIT) == 1
+    finally:
+        release.set()
+        worker.join(WAIT)
+        hook.close()
+        transport.close(WAIT)
+
+
+def test_gil_02_declaration_wait_releases_gil(tmp_path):
+    _run_case(tmp_path, _verify_declaration_during_rebuild)
+
+
 def _verify_close_during_rebuild() -> None:
     transport = _transport()
     rebuilding = threading.Event()

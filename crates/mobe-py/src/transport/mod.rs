@@ -236,9 +236,10 @@ impl Transport {
             callback,
             failed: AtomicBool::new(false),
         });
-        let registration = self
-            .inner
-            .subscribe(key_expr, sink, generation)
+        let transport = Arc::clone(&self.inner);
+        let key_expr = key_expr.to_owned();
+        let registration = py
+            .detach(move || transport.subscribe(&key_expr, sink, generation))
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
@@ -258,9 +259,10 @@ impl Transport {
             callback,
             failed: AtomicBool::new(false),
         });
-        let registration = self
-            .inner
-            .observe_liveliness(key_expr, sink, history, generation)
+        let transport = Arc::clone(&self.inner);
+        let key_expr = key_expr.to_owned();
+        let registration = py
+            .detach(move || transport.observe_liveliness(&key_expr, sink, history, generation))
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
@@ -286,9 +288,10 @@ impl Transport {
             });
             result.map_err(|error| TransportError::Native(error.to_string()))
         });
-        let registration = self
-            .inner
-            .declare_queryable(key_expr, native_handler, generation)
+        let transport = Arc::clone(&self.inner);
+        let key_expr = key_expr.to_owned();
+        let registration = py
+            .detach(move || transport.declare_queryable(&key_expr, native_handler, generation))
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
@@ -318,19 +321,28 @@ impl Transport {
                 .map_err(|error| TransportError::Native(error.to_string()))
             },
         );
-        let registration = self
-            .inner
-            .declare_streaming_query_handler(key_expr, native_handler, generation)
+        let transport = Arc::clone(&self.inner);
+        let key_expr = key_expr.to_owned();
+        let registration = py
+            .detach(move || {
+                transport.declare_streaming_query_handler(&key_expr, native_handler, generation)
+            })
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
     }
 
-    fn declare_liveliness(&self, key: &str, generation: u64) -> PyResult<Registration> {
-        let registration = self
-            .inner
-            .declare_liveliness(key, generation)
+    fn declare_liveliness(
+        &self,
+        py: Python<'_>,
+        key: &str,
+        generation: u64,
+    ) -> PyResult<Registration> {
+        let transport = Arc::clone(&self.inner);
+        let key = key.to_owned();
+        let registration = py
+            .detach(move || transport.declare_liveliness(&key, generation))
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),

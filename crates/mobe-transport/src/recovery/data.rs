@@ -1,4 +1,5 @@
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::io;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,7 +10,7 @@ use crate::{
     TransportResult, TransportSample,
 };
 
-const PUT_WAIT: Duration = Duration::from_secs(30);
+pub(super) const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30);
 const REOPEN_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -55,7 +56,7 @@ struct Reopen {
 }
 
 impl SessionOwner {
-    fn current_session(&self, end: Instant) -> TransportResult<(Arc<dyn Session>, u64)> {
+    pub(super) fn lock_open_session(&self, end: Instant) -> TransportResult<MutexGuard<'_, Inner>> {
         loop {
             let inner = lock_before(&self.shared.inner, end)?;
             if let Some(rebuild) = inner.foreground_rebuild.clone() {
@@ -64,10 +65,15 @@ impl SessionOwner {
                 remaining(end)?;
             } else {
                 ensure_accepting(&inner)?;
-                let session = inner.session.as_ref().ok_or(TransportError::Closed)?;
-                return Ok((Arc::clone(session), inner.generation));
+                return Ok(inner);
             }
         }
+    }
+
+    fn current_session(&self, end: Instant) -> TransportResult<(Arc<dyn Session>, u64)> {
+        let inner = self.lock_open_session(end)?;
+        let session = inner.session.as_ref().ok_or(TransportError::Closed)?;
+        Ok((Arc::clone(session), inner.generation))
     }
 
     fn with_session<T>(
@@ -84,7 +90,7 @@ impl SessionOwner {
         ) {
             Err(error) if is_session_closed(&error) => {
                 drop(session);
-                self.reopen_after(generation, end)?;
+                self.reopen_after(generation, end, Self::spawn_reopen)?;
                 let (current, generation) = self.current_session(end)?;
                 call(current.as_ref(), generation, remaining(end)?)
             }
@@ -92,7 +98,12 @@ impl SessionOwner {
         }
     }
 
-    fn reopen_after(&self, generation: u64, end: Instant) -> TransportResult<()> {
+    fn reopen_after(
+        &self,
+        generation: u64,
+        end: Instant,
+        spawn: impl FnOnce(Self, Reopen) -> io::Result<()>,
+    ) -> TransportResult<()> {
         let mut inner = lock_before(&self.shared.inner, end)?;
         if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
             return Err(TransportError::Closed);
@@ -117,9 +128,34 @@ impl SessionOwner {
         };
         let rebuild = inner.begin_foreground_rebuild();
         drop(inner);
-        let owner = self.clone();
-        thread::spawn(move || owner.run_reopen(reopen));
+        if let Err(error) = spawn(self.clone(), reopen) {
+            self.fail_reopen(
+                generation,
+                TransportError::Native(format!("could not start session reopen worker: {error}")),
+            );
+        }
         rebuild.wait(end)
+    }
+
+    fn spawn_reopen(self, reopen: Reopen) -> io::Result<()> {
+        thread::Builder::new()
+            .name("mobe-zenoh-reopen".to_owned())
+            .spawn(move || self.run_reopen(reopen))
+            .map(drop)
+    }
+
+    fn fail_reopen(&self, generation: u64, error: TransportError) {
+        let mut inner = lock_poison(&self.shared.inner);
+        if validate_rebuild(&inner, generation).is_err() {
+            return;
+        }
+        inner.state = SessionState::Degraded;
+        inner.recovery_attempts = 0;
+        inner.recovery_last_error = Some(short_error(&error));
+        inner.reopen_error = Some(error.clone());
+        inner.finish_foreground_rebuild(Err(error));
+        drop(inner);
+        self.start_recovery_worker();
     }
 
     fn run_reopen(&self, reopen: Reopen) {
@@ -133,31 +169,26 @@ impl SessionOwner {
         if validate_rebuild(&lock_poison(&self.shared.inner), generation).is_err() {
             return;
         }
-        let candidate = factory.open(&config);
+        let session = match factory.open(&config) {
+            Ok(session) => session,
+            Err(error) => {
+                self.fail_reopen(generation, error);
+                return;
+            }
+        };
         let mut inner = lock_poison(&self.shared.inner);
         if validate_rebuild(&inner, generation).is_err() {
             drop(inner);
-            if let Ok(session) = candidate {
-                let _ = factory.close(session, Some(REOPEN_CLOSE_BUDGET));
-            }
+            let _ = factory.close(session, Some(REOPEN_CLOSE_BUDGET));
             return;
         }
-        match candidate {
-            Ok(session) => inner.install_open_session(session, TransportEvent::SessionReopened),
-            Err(error) => {
-                inner.state = SessionState::Degraded;
-                inner.recovery_attempts = 0;
-                inner.recovery_last_error = Some(short_error(&error));
-                inner.reopen_error = Some(error.clone());
-                inner.finish_foreground_rebuild(Err(error));
-            }
-        }
+        inner.install_open_session(session, TransportEvent::SessionReopened);
         drop(inner);
         self.start_recovery_worker();
     }
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
-        self.with_session(PUT_WAIT, |session, _, _| session.put(key, payload))
+        self.with_session(DEFAULT_LOCK_WAIT, |session, _, _| session.put(key, payload))
     }
 
     pub fn get(
@@ -215,5 +246,54 @@ fn is_session_closed(error: &TransportError) -> bool {
             message.contains("session closed") || message.contains("session is closed")
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{atomic::AtomicBool, mpsc};
+
+    use super::*;
+    use crate::recovery::{tests::TestFactory, RecoveryClock};
+
+    struct RecordingClock(mpsc::Sender<Duration>);
+
+    impl RecoveryClock for RecordingClock {
+        fn wait(&self, delay: Duration, _: &AtomicBool) -> bool {
+            self.0.send(delay).unwrap();
+            false
+        }
+    }
+
+    #[test]
+    fn reopen_worker_launch_failure_completes_the_wait_and_starts_recovery() {
+        let (recovery_started, backoff) = mpsc::channel();
+        let owner = SessionOwner::with_factory_and_clock(
+            TransportConfig::default(),
+            Arc::new(TestFactory),
+            Arc::new(RecordingClock(recovery_started)),
+        )
+        .unwrap();
+        let wait = Duration::from_secs(5);
+        let end = Instant::now() + wait;
+        let (_, generation) = owner.current_session(end).unwrap();
+        let mut waiting = None;
+        let result = owner.reopen_after(generation, end, |owner, _| {
+            waiting = lock_poison(&owner.shared.inner).foreground_rebuild.clone();
+            Err(io::Error::other("injected launch failure"))
+        });
+
+        let error = TransportError::Native(
+            "could not start session reopen worker: injected launch failure".to_owned(),
+        );
+        assert_eq!(result, Err(error.clone()));
+        assert_eq!(waiting.unwrap().wait(end), Err(error.clone()));
+        assert_eq!(backoff.recv_timeout(wait).unwrap(), Duration::from_secs(1));
+        let health = owner.health();
+        assert_eq!(health.state, SessionState::Degraded);
+        assert_eq!(health.generation, 0);
+        assert_eq!(health.recovery_last_error, Some(error.to_string()));
+        assert!(!owner.has_session());
+        owner.close(Some(wait)).unwrap();
     }
 }
