@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from mobe.core.edge.api.mcp.channel.ownership import (
@@ -17,6 +18,10 @@ from mobe.core.edge.api.mcp.channel.ownership import (
     _process_identities_match,
 )
 from mobe.kernel import (
+    ActorSpec,
+    AdmissionResult,
+    EffectCompleted,
+    EffectRequest,
     ManagedHarnessProcess,
     ProcessLiveness,
     ProcessLivenessProbeError,
@@ -26,21 +31,28 @@ from mobe.kernel import (
     terminate_fenced_process,
 )
 
-from .orphan.models import _OrphanEntry
-from .orphan.diagnostics import process_error
+from .orphan.collection import _IDENTITY_REPLACED_DETAIL, collect_orphans
+from .orphan.diagnostics import freeze_rows
+from .orphan.final_cleanup import cleanup_owned_processes
+from .orphan.models import (
+    ProcessCustodyCommand,
+    ProcessCustodyCompleted,
+    ProcessCustodyProjection,
+    _OrphanEntry,
+)
 from .orphan.recovery import eviction_key, load_entries
 from .process_owner import ProcessOwner
 from .storage.journal import CustodyJournal
+
+
+if TYPE_CHECKING:
+    from mobe.kernel import EffectLane
 
 
 _DEFAULT_UNKNOWN_THRESHOLD_SECONDS = 60.0
 _DEFAULT_MAX_ENTRIES = 4096
 _DEFAULT_PROBE_BACKOFF_BASE_MS = 1_000
 _DEFAULT_PROBE_BACKOFF_CAP_MS = 15 * 60 * 1_000
-#: Detail stamped on a custody record retired because the pid it names now
-#: belongs to a different process. Kept as one literal so the retirement log
-#: and the probe share the same wording instead of drifting apart.
-_IDENTITY_REPLACED_DETAIL = "process identity replaced (pid reused)"
 
 
 def process_identities_match(expected: str, observed: str) -> bool:
@@ -361,175 +373,7 @@ class OrphanProcessRegistry:
         """Probe every retained target; retire only a confirmed-dead target."""
 
         with self._collect_lock:
-            return self._collect_once()
-
-    def _collect_once(self) -> int:
-        with self._lock:
-            vanished = [
-                orphan_id
-                for orphan_id, entry in self._entries.items()
-                if entry.harness_id in self._retired_harnesses
-            ]
-            for orphan_id in vanished:
-                entry = self._entries.get(orphan_id)
-                if entry is not None:
-                    self._retire_locked(orphan_id)
-                    self._log(
-                        "warn", "harness.orphan.harness_gone_retired", entry, None
-                    )
-            if vanished:
-                self._save_locked(*vanished)
-            # Current-daemon entries are live-process custody records, not
-            # orphans.  Their owning harness actor observes exit and calls
-            # ``observe_stop`` before cleanup; a daemon restart clears the old
-            # owner in ``__init__``.  Scanning them here made the one-second
-            # reconcile tick re-run every process liveness/identity probe even
-            # when there was nothing to reap (hundreds of ``ps`` calls on
-            # macOS).  Only ownerless entries need orphan collection.
-            orphan_ids = tuple(
-                orphan_id
-                for orphan_id, entry in self._entries.items()
-                if entry.owner_id != self._owner_id
-            )
-            # Round robin prevents permanently unknown entries starving later ones.
-            if orphan_ids:
-                start = self._collect_cursor % len(orphan_ids)
-                orphan_ids = (orphan_ids[start:] + orphan_ids[:start])[:self._collect_batch_size]
-                self._collect_cursor = start + len(orphan_ids)
-        retired = len(vanished)
-        # One durable delta per bounded pass. A retirement not yet committed
-        # after a crash is simply observed and retired again.
-        dirty: set[str] = set()
-        for orphan_id in orphan_ids:
-            with self._lock:
-                entry = self._entries.get(orphan_id)
-                process = self._processes.get(orphan_id)
-            if entry is None:
-                continue
-            owned_by_current_daemon = entry.owner_id == self._owner_id
-            if (
-                not owned_by_current_daemon
-                and process is None
-                and (entry.pid is None or entry.marker is None)
-            ):
-                # Nothing can ever observe this target: no live handle in
-                # this daemon and no pid+marker identity to probe.  Keeping
-                # it only re-probed an unanswerable UNKNOWN every second, for
-                # weeks (gcAttempts in the hundreds of thousands).  Retire it,
-                # loudly, with whatever pid we have for a manual check.
-                if self._clock_ms() - entry.first_seen_ms < self._unknown_threshold_ms:
-                    continue
-                with self._lock:
-                    if orphan_id in self._entries:
-                        self._retire_locked(orphan_id)
-                        dirty.add(orphan_id)
-                        retired += 1
-                self._log(
-                    "warn",
-                    "harness.orphan.unprobeable_retired",
-                    entry,
-                    "no live handle and no pid+identity marker to probe",
-                )
-                continue
-            now_ms = self._clock_ms()
-            if entry.next_probe_ms is not None and now_ms < entry.next_probe_ms:
-                continue
-            try:
-                observation = self._observe(entry, process)
-            except ProcessLivenessProbeError as error:
-                with self._lock:
-                    current = self._entries.get(orphan_id)
-                    if current is None:
-                        continue
-                    if not owned_by_current_daemon:
-                        current.gc_attempts += 1
-                    current.probe_failures += 1
-                    current.last_probe_ms = now_ms
-                    exponent = min(current.probe_failures - 1, 32)
-                    delay = min(
-                        self._probe_backoff_base_ms << exponent,
-                        self._probe_backoff_cap_ms,
-                    )
-                    current.next_probe_ms = now_ms + delay
-                    current.state = "probe-failed"
-                    current.last_probe_error = str(error)
-                    current.detail = str(error)
-                    dirty.add(orphan_id)
-                self._log("error", "harness.orphan.probe_failed", entry, str(error))
-                continue
-            with self._lock:
-                current = self._entries.get(orphan_id)
-                if current is None:
-                    continue
-                if not owned_by_current_daemon:
-                    current.gc_attempts += 1
-                current.probe_failures = 0
-                current.next_probe_ms = None
-                current.last_probe_ms = now_ms
-                current.state = observation.state.value
-                current.observed = observation.observed
-                current.pid = observation.pid if observation.pid is not None else current.pid
-                current.marker = (
-                    observation.marker
-                    if observation.marker is not None
-                    else current.marker
-                )
-                current.detail = observation.detail
-                current.last_probe_error = None
-                if (
-                    not owned_by_current_daemon
-                    and observation.state is ProcessLivenessState.UNKNOWN
-                ):
-                    current.unknown_since_ms = current.unknown_since_ms or now_ms
-                else:
-                    current.unknown_since_ms = None
-                if observation.state is ProcessLivenessState.DEAD:
-                    self._retire_locked(orphan_id)
-                    dirty.add(orphan_id)
-                    retired += 1
-                    fields = {
-                        "state": str(observation.state.value),
-                        "pidKnown": entry.pid is not None,
-                        "markerKnown": entry.marker is not None,
-                        "lifetimeMs": (
-                            now_ms - entry.first_seen_ms
-                            if entry.first_seen_ms is not None
-                            else None
-                        ),
-                        "processError": process_error(process),
-                    }
-                    detail = observation.detail or entry.detail
-                    if observation.detail == _IDENTITY_REPLACED_DETAIL:
-                        # A terminal replacement, not a confirmed exit: say so
-                        # at warn level so the reason survives in the journal.
-                        # The same structured fields ride along, because the
-                        # reader needs the child's own error in this case too.
-                        self._log(
-                            "warn",
-                            "harness.orphan.identity_replaced",
-                            entry,
-                            detail,
-                            **fields,
-                        )
-                    else:
-                        self._log(
-                            "info",
-                            "harness.orphan.retired",
-                            entry,
-                            detail,
-                            **fields,
-                        )
-                    continue
-                dirty.add(orphan_id)
-            if (
-                not owned_by_current_daemon
-                and observation.state is ProcessLivenessState.ALIVE
-            ):
-                self._request_cleanup(orphan_id, entry, process)
-        if dirty:
-            with self._lock:
-                self._save_locked(*dirty)
-        return retired
+            return collect_orphans(self)
 
     def status(self) -> tuple[dict[str, object], ...]:
         now_ms = self._clock_ms()
@@ -780,10 +624,313 @@ class OrphanProcessRegistry:
             )
 
 
+class ProcessCustodyOverloaded(RuntimeError):
+    pass
+
+
+class _CustodyWaiter:
+    def __init__(self) -> None:
+        self.ready = threading.Event()
+        self.result: ProcessCustodyCompleted | None = None
+        self.error: BaseException | None = None
+
+
+class OrphanProcessAuthority:
+    """One ordered custody lane owns process references, probes and JSON state.
+
+    The actor admits typed requests and publishes immutable projections.
+    Its fixed effect lane is the only caller of the retained registry. Process
+    objects stay in local custody under a short lock; commands carry only a
+    token, PID and birth marker. Accepted work survives caller timeout.
+    """
+
+    def __init__(
+        self,
+        path: Path | None = None,
+        *,
+        identity_reader: Callable[[int], str | None],
+        clock_ms: Callable[[], int] | None = None,
+        unknown_threshold_seconds: float = _DEFAULT_UNKNOWN_THRESHOLD_SECONDS,
+        logger: Callable[..., None] | None = None,
+        capacity: int = 64,
+        timeout: float = 10.0,
+        actor_host=None,
+    ) -> None:
+        if actor_host is None:
+            raise ValueError("orphan process custody requires an actor host")
+        self._registry = OrphanProcessRegistry(
+            path,
+            identity_reader=identity_reader,
+            clock_ms=clock_ms,
+            unknown_threshold_seconds=unknown_threshold_seconds,
+            logger=logger,
+            cleanup_async=False,
+        )
+        self._guard = threading.Lock()
+        self._generation = 1
+        self._version = 0
+        self._capacity = capacity
+        self._timeout = timeout
+        self._closed = False
+        self._pending: dict[str, _CustodyWaiter] = {}
+        self._processes: dict[str, ManagedHarnessProcess] = {}
+        self._errors: dict[str, BaseException] = {}
+        self._rejected = self._failed = 0
+        self._rows = freeze_rows(self._registry.status())
+        self._write_stats = self._registry.persistence_stats()
+        self._cell = actor_host.spawn(
+            ActorSpec(
+                name="orphan-process-custody",
+                handler_factory=lambda: self._receive,
+                mailbox_capacity=capacity,
+            )
+        )
+        self._effects: EffectLane[
+            ProcessCustodyCommand, ProcessCustodyCompleted
+        ] = actor_host.effect_lane(
+            name="orphan-process-custody-io",
+            execute=self._execute,
+            complete=self._cell.tell,
+            capacity=capacity,
+        )
+
+    def observe_start(
+        self, harness_id: str, process: ManagedHarnessProcess, *,
+        pid: int | None, marker: str | None,
+    ) -> str:
+        return self._call("start", harness_id, process, pid, marker).orphan_id or ""
+
+    def observe_stop(
+        self, harness_id: str, process: ManagedHarnessProcess, *,
+        pid: int | None, marker: str | None,
+    ) -> str:
+        return self._call("stop", harness_id, process, pid, marker).orphan_id or ""
+
+    def refresh_pid(
+        self, harness_id: str, process: ManagedHarnessProcess, *,
+        pid: int, marker: str | None,
+    ) -> None:
+        self._call("refresh-pid", harness_id, process, pid, marker)
+
+    def refresh_active_pid(
+        self, harness_id: str, process: ManagedHarnessProcess, *,
+        pid: int, marker: str | None,
+    ) -> None:
+        self._call("refresh-active-pid", harness_id, process, pid, marker)
+
+    def collect_once(self) -> int:
+        return self._call("collect").retired
+
+    def final_cleanup(self, timeout: float) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout)
+        empty_since: float | None = None
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.02:
+                return False
+            try:
+                result = self._call(
+                    "final-cleanup", timeout=remaining - 0.02, wait_timeout=remaining
+                )
+            except TimeoutError:
+                return False
+            empty = result.retired == 1
+            now = time.monotonic()
+            if not empty:
+                empty_since = None
+            else:
+                empty_since = now if empty_since is None else empty_since
+                if now - empty_since >= 0.25:
+                    return True
+            time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+        return False
+
+    def retire_harness(self, harness_id: str) -> int:
+        return self._call("retire-harness", harness_id).retired
+
+    def status(self) -> tuple[dict[str, object], ...]:
+        with self._guard:
+            rows = self._rows
+        return tuple(dict(row) for row in rows)
+
+    def persistence_stats(self) -> dict[str, int]:
+        with self._guard:
+            return dict(self._write_stats)
+
+    def projection(self) -> ProcessCustodyProjection:
+        with self._guard:
+            return ProcessCustodyProjection(
+                self._generation, self._version, len(self._pending),
+                self._rejected, self._failed, self._rows,
+            )
+
+    def _call(
+        self, kind: str, harness_id: str = "",
+        process: ManagedHarnessProcess | None = None,
+        pid: int | None = None, marker: str | None = None,
+        timeout: float | None = None, wait_timeout: float | None = None,
+    ) -> ProcessCustodyCompleted:
+        operation_id = uuid4().hex
+        waiter = _CustodyWaiter()
+        command = ProcessCustodyCommand(
+            operation_id, self._generation, kind, harness_id, pid, marker, timeout
+        )
+        with self._guard:
+            if self._closed or len(self._pending) >= self._capacity:
+                self._rejected += 1
+                raise ProcessCustodyOverloaded("process custody authority unavailable")
+            self._pending[operation_id] = waiter
+            if process is not None:
+                self._processes[operation_id] = process
+            admission = self._cell.tell(command)
+            if admission is not AdmissionResult.ACCEPTED:
+                self._pending.pop(operation_id)
+                self._processes.pop(operation_id, None)
+                self._rejected += 1
+                raise ProcessCustodyOverloaded(
+                    f"process custody admission: {admission.value}"
+                )
+        wait_budget = self._timeout if wait_timeout is None else max(0.0, wait_timeout)
+        if not waiter.ready.wait(wait_budget):
+            raise TimeoutError(
+                f"process custody {operation_id} accepted but still pending"
+            )
+        if waiter.error is not None:
+            raise waiter.error
+        assert waiter.result is not None
+        return waiter.result
+
+    def _receive(self, command: object) -> None:
+        if isinstance(command, ProcessCustodyCommand):
+            admission = self._effects.submit(
+                EffectRequest(command.operation_id, command.generation, command)
+            )
+            if admission is not AdmissionResult.ACCEPTED:
+                with self._guard:
+                    self._errors[command.operation_id] = ProcessCustodyOverloaded(
+                        "process custody I/O lane full"
+                    )
+                self._settle(ProcessCustodyCompleted(
+                    command.operation_id, command.generation,
+                    None, 0, self._rows, "ProcessCustodyOverloaded",
+                ))
+            return
+        if isinstance(command, EffectCompleted):
+            if command.generation == self._generation:
+                result = command.result or ProcessCustodyCompleted(
+                    command.operation_id, command.generation,
+                    None, 0, self._rows, command.error or "ProcessCustodyEffectError",
+                )
+                self._settle(result)
+            self._effects.acknowledge(command.operation_id, command.generation)
+            return
+        raise TypeError("unsupported process custody command")
+
+    def _settle(self, result: ProcessCustodyCompleted) -> None:
+        with self._guard:
+            waiter = self._pending.pop(result.operation_id, None)
+            if waiter is None:
+                return
+            self._processes.pop(result.operation_id, None)
+            error = self._errors.pop(result.operation_id, None)
+            if error is not None or result.error is not None:
+                self._failed += 1
+            else:
+                self._rows = result.rows
+                self._version += 1
+            waiter.result = result
+            waiter.error = error
+            waiter.ready.set()
+
+    def _execute(self, command: ProcessCustodyCommand) -> ProcessCustodyCompleted:
+        """Execute one custody command on the ordered effect lane.
+
+        ProcessCustodyCommand carries harness_id and the registry signature is
+        ``(harness_id, process, *, pid, marker)``. Passing that field through
+        avoids the launch failure on the authority lane caught by #1370's first
+        verdict.
+        """
+        orphan_id = None
+        try:
+            if command.kind in {"start", "stop"}:
+                with self._guard:
+                    process = self._processes[command.operation_id]
+                operation = (
+                    self._registry.observe_start
+                    if command.kind == "start" else self._registry.observe_stop
+                )
+                orphan_id = operation(
+                    command.harness_id, process,
+                    pid=command.pid, marker=command.marker,
+                )
+                retired = 0
+            elif command.kind in {"refresh-pid", "refresh-active-pid"}:
+                with self._guard:
+                    process = self._processes.get(command.operation_id)
+                if process is not None and command.pid is not None:
+                    refresh = (
+                        self._registry.refresh_active_pid
+                        if command.kind == "refresh-active-pid"
+                        else self._registry.refresh_pid
+                    )
+                    refresh(
+                        command.harness_id,
+                        process,
+                        pid=command.pid,
+                        marker=command.marker,
+                    )
+                    with self._guard:
+                        self._processes.pop(command.operation_id, None)
+                retired = 0
+            elif command.kind == "final-cleanup":
+                retired = int(cleanup_owned_processes(
+                    self._registry, command.timeout if command.timeout is not None else self._timeout,
+                    identities_match=process_identities_match,
+                    identities_comparable=process_identities_comparable,
+                    terminate=terminate_fenced_process))
+            elif command.kind == "collect":
+                retired = self._registry.collect_once()
+            elif command.kind == "retire-harness":
+                retired = self._registry.retire_harness(command.harness_id)
+            else:
+                raise TypeError("unsupported custody effect")
+            return ProcessCustodyCompleted(
+                command.operation_id, command.generation, orphan_id, retired,
+                freeze_rows(self._registry.status()),
+            )
+        except BaseException as error:
+            with self._guard:
+                self._errors[command.operation_id] = error
+            return ProcessCustodyCompleted(
+                command.operation_id, command.generation,
+                None, 0, freeze_rows(self._registry.status()),
+                type(error).__name__,
+            )
+
+        finally:
+            stats = self._registry.persistence_stats()
+            with self._guard:
+                self._write_stats = stats
+
+    def close(self, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._guard:
+            self._closed = True
+        while True:
+            with self._guard:
+                pending = bool(self._pending)
+            if not pending:
+                break
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.005)
+        if not self._effects.close(max(0.0, deadline - time.monotonic())):
+            return False
+        return self._cell.stop(max(0.0, deadline - time.monotonic()))
+
+
 def __getattr__(name: str):
     if name in {"OrphanProcessAuthority", "ProcessCustodyOverloaded"}:
-        from .orphan.authority import OrphanProcessAuthority, ProcessCustodyOverloaded
-
         return {
             "OrphanProcessAuthority": OrphanProcessAuthority,
             "ProcessCustodyOverloaded": ProcessCustodyOverloaded,
