@@ -118,6 +118,19 @@ class _AgentProjectionState:
         self._agent_uris: dict[str, str] = {}
         self._bindings: dict[str, AgentBindingProjection] = {}
         self._binding_revisions: dict[str, int] = {}
+        self._set_revision = 0
+
+    def agent_set_revision(self) -> int:
+        """How many Agent incarnations were added to or removed from this projection."""
+
+        with self._lock:
+            return self._set_revision
+
+    def affected(self, command: object) -> tuple[str, ...]:
+        """The actor *command* names, by its key; resolve before the write removes it."""
+
+        name = getattr(command, "actor", getattr(command, "name", None))
+        return (self.actor_key(name),) if isinstance(name, str) and name else ()
 
     def replace(
         self,
@@ -138,6 +151,10 @@ class _AgentProjectionState:
         keyed_bindings = {binding.actor: binding for binding in bindings}
         with self._lock:
             self._version = version
+            self._set_revision += len(
+                {(item.actor, item.entity_token) for item in self._agents.values()}
+                ^ {(item.actor, item.entity_token) for item in agents}
+            )
             self._agents = keyed_agents
             self._agent_uris = agent_uris
             self._bindings = keyed_bindings
@@ -152,6 +169,8 @@ class _AgentProjectionState:
                 for key in (previous.uri, previous.agent_id, previous.display_name):
                     if key and self._agent_uris.get(key) == previous.actor:
                         self._agent_uris.pop(key, None)
+            if previous is None or previous.entity_token != agent.entity_token:
+                self._set_revision += 1 if previous is None else 2
             self._agents[agent.actor] = agent
             if agent.display_name:
                 self._agent_uris[agent.display_name] = agent.actor

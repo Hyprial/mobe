@@ -3,7 +3,7 @@
 The two read methods moved into the MethodSpec catalog without changing what the
 daemon answers.  These tests pin the wiring (exact-name partial registration, the
 ``agent`` family staying open to legacy routing) and the equivalence between the
-legacy ``_handle_agent`` path and the registry path on a real application.
+legacy ``agent_request`` path and the registry path on a real application.
 """
 
 from __future__ import annotations
@@ -206,7 +206,7 @@ def test_the_real_legacy_and_registry_results_agree(app: DaemonApplication) -> N
     )
 
     for params in ({}, {"excludeWf": True}, {"inactiveSince": "1h"}):
-        legacy = app._handle_agent("agent.list", dict(params))
+        legacy = app.agent_request("agent.list", dict(params))
         routed = _routed(app, "agent.list", dict(params))
         _validate(agent_catalog.AGENT_LIST_SPEC, legacy)
         _validate(agent_catalog.AGENT_LIST_SPEC, routed)
@@ -215,7 +215,7 @@ def test_the_real_legacy_and_registry_results_agree(app: DaemonApplication) -> N
         assert _without_run_state(legacy["agents"]) == _without_run_state(routed["agents"])
 
     for params in ({}, {"actor": None}, {"actor": "alpha"}, {"actor": "beta"}):
-        legacy = app._handle_agent("agent.secret.list", dict(params))
+        legacy = app.agent_request("agent.secret.list", dict(params))
         routed = _routed(app, "agent.secret.list", dict(params))
         _validate(agent_catalog.AGENT_SECRET_LIST_SPEC, legacy)
         assert routed == legacy
@@ -234,7 +234,7 @@ def test_the_legacy_error_semantics_survive_the_registry_path(app: DaemonApplica
         _routed(app, "agent.list", {"inactiveSince": "not-a-duration"})
     assert bad_duration.value.code == ipc_errors.INVALID_ARGUMENT
     with pytest.raises(DaemonRequestError) as legacy_duration:
-        app._handle_agent("agent.list", {"inactiveSince": "not-a-duration"})
+        app.agent_request("agent.list", {"inactiveSince": "not-a-duration"})
     assert str(bad_duration.value) == str(legacy_duration.value)
 
     for params in ({"actor": ""}, {"actor": 5}):
@@ -247,7 +247,7 @@ def test_the_legacy_error_semantics_survive_the_registry_path(app: DaemonApplica
         _routed(app, "agent.secret.list", {"actor": "ghost"})
     assert missing.value.code == ipc_errors.AGENT_NOT_FOUND
     with pytest.raises(Exception) as legacy_missing:
-        app._handle_agent("agent.secret.list", {"actor": "ghost"})
+        app.agent_request("agent.secret.list", {"actor": "ghost"})
     assert getattr(legacy_missing.value, "code", None) == ipc_errors.AGENT_NOT_FOUND
 
 
@@ -267,7 +267,7 @@ def test_the_declaration_preserves_the_legacy_param_admission(
         {"inactiveSince": "30m"},
     )
     for params in accepted:
-        legacy = app._handle_agent("agent.list", dict(params))
+        legacy = app.agent_request("agent.list", dict(params))
         routed = _routed(app, "agent.list", dict(params))
         assert _without_run_state(routed["agents"]) == _without_run_state(
             legacy["agents"]
@@ -279,7 +279,7 @@ def test_the_declaration_preserves_the_legacy_param_admission(
         {"actor": "alpha", "service": "x"},
         {"unknown": 1},
     ):
-        assert _routed(app, "agent.secret.list", dict(params)) == app._handle_agent(
+        assert _routed(app, "agent.secret.list", dict(params)) == app.agent_request(
             "agent.secret.list", dict(params)
         )
 
@@ -288,7 +288,7 @@ def test_the_declaration_preserves_the_legacy_param_admission(
             _routed(app, "agent.list", dict(params))
         assert routed_error.value.code == ipc_errors.INVALID_ARGUMENT
         with pytest.raises(DaemonRequestError) as legacy_error:
-            app._handle_agent("agent.list", dict(params))
+            app.agent_request("agent.list", dict(params))
         assert str(routed_error.value) == str(legacy_error.value)
 
     for params in ({"actor": ""}, {"actor": 5}, {"actor": False}, {"actor": []}):

@@ -20,12 +20,12 @@ PARAMS = {"name": "helper", "member": "primary", "previousTerminal": "old-ref"}
 )
 def test_operator_attach(result):
     app = Mock()
-    app._ipc_agent_tui_attach.return_value = result
+    app.agent_tui_attach.return_value = result
     assert (
         METHOD_REGISTRY.invoke(app, METHOD, PARAMS, trusted_message_origin="ipc")
         == result
     )
-    app._ipc_agent_tui_attach.assert_called_once_with(PARAMS)
+    app.agent_tui_attach.assert_called_once_with(PARAMS)
     app._identity_binding_operator.assert_not_called()
     app._interactive_identity_binding_peer.assert_not_called()
     spec = METHOD_REGISTRY.get(METHOD).spec
@@ -39,7 +39,7 @@ def test_attach_refuses_untrusted_origin(origin):
     with pytest.raises(DaemonRequestError) as failure:
         METHOD_REGISTRY.invoke(app, METHOD, PARAMS, trusted_message_origin=origin)
     assert failure.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
-    app._ipc_agent_tui_attach.assert_not_called()
+    app.agent_tui_attach.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -48,7 +48,7 @@ def test_attach_refuses_untrusted_origin(origin):
 )
 def test_attach_preserves_host_failures(code):
     app = Mock()
-    app._ipc_agent_tui_attach.side_effect = DaemonRequestError(
+    app.agent_tui_attach.side_effect = DaemonRequestError(
         code, "Terminal host unavailable"
     )
     with pytest.raises(DaemonRequestError) as failure:
@@ -63,8 +63,8 @@ def test_attach_rejects_request_origin_and_private_result_fields():
             app, METHOD, {**PARAMS, "origin": "ipc"}, trusted_message_origin="ipc"
         )
     assert failure.value.code == ipc_errors.INVALID_ARGUMENT
-    app._ipc_agent_tui_attach.assert_not_called()
-    app._ipc_agent_tui_attach.return_value = {"state": "pending", "socket": "private"}
+    app.agent_tui_attach.assert_not_called()
+    app.agent_tui_attach.return_value = {"state": "pending", "socket": "private"}
     with pytest.raises(DaemonRequestError) as failure:
         METHOD_REGISTRY.invoke(app, METHOD, PARAMS, trusted_message_origin="ipc")
     assert failure.value.code == ipc_errors.DAEMON_ERROR

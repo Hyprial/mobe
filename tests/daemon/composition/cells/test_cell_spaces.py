@@ -7,7 +7,7 @@ two devices still read as a union and write to the lowest space id.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -24,6 +24,8 @@ from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.identity import org_space_name
 
+from tests.support.actor_hosts import module_actor_host_registry
+
 
 class _Counting:
     def __init__(self, inner: LocalOrgFs) -> None:
@@ -39,7 +41,7 @@ class _Counting:
 
 
 def test_org_spaces_are_never_probed_for_a_home_tag() -> None:
-    inner = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    inner = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     for org in ("group-a", "group-b", "group-c"):
         inner.create_space(org_space_name(org))
     fs = _Counting(inner)
@@ -50,7 +52,7 @@ def test_org_spaces_are_never_probed_for_a_home_tag() -> None:
 
 
 def test_an_untagged_home_left_by_a_crash_is_adopted_not_duplicated() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     orphan = fs.create_space(OWNER_HOME_NAME)
     spaces = CellSpaces(fs)
     home = spaces.private_space("user:alice")
@@ -122,7 +124,7 @@ def _homes(fs: LocalOrgFs) -> list[str]:
 
 @pytest.mark.parametrize("swap", [False, True])
 def test_two_threads_racing_on_one_facade_create_one_home(swap: bool) -> None:
-    inner = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    inner = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs = _Racing(inner)
     runtime_spaces = CellSpaces(fs)
     placement = OwnerHomePlacement(None, fs=fs)
@@ -143,7 +145,7 @@ def test_two_threads_racing_on_one_facade_create_one_home(swap: bool) -> None:
 
 
 def test_a_second_thread_in_the_create_to_tag_window_takes_the_same_home() -> None:
-    inner = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    inner = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     tagging = threading.Event()
     listed_in_window = threading.Event()
     release = threading.Event()
@@ -188,7 +190,7 @@ def test_a_second_thread_in_the_create_to_tag_window_takes_the_same_home() -> No
 
 
 def test_homes_of_two_devices_read_as_a_union_and_write_to_the_lowest_id() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     created = [fs.create_space(OWNER_HOME_NAME) for _ in range(2)]
     for info in created:
         fs.update_space_meta(info.space_id, {"kind": OWNER_HOME_KIND})
@@ -203,7 +205,7 @@ def test_homes_of_two_devices_read_as_a_union_and_write_to_the_lowest_id() -> No
 
 
 def test_reading_never_creates_a_home() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     spaces = CellSpaces(fs)
     assert spaces.read_spaces() == ()
     assert spaces.home_spaces("user:alice") == ()
@@ -218,7 +220,7 @@ def test_a_uid_authority_cell_is_written_to_the_writer_owner_home(tmp_path: Any)
     from mobe.core.domain.cells.ports import CellSpec
     from tests.daemon.cells.runtime.cell_runtime_support import ALICE, runtime
 
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     cells, _ = runtime(tmp_path, fs)
     cell = cells.ensure(CellSpec(kind="agent", binding=CellBinding.subject("a." + "m" * 26),
                                  scope=CellScope.owner()))
@@ -235,7 +237,7 @@ def test_a_uid_authority_cell_is_written_to_the_writer_owner_home(tmp_path: Any)
 def test_a_uid_authority_finds_no_owner_home_and_creates_none() -> None:
     from tests.daemon.cells.runtime.cell_runtime_support import ALICE
 
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     before = [(info.space_id, info.owner, info.name) for info in fs.spaces()]
     spaces = CellSpaces(fs)
@@ -245,7 +247,7 @@ def test_a_uid_authority_finds_no_owner_home_and_creates_none() -> None:
 
 
 def test_the_org_scope_ignores_the_writer_argument() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     fs.create_space(org_space_name("group-beta"))
     spaces = CellSpaces(fs)
@@ -268,7 +270,7 @@ def test_a_username_change_keeps_the_writer_and_its_owner_home(tmp_path: Any) ->
     home.mkdir()
     settings = {"version": 1, "owner": "alice", "username": "alice", "userId": "ou_" + "a" * 32}
     (home / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     app = SimpleNamespace(owner="alice")
     writer = local_author(app, fs)
     first = CellSpaces(fs).private_space(writer)

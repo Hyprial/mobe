@@ -1,5 +1,9 @@
 """Local operator query for the current member terminal."""
 
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import AgentPort
 from mobe.kernel import (
     DaemonRequestError,
     IdempotencySpec,
@@ -57,15 +61,15 @@ SPEC = MethodSpec(
 )
 
 
-def admit(app, params, *, trusted_message_origin=None):
+def admit(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
     if trusted_message_origin != "ipc":
         raise DaemonRequestError(
             ipc_errors.CALLER_NOT_AUTHORIZED, "Terminal attach requires local operator IPC"
         )
 
 
-def attach(app, params, *, trusted_message_origin=None):
-    return app._ipc_agent_tui_attach(dict(params))
+def attach(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
+    return app.agent_tui_attach(dict(params))
 
 
 BINDING = BoundMethod(SPEC, attach, preauthorize=admit)

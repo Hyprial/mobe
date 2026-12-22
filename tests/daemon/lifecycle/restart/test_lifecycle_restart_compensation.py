@@ -1,7 +1,7 @@
 'U0c ④: an interrupted saga is compensated on restart, never resumed.\n\nAllen\'s ruling (spec-pr332-fixes, 2026-09-03, lines 7-9): a saga that did\nnot finish in the same daemon generation starts OVER after a restart --\nstartup first compensates the half-products (half-built agent/session,\nhalf-pulled processes), then desired-state is re-run.  Consequences pinned\nhere:\n\n* the process manager never resumes forward across a generation: journal\n  effect status feeds compensation only ("which resources did this\n  operation touch"), it is not a resume cursor;\n* no lifecycle receipt crosses a generation boundary -- the durable\n  receipts (desired-state ``lifecycle_receipts`` for the harness/session\n  domains, the agents registry\'s own ``lifecycle_receipts`` table) are\n  expired at startup, incomplete harness admissions rolled back;\n* the journal itself is never pruned (the U0b tripwire\n  ``tests/daemon/lifecycle/journal/test_lifecycle_journal_retention_gate.py`` stays green untouched\n  -- compensation deletes receipts/resources, not journal rows).\n\nDecision S9-A: the saga\'s session-registration step is deleted, so the spec\ncarries no session; its five-step plan (create: agent, persona route, bind,\nharness, managed route; remove: managed route, harness and binding before\nthe injected crash) is the same on the tree that still had the step.\n'
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
@@ -208,7 +208,7 @@ def test_interrupted_saga_restart_clears_half_products_end_to_end(
     events1 = CorrelatedDomainEvents()
     actor1 = HarnessRuntimeActor(
         _Launcher(), event_sink=events1, desired_state=app1.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses1 = HarnessPortClient(actor1, events1)
     app1._start_lifecycle_manager(
         transport=_Transport(),  # type: ignore[arg-type]
@@ -305,7 +305,7 @@ def test_interrupted_saga_restart_clears_half_products_end_to_end(
     events2 = CorrelatedDomainEvents()
     actor2 = HarnessRuntimeActor(
         _Launcher(), event_sink=events2, desired_state=app2.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses2 = HarnessPortClient(actor2, events2)
     app2._start_lifecycle_manager(
         transport=_Transport(),  # type: ignore[arg-type]

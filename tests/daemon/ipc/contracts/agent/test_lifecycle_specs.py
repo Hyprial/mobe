@@ -14,7 +14,7 @@ AgentHomeError; the create contract declares real nested entity schemas
 capabilities/harnessArgs params, and rejects malformed nested fields.
 
 Round 3 (revBc round 2 REJECT @ 17c39514cc, Bc-r2-1): the complete
-``_ipc_down`` → ``_run_lifecycle_operation`` error set is declared —
+``lifecycle_down`` → ``_run_lifecycle_operation`` error set is declared —
 SUBMIT_OUTCOME_UNKNOWN keeps its ``operationId`` reconciliation data,
 DAEMON_START_FAILED survives an admission refusal, and every fixed code a
 non-completed lifecycle result can carry (LIFECYCLE_OPERATION_TIMEOUT,
@@ -158,7 +158,7 @@ def test_agent_create_registry_path_matches_the_legacy_handler(
     assert routed["agent"]["actor"] == "alpha"
     assert "providerDefault" in routed
 
-    legacy = app._handle_agent_create_with_default({"name": "beta"})
+    legacy = app.create_agent_with_default({"name": "beta"})
     _validate(lifecycle_catalog.AGENT_CREATE_SPEC, legacy)
     assert legacy.keys() == routed.keys()
     assert legacy["created"] == routed["created"]
@@ -179,7 +179,7 @@ def test_agent_create_registry_path_matches_the_legacy_handler(
         "agent": "alpha",
     }
     with pytest.raises(DaemonRequestError) as legacy_taken:
-        app._handle_agent_create_with_default({"name": "alpha"})
+        app.create_agent_with_default({"name": "alpha"})
     assert legacy_taken.value.code == ipc_errors.AGENT_EXISTS
 
 
@@ -252,7 +252,7 @@ def test_agent_stop_wraps_down_for_exactly_one_agent(
     app: DaemonApplication,
 ) -> None:
     app.agents.create("alpha")
-    legacy = app._ipc_down({"target": "alpha", "all": False, "agentsOnly": True})
+    legacy = app.lifecycle_down({"target": "alpha", "all": False, "agentsOnly": True})
     routed = METHOD_REGISTRY.invoke(app, "agent.stop", {"name": "alpha"})
     _validate(lifecycle_catalog.AGENT_STOP_SPEC, routed)
     assert routed == legacy == {"ok": True, "removed": []}
@@ -476,7 +476,7 @@ def test_agent_create_preserves_the_single_legacy_translation(
     def refusing(_params: Any) -> Any:
         raise raised
 
-    app._handle_agent_create_with_default = refusing  # type: ignore[method-assign]
+    app.create_agent_with_default = refusing  # type: ignore[method-assign]
     with pytest.raises(DaemonRequestError) as routed:
         METHOD_REGISTRY.invoke(app, "agent.create", {"name": "alpha"})
     assert routed.value.code == expected_code
@@ -700,7 +700,7 @@ def test_agent_stop_survives_reservation_outcome_unknown(
     _desired_harness(app)
     app._lifecycle_manager = _UnknownManager()
     with pytest.raises(DaemonRequestError) as legacy:
-        app._ipc_down({"target": "alpha", "all": False, "agentsOnly": True})
+        app.lifecycle_down({"target": "alpha", "all": False, "agentsOnly": True})
     assert legacy.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
     assert list(legacy.value.data) == ["operationId"]
     operation_id = legacy.value.data["operationId"]
