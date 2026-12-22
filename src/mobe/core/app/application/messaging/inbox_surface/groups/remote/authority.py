@@ -136,11 +136,35 @@ def _apply(app, exchange, params):
     _log(app, "info", "group.application.dispatch", stage="confirmed")
     return {"ok": True, "items": []}
 
+
+def _prepare(app, log, key, root, phase):
+    """Do live roster and entry resolution outside the serialized approval transaction."""
+    from .reception.application import intake
+
+    with _store(app) as db:
+        row = db.execute("SELECT * FROM approvals WHERE root=? AND request=?", (root, key)).fetchone()
+    if not row or row["phase"] != phase:
+        raise PermissionError
+    proof = admission.Receipt(**json.loads(row["proof"]))
+    pending, original, read, matches = _inspect(app, log, proof, row["issued"])
+    profile = asdict(pending)
+    binding = json.loads(row["profile"]).get("reception")
+    worker = None
+    if binding is not None:
+        worker = intake.recheck(app, log, proof, binding)
+        profile["reception"] = binding
+    if row["profile"] != _plain(profile):
+        raise PermissionError
+    return row, pending, original, read, matches, worker
+
+
 def _review(app, exchange, params, manager):
     root, action = params["conversationId"], params["action"]
     log = exchange.local()
     items = []
     release = None
+    if action == "approve":
+        expected, current, original, snapshot, _, _ = _prepare(app, log, params["request"], root, "pending")
     with _store(app) as db:
         read = log.read_status(root)
         if read.pending or read.group_id or read.state.created_by != manager:
@@ -158,8 +182,7 @@ def _review(app, exchange, params, manager):
                 phase = "expired"
             profile = json.loads(row["profile"])
             if action == "approve":
-                current, original, _, _ = _inspect(app, log, proof, row["issued"])
-                if phase != "pending" or row["profile"] != _plain(asdict(current)):
+                if phase != "pending" or row != expected or read != snapshot:
                     raise PermissionError
                 reviewed = _now()
                 current.review(manager, revoke=False, at=reviewed)
@@ -207,40 +230,50 @@ def handle(app, params, trusted_origin):
         raise requests._unavailable() from None
 
 
+def _fetched(app, original):
+    inbox = app._inbox
+    key = original.message_id
+    current = next((msg for msg in inbox.pending_messages(original.recipient) if msg.message_id == key), None)
+    if (current is None or not inbox.has_fetched(key) or current.idempotency_key != original.idempotency_key
+            or current.created_at_ms != original.created_at_ms):
+        raise PermissionError
+    return current
+
+
 def execute(app, params, trusted_origin):
     caller = app._history_caller("conversations.members.add", params, trusted_origin)
     actor = member_id_of(app, caller.subject)
     exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
-    if caller.via != "session" or caller.on_behalf_of is not None or not actor or not exchange:
+    if caller.via != "session" or caller.on_behalf_of is not None or not exchange:
         raise requests._not_authorized()
     root = params["conversationId"]
     key = params["member"].removeprefix("application:")
     log = exchange.local()
     try:
+        expected, pending, original, read, matches, worker = _prepare(app, log, key, root, "approved")
+        if worker:
+            if caller.subject != worker or caller.sender != worker:
+                raise PermissionError
+            actor = pending.receptionist
+        if not actor:
+            raise PermissionError
+        current = _fetched(app, original)
+        grant = pending.review(pending.manager, revoke=False, at=expected["decision"])
+        _, entry = admission.execute(app, {key: grant}, actor, pending.receipt, current, read,
+                                     matches=matches, now=_now())
         with _store(app) as db:
             row = db.execute("SELECT * FROM approvals WHERE request=? AND root=?", (key, root)).fetchone()
-            if not row or row["phase"] != "approved" or _witness(db, row, log.read_status(root)) != "approved":
+            latest = log.read_status(root)
+            if (row != expected or _witness(db, row, latest) != "approved" or latest != read
+                    or not row["decision"] <= _now() < row["decision"] + 60_000 or _fetched(app, original) != current):
                 raise PermissionError
-            proof = admission.Receipt(**json.loads(row["proof"]))
-            pending, original, read, matches = _inspect(app, log, proof, row["issued"])
-            if _plain(asdict(pending)) != row["profile"]:
-                raise PermissionError
-            inbox = app._inbox
-            current = next((msg for msg in inbox.pending_messages(proof.recipient)
-                            if msg.message_id == key), None)
-            if (current is None or not inbox.has_fetched(key)
-                    or current.idempotency_key != original.idempotency_key
-                    or current.created_at_ms != row["issued"]):
-                raise PermissionError
-            grant = pending.review(pending.manager, revoke=False, at=row["decision"])
-            _, entry = admission.execute(app, {key: grant}, actor, proof, current, read, matches=matches, now=_now())
-            after = requests._write_read(log, root, [entry], complete=True)
+            after = requests._write_read(log, root, [entry], complete=True, expected_entries=read.entries)
             if dict(after.state.join_ids).get(grant.target) != entry.entry_id:
                 raise requests._unavailable()
             db.execute("UPDATE approvals SET phase='consumed' WHERE request=?", (key,))
         exchange.changed.set()
         return requests._members_json(root, after.state, entry.entry_id, after.overlays)
-    except (PermissionError, ValueError, KeyError, TypeError):
+    except (PermissionError, ValueError, KeyError, TypeError, requests.GroupLog.MembershipChanged):
         raise requests._not_authorized() from None
     except sqlite3.Error:
         raise requests._unavailable() from None

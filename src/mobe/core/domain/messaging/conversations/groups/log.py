@@ -222,6 +222,7 @@ class GroupLog:
 
     def append(
         self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,
+        expected_entries: tuple[GroupEntry, ...] | None = None,
     ) -> dict[str, GroupEntry]:
         """Append *entries*; every one of them as stored, by entry id."""
 
@@ -231,7 +232,7 @@ class GroupLog:
         if any(GroupEntry.from_line(entry.to_line()) != entry for entry in entries):
             raise ValueError("an entry would not read back from its own line")
         try:
-            return self._append(group_id, entries, feed_block_id)
+            return self._append(group_id, entries, feed_block_id, expected_entries)
         except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
@@ -239,6 +240,7 @@ class GroupLog:
 
     def _append(
         self, group_id: str, entries: Sequence[GroupEntry], feed_block_id: str | None,
+        expected_entries: tuple[GroupEntry, ...] | None,
     ) -> dict[str, GroupEntry]:
         fs = self._placement.fs()
         space = self._placement.write_space()
@@ -257,13 +259,15 @@ class GroupLog:
             scoped = any(row.sender_join or (row.system and (row.system.seat or row.system.event == EVENT_RECEPTION))
                          for row in entries)
             shared = not existing.group_id and any(row.system and row.system.seat for row in existing.entries)
-            if feed_block_id is None and not existing.group_id and not scoped and not shared:
+            if expected_entries is None and feed_block_id is None and not existing.group_id and not scoped and not shared:
                 stored = append_blocks(fs, space, group_id, fresh)
             else:
                 def commit(values: dict[str, str]) -> None:
                     live = self._read_files(fs, spaces, group_id, snapshot=(space, values))
                     if live.pending or live.group_id != existing.group_id:
                         raise RecordUnavailable("unresolved-group-association")
+                    if expected_entries is not None and live.entries != expected_entries:
+                        raise self.MembershipChanged
                     if not live.group_id and (shared or any(row.system and row.system.seat for row in entries)):
                         writer = live.root_writer
                         if not writer or any(row.writer != writer for row in entries):

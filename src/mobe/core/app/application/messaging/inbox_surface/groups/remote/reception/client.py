@@ -94,8 +94,9 @@ class Connection:
         _, fresh = self._resolve()
         require(fresh == self.bound)
 
-    def probe(self):
-        result = self.channel.ask(self.route, self.agent, "probe", {})
+    def probe(self, profile=None):
+        check = dict(client=profile["client"], ref=profile["ref"]) if profile else {}
+        result = self.channel.ask(self.route, self.agent, "probe", check)
         require(set(result) == {"version"})
         version = result["version"]
         require(version is None or (isinstance(version, str) and re.fullmatch("[a-f0-9]{64}", version)))
@@ -106,7 +107,7 @@ class Connection:
         with store(self.app) as db:
             row, profile = _pending(db, self.bound, "reply", reply)
             require(row["receipt"] is None and profile["records"][-1]["cell"] == document)
-        require(self.probe() == profile["version"])
+        require(self.probe(profile) == profile["version"])
         originals.verify(self.app, self.user, self.agent, profile["records"])
         with store(self.app) as db:
             row, _ = _pending(db, self.bound, "reply", reply)
@@ -119,6 +120,16 @@ class Connection:
         with store(self.app) as db:
             db.execute("""UPDATE reception_outgoing SET live=0, receipt=NULL
                        WHERE slot=? AND reply=? AND phase IN ('prompt','offered')""", (self.slot, reply))
+
+    def confirm(self, text, op, ref):
+        from .application import sender
+
+        return sender.confirm(self, text, op, ref)
+
+    def result(self, reply):
+        from .application import sender
+
+        return sender.result(self, reply)
 
     def talk(self, text, op, ref):
         require(dialog.identifier(op) and isinstance(text, str) and 0 < len(text) <= 220)
@@ -134,7 +145,7 @@ class Connection:
             require(action != "confirm" and (action != "cancel" or prior))
         if prior:
             originals.verify(self.app, self.user, self.agent, prior["records"])
-        version = self.probe()
+        version = self.probe(prior)
         if prior:
             require(version == prior["version"])
         if version is None:

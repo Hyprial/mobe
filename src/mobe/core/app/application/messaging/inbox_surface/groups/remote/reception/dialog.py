@@ -65,6 +65,10 @@ def slot(bound):
     return seats._digest([bound["agent"], bound["user"], bound["conversation"]])
 
 
+def request_id(ref, records):
+    return seats._digest(["reception.v1", ref, records[0]["id"], records[1]["id"]])[:32]
+
+
 def active(db, bound, ref, phases):
     row = db.execute("SELECT * FROM reception_dialog WHERE slot=?", (slot(bound),)).fetchone()
     require(row and row["ref"] == ref and row["phase"] in phases and row["expires"] > authority._now())
@@ -129,7 +133,7 @@ def _message(app, log, route, agent, data):
     originals.verify(app, user, agent, records)
     expires = issued + WINDOW
     profile = dict(binding=bound, issued=issued, records=records, target=target,
-                   request=uuid4().hex if target else None)
+            request=request_id(ref, records) if target else None)
     with store(app) as db:
         active(db, bound, ref, ("recording",))
         db.execute("UPDATE reception_dialog SET phase=?, expires=?, profile=? WHERE ref=?",
@@ -139,12 +143,25 @@ def _message(app, log, route, agent, data):
 
 
 def receive(app, log, route, agent, action, data):
+    from .application import intake
+
     require(isinstance(data, dict))
-    if action == "probe" and not data:
+    if action == "probe":
         _admit(app, route, "probe", uuid4().hex, 48)
         try:
-            return {"version": scope.publication(app, log, route, agent)}
+            version = scope.publication(app, log, route, agent)
+            if data:
+                require(set(data) == {"client", "ref"} and all(map(identifier, data.values())))
+                bound = binding(route, agent, data["client"], version)
+                with store(app) as db:
+                    active(db, bound, data["ref"], ("prompt", "offered"))
+            return {"version": version}
         except PermissionError:
             return {"version": None}
+    if action == "confirm":
+        return intake.confirm(app, log, route, agent, data)
+    if action == "result":
+        _admit(app, route, "probe", uuid4().hex, 48)
+        return intake.result(app, log, route, agent, data)
     require(action == "message")
     return _message(app, log, route, agent, data)

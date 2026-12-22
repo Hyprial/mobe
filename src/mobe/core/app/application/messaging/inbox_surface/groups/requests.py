@@ -120,12 +120,15 @@ def _read(log: GroupLog, group_id: str) -> GroupRead:
 
 def _write_read(
     log: GroupLog, group_id: str, entries: list[GroupEntry], *, feed_block_id: str | None = None,
-    complete: bool = False,
+    complete: bool = False, expected_entries: tuple[GroupEntry, ...] | None = None,
 ) -> GroupRead:
     """Append, then read the group back; an answer built from the group's state needs ``complete``."""
 
     try:
-        log.append(group_id, entries, feed_block_id=feed_block_id)
+        if expected_entries is None:
+            log.append(group_id, entries, feed_block_id=feed_block_id)
+        else:
+            log.append(group_id, entries, feed_block_id=feed_block_id, expected_entries=expected_entries)
         with after_save():
             read = log.read_status(group_id)
             if complete and read.pending:
