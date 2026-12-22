@@ -19,6 +19,7 @@ from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.core.runtime.harness.streaming import process as streaming_process
 from mobe.core.runtime.harness.streaming.protocol import _OBSERVER_STOP
+from tests.support.actor_hosts import new_actor_host
 from tests.support.windows_suite.host import pid_alive
 from ..support import (
     FAKE_PI,
@@ -79,26 +80,35 @@ def _failed_stop_process(
         force_stopped=lambda: False,
         force_stop_join_seconds=0.01,
         on_turn_failure=lambda _failure: None,
-    actor_host_fallback=standalone_actor_host_registry)
+        actor_host=new_actor_host(),
+    )
     assert entered.wait(timeout=2.0)
     return process, entered, release
 
 
-def _cleanup_failed_stop(process: StreamingTurnProcess, release: threading.Event) -> None:
-    release.set()
-    process._thread.join(timeout=2.0)
-    observer = process._observer_thread
-    if observer is not None and observer.is_alive():
-        with process._observer_admission_lock:
-            process._observer_stop_requested.set()
-            assert process._observer_queue is not None
-            try:
-                process._observer_queue.put_nowait(_OBSERVER_STOP)
-            except queue.Full:
-                pass
-        observer.join(timeout=2.0)
-    process._turn_runtime.drain(2.0)
-
+def _cleanup_failed_stop(*processes: tuple[StreamingTurnProcess, threading.Event]) -> None:
+    for _process, release in processes:
+        release.set()
+    unfinished: list[str] = []
+    for process, _release in processes:
+        process._thread.join(timeout=2.0)
+        if process._thread.is_alive():
+            unfinished.append(f"{process._thread.name}: native thread")
+        observer = process._observer_thread
+        if observer is not None and observer.is_alive():
+            with process._observer_admission_lock:
+                process._observer_stop_requested.set()
+                assert process._observer_queue is not None
+                try:
+                    process._observer_queue.put_nowait(_OBSERVER_STOP)
+                except queue.Full:
+                    pass
+            observer.join(timeout=2.0)
+            if observer.is_alive():
+                unfinished.append(f"{process._thread.name}: observer")
+        if not process._turn_runtime_drained.is_set() and not process._turn_runtime.drain(2.0):
+            unfinished.append(f"{process._thread.name}: turn runtime")
+    assert unfinished == []
 
 def _owned_auxiliary_threads(
     process: StreamingTurnProcess, before: set[threading.Thread]
@@ -138,7 +148,7 @@ def test_failed_native_stop_still_reclaims_every_auxiliary_thread() -> None:
             )
             time.sleep(0.005)
     finally:
-        _cleanup_failed_stop(process, release)
+        _cleanup_failed_stop((process, release))
 
 
 def test_idle_failure_observer_blocks_until_stop(
@@ -202,8 +212,7 @@ def test_twenty_failed_stop_cycles_keep_thread_growth_to_one_generation() -> Non
         ]
         assert len(leaked) <= len(generations[-1])
     finally:
-        for process, release in processes:
-            _cleanup_failed_stop(process, release)
+        _cleanup_failed_stop(*processes)
 
 
 def test_length_stop_without_text_is_context_exhausted(tmp_path: Path) -> None:
@@ -343,15 +352,15 @@ def test_stop_without_force_hook_raises_instead_of_silently_leaving_thread() -> 
         client_factory=BlockedClient,
         thread_name="test-pi-stop-without-force",
         stop_timeout_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
+        actor_host=new_actor_host(),
+    )
     try:
         assert entered.wait(timeout=2.0)
         with pytest.raises(RuntimeError, match="no force-stop hook"):
             process.stop()
         assert process._thread.is_alive()
     finally:
-        release.set()
-        process._thread.join(timeout=2.0)
+        _cleanup_failed_stop((process, release))
 
 
 def test_pi_stop_force_terminates_an_unresponsive_child() -> None:
