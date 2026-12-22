@@ -91,7 +91,8 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
           </div>
         );
       }
-      return <EmptyState title="还没有消息" description={model.subject ? `给 ${model.subject.title} 发第一条消息。` : undefined} />;
+      return <EmptyState title="还没有消息"
+        description={model.subject && model.composer.capability === 'ready' ? `给 ${model.subject.title} 发第一条消息。` : undefined} />;
     case 'ready':
       return (
         <MessageList

@@ -8,7 +8,8 @@
  *   notices; this store has no timer. Without notices it asks for the ten-second poll it always had.
  * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads again.
  * - For a main Agent without a preferred harness each directory answer also reads its cell (`agent.cell.get` by agent
- *   id) to decide the harness prompt. A newer directory answer supersedes an outstanding cell read.
+ *   id) to decide the harness prompt. Publish the identity while the first cell read is pending so other
+ *   Agents can accept input immediately. A newer directory answer supersedes an outstanding cell read.
  * - A failed first read is an error the slot can retry. Later failures retain the identity, withdraw stale
  *   stop guidance and keep a setup visit behind a retry until a successful start is observed.
  * - Without the `agent.list` port, or without a trusted session, the state is `unavailable`.
@@ -16,11 +17,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { agentDirectoryOf, type AgentDirectoryStore, type AgentsApi } from '../../../agents';
-import { mainAgentOf, mainRowOf, type MainAgent } from './main-agent';
+import { mainAgentOf, mainRowOf, type MainAgent, type MainAgentCell } from './main-agent';
 
 export type MainAgentState =
   | { readonly status: 'unavailable' }
-  | { readonly status: 'loading' }
+  | { readonly status: 'loading'; readonly target?: Pick<MainAgent, 'uri' | 'agentId'> }
   | { readonly status: 'ready'; readonly agent: MainAgent }
   | { readonly status: 'missing' }
   | { readonly status: 'error' };
@@ -76,9 +77,13 @@ class MainAgentStore {
           continue;
         }
         const row = mainRowOf(answer.rows);
-        const cell = row && !row.preferredHarness && row.agentId && this.api.cellGet
-          ? await this.api.cellGet(row.agentId).then(result => result.cell, () => null)
-          : null;
+        let cell: MainAgentCell | null = null;
+        if (row?.agentId && !row.preferredHarness && this.api.cellGet) {
+          if (this.state.status !== 'ready') {
+            this.set({ status: 'loading', target: { agentId: row.agentId, uri: row.uri } });
+          }
+          cell = await this.api.cellGet(row.agentId).then(result => result.cell, () => null);
+        }
         if (answer !== this.directory.getSnapshot()) continue;
         const agent = mainAgentOf(answer.rows, cell, this.state.status === 'ready' ? this.state.agent : undefined);
         this.set(agent ? { status: 'ready', agent } : { status: 'missing' });
@@ -89,9 +94,7 @@ class MainAgentStore {
   }
 
   private set(next: MainAgentState) {
-    const same = next.status === this.state.status && (next.status !== 'ready' || this.state.status !== 'ready'
-      || JSON.stringify(next.agent) === JSON.stringify(this.state.agent));
-    if (same) return;
+    if (JSON.stringify(next) === JSON.stringify(this.state)) return;
     this.state = next;
     this.listeners.forEach(listener => listener());
   }

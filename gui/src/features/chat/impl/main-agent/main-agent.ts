@@ -81,7 +81,7 @@ export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentC
   };
 }
 
-export function isMainTarget(main: MainAgent | null, targetId: string | null | undefined, agentId?: string | null): boolean {
+export function isMainTarget(main: Pick<MainAgent, 'uri' | 'agentId'> | null, targetId: string | null | undefined, agentId?: string | null): boolean {
   if (!main) return false;
   return (Boolean(targetId) && targetId === main.uri) || (Boolean(agentId) && agentId === main.agentId);
 }
