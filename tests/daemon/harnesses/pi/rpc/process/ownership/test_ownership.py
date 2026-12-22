@@ -106,7 +106,7 @@ def _cleanup_failed_stop(*processes: tuple[StreamingTurnProcess, threading.Event
             observer.join(timeout=2.0)
             if observer.is_alive():
                 unfinished.append(f"{process._thread.name}: observer")
-        if not process._turn_runtime.drain(2.0):
+        if not process._turn_runtime_drained.is_set() and not process._turn_runtime.drain(2.0):
             unfinished.append(f"{process._thread.name}: turn runtime")
     assert unfinished == []
 

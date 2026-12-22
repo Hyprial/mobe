@@ -164,15 +164,17 @@ def test_a_queued_turn_is_reported_as_preparation(carrier: Carrier) -> None:
 def test_a_read_refused_by_a_new_epoch_closes_its_turn_and_is_repeated(carrier: Carrier) -> None:
     """Without a message in hand the turn is empty: it ends, and the message opens the next one."""
 
-    carrier.daemon.turn_delay["message.pending.batch"] = 0.3
-    carrier.daemon.pending.append(request_message("m-1", "status?"))
+    daemon = carrier.daemon
+    arrived, go_on = daemon.hold_next("message.pending.batch")
+    daemon.pending.append(request_message("m-1", "status?"))
     carrier.command({"cmd": "start"})
-    carrier.wait_for_frames("message.pending.batch", 1)
-    carrier.daemon.epoch = "epoch-2"
+    assert arrived.wait(10.0)
+    daemon.epoch = "epoch-2"
+    go_on.set()
 
-    assert _refresh_at(carrier, "epoch-2")["openRuns"] == []
     _wait_until(lambda: bool(carrier.command({"cmd": "noop"})["sent"]))
-    first, ended, second = carrier.daemon.accepted_turns
+    assert "message.pending.batch" in daemon.refused
+    first, ended, second = daemon.accepted_turns
     assert (first[0], ended[:2], second[0]) == ("started", ("ended", first[1]), "started")
     assert second[1] != first[1]
 

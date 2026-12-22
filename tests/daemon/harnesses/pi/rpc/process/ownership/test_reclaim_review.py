@@ -78,7 +78,7 @@ def _cleanup(*processes: tuple[StreamingTurnProcess, threading.Event]) -> None:
         release.set()
     unfinished: list[str] = []
     for process, _release in processes:
-        if not process._turn_runtime.drain(2.0):
+        if not process._turn_runtime_drained.is_set() and not process._turn_runtime.drain(2.0):
             unfinished.append(f"{process._thread.name}: turn runtime")
         process._thread.join(timeout=2.0)
         if process._thread.is_alive():
