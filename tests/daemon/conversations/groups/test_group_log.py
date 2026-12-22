@@ -99,7 +99,7 @@ def test_append_and_read_round_trip() -> None:
 
 
 def test_a_read_orders_a_long_group_once_and_encodes_nothing(monkeypatch) -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     entries = [created(1), added(WORKER, at=2)]
     entries += [message(f"m{index:04}", OWNER, at=10 + index) for index in range(1000)]
