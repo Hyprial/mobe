@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import os
+import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -17,9 +21,10 @@ from mobe.core.edge.api.mcp import (
     DaemonDisconnected,
     DaemonRequestRejected,
     StatelessDaemonProxy,
+    UnixDaemonConnectionFactory,
     create_mcp_server,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, listen_local_ipc
 
 pytestmark = pytest.mark.anyio
 
@@ -196,6 +201,9 @@ async def test_argument_error_and_tool_error_stay_visible_over_mcp() -> None:
     [
         RuntimeError("internal secret /var/private/token=abc"),
         ValueError("unexpected internal parse token=xyz"),
+        FileNotFoundError(
+            errno.ENOENT, "No such file or directory", "/var/private/secret.txt"
+        ),
     ],
 )
 async def test_unexpected_exception_is_not_converted_to_tool_error(
@@ -217,6 +225,9 @@ async def test_unexpected_exception_is_not_converted_to_tool_error(
     [
         RuntimeError("internal secret /var/private/token=abc"),
         ValueError("unexpected internal parse token=xyz"),
+        FileNotFoundError(
+            errno.ENOENT, "No such file or directory", "/var/private/secret.txt"
+        ),
     ],
 )
 async def test_unexpected_exception_shows_only_generic_text_over_mcp(
@@ -231,6 +242,62 @@ async def test_unexpected_exception_shows_only_generic_text_over_mcp(
     assert "secret" not in text
     assert "/var/private" not in text
     assert "token=" not in text
+
+
+class _CountingUnixFactory(UnixDaemonConnectionFactory):
+    def __init__(self, socket_path: Path, *, timeout: float = 2.0) -> None:
+        super().__init__(socket_path, timeout=timeout)
+        self.attempts = 0
+
+    @asynccontextmanager
+    async def connect(self) -> AsyncIterator[Any]:
+        self.attempts += 1
+        async with super().connect() as connection:
+            yield connection
+
+
+async def test_daemon_not_running_connect_errors_stay_visible_over_mcp() -> None:
+    """Missing and un-listened daemon sockets keep exact OS error text with no extra retry."""
+
+    with tempfile.TemporaryDirectory(prefix="mobe-mcp-") as tmpdir:
+        missing = Path(tmpdir) / "missing.sock"
+        missing_factory = _CountingUnixFactory(missing)
+        missing_server = create_mcp_server(
+            StatelessDaemonProxy(missing_factory),
+            actor=ACTOR,
+            session_ref=SESSION_REF,
+        )
+        is_error, text = await _call_tool_text(
+            missing_server, "harness_whoami", {}
+        )
+        expected_missing = (
+            "Error executing tool harness_whoami: "
+            f"{FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))}"
+        )
+        assert is_error is True
+        assert text == expected_missing
+        assert missing_factory.attempts == 1
+
+        stale = Path(tmpdir) / "stale.sock"
+        listener = listen_local_ipc(stale)
+        listener.close()
+        assert stale.exists()
+        stale_factory = _CountingUnixFactory(stale)
+        stale_server = create_mcp_server(
+            StatelessDaemonProxy(stale_factory),
+            actor=ACTOR,
+            session_ref=SESSION_REF,
+        )
+        is_error, text = await _call_tool_text(
+            stale_server, "harness_whoami", {}
+        )
+        expected_refused = (
+            "Error executing tool harness_whoami: "
+            f"{ConnectionRefusedError(errno.ECONNREFUSED, os.strerror(errno.ECONNREFUSED))}"
+        )
+        assert is_error is True
+        assert text == expected_refused
+        assert stale_factory.attempts == 1
 
 
 @pytest.mark.parametrize(
