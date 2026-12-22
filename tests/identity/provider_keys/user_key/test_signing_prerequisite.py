@@ -9,8 +9,8 @@ import pytest
 
 import mobe.identity as identity
 from mobe.core.app.application import DaemonApplication
+from mobe.kernel import DaemonRequestError, machine_fallback_fingerprint, MachineIdentity
 from mobe.core.engine.interface import export_bundle
-from mobe.kernel import DaemonRequestError
 
 
 def api():
@@ -20,9 +20,10 @@ def api():
 
 
 def store(tmp_path, **overrides):
+    fingerprint = overrides.pop("fingerprint", "synthetic-machine")
     args = dict(state_dir=tmp_path / "state", owner="alice@test.invalid",
                 subject="synthetic-sub", device_uid="test-device",
-                fingerprint="synthetic-machine")
+                identity=MachineIdentity("known", "test", fingerprint))
     args.update(overrides)
     return api().Store(**args)
 
@@ -93,6 +94,66 @@ def test_loose_modes_refused(tmp_path, level, mode):
     with pytest.raises(api().Error) as caught:
         keys.status()
     assert caught.value.code == "USER_KEY_QUARANTINED"
+
+
+@pytest.mark.parametrize("status", ["absent", "unreadable"])
+def test_non_known_identity_keeps_existing_signing_key(tmp_path, status):
+    original = store(tmp_path, fingerprint="old-machine")
+    first = original.ensure()
+    before = (original.root / "key.json").read_bytes()
+    current = store(
+        tmp_path,
+        identity=MachineIdentity(status, "linux-machine-id", None if status == "unreadable" else "new-machine"),
+    )
+
+    assert current.status()["keyId"] == first["keyId"]
+    assert (original.root / "key.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("field", ["subject", "device_uid"])
+def test_unreadable_identity_still_refuses_another_user_or_device(tmp_path, field):
+    original = store(tmp_path)
+    original.ensure()
+    before = (original.root / "key.json").read_bytes()
+    current = store(
+        tmp_path, identity=MachineIdentity("unreadable", "linux-machine-id", None), **{field: "other"}
+    )
+
+    with pytest.raises(api().Error) as caught:
+        current.load_for_signing()
+    assert caught.value.code == "USER_KEY_QUARANTINED"
+    assert (original.root / "key.json").read_bytes() == before
+
+
+def test_known_fallback_signing_key_is_upgraded_without_rotation(tmp_path):
+    fallback = machine_fallback_fingerprint()
+    original = store(tmp_path, fingerprint=fallback)
+    first = original.ensure()
+    current = store(
+        tmp_path,
+        identity=MachineIdentity("known", "linux-machine-id", "new-machine"),
+    )
+
+    result = current.status()
+
+    assert result["keyId"] == first["keyId"]
+    assert json.loads((current.root / "key.json").read_text())["machineFingerprint"] == "new-machine"
+
+
+def test_known_other_machine_quarantines_signing_key_and_logs_sources(tmp_path, caplog):
+    original = store(tmp_path, fingerprint="old-machine")
+    original.ensure()
+    current = store(
+        tmp_path,
+        identity=MachineIdentity("known", "linux-machine-id", "new-machine"),
+    )
+
+    assert current.status()["state"] == "quarantined"
+    assert "machine identity quarantined: unknown -> linux-machine-id" in caplog.text
+    assert "old-machine" not in caplog.text
+    assert "new-machine" not in caplog.text
+    assert "alice@test.invalid" not in caplog.text
+    assert "test-device" not in caplog.text
 
 
 def test_copied_home_quarantines_then_login_rekeys_without_archived_private_key(tmp_path):
