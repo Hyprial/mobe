@@ -210,9 +210,9 @@ Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(a
 | 起点 | 事件 | 动作 | 终点 |
 |---|---|---|---|
 | Open | 操作返回 `session closed` | 持重开锁比较失败的会话是否仍是当前会话；是则按当前 connect 集重拨一次，否则直接用新会话重试 | Open(gen+1) 或 Degraded |
-| Open | `reconfigure_connect(new)` | 端点校验；暂停查询并排空（5 秒）；标记 Rebuilding；关旧会话（抛错只记原因，继续）；开新配置 | 见下两行 |
+| Open | `reconfigure_connect(new)` | 校验端点并标记 Rebuilding。确认旧监听器退役后才开新配置。已确认退役时保留关闭错误并继续。退役未确认则返回错误并进入恢复 | Rebuilding 或 Degraded |
 | Rebuilding | 新配置打开成功 | 装诊断监听，安装会话，gen+1，重放声明与 hook，发 opened、rebuilt | Open |
-| Rebuilding | 新配置失败 | 开旧配置；成功则安装、gen+1、重放，调用方得到新配置的错误 | Open（旧端点）或 Degraded |
+| Rebuilding | 新配置失败 | 开旧配置。成功则安装、gen+1、重放，调用方得到新配置的错误。两次打开都失败时，错误包含两次打开和已确认退役时的关闭错误 | Open（旧端点）或 Degraded |
 | Rebuilding | 重放失败 | 会话保留，发 `zenoh.session.replay_failed`，清除 Rebuilding | Open |
 | Degraded | 后台恢复（1、2、4、8、16、30 秒封顶） | 开旧配置，成功则安装、gen+1、重放，发 reopened | Open；失败记 `recoveryLastError`（≤300 字）留在 Degraded |
 | 任意 | `close(deadline)` | 停止准入（新操作返回 `Closed`）；取消恢复任务；暂停查询并排空；关所有声明；关会话并发 closed；停通道与诊断线程 | Closed，或 Closing 并返回超时 |
@@ -221,6 +221,8 @@ Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(a
 | Rebuilding / Degraded | close 与恢复竞争 | 恢复在安装前再查状态；已 Closing 则立即关掉刚开的会话，原因记 `recovery-race-close` | Closed |
 
 deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩余秒数，`None` 取 5 秒，覆盖排空、关闭和线程退出。authority 的 `close(timeout)` 先排空自己的回调池，再把剩余预算放进 `CloseSession` 命令（新增字段 `deadline`，单调时钟绝对值），control effect 执行时换算成剩余秒数传给原生 close；今天无参调用（`session_actor.py:841`）随之改掉。Rust 实现满足：超时抛 `TimeoutError`，状态停在 Closing，已接收的托管不释放，下一次 `close` 从未完成的步骤继续，不重复已完成的步骤、不重复发 closed；Python 实现（N3 删除）由 `native/python_impl.py` 包装 `ZenohTransport` 提供 `NativeTransport` 的全部签名，不改 `zenoh/transport.py`。四个声明方法接受 `generation=` 关键字，不传给 `ZenohTransport`，而是包住回调，把该代数写入交给 authority 的每个样本的 `generation` 字段（今天 authority 的闭包也是这样做的），原生重放时沿用。close：它保持今天按各步自身超时执行的行为，返回后若已超出预算再抛 `TimeoutError`，重复 close 的幂等性沿用今天（`test_zenoh_transport_lock.py:249-276`）；精确的预算测试只对 Rust 实现。测试：预算耗尽在排空查询时、在原生 close 时、在线程退出时各一个，每个之后再 close 成功且只发一次 closed；authority 剩余预算为 0 时原生 close 立即超时而不阻塞。
+
+显式重拨、前台重开和后台恢复每次进入 Rebuilding 都采样新的 `rebuildingSinceMs`，其余状态返回空值。声明遇到闭会话时与数据操作共用同一次前台重开，随后只重试一次。声明成功及登记均在会话所有者的同一把锁下执行。
 
 回退兼容测试（S4a）：`tests/daemon/transport/**` 的参数化夹具对 `python` 与 `rust` 两种实现都跑声明、样本代数、重放、关闭；N1（默认 `python`）与 N2（默认 `rust`，显式选 `python`）各跑一次，证明 Python 路径接受 `generation=` 且样本代数与 authority 一致。
 

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::deadline::lock_before;
 use crate::{
@@ -117,6 +117,7 @@ struct Inner {
     session: Option<Arc<dyn Session>>,
     retiring_session: Option<Arc<dyn Session>>,
     state: SessionState,
+    rebuilding_since_ms: Option<u64>,
     generation: u64,
     recovery_attempts: u32,
     recovery_last_error: Option<String>,
@@ -131,6 +132,18 @@ struct Inner {
     endpoint_peers: Vec<(String, String)>,
     link_counters: crate::LinkCounters,
     next_declaration_id: u64,
+}
+
+impl Inner {
+    fn enter_rebuilding(&mut self) {
+        self.state = SessionState::Rebuilding;
+        self.rebuilding_since_ms = Some(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+        );
+    }
 }
 
 struct Shared {
@@ -182,6 +195,7 @@ impl SessionOwner {
                     session: Some(session),
                     retiring_session: None,
                     state: SessionState::Open,
+                    rebuilding_since_ms: None,
                     generation: INITIAL_SESSION_GENERATION,
                     recovery_attempts: 0,
                     recovery_last_error: None,
@@ -210,16 +224,22 @@ impl SessionOwner {
 
     pub fn health(&self) -> HealthSnapshot {
         let mut inner = lock_poison(&self.shared.inner);
+        let mut state = inner.state.clone();
         if let Some(session) = inner.session.as_ref() {
+            if state == SessionState::Open && session.is_closed() {
+                state = SessionState::Closed;
+            }
             inner.link_counters = session.link_diagnostic_counters();
         }
         HealthSnapshot {
-            state: inner.state.clone(),
+            rebuilding_since_ms: inner
+                .rebuilding_since_ms
+                .filter(|_| state == SessionState::Rebuilding),
+            state,
             recovery_attempts: inner.recovery_attempts,
             recovery_last_error: inner.recovery_last_error.clone(),
             generation: inner.generation - INITIAL_SESSION_GENERATION,
             counters: inner.link_counters.clone(),
-            ..HealthSnapshot::default()
         }
     }
 
@@ -281,20 +301,6 @@ impl SessionOwner {
         Ok(crate::Registration::with_close_action(move || {
             owner.retire_declaration(id);
         }))
-    }
-
-    fn register_declaration(&self, replay: ReplayDeclaration) -> TransportResult<u64> {
-        let mut inner = self.lock_open_session(self.lock_wait_deadline()?)?;
-        let session = inner.session.as_deref().ok_or(TransportError::Closed)?;
-        let registration = replay(session)?;
-        let id = inner.next_declaration_id;
-        inner.next_declaration_id += 1;
-        inner.declarations.push(Declaration {
-            id,
-            replay,
-            registration: Some(registration),
-        });
-        Ok(id)
     }
 
     pub fn subscribe(
@@ -488,11 +494,14 @@ impl SessionOwner {
             )
         };
 
-        if let Err(error) = self.finish_retiring_session(factory.as_ref(), old_session, generation)
-        {
-            self.fail_foreground_rebuild(generation, error.clone())?;
-            return Err(error);
-        }
+        let close_error =
+            match self.finish_retiring_session(factory.as_ref(), old_session, generation) {
+                Ok(close_error) => close_error,
+                Err(error) => {
+                    self.fail_foreground_rebuild(generation, error.clone())?;
+                    return Err(error);
+                }
+            };
 
         let candidate_error = match factory.open(&config) {
             Ok(session) => {
@@ -507,7 +516,7 @@ impl SessionOwner {
         };
 
         validate_rebuild(&lock_poison(&self.shared.inner), generation)?;
-        match factory.open(&old_config) {
+        let fallback_error = match factory.open(&old_config) {
             Ok(session) => {
                 self.install_session(
                     session,
@@ -515,19 +524,25 @@ impl SessionOwner {
                     TransportEvent::SessionRebuilt,
                     generation,
                 )?;
+                return Err(candidate_error);
             }
-            Err(fallback_error) => {
-                let mut inner = lock_poison(&self.shared.inner);
-                validate_rebuild(&inner, generation)?;
-                inner.state = SessionState::Degraded;
-                inner.recovery_attempts = 0;
-                inner.recovery_last_error = Some(short_error(&fallback_error));
-                inner.finish_foreground_rebuild(Err(unavailable()));
-                drop(inner);
-                self.start_recovery_worker();
-            }
+            Err(error) => error,
+        };
+        let mut message =
+            format!("requested open: {candidate_error}; fallback open: {fallback_error}");
+        if let Some(error) = close_error {
+            message.push_str(&format!("; old close: {error}"));
         }
-        Err(candidate_error)
+        let error = TransportError::Native(format!("session rebuild failed ({message})"));
+        let mut inner = lock_poison(&self.shared.inner);
+        validate_rebuild(&inner, generation)?;
+        inner.state = SessionState::Degraded;
+        inner.recovery_attempts = 0;
+        inner.recovery_last_error = Some(short_error(&error));
+        inner.finish_foreground_rebuild(Err(unavailable()));
+        drop(inner);
+        self.start_recovery_worker();
+        Err(error)
     }
 
     pub fn recover(&self) -> TransportResult<()> {
@@ -550,7 +565,7 @@ impl SessionOwner {
             if inner.state == SessionState::Rebuilding && inner.retiring_session.is_some() {
                 return Err(unavailable());
             }
-            inner.state = SessionState::Rebuilding;
+            inner.enter_rebuilding();
             (
                 Arc::clone(&inner.factory),
                 inner.config.clone(),
@@ -561,7 +576,7 @@ impl SessionOwner {
 
         let session = match self
             .finish_retiring_session(factory.as_ref(), old_session, generation)
-            .and_then(|()| factory.open(&config))
+            .and_then(|_| factory.open(&config))
         {
             Ok(session) => session,
             Err(error) => {

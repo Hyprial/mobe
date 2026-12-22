@@ -207,6 +207,26 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
 }
 
 #[test]
+fn queued_queries_can_reply_or_finish_silently_after_the_native_callback_returns() {
+    let session = open_session();
+    let held = hold_workers(&session, 4);
+    let _registration = session
+        .declare_queryable(
+            "lifetime/**",
+            Box::new(|key| Ok((key == "lifetime/reply").then(|| b"ok".to_vec()))),
+            0,
+        )
+        .unwrap();
+    let replies = submit(&session.session, "lifetime/reply");
+    let silent = submit(&session.session, "lifetime/silent");
+
+    held.release();
+    expect_reply(replies);
+    expect_drop(silent);
+    session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
 fn overflow_reporting_does_not_wait_for_the_event_sink() {
     let session = open_session();
     let held = hold_workers(&session, 4);

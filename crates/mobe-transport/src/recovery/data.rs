@@ -5,7 +5,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::close::SESSION_CLOSE_BUDGET;
-use super::{ensure_accepting, lock_poison, short_error, validate_rebuild, Inner, SessionOwner};
+use super::{
+    ensure_accepting, lock_poison, short_error, validate_rebuild, Declaration, Inner,
+    ReplayDeclaration, SessionOwner,
+};
 use crate::deadline::{lock_before, remaining};
 use crate::{
     Session, SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent,
@@ -32,9 +35,22 @@ impl ForegroundRebuild {
 }
 
 impl Inner {
+    fn install_declaration(&mut self, replay: ReplayDeclaration) -> TransportResult<u64> {
+        let session = self.session.as_deref().ok_or(TransportError::Closed)?;
+        let registration = replay(session)?;
+        let id = self.next_declaration_id;
+        self.next_declaration_id += 1;
+        self.declarations.push(Declaration {
+            id,
+            replay,
+            registration: Some(registration),
+        });
+        Ok(id)
+    }
+
     pub(super) fn begin_foreground_rebuild(&mut self) -> Arc<ForegroundRebuild> {
         let rebuild = Arc::new(ForegroundRebuild::default());
-        self.state = SessionState::Rebuilding;
+        self.enter_rebuilding();
         self.foreground_rebuild = Some(Arc::clone(&rebuild));
         rebuild
     }
@@ -73,6 +89,20 @@ impl SessionOwner {
                 ensure_accepting(&inner)?;
                 return Ok(inner);
             }
+        }
+    }
+
+    pub(super) fn register_declaration(&self, replay: ReplayDeclaration) -> TransportResult<u64> {
+        let end = self.lock_wait_deadline()?;
+        let mut inner = self.lock_open_session(end)?;
+        match inner.install_declaration(Arc::clone(&replay)) {
+            Err(error) if is_session_closed(&error) => {
+                let generation = inner.generation;
+                drop(inner);
+                self.reopen_after(generation, end, Self::spawn_reopen)?;
+                self.lock_open_session(end)?.install_declaration(replay)
+            }
+            result => result,
         }
     }
 
@@ -178,7 +208,7 @@ impl SessionOwner {
         } = reopen;
         let session = match self
             .finish_retiring_session(factory.as_ref(), old_session, generation)
-            .and_then(|()| factory.open(&config))
+            .and_then(|_| factory.open(&config))
         {
             Ok(session) => session,
             Err(error) => {

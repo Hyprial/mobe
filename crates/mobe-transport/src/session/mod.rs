@@ -1,6 +1,8 @@
 // Cache the native worker's result. A second Zenoh close can return success
 // after a failed close has already taken the session primitives, even if that
 // failed close did not finish shutting down the runtime and its listeners.
+// A factory may report a close error inside Ok only when it has confirmed that
+// the retiring session no longer owns any listeners. Err keeps it quarantined.
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -11,6 +13,10 @@ use crate::{QueryHandler, QueryableHandler, TransportConfig, TransportError, Tra
 
 pub trait Session: Send + Sync {
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()>;
+
+    fn is_closed(&self) -> bool {
+        false
+    }
 
     fn callback_overflow_count(&self) -> u64 {
         0
@@ -143,6 +149,14 @@ pub trait Session: Send + Sync {
 pub trait SessionFactory: Send + Sync {
     fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>>;
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<Option<TransportError>> {
+        self.close(session, deadline).map(|()| None)
+    }
 }
 
 pub struct Registration {

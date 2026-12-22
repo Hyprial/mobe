@@ -316,6 +316,10 @@ fn process_multi(
 }
 
 impl Session for ZenohSession {
+    fn is_closed(&self) -> bool {
+        self.session.is_closed()
+    }
+
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
         self.close_native(end)?;

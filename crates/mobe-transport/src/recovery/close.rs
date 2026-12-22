@@ -67,18 +67,22 @@ impl SessionOwner {
         factory: &dyn SessionFactory,
         session: Option<Arc<dyn Session>>,
         generation: u64,
-    ) -> TransportResult<()> {
-        if let Some(session) = session {
+    ) -> TransportResult<Option<TransportError>> {
+        let close_error = if let Some(session) = session {
             let end = Instant::now() + REBUILD_CLOSE_BUDGET;
-            match factory.close(Arc::clone(&session), Some(SESSION_CLOSE_BUDGET)) {
-                Err(TransportError::Timeout) => factory.close(session, Some(remaining(end)?))?,
+            match factory.close_for_rebuild(Arc::clone(&session), Some(SESSION_CLOSE_BUDGET)) {
+                Err(TransportError::Timeout) => {
+                    factory.close_for_rebuild(session, Some(remaining(end)?))?
+                }
                 result => result?,
             }
-        }
+        } else {
+            None
+        };
         let mut inner = lock_poison(&self.shared.inner);
         validate_rebuild(&inner, generation)?;
         inner.retiring_session = None;
-        Ok(())
+        Ok(close_error)
     }
 }
 
