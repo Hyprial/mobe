@@ -6,6 +6,7 @@ import inspect
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -531,12 +532,74 @@ def test_dispatch_delivery_diagnostics_explain_zero_return(
                 assert "errorType='InboxAuthorityTimeout'" in message
                 assert "phase='dispatch'" in message
             else:
-                assert "reason=none" in message
+                assert "phase='origin-claim'" in message
+                assert "errorType='InboxAuthorityTimeout'" in message
                 assert "'cell_offered': []" in message
                 assert "'pending': ['m-diag']" in message
                 assert "'dispatchable': ['m-diag']" in message
         finally:
             release.set()
+            bridge.stop()
+    finally:
+        facade.close()
+        host.shutdown()
+
+
+def test_failed_origin_claim_is_logged_once_per_round_and_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mobe.core.domain.messaging.inbox.actor.errors import InboxAuthorityTimeout
+
+    facade, _c, host = _new_facade(tmp_path)
+    recipient = "agent:op:node-1:worker"
+    logger = RecordingLogger()
+
+    def failures() -> list[tuple[str, dict[str, Any]]]:
+        return [
+            (level, fields)
+            for level, _component, event, fields in logger.snapshot()
+            if event == "harness.actor.failed"
+        ]
+
+    try:
+        for message_id in ("m-first", "m-second"):
+            assert facade.receive(
+                make_message(message_id, recipient, body="private body", intent="request")
+            ).accepted
+        harnesses = RecordingHarnesses(("worker",), answer=True)
+        bridge = build_bridge(
+            tmp_path,
+            facade,
+            harnesses,
+            actor_host=host,
+            harness_actor_uri=lambda name: f"agent:op:node-1:{name}",
+            actor_mode=False,
+            logger=logger,
+        )
+        attempts: list[tuple[str, ...]] = []
+
+        def fail_claim(_recipient: str, message_ids: tuple[str, ...], *_a: object, **_k: object) -> object:
+            attempts.append(message_ids)
+            raise InboxAuthorityTimeout("private body in an error text")
+
+        bridge.start()
+        try:
+            with monkeypatch.context() as patched:
+                patched.setattr(facade, "claim_origin", fail_claim)
+                assert_dispatch_deliveries(bridge, 0, logger=logger)
+                assert attempts == [("m-first",), ("m-second",)]
+                expected = (
+                    "error",
+                    {"actor": "worker", "phase": "origin-claim", "errorType": "InboxAuthorityTimeout"},
+                )
+                assert failures() == [expected]
+                assert_dispatch_deliveries(bridge, 0, logger=logger)
+                assert failures() == [expected, expected]
+            assert "private body" not in repr(logger.snapshot())
+            assert harnesses.envelopes == []
+            assert_dispatch_deliveries(bridge, 2, logger=logger)
+            assert len(failures()) == 2
+        finally:
             bridge.stop()
     finally:
         facade.close()
