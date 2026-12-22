@@ -60,7 +60,7 @@ def prune_staging(root: Path) -> None:
             if not _eligible(stage):
                 continue
             with ProcessFileLock(stage / _LOCK) as lock:
-                lock.acquire(0)
+                lock.acquire(timeout=0)
                 removable = _eligible(stage)
             if removable:
                 shutil.rmtree(stage, ignore_errors=True)
@@ -73,7 +73,7 @@ def staging_directory(root: Path) -> Iterator[Path]:
     stage = Path(tempfile.mkdtemp(prefix=_STAGE_PREFIX, dir=root))
     try:
         with ProcessFileLock(stage / _LOCK) as lock:
-            lock.acquire(0)
+            lock.acquire(timeout=0)
             (stage / _OWNER).touch(exist_ok=False)
             yield stage
     finally:

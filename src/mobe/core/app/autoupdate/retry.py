@@ -84,7 +84,7 @@ class RetryJournal:
     def locked(self, now: datetime | None = None) -> Iterator[dict[str, Any]]:
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with ProcessFileLock(self.directory / "autoupdate-schedule.lock") as lock:
-            lock.acquire(1.0)
+            lock.acquire(timeout=1.0)
             yield self._read(now if now is not None else datetime.now(UTC))
 
     def _read(self, now: datetime) -> dict[str, Any]:
