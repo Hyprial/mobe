@@ -13,7 +13,8 @@ the fixture from a device's identity.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 import os
 import subprocess
@@ -101,7 +102,7 @@ class Harness:
         self.root = root
         self.runtime = OrgFsRuntime(
             root / "orgfs-state", node_id=ALICE_NODE.device_id, author=f"user:{ALICE}", 
-        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         self.fs = self.runtime.facade
         self.membership = FakeMembershipSidecar(
             owner=ALICE, device_id=ALICE_NODE.device_id, now_ms=NOW_MS

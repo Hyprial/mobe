@@ -7,7 +7,7 @@ Decision record (S4 merge, 2026-12-03)
 """
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
@@ -54,7 +54,7 @@ def managed_lifecycle():
         events = CorrelatedDomainEvents()
         actor = HarnessRuntimeActor(SimpleNamespace(start=start), event_sink=events, desired_state=app.desired_state,
                                    automatic_restore_allowed=automatic_restore_allowed,
-                                   agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+                                   agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
         app._harnesses = HarnessPortClient(actor, events)
         app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False)
         app._presence = SimpleNamespace(actor_online=lambda _: False, is_blocked=lambda _: False)
