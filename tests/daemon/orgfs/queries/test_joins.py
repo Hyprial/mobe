@@ -405,6 +405,180 @@ def test_closing_during_a_later_round_asks_nobody_else(joining: Any, quick: None
     assert [holder for holder, _at in nodes[0].asked] == ["node-b", "node-c", "node-b"]
 
 
+
+def _joined(runtime: Any, space: str, timeout: float) -> Any:
+    try:
+        return runtime.join(space, timeout=timeout).space_id
+    except OrgFsError as error:
+        return error.code, error.details.get("reason"), error.details.get("leg"), error.message
+
+
+def _late_callers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeouts: tuple[float, ...], *,
+                  closing: bool = False, expire: bool = False) -> tuple[list[Any], list[str], list[str]]:
+    """The only caller leaves before the holder answers; others come while the join is rolled back."""
+
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    space = dispatcher.space("task", BOB, text="the task")
+    left, cleaning, resume = threading.Event(), threading.Event(), threading.Event()
+    node = Joining(tmp_path / "joiner", {"node-c": _in_turn(_after(left, _serve_as(dispatcher, "node-c")),
+                                                         *[_serve_as(dispatcher, "node-c")] * 4)})
+    runtime = node.serving.runtime
+    close_temporary = runtime._close_temporary  # noqa: SLF001
+
+    def rolled_back(*args: Any, **kwargs: Any) -> Any:
+        if not cleaning.is_set():
+            cleaning.set()
+            assert resume.wait(WAIT_SECONDS)
+        return close_temporary(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_close_temporary", rolled_back)
+    joins = _join_questions(runtime, monkeypatch)
+    late: list[Any] = []
+    try:
+        first = _joined(runtime, space, 0.45)
+        assert first[2] == "join-orgfs", first
+        left.set()
+        assert cleaning.wait(WAIT_SECONDS)
+        callers = [threading.Thread(target=lambda timeout=timeout: late.append(_joined(runtime, space, timeout)))
+                   for timeout in timeouts]
+        for caller in callers:
+            caller.start()
+        _until(lambda: _aliases(runtime) == len(timeouts))
+        if expire:
+            for caller in callers:
+                caller.join(WAIT_SECONDS)
+        closer = threading.Thread(target=runtime.close) if closing else None
+        if closer is not None:
+            closer.start()
+            _until(lambda: runtime._lifecycle_closing)  # noqa: SLF001
+        resume.set()
+        for caller in callers:
+            caller.join(WAIT_SECONDS)
+        if closer is not None:
+            closer.join(WAIT_SECONDS)
+        else:
+            _until(lambda: space not in runtime._join_locks)  # noqa: SLF001
+        asked = list(joins)
+    finally:
+        left.set()
+        resume.set()
+        node.serving.close()
+        dispatcher.close()
+    again = Serving(tmp_path / "joiner")
+    try:
+        kept = [info.space_id for info in again.runtime.facade.spaces()]
+    finally:
+        again.close()
+    return late, asked, [space] if space in kept else []
+
+
+def _join_questions(runtime: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The holders that joins asked; the pulls of a space after it was joined are not counted."""
+
+    asked: list[str] = []
+    new_sync = runtime._new_sync  # noqa: SLF001
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        sync = new_sync(*args, **kwargs)
+        if kwargs.get("node_level") is False:
+            sync_from = sync.sync_from
+
+            def asking(holder: str, *more: Any, **options: Any) -> Any:
+                asked.append(holder)
+                return sync_from(holder, *more, **options)
+
+            sync.sync_from = asking
+        return sync
+
+    monkeypatch.setattr(runtime, "_new_sync", counted)
+    return asked
+
+
+def _aliases(runtime: Any) -> int:
+    authority = runtime._lifecycle_authority  # noqa: SLF001
+    with runtime._lifecycle_lock:  # noqa: SLF001
+        return sum(1 for row in authority.aliases.values() for item in row if item in authority.waiters)
+
+
+def _until(done: Callable[[], bool]) -> None:
+    end = time.monotonic() + WAIT_SECONDS
+    while not done():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def test_a_caller_that_comes_while_an_unwanted_join_is_rolled_back_gets_the_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    late, asked, kept = _late_callers(tmp_path, monkeypatch, (3.0,))
+    assert late == kept and len(kept) == 1
+    assert asked == ["node-c", "node-c"]
+
+
+def test_two_late_callers_give_one_join(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    late, asked, kept = _late_callers(tmp_path, monkeypatch, (3.0, 3.0))
+    assert late == kept * 2 and len(kept) == 1
+    assert asked == ["node-c", "node-c"]
+
+
+def test_a_late_caller_during_close_gets_an_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started = time.monotonic()
+    late, asked, kept = _late_callers(tmp_path, monkeypatch, (WAIT_SECONDS - 1,), closing=True)
+    assert len(late) == 1 and late[0][0] == "unavailable" and "closing" in late[0][3], late
+    assert late[0][2] is None, "it waited until its own limit"
+    assert time.monotonic() - started < WAIT_SECONDS
+    assert asked == ["node-c"] and kept == []
+
+
+def test_a_late_caller_whose_time_is_over_causes_no_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    late, asked, kept = _late_callers(tmp_path, monkeypatch, (0.3,), expire=True)
+    assert len(late) == 1 and late[0][2] == "join-orgfs", late
+    time.sleep(0.5)
+    assert asked == ["node-c"] and kept == []
+
+
+def test_a_question_cut_short_by_the_first_caller_is_asked_again_for_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        node = Joining(tmp_path / "joiner", {"node-c": _serve_as(dispatcher, "node-c")})
+        runtime = node.serving.runtime
+        new_sync = runtime._new_sync  # noqa: SLF001
+        reading, go = threading.Event(), threading.Event()
+
+        def blocked(*args: Any, **kwargs: Any) -> Any:
+            sync = new_sync(*args, **kwargs)
+            read = sync.host.read_vectors
+
+            def held(ids: Any) -> Any:
+                if not go.is_set():
+                    reading.set()
+                    assert go.wait(WAIT_SECONDS)
+                return read(ids)
+
+            sync.host.read_vectors = held
+            return sync
+
+        monkeypatch.setattr(runtime, "_new_sync", blocked)
+        try:
+            with background(lambda: _joined(runtime, space, 0.45)) as first:
+                assert reading.wait(WAIT_SECONDS)
+                second = threading.Thread(target=lambda: first.append(_joined(runtime, space, 3.0)))
+                second.start()
+                _until(lambda: _aliases(runtime) == 1)
+            go.set()
+            second.join(WAIT_SECONDS)
+        finally:
+            go.set()
+            node.serving.close()
+    finally:
+        dispatcher.close()
+    assert first[0][2] == "join-orgfs", first
+    assert first[1] == space, first
+
+
 RELEASED_ORG_JOIN_CODES = frozenset({
     "INVALID_ARGUMENT", "invalid-argument", "INVITE_MALFORMED", "INVITE_VERSION_UNSUPPORTED", "INVITE_DIGEST_MISMATCH",
     "INVITE_EXPIRED", "INVITE_INVALID", "MEMBER_CONFLICT", "INVITE_CONSUMED", "MEMBERSHIP_NOT_INITIALIZED",

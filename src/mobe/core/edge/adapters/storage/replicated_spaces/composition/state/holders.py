@@ -18,6 +18,17 @@
 #   moment.  A caller that left before it gets its timeout and the space is
 #   discarded, on disk too.  A caller that leaves after it gets its timeout,
 #   but the space stays joined and the next listing shows it.
+# - Lead ruling r3 item 3: a result reached because nobody waited is never
+#   given to a caller.  ``HolderRounds`` records that it gave up for that
+#   reason at every exit where no caller waits, and the join then raises
+#   ``JoinNotAwaited``.  The lifecycle dispatches the callers that came
+#   meanwhile again, after the cleanup.
+# - Lead ruling r3 item 3a: a question cut short by the callers' deadline is
+#   no answer of the holder.  When a caller with a later deadline waits by
+#   then, the same holder is asked again before the next one; when nobody
+#   waits, the join gives up as above.  Each repeat needs a strictly later
+#   deadline, so it ends; the limit that starts with the first busy answer is
+#   never reset.
 # - A device that does not hold the space, or cannot serve it now, answers
 #   since O2a; it was silent before.  For a join both still mean "no holder",
 #   which the org join repeats until its own limit.
@@ -36,6 +47,15 @@ BUSY_WAIT_SECONDS = 0.2
 BUSY_WAIT_LIMIT_SECONDS = 1.0
 
 _NO_HOLDER = frozenset({"no-holder-online", "unknown-space", "unavailable"})
+_BUSY_RANK = 2
+
+
+class JoinNotAwaited(OrgFsError):
+    """A join that ended because no caller waited for it any more."""
+
+    def __init__(self, space_id: str) -> None:
+        super().__init__("unavailable", {"spaceId": space_id, "reason": "caller-left",
+                                         "message": "no caller waits for the join any more"})
 
 
 def join_error_rank(error: OrgFsError) -> int:
@@ -80,55 +100,87 @@ class HolderRounds:
         self._deadline: float | None = None
         self._busy: list[str] = []
         self._final = False
+        self.unwaited = False
+        self._asked: tuple[float, bool] | None = None
+        self._cut = False
+        self._stopped = False
 
     def failed(self, holder: str, error: OrgFsError) -> None:
         """Note why ``holder`` did not serve the join."""
 
         rank = join_error_rank(error)
-        if rank == 2:
+        if self._asked is not None:
+            until, from_callers = self._asked
+            self._cut = from_callers and rank < _BUSY_RANK and time.monotonic() >= until
+        if rank == _BUSY_RANK:
             self._busy.append(holder)
             if self._deadline is None:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
-        self._final = self._final or rank > 2
+        self._final = self._final or rank > _BUSY_RANK
 
     def awaited(self) -> bool:
         """Whether a caller still waits: the commit point of a join."""
 
+        return not self._left()
+
+    def _left(self) -> bool:
+        """Whether no caller waits any more; recorded as the reason to give up."""
+
         until = self._callers()
-        return until is not None and until > time.monotonic()
+        if until is None or until <= time.monotonic():
+            self.unwaited = True
+        return self.unwaited
 
     def _until(self) -> float | None:
-        callers = self._callers()
-        if callers is None:
+        if self._left():
             return None
+        callers = self._callers()
         now = time.monotonic()
-        until = min(callers, now + JOIN_ROUND_TIMEOUT_SECONDS if self._deadline is None else self._deadline)
-        return until if until > now else None
+        limit = now + JOIN_ROUND_TIMEOUT_SECONDS if self._deadline is None else self._deadline
+        if callers is None or limit <= now:
+            return None
+        self._asked = (min(callers, limit), callers <= limit)
+        return self._asked[0]
+
+    def _ask(self, holder: str) -> Iterator[tuple[str, float]]:
+        """Ask ``holder``, again while a later caller outlasts a question its predecessor cut short."""
+
+        while True:
+            until = self._until()
+            if until is None:
+                self._stopped = True
+                return
+            self._cut = False
+            yield holder, until
+            if not self._cut:
+                return
 
     def __iter__(self) -> Iterator[tuple[str, float]]:
         for holder in self._holders:
-            until = self._until()
-            if until is None:
+            yield from self._ask(holder)
+            if self._stopped:
                 return
-            yield holder, until
         limit = BUSY_WAIT_SECONDS
         while self._busy and self._deadline is not None and not self._final:
             wait = random.uniform(0.0, limit)
             limit = min(2 * limit, BUSY_WAIT_LIMIT_SECONDS)
             if time.monotonic() + wait >= self._deadline or self._pause(wait):
+                self._left()
                 return
             again, self._busy = self._busy, []
             for holder in again:
-                until = self._until()
-                if until is None or self._final:
+                if self._final:
                     return
-                yield holder, until
+                yield from self._ask(holder)
+                if self._stopped:
+                    return
 
 
 __all__ = [
     "BUSY_WAIT_LIMIT_SECONDS",
     "BUSY_WAIT_SECONDS",
     "HolderRounds",
+    "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",
     "join_error_code",
     "join_error_rank",

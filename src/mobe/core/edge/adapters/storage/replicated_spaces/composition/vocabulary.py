@@ -109,6 +109,7 @@ class _LifecycleFailure:
 class _LifecycleOutcome:
     value: object = None
     error: _LifecycleFailure | None = None
+    unwaited: bool = False
 
 
 @dataclass(frozen=True, slots=True)

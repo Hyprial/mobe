@@ -200,6 +200,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding impor
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import (
     JOIN_ROUND_TIMEOUT_SECONDS,
     HolderRounds,
+    JoinNotAwaited,
     join_error_code,
     join_error_rank,
 )
@@ -931,8 +932,6 @@ class StateLifecycle:
                     ))
                     continue
                 if not asking.awaited():
-                    keep(OrgFsError("unavailable", {"spaceId": space_id, "reason": "caller-left",
-                                                    "message": "no caller waits for the join any more"}))
                     break
                 try:
                     info = self.facade.complete_join(
@@ -946,7 +945,7 @@ class StateLifecycle:
         finally:
             self._close_temporary(space_id, temporary)
         if result is None:
-            raise best
+            raise JoinNotAwaited(space_id) if asking.unwaited else best
         return result
 
     def _join_error(

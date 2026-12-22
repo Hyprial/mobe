@@ -14,6 +14,14 @@
 #   ``CLOSED``, whether at its first submit or from the deferred queue, is
 #   answered "effects are closed" together with every command waiting on it,
 #   and its ``running`` entry goes, so a later command is not parked on it.
+# - Lead ruling r3 item 3: a join that gave up because nobody waited
+#   (``unwaited``) settles none of its callers.  The commands that joined it
+#   meanwhile are dispatched again in the same completion turn, after its
+#   cleanup: the first runs, the rest become its aliases, each with its own
+#   deadline.  One whose caller is gone or whose time is over is dropped; it
+#   ends with its own timeout.  While closing they are answered with the
+#   closing error.  The first join is complete by then, so no two joins of
+#   one space run at once.
 from __future__ import annotations
 
 
@@ -37,6 +45,7 @@ from mobe.kernel import EffectCompleted, EffectRequest
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import OrgFsError, SpaceInfo
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import JoinNotAwaited
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _CheckoutSpace, _DirectoryCallOperation, _JoinSpace, _LifecycleAuthority, _LifecycleCommand, _LifecycleFailure, _LifecycleOutcome, _LifecycleWaiter, _MeshCreation, _OpenSpaceMesh, _SpaceResourceHandle
@@ -153,7 +162,8 @@ class RuntimeLifecycle:
                         else str(error)
                     ),
                     frozen,
-                )
+                ),
+                unwaited=isinstance(error, JoinNotAwaited),
             )
         finally:
             self._lifecycle_context.running = False
@@ -177,8 +187,15 @@ class RuntimeLifecycle:
                     key = _coalescing_key(current.operation)
                     if key is not None and authority.running.get(key) == command.operation_id:
                         authority.running.pop(key, None)
+            outcome = command.result
+            if isinstance(outcome, _LifecycleOutcome) and outcome.unwaited:
+                again = self._join_again(authority, waiter, aliases)
+                authority.effects.acknowledge(command.operation_id, command.generation)
+                for call in again:
+                    self._on_lifecycle_command(call)
+                self._pump_lifecycle(authority)
+                return
             if waiter is not None:
-                outcome = command.result
                 if isinstance(outcome, _LifecycleOutcome):
                     waiter.value = outcome.value
                     waiter.error = outcome.error
@@ -188,7 +205,6 @@ class RuntimeLifecycle:
                     )
                 waiter.done.set()
             if aliases:
-                outcome = command.result
                 for alias_id in aliases:
                     with self._lifecycle_lock:
                         alias_waiter = authority.waiters.pop(alias_id, None)
@@ -240,6 +256,35 @@ class RuntimeLifecycle:
             ]
             self._fail_closed_command(authority, command)
 
+
+    def _join_again(
+        self, authority: _LifecycleAuthority, waiter: _LifecycleWaiter | None, aliases: tuple[str, ...],
+    ) -> list[_LifecycleCommand]:
+        """The commands of callers that came after a join gave up for want of one; see the header."""
+
+        closing_error = _LifecycleFailure("OrgFsError", "unavailable", "directory lifecycle is closing", ())
+        settle: list[_LifecycleWaiter] = []
+        again: list[_LifecycleCommand] = []
+        now = time.monotonic()
+        with self._lifecycle_lock:
+            closing = self._lifecycle_closing or self._closed_event.is_set()
+            if closing and waiter is not None:
+                settle.append(waiter)
+            for alias_id in aliases:
+                call = authority.commands.pop(alias_id, None)
+                alias_waiter = authority.waiters.get(alias_id)
+                if closing:
+                    authority.waiters.pop(alias_id, None)
+                    if alias_waiter is not None:
+                        settle.append(alias_waiter)
+                elif call is not None and alias_waiter is not None and alias_waiter.deadline > now:
+                    call = _LifecycleCommand(alias_id, authority.generation, call.operation)
+                    authority.commands[alias_id] = call
+                    again.append(call)
+        for settled in settle:
+            settled.error = closing_error
+            settled.done.set()
+        return again
 
     def _fail_closed_command(self, authority: _LifecycleAuthority, command: _LifecycleCommand) -> None:
         """Answer a command the closed effect lane refused, and every command waiting on it."""
