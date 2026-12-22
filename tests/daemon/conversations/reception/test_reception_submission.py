@@ -421,10 +421,18 @@ async def test_only_the_named_reception_session_can_consume_the_managed_tool(sub
     session = "verified-entry" if named else p.s.boot.caller("alpha")["sessionRef"]
     original = app._worker_session_ref
     monkeypatch.setattr(app, "_worker_session_ref", lambda actor: session if actor == caller else original(actor))
+
+    def deliver(message):
+        p.s.delivered.append(message)
+        app._inbox.receive(message)
+        return True
+
+    monkeypatch.setattr(app._local_delivery, "deliver", deliver)
     p.submit()
     key = p.grant()
     message, = p.s.delivered
-    assert message.recipient == p.agent and message.message_id == key
+    assert not app._inbox.has_fetched(key)
+    assert p.s.review()[0]["recipient"] == p.agent
     if named:
         with pytest.raises(DaemonRequestError):
             p.execute(key)
@@ -436,11 +444,41 @@ async def test_only_the_named_reception_session_can_consume_the_managed_tool(sub
         await session_client.initialize()
         params = {"messageId": key, "conversationId": p.s.root}
         tool = "harness_admit_member"
+        assert (await session_client.call_tool(tool, params)).is_error
+        batch = await session_client.call_tool("harness_read", {})
+        assert not batch.is_error
+        item, = batch.structured_content["items"]
+        assert item["messageId"] == message.message_id == key
+        assert item["conversationId"] == "admission-" + key
+        assert message.recipient == caller and app._inbox.has_fetched(key)
+        if named:
+            assert not app._inbox.pending_messages(p.agent)
         assert (await session_client.call_tool(tool, {**params, "messageId": p.op})).is_error
         assert p.status()["phase"] == "approved"
         result = await session_client.call_tool(tool, params)
         assert not result.is_error, (result.content, bridge.calls)
         assert p.status()["phase"] == "consumed"
         assert (await session_client.call_tool(tool, params)).is_error
-    assert [op for op, _ in bridge.calls] == [ADD] * 3
+        ack = await session_client.call_tool("harness_ack", {"messageId": key})
+        assert not ack.is_error and not app._inbox.pending_messages(caller)
+    assert [op for op, _ in bridge.calls] == [ADD, "message.pending.batch", ADD, ADD, ADD, "message.ack"]
     assert p.d.r.log.read_status(p.s.root).state.member("user:guest")
+
+
+@pytest.mark.parametrize("change", [
+    {"payload": b'{"message":"other"}'}, {"conversation_id": "another"}, {"summary": "other"},
+    {"idempotency_key": "other"}, {"origin_node": "another"},
+])
+def test_fetched_preapproval_must_match_the_bound_original(submission, monkeypatch, change):
+    from dataclasses import replace
+
+    p = submission
+    forward = p.s.boot.app._local_delivery.deliver
+    monkeypatch.setattr(p.s.boot.app._local_delivery, "deliver", lambda message: forward(replace(message, **change)))
+    p.submit()
+    key = p.grant()
+    assert p.s.boot.app._inbox.has_fetched(key)
+    with pytest.raises(DaemonRequestError):
+        p.execute(key)
+    assert p.status()["phase"] == "approved"
+    assert not p.d.r.log.read_status(p.s.root).state.member("user:guest")

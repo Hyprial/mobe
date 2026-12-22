@@ -4,13 +4,15 @@ Only GroupChannel can supply an authenticated request. The canonical private
 message is released to its named receptionist after review. The group log is
 the commit witness: an interrupted transaction reconciles its deterministic
 entry before considering another execution. Never infer a route from an old DM.
-Execution requires the fetched and pending original delivery in the local inbox.
+Execution requires a fetched, pending copy of the exact preapproval. Only its
+local inbox address follows the verified worker. The proof and membership
+always refer to the registered Agent.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import json
 import re
@@ -158,13 +160,18 @@ def _prepare(app, log, key, root, phase):
     return row, pending, original, read, matches, worker
 
 
+def _delivery(original, worker):
+    """Use the current entry's own inbox without expanding its read permissions."""
+    return replace(original, recipient=worker) if worker else original
+
+
 def _review(app, exchange, params, manager):
     root, action = params["conversationId"], params["action"]
     log = exchange.local()
     items = []
     release = None
     if action == "approve":
-        expected, current, original, snapshot, _, _ = _prepare(app, log, params["request"], root, "pending")
+        expected, current, original, snapshot, _, worker = _prepare(app, log, params["request"], root, "pending")
     with _store(app) as db:
         read = log.read_status(root)
         if read.pending or read.group_id or read.state.created_by != manager:
@@ -186,7 +193,7 @@ def _review(app, exchange, params, manager):
                     raise PermissionError
                 reviewed = _now()
                 current.review(manager, revoke=False, at=reviewed)
-                phase, release = "approved", original
+                phase, release = "approved", _delivery(original, worker)
             elif action == "revoke":
                 if phase not in ("pending", "approved"):
                     raise PermissionError
@@ -234,10 +241,8 @@ def _fetched(app, original):
     inbox = app._inbox
     key = original.message_id
     current = next((msg for msg in inbox.pending_messages(original.recipient) if msg.message_id == key), None)
-    if (current is None or not inbox.has_fetched(key) or current.idempotency_key != original.idempotency_key
-            or current.created_at_ms != original.created_at_ms):
+    if current != original or not inbox.has_fetched(key):
         raise PermissionError
-    return current
 
 
 def execute(app, params, trusted_origin):
@@ -257,16 +262,18 @@ def execute(app, params, trusted_origin):
             actor = pending.receptionist
         if not actor:
             raise PermissionError
-        current = _fetched(app, original)
+        delivery = _delivery(original, worker)
+        _fetched(app, delivery)
         grant = pending.review(pending.manager, revoke=False, at=expected["decision"])
-        _, entry = admission.execute(app, {key: grant}, actor, pending.receipt, current, read,
+        _, entry = admission.execute(app, {key: grant}, actor, pending.receipt, original, read,
                                      matches=matches, now=_now())
         with _store(app) as db:
             row = db.execute("SELECT * FROM approvals WHERE request=? AND root=?", (key, root)).fetchone()
             latest = log.read_status(root)
             if (row != expected or _witness(db, row, latest) != "approved" or latest != read
-                    or not row["decision"] <= _now() < row["decision"] + 60_000 or _fetched(app, original) != current):
+                    or not row["decision"] <= _now() < row["decision"] + 60_000):
                 raise PermissionError
+            _fetched(app, delivery)
             after = requests._write_read(log, root, [entry], complete=True, expected_entries=read.entries)
             if dict(after.state.join_ids).get(grant.target) != entry.entry_id:
                 raise requests._unavailable()
