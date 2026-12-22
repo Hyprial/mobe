@@ -100,6 +100,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           <div className="org-dialog__preview">
             <h3 ref={title} tabIndex={-1}>
               核对组织 <bdi>{preview.name}</bdi>
+              <span>当前账号 <bdi>{controller.accountName}</bdi></span>
               <span>目录 ID <bdi dir="ltr">{preview.spaceId}</bdi></span>
             </h3>
             {controller.deviceOnly ? (
@@ -166,9 +167,10 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
 }
 
 /** The `org-dialog` modal wired to the shell. */
-export function OrgDialogScreen({ shell, initialMode }: {
+export function OrgDialogScreen({ shell, accountName, initialMode }: {
   readonly shell: OrgEntryShell;
+  readonly accountName: string | null;
   readonly initialMode?: OrgDialogMode;
 }) {
-  return <OrgDialogView controller={useOrgDialog(shell, initialMode)} />;
+  return <OrgDialogView controller={useOrgDialog(shell, accountName, initialMode)} />;
 }
