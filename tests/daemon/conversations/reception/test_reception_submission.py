@@ -287,7 +287,7 @@ def test_application_before_confirmation_is_discarded_not_buffered(submission):
                    client=profile["binding"]["client"], confirmation=p.op, ack=uuid4().hex)
     assert not p.receive(p.d.r.route, p.s.root, "reception-apply", payload)
     assert not p.s.review() and not p.s.delivered
-    p.d.member.ask(p.d.route, p.agent, "confirm", {
+    p.d.member.query_peer(p.d.route, p.agent, "confirm", {
         "id": p.op, "text": "确认", "at": authority._now(), "client": payload["client"],
         "version": profile["binding"]["version"], "ref": row["ref"], "request": payload["request"],
     })

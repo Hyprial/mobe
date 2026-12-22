@@ -21,14 +21,14 @@ def dialog(reception):
     agent = r.address
 
     def probe():
-        return member.ask(route, agent, "probe", {})["version"]
+        return member.query_peer(route, agent, "probe", {})["version"]
 
     def packet(text, previous=None, **changes):
         return {**dict(text=text, id=uuid4().hex, at=authority._now(), client=client,
                        version=probe(), previous=previous), **changes}
 
     def send(data):
-        return member.ask(route, agent, "message", data)
+        return member.query_peer(route, agent, "message", data)
 
     def say(text, previous=None):
         return send(packet(text, previous))
@@ -43,7 +43,7 @@ def test_available_only_while_published_never_lists_root_or_settings(dialog):
     d = dialog
     assert d.probe() is None
     version = d.r.configure()
-    available = d.member.ask(d.route, d.agent, "probe", {})
+    available = d.member.query_peer(d.route, d.agent, "probe", {})
     assert set(available) == {"version"} and len(available["version"]) == 64
     assert version not in str(available) and d.s.root not in str(available)
     d.r.live.clear()
