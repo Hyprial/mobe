@@ -113,7 +113,12 @@ class ProcessFileLock:
         return fd if isinstance(fd, int) and fd >= 0 else None
 
     def inherit_kwargs(self) -> dict[str, tuple[int, ...]]:
-        """Keyword arguments for ``subprocess`` so a POSIX child inherits this lock."""
+        """Keyword arguments for ``subprocess`` so a POSIX child inherits this lock.
+
+        Wait for the child before calling ``release()``: parent and child share one
+        lock, so releasing it here also frees it for a child that is still running.
+        Only the death of this process leaves the lock with the child.
+        """
         fd = self.inheritable_fd()
         return {"pass_fds": (fd,)} if fd is not None else {}
 
