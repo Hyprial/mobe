@@ -420,7 +420,7 @@ def test_declared_generated_patch_uses_reproduction_evidence(monkeypatch, verifi
     generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
     aligned = {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
 
-    def model(_policy, content):
+    def model(_policy, content, **_):
         assert verified
         assert [json.loads(change)[1] for change in json.loads(content)['changes']] == [source['filename']]
         return aligned
