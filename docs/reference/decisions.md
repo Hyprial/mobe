@@ -96,6 +96,7 @@
 | <a id="d-interactive"></a>交互会话自登记、旧启动方法与会话 effect 表 | 2026-12-09 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 被 [交互成员由 daemon 创建和监督，载体经成员 relay 上报](#d-member) 取代 | session.*、交互场景 | 四个跑者仍读恒空数组，升级老端断言保留 |
 | <a id="d-member"></a>交互成员由 daemon 创建和监督，载体经成员 relay 上报 | 2026-12-09 | [现行契约](../../contract/daemon-lifecycle/interactive-turn-refresh.md) | 生效中 | 成员启动、turn 回执 | S10 终端驱动迁移另验，KP-307 不恢复旧数组 |
 | <a id="d-pty"></a>旧 PTY 连接器与 ConPTY 传输 | UNKNOWN | [变更记录 L394](../../CHANGELOG.md#L394) | 已退役 | HarnessLauncher | 保留现有成员终端与真实终端测试 |
+| <a id="d-agent-destroy-resumable"></a>删除 Agent 先保存计划再清理。清理期间显示“正在删除”、拒收新消息、占住名字。重启后自动续一次，之后由用户用同一命令继续。对不上的残留记录后跳过 | 2026-12-22 | #1899、#1902、[中断后继续删除 Agent](../design/agent-destroy-resumable-2026-12-22.md) | 设计阶段，待负责人批准，待 #1903 实现 | Agent 注册表、收件、定时任务、CLI 与 GUI | 迟到写入落到同名新 Agent 的问题现在就有，放到第二步。同名创建的参数重放另见 #1894 |
 | <a id="d-frozen-name"></a>已销毁 agent 的名字冻结账本 | 2026-11-19 | [变更记录 L356](../../CHANGELOG.md#L356) | 已退役 | 注册表、命名 | 名字可复用，身份不可继承 |
 | <a id="d-gateway"></a>旧会员模型网关 | 2026-12-05 | [设计记录](../design/design-model-router-integration-2026-10-09.md) | 已退役 | 旧网关服务 | 本机 Magpie 和服务暴露类别仍有效 |
 | <a id="d-provider-cli"></a>mobe user provider 命令组 | 2026-12-08 合入 | [迁移与操作](../guides/migration-provider-magpie.md) | 已退役 | CLI | 使用顶层 mobe provider，保留 user.provider.* 请求 |
