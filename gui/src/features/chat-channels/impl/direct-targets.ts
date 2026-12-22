@@ -75,7 +75,7 @@ export function targetOf(row: ConnectedChatTargetRow): SessionTarget {
   const person = row.targetKind === 'user';
   return {
     id: row.targetUri,
-    ...(person ? { orgs: row.orgs } : { agentId: row.agentId }),
+    ...(person ? { orgs: row.orgs } : { agentId: row.agentId, ...(row.orgs ? { orgs: row.orgs } : {}) }),
     kind: person ? 'human' : 'agent',
     displayName: agentTargetDisplayName(row),
     role: person ? '成员' : row.targetUri,

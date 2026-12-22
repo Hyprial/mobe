@@ -25,6 +25,7 @@ import { useMemo } from 'react';
 import {
   ClientError,
   MethodRefusedError,
+  accessRefusal,
   assertMethodAvailable,
   methodRefusal,
   type MethodAccess,
@@ -76,6 +77,7 @@ export interface GroupMemberCandidate {
 }
 
 export interface GroupAdminApi {
+  readonly reception?: GeneratedClient['conversations']['reception'];
   readonly admission?: GeneratedClient['conversations']['admission'];
   createGroup(params: {
     readonly title: string;
@@ -280,6 +282,11 @@ export function createGroupAdminApiFromClient(
   access?: MethodAccess,
 ): GroupAdminApi {
   return {
+    ...(client.conversations?.reception && (!access || accessRefusal(access, 'conversations.reception') === null)
+      ? { async reception(params, options) {
+        assertMethodAvailable(access, 'conversations.reception', params);
+        return client.conversations!.reception(params, options);
+      } } : {}),
     async admission(params, options) {
       if (!client.conversations?.admission) throw new MethodRefusedError('conversations.admission', 'GUI_CAPABILITY_UNAVAILABLE');
       assertMethodAvailable(access, 'conversations.admission', params);

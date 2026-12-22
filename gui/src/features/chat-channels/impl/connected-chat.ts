@@ -26,16 +26,16 @@ import type { ConversationMessage } from '../../../state/gui-view-model';
 import type { ConnectedChatPort, ConnectedChatEntry, ConnectedChatSnapshot } from './connected-chat-types';
 export type { ConnectedChatPort, ConnectedChatEntry, ConnectedChatSnapshot, ConnectedChatOperation } from './connected-chat-types';
 import {
-  CHAT_SEND_PENDING_NOTICE,
   CHAT_SEND_UNKNOWN_NOTICE,
   isCanonicalAgentUri,
   isChatSendMethodRefused,
+  type ChatSendOutcome,
 } from './daemon-api';
 import type { HistoryPage } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryQuery } from './history-progress';
 import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefresh } from './history-queue';
 import { refreshHistory } from './history-read';
-import { appendReceipt, pendingMessage } from './pending-message';
+import { appendReceipt, heldByAbandonedKey, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
 import { documentKey, readDirectoryPages } from './directory/pages';
 import { sendSessionsFromMessages } from './send-session-selection';
@@ -68,13 +68,6 @@ function failureText(error: unknown): string {
     return requestId ? `${error.code}（请求 ${requestId}）` : error.code;
   }
   return error instanceof Error && error.message ? error.message : '读取失败';
-}
-
-/** Local state that exists only because the tab still held the operation key. */
-function heldByAbandonedKey(entry: ConnectedChatEntry): boolean {
-  if (entry.operation?.status === 'unknown') return true;
-  return entry.operation?.status === 'not-sent'
-    && entry.operation.error === CHAT_SEND_PENDING_NOTICE;
 }
 
 type Directory = Pick<ConnectedChatSnapshot, 'participant' | 'sessions' | 'groups' | 'groupsUnknown'>;
@@ -579,6 +572,7 @@ export class ConnectedChatController {
 
   async send(
     targetId: string, text: string, options?: { readonly kind?: 'message' | 'recap'; readonly tags?: readonly string[] },
+    classify?: () => Promise<ChatSendOutcome | null>,
   ): Promise<void> {
     const send = this.port.send;
     const entry = this.snapshot.entries[targetId] ?? EMPTY_ENTRY;
@@ -595,7 +589,12 @@ export class ConnectedChatController {
     const previousStatus = entry.operation?.status;
     this.entry(targetId, { pendingMessage: pending, operation: { targetId, requestId: pending.id, status: 'in-flight', canRetry: false }, notice: undefined });
     const settleDraft = conversationId ? this.port.draftStore?.sending(['direct', targetId, conversationId]) : undefined;
-    const outcome = await send.send({
+    const reception = classify ? await classify() : null;
+    const changed = classify && !reception && (this.port.isCurrentSession?.() === false
+      || this.snapshot.activeTargetId !== targetId || this.snapshot.entries[targetId]?.operation?.requestId !== pending.id);
+    const outcome: ChatSendOutcome = changed
+      ? { status: 'not-started', reason: 'target-not-canonical', notice: '会话已变化，本次未发送。' }
+      : reception ?? await send.send({
       to: [targetId], message: text,
       ...(conversationId === null ? {} : { conversationId }), ...(kind ? { kind } : {}), ...(tags ? { tags } : {}),
     });
@@ -603,7 +602,7 @@ export class ConnectedChatController {
     if (this.port.isCurrentSession?.() === false) return;
     if (this.port.targets && !this.knownTarget(targetId)) return;
     const dispatch = this.snapshot.entries[targetId];
-    if (outcome.status === 'unknown') {
+    if (!reception && outcome.status === 'unknown') {
       this.pendingOwner = targetId;
       this.update({ recoveryPending: true });
     }
@@ -648,7 +647,12 @@ export class ConnectedChatController {
       });
       this.update(clearAcceptedDraft(this.snapshot, submitted, targetId));
       if (waiting && this.snapshot.activeTargetId === targetId) void this.refresh();
-      if (rereads && this.snapshot.activeTargetId === targetId) void this.refresh(true);
+      if ((rereads || (reception && !waiting)) && this.snapshot.activeTargetId === targetId) void this.refresh(true);
+      return;
+    }
+    if (reception?.status === 'unknown') {
+      this.entry(targetId, { pendingMessage: undefined, operation: undefined, notice: reception.notice });
+      this.update(clearAcceptedDraft(this.snapshot, submitted, targetId));
       return;
     }
     if (isChatSendMethodRefused(outcome)) {
