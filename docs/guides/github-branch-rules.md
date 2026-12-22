@@ -53,8 +53,8 @@ New ruleset → Import a ruleset 逐个导入。
 
 | 文件 | 对象 | 规则 |
 | --- | --- | --- |
-| `dev.json` | `dev` | 只能经 PR 合入，1 个批准，有新提交时旧批准失效，评审对话须全部解决，必需检查 `gate`、`no-new-blocking-waits`、`contributing-rules`，禁止强推与删除 |
-| `main.json` | `main` | 必需检查只有 `gate`，另加 code owner 批准，其他同上 |
+| `dev.json` | `dev` | 只能经 PR 合入，常规批准数为 0，有新提交时旧批准失效，评审对话须全部解决，必需检查 `gate`、`no-new-blocking-waits`、`contributing-rules`，禁止强推与删除 |
+| `main.json` | `main` | 需要 1 个批准，要求 code owner 批准，必需检查只有 `gate`，其他同上 |
 | `version-tags.json` | `v*` tag | 创建、移动、删除都只允许组织管理员（版本 tag 不可变） |
 | `track-tags.json` | `stable`、`nightly`、`internal` tag | 创建、移动、删除只允许组织管理员 |
 
@@ -70,10 +70,10 @@ New ruleset → Import a ruleset 逐个导入。
 
 ## 需要先知道的后果
 
-- **每个 PR 都要另一个有写权限的账号批准。** 内部仓库此前是 0 个必需批准。作者不能批准
-  自己的 PR；如果多个 agent 共用一个 GitHub 账号（规划 D7 的基线），它们之间也不能互相
-  批准，批准必须来自人或另一个账号。若这会卡住日常节奏，把 `dev.json` 里的
-  `required_approving_review_count` 改为 0，保留其余规则。
+- **`dev` 的常规合并无需另一个账号批准。** `required_approving_review_count` 为 0，
+  仍须按 [合入流程](../../CONTRIBUTING.md#提交与-pull-request) 确认当前提交、通过三项必需检查并解决全部评审对话。
+  常规合并不使用管理员绕过。只有负责人在该 PR 上书面批准时才可强制合入。
+  `main` 仍要求有写权限的其他账号批准。
 - **`gate` 是必需检查。** 它由 `.github/workflows/gate.yml` 提供。在该 workflow 合入 `dev`
   且变绿之前导入 `dev.json`，所有 PR 都无法合并。
 - 切换时迁来的 PR 分支没有这个 workflow，需要先合入最新的 `dev` 才会产生 `gate` 检查。

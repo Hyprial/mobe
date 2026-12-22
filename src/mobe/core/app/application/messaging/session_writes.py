@@ -62,7 +62,7 @@ class _SessionWrites:
         self._principal(actor)
         params = {"from": actor, "conversationId": conversation_id, "limit": 100}
         while True:
-            page = self.app._ipc_conversations_history("conversations.history", params, "daemon")
+            page = self.app.read_conversation_history("conversations.history", params, "daemon")
             if page["pageCompleteness"] != "complete":
                 raise SessionPluginTransientError("conversation is incomplete")
             yield from page["entries"]
@@ -143,7 +143,7 @@ class _SessionWrites:
         if not is_group_id_segment(conversation_id):
             head = self._direct(agent_id, conversation_id)
             params.update(to=[head.peer], conversationId=head.legacy_conversation_id)
-        result = self.app._ipc_message_send("message.send", params, "daemon", recorded_message_id=block_id)
+        result = self.app.submit_message("message.send", params, "daemon", recorded_message_id=block_id)
         if result["messageId"] != block_id:
             raise SessionPluginTransientError("post did not retain the plugin block id")
         mark_session_block(

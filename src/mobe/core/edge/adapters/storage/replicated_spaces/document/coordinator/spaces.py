@@ -206,6 +206,17 @@ class StateSpaces:
                 "unavailable",
                 {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
             )
+        room = self.space_room
+        if room is not None:
+            room.reserve_space_room(space_id)
+        try:
+            return self._write_new_space(space_id, name)
+        except BaseException:
+            if room is not None:
+                room.release_space_room(space_id)
+            raise
+
+    def _write_new_space(self, space_id: str, name: str) -> SpaceInfo:
         created_at = timestamp()
         info = SpaceInfo(space_id, name, self.author, created_at)
         registry = DocRegistry(
@@ -856,8 +867,13 @@ class StateSpaces:
         view = AdmissionViewOf(self, space)
         snapshot = self._registry(space.info.space_id).admission_snapshot
         if snapshot is None:
-            return view, ProtectionPolicy.from_view(view)
-        return view, ProtectionPolicy.from_view(view, documents=snapshot.documents, sections=snapshot.sections)
+            return view, ProtectionPolicy.from_view(view, path_rules=self._path_rules)
+        return view, ProtectionPolicy.from_view(
+            view,
+            documents=snapshot.documents,
+            sections=snapshot.sections,
+            path_rules=self._path_rules,
+        )
 
     def _check_row_write(self, space: _Space, node: _Node, extra_paths: tuple[str, ...] = ()) -> None:
         view, policy = self._write_view(space)

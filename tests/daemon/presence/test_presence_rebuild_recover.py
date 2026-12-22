@@ -32,6 +32,7 @@ from mobe.core.edge.adapters.transport.transport import (
     TransportSample,
 )
 from mobe.core.edge.adapters.transport.transport.zenoh import presence as presence_module
+from tests.support.actor_hosts import new_actor_host
 
 
 RECIPIENT = "agent:owner:node-b:worker"
@@ -167,6 +168,7 @@ def test_remote_outbox_recovers_after_rebuild_misses_presence(tmp_path) -> None:
         router,
         RecipientReader(),
         directory.presence_projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
         clock_ms=lambda: 2,
     )

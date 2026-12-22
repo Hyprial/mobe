@@ -78,6 +78,40 @@ def test_the_handler_only_calls_its_port_member(method, params, member, args, kw
     assert calls == [(args, kwargs)]
 
 
+@pytest.mark.parametrize(
+    ("method", "params", "member", "argument"),
+    [
+        ("agent.destroy.preview", {"name": "a"}, "agent_destroy_preview", "a"),
+        ("agent.destroy", {"operationId": "preview-1"}, "agent_destroy", {"operationId": "preview-1"}),
+    ],
+)
+def test_destroy_handler_forwards_confirmation_context(method, params, member, argument) -> None:
+    calls = []
+    result = {"ok": True}
+
+    class Directory:
+        def get(self, name):
+            return None
+
+    class Port(FakeAgentPort):
+        @property
+        def agents(self):
+            return Directory()
+
+    def record(self, spec, value, *, caller, session):
+        calls.append((spec, value, caller, session))
+        return result
+
+    port = type("Port", (Port,), {member: record})()
+    binding = METHOD_REGISTRY.get(method)
+    assert binding is not None
+    assert {"owner", "epoch"} <= set(vars(AgentPort))
+    assert binding.preauthorize is not None
+    binding.preauthorize(port, params, trusted_message_origin="ipc")
+    assert binding.handler(port, params, trusted_message_origin="ipc") is result
+    assert calls == [(binding.spec, argument, "user:owner", "ipc:epoch")]
+
+
 def test_the_rename_handler_answers_with_the_snapshot_status() -> None:
     calls: list[tuple[Any, ...]] = []
 

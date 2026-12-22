@@ -1,6 +1,6 @@
 # 账号核验邀请在提交申请前核对组织
 
-当前状态：未实现
+当前状态：未实现，不再按本文启用。2026-12-22 起账号核验邀请改为[登录后直接加入](org-rejoin-after-removal-2026-12-22.md)，加入前显示组织名留给 #1715
 
 #1132 的补充设计，设计子项 #1714，实现子项 #1715。沿用[共享交互](invite-org-preview.md)、
 [预览和确认契约](../../contract/org-network/invite-preview.md)与[新设备准入](../reference/decisions.md#d-org-device-admission)。

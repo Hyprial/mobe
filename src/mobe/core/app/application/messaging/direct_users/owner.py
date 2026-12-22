@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import secrets
@@ -15,14 +16,16 @@ from mobe.core.domain.messaging.interface import (
     decode_delivery_frame, encode_delivery_frame,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import EncryptionKey, UserKey, machine_fingerprint
 from mobe.kernel import (
-    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, is_group_id_segment, reply_message_id,
+    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, is_agent_id_segment, is_group_id_segment,
+    parse_agent_uri, reply_message_id,
 )
 
-from . import owner_history
+from . import _prune_owner_route_state, _trace_route, owner_history
 from .owner_channel import Challenges, Link, canonical, digest, packet, require
-from .peer import _published, routes_for
+from .peer import _published, _registered, routes_for
 
 FAILURES = (
     OrgFsError, InboxAuthorityUnavailable, DaemonRequestError, UserKey.Error, OSError,
@@ -123,6 +126,48 @@ def _check_reply(link, item, reply):
     )
 
 
+class ReturnRefused(ValueError):
+    """Carries one closed category for the local log."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _refuse_unless(condition, reason):
+    if not condition:
+        raise ReturnRefused(reason)
+
+
+@dataclass
+class _Waiting:
+    """Replies of one route that the peer has not confirmed, by arrival position.
+
+    ``cursor`` is the stored progress and ``seen`` the last position read. Half
+    of a turn is kept for the replies tried longest ago and the rest goes to new
+    ones first, so neither can hold back the other. The query leaves out replies past
+    the hold window, so a reply read earlier has to be retired here.
+    """
+
+    space: str
+    cursor: int
+    seen: int
+    rows: dict = field(default_factory=dict)
+    tried: dict = field(default_factory=dict)
+    failed: dict = field(default_factory=dict)
+    link_failure: str | None = None
+    turn: int = 0
+
+    def next_turn(self):
+        new = sorted(position for position in self.rows if position not in self.tried)
+        again = sorted(self.tried, key=lambda position: (self.tried[position], position))
+        return (again[:8] + new + again[8:])[:16]
+
+    def drop(self, position):
+        for known in (self.rows, self.tried, self.failed):
+            known.pop(position, None)
+
+
 class OwnerExchange:
     """A background reader of committed rows. Peer progress contains no message text."""
 
@@ -132,6 +177,9 @@ class OwnerExchange:
         self.stop = threading.Event()
         self.challenges = Challenges()
         self.scans = {}
+        self.returns = {}
+        self.delivered = {}
+        self._returns_generation = None
         self._spaces = {}
         self._spaces_lock = threading.Lock()
         self._progress = None
@@ -227,7 +275,7 @@ class OwnerExchange:
                 continue
             self._recheck(link)
             return answer
-        raise ValueError("missing authenticated answer")
+        raise ReturnRefused("no_answer_from_peer")
 
     def _send(self, link, purpose, item, body):
         offer = {
@@ -246,6 +294,48 @@ class OwnerExchange:
         if self._progress is None:
             self._progress = self.direct.access.progress()
         return self._progress
+
+    def _return_reason(self, error):
+        if isinstance(error, ReturnRefused):
+            return error.reason
+        if isinstance(error, (OSError, OrgFsError, InboxAuthorityUnavailable, sqlite3.Error)):
+            return "unavailable"
+        if isinstance(error, (UserKey.Error, DaemonRequestError, HandoffError)):
+            return "encryption_or_login"
+        return "refused"
+
+    def _advance_returns(self, scope, waiting, pending):
+        """Store progress up to the first reply still waiting; its pending mark stays with it."""
+        head = min(waiting.rows, default=None)
+        cursor = waiting.seen if head is None else head - 1
+        kept = pending if pending is not None and json.loads(pending)[0] == head else None
+        if cursor != waiting.cursor:
+            with self._store().transaction() as rows:
+                rows.put("owner_progress", scope, cursor, kept)
+            waiting.cursor = cursor
+        return kept
+
+    def _outgoing(self, link, mid, original, sender_digest):
+        app, route = self.app, link.route
+        reply, question = app._inbox.retained_body(mid), app._inbox.retained_body(original)
+        _refuse_unless(question is not None and question.origin_node == link.remote, "original_question_missing")
+        _refuse_unless(reply is not None and digest(reply.payload) == sender_digest, "body_changed_or_released")
+        address = parse_agent_uri(reply.sender)
+        _refuse_unless(address and is_agent_id_segment(address[2]), "agent_not_id_form")
+        _refuse_unless(_registered(app, reply.sender), "agent_not_registered")
+        _refuse_unless(
+            reply.origin_node == app.node_id and _published(app, route, reply.sender, incoming=False),
+            "agent_not_published",
+        )
+        item = {
+            "agent": reply.sender, "conversation": reply.conversation_id, "messageId": mid,
+            "original": original, "question": digest(question.payload),
+        }
+        try:
+            _check_reply(link, item, reply)
+        except FAILURES as error:
+            raise ReturnRefused("reply_invalid") from error
+        return item, encode_delivery_frame(reply)
 
     def _returns(self, route):
         app = self.app
@@ -267,55 +357,110 @@ class OwnerExchange:
                     rows.put("owner_progress", scope, cursor, None)
                     state = (cursor, None)
             cursor, pending = state or (0, None)
-        records = app._inbox.owner_returns(
-            user=canonical_user_uri(route.local["uid"]), local=app.node_id, peer=remote, after=cursor,
-            since=time.time_ns() // 1_000_000 - DEFAULT_HOLD_TTL_MS,
-        )
-        if not records:
-            return
-        link = _link(self.direct, route)
-        blocked = False
-        for position, mid, original, sender_digest in records:
+        if generation != self._returns_generation:
+            self.returns, self.delivered, self._returns_generation = {}, {}, generation
+        waiting = self.returns.get(scope)
+        if waiting is None or waiting.cursor != cursor:
+            waiting = self.returns[scope] = _Waiting(route.view["spaceId"], cursor, cursor)
+        self._read_returns(route, waiting)
+        pending = self._advance_returns(scope, waiting, pending)
+        waiting.link_failure = None
+        if not waiting.rows:
+            return waiting
+        try:
+            link = _link(self.direct, route)
+        except FAILURES as error:
+            waiting.link_failure = self._return_reason(error)
+            return waiting
+        waiting.turn += 1
+        for position in waiting.next_turn():
+            if self.stop.is_set():
+                break
+            waiting.tried[position] = waiting.turn
+            mid, original, sender_digest, created = waiting.rows[position]
             try:
-                require(not self.stop.is_set())
-                reply, question = app._inbox.retained_body(mid), app._inbox.retained_body(original)
-                require(reply is not None and question is not None and question.origin_node == remote)
-                require(digest(reply.payload) == sender_digest)
-                require(reply.origin_node == app.node_id and _published(app, route, reply.sender, incoming=False))
-                item = {
-                    "agent": reply.sender, "conversation": reply.conversation_id, "messageId": mid,
-                    "original": original, "question": digest(question.payload),
-                }
-                _check_reply(link, item, reply)
-                body = encode_delivery_frame(reply)
+                item, body = self._outgoing(link, mid, original, sender_digest)
                 binding = digest(canonical([link.grant, item, digest(body)]))
                 if pending is not None and json.loads(pending)[0] == position:
                     require(json.loads(pending)[1] == binding)
-                if not blocked:
+                if position == min(waiting.rows):
+                    pending = canonical([position, binding]).decode()
                     with self._store().transaction() as rows:
-                        rows.put("owner_progress", scope, cursor, canonical([position, binding]).decode())
+                        rows.put("owner_progress", scope, waiting.cursor, pending)
                 self._send(link, "return", item, body)
-                if not blocked:
-                    with self._store().transaction() as rows:
-                        rows.put("owner_progress", scope, position, None)
-                    cursor, pending = position, None
-            except FAILURES:
-                blocked = True
+            except FAILURES as error:
+                waiting.failed[position] = self._return_reason(error)
+                continue
+            self.delivered.setdefault(remote, {})[position] = created
+            waiting.drop(position)
+            pending = self._advance_returns(scope, waiting, pending)
+        return waiting
+
+    def _read_returns(self, route, waiting):
+        """Take in new replies; leave out those past the hold window or already with the peer."""
+        remote = route.peer["deviceId"]
+        since = time.time_ns() // 1_000_000 - DEFAULT_HOLD_TTL_MS
+        records = None
+        while records is None or len(records) == 16:
+            records = self.app._inbox.owner_returns(
+                user=canonical_user_uri(route.local["uid"]), local=self.app.node_id, peer=remote,
+                after=waiting.seen, since=since,
+            )
+            for position, *row in records:
+                waiting.rows[position] = tuple(row)
+                waiting.seen = position
+        delivered = self.delivered.get(remote, {})
+        for position in [position for position in waiting.rows if position in delivered]:
+            waiting.drop(position)
+        held = {position for known in self.returns.values() for position in known.rows}
+        self.delivered[remote] = {
+            position: created for position, created in delivered.items() if created >= since or position in held
+        }
+        expired = [position for position, row in waiting.rows.items() if row[3] < since]
+        for position in expired:
+            waiting.drop(position)
+        if expired:
+            _trace_route(self.app, "reply_expired", peer_device=remote, count=len(expired))
+
+    def _trace_returns(self, outcomes):
+        """After all routes, so that a reply sent over one organization is no failure of another."""
+        for space, remote, waiting, failure in outcomes:
+            if waiting is not None:
+                delivered = self.delivered.get(remote, {})
+                reasons = {reason for position, reason in waiting.failed.items() if position not in delivered}
+                failure = waiting.link_failure or ",".join(sorted(reasons))
+            _trace_route(
+                self.app, failure or "clear", key=("owner-route", space, remote),
+                peer_device=remote, deduplicate=True,
+            )
+
+    def _forget_removed_spaces(self):
+        try:
+            spaces = {space.space_id for space in self.app._require_orgfs_runtime().facade.spaces()}
+        except (DaemonRequestError, OrgFsError, OSError, RuntimeError, ValueError):
+            return
+        self.returns = {scope: waiting for scope, waiting in self.returns.items() if waiting.space in spaces}
+        _prune_owner_route_state(self.app, spaces)
 
     def sync(self):
+        outcomes = []
         for route in routes_for(self.app, owner_devices=True):
             if self.stop.is_set():
                 return
+            waiting = failure = None
             try:
-                self._returns(route)
-            except FAILURES:
-                pass
+                waiting = self._returns(route)
+            except FAILURES as error:
+                failure = self._return_reason(error)
+            outcomes.append((route.view["spaceId"], route.peer["deviceId"], waiting, failure))
             if getattr(self.app, "_conversation_recorder", None) is None or self.stop.is_set():
                 continue
             try:
                 owner_history.sync(self, _link(self.direct, route))
             except FAILURES:
                 continue
+        self._trace_returns(outcomes)
+        self._forget_removed_spaces()
 
     def _run(self):
         while not self.stop.is_set():

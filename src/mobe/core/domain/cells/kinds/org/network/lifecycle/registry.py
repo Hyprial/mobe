@@ -7,7 +7,9 @@ from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_from_space_name
 from mobe.kernel import DaemonRequestError, canonical_user_uri, is_user_id_segment
 
-from ..binding import resolve_org_acl_space, resolve_org_directory_space
+from ..authorities import AUTO, read_policy
+from ..binding import OrgFsError, resolve_org_acl_space, resolve_org_directory_space
+from ..create.metadata import ACCOUNT_DEFAULT, default_org_names, read_account_default, read_org_name
 from ..policy import roles_from_space
 from ..request.store import MailboxStoreError
 from ..state import org_create_intent, read_left_orgs
@@ -55,6 +57,80 @@ def local_organizations(app: Any) -> dict[str, LocalOrganization]:
             seat, attached = "unknown", False
         result[space.space_id] = LocalOrganization(name, space.space_id, seat, attached)
     return result
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedOrganization:
+    name: str
+    space_id: str
+    created_at: str
+    account_default: bool | None = None
+    resembles_default: bool = False
+    readable: bool = True
+
+
+def owned_organizations(app: Any) -> dict[str, OwnedOrganization]:
+    """Organizations of this account that its devices may register.
+
+    One whose replica cannot be read yet is returned as not ``readable``.
+    Removed seats and deleted organizations are left out.
+    """
+
+    from mobe.identity import directory_owner_principal, read_settings_username
+
+    from ..ipc import _request_service
+
+    service = _request_service(app)
+    owner = directory_owner_principal(service._owner)
+    names = default_org_names(read_settings_username(app.mobe_home))
+    spaces = {space.space_id: space for space in service._fs.spaces()}
+    result = {}
+    for space_id, replica in local_organizations(app).items():
+        space = spaces.get(space_id)
+        if space is None or replica.seat == "removed" or directory_owner_principal(space.owner) != owner:
+            continue
+        if service._org_state(replica.name) == "deleted":
+            continue
+        item = OwnedOrganization(replica.name, space_id, space.created_at, readable=False)
+        if replica.seat == "active":
+            try:
+                item = _read_owned(service, item, owner, names)
+            except (StorageError, OSError, ValueError):
+                pass
+        result[space_id] = item
+    return result
+
+
+def _read_owned(service: Any, item: OwnedOrganization, owner: Any, names: frozenset[str]) -> OwnedOrganization:
+    from mobe.identity import directory_owner_principal
+
+    from ..create.sub_org import sub_org_binding
+
+    fs = service._fs
+    acl, _ = resolve_org_acl_space(fs, item.name)
+    if acl is None or directory_owner_principal(acl.owner) != owner:
+        return item
+    is_root = sub_org_binding(fs, service._home, item.name, space_id=item.space_id)[0] is None
+    marker = read_account_default(fs, item.space_id) if is_root else False
+    resembles = marker is None and (read_org_name(fs, item.space_id) in names or _allows_account_devices(fs, acl))
+    return OwnedOrganization(item.name, item.space_id, item.created_at, marker, resembles)
+
+
+def _allows_account_devices(fs: Any, acl: Any) -> bool:
+    from ..service import OrgNetworkError
+
+    try:
+        return read_policy(fs, acl.space_id)[0].policy == AUTO
+    except (OrgFsError, OrgNetworkError):
+        return False
+
+
+def mark_account_default(app: Any, space_id: str, value: bool) -> None:
+    """Record in the replicated metadata whether the organization is its owner's default."""
+
+    from ..ipc import _request_service
+
+    _request_service(app)._fs.update_space_meta(space_id, {ACCOUNT_DEFAULT: value})
 
 
 def _seat(service, name, space, principal) -> SeatState:

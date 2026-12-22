@@ -33,7 +33,9 @@ from tests.support.actor_hosts import new_actor_host
 
 from .support import (
     RecordingHarnesses,
+    RecordingLogger,
     SilentEvents,
+    assert_dispatch_deliveries,
     build_actor_app,
     build_bridge,
     close_app,
@@ -106,16 +108,18 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
 
         if case == "ordinary-headless":
             harnesses = RecordingHarnesses(("alpha",))
+            logger = RecordingLogger()
             bridge = build_bridge(
                 tmp_path,
                 facade,
                 harnesses,
                 actor_host=app._agent_session_domains.actor_hosts.host_for("bridge"),
                 harness_actor_uri=lambda _name: alpha_uri,
+                logger=logger,
             )
             bridge.start()
             try:
-                assert bridge._dispatch_harness_deliveries() == 0
+                assert_dispatch_deliveries(bridge, 0, logger=logger)
                 assert harnesses.envelopes == []
             finally:
                 bridge.stop()
@@ -130,16 +134,18 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
                 assert plain_facade.receive(make_message("m-req", alpha_uri, intent="request")).accepted
                 plain_facade.fetch_pending(alpha_uri, only=frozenset({"m-req"}))
                 plain_harnesses = RecordingHarnesses(("alpha",))
+                plain_logger = RecordingLogger()
                 plain_bridge = build_bridge(
                     tmp_path / "plain-bridge",
                     plain_facade,
                     plain_harnesses,
                     actor_host=plain_host,
                     harness_actor_uri=lambda _name: alpha_uri,
+                    logger=plain_logger,
                 )
                 plain_bridge.start()
                 try:
-                    assert plain_bridge._dispatch_harness_deliveries() == 0
+                    assert_dispatch_deliveries(plain_bridge, 0, logger=plain_logger)
                     assert plain_harnesses.envelopes == []
                 finally:
                     plain_bridge.stop()

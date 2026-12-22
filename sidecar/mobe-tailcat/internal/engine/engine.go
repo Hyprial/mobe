@@ -176,6 +176,7 @@ type Engine struct {
 	controlPairs         map[net.Conn]struct{}
 	MembershipChanged    membership.Changed
 	AdmissionDescription membership.AdmissionDescriptionProvider
+	Logf                 func(string, ...any)
 
 	serviceDialStartedForTest func(string)
 }

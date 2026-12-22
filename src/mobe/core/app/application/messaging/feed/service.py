@@ -187,7 +187,7 @@ class FeedService:
             req: dict[str, Any] = {**identity, "kinds": ["direct", "group"], "limit": 200}
             if cursor is not None:
                 req["cursor"] = cursor
-            page = self._app._ipc_conversations_list(
+            page = self._app.list_conversations(
                 "conversations.list", req, _trusted_message_origin=trusted_origin,
             )
             if page.get("recordAvailable") is False:
@@ -211,7 +211,7 @@ class FeedService:
             req: dict[str, Any] = {**identity, "conversationId": conversation_id, "limit": 200}
             if cursor is not None:
                 req["cursor"] = cursor
-            page = self._app._ipc_conversations_history(
+            page = self._app.read_conversation_history(
                 "conversations.history", req, _trusted_message_origin=trusted_origin,
             )
             if page.get("recordAvailable") is False or page.get("pageCompleteness", "complete") != "complete":

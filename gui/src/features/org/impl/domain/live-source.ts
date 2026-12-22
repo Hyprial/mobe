@@ -100,7 +100,7 @@ import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { needsMembershipCheck } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
-import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS } from '../domain/copy';
+import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
 import { peopleFromMembers, sameUser } from '../domain/selectors';
 import type {
   OrgDetail,
@@ -128,7 +128,6 @@ import {
   OrgResultShapeError,
   createOrgRequestApi,
   type OrgCreateOutcome,
-  type OrgJoinOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
 import {
@@ -190,6 +189,10 @@ function identityFailure(error: unknown): string {
 
 function reasonFor(error: unknown): string {
   if (error instanceof DomainError) {
+    const phase = (error.data as { readonly phase?: unknown } | null | undefined)?.phase;
+    if (error.code === 'SERVICE_UNAVAILABLE' && typeof phase === 'string' && ORG_LOCAL_PHASES.has(phase)) {
+      return ORG_LOCAL_FAILURE;
+    }
     return ORG_FAILURE_REASONS[error.code] ?? error.message;
   }
   if (error instanceof TransportError) {
@@ -413,6 +416,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const detailLoadGeneration = new Map<string, symbol>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
       let listReadGeneration: symbol | undefined;
+      let joinInFlight = false;
       type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined };
 
       function beginDetailRead(orgId: string): symbol {
@@ -812,17 +816,24 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async joinByLink(link, onStep) {
-          invalidateMembershipCheck();
-          let outcome: OrgJoinOutcome;
+          if (joinInFlight) return { kind: 'failed', message: '上一条加入请求仍在处理。请先核对组织列表。' };
+          joinInFlight = true;
           try {
-            outcome = await api.join(link);
+            invalidateMembershipCheck();
+            const outcome = await api.join(link);
+            for (const step of outcome.steps) onStep(step);
+            await refresh(null);
+            return { kind: 'ok', value: listedOrg(outcome.org) };
           } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.joinUnknown);
+            const code = errorCode(error);
+            if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {
+              await refresh(null);
+              return unknownFailure(error, ORG_COPY.joinUnknown);
+            }
             return failed(error);
+          } finally {
+            joinInFlight = false;
           }
-          for (const step of outcome.steps) onStep(step);
-          await refresh(null);
-          return { kind: 'ok', value: listedOrg(outcome.org) };
         },
         async previewLeave(orgId) {
           try {

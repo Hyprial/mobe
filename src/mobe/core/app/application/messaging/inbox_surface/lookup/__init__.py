@@ -14,7 +14,7 @@ _OPERATION_KEY = re.compile(r"[A-Za-z0-9_-]{22,128}\Z")
 
 
 class _MessageSendLookupMixin:
-    def _ipc_message_send_lookup(self, method, params, _trusted_message_origin=None):
+    def lookup_sent_message(self, method, params, _trusted_message_origin=None):
         caller = self._authenticated_message_caller(
             params, method=method, trusted_origin=_trusted_message_origin,
         )
@@ -41,7 +41,7 @@ class _MessageSendLookupMixin:
         except (sqlite3.Error, OSError):
             return {"status": "unknown", "reason": "unavailable"}
 
-    def _ipc_message_send_key_lookup(self, method, params, _trusted_message_origin=None):
+    def lookup_message_by_key(self, method, params, _trusted_message_origin=None):
         caller = self._authenticated_message_caller(
             params, method=method, trusted_origin=_trusted_message_origin,
         )
