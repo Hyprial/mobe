@@ -24,6 +24,7 @@ from mobe.core.domain.cells.ports import CellIdentity, SpaceRef
 from mobe.core.domain.cells.runtime.mirror import copy_rank
 from mobe.core.domain.cells.runtime.places import cell_documents, kind_directories
 from mobe.core.runtime.ports import StorageError
+from mobe.kernel import canonical_user_uri
 
 BindingState = Literal["verified", "carried", "none"]
 
@@ -162,7 +163,8 @@ class OrgBindings:
 
 def _writers(cell: Cell) -> dict[str, str]:
     return {
-        f"user:{uid}": f"user:{entry['username']}" for uid, entry in cell.param("org.members").items()
+        canonical_user_uri(uid): canonical_user_uri(entry["username"])
+        for uid, entry in cell.param("org.members").items()
     }
 
 

@@ -215,3 +215,21 @@ def test_the_storage_format_is_part_of_a_snapshot(view: View, atomic: bool) -> N
     for include in (True, False, False):
         snapshot = fs.read_text_snapshot(space_id, f"id:{node.node_id}", include_recorded_authors=include)
         assert (snapshot.content, snapshot.atomic_json) == (content, atomic)
+
+
+def test_a_directory_no_user_can_own_does_not_stop_the_scan(view: View, monkeypatch) -> None:
+    agent_id = mint_agent_id()
+    view.put(agent(agent_id))
+    before = view.scan()
+    listdir = view.fs.listdir
+
+    def with_odd_directory(space_id: str, path: str) -> Any:
+        rows = tuple(listdir(space_id, path))
+        extra = tuple(dataclasses.replace(row, name="a:b") for row in rows if row.kind == "dir")
+        return (*rows, *extra)
+
+    monkeypatch.setattr(view.fs, "listdir", with_odd_directory, raising=False)
+    after = view.scan()
+    assert not after.failed
+    assert view.listed() == [(agent_id, OWNER)]
+    assert after.incomplete_writers == before.incomplete_writers

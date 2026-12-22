@@ -27,7 +27,7 @@ from mobe.core.domain.cells.runtime.layout import cell_id_from_filename
 from mobe.core.domain.cells.runtime.mirror import copy_rank
 from mobe.core.domain.cells.runtime.places import children, kind_directories
 from mobe.core.runtime.ports import StorageError
-from mobe.kernel import is_agent_id_segment
+from mobe.kernel import canonical_user_uri, is_agent_id_segment
 
 _WITHDRAWN = "{}"
 
@@ -172,8 +172,12 @@ class OrgAgentView:
                 if row.kind != "dir":
                     yield from _document_place(row, None)
                     continue
+                try:
+                    owner = canonical_user_uri(row.name)
+                except ValueError:
+                    continue
                 for entry in children(self._fs, space.space_id, f"id:{row.node_id}"):
-                    yield from _document_place(entry, f"user:{row.name}")
+                    yield from _document_place(entry, owner)
 
     def _read(self, space: SpaceRef, place: _Place) -> _Document | None:
         node = f"id:{place.node_id}"
