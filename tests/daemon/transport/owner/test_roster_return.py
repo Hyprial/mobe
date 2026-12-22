@@ -14,7 +14,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectorySto
 from mobe.core.domain.cells.kinds.org.network.member_agents import MemberAgentDirectory
 from mobe.core.runtime.ports import KeySpace, TailnetError
 from mobe.identity import EncryptionKey, ORG_META_DOC
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import canonical_user_uri, MachineIdentity
 from tests.daemon.acceptance.acceptance_support import attach_cell_orgfs
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
 from tests.support.golden.app import OWNER, SESSIONS, golden_daemon
@@ -40,7 +40,7 @@ def _device(app):
         kind="user",
         subject=app.user_id,
         device_uid=device_uid,
-        fingerprint="test",
+        identity=MachineIdentity("known", "test", "test"),
     )
     key_path = store.root / "key.json"
     if key_path.exists():
@@ -150,7 +150,7 @@ def roster_pair(request, monkeypatch):
         app._direct_messages.owner_exchange = owner.OwnerExchange(app._direct_messages)
 
     monkeypatch.setattr(approval, "owner_login", _login)
-    monkeypatch.setattr(owner, "machine_fingerprint", lambda: "test")
+    monkeypatch.setattr(owner, "machine_identity", lambda: MachineIdentity("known", "test", "test"))
     import mobe.core.domain.cells.kinds.org.network.member_agents as inventory
     monkeypatch.setattr(inventory, "for_app", lambda app, **_: SimpleNamespace(active={"group-org": None}))
     yield first, second

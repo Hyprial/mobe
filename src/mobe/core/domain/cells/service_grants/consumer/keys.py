@@ -73,24 +73,24 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from mobe.kernel import (
+    DaemonRequestError,
+    FileLockBusy,
+    machine_identity,
+    PrivateAccessUnsupported,
+    ProcessFileLock,
+    read_private_file,
+    write_private_file_atomic,
+)
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.identity import (
     EncryptionKey,
     IdentityRecordError,
     SecretResolutionError,
     create_user_provider,
-    machine_fingerprint,
     read_onboarding_subject,
     read_user_provider_value,
     update_user_provider_field_if_digest,
-)
-from mobe.kernel import (
-    DaemonRequestError,
-    FileLockBusy,
-    PrivateAccessUnsupported,
-    ProcessFileLock,
-    read_private_file,
-    write_private_file_atomic,
 )
 
 from .derive import KEY_FIELD, DerivedGrant, Rejection
@@ -378,7 +378,7 @@ def default_opener(
             kind="user",
             subject=subject.user_id,
             device_uid=subject.device_uid,
-            fingerprint=machine_fingerprint(),
+            identity=machine_identity(),
         )
         if not _key_record_present(store.root / "key.json"):
             raise _key_missing()
