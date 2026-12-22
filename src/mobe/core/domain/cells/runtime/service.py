@@ -349,7 +349,8 @@ class CellRuntime:
                     if self._agents is not None:
                         self._agents.begin()
                     self._tend_documents()
-                    self._flush(writer_of)
+                    with self._mirror.agent_batch(enabled=self._agents is not None):
+                        self._flush(writer_of)
                 finally:
                     spaces = self._read_spaces()
                 if spaces is not None:
@@ -443,10 +444,12 @@ class CellRuntime:
                 cell = self._cells.get(cell_id)
             if cell is None or cell.authority != self._authority:
                 continue
-            if cell.kind == "agent" and self._agents is not None and self._agents.held(cell) is not True:
+            agents = self._agents if cell.kind == "agent" else None
+            if agents is not None and agents.held(cell) is not True:
                 continue
             try:
-                spaces = self._spaces.write_spaces(cell.scope, self._identity.writer)
+                spaces = (agents.write_spaces(cell.scope) if agents is not None
+                          else self._spaces.write_spaces(cell.scope, self._identity.writer))
             except Exception as error:  # noqa: BLE001 - spaces unreachable keeps it dirty
                 self._log("warn", "cell.spaces_unavailable", cell=cell_id,
                           errorType=type(error).__name__)
@@ -558,6 +561,8 @@ class CellRuntime:
                 except Exception as error:  # noqa: BLE001 - one space never blocks others
                     self._log("warn", "cell.scan_failed", space=space.space_id, kind=kind,
                               errorType=type(error).__name__)
+                    if kind == "agent" and self._agents is not None:
+                        self._agents.unreadable.add(space.space_id)
                     scan_failed = True
                     continue
                 for copy in copies:
@@ -570,7 +575,8 @@ class CellRuntime:
             self._mark_source_stale("scan-failed")
         else:
             self._mark_source_fresh()
-        self._requeue_missing_copies()
+        with self._mirror.agent_batch(enabled=self._agents is not None):
+            self._requeue_missing_copies()
         return changed
 
     def _unchanged(self, space: SpaceRef) -> Callable[[str, str, str], bool]:
@@ -804,11 +810,11 @@ class CellRuntime:
         except Exception:  # noqa: BLE001 - next pass retries
             return
         for cell in candidates:
-            copies = self._cache.copies(cell.cell_id)
             if cell.kind == "agent" and self._agents is not None:
                 for space in spaces:
                     self._agents.check_missing(cell, space)
                 continue
+            copies = self._cache.copies(cell.cell_id)
             if any(space.space_id not in copies for space in spaces):
                 with self._lock:
                     if self._cells.get(cell.cell_id) is not cell:

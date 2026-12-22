@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from mobe.core.domain.cells.model import Cell, CellError
+from mobe.core.domain.cells.model import Cell, CellError, CellScope
 from mobe.core.domain.cells.ports import SpaceRef
 from mobe.core.domain.cells.runtime.mirror import (
     ReadResult,
@@ -46,11 +46,15 @@ class AgentCopies:
         self.written: dict[tuple[str, str], int] = {}
         self.membership: dict[str, bool | None] = {}
         self.unreadable: set[str] = set()
+        self._targets: dict[CellScope, tuple[SpaceRef, ...]] = {}
+        self._repair_unavailable: set[CellScope] = set()
 
     def begin(self) -> None:
         self.wait.expire()
         self.membership.clear()
         self.unreadable.clear()
+        self._targets.clear()
+        self._repair_unavailable.clear()
         snapshot = getattr(self.registry, "begin_pass", None)
         if snapshot is not None:
             snapshot()
@@ -107,13 +111,21 @@ class AgentCopies:
             self.wait.active((cell.cell_id, space)),
         )
 
+    def write_spaces(self, scope: CellScope) -> tuple[SpaceRef, ...]:
+        if scope not in self._targets:
+            self._targets[scope] = self.rt._spaces.write_spaces(
+                scope, self.rt._identity.writer
+            )
+        return self._targets[scope]
+
     def repair_spaces(self, cell: Cell) -> tuple[SpaceRef, ...]:
         action = decide(self.held(cell), self._local(cell), "unverified", False)
-        if action is not Action.A15_REPAIR:
+        if action is not Action.A15_REPAIR or cell.scope in self._repair_unavailable:
             return ()
         try:
-            targets = self.rt._spaces.write_spaces(cell.scope, self.rt._identity.writer)
+            targets = self.write_spaces(cell.scope)
         except Exception:
+            self._repair_unavailable.add(cell.scope)
             return ()
         return tuple(
             space
@@ -147,6 +159,7 @@ class AgentCopies:
         try:
             present = self.rt._mirror.stat(space, cell.kind, cell.cell_id)
         except Exception:
+            self.unreadable.add(sid)
             return
         if present is None:
             self.missing(cell, sid)
@@ -310,14 +323,14 @@ class AgentCopies:
             and self.action(cell, sid, "edit") is Action.A13_KEEP_EDIT
         ):
             return False
+        if sid in self.unreadable:
+            return False
         try:
             rt._mirror.stat(space, cell.kind, cell.cell_id)
         except Exception:
             if self.action(cell, sid, "unreadable") is Action.A14_RETRY:
                 self.unreadable.add(sid)
                 return False
-        if sid in self.unreadable:
-            return False
         try:
             self._write(space, cell, expect)
             return True

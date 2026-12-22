@@ -28,12 +28,17 @@ Decision notes (phase A, S3):
 - An agent scan reads the local writer's own directory and the old layout; the
   latter comes back with ``old_layout`` set.  Other owners' directories are not
   read here.
+- A batch shares the Agent directory listing within one flush or one missing
+  check. Each cell is visited once per space in that phase. The missing check
+  starts fresh after flush. Stale writes always reread live storage; create_only
+  and expect_version remain the final guards against races.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -88,7 +93,7 @@ def copy_rank(cell: Cell, node_id: str) -> tuple[int, int, str, str]:
 
 
 class CellMirror:
-    """Stateless OrgFS reader/writer for cell documents."""
+    """OrgFS reader/writer for cell documents on the pass thread."""
 
     def __init__(
         self, fs: OrgFs, *, identity: CellIdentity | None = None, logger: Callable[..., None] | None = None,
@@ -97,6 +102,19 @@ class CellMirror:
         self._identity = identity
         self._logger = logger
         self._rejected: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+
+        self._agent_rows: dict[str, dict[str, list[Any]]] | None = None
+        self._create_dirs: dict[str, str] = {}
+
+    @contextmanager
+    def agent_batch(self, *, enabled: bool) -> Iterator[None]:
+        """Share listings only for the duration of this pass phase."""
+        self._agent_rows = {} if enabled else None
+        try:
+            yield
+        finally:
+            self._agent_rows = None
+            self._create_dirs.clear()
 
     def read(
         self, space: SpaceRef, kind: str, cell_id: str, writer_of: WriterOf
@@ -158,12 +176,16 @@ class CellMirror:
                 space.space_id, f"id:{expect[0]}", content, expect_version=expect[1]
             )
             return node.node_id, str(node.version)
-        directories = self._directories(space, cell.kind)
-        if cell.cell_id in cell_documents(self._fs, space.space_id, directories):
+        if self.stat(space, cell.kind, cell.cell_id) is not None:
             raise OrgFsError("stale-write", {"message": f"{cell.cell_id} already has a document"})
-        directory = make_writer_directory(
-            self._fs, space.space_id, cell.kind, space.owner, self._writer(space)
-        )
+        batch = cell.kind == "agent" and self._agent_rows is not None
+        directory = self._create_dirs.get(space.space_id) if batch else None
+        if directory is None:
+            directory = make_writer_directory(
+                self._fs, space.space_id, cell.kind, space.owner, self._writer(space)
+            )
+            if batch:
+                self._create_dirs[space.space_id] = directory
         node = self._fs.write_text(
             space.space_id, f"{directory}/{cell_filename(cell.cell_id)}", content, create_only=True
         )
@@ -171,7 +193,12 @@ class CellMirror:
 
     def stat(self, space: SpaceRef, kind: str, cell_id: str) -> tuple[str, str] | None:
         """Check current-layout metadata by node id without reading document bodies."""
-        rows = cell_documents(self._fs, space.space_id, self._directories(space, kind))
+        batch = self._agent_rows if kind == "agent" else None
+        rows = batch.get(space.space_id) if batch is not None else None
+        if rows is None:
+            rows = cell_documents(self._fs, space.space_id, self._directories(space, kind))
+            if batch is not None:
+                batch[space.space_id] = rows
         if cell_id not in rows:
             return None
         row = rows[cell_id][0]
