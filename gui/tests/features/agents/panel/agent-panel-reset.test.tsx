@@ -42,8 +42,9 @@ async function mount(agentId: string, selection: Selection = { scenario: 'succes
 function preview(overrides: Partial<AgentResetPreviewResult> = {}): AgentResetPreviewResult {
   return {
     ok: true, actor: 'agent:acme:node-1:worker', agent: 'worker', operationId: 'op-1', expiresAt: Number.MAX_SAFE_INTEGER,
-    clears: ['harness', 'modelBindings', 'launchSpecs', 'harnessArgs', 'cwd', 'preferredHarness', 'provider', 'model',
+    clears: ['harness', 'modelBindings', 'cwd', 'launchSpecs', 'harnessArgs', 'preferredHarness', 'provider', 'model',
       'lastHarness', 'lastSessionId', 'runtimeCapabilities'],
+    removedMembers: [],
     keeps: ['address', 'displayName', 'avatar', 'memory', 'conversations', 'groups'],
     main: false, running: true, summary: 'Reset.', ...overrides,
   } as AgentResetPreviewResult;
@@ -63,6 +64,27 @@ describe('reset confirmation wording', () => {
       .toEqual(['harness', '模型', '工作目录', '启动参数']);
     expect(box.textContent).not.toMatch(/lastSessionId|runtimeCapabilities|modelBindings|launchSpecs|preferredHarness/);
     expect(within(box).queryByText('主 Agent 标记')).toBeNull();
+    expect(box.textContent).not.toMatch(/工具权限规则|附加 harness 成员/);
+  });
+
+  it('puts custom tool rules first as the daemon lists them, says the defaults apply, and names extra members', async () => {
+    const box = await dialog(true, preview({
+      clears: ['customDeny', 'customAllow', 'harness', 'model'], removedMembers: ['worker-codex', 'worker-pi'],
+    }));
+    const clears = await within(box).findByRole('list', { name: '会清除' });
+    expect(within(clears).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '自定义工具权限规则（禁止）', '自定义工具权限规则（允许）', 'harness', '模型', '附加 harness 成员：worker-codex、worker-pi',
+    ]);
+    expect(within(box).getByText('重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。')).toBeTruthy();
+  });
+
+  it.each([
+    [['customDeny', 'customAllow'], '重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。'],
+    [['customAllow'], '重新选 harness 后，自定义规则需要重新设置。'],
+  ] as const)('does not promise default rules to the main Agent: %j', async (custom, note) => {
+    const box = await dialog(false, preview({ main: true, running: false, clears: [...custom, 'harness'] }));
+    expect(await within(box).findByText(note)).toBeTruthy();
+    expect(box.textContent).not.toContain('默认的工具权限规则');
   });
 
   it('says the Agent is stopped first only when it is confirmed running', async () => {
@@ -112,10 +134,11 @@ describe('main Agent and reset in the Agent panel', () => {
       const dialog = await screen.findByRole('dialog', { name: '重置 mobe' });
       const clears = await within(dialog).findByRole('list', { name: '会清除' });
       expect(within(clears).getAllByRole('listitem').map((item) => item.textContent))
-        .toEqual(['harness', '模型', '工作目录', '启动参数']);
+        .toEqual(['自定义工具权限规则（禁止）', '自定义工具权限规则（允许）', 'harness', '模型', '工作目录', '启动参数',
+          '附加 harness 成员：mobe-codex']);
       const keeps = within(dialog).getByRole('list', { name: '会保留' });
       expect(within(keeps).getAllByRole('listitem').map((item) => item.textContent))
-        .toEqual(['名字', '头像', '地址', '记忆', '对话历史', '所在的群', '主 Agent 标记']);
+        .toEqual(['名字', '头像', '地址', '记忆', '对话历史', '所在的群', '平台接入', '主 Agent 标记']);
       expect(within(dialog).getByText('如果它正在运行，重置会先停止它。')).toBeTruthy();
       expect(within(dialog).queryByText('它正在运行，重置会先停止它。')).toBeNull();
 

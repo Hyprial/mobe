@@ -19144,11 +19144,13 @@
                       "actor": "agent:example:host:mobe",
                       "agent": "mobe",
                       "cleared": [
+                        "customDeny",
+                        "customAllow",
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19164,10 +19166,14 @@
                         "memory",
                         "conversations",
                         "groups",
+                        "adapters",
                         "main"
                       ],
                       "main": true,
                       "ok": true,
+                      "removedMembers": [
+                        "mobe-codex"
+                      ],
                       "reset": true,
                       "stopped": [
                         "agent:example:host:mobe"
@@ -19186,11 +19192,13 @@
                     "cleared": {
                       "items": {
                         "enum": [
+                          "customDeny",
+                          "customAllow",
                           "harness",
                           "modelBindings",
+                          "cwd",
                           "launchSpecs",
                           "harnessArgs",
-                          "cwd",
                           "preferredHarness",
                           "provider",
                           "model",
@@ -19216,6 +19224,7 @@
                           "memory",
                           "conversations",
                           "groups",
+                          "adapters",
                           "main"
                         ]
                       },
@@ -19226,6 +19235,13 @@
                     },
                     "ok": {
                       "const": true
+                    },
+                    "removedMembers": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "reset": {
                       "const": true
@@ -19247,6 +19263,7 @@
                     "main",
                     "stopped",
                     "cleared",
+                    "removedMembers",
                     "kept"
                   ],
                   "type": "object"
@@ -19595,11 +19612,13 @@
               "actor": "agent:example:host:mobe",
               "agent": "mobe",
               "cleared": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -19615,10 +19634,14 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ],
               "main": true,
               "ok": true,
+              "removedMembers": [
+                "mobe-codex"
+              ],
               "reset": true,
               "stopped": [
                 "agent:example:host:mobe"
@@ -19703,7 +19726,7 @@
                   }
                 },
                 "ready-ordinary": {
-                  "description": "An ordinary Agent without a display name keeps no main marker.",
+                  "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
                   "summary": "ready-ordinary",
                   "value": {
                     "name": "worker"
@@ -19762,11 +19785,13 @@
                       "actor": "agent:example:host:mobe",
                       "agent": "mobe",
                       "clears": [
+                        "customDeny",
+                        "customAllow",
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19783,11 +19808,15 @@
                         "memory",
                         "conversations",
                         "groups",
+                        "adapters",
                         "main"
                       ],
                       "main": true,
                       "ok": true,
                       "operationId": "example-reset-operation",
+                      "removedMembers": [
+                        "mobe-codex"
+                      ],
                       "running": true,
                       "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
                     },
@@ -19795,11 +19824,13 @@
                       "actor": "agent:example:host:mobe",
                       "agent": "mobe",
                       "clears": [
+                        "customDeny",
+                        "customAllow",
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19816,11 +19847,15 @@
                         "memory",
                         "conversations",
                         "groups",
+                        "adapters",
                         "main"
                       ],
                       "main": true,
                       "ok": true,
                       "operationId": "example-reset-operation",
+                      "removedMembers": [
+                        "mobe-codex"
+                      ],
                       "running": true,
                       "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
                     },
@@ -19830,9 +19865,9 @@
                       "clears": [
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19853,6 +19888,7 @@
                       "main": false,
                       "ok": true,
                       "operationId": "example-reset-operation",
+                      "removedMembers": [],
                       "running": false,
                       "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
                     }
@@ -19869,11 +19905,13 @@
                     "clears": {
                       "items": {
                         "enum": [
+                          "customDeny",
+                          "customAllow",
                           "harness",
                           "modelBindings",
+                          "cwd",
                           "launchSpecs",
                           "harnessArgs",
-                          "cwd",
                           "preferredHarness",
                           "provider",
                           "model",
@@ -19903,6 +19941,7 @@
                           "memory",
                           "conversations",
                           "groups",
+                          "adapters",
                           "main"
                         ]
                       },
@@ -19917,6 +19956,13 @@
                     "operationId": {
                       "minLength": 1,
                       "type": "string"
+                    },
+                    "removedMembers": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "running": {
                       "type": "boolean"
@@ -19937,6 +19983,7 @@
                     "summary",
                     "running",
                     "clears",
+                    "removedMembers",
                     "keeps"
                   ],
                   "type": "object"
@@ -20253,11 +20300,13 @@
               "actor": "agent:example:host:mobe",
               "agent": "mobe",
               "clears": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -20274,11 +20323,15 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ],
               "main": true,
               "ok": true,
               "operationId": "example-reset-operation",
+              "removedMembers": [
+                "mobe-codex"
+              ],
               "running": true,
               "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
             }
@@ -20294,11 +20347,13 @@
               "actor": "agent:example:host:mobe",
               "agent": "mobe",
               "clears": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -20315,17 +20370,21 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ],
               "main": true,
               "ok": true,
               "operationId": "example-reset-operation",
+              "removedMembers": [
+                "mobe-codex"
+              ],
               "running": true,
               "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
             }
           },
           {
-            "description": "An ordinary Agent without a display name keeps no main marker.",
+            "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
             "kind": "success",
             "name": "ready-ordinary",
             "params": {
@@ -20337,9 +20396,9 @@
               "clears": [
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -20360,6 +20419,7 @@
               "main": false,
               "ok": true,
               "operationId": "example-reset-operation",
+              "removedMembers": [],
               "running": false,
               "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
             }
@@ -136898,11 +136958,13 @@
           "cleared": {
             "items": {
               "enum": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -136928,6 +136990,7 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ]
             },
@@ -136938,6 +137001,13 @@
           },
           "ok": {
             "const": true
+          },
+          "removedMembers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
           },
           "reset": {
             "const": true
@@ -136959,6 +137029,7 @@
           "main",
           "stopped",
           "cleared",
+          "removedMembers",
           "kept"
         ],
         "type": "object"
@@ -136979,11 +137050,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "cleared": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -136999,10 +137072,14 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "reset": true,
             "stopped": [
               "agent:example:host:mobe"
@@ -137196,11 +137273,13 @@
           "clears": {
             "items": {
               "enum": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -137230,6 +137309,7 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ]
             },
@@ -137244,6 +137324,13 @@
           "operationId": {
             "minLength": 1,
             "type": "string"
+          },
+          "removedMembers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
           },
           "running": {
             "type": "boolean"
@@ -137264,6 +137351,7 @@
           "summary",
           "running",
           "clears",
+          "removedMembers",
           "keeps"
         ],
         "type": "object"
@@ -137284,11 +137372,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -137305,11 +137395,15 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
@@ -137325,11 +137419,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -137346,17 +137442,21 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
         },
         {
-          "description": "An ordinary Agent without a display name keeps no main marker.",
+          "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
           "kind": "success",
           "name": "ready-ordinary",
           "params": {
@@ -137368,9 +137468,9 @@
             "clears": [
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -137391,6 +137491,7 @@
             "main": false,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [],
             "running": false,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }

@@ -118,7 +118,7 @@ Decision notes (#1665, docs/design/group-share-incremental-2026-12-21.md §4):
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -189,6 +189,26 @@ def _same_content(left: Cell | None, right: Cell | None) -> bool:
         return left is right
     return encode(left) == encode(
         replace(right, revision=left.revision, updated_at_ms=left.updated_at_ms)
+    )
+
+
+def custom_tool_rules(agent: Any, cell: Mapping[str, Any]) -> tuple[str, ...]:
+    """``customDeny``/``customAllow`` when a harness member of *agent*'s *cell*,
+
+    as ``agent.cell.get`` returns it, declares rules other than the seeded ones.
+    Deny rules waived for *agent* never applied, so they do not count.
+    """
+
+    allow, deny = load_worker_channel_template(SEED_TEMPLATE).member_rules()
+    waived = set(waived_deny_rules(agent))
+    declared = cell["params"].get(CELL_MEMBERS_PARAM.key) or {}
+    details = [declared.get(member["ref"]) or {} for member in cell["members"]
+               if member["role"] == HARNESS_ROLE]
+    return tuple(
+        name for name, field, seeded, ignored in (
+            ("customDeny", "deny", deny, waived), ("customAllow", "allow", allow, set()),
+        )
+        if any(item.get(field) is not None and set(item[field]) - ignored != set(seeded) - ignored for item in details)
     )
 
 
