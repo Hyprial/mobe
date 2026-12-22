@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -40,6 +40,29 @@ class Space:
         self.cluster.settle()
 
 
+@pytest.fixture
+def space() -> Iterator[Space]:
+    made = Space()
+    yield made
+    for node in made.cluster.nodes.values():
+        node.close()
+
+
+@pytest.fixture
+def keep() -> Iterator[Callable[[Node], Node]]:
+    """Closes the nodes a test makes itself."""
+
+    made: list[Node] = []
+
+    def kept(node: Node) -> Node:
+        made.append(node)
+        return node
+
+    yield kept
+    for node in made:
+        node.close()
+
+
 def changes(fs: Any, space: str, document: str) -> dict[str, Callable[[], object]]:
     parent, _, name = document.rpartition("/")
     row = f"id:{fs.stat(space, document).node_id}"
@@ -72,8 +95,7 @@ CHANGES = sorted((
 
 @pytest.mark.parametrize("document", [ORG_DOCUMENT, AGENT_DOCUMENT])
 @pytest.mark.parametrize("change", CHANGES)
-def test_another_member_is_refused(document: str, change: str) -> None:
-    space = Space()
+def test_another_member_is_refused(space: Space, document: str, change: str) -> None:
     available = changes(space.eve.fs, space.id, document)
     assert sorted(available) == CHANGES
     with pytest.raises(OrgFsError) as refused:
@@ -82,20 +104,17 @@ def test_another_member_is_refused(document: str, change: str) -> None:
 
 
 @pytest.mark.parametrize("change", CHANGES)
-def test_the_path_owner_is_accepted(change: str) -> None:
-    space = Space()
+def test_the_path_owner_is_accepted(space: Space, change: str) -> None:
     changes(space.bob.fs, space.id, AGENT_DOCUMENT)[change]()
 
 
-def test_the_space_owner_cannot_write_a_members_agents() -> None:
-    space = Space()
+def test_the_space_owner_cannot_write_a_members_agents(space: Space) -> None:
     with pytest.raises(OrgFsError) as refused:
         space.owner.fs.write_text(space.id, "cells/agent/bob/extra.json", "{}", create_only=True)
     assert refused.value.code == "protected-path"
 
 
-def test_a_document_of_the_old_layout_stays_open() -> None:
-    space = Space()
+def test_a_document_of_the_old_layout_stays_open(space: Space) -> None:
     path = f"cells/agent/{mint_cell_id()}.json"
     assert cell_id_from_filename(path.rpartition("/")[2]) is not None
     space.eve.fs.write_text(space.id, path, "{}", create_only=True)
@@ -106,8 +125,7 @@ def test_a_document_of_the_old_layout_stays_open() -> None:
 @pytest.mark.parametrize("path", ["cells", "cells/agent", "cells/org"])
 @pytest.mark.parametrize("who", ["owner", "eve"])
 @pytest.mark.parametrize("change", ["move", "remove", "purge"])
-def test_the_shared_directories_stay(path: str, who: str, change: str) -> None:
-    space = Space()
+def test_the_shared_directories_stay(space: Space, path: str, who: str, change: str) -> None:
     space.owner.fs.remove(space.id, ORG_DOCUMENT)
     space.bob.fs.remove(space.id, "cells/agent/bob")
     space.cluster.settle()
@@ -123,14 +141,14 @@ def test_the_shared_directories_stay(path: str, who: str, change: str) -> None:
 
 
 @pytest.mark.parametrize("path", ["cells", "cells/agent", "cells/org"])
-def test_only_the_space_owner_removes_an_empty_double(path: str) -> None:
-    owner = Node(OWNER, "owner")
+def test_only_the_space_owner_removes_an_empty_double(keep: Callable[[Node], Node], path: str) -> None:
+    owner = keep(Node(OWNER, "owner"))
     space = owner.fs.create_space("group-acme").space_id
     owner.fs.invite(space, EVE, "rw")
     parent, _, name = path.rpartition("/")
     if parent:
         owner.fs.mkdir(space, parent)
-    eve = clone_node(owner, space, EVE, "eve")
+    eve = keep(clone_node(owner, space, EVE, "eve"))
     cluster = Cluster(space, [owner, eve])
     for node in (owner, eve):
         node.fs.mkdir(space, path)
@@ -153,8 +171,8 @@ def test_only_the_space_owner_removes_an_empty_double(path: str) -> None:
         owner.fs.remove(space, used)
 
 
-def test_other_spaces_have_no_cell_rules() -> None:
-    owner = Node(OWNER, "owner")
+def test_other_spaces_have_no_cell_rules(keep: Callable[[Node], Node]) -> None:
+    owner = keep(Node(OWNER, "owner"))
     space = owner.fs.create_space("notes").space_id
     owner.fs.mkdir(space, "cells")
     owner.fs.move(space, "cells", "elsewhere")

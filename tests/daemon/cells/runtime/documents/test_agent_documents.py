@@ -42,6 +42,12 @@ class Team:
         self.eve = self.join(EVE, "eve")
         self.cells, self.log = self.start(self.bob, "bob")
 
+    def close(self) -> None:
+        for cells in self.runtimes:
+            cells.close()
+        for node in self.nodes:
+            node.close()
+
     def join(self, author: str, name: str) -> Node:
         node = clone_node(self.owner, self.space, author, name)
         self.nodes.append(node)
@@ -81,8 +87,7 @@ class Team:
 def team(tmp_path: Path) -> Iterator[Team]:
     made = Team(tmp_path)
     yield made
-    for cells in made.runtimes:
-        cells.close()
+    made.close()
 
 
 def current(cell: Cell) -> str:
@@ -105,8 +110,7 @@ def test_an_agent_cell_is_kept_below_its_owner(team: Team) -> None:
     assert team.cells.dirty() == frozenset()
 
 
-def test_an_old_document_moves_to_the_current_place_after_the_upgrade(tmp_path: Path) -> None:
-    team = Team(tmp_path)
+def test_an_old_document_moves_to_the_current_place_after_the_upgrade(team: Team) -> None:
     cell = team.cells.ensure(SPEC)
     write_as_older_release(team.bob.fs, team.space, old(cell), encode(cell), BOB)
     row = team.bob.fs.stat(team.space, old(cell))
@@ -117,7 +121,6 @@ def test_an_old_document_moves_to_the_current_place_after_the_upgrade(tmp_path: 
     assert team.places() == [current(cell)]
     assert stored(team, team.owner, current(cell))[0] == cell
     assert team.cells.dirty() == frozenset()
-    team.cells.close()
 
 
 def test_a_stop_before_the_old_document_is_removed_is_finished(

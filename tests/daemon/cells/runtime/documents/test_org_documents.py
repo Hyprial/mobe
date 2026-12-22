@@ -59,6 +59,13 @@ class Org:
         self.cluster = Cluster(self.space, nodes)
         self.cluster.settle()
 
+    def close(self) -> None:
+        self.cells.close()
+        if self.second is not None:
+            self.other_cells.close()
+        for node in self.cluster.nodes.values():
+            node.close()
+
     def start(self, node: Node, database: Path) -> tuple[Any, Any]:
         return runtime(
             database.parent, node.fs, name=database.name,
@@ -141,9 +148,7 @@ def make_org(tmp_path: Path) -> Iterator[Callable[..., Org]]:
 
     yield make
     for org in made:
-        org.cells.close()
-        if org.second is not None:
-            org.other_cells.close()
+        org.close()
 
 
 @pytest.mark.parametrize("change", ["write", "create", "remove", "purge", "remove-parent", "rename",
