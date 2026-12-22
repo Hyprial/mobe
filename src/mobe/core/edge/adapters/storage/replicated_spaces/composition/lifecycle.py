@@ -52,6 +52,12 @@ def _coalescing_key(operation: object) -> tuple[str, str] | None:
     return None
 
 
+def _frozen_detail(value: object) -> object:
+    """Numbers stay numbers, as the methods declare them; the rest becomes text."""
+
+    return value if type(value) in (bool, int, float) else str(value)
+
+
 class RuntimeLifecycle:
     """Responsibility methods on the sole OrgFsRuntime state host.
 
@@ -139,7 +145,7 @@ class RuntimeLifecycle:
         except Exception as error:
             details = getattr(error, "details", {})
             frozen = (
-                tuple(sorted((str(key), str(value)) for key, value in dict(details).items()))
+                tuple(sorted((str(key), _frozen_detail(value)) for key, value in dict(details).items()))
                 if isinstance(details, dict)
                 else ()
             )

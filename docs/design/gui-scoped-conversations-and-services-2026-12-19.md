@@ -1,5 +1,7 @@
 # 新建、对象内对话与服务共享入口
 
+当前状态：部分实现（#1041、#1916；未实现：是否改为按人授权，待产品用户流程）
+
 #1328 · 2026-12-19 · [决策](../reference/decisions.md#d-gui-scoped)
 
 负责人 2026-12-16 审定 #996 的评审稿，裁定已在 dev 实现，但没有设计文档。本文补记裁定和 dev 现状，与 #1265 的新原型、#1318 的视觉刷新逐项对照，并记录各项冲突的结论（2026-12-22）。本文不改产品、契约或测试。
@@ -28,7 +30,7 @@
 | 授权范围与有效期 | `features/settings/impl/services/ServicesView.tsx`，默认指定成员、7 天 | 部分：「指定成员」实为一台成员设备，见 Q7 |
 | 待实现标注 | `ChatView.tsx`、`ServiceRows.tsx`、`ServicesView.tsx` | 只在当次会话缺对应能力时出现 |
 
-缺口议题 #1023–#1033 已全部关闭。#996 原有的 `gui/tests/design/new-services/` 评审入口复制了产品页面，违反[单套 GUI 规则](../../gui/docs/ui-development-standard.zh-CN.md#single-gui)，本次删除，以 dev 的正式页面为准。
+缺口议题 #1023–#1033 已全部关闭。#996 原有的 `gui/tests/design/new-services/` 评审入口复制了产品页面，违反[单套 GUI 规则](../../gui/docs/ui-development-standard.zh-CN.md#single-gui)，已从 #996 的原评审稿中移除，没有删除 dev 的产品文件。界面以 dev 的正式页面为准。
 
 ## 与 #1265 的关系
 

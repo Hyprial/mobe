@@ -19,9 +19,10 @@ async function exercise(page, socketPath, name, withDuty) {
 
   const button = (name) => page.getByRole('button', { name, exact: true });
   const tab = (name) => page.getByRole('tab', { name, exact: true }).click();
+  const harnessLabel = (ref) => `附加 harness · ${ref}`;
   const selectEntry = async (ref) => {
     await page.getByRole('combobox', { name: '入口成员' }).click();
-    await page.getByRole('option', { name: ref, exact: true }).click();
+    await page.getByRole('option', { name: harnessLabel(ref), exact: true }).click();
   };
   const updates = [];
   const isUpdate = (request) => new URL(request.url()).pathname.endsWith('/agent.cell.update');
@@ -71,7 +72,7 @@ async function exercise(page, socketPath, name, withDuty) {
     await button('返回修改').click();
     await tab('运行');
     await selectEntry('alpha');
-    await page.getByText('bravo', { exact: true }).click();
+    await page.getByText(harnessLabel('bravo'), { exact: true }).click();
     await button('移除成员').click();
     await button('检查并发布').click();
     await page.getByText('－ 成员 bravo', { exact: true }).waitFor();

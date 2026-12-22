@@ -2,7 +2,7 @@
 
 适用于：从 OC1a 之前的版本升级到包含 cell 模型 OC1a（cell authority 统一到 uid）的版本。读者是做升级的人，或替人做升级的 agent。
 
-一句话：cell 文档里的 `authority` 从 `user:<用户名>` 改为 `user:u.<sub>`（Casdoor 登录的 `sub`，即 `settings.json` 的 `userId`）。**代码不做任何迁移**：不改写旧的 `state/cells.sqlite3`，不删除、不重写 OrgFS 上的旧 cell 文档，也没有迁移命令。下面每一步都由人或 agent 照做。
+一句话：cell 文档里的 `authority` 从 `user:<用户名>` 改为 `user:u.<sub>`（Casdoor 登录的 `sub`，即 `settings.json` 的 `userId`）。**代码不迁移 authority**：不改写旧的 `state/cells.sqlite3`，不删除、不重写 OrgFS 上旧 authority 写法的 cell 文档，也没有迁移命令。下面每一步都由人或 agent 照做。
 
 本说明只写当前版本的代码事实。下文的核对读 `<MOBE_HOME>/settings.json`、daemon 日志或只读查询。标 UNKNOWN 的是没有在真实环境核实的。
 
@@ -14,6 +14,8 @@
 - 拒绝组合期间：daemon 照常运行；发给无头 agent 的消息保持 pending、不丢；`agent.attach` 返回的 `cell.state` 为 `deferred`；cell 参数取默认值。每 30 秒重试一次组合，每次只做只读检查。
 - OrgFS 上本机不采纳的 cell 文档（旧写法 `user:<用户名>`、被他人改写、另一身份的副本）一律**只读**：原文与 revision 不变，本机在该 space 的这份写出被阻塞并记日志 `cell.document_blocked`，同一 cell 在其他 space 照常写出，本机索引与无头投递不受影响。文档被移走后，下一个 pass（约 5 秒）自动写出并记 `cell.document_unblocked`。
 - 例外是组织目录空间里的 org cell 文档（`cells/org/`，#1747）：它只属于空间 owner。其他成员在本机改写、删除或移动它会得到 `protected-path`。如果旧版本的设备已经改写或删除了它，owner 的设备会把自己保存的那一份写回，并记 `cell.org_document_restored`；同一份文档反复受损时，修复间隔逐次加倍，最长 10 分钟。owner 自己写的、本版本读不懂的文档仍然只读。
+- agent cell 文档从 `cells/agent/<c.id>.json` 改放到 `cells/agent/<用户名>/<c.id>.json`（#1689），只有该用户能写；其他成员在本机改写、删除或移动它会得到 `protected-path`。升级后的设备自动写出新文档，再删除本人写的旧位置文档；作者不是本人或读不懂的旧文档留在原处，不影响新文档。新位置的文档被旧版本的设备改写或删除时，按上一条同样写回，并记 `cell.agent_document_restored`。
+- 组织只有一台授权设备时，这台设备不采纳 owner 另一台设备写来的不同 org cell，而是以更高的 revision 写回自己的那一份，并记 `cell.org_copy_refused`。有几台授权设备（同一账号的设备默认都是）或没有组织网络时，照常采纳。**更换唯一的授权设备之前，先确认新设备上的 org cell 已经同步。**
 - owner 的另一台设备写来的「org cell 已退役」，只有在 `directory/org.json` 也由 owner 记为已删除时才采纳。记录仍为其他状态并持续 10 分钟时，本机把保存的 cell 以更高的 revision 写回，并记 `cell.org_retirement_refused`；记录读不到时只等待。
 - 旧版本的自动行为已删除：换 owner 时的 cell 重铸（rehome）与 alias 表、写出时删除并重写不可采纳文档的 repair。
 
@@ -34,7 +36,7 @@
    sqlite3 'file:<MOBE_HOME>/state/cells.sqlite3?mode=ro' 'SELECT cell_id, document FROM cells WHERE dirty = 1' > <备份目录>/dirty-cells.txt
    ```
 
-3. **记录手写过的 cell 参数**（例如 `delivery.bodyRetentionMs`、`threads.policy`）：`mobe fs ls <spaceId> cells/agent` 列出文档，`mobe fs read <spaceId> cells/agent/<c.id>.json` 读出，存进备份目录。
+3. **记录手写过的 cell 参数**（例如 `delivery.bodyRetentionMs`、`threads.policy`）：`mobe fs ls <spaceId> cells/agent` 列出文档，`mobe fs read <spaceId> cells/agent/<c.id>.json` 读出，存进备份目录。已经在用新位置的版本，路径是 `cells/agent/<用户名>/<c.id>.json`。
 
 ## 3. 升级
 
@@ -60,7 +62,7 @@
 
 ## 5. 移走本人的旧格式 cell 文档
 
-8. 代码不删除任何文档。对每个 org space：`mobe fs ls <spaceId> cells/agent`；对日志 `cell.document_blocked` 点名的每个文档，或 `authority` 字段仍是本人旧写法 `user:<本人用户名>` 的文档：先 `mobe fs read` 备份，再 `mobe fs rm <spaceId> cells/agent/<c.id>.json`（软删除，可用 `mobe fs trash restore` 恢复）。**只处理本人的文档，不碰别人的。** 下一个 pass 本机以新格式写出并记 `cell.document_unblocked`。
+8. 代码只删除本人写的、已经写到新位置的旧位置文档，以及上面几条说明的受损或重复文档，其余都不删除。对每个 org space：`mobe fs ls <spaceId> cells/agent` 和 `mobe fs ls <spaceId> cells/agent/<用户名>`；对日志 `cell.document_blocked` 点名的每个文档，或 `authority` 字段仍是本人旧写法 `user:<本人用户名>` 的文档：先 `mobe fs read` 备份，再用列出的路径执行 `mobe fs rm <spaceId> <路径>`（软删除，可用 `mobe fs trash restore` 恢复）。**只处理本人的文档，不碰别人的。** 下一个 pass 本机以新格式写出并记 `cell.document_unblocked`。
 9. 把第 3 步（或离线退路）记下的参数在新格式下重建：用 `mobe fs write` 写一份 revision 更高、作者为本人的新格式文档；有 `agent.cell.update` 的版本用它。
 
 ## 6. 失败恢复

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { authenticatedTestActions } from '../../support/demo-baseline';
 import {
   createOrgLiveSource, OrgDialogScreen, OrgDomainProvider, type OrgDomainSource, type OrgEntryShell,
 } from '../../../src/features/org';
@@ -43,9 +44,9 @@ function port(write: OrgHandler, preview: OrgHandler = () => target()) {
   });
 }
 
-async function openDialog(double: ReturnType<typeof port>, capabilities = {}) {
+async function openDialog(double: ReturnType<typeof port>, capabilities = {}, entry: 'org-dialog' | 'org-request-dialog' = 'org-dialog') {
   await renderOrgShell(double, { capabilities });
-  act(() => harnessShell().openPopover('org-dialog'));
+  act(() => harnessShell().openPopover(entry));
   return screen.findByRole('dialog', { name: '加入或创建组织' });
 }
 
@@ -282,6 +283,40 @@ describe('the organisation dialog: join', () => {
     expect(note).not.toHaveTextContent('申请加入');
   });
 
+  it.each([
+    { owner: 'first@example.invalid', username: undefined, expected: 'first@example.invalid', entry: 'org-dialog' },
+    { owner: 'account-ref', username: 'second', expected: 'second', entry: 'org-request-dialog' },
+  ] as const)('shows the account $expected with the target and cancels without joining', async ({ owner, username, expected, entry }) => {
+    const double = port(notServed);
+    const getAccountState = vi.fn(async () => ({
+      account: { status: 'authenticated' as const, owner, username },
+      device: { status: 'ready' as const },
+    }));
+    const dialog = await openDialog(double, { account: { ...authenticatedTestActions(), getAccountState } }, entry);
+    joinIn(dialog, LINK);
+    const heading = await within(dialog).findByRole('heading', { name: /核对组织 partner/ });
+    expect(heading).toHaveTextContent(`当前账号 ${expected}`);
+    expect(heading).toHaveTextContent(JOIN_SPACE_ID);
+    expect(getAccountState).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(writes(double, 'org.join.preview')).toHaveLength(1);
+    for (const method of ['org.join', 'org.join.confirm', 'org.request']) expect(writes(double, method)).toHaveLength(0);
+  });
+
+  it('does not proceed when the current account cannot be identified', async () => {
+    const double = port(notServed);
+    const dialog = await openDialog(double, { account: {
+      ...authenticatedTestActions(),
+      getAccountState: async () => ({ account: { status: 'authenticated' }, device: { status: 'ready' } }),
+    } });
+    joinIn(dialog, LINK);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('无法核对当前账号');
+    expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+    expect(writes(double, 'org.join.preview')).toHaveLength(0);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
+  });
+
   it('focuses the verified target and never confirms on implicit submission', async () => {
     const double = port(() => joinResult(key));
     const dialog = await openDialog(double);
@@ -392,10 +427,11 @@ describe('the organisation dialog: join', () => {
       currentOrgId: null, setCurrentOrgId: noop, popover: 'org-dialog', openPopover: noop,
       closePopover: () => view.unmount(), navigate: noop, toast: noop,
     };
-    const dialog = (value: OrgDomainSource) => (
-      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} initialMode="join" /></OrgDomainProvider>
+    const dialog = (value: OrgDomainSource, accountName = 'first') => (
+      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} accountName={accountName} initialMode="join" /></OrgDomainProvider>
     );
-    const view = render(dialog(source(first)));
+    const stable = source(first);
+    const view = render(dialog(stable));
     const field = () => screen.getByLabelText('邀请码或邀请链接');
     const submit = () => {
       fireEvent.change(field(), { target: { value: 'test-input' } });
@@ -403,8 +439,19 @@ describe('the organisation dialog: join', () => {
     };
     submit();
     await screen.findByText(JOIN_SPACE_ID);
-    view.rerender(dialog(source(second)));
+    view.rerender(dialog(stable, 'second'));
     expect(screen.queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(field()).toHaveValue('');
+    submit();
+    expect(await screen.findByRole('heading', { name: /核对组织 partner/ })).toHaveTextContent('当前账号 second');
+    const pending = source(second);
+    view.rerender(dialog(pending));
+    expect(screen.queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(field()).toHaveValue('');
+    submit();
+    view.rerender(dialog(pending, 'second'));
+    await act(async () => finish(target()));
+    expect(screen.queryByRole('button', { name: '确认加入' })).toBeNull();
     expect(field()).toHaveValue('');
     submit();
     view.rerender(dialog(source(first)));

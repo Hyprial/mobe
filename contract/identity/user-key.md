@@ -8,6 +8,16 @@ an injected **test-only** purpose. Provider formats remain deferred to E1/G1
 under R1. X1 supplies local X25519 custody only; encryption-key declarations
 remain blocked on R1/U2/R6.
 
+The public key is not secret. An organization's authority device publishes it to
+that organization's members, as `(deviceId, deviceUid, publicKey)`, in the
+[signing keys of the DM roster](../sidecar-tailcat/dm-roster.md#signing-keys).
+The sidecar part is implemented.
+
+> **Not implemented yet** ([design](../../docs/design/roster-signing-keys-2026-12-21.md),
+> #1768). The daemon does not hand its public key to the sidecar yet, so no key is
+> published. Group entries will be signed through a direct in-process interface
+> that adds the `mobe-group-entry-v1` prefix itself; it will not be exposed over IPC.
+
 ## Storage and lifecycle
 
 The OIDC format requires a newly initialized home for Casdoor users. Data
