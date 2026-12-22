@@ -614,6 +614,64 @@ def test_a_join_that_reads_its_vectors_while_the_node_closes_asks_nobody(
     assert node.asked == []
 
 
+
+@pytest.mark.parametrize("closing", [False, True])
+def test_a_caller_that_leaves_while_its_deadline_is_read_counts_as_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closing: bool,
+) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        node = Joining(tmp_path / "joiner", {"node-c": _serve_as(dispatcher, "node-c")})
+        runtime = node.serving.runtime
+        reading, release, cleaning, resume = (threading.Event() for _ in range(4))
+        deadline, close_temporary = runtime._join_deadline, runtime._close_temporary  # noqa: SLF001
+        reads: list[bool] = []
+
+        def read(space_id: str) -> float | None:
+            if len(reads) == 1:
+                reading.set()
+                assert release.wait(WAIT_SECONDS)
+            value = deadline(space_id)
+            reads.append(value is not None)
+            return value
+
+        def rolled_back(*args: Any, **kwargs: Any) -> Any:
+            cleaning.set()
+            assert resume.wait(WAIT_SECONDS)
+            return close_temporary(*args, **kwargs)
+
+        monkeypatch.setattr(runtime, "_join_deadline", read)
+        monkeypatch.setattr(runtime, "_close_temporary", rolled_back)
+        late: list[Any] = []
+        try:
+            with background(lambda: _joined(runtime, space, 0.45)) as first:
+                assert reading.wait(WAIT_SECONDS)
+            release.set()
+            assert cleaning.wait(WAIT_SECONDS)
+            caller = threading.Thread(target=lambda: late.append(_joined(runtime, space, 4.0)))
+            caller.start()
+            _until(lambda: _aliases(runtime) == 1)
+            if closing:
+                with background(runtime.close) as closed:
+                    assert runtime._closed_event.wait(WAIT_SECONDS)  # noqa: SLF001
+                    resume.set()
+                assert closed == [None], closed
+            resume.set()
+            caller.join(WAIT_SECONDS)
+        finally:
+            release.set()
+            resume.set()
+            node.serving.close()
+    finally:
+        dispatcher.close()
+    assert first[0][2] == "join-orgfs", first
+    if closing:
+        assert len(late) == 1 and late[0][0] == "unavailable" and "closing" in late[0][3], late
+    else:
+        assert late == [space], late
+
+
 RELEASED_ORG_JOIN_CODES = frozenset({
     "INVALID_ARGUMENT", "invalid-argument", "INVITE_MALFORMED", "INVITE_VERSION_UNSUPPORTED", "INVITE_DIGEST_MISMATCH",
     "INVITE_EXPIRED", "INVITE_INVALID", "MEMBER_CONFLICT", "INVITE_CONSUMED", "MEMBERSHIP_NOT_INITIALIZED",

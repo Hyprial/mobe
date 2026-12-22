@@ -29,6 +29,9 @@
 #   waits, the join gives up as above.  Each repeat needs a strictly later
 #   deadline, so it ends; the limit that starts with the first busy answer is
 #   never reset.
+# - Lead ruling r4 item 2: each decision reads the callers' deadline once and
+#   the clock once; an empty or passed deadline always records the flag, and
+#   the end of the round limit is a separate case.
 # - A device that does not hold the space, or cannot serve it now, answers
 #   since O2a; it was silent before.  For a join both still mean "no holder",
 #   which the org join repeats until its own limit.
@@ -132,12 +135,14 @@ class HolderRounds:
         return self.unwaited
 
     def _until(self) -> float | None:
-        if self._left():
-            return None
         callers = self._callers()
         now = time.monotonic()
+        if callers is None or callers <= now:
+            self.unwaited = True
+        if self.unwaited or callers is None:
+            return None
         limit = now + JOIN_ROUND_TIMEOUT_SECONDS if self._deadline is None else self._deadline
-        if callers is None or limit <= now:
+        if limit <= now:
             return None
         self._asked = (min(callers, limit), callers <= limit)
         return self._asked[0]
