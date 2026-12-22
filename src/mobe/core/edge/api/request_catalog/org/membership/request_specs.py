@@ -6,9 +6,16 @@ membership request that could not complete as ``SERVICE_UNAVAILABLE`` with
 (``timeout``, ``refused``, or ``invalid`` for an unusable step cap).  The data
 is declared here because the registry turns undeclared data on a declared
 code into ``DAEMON_ERROR``, which is how the real cause used to disappear.
-``org.address`` and ``org.request_policy.set`` keep the bare
-``SERVICE_UNAVAILABLE``. The two mailbox creation paths distinguish
-the account's open mailbox limit from a temporary rate limit.
+``org.address`` keeps the bare ``SERVICE_UNAVAILABLE``. The two mailbox
+creation paths distinguish the account's open mailbox limit from a
+temporary rate limit.
+
+Decision (2026-12-21, mailbox cause): ``org.invite`` with an account check
+and ``org.request_policy.set`` answer other mailbox failures as
+``SERVICE_UNAVAILABLE`` with their own ``{phase, reason}``.  An issuer step
+is ``discovery``, ``token`` or ``mailbox``; ``local-state`` is this device's
+mailbox records; ``daemon`` is an unexpected error.  An issuer failure is no
+longer reported as ``AUTHORITY_UNREACHABLE``.
 """
 
 from __future__ import annotations
@@ -46,6 +53,17 @@ _CAUSE = _record(
     phase={"type": "string", "enum": ["budget", *_STEP_PHASES]},
     reason={"type": "string", "enum": ["timeout", "refused", "invalid"]},
 )
+_MAILBOX_CAUSE = _record(
+    phase={"type": "string", "enum": ["discovery", "token", "mailbox", "local-state", "daemon"]},
+    reason={"type": "string", "enum": [
+        "timeout", "unreachable", "refused", "invalid-response", "unavailable", "unexpected",
+    ]},
+)
+_MAILBOX_FAILED = MethodError(
+    ipc_errors.SERVICE_UNAVAILABLE, _MAILBOX_CAUSE,
+    "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this "
+    "device's mailbox records, and daemon is an unexpected error; no data means the service is not configured",
+)
 _REQUEST_FAILED = MethodError(
     ipc_errors.SERVICE_UNAVAILABLE, _CAUSE,
     "a step of the membership request ran out of time or was refused; phase budget with reason invalid "
@@ -68,7 +86,7 @@ ORG_REQUEST_ERRORS = (
 )
 
 ACCOUNT_INVITE_ERRORS = (
-    _IDENTITY, _UNAVAILABLE, _CHANGED, _MAILBOX_LIMIT, _LIMIT,
+    _IDENTITY, _MAILBOX_FAILED, _CHANGED, _MAILBOX_LIMIT, _LIMIT,
     MethodError(ipc_errors.IDENTITY_CONFLICT, description="the invitation issuer or local identity changed"),
     MethodError("AUTHORITY_UNREACHABLE", description="the organization authority is unavailable"),
 )
@@ -129,7 +147,7 @@ def org_authority_configure(app: Any, params: Mapping[str, Any], *, trusted_mess
 
 ORG_REQUEST_POLICY_SPEC = MethodSpec(
     name="org.request_policy.set", owner="daemon.org", params_schema=_POLICY, result_schema=_POLICY,
-    errors=(*_ACCESS_ERRORS, _LIMIT, _MAILBOX_LIMIT), mode="unary", mutates=True, retry="never", audience=("local-operator",),
+    errors=(*_ACCESS_ERRORS[:-1], _MAILBOX_FAILED, _LIMIT, _MAILBOX_LIMIT), mode="unary", mutates=True, retry="never", audience=("local-operator",),
     http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-request-policy"),
 )

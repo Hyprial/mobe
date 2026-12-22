@@ -464,7 +464,8 @@ class OrgRegistryLifecycle:
                 locator = self.admission.address(org)["address"] if accept else None
                 if bound_principal is not None:
                     self.require_current(bound_principal)
-                registry.set_join_address(space_id, locator)
+                if locator != record.join_address:
+                    registry.set_join_address(space_id, locator)
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
 
