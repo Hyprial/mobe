@@ -717,4 +717,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
     "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
+    "core/domain/messaging/conversations/groups/index.py": ("resident", ("new-module: incremental index of the shared group records (#1667)",)),
+    "core/edge/adapters/storage/replicated_spaces/document/journal.py": ("resident", ("new-module: changed keys of block documents and the change notices of one space (#1667)",)),
 }
