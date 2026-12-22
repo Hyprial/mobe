@@ -11,7 +11,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from tests.daemon.conversations.conversation_support import OWNER_PRINCIPAL
@@ -24,7 +25,7 @@ CONVERSATION_B = "c.writelockaaaaaaaaaaaaaaaaaab"
 def local_fs() -> LocalOrgFs:
     return LocalOrgFs(
         author=OWNER,
-        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry),
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
     )
 
 

@@ -1,6 +1,7 @@
 """Serving local-operator admissions pin the device operation and the current login."""
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
@@ -41,7 +42,7 @@ class Application(_IpcDispatchMixin, _WiringServicesMixin):
 def owner_app(tmp_path):
     home = tmp_path / "owner"
     commit(home)
-    app = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    app = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     with IdentityTransactionLock.acquire(home):
         ensure_login_cell(home, app.state_dir, read_identity_snapshot(home))
     return app
@@ -100,7 +101,7 @@ def test_foreign_subject_or_lost_revocation_evidence_keeps_projection_closed(own
     with pytest.raises(DaemonRequestError):
         approve(app, replace(event, authority="user:u.other"))
     assert approve(app, event)["state"] == "revoked"
-    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     with pytest.raises(DaemonRequestError):
         approve(detached, signed(app, "active"))
 
@@ -124,7 +125,7 @@ def test_status_reads_local_records_without_writing_or_selecting_a_receiver(owne
     restarted = Application(app.mobe_home, app.fs)
     assert local_state(restarted) == {**before, "state": "active", "historyVerification": "pairing-required"}
     assert getattr(restarted, "_owner_device_installation", None) is None
-    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     with pytest.raises(DaemonRequestError) as refused:
         local_state(detached)
     assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE

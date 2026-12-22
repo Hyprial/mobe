@@ -12,7 +12,8 @@ because the opener reads its private half through the production rules.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 import threading
@@ -139,7 +140,7 @@ def account_home(home: Path, *, owner: str, device_id: str) -> Path:
 def build_directory(tmp_path: Path) -> dict[str, Any]:
     """Create the org, the device rows with real published keys, and Alice's Key entry."""
 
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="device-a", author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="device-a", author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     store = OrgFsDirectoryStore(runtime.facade)
     space = runtime.facade.create_space(ORG)
     runtime.facade.invite(space.space_id, "user:bob", "rw")
