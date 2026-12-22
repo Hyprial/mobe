@@ -44,6 +44,7 @@ SECRET = {
     "not": {"type": "string", "pattern": "[\\r\\n]"},
 }
 FLAG = {"type": "boolean"}
+CONNECT_ONLY = {"type": "boolean", "const": True}
 REVISION = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
 MODEL_MODE = {"enum": ["all", "selected", "usage", "best", "free"]}
 ICON = {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
@@ -80,7 +81,10 @@ CAPABILITY = obj(
 )
 WINDOW = {"type": "integer", "minimum": 1, "maximum": 2**53 - 1}
 MODEL_FIELDS = {"id": TEXT, "name": TEXT, "context": WINDOW, "output": WINDOW}
-PICKER = obj({"harness": {"enum": ["claude", "codex", "pi", "jev"]}})
+PICKER = obj({
+    "harness": {"enum": ["claude", "codex", "pi", "jev"]},
+    "connectOnly": CONNECT_ONLY,
+}, ["harness"])
 MODEL_CHOICE = obj(
     {
         **MODEL_FIELDS,
@@ -282,8 +286,11 @@ METHODS = {
     "user.provider.tools.cancel": (OP, INSTALL),
     "user.provider.models": (PICKER, MODEL_CHOICES),
     "user.provider.update": (UPDATE, UPDATE_RESULT),
-    "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
-    "user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),
+    "user.provider.list": (
+        obj({"provider": NAME, "connectOnly": CONNECT_ONLY}, []),
+        obj({"providers": items(PROVIDER)}),
+    ),
+    "user.provider.catalog": (obj({"includeDirectory": FLAG, "connectOnly": CONNECT_ONLY}, []), CATALOG),
     "user.provider.login": (
         LOGIN,
         {
@@ -422,21 +429,22 @@ def handle(action, app, params, *, trusted_message_origin=None):
                     "Write-only input must fit in 16384 UTF-8 bytes.",
                 )
     accounts = app.provider_accounts
+    read_options = {"connect_only": True} if params.get("connectOnly") else {}
     data = None
     try:
         if action == "models":
-            result = accounts.model_choices(params["harness"])
+            result = accounts.model_choices(params["harness"], **read_options)
             if result.get("partial"):
                 _record(accounts, "provider.models.partial", harness=params["harness"], count=len(result["models"]))
             return result
         if action == "update":
             return accounts.update_entry(**params)
         if action == "list":
-            return accounts.list_accounts(params.get("provider"))
+            return accounts.list_accounts(params.get("provider"), **read_options)
         if action == "catalog":
             if params.get("includeDirectory"):
-                return accounts.catalog(include_directory=True)
-            return accounts.catalog()
+                read_options["include_directory"] = True
+            return accounts.catalog(**read_options)
         if action == "logout":
             return accounts.logout(**params)
         if action == "setEnabled":

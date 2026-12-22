@@ -89,7 +89,40 @@ describe('like, save and unpublish', () => {
     act(() => view.current().actions.onToggleLike?.(DIRECT_KEY));
     await waitFor(() => expect(view.calls.some((call) => call.method === 'feed.blocks.get')).toBe(true));
     expect(view.calls.some((call) => call.method === 'feed.blocks.like.set')).toBe(false);
-    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.writeFailed);
+    expect(view.effects.toast).toHaveBeenCalledTimes(1);
+    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteRead);
+  });
+
+  it('reports that the current state could not be reread after an unknown like answer', async () => {
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        setLiked: async () => ({ status: 'unknown' }),
+        get: async () => ({ status: 'error', code: 'DAEMON_UNAVAILABLE' }),
+      }),
+    });
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(DIRECT_KEY));
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteReadFailed));
+    expect(view.calls.some((call) => call.method === 'feed.blocks.like.set')).toBe(false);
+    expect(view.effects.toast).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the card and reports a reread state when the block is gone after an unknown unpublish answer', async () => {
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        setPublished: async () => ({ status: 'unknown' }),
+        get: async () => ({ status: 'error', code: 'BLOCK_NOT_FOUND' }),
+      }),
+    });
+    await view.settled();
+    const key = view.current().model.cards.find((card) => card.canUnpublish)?.blockKey;
+    expect(key).toBeDefined();
+    act(() => view.current().actions.onUnpublish?.(key!));
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteRead));
+    expect(view.current().model.cards.some((card) => card.blockKey === key)).toBe(false);
+    expect(view.effects.toast).toHaveBeenCalledTimes(1);
   });
 
   it('removes the unliked card from 我赞过的 and shows the filtered empty state once none is left', async () => {
@@ -99,6 +132,16 @@ describe('like, save and unpublish', () => {
     act(() => view.current().actions.onToggleLike?.(RELEASE_KEY));
     await waitFor(() => expect(view.current().model.status).toBe('empty'));
     expect(view.current().model).toMatchObject({ cards: [], header: { filtered: true } });
+  });
+
+  it('refreshes feed status after an unknown unpublish answer', async () => {
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({ ...api, setPublished: async () => ({ status: 'unknown' }) }),
+    });
+    await view.settled();
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteRead));
+    expect(view.calls.some((call) => call.method === 'feed.blocks.status')).toBe(true);
   });
 
   it('unpublishes a live block via feed.blocks.publish(false) and removes the card immediately', async () => {
@@ -112,6 +155,89 @@ describe('like, save and unpublish', () => {
       published: false,
     });
     expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
+  it.each(['error', 'unknown'] as const)('still tells the user about an %s like answer after the filter changes', async (status) => {
+    const held = holdBack();
+    const answer = status === 'unknown' ? { status } : { status, code: 'DAEMON_UNAVAILABLE' };
+    const view = await renderFeed(
+      { wrap: (api): FeedBlocksApi => ({ ...api, setLiked: async () => { await held.gate; return answer as never; } }) },
+      { route: { filter: { kind: 'liked' } } },
+    );
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(RELEASE_KEY));
+    view.rerender({ route: {} });
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]));
+    await held.open();
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledTimes(1));
+    expect(view.effects.toast).toHaveBeenCalledWith(status === 'unknown' ? FEED_COPY.unknownWriteReadFailed : FEED_COPY.writeFailed);
+    expect(view.calls.some((call) => call.method === 'feed.blocks.get')).toBe(false);
+  });
+
+  it('keeps the unknown like answer when the list refreshes itself meanwhile', async () => {
+    const held = holdBack();
+    let recovered = 0;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        setLiked: async () => { await held.gate; return { status: 'unknown' }; },
+        recover: async (params) => {
+          recovered += 1;
+          const page = await api.recover!(params);
+          return page.status === 'ok' && recovered === 1
+            ? { ...page, value: { ...page.value, state: 'syncing' as const } } : page;
+        },
+      }),
+    }, { draftOwner: 'first' });
+    await waitFor(() => expect(view.current().model.cards.length).toBeGreaterThan(0));
+    const target = view.current().model.cards[0]!.blockKey;
+    act(() => view.current().actions.onToggleLike?.(target));
+    await waitFor(() => expect(recovered).toBeGreaterThan(1), { timeout: 3000 });
+    await waitFor(() => expect(view.current().model.recovery).not.toBe('syncing'));
+    await held.open();
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteRead));
+  });
+
+  it('removes an accepted unpublish after the list refreshes itself meanwhile', async () => {
+    const held = holdBack();
+    let recovered = 0;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        setPublished: async (params) => { await held.gate; return api.setPublished(params); },
+        recover: async (params) => {
+          recovered += 1;
+          const page = await api.recover!(params);
+          return page.status === 'ok' && recovered === 1
+            ? { ...page, value: { ...page.value, state: 'syncing' as const } } : page;
+        },
+      }),
+    }, { draftOwner: 'first' });
+    await waitFor(() => expect(view.current().model.cards.length).toBeGreaterThan(0));
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(recovered).toBeGreaterThan(1), { timeout: 3000 });
+    await waitFor(() => expect(view.current().model.recovery).not.toBe('syncing'));
+    await held.open();
+    await waitFor(() => expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(false));
+    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
+  it('refreshes the unread count when a read is accepted after the filter changes', async () => {
+    const held = holdBack();
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({ ...api, markRead: async (items) => { await held.gate; return api.markRead(items); } }),
+    });
+    await view.settled();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => view.current().actions.onCardVisible?.(DIRECT_KEY, true));
+    act(() => { vi.advanceTimersByTime(1200); });
+    vi.useRealTimers();
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([RELEASE_KEY]));
+    const before = view.calls.filter((call) => call.method === 'feed.blocks.status').length;
+    await held.open();
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'feed.blocks.status').length).toBeGreaterThan(before));
   });
 
   it('keeps an item in 全部 when an unlike sent from 我赞过的 answers after switching back', async () => {
@@ -252,6 +378,103 @@ describe('replies and unified read', () => {
     act(() => view.current().actions.onToggleReplies?.(DIRECT_KEY));
     expect(view.current().model.cards.find((card) => card.blockKey === RELEASE_KEY)?.replies?.composer).toEqual({ mode: 'not-member' });
     expect(view.current().model.cards.find((card) => card.blockKey === DIRECT_KEY)?.replies?.composer).toBeNull();
+  });
+
+  it('rereads and refreshes status after an unknown block-read answer', async () => {
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({ ...api, markRead: async () => ({ status: 'unknown' }) }),
+    });
+    await view.settled();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => view.current().actions.onCardVisible?.(DIRECT_KEY, true));
+    act(() => { vi.advanceTimersByTime(1200); });
+    vi.useRealTimers();
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'feed.blocks.get')).toHaveLength(1));
+    expect(view.calls.some((call) => call.method === 'feed.blocks.status')).toBe(true);
+    expect(view.effects.toast).not.toHaveBeenCalled();
+  });
+
+  it('reloads the related list silently after an unknown related-read answer', async () => {
+    const view = await renderFeed(
+      { wrap: (api): FeedBlocksApi => ({ ...api, markRead: async () => ({ status: 'unknown' }) }) },
+      { route: { filter: { kind: 'related' } } },
+    );
+    await view.settled();
+    const eventId = view.current().model.related[0]?.eventId;
+    expect(eventId).toBeDefined();
+    const before = view.calls.filter((call) => call.method === 'feed.blocks.related.list').length;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => view.current().actions.onRelatedVisible?.(eventId!, true));
+    act(() => { vi.advanceTimersByTime(1200); });
+    vi.useRealTimers();
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'feed.blocks.related.list').length).toBeGreaterThan(before));
+    expect(view.calls.some((call) => call.method === 'feed.blocks.get')).toBe(false);
+    expect(view.effects.toast).not.toHaveBeenCalled();
+  });
+
+  it('refreshes shown related events after an unknown read without changing the list', async () => {
+    let firstPage = true;
+    let pageTwo: string | undefined;
+    const view = await renderFeed(
+      {
+        wrap: (api): FeedBlocksApi => ({
+          ...api,
+          related: async (params) => {
+            const outcome = await api.related(params);
+            if (outcome.status !== 'ok') return outcome;
+            if (params.cursor !== undefined) {
+              const extra = outcome.value.items.slice(0, 2).map((item, index) => ({
+                ...item,
+                eventId: `page-two-${index}`,
+                messageId: `page-two-message-${index}`,
+              }));
+              pageTwo = extra[0]?.eventId;
+              return { ...outcome, value: { items: extra, nextCursor: 'page-three' } };
+            }
+            if (firstPage) {
+              firstPage = false;
+              return {
+                ...outcome,
+                value: {
+                  items: outcome.value.items.map((item) => ({ ...item, unread: true })),
+                  nextCursor: 'page-two',
+                },
+              };
+            }
+            return {
+              ...outcome,
+              value: {
+                items: outcome.value.items.slice(1, 2).flatMap((item) => [
+                  { ...item, eventId: 'arrived-meanwhile', messageId: 'arrived-meanwhile' },
+                  { ...item, unread: false },
+                ]),
+                nextCursor: null,
+              },
+            };
+          },
+          markRead: async () => ({ status: 'unknown' }),
+        }),
+      },
+      { route: { filter: { kind: 'related' } } },
+    );
+    await view.settled();
+    act(() => view.current().actions.onLoadMore?.());
+    await waitFor(() => expect(pageTwo).toBeDefined());
+    await waitFor(() => expect(view.current().model.related.some((item) => item.eventId === pageTwo)).toBe(true));
+    const eventId = pageTwo!;
+    const shown = view.current().model.related.map((item) => item.eventId);
+    expect(view.current().model.related[1]?.unread).toBe(true);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => view.current().actions.onRelatedVisible?.(eventId, true));
+    act(() => { vi.advanceTimersByTime(1200); });
+    vi.useRealTimers();
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'feed.blocks.related.list').length).toBeGreaterThan(2));
+    await waitFor(() => expect(view.current().model.related[1]?.unread).toBe(false));
+    expect(view.current().model.related.map((item) => item.eventId)).toEqual(shown);
+    expect(view.current().model.hasMore).toBe(true);
   });
 
   it('clears an unread live block via unified feed.blocks.read({ items }) after 1200 ms focused dwell', async () => {

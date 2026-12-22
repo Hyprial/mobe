@@ -120,17 +120,209 @@ def test_revoke_unreadable_and_unwritable_document_is_an_explicit_error(
     """When the tombstone cannot be written the caller gets an error, not ``revoked: false``."""
 
     service: ServiceGrantService = harness["service"]
-    store: OrgFsDirectoryStore = harness["store"]
     grant_id = _grant_with_credential(harness)
     _overwrite_own(harness, grant_id, "{broken json")
 
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise OrgFsError("io", {"reason": "synthetic"})
+    real_write = harness["runtime"].facade.write_text
 
-    monkeypatch.setattr(store, "put_service_grant", refuse)
+    def refuse(space_id: str, path: str, *args: object, **kwargs: object) -> None:
+        if path.endswith(f"{grant_id}.json"):
+            raise OrgFsError("io", {"reason": "synthetic"})
+        real_write(space_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(harness["runtime"].facade, "write_text", refuse)
     with pytest.raises(DaemonRequestError) as caught:
         service.revoke(org=ORG, grant_id=grant_id)
     assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
+
+
+def test_unknown_grant_write_preserves_commit_state(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    real_write = harness["runtime"].facade.write_text
+
+    def uncertain(space_id: str, path: str, *args: object, **kwargs: object) -> None:
+        if path.endswith(".json"):
+            raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+        real_write(space_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(harness["runtime"].facade, "write_text", uncertain)
+    with pytest.raises(DaemonRequestError) as caught:
+        service.grant(org=ORG, port=8447, device="bob/device-b")
+    assert (caught.value.code, caught.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
+
+
+def test_grants_read_unknown_storage_failure_is_plain_unavailable(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+
+    def unavailable(*_args: object, **_kwargs: object) -> None:
+        raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+
+    monkeypatch.setattr(harness["store"], "orgs", unavailable)
+    with pytest.raises(DaemonRequestError) as caught:
+        service.grants()
+    assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
+
+
+def test_grant_directory_failure_before_document_write_is_unavailable(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"})
+
+    monkeypatch.setattr(harness["store"], "_mkdir_if_absent", refuse)
+    with pytest.raises(DaemonRequestError) as caught:
+        service.grant(org=ORG, port=8447, device="bob/device-b")
+    assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
+
+
+def test_grant_reply_failure_after_write_is_saved_unknown(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    monkeypatch.setattr(service, "_clean", lambda *_args, **_kwargs: None)
+
+    def fail_emit(*_args: object, **_kwargs: object) -> None:
+        raise OSError("reply event failed")
+
+    monkeypatch.setattr(service, "_emit", fail_emit)
+    with pytest.raises(DaemonRequestError) as caught:
+        service.grant(org=ORG, port=8447, device="bob/device-b")
+    assert (caught.value.code, caught.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
+
+
+def test_revoke_reply_failure_after_write_is_saved_unknown(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    grant_id = _grant_with_credential(harness)
+
+    def fail_emit(*_args: object, **_kwargs: object) -> None:
+        raise OSError("reply event failed")
+
+    monkeypatch.setattr(service, "_emit", fail_emit)
+    with pytest.raises(DaemonRequestError) as caught:
+        service.revoke(org=ORG, grant_id=grant_id)
+    assert (caught.value.code, caught.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
+
+
+def test_unknown_revoke_write_preserves_commit_state(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    grant_id = _grant_with_credential(harness)
+
+    real_write = harness["runtime"].facade.write_text
+
+    def uncertain(space_id: str, path: str, *args: object, **kwargs: object) -> None:
+        if path.endswith(f"{grant_id}.json"):
+            raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+        real_write(space_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(harness["runtime"].facade, "write_text", uncertain)
+    with pytest.raises(DaemonRequestError) as caught:
+        service.revoke(org=ORG, grant_id=grant_id)
+    assert (caught.value.code, caught.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
+
+
+def test_orgfs_write_error_is_not_reclassified_as_unknown(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store: OrgFsDirectoryStore = harness["store"]
+    grant_id = _grant_with_credential(harness)
+    record = store.read_service_grant(ORG, "alice", grant_id)
+    assert record is not None
+    monkeypatch.setattr(store, "_mkdir_if_absent", lambda *_args: None)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError("write failed before the commit")
+
+    monkeypatch.setattr(harness["runtime"].facade, "write_text", refuse)
+    with pytest.raises(OSError, match="write failed before the commit"):
+        store.put_service_grant(
+            ORG, "alice", grant_id, {**record, "updatedAtMs": 1}
+        )
+
+
+def test_revoke_cleanup_failure_does_not_change_saved_answer(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    grant_id = _grant_with_credential(harness)
+
+    def fail_cleanup(*_args: object, **_kwargs: object) -> None:
+        raise OSError("cleanup log sink is full")
+
+    monkeypatch.setattr(service, "_clean", fail_cleanup)
+    assert service.revoke(org=ORG, grant_id=grant_id) == {"grantId": grant_id, "revoked": True}
+    assert any(event[2] == "service.grant.cleanup_failed" for event in harness["events"])
+
+
+def test_revoke_answer_survives_a_failing_cleanup_log(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    grant_id = _grant_with_credential(harness)
+    attempts: list[str] = []
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        attempts.append("failed")
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(service, "_clean", fail)
+    monkeypatch.setattr(service, "_cleanup_failed", fail)
+    assert service.revoke(org=ORG, grant_id=grant_id) == {"grantId": grant_id, "revoked": True}
+    assert attempts == ["failed", "failed"]
+
+
+def test_revoke_cleanup_clock_failure_does_not_change_saved_answer(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    grant_id = _grant_with_credential(harness)
+    calls = 0
+
+    def fail_clock() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("cleanup clock failed")
+        return harness["clock"].value
+
+    monkeypatch.setattr(service, "_now_ms", fail_clock)
+    assert service.revoke(org=ORG, grant_id=grant_id) == {"grantId": grant_id, "revoked": True}
+    assert any(event[2] == "service.grant.cleanup_failed" for event in harness["events"])
+
+
+def test_unknown_port_revoke_is_failed_and_not_revoked(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: ServiceGrantService = harness["service"]
+    grant_id = service.grant(org=ORG, port=8447, device="bob/device-b")["grant"]["grantId"]
+    real_write = harness["runtime"].facade.write_text
+
+    def uncertain(space_id: str, path: str, *args: object, **kwargs: object) -> None:
+        if path.endswith(f"{grant_id}.json"):
+            raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+        real_write(space_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(harness["runtime"].facade, "write_text", uncertain)
+    result = service.revoke_all_for_port(8447)
+    assert result["revoked"] == []
+    assert result["failed"] == [{"org": ORG, "grantId": grant_id, "code": ipc_errors.SUBMIT_OUTCOME_UNKNOWN}]
 
 
 def test_revoke_all_for_port_revokes_this_devices_effective_grants_in_every_org(

@@ -43,10 +43,12 @@ export class HttpError extends ClientError {
 export class DomainError extends ClientError {
   readonly kind = 'domain';
   readonly data: unknown;
+  readonly responseMethod?: string;
 
-  constructor(code: string, message: string, data: unknown, diagnostics: RequestDiagnostics) {
+  constructor(code: string, message: string, data: unknown, diagnostics: RequestDiagnostics, responseMethod?: string) {
     super(code, message, diagnostics);
     this.data = data;
+    this.responseMethod = responseMethod;
   }
 }
 

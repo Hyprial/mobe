@@ -103,6 +103,38 @@ def _code(socket_path: Path, method: str, params: dict) -> str:
     return str(getattr(caught.value, "code", type(caught.value).__name__))
 
 
+def _check_connection_options(socket_path, http):
+    reads = {
+        "list": {"provider": "example"},
+        "catalog": {"includeDirectory": True},
+        "models": {"harness": "codex"},
+    }
+    for action, params in reads.items():
+        name = "user.provider." + action
+        for options in ({}, {"connectOnly": True}):
+            body = {**params, **options}
+            assert _code(socket_path, name, body) == ipc_errors.SERVICE_UNAVAILABLE
+            _, _, payload = http.request("POST", f"/daemon/request/{name}", body=body)
+            assert payload["code"] == ipc_errors.SERVICE_UNAVAILABLE
+            assert payload["dispatch"] == "dispatched"
+        invalid = [{"connectOnly": value} for value in (False, 1, "true", None)]
+        invalid.append({"connectOnly": True, "extra": True})
+        for extra in invalid:
+            _expect_invalid(socket_path, http, name, {**params, **extra})
+    for action in ("login.status", "login.cancel"):
+        _expect_invalid(socket_path, http, "user.provider." + action, {
+            "operationId": "demo", "connectOnly": True,
+        })
+
+
+def _expect_invalid(socket_path, http, name, body):
+    assert _code(socket_path, name, body) == ipc_errors.INVALID_ARGUMENT
+    status, _, payload = http.request("POST", f"/daemon/request/{name}", body=body)
+    assert (status, payload["code"], payload["dispatch"]) == (
+        400, ipc_errors.INVALID_ARGUMENT, "not-dispatched",
+    )
+
+
 def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider_methods(
     isolation: Isolation, tmp_path: Path,  # noqa: F811
 ) -> None:
@@ -138,6 +170,7 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
                 ipc_errors.METHOD_NOT_FOUND
 
         with running_http(isolation, pythonpath=probe_root) as http:
+            _check_connection_options(isolation.socket_path, http)
             status, _, payload = http.request("POST", f"/daemon/request/{PROBE}", body={})
             assert status == 200, payload
             assert payload["dispatch"] == "dispatched"

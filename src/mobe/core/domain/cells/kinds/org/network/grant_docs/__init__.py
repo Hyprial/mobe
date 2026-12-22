@@ -33,7 +33,7 @@ from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.identity import SealedEnvelope, directory_owner_principal, protected_directory_doc_id
-from mobe.kernel import SERVICE_GRANTS_ROOT as SERVICE_GRANTS_DIR, parse_user_uri
+from mobe.kernel import SERVICE_GRANTS_ROOT as SERVICE_GRANTS_DIR, ipc_errors, parse_user_uri
 
 SERVICE_GRANT_MAX_BYTES = 64 * 1024
 
@@ -49,8 +49,13 @@ class ServiceGrantDocuments:
         """Write one owner-scoped service grant under ``directory/service-grants/<owner>/``."""
 
         bare, path = self._service_grant_path(owner, grant_id)
-        space_id = self._space_id(org)
-        self._mkdir_if_absent(space_id, f"{SERVICE_GRANTS_DIR}/{bare}")
+        try:
+            space_id = self._space_id(org)
+            self._mkdir_if_absent(space_id, f"{SERVICE_GRANTS_DIR}/{bare}")
+        except OrgFsError as error:
+            if error.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN:
+                raise OrgFsError("unavailable", {"message": error.message}) from error
+            raise
         payload = json.dumps(dict(record), sort_keys=True, separators=(",", ":"))
         self._fs.write_text(space_id, path, payload)
 

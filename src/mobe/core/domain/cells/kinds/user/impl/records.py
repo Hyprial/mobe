@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 import hashlib
 import json
-from typing import Protocol
+from typing import Iterator, Protocol
 
 from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity, SpaceRef
+from mobe.core.runtime.ports import StorageError
 from mobe.core.runtime.ports.interface import OwnerFileSnapshot
-from mobe.kernel import subject_cell_id
+from mobe.kernel import ipc_errors, subject_cell_id
 from .devices import DeviceEvent, DeviceRegistry
 from .document import user_identity_error
 
@@ -35,6 +36,39 @@ class OwnerSpaces(Protocol):
     def home_spaces(self, writer: str) -> tuple[SpaceRef, ...]: ...
 
     def private_space(self, writer: str) -> SpaceRef | None: ...
+
+
+def _commit_state(error: Exception) -> str | None:
+    if isinstance(error, StorageError) and error.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN:
+        state = error.details.get("commitState")
+        return str(state) if state is not None else "unknown"
+    return None
+
+
+@contextmanager
+def _after_private_approval() -> Iterator[None]:
+    """Errors after the local approval cannot prove that no device record exists."""
+
+    try:
+        yield
+    except Exception as error:
+        raise StorageError(
+            ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+            {"commitState": _commit_state(error) or "unknown"},
+        ) from error
+
+
+@contextmanager
+def _after_device_append() -> Iterator[None]:
+    """Errors after the replicated device record has been appended are saved."""
+
+    try:
+        yield
+    except Exception as error:
+        raise StorageError(
+            ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+            {"commitState": "saved"},
+        ) from error
 
 
 class OwnerDeviceRecords:
@@ -180,6 +214,8 @@ class OwnerDeviceApprovals:
     def register(self, event: DeviceEvent, login_generation: int) -> DeviceRegistry:
         operation = {"loginGeneration": login_generation, "event": event.wire()}
         self._local.create(self._name(event), json.dumps(operation, sort_keys=True).encode())
-        records = self.records(event)
-        records.append(event.wire())
-        return records.registry()
+        with _after_private_approval():
+            records = self.records(event)
+            records.append(event.wire())
+        with _after_device_append():
+            return records.registry()

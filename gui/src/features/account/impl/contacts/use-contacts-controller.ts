@@ -139,7 +139,7 @@ export function useContactsController(
       : directory.retrying || directory.error !== undefined ? 'error' : 'ready';
   const { snapshot } = useOrgDomain();
   const viewed = useViewedOrgDetail(shell, undefined);
-  const openMemberChat = useMemberChat(shell, viewed);
+  const openMemberChat = useMemberChat(shell, viewed, access.chat);
   const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined);
   const localUsers = useLocalUsers(sources.users);
   const names = localUsers.result.status === 'ready' ? memberDisplayNames(localUsers.result.rows) : null;

@@ -118,7 +118,7 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
         }
         return {
           user: value.user,
-          ...(value.space_id === spaceId && 'uidRef' in value && typeof value.uidRef === 'string'
+          ...(identityError === undefined && value.space_id === spaceId && 'uidRef' in value && typeof value.uidRef === 'string'
             ? { uidRef: value.uidRef } : {}),
           mode: value.mode,
           addedBy: value.added_by,
