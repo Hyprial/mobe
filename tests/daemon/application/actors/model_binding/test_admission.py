@@ -46,7 +46,7 @@ def test_incomplete_binding_refuses_before_launch_or_credential_resolution(
                 app=app,
             )
         elif method == "agent.start":
-            app._ipc_agent_start({"name": "worker", "harness": "pi"})
+            app.start_agent({"name": "worker", "harness": "pi"})
         else:
             app._ipc_lifecycle_start(
                 "lifecycle.start",

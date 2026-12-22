@@ -12,7 +12,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import copy
 import hashlib
 import threading
@@ -84,7 +85,7 @@ class Node:
             blobs=self.blobs,
             store_factory=self.stores,
             store_discard=self.stores.discard,
-            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry), **options,
+            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry), **options,
         )
 
     def backing(self, space_id: str) -> MemoryBacking:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from .node.adapter import AdapterPort, AdapterRemoval
+from .node.agent import AgentDirectory, AgentPort
 from .node.identity import IdentityPort
 from .node.maintenance import MaintenancePort
 from .node.network import NetworkPort
@@ -20,6 +21,8 @@ class RoutineWorkflowPort(RoutinePort, WorkflowPort, Protocol):
 __all__ = [
     "AdapterPort",
     "AdapterRemoval",
+    "AgentDirectory",
+    "AgentPort",
     "IdentityPort",
     "MaintenancePort",
     "NetworkPort",

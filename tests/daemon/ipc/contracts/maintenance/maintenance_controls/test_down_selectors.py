@@ -187,7 +187,7 @@ def test_internal_keep_intent_is_honored_on_targeted_call_and_inaccessible_over_
     app, manager = isolated_app(tmp_path)
     seed_headless_agent(app, "pi", "foo")
 
-    kept = app._ipc_down(
+    kept = app.lifecycle_down(
         {"target": "foo", "provider": "pi", "agentsOnly": True},
         keep_intent=True,
     )
@@ -204,7 +204,7 @@ def test_internal_keep_intent_is_honored_on_targeted_call_and_inaccessible_over_
     assert app.desired_state.load().harnesses == ()
 
     seed_headless_agent(app, "pi", "bar")
-    all_result = app._ipc_down({"all": True}, keep_intent=True)
+    all_result = app.lifecycle_down({"all": True}, keep_intent=True)
     assert all_result == {"ok": True, "removed": ["pi:bar"]}
     assert manager.operations[-1].target.keep_intent is False
     assert app.desired_state.load().harnesses == ()

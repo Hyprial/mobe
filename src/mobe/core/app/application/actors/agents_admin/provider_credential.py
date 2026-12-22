@@ -3,7 +3,7 @@
 Split out of ``registry_ops`` to keep that dispatch file under the file-length
 gate. The IPC router sends every ``agent.provider.*`` method to
 :meth:`_AgentProviderMixin._handle_agent_provider` inside the same agent error
-boundary as ``_handle_agent``, so this module owns the parameter reading and the
+boundary as ``agent_request``, so this module owns the parameter reading and the
 error mapping while the application object keeps owning the registry and the
 agent home authority.
 
@@ -49,7 +49,7 @@ _DEFAULT_LOCK = threading.Lock()
 class _AgentProviderMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _handle_agent_provider_request(
+    def agent_credential_request(
         self, method: str, params: JsonObject, *, trusted_message_origin: str | None,
     ) -> Any:
         try:
@@ -99,8 +99,8 @@ class _AgentProviderMixin:
             ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}"
         )
 
-    def _handle_agent_create_with_default(self, params: JsonObject) -> Any:
-        created = self._handle_agent("agent.create", params)
+    def create_agent_with_default(self, params: JsonObject) -> Any:
+        created = self.agent_request("agent.create", params)
         if not isinstance(created, dict):
             return created
         try:
@@ -176,7 +176,7 @@ def handle_provider_login(application: Any, params: JsonObject) -> dict[str, obj
         store.set(service="claude", field="CLAUDE_CODE_OAUTH_TOKEN", value=token,
                   actor=agent.actor, via="daemon", at_ms=application._agent_registry.now_ms())
         # The owner is an explicit consumer too; normal grant resolution injects it.
-        application._handle_agent("agent.secret.grant", {
+        application.agent_request("agent.secret.grant", {
             "actor": agent.actor, "grantId": "provider-claude", "source": "agent-private",
             "entryId": "claude", "fieldName": "CLAUDE_CODE_OAUTH_TOKEN",
             "environmentNames": ["CLAUDE_CODE_OAUTH_TOKEN"],

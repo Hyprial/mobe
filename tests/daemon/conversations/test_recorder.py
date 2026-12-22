@@ -22,7 +22,8 @@ module docstring of ``tests/daemon/conversations/keys/test_frozen_keys.py``.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import hashlib
 import sqlite3
 import uuid
@@ -80,7 +81,7 @@ class Clock:
 
 
 def _recorder(app: Any, tmp_path: Any, *, fs: Any = None, runtime: bool = True, **options: Any):
-    local = fs if fs is not None else LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    local = fs if fs is not None else LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     if runtime:
         app._cell_runtime = cell_runtime_for(tmp_path, local)
     log = Log()
@@ -317,7 +318,7 @@ def test_an_authority_that_cannot_be_resolved_records_and_grants_nothing(
         def __getattr__(self, name: str) -> Any:
             return getattr(self.inner, name)
 
-    flaky = FlakyAuthorOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    flaky = FlakyAuthorOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     app._inbox.receive(_message("m-1"))
     recorder, _, _ = _recorder(app, tmp_path, fs=flaky)
 
@@ -340,7 +341,7 @@ def test_orgfs_down_delays_records_and_delivery_does_not_wait(app, tmp_path) -> 
     """Both rows are queued at the reader's id address, so their records land
     in the conversation cell of that address's thread."""
 
-    flaky = FlakyOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    flaky = FlakyOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     recorder, _, log = _recorder(app, tmp_path, fs=flaky)
     flaky.down = True
     reader = app.agents.get("reader").uri

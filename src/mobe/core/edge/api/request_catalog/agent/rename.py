@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.identity import AgentError
 from mobe.kernel import (
     DaemonRequestError,
@@ -125,7 +126,7 @@ AGENT_RENAME_SPEC = MethodSpec(
 
 
 def agent_rename(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -140,8 +141,7 @@ def agent_rename(
     try:
         with translated_agent_errors():
             agent = app.agents.rename(params["name"], params["displayName"])
-            with app._worker_status_snapshot():
-                return {"ok": True, "agent": app._agent_status_json(agent)}
+            return {"ok": True, "agent": app.renamed_agent_status(agent)}
     except DaemonRequestError as error:
         if error.code in _DECLARED_CODES:
             raise

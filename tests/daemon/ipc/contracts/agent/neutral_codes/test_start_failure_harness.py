@@ -16,7 +16,7 @@ Decision record (contract surface zeroing plan, D1 and D5; owner approved
     ``_run_lifecycle_operation`` rebuilds the error from ``result.error_code``
     without data.  The test replaces ``_ipc_lifecycle_start`` with a stub that
     raises the neutral code, which is the shape that rebuild produces.
-  - Path B is the Pi approval refusal.  ``_ipc_agent_start`` raises directly,
+  - Path B is the Pi approval refusal.  ``start_agent`` raises directly,
     before the binary check and before ``agent.create``, and never runs a
     function of path A.  The test runs the real orchestration for that one.
 - Both tests assert the code and the harness.  A neutral code that arrives
@@ -28,7 +28,7 @@ Decision record (contract surface zeroing plan, D1 and D5; owner approved
   otherwise match inside longer codes.  The name list is data, so a new
   harness is one added row.
 - The behavior tests go through ``handle`` rather than calling
-  ``_ipc_agent_start`` on purpose: the registry admits a handler's error code
+  ``start_agent`` on purpose: the registry admits a handler's error code
   and error data only when the method declares them, so these tests stay red
   until the declaration and the behavior agree.
 - Codes are written as string literals here.  The neutral ones do not exist as

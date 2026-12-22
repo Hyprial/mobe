@@ -591,7 +591,7 @@ def test_home_census_filters_one_agent_and_recomputes_totals(
     app: DaemonApplication,
 ) -> None:
     _register_agents(app)
-    legacy = app._handle_agent("agent.home-census", {})
+    legacy = app.agent_request("agent.home-census", {})
     routed = _routed(app, "agent.home-census", {})
     _validate(relations_catalog.AGENT_HOME_CENSUS_SPEC, routed)
     assert routed.keys() == legacy.keys()
@@ -803,7 +803,7 @@ _METHOD_BRANCHES = {
     "agent.home-census": (
         (
             "core/app/application/actors/agents_admin/registry_ops.py",
-            "_handle_agent",
+            "agent_request",
             "agent.home-census",
         ),
     ),

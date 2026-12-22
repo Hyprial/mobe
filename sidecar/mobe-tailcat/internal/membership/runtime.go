@@ -1,5 +1,8 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
+// An announcement after a verified join can advance the authority's revision.
+// While another network is slow, fetch that new roster on the existing tick.
+// The receipt alone never refreshes a lease or allows a direct message.
 package membership
 
 import (
@@ -11,7 +14,6 @@ import (
 	"io"
 	"net"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
@@ -582,12 +584,13 @@ func (m *Manager) Run(ctx context.Context) {
 	refresh := time.NewTicker(60 * time.Second)
 	defer refresh.Stop()
 	workerDone := make(chan struct{}, 1)
+	announcements := make(chan struct{}, 1)
 	running, periodic := false, false
 	start := func(work func()) {
 		running = true
 		go func() { work(); workerDone <- struct{}{} }()
 	}
-	start(func() { m.refresh(ctx, false) })
+	start(func() { m.refresh(ctx, false, announcements) })
 	for {
 		select {
 		case <-ctx.Done():
@@ -601,10 +604,16 @@ func (m *Manager) Run(ctx context.Context) {
 			periodic = true
 		case <-ticker.C:
 			m.Expire()
+			if running && !periodic && m.hasPendingRosters() {
+				select {
+				case announcements <- struct{}{}:
+				default:
+				}
+			}
 		}
 		if !running && (periodic || m.hasPendingRosters()) {
 			announcedOnly := !periodic
-			start(func() { m.refresh(ctx, announcedOnly) })
+			start(func() { m.refresh(ctx, announcedOnly, announcements) })
 			periodic = false
 		} else if !running && m.takeKeysPending() {
 			start(func() { m.submitPendingKeys(ctx) })
@@ -644,35 +653,62 @@ func (m *Manager) Expire() {
 	}
 }
 func (m *Manager) Refresh(ctx context.Context) {
-	m.refresh(ctx, false)
+	m.refresh(ctx, false, nil)
 }
 
-func (m *Manager) refresh(ctx context.Context, announcedOnly bool) {
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
+func (m *Manager) refreshTargets(announcedOnly bool, active map[string]bool) []string {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	ids := []string{}
-	for id, tn := range m.store.Tailnets {
-		if announcedOnly {
-			hint, ok := m.pendingRosters[id]
-			if !ok || hint.pin != tn.Authority || hint.revision <= tn.Revision || tn.Closed || !m.activeIdentityLocked(tn) {
+	if announcedOnly {
+		for id, hint := range m.pendingRosters {
+			if active[id] {
 				continue
 			}
+			delete(m.pendingRosters, id)
+			tn := m.store.Tailnets[id]
+			if tn != nil && hint.pin == tn.Authority && hint.revision > tn.Revision && !tn.Closed && m.activeIdentityLocked(tn) {
+				ids = append(ids, id)
+			}
 		}
+		return ids
+	}
+	for id := range m.store.Tailnets {
 		if !m.suspended[id] {
 			ids = append(ids, id)
 		}
 	}
 	m.pendingRosters = nil
-	m.mu.Unlock()
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	for _, id := range ids {
-		if ctx.Err() != nil {
-			return
+	return ids
+}
+
+func (m *Manager) refresh(ctx context.Context, announcedOnly bool, announcements <-chan struct{}) {
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+	active := make(map[string]bool)
+	done := make(chan string)
+	start := func(only bool) {
+		for _, id := range m.refreshTargets(only, active) {
+			if ctx.Err() != nil {
+				return
+			}
+			active[id] = true
+			go func() {
+				m.refreshTailnet(ctx, id, only)
+				done <- id
+			}()
 		}
-		workers.Add(1)
-		go func() { defer workers.Done(); m.refreshTailnet(ctx, id, announcedOnly) }()
+	}
+	start(announcedOnly)
+	for len(active) > 0 {
+		select {
+		case id := <-done:
+			delete(active, id)
+		case <-announcements:
+			if ctx.Err() == nil {
+				start(true)
+			}
+		}
 	}
 }
 func (m *Manager) refreshTailnet(ctx context.Context, id string, announcedOnly bool) {

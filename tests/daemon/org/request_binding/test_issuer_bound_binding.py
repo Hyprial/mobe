@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 import base64
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -41,6 +41,8 @@ from mobe.core.runtime.ports import (
     TailnetError,
 )
 from mobe.identity import INVITES_DIR, ORG_META_DOC, decode_invite
+
+from tests.support.actor_hosts import module_actor_host_registry
 
 ISSUER = "https://accounts.example.test"
 ORG = "group-bound"
@@ -271,7 +273,7 @@ class _SyntheticOrgService:
 def test_issuer_routes_through_tailnet_port_invite_without_fallback_and_preserves_seal(
     tmp_path: Path,
 ) -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     root_dir, root_acl = _create_space(fs, tmp_path, ORG)
     sub_dir, sub_acl = _create_space(
         fs,
@@ -405,7 +407,7 @@ def test_issuer_routes_through_tailnet_port_invite_without_fallback_and_preserve
 def test_issuer_refuses_missing_or_invalid_binding_without_bearer_downgrade(
     tmp_path: Path, sub: str, owner: str, dev_key: str
 ) -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     root_dir, root_acl = _create_space(fs, tmp_path, ORG)
     tailnet = _FakeTailnetPort()
     service = _SyntheticOrgService(
@@ -438,7 +440,7 @@ def test_issuer_refuses_missing_or_invalid_binding_without_bearer_downgrade(
 def test_issuer_refuses_retry_drift_corrupt_state_receipt_mismatch_and_unavailable_port(
     tmp_path: Path,
 ) -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     root_dir, root_acl = _create_space(fs, tmp_path, ORG)
     now_dt = datetime.now(UTC).replace(microsecond=0)
     tailnet = _FakeTailnetPort()
