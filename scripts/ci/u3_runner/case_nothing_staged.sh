@@ -45,11 +45,11 @@ reasons_before=0
 [ -f "$U3_LOG" ] && reasons_before="$(LC_ALL=C /usr/bin/awk '$1 == "app" && $2 == "update:" { count += 1 } END { print count + 0 }' "$U3_LOG")"
 
 rc=0
+U3_GRANT_END=not-opened
+U3_GRANT_SECONDS=""
 /usr/bin/open -n "$U3_TARGET" || rc=9
-[ "$rc" = 0 ] && { u3_wait_until '[ "$(u3_app_count)" -ge 1 ]' 60 || rc=4; }
-[ "$rc" = 0 ] && { u3_wait_until '[ -e "$U3_GUI_DIR/launch.url" ] || [ "$(u3_app_count)" = 0 ]' "$U3_START_BUDGET" || rc=1; }
-[ "$rc" = 0 ] && { [ -e "$U3_GUI_DIR/launch.url" ] || rc=1; }
-[ "$rc" = 0 ] && { u3_wait_until '[ ! -e "$U3_GUI_DIR/launch.url" ]' 120 || rc=2; }
+[ "$rc" = 0 ] && { u3_session_wait "$U3_START_BUDGET" || rc=$?; }
+grant="$(u3_grant_word)"
 /bin/sleep 3
 apps="$(u3_app_count)"
 after="$(u3_tree_digest "$U3_TARGET")"
@@ -59,9 +59,9 @@ reasons_after=0
 u3_screenshot "$log_dir/window.png"
 u3_stop_app
 
-evidence="open-rc=$rc app=$apps version=$version app-update=$([ -e "$U3_STAGING" ] && echo "present:$(u3_list_dir "$U3_STAGING")" || echo absent) identical=$([ "$before" = "$after" ] && echo yes || echo no) update-reasons=$reasons_before->$reasons_after leftovers=$(ls -d "$U3_APPS"/.mobe.app.* 2>/dev/null | wc -l | tr -d ' ')"
+evidence="open-rc=$rc app=$apps version=$version app-update=$([ -e "$U3_STAGING" ] && echo "present:$(u3_list_dir "$U3_STAGING")" || echo absent) identical=$([ "$before" = "$after" ] && echo yes || echo no) update-reasons=$reasons_before->$reasons_after leftovers=$(ls -d "$U3_APPS"/.mobe.app.* 2>/dev/null | wc -l | tr -d ' ') grant=$grant"
 bad=""
-[ "$rc" = 0 ] || bad="$bad not-started(rc=$rc)"
+[ "$rc" = 0 ] || bad="$bad not-started(rc=$rc,grant-$grant)"
 [ "$apps" = 1 ] || bad="$bad app-count=$apps"
 [ ! -e "$U3_STAGING" ] || bad="$bad app-update-appeared"
 [ "$before" = "$after" ] || bad="$bad app-changed"

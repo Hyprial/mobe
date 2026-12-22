@@ -38,6 +38,26 @@
 #   part of it: they are checked where they matter (unpack.sh) and the product
 #   does not change them. The line starts with the number of entries, so a
 #   bundle that is gone prints `absent` and can never equal a real digest.
+# - "The GUI session loaded" is read from the product's own handoff
+#   (`mobe gui --no-open` writes launch.url, the shell's webview opens it once
+#   and the host then removes the file). The same file is also removed in two
+#   other situations: when the grant expires, 60 seconds after launch.ready
+#   appeared (DEFAULT_LAUNCH_TTL_MS), and when the host closes. So "the file
+#   appeared and is gone" alone proves nothing. u3_session_wait tells the
+#   three apart by time and by process: the file must be gone within 55
+#   seconds of appearing (consumed, not expired: the 5 seconds cover the
+#   one-second polling) and the GUI host process must still run (the shell
+#   starts it as `-I -m mobe.cli gui --no-open --json --port 0 --stdin-stop`).
+#   The seconds the file lived are printed as evidence with every verdict.
+#   A slow machine that needs more than 55 seconds to open its session page
+#   is reported as expired, which fails the case: that is the safe direction.
+#   U3_GRANT_END names what ended the wait and is printed with every verdict:
+#   consumed, expired, host-gone (the file was consumed but no GUI host
+#   process is left), app-died (the application went away while the file was
+#   there), app-died-before-handoff, app-never-started, app-wait-budget (the
+#   file did not appear in time while the application ran) or none. The return
+#   value is 0 for consumed and one distinct value per other end, so a case
+#   never waits longer than the end of its application.
 # - This file is sourced by the case scripts and defines functions only. It
 #   uses only the bash 3.2 and system tools of macOS.
 
@@ -64,6 +84,10 @@ U3_TRACK=internal
 U3_TOOL_PYTHON=""
 U3_START_BUDGET=540
 U3_RESTART_BUDGET=200
+U3_PAUSE_BUDGET=240
+U3_STOP_BUDGET=40
+U3_CASE_WINDOW=$(( 40 * 60 ))
+U3_POINT_WORST=$(( U3_PAUSE_BUDGET + 60 + U3_START_BUDGET + 65 + U3_STOP_BUDGET + 60 + U3_RESTART_BUDGET + 65 + U3_STOP_BUDGET ))
 
 u3_pass() { printf 'RESULT %s PASS %s\n' "$1" "$2"; return 0; }
 u3_fail() { printf 'RESULT %s FAIL %s\n' "$1" "$2"; return 1; }
@@ -212,6 +236,31 @@ u3_app_count() { u3_app_pids | /usr/bin/grep -c . || true; }
 
 u3_hosted_only() {
     [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -n "${RUNNER_TEMP:-}" ]
+}
+
+u3_gui_host_count() { /usr/bin/pgrep -f "mobe[.]cli gui --no-open" | /usr/bin/grep -c . || true; }
+
+u3_session_wait() {
+    local budget=$1 url="$U3_GUI_DIR/launch.url" seen
+    U3_GRANT_SECONDS=""
+    U3_GRANT_END=none
+    u3_wait_until '[ "$(u3_app_count)" -ge 1 ]' 60 || { U3_GRANT_END=app-never-started; return 4; }
+    u3_wait_until "[ -e '$url' ] || [ \"\$(u3_app_count)\" = 0 ]" "$budget" || { U3_GRANT_END=app-wait-budget; return 1; }
+    [ -e "$url" ] || { U3_GRANT_END=app-died-before-handoff; return 1; }
+    seen=$(u3_now)
+    U3_GRANT_END=expired
+    u3_wait_until "[ ! -e '$url' ] || [ \$(( \$(u3_now) - $seen )) -ge 55 ] || [ \"\$(u3_app_count)\" = 0 ]" 65 || return 2
+    [ "$(u3_app_count)" -ge 1 ] || { U3_GRANT_END=app-died; return 5; }
+    [ ! -e "$url" ] || return 2
+    U3_GRANT_SECONDS=$(( $(u3_now) - seen ))
+    U3_GRANT_END=consumed
+    [ "$(u3_gui_host_count)" -ge 1 ] || { U3_GRANT_END=host-gone; return 3; }
+    return 0
+}
+
+u3_grant_word() {
+    if [ -n "$U3_GRANT_SECONDS" ]; then printf '%s-after-%ss' "$U3_GRANT_END" "$U3_GRANT_SECONDS"
+    else printf '%s' "${U3_GRANT_END:-none}"; fi
 }
 
 u3_stop_app() {

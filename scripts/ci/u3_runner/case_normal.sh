@@ -9,9 +9,10 @@
 #   the removal of the old copy once the GUI page has loaded.
 # - "The GUI session loaded" is proved twice: the product's own handoff file
 #   appeared under the application home and was consumed while exactly one
-#   application ran (the webview opened the session), and the old copy, the
-#   record and the staging folder are gone, which the product does only after
-#   the session page finished loading.
+#   application ran (the webview opened the session; the rule that tells
+#   consumption from expiry is in lib.sh, u3_session_wait), and the old copy,
+#   the record and the staging folder are gone, which the product does only
+#   after the session page finished loading.
 # - That the new application has HOME although `open` ran with an empty
 #   environment is proved by what only an application with a user home can
 #   leave: the application home directory it creates, the GUI runtime folder
@@ -66,10 +67,10 @@ fi
 u3_old_left() { ls -d "$U3_APPS"/.mobe.app.old.* 2>/dev/null | /usr/bin/grep -c . || true; }
 
 rc=0
-u3_wait_until '[ "$(u3_app_count)" -ge 1 ]' 60 || rc=4
-[ "$rc" = 0 ] && { u3_wait_until '[ -e "$U3_GUI_DIR/launch.url" ] || [ "$(u3_app_count)" = 0 ]' "$U3_START_BUDGET" || rc=1; }
-[ "$rc" = 0 ] && { [ -e "$U3_GUI_DIR/launch.url" ] || rc=1; }
-[ "$rc" = 0 ] && { u3_wait_until '[ ! -e "$U3_GUI_DIR/launch.url" ]' 120 || rc=2; }
+U3_GRANT_END=none
+U3_GRANT_SECONDS=""
+u3_session_wait "$U3_START_BUDGET" || rc=$?
+grant="$(u3_grant_word)"
 cleanup_rc=1
 [ "$rc" = 0 ] && { u3_wait_until '[ "$(u3_old_left)" = 0 ] && [ ! -e "$U3_APPS/$U3_NOTE_NAME" ]' 60 && cleanup_rc=0; }
 /bin/sleep 3
@@ -85,7 +86,7 @@ daemon=0
 u3_cli daemon status --json && daemon=1
 u3_screenshot "$log_dir/window.png"
 
-evidence="app=$apps version=$version gui=$([ "$rc" = 0 ] && echo loaded || echo "rc=$rc") cleanup=$([ "$cleanup_rc" = 0 ] && echo done || echo pending) old-copies=$old_copies new-copies=$new_copies record=$record lock=$lock staging=$(u3_list_dir "$U3_STAGING") daemon=$daemon app-home=$([ -d "$U3_APP_HOME" ] && echo present || echo absent) gui-dir=$([ -d "$U3_GUI_DIR" ] && echo present || echo absent) log=$([ -f "$U3_LOG" ] && echo present || echo absent)"
+evidence="app=$apps version=$version gui=$([ "$rc" = 0 ] && echo "loaded(grant-$grant)" || echo "not-loaded(rc=$rc,grant-$grant)") cleanup=$([ "$cleanup_rc" = 0 ] && echo done || echo pending) old-copies=$old_copies new-copies=$new_copies record=$record lock=$lock staging=$(u3_list_dir "$U3_STAGING") daemon=$daemon app-home=$([ -d "$U3_APP_HOME" ] && echo present || echo absent) gui-dir=$([ -d "$U3_GUI_DIR" ] && echo present || echo absent) log=$([ -f "$U3_LOG" ] && echo present || echo absent)"
 bad=""
 [ "$rc" = 0 ] || bad="$bad gui-not-loaded(rc=$rc)"
 [ "$apps" = 1 ] || bad="$bad app-count=$apps"

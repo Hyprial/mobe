@@ -59,17 +59,16 @@ u3_leftover_count() { ls -d "$U3_APPS"/.mobe.app.* 2>/dev/null | wc -l | tr -d '
 
 u3_open_old() {
     local budget=$1 rc=0
+    U3_GRANT_END=not-opened
+    U3_GRANT_SECONDS=""
     /usr/bin/open -n "$U3_TARGET" || return 9
-    u3_wait_until '[ "$(u3_app_count)" -ge 1 ]' 60 || return 4
-    u3_wait_until '[ -e "$U3_GUI_DIR/launch.url" ] || [ "$(u3_app_count)" = 0 ]' "$budget" || return 1
-    [ -e "$U3_GUI_DIR/launch.url" ] || return 1
-    u3_wait_until '[ ! -e "$U3_GUI_DIR/launch.url" ]' 120 || return 2
-    return 0
+    u3_session_wait "$budget" || rc=$?
+    return "$rc"
 }
 
 u3_verdict() {
     local label=$1 expected=$2 before=$3 reasons_before=$4 outcome=$5 driver_reason=$6 budget=$7
-    local after state leftovers staging reasons_after last rc=0 apps
+    local after state leftovers staging reasons_after last rc=0 apps grant
     after="$(u3_tree_digest "$U3_TARGET")"
     state=complete
     /usr/bin/codesign --verify --deep --strict "$U3_TARGET" >/dev/null 2>&1 || state=damaged
@@ -79,11 +78,12 @@ u3_verdict() {
     last="$(u3_last_reason)"
 
     u3_open_old "$budget" || rc=$?
+    grant="$(u3_grant_word)"
     apps="$(u3_app_count)"
     u3_screenshot "$log_dir/$label-window.png"
     u3_stop_app
 
-    evidence="$label outcome=${outcome:-none} driver-reason=${driver_reason:-none} logged=$last reasons=$reasons_before->$reasons_after app=$state identical=$([ "$before" = "$after" ] && echo yes || echo no) leftovers=$leftovers staging=$staging open-rc=$rc app-count=$apps"
+    evidence="$label outcome=${outcome:-none} driver-reason=${driver_reason:-none} logged=$last reasons=$reasons_before->$reasons_after app=$state identical=$([ "$before" = "$after" ] && echo yes || echo no) leftovers=$leftovers staging=$staging open-rc=$rc grant=$grant app-count=$apps"
     bad=""
     [ "$outcome" != RELAUNCHED ] || bad="$bad relaunched"
     [ "$reasons_after" -gt "$reasons_before" ] || bad="$bad no-new-reason-logged"
@@ -94,7 +94,7 @@ u3_verdict() {
     [ ! -e "$U3_STAGING/mobe.app" ] || bad="$bad staged-app-left"
     [ ! -e "$U3_STAGING/pending.json" ] || bad="$bad pending-left"
     u3_target_is "$OLD_VERSION" || bad="$bad not-old-version"
-    [ "$rc" = 0 ] || bad="$bad old-app-open-rc=$rc"
+    [ "$rc" = 0 ] || bad="$bad old-app-open-rc=$rc(grant-$grant)"
     if [ -n "$bad" ]; then
         u3_fail "$case_name" "$evidence failed:$bad"
         return 1

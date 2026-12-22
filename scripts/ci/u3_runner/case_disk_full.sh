@@ -61,16 +61,16 @@ state=complete
 copies="$(ls -d "$U3_APPS"/.mobe.app.* 2>/dev/null | wc -l | tr -d ' ')"
 
 rc=0
+U3_GRANT_END=not-opened
+U3_GRANT_SECONDS=""
 /usr/bin/open -n "$U3_TARGET" || rc=9
-[ "$rc" = 0 ] && { u3_wait_until '[ "$(u3_app_count)" -ge 1 ]' 60 || rc=4; }
-[ "$rc" = 0 ] && { u3_wait_until '[ -e "$U3_GUI_DIR/launch.url" ] || [ "$(u3_app_count)" = 0 ]' "$U3_START_BUDGET" || rc=1; }
-[ "$rc" = 0 ] && { [ -e "$U3_GUI_DIR/launch.url" ] || rc=1; }
-[ "$rc" = 0 ] && { u3_wait_until '[ ! -e "$U3_GUI_DIR/launch.url" ]' 120 || rc=2; }
+[ "$rc" = 0 ] && { u3_session_wait "$U3_START_BUDGET" || rc=$?; }
+grant="$(u3_grant_word)"
 apps="$(u3_app_count)"
 u3_screenshot "$log_dir/window.png"
 u3_stop_app
 
-evidence="outcome=${outcome:-none} reason=${reason:-none} logged=${logged:-none} app=$state identical=$([ "$before" = "$after" ] && echo yes || echo no) leftovers=$copies staging=$(u3_list_dir "$U3_STAGING") app-kib=$app_kib_on_image free-kib=$free_before->$free_after open-rc=$rc app-count=$apps"
+evidence="outcome=${outcome:-none} reason=${reason:-none} logged=${logged:-none} app=$state identical=$([ "$before" = "$after" ] && echo yes || echo no) leftovers=$copies staging=$(u3_list_dir "$U3_STAGING") app-kib=$app_kib_on_image free-kib=$free_before->$free_after old-app-open-rc=$rc grant=$grant app-count=$apps"
 bad=""
 case "$outcome" in
     RELAUNCHED) bad="$bad relaunched" ;;
@@ -81,7 +81,7 @@ esac
 [ "$state" = complete ] || bad="$bad app-$state"
 [ "$before" = "$after" ] || bad="$bad app-changed"
 [ "$copies" = 0 ] || bad="$bad leftovers=$copies"
-[ "$rc" = 0 ] || bad="$bad old-app-open-rc=$rc"
+[ "$rc" = 0 ] || bad="$bad old-app-open-rc=$rc(grant-$grant)"
 if [ -n "$bad" ]; then
     u3_fail "$case_name" "$evidence failed:$bad"
     exit 1
