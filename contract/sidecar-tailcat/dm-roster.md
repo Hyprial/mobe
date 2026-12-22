@@ -2,8 +2,7 @@
 
 `dm-roster` is a read-only [stdio v8](README.md) operation. Its only peer
 operation is the corresponding Tailcat control v2 read. It creates no durable
-receipt or grant. The [admission description](../tailcat-admission/README.md)
-and its digest are unchanged.
+receipt or grant. It leaves the local OrgFS admission policy unchanged.
 
 ## Request and result
 

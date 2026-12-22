@@ -11,6 +11,7 @@
  *   resolves or starts the conversation, and is offered only while the chat page is available. 编辑组织 opens
  *   `org-manage` for an owner while that page is available.
  * - Avatars come from the shared loader through the route's ports; no `avatar.*` request is made here.
+ * - #1281 Only visible chat entry points recheck a lagging roster. A fresh identity never opens chat by itself.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
@@ -130,9 +131,33 @@ export function useViewedOrgDetail(
   };
 }
 
-export function useMemberChat(shell: OrgEntryShell, { viewedId, retry, detailError }: ViewedOrgDetail) {
-  const { snapshot } = useOrgDomain();
+export function useMemberChat(shell: OrgEntryShell, viewed: ViewedOrgDetail, visible: boolean) {
+  const { viewedId, retry, detailError } = viewed;
+  const { snapshot, gateway } = useOrgDomain();
   const unavailable = useNotifyUnavailable();
+  const pending = visible && viewedId && !detailError && snapshot.status === 'ready' && viewed.retryState !== 'pending'
+    ? snapshot.details[viewedId]?.pendingRoster : undefined;
+  useEffect(() => {
+    if (!pending || !viewedId) return;
+    const controller = new AbortController();
+    const delays = [1_000, 5_000, 15_000, 40_000];
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const delay = delays.shift();
+      if (controller.signal.aborted || delay === undefined) return;
+      timer = setTimeout(() => {
+        void gateway.loadOrgDetail(viewedId, { roster: pending, signal: controller.signal }).then(result => {
+          if (result.kind === 'ok') schedule();
+        });
+      }, delay);
+    };
+    schedule();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [gateway, pending, viewedId]);
+
   return (targetUri: string | undefined) => {
     if (!viewedId || snapshot.status !== 'ready' || detailError || !isCanonicalUserUri(targetUri)) {
       unavailable('成员私聊');
@@ -153,7 +178,6 @@ export function useOrgOverview(
   const { snapshot } = domain;
   const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
   const { viewedId, detailError, retry } = viewed;
-  const openMemberChat = useMemberChat(shell, viewed);
 
   const model = orgOverviewModel({
     snapshot,
@@ -163,6 +187,7 @@ export function useOrgOverview(
     inviteOffered: domain.refusal('createInvite') === null,
     filesRefused: domain.tabRefusal('files') !== null,
   });
+  const openMemberChat = useMemberChat(shell, viewed, access.chat && (model.tab === 'overview' || model.tab === 'members'));
   const inviteScope = useMemo(() => ({ gateway: domain.gateway, viewedId, invite: model.invite }),
     [domain.gateway, viewedId, model.invite]);
   const [inviteFor, setInviteFor] = useState<typeof inviteScope | null>(null);

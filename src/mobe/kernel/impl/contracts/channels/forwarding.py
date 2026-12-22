@@ -26,6 +26,7 @@ from mobe.error.codes import (
     SERVICE_NOT_AUTHORIZED,
     SERVICE_NOT_REGISTERED,
     SERVICE_UNAVAILABLE,
+    SUBMIT_OUTCOME_UNKNOWN,
 )
 
 
@@ -81,7 +82,6 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "roster-fetch": MembershipBudget(35.0, ("roster-fetch",)),
     "member-announce": MembershipBudget(35.0, ("member-announce",)),
     "member-revoke": MembershipBudget(35.0, ("member-revoke",)),
-    "org-admission-fetch": MembershipBudget(35.0, ("org-admission-fetch",)),
     "dm-roster": MembershipBudget(35.0, ("dm-roster",)),
     "dm-seal": MembershipBudget(10.0, ("dm-seal",)),
     "dm-open": MembershipBudget(10.0, ("dm-open",)),
@@ -94,5 +94,5 @@ MEMBERSHIP_REPLY_MARGIN_SECONDS = 1.0
 MODEL_GATEWAY_KIND = "model-gateway"
 EXPOSURE_KINDS = frozenset({MODEL_GATEWAY_KIND})
 UNREVOKED_CODES = frozenset(
-    {SERVICE_NOT_AUTHORIZED, SERVICE_NOT_REGISTERED, SERVICE_UNAVAILABLE}
+    {SERVICE_NOT_AUTHORIZED, SERVICE_NOT_REGISTERED, SERVICE_UNAVAILABLE, SUBMIT_OUTCOME_UNKNOWN}
 )

@@ -16,6 +16,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.interface import (
     OrgFsDeviceRecordStore, OrgFsError, PrivateApprovalFiles,
 )
 from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
+from mobe.core.runtime.ports import StorageError
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import (
     IdentityRecordError, IdentityTransactionBusy, IdentityTransactionLock, OIDC_IDENTITY_MODE,
@@ -23,6 +24,24 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors
 from .owner import local_signing_identity, signed_local_device_event
+
+
+def _unknown_commit_state(error: Exception) -> str | None:
+    if getattr(error, "commit_state", None) is not None:
+        return str(error.commit_state)
+    if isinstance(error, StorageError) and error.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN:
+        return str(error.details.get("commitState") or "unknown")
+    return None
+
+
+def _storage_failure(error, message, *, commit_state: str | None = None):
+    state = _unknown_commit_state(error) or commit_state
+    if state is not None:
+        return ipc_errors.SubmitOutcomeUnknownError(
+            "the write may or may not be saved; read the device state before writing again",
+            {"commitState": state},
+        )
+    return ipc_errors.DaemonUnavailableError(message)
 
 
 def _current_login(app, home, state):
@@ -205,33 +224,42 @@ def _state(app, *, device=None, wire=None, expected_generation=None, nomination=
     All approved operations must be visible on both sides of the projection.
     """
     home, state = Path(app.mobe_home), Path(app.state_dir)
-    with IdentityTransactionLock.acquire(home):
-        identity, generation = _current_login(app, home, state)
-        pairing = _current_pairing(state, identity)
-        approvals = _approvals(app, state, identity, pairing)
-        if wire is not None or nomination is not None:
-            if expected_generation != generation:
-                raise CellError("login-stale", "login generation changed")
-            try:
-                event = (signed_local_device_event(app, identity, nomination) if nomination is not None
-                         else DeviceEvent.read(identity, wire))
-            except (CellError, HandoffError) as error:
-                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
-            device = event.device
-            registry = approvals.register(event, generation)
-        else:
-            registry = approvals.records().registry()
-        result = {"device": device, "state": registry.state(device), "scope": "local",
-                "loginGeneration": generation}
-        if nomination is not None:
-            result["event"] = event.wire()
-        elif wire is None:
-            result["historyVerification"] = (
-                "approval-required" if result["state"] != "active"
-                else "pairing-required" if pairing is None
-                else "local-pairing-recorded"
-            )
-        return result
+    committed = False
+    try:
+        with IdentityTransactionLock.acquire(home):
+            identity, generation = _current_login(app, home, state)
+            pairing = _current_pairing(state, identity)
+            approvals = _approvals(app, state, identity, pairing)
+            if wire is not None or nomination is not None:
+                if expected_generation != generation:
+                    raise CellError("login-stale", "login generation changed")
+                try:
+                    event = (signed_local_device_event(app, identity, nomination) if nomination is not None
+                             else DeviceEvent.read(identity, wire))
+                except (CellError, HandoffError) as error:
+                    raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
+                device = event.device
+                registry = approvals.register(event, generation)
+                committed = True
+            else:
+                registry = approvals.records().registry()
+            result = {"device": device, "state": registry.state(device), "scope": "local",
+                    "loginGeneration": generation}
+            if nomination is not None:
+                result["event"] = event.wire()
+            elif wire is None:
+                result["historyVerification"] = (
+                    "approval-required" if result["state"] != "active"
+                    else "pairing-required" if pairing is None
+                    else "local-pairing-recorded"
+                )
+            return result
+    except Exception as error:
+        if committed:
+            raise StorageError(
+                ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+            ) from error
+        raise
 
 
 def local_device_state(app, params):
@@ -245,6 +273,8 @@ def local_device_state(app, params):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, error.message) from error
         raise ipc_errors.DaemonUnavailableError(error.message) from error
     except (
-        OSError, sqlite3.Error, PrivateAccessUnsupported, OrgFsError, IdentityTransactionBusy, IdentityRecordError, ValueError,
+        OSError, sqlite3.Error, PrivateAccessUnsupported, StorageError, IdentityTransactionBusy, IdentityRecordError, ValueError,
     ) as error:
+        if "event" in params or "keyId" in params:
+            raise _storage_failure(error, "Owner-home device approval is unavailable.") from error
         raise ipc_errors.DaemonUnavailableError("Owner-home device approval is unavailable.") from error

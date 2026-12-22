@@ -1022,9 +1022,12 @@ trims the value and rejects empty text, controls, unpaired surrogates and
 line or paragraph separators. The acknowledgement returns the committed
 name and revision. An unchanged value keeps its revision. Concurrent writes
 with an old revision return HTTP 409 (`PROFILE_REVISION_CONFLICT`) with the current
-profile in `data`. If the outcome is unknown, read the profile before
-considering another write. Changing this label leaves login, organization
-membership, device identity and delivery addresses unchanged.
+profile in `data`. The request commits the local User Cell cache and schedules
+OrgFS replication asynchronously. A lost response can still leave the request
+outcome unknown, so read `user.profile.get` before another profile write. A
+background replication failure is recovered by the cell runtime and does not
+change the successful local request outcome. Changing this label leaves login,
+organization membership, device identity and delivery addresses unchanged.
 
 ## Conversation recaps and the feed
 
@@ -1038,7 +1041,9 @@ All ten `feed.blocks.*` methods are live. `feed.blocks.publish` sets
 The pair `(conversationId, blockId)` identifies that same block in history,
 in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
 updates the published view. Unpublishing removes it from the feed and
-leaves the block in the conversation.
+leaves the block in the conversation. A write whose OrgFS result cannot be
+established returns `SUBMIT_OUTCOME_UNKNOWN` with `commitState` set to `saved`
+or `unknown`. The GUI reads the block again and does not resend the write.
 
 For a feed continuation in a group, pass the source recap ID as
 `feedBlockId` to `conversations.post`. Pass the recap or a message in

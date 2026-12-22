@@ -177,7 +177,15 @@ class _WiringServicesMixin:
 
         result = local_device_state(self, params)
         if refresh_after_write and (endpoint := getattr(self, "_owner_device_endpoint", None)):
-            endpoint.restore_selected()
+            try:
+                endpoint.restore_selected()
+            except Exception as error:
+                from mobe.kernel import ipc_errors
+
+                raise ipc_errors.SubmitOutcomeUnknownError(
+                    "the device write was saved; read the device state before writing again",
+                    {"commitState": "saved"},
+                ) from error
         return result
 
     def _start_owner_device_endpoint(self, session, keys):

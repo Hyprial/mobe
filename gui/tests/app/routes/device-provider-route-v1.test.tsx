@@ -47,6 +47,8 @@ function providerApis(entries: readonly ProviderEntry[] = [
   },
 ]): ProviderAccountsApi & { readonly list: ReturnType<typeof vi.fn> } {
   return {
+    tools: { inspect: async ({ tool }) => ({ tool, state: 'installed', service: 'running', version: '0.1.6569',
+      automatic: false, compatibility: 'supported', platform: 'Darwin/arm64' }) },
     list: vi.fn(async () => entries),
   };
 }
