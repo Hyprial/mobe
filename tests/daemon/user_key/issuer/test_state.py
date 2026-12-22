@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.user_key.issuer.state import MAX_BYTES, IssuerState
+from mobe.kernel import ipc_errors, MachineIdentity, private_metadata_violation
 from mobe.identity import UserKey
-from mobe.kernel import ipc_errors, private_metadata_violation
 
 OWNER = "alice@test.invalid"
 SUBJECT = "test-sub"
@@ -49,7 +49,7 @@ def record(state, issuer, record, *, token: str | None = None,
 def test_state_round_trips_and_is_private(tmp_path, issuer, home_and_device):
     home, device = home_and_device
     store = UserKey.Store(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint="machine")
+                          device_uid=device.device_uid, identity=MachineIdentity("known", "test", "machine"))
     store.ensure()
     record_value = store.load_for_signing()
     state = IssuerState(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT, issuer=ISSUER)
@@ -68,7 +68,7 @@ def test_state_round_trips_and_is_private(tmp_path, issuer, home_and_device):
 def test_state_is_scoped_by_owner_subject_and_issuer(tmp_path, issuer, home_and_device):
     home, device = home_and_device
     store = UserKey.Store(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint="machine")
+                          device_uid=device.device_uid, identity=MachineIdentity("known", "test", "machine"))
     store.ensure()
     record_value = store.load_for_signing()
     one = IssuerState(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT, issuer=ISSUER)
@@ -89,7 +89,7 @@ def test_state_is_scoped_by_owner_subject_and_issuer(tmp_path, issuer, home_and_
 def test_revocation_state_rejects_rollback_and_same_sequence_changes(tmp_path, issuer, home_and_device):
     home, device = home_and_device
     store = UserKey.Store(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint="machine")
+                          device_uid=device.device_uid, identity=MachineIdentity("known", "test", "machine"))
     store.ensure()
     record_value = store.load_for_signing()
     state = IssuerState(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT, issuer=ISSUER)
@@ -118,7 +118,7 @@ def test_revocation_state_rejects_rollback_and_same_sequence_changes(tmp_path, i
 def test_record_refuses_a_binding_for_an_already_revoked_key(tmp_path, issuer, home_and_device):
     home, device = home_and_device
     store = UserKey.Store(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint="machine")
+                          device_uid=device.device_uid, identity=MachineIdentity("known", "test", "machine"))
     store.ensure()
     record_value = store.load_for_signing()
     state = IssuerState(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT, issuer=ISSUER)
@@ -136,7 +136,7 @@ def test_record_refuses_a_binding_for_an_already_revoked_key(tmp_path, issuer, h
 def test_unsafe_or_oversize_state_files_fail_as_quarantined(tmp_path, issuer, home_and_device, kind):
     home, device = home_and_device
     store = UserKey.Store(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint="machine")
+                          device_uid=device.device_uid, identity=MachineIdentity("known", "test", "machine"))
     store.ensure()
     record_value = store.load_for_signing()
     state = IssuerState(state_dir=tmp_path / "state", owner=OWNER, subject=SUBJECT, issuer=ISSUER)
@@ -180,7 +180,7 @@ def test_issuer_state_created_before_store_keeps_every_directory_private(
     ):
         assert private_metadata_violation(level, os.lstat(level), mode=0o700) is None
     store = UserKey.Store(state_dir=state_dir, owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint="machine")
+                          device_uid=device.device_uid, identity=MachineIdentity("known", "test", "machine"))
     store.ensure()
     assert store.load_for_signing().key_id
 

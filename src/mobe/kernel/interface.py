@@ -1,7 +1,7 @@
 # Decision record (kernel/interface, W2B-1 2026-11-21):
 # - Re-exports the narrow OS compatibility primitives added to manysys in W2B-1
 #   (darwin_process_start_time, executable_filename, file_modes_are_significant,
-#   host_machine_identifier, open_descriptor_count, posix_runtime_bus_dir,
+#   machine_identity, open_descriptor_count, posix_runtime_bus_dir,
 #   probe_process_group_or_pid, process_cpu_sample, process_parent_pid,
 #   scoped_process_birth_marker, terminate_fenced_process).
 # - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
@@ -294,7 +294,11 @@ from mobe.kernel.impl.manysys.interface import (
     harden_private_path,
     hidden_subprocess_kwargs,
     host_hc_release_target,
-    host_machine_identifier,
+    MachineIdentity,
+    log_machine_identity_change,
+    machine_fallback_fingerprint,
+    machine_identity,
+    warn_changed_fallback,
     inspect_private_file,
     prepare_private_lock_file,
     is_directory_link,
@@ -436,7 +440,11 @@ __all__ = [
     "native_app_uses_applications_folder",
     "host_hc_release_target",
     "user_service_manager",
-    "host_machine_identifier",
+    "MachineIdentity",
+    "log_machine_identity_change",
+    "machine_fallback_fingerprint",
+    "machine_identity",
+    "warn_changed_fallback",
     "is_directory_link",
     "link_directory",
     "manysys",

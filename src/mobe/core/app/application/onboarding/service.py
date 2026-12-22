@@ -68,7 +68,7 @@ from mobe.identity import (
     IdentityError,
     read_device_record,
 )
-from mobe.kernel import OnboardingGatewayError, ipc_errors
+from mobe.kernel import ipc_errors, machine_identity, OnboardingGatewayError
 
 from mobe.core.app.onboarding.operations.journal import OperationReceiptError
 from mobe.core.app.onboarding.runtime import (
@@ -350,7 +350,7 @@ class BootstrapOnboardingGateway:
         provisioner: DeviceProvisioner | None = None,
         transport: HttpTransport | None = None,
         identity_factory: Callable[[], IdentityCredentialPort] | None = None,
-        user_key: Callable[[Path, Path, str, Any], dict[str, Any]] | None = None,
+        user_key: Callable[[Path, Path, str, Any, Any], dict[str, Any]] | None = None,
     ) -> None:
         self._runtime = runtime
         self._device_lock = threading.RLock()
@@ -431,7 +431,11 @@ class BootstrapOnboardingGateway:
         """The login user-key step: a secret-free ``{state, code}`` answer."""
 
         return self._user_key(
-            self._runtime.home, self._runtime.state_dir, owner, device
+            self._runtime.home,
+            self._runtime.state_dir,
+            owner,
+            device,
+            machine_identity(),
         )
 
     def begin_auth(

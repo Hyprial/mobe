@@ -28,6 +28,7 @@ from mobe.identity import (
     write_device_record,
 )
 from mobe.kernel import atomic_json_write
+from mobe.kernel.impl.manysys.fs.account import MachineIdentifier, MachineIdentityStatus
 from tests.support.tailnet_membership import key
 
 OWNER = "alice@example"
@@ -119,6 +120,25 @@ def test_a_complete_account_yields_the_public_half_with_the_store_digest_id(
     assert len(raw) == 32
     assert answer["keyId"] == "x25519:" + hashlib.sha256(raw).hexdigest()[:32]
     assert "privateKey" not in answer
+
+
+def test_unreadable_identity_preserves_existing_encryption_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    state = tmp_path / "state"
+    first = ensure_encryption_key(home, state)
+    [path] = (state / "identity" / "encryption-keys").glob("*/key.json")
+    original = path.read_bytes()
+    monkeypatch.setattr(
+        device_key_module,
+        "machine_identity",
+        lambda: MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None),
+    )
+
+    assert ensure_encryption_key(home, state) is None
+    assert path.read_bytes() == original
+    assert json.loads(path.read_bytes())["keyId"] == first["keyId"]
 
 
 def test_a_quarantined_store_yields_no_key(tmp_path: Path) -> None:
