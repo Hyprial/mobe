@@ -7,6 +7,8 @@
 // and Tailcat addresses (which embed the PSK) never enter argv, stdout
 // events, or logs. The address is written only to the 0600 addressFile;
 // peer addresses arrive via map-peer and are kept in memory only.
+// Down drains closed Tailcat TCP endpoints before Server.Close so queued FINs
+// can leave the in-process netstack; the drain has a finite peer-gone bound.
 package engine
 
 import (
@@ -37,7 +39,10 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
 
-const dialTimeout = 5 * time.Second
+const (
+	dialTimeout     = 5 * time.Second
+	tcpDrainTimeout = 2 * time.Second
+)
 
 // DERPOverride selects a local test relay instead of the default DERP
 // map (design doc §3.3, up.derp; test-only).
@@ -669,6 +674,9 @@ func (e *Engine) Down() {
 	server := e.server
 	e.server = nil
 	e.mu.Unlock()
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), tcpDrainTimeout)
+	_ = server.DrainTCP(drainCtx)
+	drainCancel()
 	_ = server.Close()
 	e.wg.Wait()
 	if member != nil {

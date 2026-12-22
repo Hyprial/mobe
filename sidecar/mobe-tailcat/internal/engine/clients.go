@@ -172,7 +172,7 @@ func (e *Engine) closeClientLocked(entry *pooledClient) {
 			return
 		}
 		if entry.ready.Load() {
-			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			drainCtx, cancel := context.WithTimeout(context.Background(), tcpDrainTimeout)
 			_ = entry.client.DrainTCP(drainCtx)
 			cancel()
 		}

@@ -777,6 +777,64 @@ type deviceIDSample struct {
 	Label string `json:"label"`
 }
 
+// TestDownClosesIdleOrdinaryConnections verifies that Down flushes FINs for
+// several established ordinary exposed-port connections before closing Tailcat.
+func TestDownClosesIdleOrdinaryConnections(t *testing.T) {
+	const connectionCount = 128
+	relay := labrelay.Start(t)
+	dir := t.TempDir()
+	keyA, materialA := writeKeyFile(t, dir, "idle-a.key")
+	_, materialB := writeKeyFile(t, dir, "idle-b.key")
+	server := &Engine{}
+	if _, _, err := server.Up(context.Background(), upConfig(
+		keyA, filepath.Join(dir, "idle-a.addr"), relay,
+		[]string{derivedClientPublic(t, materialB, materialA)}, false, "",
+	)); err != nil {
+		t.Fatal(err)
+	}
+	defer server.Down()
+	const port = 18447
+	if _, err := server.Expose(t.Context(), Exposure{
+		Port: port, Target: "tcp:" + echoServer(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := &tailcat.Client{
+		Key:    derivedClientPrivateForTest(t, materialB, materialA),
+		Server: tailcat.Addr(readAddress(t, filepath.Join(dir, "idle-a.addr"))),
+		Logf:   func(string, ...any) {},
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	connections := make([]net.Conn, 0, connectionCount)
+	for index := range connectionCount {
+		conn, err := client.DialTCPPort(ctx, port)
+		if err != nil {
+			t.Fatalf("dial connection %d: %v", index, err)
+		}
+		defer conn.Close()
+		if err := echoOnce(conn, "ready", 3*time.Second); err != nil {
+			t.Fatalf("establish connection %d: %v", index, err)
+		}
+		connections = append(connections, conn)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for _, conn := range connections {
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.Down()
+	for index, conn := range connections {
+		var one [1]byte
+		if n, err := conn.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("connection %d did not reach EOF within 3s of Down: n=%d err=%v", index, n, err)
+		}
+	}
+}
+
 func TestValidateServiceRequestDeviceIDCrossLanguageSamples(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "contract", "service-connect", "device-id-samples.json")
 	data, err := os.ReadFile(path)
