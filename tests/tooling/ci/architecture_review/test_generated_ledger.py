@@ -82,17 +82,17 @@ def changed_files(*paths):
 def test_tailcat_command_generation_is_limited_to_one_corpus():
     assert REGISTRY['tailcat-invalid-commands'] == {
         'outputs': ['contract/sidecar-tailcat/golden/invalid-commands.jsonl'],
-        'sources': ['scripts/verify/generate_tailcat_invalid_commands.py', 'contract/sidecar-tailcat/golden/commands.jsonl'],
+        'sources': ['scripts/verify/generate_tailcat_invalid_commands.py'],
     }
 
 
 def test_tailcat_generator_rebuilds_the_missing_corpus(tmp_path):
     spec = REGISTRY['tailcat-invalid-commands']
+    source, = spec['sources']
     output, = spec['outputs']
-    for source in spec['sources']:
-        (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / source, tmp_path / source)
-    script = tmp_path / 'scripts/verify/generate_tailcat_invalid_commands.py'
+    script = tmp_path / source
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / source, script)
     command = [sys.executable, '-I', str(script)]
     subprocess.run([*command, '--write'], cwd=tmp_path, check=True)
     generated = (tmp_path / output).read_bytes()

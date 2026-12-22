@@ -46,8 +46,15 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe daemon service install|uninstall|status` — 管理当前用户的 launchd/systemd daemon 服务。
   install/uninstall 需交互确认或 `--yes`；Windows 返回 `SERVICE_PLATFORM_UNSUPPORTED`。
   wheel/`uv tool install` 没有 post-install hook，首次安装用 `mobe init --service`，或 init 后
-  显式 install。已接管的 `daemon restart`/upgrade 只经 supervisor 重启；socket pid 必须等于
-  supervisor 报告的新 job pid。`restart.supervision` 为 `supervised|unsupervised|lost`，`lost`
+  显式 install。已接管的 `daemon restart`/upgrade 只经 supervisor 重启。macOS 已安装的旧
+  `Background` plist 不自动迁移；运行 `mobe daemon service install --yes` 会短暂重启 daemon
+  并写入 `Interactive`，新安装无需额外命令。自动安装路径保留已有优先级。`mobe daemon service status`
+  和 `mobe doctor` 会说明 Background 优先级可能限速磁盘 I/O 并给出该命令；`mobe doctor --fix`
+  也会应用新优先级。launchd 安装或修复会检查当前服务环境和进程 ancestry，确认命令在 daemon
+  进程树内时拒绝；无法判断时也会要求从外部终端重试。systemd、uninstall 和被重新挂到其他父进程的
+  子进程不受这一项 launchd 检查覆盖。
+  socket pid 必须等于 supervisor 报告的新 job pid。`restart.supervision` 为
+  `supervised|unsupervised|lost`，`lost`
   是失败。plist/unit 及其目录必须属于当前 uid，且不能由 group/world 写入。label 已加载但文件
   缺失时不得回退为非托管重启；先按 doctor 提示人工卸载旧 label。`doctor --fix` 可修复可归属的
   游离 daemon 和模板漂移并保留旧文件备份；外国 plist/unit 一律不改。

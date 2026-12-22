@@ -246,7 +246,8 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(batch, {"recA": {s.GH_STATE: "已删除"}})
         self.api.create_all.assert_not_called()
 
-    def test_upsert_existing_updates_state(self):
+    def test_upsert_existing_updates_state_when_comment_field_read_fails(self):
+        self.api.comment_fields.return_value = None
         closed = dict(self.issue, state="CLOSED", stateReason="COMPLETED")
         self.api.request_json.return_value = closed
         post = {**self.row, s.GH_STATE: "已关闭（完成）"}
