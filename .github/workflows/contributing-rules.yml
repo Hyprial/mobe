@@ -38,7 +38,7 @@
 #   the body downgrades its red and only this workflow reruns when the body is
 #   edited. It reads the base and head SHAs from the same live pull, so the
 #   checkout keeps full history for the merge base. Skill-Impact and the
-#   CHANGELOG [Next] entry are reminders: scripts/ci/check_pr_reminders.py
+#   changelog entry are reminders: scripts/ci/check_pr_reminders.py
 #   exits 0 and prints ::warning, so they never turn this check red. No step
 #   uses continue-on-error.
 name: contributing-rules
@@ -128,7 +128,7 @@ jobs:
           set -euo pipefail
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py skill-impact \
             "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"
-      - name: Remind about the CHANGELOG [Next] entry (warning only)
+      - name: Remind about the changelog entry (warning only)
         run: |
           set -euo pipefail
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py changelog \

@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from enum import Enum, auto
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -44,26 +45,75 @@ PM_FIELDS = ["处理状态", "优先级", "负责人", "解决版本"]
 LABEL_MAP = {"bug": "故障", "enhancement": "体验优化"}
 
 
+class FailureCode(Enum):
+    """Fixed diagnostics permitted in public feedback workflow logs."""
+
+    FEEDBACK_MODE_INVALID = auto()
+    FEEDBACK_WRITES_DISABLED = auto()
+    FEEDBACK_CONFIG_INVALID = auto()
+    FEEDBACK_HTTP_ERROR = auto()
+    FEEDBACK_AUDIT_SCHEMA_ERROR = auto()
+    FEEDBACK_CONSISTENCY_REGRESSION = auto()
+    FEEDBACK_REVIEW_FIELD_INVALID = auto()
+    FEEDBACK_REVIEW_READBACK_MISMATCH = auto()
+    FEISHU_APP_CONFIG_MISSING = auto()
+    FEISHU_WIKI_TARGET_INVALID = auto()
+    FEISHU_API_ERROR = auto()
+    FEISHU_TRANSPORT_ERROR = auto()
+    FEISHU_RESPONSE_SHAPE_INVALID = auto()
+    FEISHU_TABLE_INVALID = auto()
+    FEISHU_METADATA_PAGINATION_INCOMPLETE = auto()
+    FEISHU_FIELD_NAMES_INVALID = auto()
+    FEISHU_RECORD_FIELDS_INVALID = auto()
+    FEISHU_RECORD_ID_INVALID = auto()
+    FEISHU_RECORD_PAGINATION_INCOMPLETE = auto()
+    FEISHU_RECORD_LIST_CHANGED = auto()
+    FEISHU_OWNER_FIELD_INVALID = auto()
+    FEISHU_PM_SCHEMA_INVALID = auto()
+    FEISHU_PM_VALUE_INVALID = auto()
+    FEISHU_OWNER_VALUE_INVALID = auto()
+    FEISHU_PROGRESS_TABLE_INVALID = auto()
+    FEISHU_PROGRESS_SCHEMA_INVALID = auto()
+    GITHUB_REPOSITORY_ACCESS_MISSING = auto()
+    GITHUB_PROJECT_ACCESS_MISSING = auto()
+    GITHUB_GRAPHQL_ERROR = auto()
+    GITHUB_TRANSPORT_ERROR = auto()
+    GITHUB_ISSUE_LIST_INVALID = auto()
+    GITHUB_PR_LIST_INVALID = auto()
+    GITHUB_PR_PAGINATION_INCOMPLETE = auto()
+    GITHUB_PR_FILES_INCOMPLETE = auto()
+    GITHUB_PROJECT_PAGINATION_INCOMPLETE = auto()
+    GITHUB_PROJECT_SCHEMA_INVALID = auto()
+    GITHUB_PROJECT_ITEM_DUPLICATE = auto()
+    GITHUB_PROJECT_STATUS_HISTORY_INCOMPLETE = auto()
+    GITHUB_ISSUE_OR_PR_STATE_INVALID = auto()
+
+
 class Failure(Exception):
-    pass
+    def __init__(self, reason, detail=None):
+        self.public_code = None
+        if isinstance(reason, FailureCode):
+            self.public_code = reason
+            reason = detail or reason.name
+        super().__init__(reason)
 
 
 class FeishuFailure(Failure):
     def __init__(self, code):
-        super().__init__(f"FEISHU_API_ERROR {code}")
+        super().__init__(FailureCode.FEISHU_API_ERROR, f"FEISHU_API_ERROR {code}")
         self.code = code
 
 
 class HttpFailure(Failure):
     def __init__(self, service, status, extra="", *, code=None):
-        super().__init__(f"{service} HTTP {status}{extra}")
+        super().__init__(FailureCode.FEEDBACK_HTTP_ERROR, f"{service} HTTP {status}{extra}")
         self.status = status
         self.code = code
 
 
 def require_public_repository():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/mobe", PUBLIC_REPO):
-        raise Failure("GITHUB_REPOSITORY_ACCESS_MISSING")
+        raise Failure(FailureCode.GITHUB_REPOSITORY_ACCESS_MISSING)
 
 
 def issue_ref(url):
@@ -87,7 +137,7 @@ def feishu_credentials():
     app_id = os.environ.get("FEISHU_SYNC_APP_ID", "").strip()
     app_secret = os.environ.get("FEISHU_SYNC_APP_SECRET", "")
     if not app_id or not app_secret.strip():
-        raise Failure("FEISHU_APP_CONFIG_MISSING")
+        raise Failure(FailureCode.FEISHU_APP_CONFIG_MISSING)
     return app_id, app_secret
 
 
@@ -95,17 +145,17 @@ def feedback_config():
     try:
         config = json.loads(os.environ.get("FEEDBACK_CONFIG", ""))
     except ValueError:
-        raise Failure("FEEDBACK_CONFIG_INVALID") from None
+        raise Failure(FailureCode.FEEDBACK_CONFIG_INVALID) from None
     keys = ("wiki_node_token", "feedback_table_id", "members_table_id")
     if not isinstance(config, dict) or any(
         not isinstance(config.get(name), str)
         or not re.fullmatch(r"[A-Za-z0-9]{1,100}", config[name])
         for name in keys
     ):
-        raise Failure("FEEDBACK_CONFIG_INVALID")
+        raise Failure(FailureCode.FEEDBACK_CONFIG_INVALID)
     wiki, feedback, members = (config[name] for name in keys)
     if not feedback.startswith("tbl") or not members.startswith("tbl") or feedback == members:
-        raise Failure("FEEDBACK_CONFIG_INVALID")
+        raise Failure(FailureCode.FEEDBACK_CONFIG_INVALID)
     return wiki, feedback, members
 
 
@@ -115,13 +165,16 @@ def rows(page, wanted=None):
     if set(names) != set(wanted) or len(names) != len(wanted):
         missing = "/".join(sorted(set(wanted) - set(names))) or "none"
         unexpected = len(set(names) - set(wanted))
-        raise Failure(f"Feishu field mismatch (missing requested fields: {missing}; "
-                      f"unexpected count: {unexpected}; returned: {len(names)})")
+        raise Failure(
+            FailureCode.FEISHU_RECORD_FIELDS_INVALID,
+            f"Feishu field mismatch (missing requested fields: {missing}; "
+            f"unexpected count: {unexpected}; returned: {len(names)})",
+        )
     if len(set(page["record_id_list"])) != len(page["record_id_list"]):
-        raise Failure("Repeated Feishu row")
+        raise Failure(FailureCode.FEISHU_RECORD_LIST_CHANGED, "Repeated Feishu row")
     for rid, data in zip(page["record_id_list"], page["data"], strict=True):
         if not re.fullmatch("rec[A-Za-z0-9]+", rid):
-            raise Failure("Invalid record ID")
+            raise Failure(FailureCode.FEISHU_RECORD_ID_INVALID, "Invalid record ID")
         yield rid, dict(zip(names, data, strict=True))
 
 
@@ -283,7 +336,8 @@ def request(service, url, token=None, body=None, *, method=None):
         e.close()
         raise HttpFailure(service, e.code, code=code) from None
     except (OSError, ValueError):
-        raise Failure(service + " transport error") from None
+        code = FailureCode.FEISHU_TRANSPORT_ERROR if service.startswith("Feishu ") else FailureCode.GITHUB_TRANSPORT_ERROR
+        raise Failure(code, service + " transport error") from None
 
 
 class Cloud:
@@ -307,7 +361,7 @@ class Cloud:
             {"query": query, "variables": variables},
         )
         if out.get("errors") or not out.get("data"):
-            raise Failure("GITHUB_GRAPHQL_ERROR")
+            raise Failure(FailureCode.GITHUB_GRAPHQL_ERROR)
         return out["data"]
 
     def __init__(self, *, check=False):
@@ -324,7 +378,7 @@ class Cloud:
         self.access = auth["tenant_access_token"]
         node = self.feishu("wiki/v2/spaces/get_node?" + urlencode({"token": wiki}))["node"]
         if node["obj_type"] != "bitable" or not re.fullmatch("[a-zA-Z0-9]+", node["obj_token"]):
-            raise Failure("FEISHU_WIKI_TARGET_INVALID")
+            raise Failure(FailureCode.FEISHU_WIKI_TARGET_INVALID)
         self.path = f"base/v3/bases/{node['obj_token']}/tables/{feedback}/records"
         self.field_names = list(FIELDS)
 
@@ -334,28 +388,31 @@ class Cloud:
             f'repository(owner:"{OWNER}",name:"mobe"){{databaseId}} }}'
         )
         if (project.get("repository") or {}).get("databaseId") != REPOSITORY_ID:
-            raise Failure("GITHUB_REPOSITORY_ACCESS_MISSING")
+            raise Failure(FailureCode.GITHUB_REPOSITORY_ACCESS_MISSING)
         board = (project.get("organization") or {}).get("projectV2")
         if not board or (not self.check and not board["viewerCanUpdate"]):
-            raise Failure("GITHUB_PROJECT_ACCESS_MISSING")
+            raise Failure(FailureCode.GITHUB_PROJECT_ACCESS_MISSING)
         self.board = board["id"]
 
     def comment_fields(self):
-        """Return which optional comment fields exist; never raises."""
+        """Return the optional fields found, or None if the probe is inconclusive."""
         try:
             data = self.feishu(
                 self.path.replace("/records", "/fields") + "?page_size=100"
             )
-            items = (data or {}).get("items") or (data or {}).get("fields") or []
-            names = {
-                str(one.get("field_name") or one.get("name") or "")
-                for one in items
-                if isinstance(one, dict)
-            }
-            return [name for name in OPTIONAL if name in names]
+            items = data.get("items", data.get("fields")) if isinstance(data, dict) else None
+            if not isinstance(items, list) or any(not isinstance(one, dict) for one in items):
+                raise Failure("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
+            names = [one.get("field_name") or one.get("name") for one in items]
+            if any(not isinstance(name, str) or not name for name in names):
+                raise Failure("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
+            present = [name for name in OPTIONAL if name in names]
+            if data.get("has_more") and len(present) < len(OPTIONAL):
+                raise Failure("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
+            return present
         except Failure:
             print("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
-            return []
+            return None
 
     def records(self):
         offset = 0
@@ -372,7 +429,7 @@ class Cloud:
             if not page["has_more"]:
                 return
             if not page["data"]:
-                raise Failure("Empty page")
+                raise Failure(FailureCode.FEISHU_RECORD_PAGINATION_INCOMPLETE, "Empty page")
             offset += len(page["data"])
 
     def target(self, number):
@@ -411,15 +468,15 @@ class Cloud:
                 self.gh,
             )
             if not isinstance(batch, list):
-                raise Failure("GitHub issues listing")
+                raise Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
             if any(not isinstance(one, dict) or type(one.get("number")) is not int
                    or one["number"] < 1 for one in batch):
-                raise Failure("GITHUB_ISSUE_LIST_INVALID")
+                raise Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
             out += [one for one in batch if "pull_request" not in one]
             self.issues_truncated = page >= 100 and len(batch) == 100
             if len(batch) < 100 or page >= 100:
                 if len({one["number"] for one in out}) != len(out):
-                    raise Failure("GITHUB_ISSUE_LIST_INVALID")
+                    raise Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
                 return out
             page += 1
 
@@ -464,7 +521,7 @@ class Cloud:
             if not node["pageInfo"]["hasNextPage"]:
                 return items
             cursor = node["pageInfo"]["endCursor"]
-        raise Failure("Project items pagination")
+        raise Failure(FailureCode.GITHUB_PROJECT_PAGINATION_INCOMPLETE, "Project items pagination")
 
     def save_all(self, changes):
         result = self.feishu(self.path + "/batch_update", {"update_records": changes})
@@ -802,7 +859,8 @@ def dispatch(api):
     number = int(os.environ["DISPATCH_NUMBER"])
     issue, location = resolve_issue(api, number)
     plan = {}
-    comments = all(name in api.comment_fields() for name in OPTIONAL)
+    present = api.comment_fields()
+    comments = set(OPTIONAL).issubset(present or ())
     api.field_names = FIELDS + OPTIONAL if comments else list(FIELDS)
     records = list(api.records())
     if issue is None:
@@ -851,19 +909,32 @@ def dispatch(api):
     print("Dispatch applied:", number, "changes:", len(changes))
 
 
+def write_step_summary(text):
+    if step := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(step, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+
+
 def main(api=None, *, check=None, phase3=False):
     if check is None:
         check = "--check" in sys.argv
     if api is None:
         api = Cloud()
     present = api.comment_fields()
-    comments = all(name in present for name in OPTIONAL)
-    if present and not comments:
-        print("Comment fields incomplete")
+    comments = set(OPTIONAL).issubset(present or ())
+    if present is None:
+        status = "read failed"
+    elif comments:
+        status = "configured"
+    else:
+        status = "not configured"
+        if present:
+            print("Comment fields incomplete")
+    write_step_summary(f"\n- Comment fields: {status}\n")
     api.field_names = FIELDS + OPTIONAL if comments else list(FIELDS)
     records = list(api.records())
     if len(dict(records)) != len(records):
-        raise Failure("Feishu pagination changed; retry later")
+        raise Failure(FailureCode.FEISHU_RECORD_LIST_CHANGED, "Feishu pagination changed; retry later")
     if not getattr(api, "board", None):
         api.check_board()
     plan = {}

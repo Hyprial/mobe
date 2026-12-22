@@ -31,7 +31,8 @@ removal. Obtain the approvals in section 7 immediately before those actions.
 - [ ] Classify every identity, keyspace, wire, persisted-state, migration,
   upgrade, and daemon-lifecycle change. Record whether mixed-version nodes and
   the supported rollback version remain compatible.
-- [ ] Update `CHANGELOG.md` with a new version section (Keep a Changelog:
+- [ ] Run `uv run --no-project --python 3.12 python scripts/release/changelog_fragments.py assemble <version>`,
+  then edit the new `CHANGELOG.md` version section (Keep a Changelog:
   newest-first, dated, Added/Changed/Fixed/Removed) covering the exact included
   changes, compatibility boundary, migrations, known limitations, and gate
   evidence. Write the long-form single-version release notes to

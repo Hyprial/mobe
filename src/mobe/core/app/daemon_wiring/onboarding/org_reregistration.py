@@ -9,6 +9,8 @@
 #   it names exactly one organization and every replica could be read. An
 #   unreadable replica also blocks a new default. Otherwise nothing unmarked is registered
 #   and no new default may be created: a wrong type cannot be corrected.
+# - If a default claim conflicts and neither its registered type nor another
+#   default is known, hold it as undecided and retry in the background.
 # - Local organizations are read before the registry. A creation claims its
 #   UUID first, so a creation that runs meanwhile is never seen as missing.
 # - Login and the background check share one lock. The lock is taken after the
@@ -167,8 +169,11 @@ class OrgReregistration:
         default, ordinary, undecided = choose_types(missing, has_default())
         if default is not None:
             self._register(registry, principal, default, "personal", known)
-            if default.space_id not in known and has_default():
-                _, ordinary, undecided = choose_types(missing, True)
+            if default.space_id not in known:
+                if has_default():
+                    _, ordinary, undecided = choose_types(missing, True)
+                else:
+                    undecided.append(default)
         for item in ordinary[:_PASS_LIMIT]:
             self._register(registry, principal, item, "group", known)
         if undecided:
