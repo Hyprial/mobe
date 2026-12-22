@@ -9,7 +9,8 @@ Decision notes (group chat design draft §2, owner decisions §10, 2026-11-18):
   rejected whole; there are no partial entries.  Unknown fields are ignored
   so a later writer may add optional fields.
 - There is no ``hops`` field (hop cap rejected, §10 8.5).  System events are
-  ``created``, ``member-added``, ``member-removed`` and ``member-left`` only;
+  ``created``, ``member-added``, ``member-removed``, ``member-left`` and
+  the authority-local ``reception-changed`` setting. Only membership events affect seats;
   a line naming any other event is rejected.  No rename this round.
 - ``system`` always carries ``memberId``; ``created`` and ``member-added``
   also carry the full member record, which must name the same member, and
@@ -46,6 +47,8 @@ from mobe.core.domain.messaging.conversations.record.kinds import tags_for
 from mobe.core.domain.cells.interface import canonical_user_end
 from mobe.kernel import is_agent_id_segment, is_group_id_segment, parse_user_uri
 
+from .reception import EVENT_RECEPTION, ReceptionSetting
+
 GROUP_RECORD_FORMAT = "mobe-group-record/v1"
 ENTRY_KIND = "message"
 CLASS_INTERACTION = "interaction"
@@ -57,7 +60,7 @@ EVENT_MEMBER_ADDED = "member-added"
 EVENT_MEMBER_REMOVED = "member-removed"
 EVENT_MEMBER_LEFT = "member-left"
 SYSTEM_EVENTS = frozenset({EVENT_CREATED, EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED,
-                           EVENT_MEMBER_LEFT})
+                           EVENT_MEMBER_LEFT, EVENT_RECEPTION})
 INTENTS = frozenset({"request", "reply"})
 _HEX = frozenset("0123456789abcdef")
 
@@ -145,7 +148,7 @@ class ReplyTo:
 
 @dataclass(frozen=True)
 class SystemEvent:
-    """A membership change or the group's creation."""
+    """Creation, a membership change, or an explicit reception setting."""
 
     event: str
     member_id: str
@@ -153,6 +156,7 @@ class SystemEvent:
     title: str | None = None
     scope: str | None = None
     seat: str | None = None
+    reception: ReceptionSetting | None = None
 
     def to_json(self) -> dict[str, Any]:
         document: dict[str, Any] = {"event": self.event, "memberId": self.member_id}
@@ -162,6 +166,8 @@ class SystemEvent:
             document.update(scope=self.scope, seat=self.seat)
         if self.title is not None:
             document["title"] = self.title
+        if self.reception is not None:
+            document["reception"] = self.reception.to_json()
         return document
 
     @classmethod
@@ -171,6 +177,8 @@ class SystemEvent:
         if event not in SYSTEM_EVENTS:
             raise _Invalid("event")
         member_id = _text(record, "memberId")
+        if event == EVENT_RECEPTION:
+            return cls(event, member_id, reception=ReceptionSetting.parse(record.get("reception")))
         member = None
         title = None
         if event in (EVENT_CREATED, EVENT_MEMBER_ADDED):

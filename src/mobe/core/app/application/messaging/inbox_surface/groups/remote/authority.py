@@ -192,6 +192,10 @@ def handle(app, params, trusted_origin):
             if params.get("action") == "apply":
                 _log(app, "warn", "group.application.dispatch", stage="caller_rejected")
             raise PermissionError
+        if params["action"] in {"reception", "setReception"}:
+            from .reception import scope
+
+            return scope.manage(app, exchange, params, owner_member_id(app))
         if params["action"] == "apply":
             return _apply(app, exchange, params)
         if params["action"] not in {"approve", "list", "revoke"}:

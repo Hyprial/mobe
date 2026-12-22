@@ -9,7 +9,8 @@ import threading
 import time
 
 from mobe.core.domain.messaging.interface import (
-    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordOutcomeUnknown, RecordUnavailable,
+    ENTRY_MAX_BYTES, EVENT_CREATED, EVENT_RECEPTION, GroupEntry, GroupLog, GroupRead, MEMBER_USER,
+    RecordOutcomeUnknown, RecordUnavailable,
     fold_group, ordered,
 )
 from mobe.kernel import canonical_user_uri, parse_agent_uri
@@ -57,6 +58,8 @@ def _project(read, route):
     visible = {item.entry_id for item in read.entries if item.created_at_ms >= since and not item.system}
     lines = []
     for item in read.entries:
+        if item.system and item.system.event == EVENT_RECEPTION:
+            continue
         if item.system:
             lines.append(item.to_line())
             continue

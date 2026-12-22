@@ -1307,6 +1307,19 @@ Group requests use a separate query key and versioned encrypted payload
 over the authenticated device transport. Replies bind the request digest,
 devices, users and nonce. A missing or revoked route cannot yield a receipt.
 
+* On the creator device, the local creator-manager reads the current setting
+  with `conversations.admission`, `action=reception` and the root
+  `conversationId`. The result includes `reception` with an opaque `version`
+  (initially `off`), `org` and `recipient` (both null when disabled).
+  To change it use `action=setReception`, the same root and the displayed
+  `receptionVersion`. Specify both the exact organization and the registered
+  member Agent URI in `org` and `recipient` to enable it. Omit both to disable,
+  including while the worker is offline. A stale version cannot replace a
+  newer setting. After `SUBMIT_OUTCOME_UNKNOWN` read the setting again.
+  The creator's ordered `reception-changed` system entry binds the seat,
+  original member join and current root writer. It grants no membership and
+  does not appear in chat history or in remote group projections. An unknown
+  version confers no authority. Ordinary group applications remain available.
 * The operator calls `conversations.admission` with `action=apply`, the
   exact root ID, title, organization, receptionist Agent URI, a fresh
   32-character lowercase hexadecimal request ID and explicit confirmation.
