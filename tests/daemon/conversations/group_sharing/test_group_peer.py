@@ -1,6 +1,6 @@
 """Exercise the group endpoint over the direct sidecar test port, with two independent roots."""
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -15,6 +15,7 @@ from mobe.core.edge.adapters.transport.transport import KeySpace
 from tests.daemon.conversations.group_messages.group_message_support import send
 from tests.daemon.conversations.group_sharing.test_remote_members import ADD, ADDRESS, BOT, _routes, _setup
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 NO_HOMES = SimpleNamespace(read_fs=lambda: None, read_spaces=lambda fs: (), group_index=GroupIndex())
@@ -171,7 +172,7 @@ def test_remote_preview_respects_projection_and_read_position(golden_daemon, mon
     boot, cid = _setup(golden_daemon, monkeypatch)
     first, second, _, _ = _pair(boot, monkeypatch)
     guest = second.app
-    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     guest._direct_messages = SimpleNamespace(groups=second)
     guest._history_caller = lambda *args: SimpleNamespace(subject="user:guest")
 
@@ -310,7 +311,7 @@ def test_rejoining_reader_does_not_inherit_same_device_history(golden_daemon, mo
     first, second, _, _ = _pair(boot, monkeypatch)
     guest = second.app
     reader = "user:guest"
-    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     guest._direct_messages = SimpleNamespace(groups=second)
     guest._history_caller = lambda *args: SimpleNamespace(subject=reader)
 
@@ -380,7 +381,7 @@ def test_projected_mention_clips_earlier_quote_for_agent_on_arrival_and_recovery
     boot, cid = _setup(golden_daemon, monkeypatch)
     first, second, _, _ = _pair(boot, monkeypatch)
     guest = second.app
-    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     guest._direct_messages = SimpleNamespace(groups=second)
     guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
     delivered = []
@@ -416,7 +417,7 @@ def test_projection_limits_immediate_local_delivery_after_authority_confirms(gol
     first, second, _, _ = _pair(boot, monkeypatch)
     guest = second.app
     reader = "user:guest"
-    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     guest._direct_messages = SimpleNamespace(groups=second)
     guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
     delivered = []
@@ -453,7 +454,7 @@ def test_projected_history_uses_current_roster_and_visible_participants(golden_d
     boot, cid = _setup(golden_daemon, monkeypatch)
     first, second, _, _ = _pair(boot, monkeypatch)
     guest = second.app
-    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     guest._direct_messages = SimpleNamespace(groups=second)
     guest._history_caller = lambda *args: SimpleNamespace(subject="user:guest")
     try:

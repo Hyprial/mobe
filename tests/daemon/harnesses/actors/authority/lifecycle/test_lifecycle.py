@@ -9,7 +9,7 @@
 # content assertions are unchanged: code, detail path, no process launched,
 # cwd never created.
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry, new_actor_host
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
@@ -50,7 +50,7 @@ def test_missing_cwd_is_rejected_before_facade_submission(
     tmp_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     missing = (tmp_path / "missing-worktree").resolve()
-    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=module_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor, reply_timeout=0.05)
     submitted: list[object] = []
     monkeypatch.setattr(actor, "submit", submitted.append)
@@ -103,7 +103,7 @@ def test_missing_cwd_lifecycle_fails_fast_with_code_and_path(tmp_path) -> None:
         desired_state=DesiredStateStore(tmp_path / "desired.json"),
         event_sink=events.append,
         failure_budget=1,
-    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = LifecycleMutationRequest(
         "cwd-fast-fail",
         "cwd-fast-fail:forward:0",
@@ -217,6 +217,7 @@ def test_explicit_start_revives_failed() -> None:
     launcher = _FlakyLauncher()
     supervisor = ManagedHarnessRuntime(
         launcher,
+        actor_host=new_actor_host(),
         clock=clock,
         restart_backoff_seconds=30.0,
         failure_budget=2,
@@ -321,7 +322,7 @@ def test_async_pi_start_precondition_is_terminal_without_spending_budget(
                 launch_spec,
                 client_factory=client_factory,
                 reconnect_delay_seconds=0.001,
-            actor_host_fallback=standalone_actor_host_registry)
+            actor_host_fallback=module_actor_host_registry)
             self.processes.append(process)
             return process
 
@@ -492,7 +493,7 @@ def test_guardian_restart_reassociates_inflight_io_completion() -> None:
         def start(self, _spec: HarnessLaunchSpec) -> _ReadyProcess:
             return _ReadyProcess()
 
-    supervisor = ManagedHarnessRuntime(_ReadyLauncher())
+    supervisor = ManagedHarnessRuntime(_ReadyLauncher(), actor_host=new_actor_host())
     errors: list[BaseException] = []
     outcomes: list[bool] = []
     crash_once = True
@@ -623,7 +624,7 @@ def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
         def start(self, _spec: HarnessLaunchSpec) -> _HungStop:
             return _HungStop()
 
-    supervisor = ManagedHarnessRuntime(_HungStopLauncher())
+    supervisor = ManagedHarnessRuntime(_HungStopLauncher(), actor_host=new_actor_host())
     supervisor.start(_spec())
     started_at = time.monotonic()
     supervisor.stop(timeout=0.05)
@@ -636,7 +637,7 @@ def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
 def test_close_retains_handle_and_dependents_until_actor_stop_confirms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=module_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     handle = actor._handle
     actor._register_call(
         "pending-close-call", actor.generation, operation="test-close"

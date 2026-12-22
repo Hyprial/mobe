@@ -30,7 +30,7 @@
 # - A subscription lives only as long as one change (``recording``).  pycrdt
 #   0.14.9 binds ``Subscription`` to the thread that made it: released with
 #   its ``Map`` on another thread it leaks and goes on firing, and
-#   ``unobserve`` there panics (KP-485).
+#   ``unobserve`` there panics (KP-490).
 #   Readers load documents on their own threads and the worker replaces them,
 #   so a subscription that lives with the instance cannot be released safely.
 # - Two places change a content document: ``_run_stamped`` (every local

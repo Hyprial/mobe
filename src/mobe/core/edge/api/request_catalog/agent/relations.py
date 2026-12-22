@@ -11,7 +11,7 @@ Decision record (implRel, 2026-11-02)
   and are not re-declared here.
 - Each handler delegates to the single legacy implementation
   (``app.routine_list``, ``app.routine_status``,
-  ``app.workflow_status_group``, ``app._handle_agent``) so visibility,
+  ``app.workflow_status_group``, ``app.agent_request``) so visibility,
   enrichment and result shapes stay one-sourced.  The registry binds the
   exact names, so dispatch no longer reaches the legacy ``routine.`` /
   ``workflow.list`` / ``agent.*`` router branches for these four; the legacy

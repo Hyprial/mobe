@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def installed_identity(home: Path) -> dict:
 
 
 def installed_grants(home: Path) -> list[str]:
-    runtime = OrgFsRuntime(home / "baseline-orgfs", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    runtime = OrgFsRuntime(home / "baseline-orgfs", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     try:
         runtime.facade.create_space(ORG)
         directory = OrgFsDirectoryStore(runtime.facade)
@@ -99,7 +100,7 @@ def effective_ids(directory: OrgFsDirectoryStore) -> list[str]:
 
 
 def read_installed_grants(home: Path) -> list[str]:
-    runtime = OrgFsRuntime(home / "baseline-orgfs", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    runtime = OrgFsRuntime(home / "baseline-orgfs", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     try:
         return effective_ids(OrgFsDirectoryStore(runtime.facade))
     finally:

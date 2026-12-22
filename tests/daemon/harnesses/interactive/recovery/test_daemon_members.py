@@ -79,11 +79,11 @@ def test_member_process_cannot_query_or_open_an_operator_viewer(member):
     app, row, launch, _ = member
     launch()
     params = {"name": row.name, "member": row.member}
-    ref = app._ipc_agent_tui_attach(params)["terminal"]
+    ref = app.agent_tui_attach(params)["terminal"]
     app._member_terminal_connector = SimpleNamespace(owns_peer=lambda pid: pid == 27, close=lambda: None)
     app._ipc_peer.pid = 27
     with pytest.raises(DaemonRequestError, match="operator") as query:
-        app._ipc_agent_tui_attach(params)
+        app.agent_tui_attach(params)
     assert query.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     with pytest.raises(DaemonRequestError, match="operator") as viewer:
         app._start_operator_tty_attach(params, ref, -1, 27)
@@ -94,12 +94,12 @@ def test_attach_ref_does_not_rebind_to_replacement(member):
     app, row, launch, server = member
     params = {"name": row.name, "member": row.member}
     first = launch()
-    result = app._ipc_agent_tui_attach(params)
+    result = app.agent_tui_attach(params)
     assert result["state"] == "attach" and result["terminal"] != first.address
-    assert app._ipc_agent_tui_attach(params) == result
+    assert app.agent_tui_attach(params) == result
     server.finish_terminal(first.address, exit_code=0, reason="exited")
-    assert app._ipc_agent_tui_attach(params) == {"state": "ended"}
+    assert app.agent_tui_attach(params) == {"state": "ended"}
     launch()
-    assert app._ipc_agent_tui_attach(params)["terminal"] != result["terminal"]
+    assert app.agent_tui_attach(params)["terminal"] != result["terminal"]
     with pytest.raises(DaemonRequestError):
         DaemonApplication._start_operator_tty_attach(app, params, result["terminal"], -1, 1)

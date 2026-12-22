@@ -1,5 +1,5 @@
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 import asyncio
 import sys
@@ -68,7 +68,7 @@ def fake_process(
             settle_grace_seconds=settle_grace_seconds,
         ),
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
 
 
 def wait_for_results(process: PiRpcProcess, count: int, timeout: float = 5.0):

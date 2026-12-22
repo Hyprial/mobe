@@ -9,6 +9,7 @@ from functools import partial
 from typing import Any
 
 from mobe.core.domain.cells.interface import refuse_user_agent_target
+from mobe.core.edge.api.ports import AgentPort
 from mobe.core.runtime.ports import is_adapter_platform
 from mobe.identity import AgentError, normalize_harness_args
 from mobe.kernel import (
@@ -398,14 +399,14 @@ def _preview(harness: str, args: tuple[str, ...]) -> JsonObject:
     }
 
 
-def _operator(app: Any, trusted_message_origin: str | None) -> str:
+def _operator(app: AgentPort, trusted_message_origin: str | None) -> str:
     digest = hashlib.sha256(
         f"uid:{current_uid()}".encode("utf-8")
     ).hexdigest()[:16]
     return f"local-operator:{digest}"
 
 
-def _current_agent(app: Any, name: str) -> Any:
+def _current_agent(app: AgentPort, name: str) -> Any:
     try:
         agent = app.agents.current(name)
     except AgentError as error:
@@ -418,12 +419,12 @@ def _current_agent(app: Any, name: str) -> Any:
     return agent
 
 
-def _mutation_result(app: Any, event: Any, name: str) -> JsonObject:
+def _mutation_result(app: AgentPort, event: Any, name: str) -> JsonObject:
     agent = _current_agent(app, name)
     return {
         "ok": True,
         "changed": event.changed,
-        "agent": app._agent_status_json(agent),
+        "agent": app.agent_status_json(agent),
         "harnessArgs": {
             harness: list(args)
             for harness, args in agent.harness_args.items()
@@ -433,7 +434,7 @@ def _mutation_result(app: Any, event: Any, name: str) -> JsonObject:
 
 
 def _set_command(
-    app: Any,
+    app: AgentPort,
     *,
     name: str,
     harness: str | None,
@@ -473,7 +474,7 @@ def _name(value: object) -> str:
 
 
 def get(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -485,7 +486,7 @@ def get(
     }
     return {
         "ok": True,
-        "agent": app._agent_status_json(agent),
+        "agent": app.agent_status_json(agent),
         "harnessArgs": harness_args,
         "harnesses": [
             _preview(harness, args)
@@ -495,7 +496,7 @@ def get(
 
 
 def validate(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -507,7 +508,7 @@ def validate(
 
 
 def set(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -549,7 +550,7 @@ def set(
 
 
 def clear(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,

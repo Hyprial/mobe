@@ -669,6 +669,9 @@ class AgentActor(_AgentReadQueriesMixin):
     def read_agents(self) -> tuple[AgentProjection, ...]:
         return self._projection.read_agents()
 
+    def read_agent_set_revision(self) -> int:
+        return self._projection.agent_set_revision()
+
     @staticmethod
     def mark_main_command(
         correlation_id: str, name: str, expected_entity_token: str

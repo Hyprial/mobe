@@ -4,7 +4,7 @@ The single-replica OrgFS runtime, enabled test U1 signer, verified anchor and re
 X1 store come from the service-slice ``World`` (tests/daemon/provider_keys/service).
 This module adds what joins the slices: the real root CLI whose ``_daemon_request``
 calls ``METHOD_REGISTRY.invoke`` with origin "ipc", the daemon's managed-worker
-launch composition, and a real ``DaemonApplication`` for ``_handle_agent``.
+launch composition, and a real ``DaemonApplication`` for ``agent_request``.
 """
 from __future__ import annotations
 

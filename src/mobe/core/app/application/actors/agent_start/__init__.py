@@ -1,7 +1,7 @@
 """The agent.start IPC orchestration, split out of ``lifecycle_ops``.
 
 Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
-- B2-2: ``_ipc_agent_start`` routes every start — fresh and existing — through
+- B2-2: ``start_agent`` routes every start — fresh and existing — through
   the registered ``agent.create`` authority with ``existing="reuse"`` before
   the lifecycle attempt, restoring the CLI's create-before-start ordering
   (``_create_agent_for_start``): the harness-bound create refuses a served
@@ -96,7 +96,7 @@ def _with_harness(error: DaemonRequestError, harness: str) -> DaemonRequestError
 class _AgentStartMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _ipc_agent_tui_attach(self, params):
+    def agent_tui_attach(self, params):
         from mobe.core.app.terminals.members import query_attach
 
         return query_attach(self, params)
@@ -106,7 +106,7 @@ class _AgentStartMixin:
 
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
-    def _ipc_agent_start(self, params) -> Any:
+    def start_agent(self, params) -> Any:
         confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)

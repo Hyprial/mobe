@@ -1,6 +1,6 @@
 # Decisions (slice #1667, design group-share-incremental §2.2):
 # - pycrdt 0.14.9 binds a subscription to the thread that made it.  Released
-#   with its map on another thread it leaks and goes on firing (KP-485), so these
+#   with its map on another thread it leaks and goes on firing (KP-490), so these
 #   tests load on one thread and swap, evict and write on others, many times.
 # - ``Subscriptions`` counts at the ``observe`` and ``unobserve`` calls and
 #   wraps each callback, so a callback after its release is seen even though
