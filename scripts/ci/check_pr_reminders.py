@@ -1,4 +1,4 @@
-"""Remind a pull request about the Skill-Impact line and the CHANGELOG [Next] entry.
+"""Remind a pull request about the Skill-Impact line and the changelog entry.
 
 Decision (owner, 2026-12-20, relayed by t1rd; decisions.md d-pr-reminders):
 * Both are reminders, not gates. Every run exits 0 unless its own input cannot
@@ -9,8 +9,8 @@ Decision (owner, 2026-12-20, relayed by t1rd; decisions.md d-pr-reminders):
   (``src/mobe/cli/``, ``skills/``, ``src/mobe/skills/``) should carry exactly
   one of ``Skill-Impact: updated`` or ``Skill-Impact: not-needed: <reason>``.
   A malformed Skill-Impact line is reported for any pull request.
-* changelog: a user-facing pull request adds a line under ``## [Next]`` in
-  CHANGELOG.md. User-facing means a product path changed and the title type is
+* changelog: a user-facing pull request adds a fragment under
+  docs/changelog/next/; a line under ``## [Next]`` in CHANGELOG.md still counts. User-facing means a product path changed and the title type is
   not one of NOT_USER_FACING. ``Changelog: not-needed: <reason>`` in the body
   silences the reminder. The rule itself lives in CONTRIBUTING.md.
 * Input is the live pull JSON and its complete file list, both read from the
@@ -28,6 +28,7 @@ SKILL_LINE = re.compile(r"^ {0,3}Skill-Impact\s*:(.*)$", re.IGNORECASE | re.MULT
 SKILL_VALID = re.compile(r"^ (?:updated|not-needed: \S.*)$")
 PRODUCT_PATHS = ("src/mobe/", "gui/src/", "clients/", "sidecar/")
 PRODUCT_FILES = ("install.sh", "install.ps1")
+FRAGMENTS = "docs/changelog/next/"
 NOT_USER_FACING = {"docs", "test", "ci", "refactor", "chore", "design", "build", "style"}
 TITLE_TYPE = re.compile(r"^([a-z-]+)(?:\([^)]*\))?!?:", re.IGNORECASE)
 CHANGELOG_OPT_OUT = re.compile(r"^ {0,3}Changelog: not-needed: \S", re.MULTILINE)
@@ -57,11 +58,12 @@ def changelog(title: str, body: str, files: list[str]) -> list[str]:
     product = sorted(
         path for path in files if path.startswith(PRODUCT_PATHS) or path in PRODUCT_FILES
     )
-    if not product or "CHANGELOG.md" in files or CHANGELOG_OPT_OUT.search(body):
+    written = "CHANGELOG.md" in files or any(path.startswith(FRAGMENTS) for path in files)
+    if not product or written or CHANGELOG_OPT_OUT.search(body):
         return []
     return [
-        f"本 PR 改动了产品代码（如 {product[0]}），面向用户的改动请在 CHANGELOG.md 的 "
-        "`## [Next]` 下加一行并带 PR 号；不面向用户时在正文写 "
+        f"本 PR 改动了产品代码（如 {product[0]}），面向用户的改动请在 "
+        "`docs/changelog/next/` 下加一个片段文件并带 PR 号；不面向用户时在正文写 "
         "`Changelog: not-needed: <理由>`。规则见 CONTRIBUTING.md。"
     ]
 
