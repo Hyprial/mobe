@@ -6,6 +6,7 @@ Run with the staged native extension and PYTHONPATH=src:. via
 
 from __future__ import annotations
 
+import logging
 import socket
 from contextlib import ExitStack, closing
 from dataclasses import replace
@@ -99,6 +100,44 @@ def test_authority_keeps_replies_before_iterator_failure(authorities, failure):
     replies = connect().query(BLOB, b"request", timeout=2, errors=errors, all_replies=True)
     assert [(reply.key, reply.payload) for reply in replies] == [(BLOB, b"first")]
     assert errors == [FAILED]
+
+
+@pytest.mark.parametrize("kind", ["query_handler", "queryable"])
+def test_query_callback_logs_one_error_and_survives(authorities, caplog, kind):
+    owner, connect, lifetime = authorities
+    key = BLOB if kind == "query_handler" else STATUS
+    calls = 0
+
+    def answer(*_args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise LookupError("query failed")
+        return [(key, b"recovered")] if kind == "query_handler" else b"recovered"
+
+    registration = getattr(owner, f"declare_{kind}")(key, answer)
+    lifetime.callback(registration.close)
+    peer = connect()
+    if kind == "query_handler":
+        def query(errors):
+            return peer.query(key, b"request", timeout=2, errors=errors)
+    else:
+        def query(errors):
+            return peer.get(key, timeout=2, errors=errors)
+
+    errors = []
+    assert query(errors) == []
+    assert errors == [FAILED]
+    assert [reply.payload for reply in query([])] == [b"recovered"]
+    assert calls == 2
+    assert [
+        (record.name, record.levelno, record.getMessage()) for record in caplog.records
+        if "orgfs query handler failed" in record.getMessage()
+    ] == [(
+        "mobe.core.edge.adapters.transport.transport.zenoh.transport",
+        logging.ERROR,
+        f"orgfs query handler failed for {key} (LookupError)",
+    )]
 
 
 @pytest.mark.parametrize("value, expected", [

@@ -153,6 +153,7 @@ impl Transport {
             Arc::new(mobe_transport::session::ZenohSessionFactory),
         )
         .map_err(to_py_err)?;
+        inner.set_event_sink(binding_event_sink(None));
         Ok(Self {
             inner: Arc::new(inner),
         })
@@ -294,16 +295,18 @@ impl Transport {
         generation: u64,
     ) -> PyResult<Registration> {
         validate_callable(py, &handler)?;
-        let handler = Python::attach(|py| handler.clone_ref(py));
+        let log_key = key_expr.to_owned();
         let native_handler = Box::new(move |selector: &str| {
-            let result: Result<Option<Vec<u8>>, PyErr> = Python::attach(|py| {
-                let result = handler.bind(py).call1((selector,))?;
-                if result.is_none() {
-                    return Ok(None);
-                }
-                reply_payload(&result).map(Some)
-            });
-            result.map_err(|error| TransportError::Native(error.to_string()))
+            Python::attach(|py| {
+                let invoke = || -> PyResult<Option<Vec<u8>>> {
+                    let result = handler.bind(py).call1((selector,))?;
+                    if result.is_none() {
+                        return Ok(None);
+                    }
+                    reply_payload(&result).map(Some)
+                };
+                invoke().map_err(|error| query_callback_error(py, &log_key, error))
+            })
         });
         let transport = Arc::clone(&self.inner);
         let key_expr = key_expr.to_owned();
@@ -323,19 +326,21 @@ impl Transport {
         generation: u64,
     ) -> PyResult<Registration> {
         validate_callable(py, &handler)?;
-        let handler = Python::attach(|py| handler.clone_ref(py));
+        let log_key = key_expr.to_owned();
         let native_handler = Box::new(
             move |selector: &str, payload: Option<&[u8]>, reply: &mut QueryReply<'_>| {
                 Python::attach(|py| {
-                    let request = payload.map(|value| PyBytes::new(py, value));
-                    let result = handler.bind(py).call1((selector, request))?;
-                    for item in result.try_iter()? {
-                        let (key, payload) = reply_parts(&item?)?;
-                        py.detach(|| reply(key, payload)).map_err(to_py_err)?;
-                    }
-                    Ok::<(), PyErr>(())
+                    let mut invoke = || -> PyResult<()> {
+                        let request = payload.map(|value| PyBytes::new(py, value));
+                        let result = handler.bind(py).call1((selector, request))?;
+                        for item in result.try_iter()? {
+                            let (key, payload) = reply_parts(&item?)?;
+                            py.detach(|| reply(key, payload)).map_err(to_py_err)?;
+                        }
+                        Ok(())
+                    };
+                    invoke().map_err(|error| query_callback_error(py, &log_key, error))
                 })
-                .map_err(|error| TransportError::Native(error.to_string()))
             },
         );
         let transport = Arc::clone(&self.inner);
@@ -469,28 +474,71 @@ impl Transport {
 
     fn set_event_sink(&self, py: Python<'_>, sink: Py<PyAny>) -> PyResult<()> {
         validate_callable(py, &sink)?;
-        let sink = Python::attach(|py| sink.clone_ref(py));
-        let event_sink: EventSink = Arc::new(move |event| {
-            let _ = Python::attach(|py| -> PyResult<()> {
-                let name = event_name(&event);
-                let fields = PyDict::new(py);
-                if let TransportEvent::PutSlow {
-                    key,
-                    elapsed_seconds,
-                    threshold_seconds,
-                } = event
-                {
-                    fields.set_item("key", key)?;
-                    fields.set_item("elapsedSeconds", elapsed_seconds)?;
-                    fields.set_item("thresholdSeconds", threshold_seconds)?;
-                }
-                sink.bind(py).call1((name, fields))?;
-                Ok(())
-            });
-        });
-        self.inner.set_event_sink(event_sink);
+        self.inner.set_event_sink(binding_event_sink(Some(sink)));
         Ok(())
     }
+}
+
+fn transport_logger(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    PyModule::import(py, "logging")?.call_method1(
+        "getLogger",
+        ("mobe.core.edge.adapters.transport.transport.zenoh.transport",),
+    )
+}
+
+fn query_callback_error(py: Python<'_>, key: &str, error: PyErr) -> TransportError {
+    let log = || -> PyResult<()> {
+        let code = error.get_type(py).name()?;
+        transport_logger(py)?.call_method1(
+            "error",
+            ("orgfs query handler failed for %s (%s)", key, code),
+        )?;
+        Ok(())
+    };
+    let _ = log();
+    TransportError::Native(error.to_string())
+}
+
+fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
+    Arc::new(move |event| {
+        if sink.is_none() && !matches!(event, TransportEvent::PutSlow { .. }) {
+            return;
+        }
+        let _ = Python::attach(|py| -> PyResult<()> {
+            let name = event_name(&event);
+            let fields = PyDict::new(py);
+            if let TransportEvent::PutSlow {
+                key,
+                elapsed_seconds,
+                threshold_seconds,
+            } = event
+            {
+                fields.set_item("key", &key)?;
+                fields.set_item("elapsedSeconds", elapsed_seconds)?;
+                fields.set_item("thresholdSeconds", threshold_seconds)?;
+                let extra = fields.copy()?;
+                extra.set_item("event", name)?;
+                let kwargs = PyDict::new(py);
+                kwargs.set_item("extra", extra)?;
+                let _ = transport_logger(py).and_then(|logger| {
+                    logger.call_method(
+                        "warning",
+                        (
+                            "zenoh.put.slow %s took %.1fs (threshold %.1fs)",
+                            key,
+                            elapsed_seconds,
+                            threshold_seconds,
+                        ),
+                        Some(&kwargs),
+                    )
+                });
+            }
+            if let Some(sink) = &sink {
+                sink.bind(py).call1((name, fields))?;
+            }
+            Ok(())
+        });
+    })
 }
 
 fn link_counters_dict(py: Python<'_>, counters: LinkCounters) -> PyResult<Bound<'_, PyDict>> {

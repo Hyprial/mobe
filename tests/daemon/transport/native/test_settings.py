@@ -1,3 +1,4 @@
+import logging
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing, contextmanager
 from queue import Queue
@@ -86,6 +87,27 @@ def test_put_slow_threshold(monkeypatch, open_transport, override):
         assert fields["key"] == PUBSUB
         assert fields["elapsedSeconds"] > 0
         assert fields["thresholdSeconds"] == 0
+
+
+@pytest.mark.parametrize("with_sink", [False, True])
+def test_slow_put_logs_one_warning(monkeypatch, open_transport, caplog, with_sink):
+    monkeypatch.setenv("MOBE_ZENOH_PUT_SLOW_SECONDS", "0")
+    events = []
+    sink = (lambda name, fields: events.append((name, fields))) if with_sink else None
+    with open_transport(event_sink=sink) as transport:
+        transport.put(PUBSUB, b"data")
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("zenoh.put.slow ")]
+    assert record.name == "mobe.core.edge.adapters.transport.transport.zenoh.transport"
+    assert record.levelno == logging.WARNING
+    assert record.key == PUBSUB
+    assert record.elapsedSeconds > 0
+    assert record.thresholdSeconds == 0
+    assert record.getMessage() == (
+        f"zenoh.put.slow {PUBSUB} took {record.elapsedSeconds:.1f}s (threshold 0.0s)"
+    )
+    assert [name for name, _ in events if name == "zenoh.put.slow"] == (
+        ["zenoh.put.slow"] if with_sink else []
+    )
 
 
 @pytest.mark.parametrize("override,capacity", [(None, 4096), ("2", 2), ("0", None)])
