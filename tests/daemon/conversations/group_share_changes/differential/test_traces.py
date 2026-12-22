@@ -1,8 +1,10 @@
 # Decisions (slice #1667, design group-share-incremental §6.1 "对照测试"):
 # - Each case the reviewers found is one fixed trace.  The new share sends
 #   through the test bus to its real peer; the old share sends to a model of
-#   the same peer, which keeps a snapshot 60 s after it arrived.  Every wake
-#   compares what both handed over and which groups each peer shows.
+#   the same peer.  Like ``GroupExchange.receive``, the model refuses a
+#   snapshot whose last entry is older than the one it holds, and keeps an
+#   accepted one 60 s.  Every wake compares what both handed over, and the
+#   groups and entry ids each peer holds.
 # - A lost notice is found only by the check, so until then the two shares may
 #   differ.  ``wake`` compares nothing, only the peers, or everything; a case
 #   says which, and from when.
@@ -25,6 +27,7 @@ import pytest
 
 from mobe.core.app.composition.cells import CellSpaces
 from mobe.core.domain.messaging.conversations.groups.index import GroupView
+from mobe.core.domain.messaging.interface import GroupEntry, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import append_blocks, block_path, update_blocks
 from mobe.core.runtime.ports import DocumentChanges
 from mobe.kernel import mint_group_id
@@ -45,6 +48,8 @@ class Pair:
         self.old: list[tuple[str, str, list[str]]] = []
         self.seen: dict[str, float] = {}
         self.latest: dict[str, list[str]] = {}
+        self.held: dict[str, tuple[str, ...]] = {}
+        self._last: dict[str, Any] = {}
         self.got: dict[str, list[str]] = {}
         self.before = OldShare(share.app, share.first.local, SimpleNamespace(send=self._old))
         self.homes: tuple[str, ...] = ()
@@ -53,12 +58,22 @@ class Pair:
 
     def _old(self, _route: Any, cid: str, action: str, data: Any) -> bool:
         self.old.append((cid, action, list(data)))
-        if action == "snapshot":
-            self.seen[cid] = self.share.clock[0]
-            self.latest[cid] = list(data)
-        else:
+        if action != "snapshot":
             self.seen.pop(cid, None)
+            return True
+        rows = ordered(entry for line in data if (entry := GroupEntry.from_line(line)) is not None)
+        held = self.held.get(cid) if cid in self._shown() else None
+        if held is not None and self._last[cid] > rows[-1].order:
+            return False
+        self.seen[cid] = self.share.clock[0]
+        self.latest[cid] = list(data)
+        self.held[cid] = tuple(row.entry_id for row in rows)
+        self._last[cid] = rows[-1].order
         return True
+
+    def _shown(self) -> set[str]:
+        now = self.share.clock[0]
+        return {cid for cid, at in self.seen.items() if now - at < VIEW_SECONDS}
 
     def home(self) -> str:
         """A second readable home of the owner."""
@@ -88,11 +103,11 @@ class Pair:
         finally:
             watch.sink = sink
 
-    def text_group(self, space: str | None = None, cid: str | None = None) -> str:
-        """A copy of the seated group, written as an ordinary text document."""
+    def text_group(self, space: str | None = None, cid: str | None = None, extra: tuple[Any, ...] = ()) -> str:
+        """A copy of the seated group with *extra* rows, written as an ordinary text document."""
 
         cid = cid or mint_group_id()
-        rows = self.share.log.read_status(self.share.cid).entries
+        rows = (*self.share.log.read_status(self.share.cid).entries, *extra)
         values = {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows}
         self.fs.write_text(space or self.share.space_id, block_path(cid), json.dumps(values), blocks=False)
         return cid
@@ -108,10 +123,11 @@ class Pair:
         if compare == "all":
             assert new == self.old
         if compare in ("all", "peer"):
-            shown = set(self.share.second.current())
-            now = self.share.clock[0]
-            assert shown == {cid for cid, at in self.seen.items() if now - at < VIEW_SECONDS}
-            assert all(self.got[cid] == self.latest[cid] for cid in shown)
+            views = self.share.second.current()
+            assert set(views) == self._shown()
+            assert {cid: tuple(row.entry_id for row in view[2].entries) for cid, view in views.items()} == {
+                cid: self.held[cid] for cid in views
+            }
         return [cid for cid, _action, _data in new]
 
     def run(self, until: float, every: float = 5, compare: str = "all") -> None:
@@ -154,11 +170,22 @@ def test_a_plain_text_group_that_goes_away_is_not_shared_any_more(pair: Pair, ho
 
 @pytest.mark.parametrize("how", GONE)
 def test_a_plain_text_copy_that_goes_away_leaves_the_other_home(pair: Pair, how: str) -> None:
+    pair.share.say("first")
+    pair.share.say("last")
+    first, last = [row for row in pair.share.log.read_status(pair.share.cid).entries if not row.system][-2:]
+    unique = replace(first, entry_id="only-in-the-copy", created_at_ms=(first.created_at_ms + last.created_at_ms) // 2)
+    assert first.created_at_ms < unique.created_at_ms < last.created_at_ms
     other = pair.home()
     cid = pair.text_group()
-    pair.text_group(other, cid)
+    pair.text_group(other, cid, (unique,))
     pair.wake(21)
+    assert unique.entry_id in pair.held[cid]
     GONE[how](pair.fs, other, cid)
+    assert cid in pair.wake(5)
+    record = pair.share.log.indexed().read(cid)
+    assert [part.present for part in record.parts] == [True, False]
+    assert unique.entry_id not in {row.entry_id for row in record.read.entries}
+    assert unique.entry_id not in pair.held[cid]
     pair.run(100)
     assert cid in pair.share.second.current()
 
