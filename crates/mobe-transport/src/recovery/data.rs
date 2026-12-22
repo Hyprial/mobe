@@ -265,6 +265,9 @@ impl SessionOwner {
         key: &str,
         timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
+        if timeout.is_zero() {
+            return Err(TransportError::Timeout);
+        }
         self.with_session(Some(timeout), |session, generation, budget| {
             let samples = session.get_liveliness(key, budget)?;
             Ok(tag_samples(samples, generation))

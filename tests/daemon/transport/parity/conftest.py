@@ -34,6 +34,7 @@ from mobe.core.edge.adapters.transport.transport.native.loader import RustBindin
 from mobe.core.edge.adapters.transport.transport.native.loader import load_rust_transport
 from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from mobe.core.runtime.ports import NativeTransport
 from tests.support.runtime.native_transport import warm_native_transport_runtime
 
 from .support import IMPLEMENTATIONS, free_endpoint
@@ -174,6 +175,34 @@ def pair(impl: str) -> Iterator[tuple[TransportSessionAuthority, TransportSessio
 def listener(impl: str) -> Iterator[TransportSessionAuthority]:
     endpoint = free_endpoint()
     session = open_session(impl, listen=(endpoint,))
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def open_native(impl: str, **config) -> NativeTransport:
+    """The adapter of ``impl`` with no authority in front of it.
+
+    The authority refuses some inputs before the adapter is asked and turns
+    what an adapter raises into its own outcome, so a test of what the two
+    adapters agree on has to reach them directly. ``config`` overrides fields
+    of the product's default configuration. The class assertion of
+    ``open_session`` applies here too: every adapter built without the
+    authority in this suite comes through this function.
+    """
+
+    native = build_native_transport(replace(_default_config(), **config), implementation=impl)
+    expected = "RustTransport" if impl == "rust" else "PythonTransport"
+    if type(native).__name__ != expected:
+        native.close()
+        pytest.fail(f"a {impl} adapter was requested; built {type(native).__name__}")
+    return native
+
+
+@pytest.fixture
+def native(impl: str) -> Iterator[NativeTransport]:
+    session = open_native(impl)
     try:
         yield session
     finally:
