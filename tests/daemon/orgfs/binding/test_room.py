@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
+from typing import Any
 
 import pytest
 
@@ -244,5 +246,115 @@ def test_two_reserved_spaces_do_not_wait_for_each_other(tmp_path: Path) -> None:
         node.runtime._start_missing_syncs()  # noqa: SLF001
         wait_until(lambda: _listed_and_bound(node) == (2, 2))
         assert {first, second} == set(node.runtime._meshes)  # noqa: SLF001
+    finally:
+        node.close()
+
+
+def _paused_bind(node: Node, monkeypatch: pytest.MonkeyPatch, space: str) -> tuple[threading.Event, threading.Event]:
+    """The bind of ``space`` stops after its room check, before it subscribes."""
+
+    checked, go = threading.Event(), threading.Event()
+    new_sync = node.runtime._new_sync  # noqa: SLF001
+
+    def paused(space_id: str, *args: Any, **kwargs: Any) -> Any:
+        if space_id == space and kwargs.get("node_level"):
+            checked.set()
+            assert go.wait(5)
+        return new_sync(space_id, *args, **kwargs)
+
+    monkeypatch.setattr(node.runtime, "_new_sync", paused)
+    return checked, go
+
+
+def _bind_in_background(node: Node, space: str) -> threading.Thread:
+    thread = threading.Thread(target=lambda: node.runtime._bound_sync(space))  # noqa: SLF001
+    thread.start()
+    return thread
+
+
+def _sixty_four_more_fit(node: Node) -> None:
+    rows = [node.transport.subscribe(f"other/{index}", lambda _sample: None) for index in range(64)]
+    for row in rows:
+        row.close()
+
+
+@pytest.mark.parametrize("paused", [0, 1])
+@pytest.mark.parametrize("limit", ["callbacks", "declarations"])
+def test_two_reserved_spaces_that_bind_at_once_take_one_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paused: int, limit: str,
+) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=1024 if limit == "callbacks" else 71, native=wire)
+    try:
+        node.bind()
+        base = [node.transport.subscribe(f"base/{index}", lambda _sample: None)
+                for index in range(444 if limit == "callbacks" else 0)]
+        spaces = [node.create("A"), node.create("B")]
+        for space in spaces:
+            wait_until(lambda space=space: node.runtime._sync_blocked(space) is not None)  # noqa: SLF001
+        assert node.runtime._room_reserved == set(spaces)  # noqa: SLF001
+        outside = node.transport.subscribe("outside/one", lambda _sample: None)
+        wire.refusing = False
+        assert node.runtime._open_node_queries()  # noqa: SLF001
+        first, second = spaces[paused], spaces[1 - paused]
+        checked, go = _paused_bind(node, monkeypatch, first)
+        binding = _bind_in_background(node, first)
+        assert checked.wait(5)
+        node.runtime._bound_sync(second)  # noqa: SLF001
+        go.set()
+        binding.join(5)
+        assert set(node.runtime._meshes) == {first}  # noqa: SLF001
+        _sixty_four_more_fit(node)
+        outside.close()
+        node.runtime._start_missing_syncs()  # noqa: SLF001
+        assert set(node.runtime._meshes) == set(spaces)  # noqa: SLF001
+        for row in base:
+            row.close()
+    finally:
+        node.close()
+
+
+def test_two_reserved_spaces_that_bind_at_once_both_bind_when_there_is_room(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=71, native=wire)
+    try:
+        node.bind()
+        first, second = _created_while_the_handlers_are_missing(node, wire, 2)
+        assert node.runtime._open_node_queries()  # noqa: SLF001
+        checked, go = _paused_bind(node, monkeypatch, first)
+        binding = _bind_in_background(node, first)
+        assert checked.wait(5)
+        node.runtime._bound_sync(second)  # noqa: SLF001
+        go.set()
+        binding.join(5)
+        assert set(node.runtime._meshes) == {first, second}  # noqa: SLF001
+    finally:
+        node.close()
+
+
+def test_a_bind_without_reservation_keeps_its_place_while_it_subscribes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, second = sorted(seed(tmp_path.resolve(), 2))
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=71, native=wire)
+    try:
+        node.bind()
+        assert node.runtime._meshes == {} and node.runtime._room_reserved == set()  # noqa: SLF001
+        outside = node.transport.subscribe("outside/one", lambda _sample: None)
+        wire.refusing = False
+        assert node.runtime._open_node_queries()  # noqa: SLF001
+        checked, go = _paused_bind(node, monkeypatch, first)
+        binding = _bind_in_background(node, first)
+        assert checked.wait(5)
+        assert _create(node, "third") == spaces_full("x").code
+        node.runtime._bound_sync(second)  # noqa: SLF001
+        go.set()
+        binding.join(5)
+        assert set(node.runtime._meshes) == {first}  # noqa: SLF001
+        _sixty_four_more_fit(node)
+        outside.close()
     finally:
         node.close()

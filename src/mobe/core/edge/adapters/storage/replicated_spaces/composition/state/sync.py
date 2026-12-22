@@ -426,17 +426,20 @@ class StateLifecycle:
             return None
         if not self._may_bind(space_id):
             return None
-        sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
-        with self._resource_lock:
-            if self._closing or self._session is not session:
-                current = None
-                discard = True
-            else:
-                current = self._meshes.get(space_id)
-                if current is None:
-                    current = sync
-                    self._meshes[space_id] = sync
-                discard = current is not sync
+        try:
+            sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
+            with self._resource_lock:
+                if self._closing or self._session is not session:
+                    current = None
+                    discard = True
+                else:
+                    current = self._meshes.get(space_id)
+                    if current is None:
+                        current = sync
+                        self._meshes[space_id] = sync
+                    discard = current is not sync
+        finally:
+            self._bind_ended(space_id)
         if discard:
             sync.close()
             return (

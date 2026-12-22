@@ -38,6 +38,15 @@
 #   and a space without a reservation also count every outstanding one.
 #   Reservations are not made again after a restart: a home may hold more
 #   spaces than fit, and startup does not fail or wait for it.
+# - Lead ruling r4 item 1: the check and the claim of a bind are one critical
+#   section; ``_binding`` holds the spaces whose bind runs, from the check to
+#   its end (bound, failed or closed).  A reserved space counts itself and
+#   the other running binds; a new space or a bind without a reservation
+#   counts, by space id, the outstanding reservations, the running binds and
+#   itself.  Reservations whose bind has not started do not count for a
+#   reserved one.  No lock is held across the transport, so a bind that is
+#   half registered may be counted twice: near the limit that refuses early,
+#   and the next maintenance binds it.
 """Announce coalescing and bounded binding of spaces to the transport."""
 
 from __future__ import annotations
@@ -185,6 +194,7 @@ class RuntimeBinding:
         self._announce_failing = False
         self._room_lock = Lock()
         self._room_reserved: set[str] = set()
+        self._binding: set[str] = set()
         self._unbound: dict[str, str] = {}
 
     def _request_announce(self, *, repeat: bool = False) -> None:
@@ -212,11 +222,7 @@ class RuntimeBinding:
         return True
 
     def _has_room(self, space_id: str) -> bool:
-        """Whether the reserve is still free after this space is bound.
-
-        A space that holds a reservation counts only itself; any other also
-        counts every reservation still outstanding (lead ruling r3 item 1a).
-        """
+        """Whether the reserve is still free after this space is bound; see the header."""
 
         room = self._registration_room
         if room is None:
@@ -224,7 +230,10 @@ class RuntimeBinding:
         declarations, callbacks = room()
         with self._resource_lock:
             bound = set(self._meshes)
-        others = set() if space_id in self._room_reserved else self._room_reserved - bound - {space_id}
+        if space_id in self._room_reserved:
+            others = self._binding - {space_id}
+        else:
+            others = ((self._room_reserved - bound) | self._binding) - {space_id}
         spaces = len(others) + 1
         missing = self._node_queries.missing
         return (
@@ -252,14 +261,21 @@ class RuntimeBinding:
             self._room_reserved.discard(space_id)
 
     def _may_bind(self, space_id: str) -> bool:
+        """Check the room and claim it for a bind that ``_bind_ended`` settles."""
+
         if not self._node_queries.ready:
             self._note_unbound(space_id, BIND_FAILED)
             return False
         with self._room_lock:
             if self._has_room(space_id):
+                self._binding.add(space_id)
                 return True
         self._note_unbound(space_id, REGISTRATIONS_FULL)
         return False
+
+    def _bind_ended(self, space_id: str) -> None:
+        with self._room_lock:
+            self._binding.discard(space_id)
 
     def _note_bound(self, space_id: str) -> None:
         self.release_space_room(space_id)
