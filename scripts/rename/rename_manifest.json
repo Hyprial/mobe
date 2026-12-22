@@ -31,10 +31,6 @@
     {
       "from": ".agents/skills/hyprial-workflow",
       "to": ".agents/skills/mobe-workflow"
-    },
-    {
-      "from": "edge/hyprial-dl",
-      "to": "edge/mobe-dl"
     }
   ],
   "excluded_paths": {
@@ -214,26 +210,6 @@
       "kind": "human_judgement",
       "question": "Native bundle id, historical launchd labels, local paths, display names",
       "result": "display names and artifacts become mobe; the native bundle id keeps its com.hyprial company segment and takes mobe as its product segment"
-    },
-    {
-      "authority": "t1rd for the owner, 2026-12-03",
-      "id": "download_worker_and_bucket",
-      "kept": {
-        "deployed_infrastructure": {
-          "files": 1,
-          "spans": 2,
-          "spellings": {
-            "bucket_name = \"hyprial-releases\"": 1,
-            "name = \"hyprial-dl\"": 1
-          }
-        }
-      },
-      "kept_by": [
-        "deployed_infrastructure"
-      ],
-      "kind": "human_judgement",
-      "question": "edge worker hyprial-dl and its R2 bucket hyprial-releases",
-      "result": "only the directory moves, to edge/mobe-dl"
     },
     {
       "authority": "t1rd for the owner, 2026-12-03",
@@ -663,11 +639,6 @@
       "category": "glossary_company_entry",
       "file": "GLOSSARY.md",
       "pattern": "(?m)^\\| Hyprial \\|.*$"
-    },
-    {
-      "category": "deployed_infrastructure",
-      "file": "edge/mobe-dl/wrangler.toml",
-      "pattern": "(?m)^(name\\s*=\\s*\"hyprial-dl\"|bucket_name\\s*=\\s*\"hyprial-releases\")$"
     },
     {
       "category": "organisation_name",

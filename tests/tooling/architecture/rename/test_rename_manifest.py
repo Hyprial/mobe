@@ -22,6 +22,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -136,7 +137,7 @@ def test_judgements_are_told_apart_from_rule_decisions() -> None:
 
 KEPT_TREE: dict[str, str] = {
     "README.md": "Built by [Hyprial](https://www.hyprial.com/)\n",
-    "edge/hyprial-dl/wrangler.toml": 'name = "hyprial-dl"\nbucket_name = "hyprial-releases"\n',
+    "tests/shell/cli/org/test_cli_org.py": '"""# HyprialOS organization\n',
     "GLOSSARY.md": "| Hyprial | company | not the product |\n| run | hyprial doctor |\n",
     "src/hyprial/identity/impl/device/binding/profile.py": 'NS = "https://auth.hyprial.com/transport/binding/"\n',
     "docs/x.md": "issuer https://auth.hyprial.com/transport/tailnet-association/v1/sha256/x\n",
@@ -149,8 +150,8 @@ def test_kept_counts_what_each_protection_holds_on_the_tree(tmp_path: Path) -> N
 
     kept = manifest.kept(root)
 
-    assert kept["deployed_infrastructure"]["spans"] == 2
-    assert kept["deployed_infrastructure"]["files"] == 1
+    assert kept["organisation_name"]["spans"] == 1
+    assert kept["organisation_name"]["files"] == 1
     assert kept["glossary_company_entry"]["spans"] == 1
     assert kept["historical_label"]["spellings"] == {"com.hyprial.daemon": 1}
     assert kept["company_byline"]["spans"] == 1
@@ -159,29 +160,39 @@ def test_kept_counts_what_each_protection_holds_on_the_tree(tmp_path: Path) -> N
     assert kept[manifest.NAMESPACE_VIEW]["spellings"] == {"auth.hyprial.com": 2}
 
 
-def test_kept_counts_the_same_before_the_moves_as_after_them(tmp_path: Path) -> None:
+def test_kept_counts_the_same_before_the_moves_as_after_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A protection listed by the path a file takes after the moves must already
     hold on the unrenamed tree, where the file still sits under its old path.
 
     ``plan`` measures before the moves; if the protection only held after
-    them, the manifest would record the two deployed lines as renamed.
+    them, the manifest would record protected lines in moved files as renamed.
     """
 
-    moved_tree = dict(KEPT_TREE)
-    moved_tree["edge/mobe-dl/wrangler.toml"] = moved_tree.pop(
-        "edge/hyprial-dl/wrangler.toml"
+    monkeypatch.setitem(
+        rules.FILE_PROTECTED,
+        "src/mobe/daemon/impl/configuration/jobs.py",
+        ("moved_file_rule", re.compile(r'TAG = "hyprial-fixed"')),
     )
+    before_tree = {
+        **KEPT_TREE,
+        "src/hyprial/daemon/impl/configuration/jobs.py": (
+            'LABEL = "com.hyprial.daemon"\nTAG = "hyprial-fixed"\n'
+        ),
+    }
+    moved_tree = dict(before_tree)
     moved_tree["src/mobe/identity/impl/device/binding/profile.py"] = moved_tree.pop(
         "src/hyprial/identity/impl/device/binding/profile.py"
     )
     moved_tree["src/mobe/daemon/impl/configuration/jobs.py"] = moved_tree.pop(
         "src/hyprial/daemon/impl/configuration/jobs.py"
     )
-    before = manifest.kept(_tree(tmp_path / "before", KEPT_TREE))
+    before = manifest.kept(_tree(tmp_path / "before", before_tree))
     after = manifest.kept(_tree(tmp_path / "after", moved_tree))
 
     assert before == after
-    assert before["deployed_infrastructure"]["spans"] == 2
+    assert before["moved_file_rule"]["spans"] == 1
     assert before[manifest.NAMESPACE_VIEW]["spans"] == 2
 
 
