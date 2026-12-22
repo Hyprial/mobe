@@ -32,6 +32,7 @@ from mobe.kernel import (
 
 from ...home_binding import normalize_issuer
 from ....interface import (
+    LocalMailbox,
     MailboxCapabilityMissing,
     MailboxCreated,
     MailboxPrincipalMismatch,
@@ -209,6 +210,32 @@ def load_capability(
     return record
 
 
+def _bound_records(home: Path, *, issuer: str, uid: str, owner: str) -> list[StoredMailboxCapability]:
+    """Readable records of ``(issuer, uid, owner)``, oldest first; an unreadable store raises."""
+
+    normalized = normalize_issuer(issuer)
+    directory = _store_dir(home)
+    if not directory.is_dir():
+        return []
+    try:
+        secure_private_directory(directory, create=False)
+        entries = sorted(directory.iterdir())
+    except (OSError, PrivateAccessUnsupported):
+        raise MailboxCapabilityMissing("capability-unreadable") from None
+    matches: list[StoredMailboxCapability] = []
+    for entry in entries:
+        if entry.suffix != ".json":
+            continue
+        try:
+            raw, _meta = read_private_file(entry, mode=0o600, max_bytes=_MAX_RECORD_BYTES)
+            record = _parse_record(raw)
+        except (OSError, PrivateAccessUnsupported, MailboxCapabilityMissing):
+            continue
+        if (record.issuer, record.uid, record.owner) == (normalized, uid, owner):
+            matches.append(record)
+    return sorted(matches, key=lambda item: item.created_at)
+
+
 def lookup_mailbox_record_for_org(
     home: Path,
     *,
@@ -219,35 +246,27 @@ def lookup_mailbox_record_for_org(
 ) -> MailboxCreated | None:
     """Recover the bound local ``MailboxCreated`` for ``(issuer, uid, owner, org_id)``."""
 
-    normalized = normalize_issuer(issuer)
-    directory = _store_dir(home)
-    if not directory.is_dir():
-        return None
     try:
-        secure_private_directory(directory, create=False)
-        entries = sorted(directory.iterdir())
-    except (OSError, PrivateAccessUnsupported):
+        records = _bound_records(home, issuer=issuer, uid=uid, owner=owner)
+    except MailboxCapabilityMissing:
         return None
-    matches: list[StoredMailboxCapability] = []
-    for entry in entries:
-        if entry.suffix != ".json":
-            continue
-        try:
-            raw, _meta = read_private_file(entry, mode=0o600, max_bytes=_MAX_RECORD_BYTES)
-            record = _parse_record(raw)
-        except (OSError, PrivateAccessUnsupported, MailboxCapabilityMissing):
-            continue
-        if (
-            record.issuer == normalized
-            and record.uid == uid
-            and record.owner == owner
-            and record.org_id == org_id
-        ):
-            matches.append(record)
-    if not matches:
-        return None
-    matches.sort(key=lambda item: item.created_at)
-    return matches[-1].public_created()
+    matches = [record for record in records if record.org_id == org_id]
+    return matches[-1].public_created() if matches else None
+
+
+def list_local_mailboxes(home: Path, *, issuer: str, uid: str, owner: str) -> tuple[LocalMailbox, ...]:
+    """Local id, mailbox id and creation time of each held mailbox, never the capability."""
+
+    rows = []
+    for record in _bound_records(home, issuer=issuer, uid=uid, owner=owner):
+        created = record.created_at_ms
+        if created is None:
+            try:
+                created = int(datetime.fromisoformat(record.created_at).timestamp() * 1000)
+            except ValueError:
+                continue
+        rows.append(LocalMailbox(record.org_id, record.mailbox_id, created))
+    return tuple(rows)
 
 
 def delete_capability(home: Path, *, issuer: str, mailbox_id: str) -> bool:
@@ -269,6 +288,7 @@ __all__ = [
     "MAILBOX_SECRETS_DIRNAME",
     "StoredMailboxCapability",
     "delete_capability",
+    "list_local_mailboxes",
     "load_capability",
     "lookup_mailbox_record_for_org",
     "save_capability",

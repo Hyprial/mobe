@@ -8,6 +8,7 @@ from typing import Any
 from mobe.identity import InvalidAgentNameError
 from mobe.kernel import HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
+from ....ports import MessagePort
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR
 
 from .examples import PROGRESS_LIST_EXAMPLES as PROGRESS_LIST_EXAMPLES
@@ -101,9 +102,9 @@ PROGRESS_LIST_SPEC = MethodSpec(
 
 
 def progress_list(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
+    app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_progress_list(
+    return app.list_message_progress(
         "progress.list", dict(params), _trusted_message_origin=trusted_message_origin,
     )
 

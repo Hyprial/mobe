@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ....ports import MessagePort
 from .specs import (
     ACK_SPEC,
     OUTBOX_PRUNE_SPEC,
@@ -17,12 +18,12 @@ from .specs import (
 
 
 def pending_list(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_pending_list(
+    return app.list_pending_messages(
         "message.pending.list",
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -30,12 +31,12 @@ def pending_list(
 
 
 def pending_wait(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_pending_wait(
+    return app.wait_pending_messages(
         "message.pending.wait",
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -43,12 +44,12 @@ def pending_wait(
 
 
 def read_body(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_read_body(
+    return app.read_message_body(
         "message.read_body",
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -56,12 +57,12 @@ def read_body(
 
 
 def settle_hint(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_settle_hint(
+    return app.record_settle_hint(
         "message.settle_hint",
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -69,12 +70,12 @@ def settle_hint(
 
 
 def ack(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_ack(
+    return app.acknowledge_message(
         "message.ack",
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -82,12 +83,12 @@ def ack(
 
 
 def reply(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_reply(
+    return app.submit_message_reply(
         "message.reply",
         dict(params),
         _trusted_message_origin=trusted_message_origin,
@@ -95,13 +96,13 @@ def reply(
 
 
 def outbox_prune(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
     del trusted_message_origin
-    return app._ipc_outbox_prune(dict(params))
+    return app.prune_outbox_entries(dict(params))
 
 
 BINDINGS = (

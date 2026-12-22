@@ -6,6 +6,7 @@ from typing import Any
 from mobe.identity import InvalidAgentNameError
 from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...ports import MessagePort
 from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
 
 _STRING = {"type": "string", "minLength": 1}
@@ -92,11 +93,11 @@ MESSAGE_SEND_LOOKUP_SPEC = MethodSpec(
 
 
 def message_send_lookup(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
+    app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
 ) -> Any:
     # Keep authentication, session fencing and durable sender-copy authority in
     # the existing handler. Registration does not migrate the message family.
-    return app._ipc_message_send_lookup(
+    return app.lookup_sent_message(
         "message.send.lookup", dict(params),
         _trusted_message_origin=trusted_message_origin,
     )
