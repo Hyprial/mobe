@@ -1,7 +1,7 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
 // An announcement after a verified join can advance the authority's revision.
-// While another network is slow, fetch that new roster on the existing tick.
+// Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
 package membership
 
@@ -567,6 +567,10 @@ func (m *Manager) queueAnnouncedRoster(id string, pin Authority, data json.RawMe
 	}
 	if prev := m.pendingRosters[id]; prev.pin != pin || prev.revision < receipt.Revision {
 		m.pendingRosters[id] = pendingRoster{pin, receipt.Revision}
+		select {
+		case m.rosterWake <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -574,6 +578,13 @@ func (m *Manager) hasPendingRosters() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.pendingRosters) != 0
+}
+
+func (m *Manager) rosterPendingFor(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, pending := m.pendingRosters[id]
+	return pending
 }
 
 // Run refreshes without a daemon maintenance tick. Expiry checks are separate
@@ -602,13 +613,14 @@ func (m *Manager) Run(ctx context.Context) {
 			running = false
 		case <-refresh.C:
 			periodic = true
+		case <-m.rosterWake:
 		case <-ticker.C:
 			m.Expire()
-			if running && !periodic && m.hasPendingRosters() {
-				select {
-				case announcements <- struct{}{}:
-				default:
-				}
+		}
+		if running && !periodic && m.hasPendingRosters() {
+			select {
+			case announcements <- struct{}{}:
+			default:
 			}
 		}
 		if !running && (periodic || m.hasPendingRosters()) {
@@ -672,6 +684,9 @@ func (m *Manager) refresh(ctx context.Context, announcedOnly bool, announcements
 		select {
 		case id := <-done:
 			delete(active, id)
+			if announcements != nil && ctx.Err() == nil && m.rosterPendingFor(id) {
+				start(true)
+			}
 		case <-announcements:
 			if ctx.Err() == nil {
 				start(true)
