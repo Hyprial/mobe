@@ -15,6 +15,7 @@ from typing import Any
 
 from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors as E
 
+from ...ports import MobilePort
 from .codec import (
     DEFAULT_MOBILE_PORT, NODEKEY_RE, TAILCAT_ADDRESS_RE,
     derive_target_host, encode_intro_code, encode_pairing_code, encode_pairing_link, pairing_request_id,
@@ -93,35 +94,35 @@ MOBILE_PAIR_REVOKE_SPEC = _spec(
 )
 
 
-def require_serving_owner_uid(app: Any) -> str:
+def require_serving_owner_uid(app: MobilePort) -> str:
     '''Return the serving daemon's trusted owner UID or raise a wire error.'''
-    is_ready = getattr(app, 'is_restore_complete', None)
-    if callable(is_ready) and not is_ready():
+    is_ready = app.is_restore_complete
+    if is_ready is not None and not is_ready():
         raise E.DaemonRestoringError('daemon restore is in progress')
-    fn = getattr(app, 'trusted_owner_uid', None)
-    uid = fn() if callable(fn) else None
+    fn = app.trusted_owner_uid
+    uid = fn() if fn is not None else None
     if not isinstance(uid, str) or not uid.strip():
         raise DaemonRequestError(E.TARGET_UNRESOLVED, 'serving daemon has no trusted owner uid binding')
     return uid.strip()
 
 
-def _store(app: Any) -> MobileAccessStore:
-    fn = getattr(app, 'mobile_access_store', None)
-    s = fn() if callable(fn) else None
+def _store(app: MobilePort) -> MobileAccessStore:
+    fn = app.mobile_access_store
+    s = fn() if fn is not None else None
     if isinstance(s, MobileAccessStore):
         return s
     raise DaemonRequestError(E.DAEMON_ERROR, 'mobile access store is not configured')
 
 
-def _live_server_public(app: Any) -> str | None:
-    fn = getattr(app, 'mobile_forwarding_server_public', None)
-    pub = fn() if callable(fn) else None
+def _live_server_public(app: MobilePort) -> str | None:
+    fn = app.mobile_forwarding_server_public
+    pub = fn() if fn is not None else None
     return pub if isinstance(pub, str) and NODEKEY_RE.fullmatch(pub) else None
 
 
-def _read_forwarding_intro(app: Any) -> tuple[str, str]:
-    fn = getattr(app, 'mobile_forwarding_intro', None)
-    intro = fn() if callable(fn) else None
+def _read_forwarding_intro(app: MobilePort) -> tuple[str, str]:
+    fn = app.mobile_forwarding_intro
+    intro = fn() if fn is not None else None
     if not isinstance(intro, tuple) or len(intro) != 2:
         raise DaemonRequestError(FORWARDING_UNAVAILABLE, 'forwarding sidecar is not ready')
     addr, pub = intro
@@ -130,9 +131,9 @@ def _read_forwarding_intro(app: Any) -> tuple[str, str]:
     return addr, pub
 
 
-def _mobile_ingress_target(app: Any) -> str:
-    fn = getattr(app, 'mobile_ingress_target', None)
-    if callable(fn):
+def _mobile_ingress_target(app: MobilePort) -> str:
+    fn = app.mobile_ingress_target
+    if fn is not None:
         target = fn()
         if isinstance(target, str) and _MOBILE_LOCAL_TARGET_RE.fullmatch(target) is not None:
             return target
@@ -148,7 +149,7 @@ def _active_mobile_port(store: MobileAccessStore, owner_uid: str) -> int | None:
     return persisted if type(persisted) is int else DEFAULT_MOBILE_PORT
 
 
-def _ensure_mobile_exposure(app: Any, owner_uid: str, store: MobileAccessStore, requested_port: int | None) -> int:
+def _ensure_mobile_exposure(app: MobilePort, owner_uid: str, store: MobileAccessStore, requested_port: int | None) -> int:
     active_port = _active_mobile_port(store, owner_uid)
     if active_port is not None:
         if requested_port is not None and requested_port != active_port:
@@ -156,8 +157,8 @@ def _ensure_mobile_exposure(app: Any, owner_uid: str, store: MobileAccessStore, 
         port = active_port
     else:
         port = requested_port if requested_port is not None else DEFAULT_MOBILE_PORT
-    expose = getattr(app, 'mobile_expose', None)
-    if not callable(expose):
+    expose = app.mobile_expose
+    if expose is None:
         raise DaemonRequestError(FORWARDING_UNAVAILABLE, 'forwarding sidecar is not ready')
     target = _mobile_ingress_target(app)
     try:
@@ -169,23 +170,23 @@ def _ensure_mobile_exposure(app: Any, owner_uid: str, store: MobileAccessStore, 
     return port
 
 
-def desired_mobile_exposure_for_app(app: Any) -> tuple[int, str] | None:
+def desired_mobile_exposure_for_app(app: MobilePort) -> tuple[int, str] | None:
     '''Return (port, local_target) when mobile access should stay exposed.'''
-    target_fn = getattr(app, 'mobile_ingress_target', None)
-    target = target_fn() if callable(target_fn) else None
+    target_fn = app.mobile_ingress_target
+    target = target_fn() if target_fn is not None else None
     if not isinstance(target, str) or _MOBILE_LOCAL_TARGET_RE.fullmatch(target) is None:
         return None
-    uid_fn = getattr(app, 'trusted_owner_uid', None)
-    uid = uid_fn() if callable(uid_fn) else None
-    store_fn = getattr(app, 'mobile_access_store', None)
-    store = store_fn() if callable(store_fn) else None
+    uid_fn = app.trusted_owner_uid
+    uid = uid_fn() if uid_fn is not None else None
+    store_fn = app.mobile_access_store
+    store = store_fn() if store_fn is not None else None
     if not isinstance(uid, str) or not uid.strip() or not isinstance(store, MobileAccessStore):
         return None
     active_port = _active_mobile_port(store, uid.strip())
     return None if active_port is None else (active_port, target)
 
 
-def mobile_pair_create_handler(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
+def mobile_pair_create_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
     store = _store(app)
     addr, pub = _read_forwarding_intro(app)
@@ -203,7 +204,7 @@ def mobile_pair_create_handler(app: Any, params: Mapping[str, Any], *, trusted_m
     }
 
 
-def mobile_pair_status_handler(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
+def mobile_pair_status_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
     pub = _live_server_public(app)
     snap = _store(app).status_snapshot(owner_uid=uid)
@@ -216,21 +217,21 @@ def mobile_pair_status_handler(app: Any, params: Mapping[str, Any], *, trusted_m
     }
 
 
-def mobile_pair_confirm_handler(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
+def mobile_pair_confirm_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
     c = _store(app).confirm(owner_uid=uid, client_public=params.get('clientPublic'), request_id=params.get('requestId'))
     return {'status': 'confirmed', 'targetHost': c.target_host, 'clientPublic': c.client_public, 'installationName': c.installation_name, 'expiresAtMs': c.expires_at_ms, 'generation': c.generation}
 
 
-def mobile_pair_revoke_handler(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
+def mobile_pair_revoke_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
     store = _store(app)
     r = store.revoke(owner_uid=uid, binding_id=params.get('bindingId'), client_public=params.get('clientPublic'))
     snap = store.status_snapshot(owner_uid=uid)
     if snap.pending is None and not any(b.status == 'ACTIVE' for b in snap.bindings):
         store.set_exposed_port(None)
-        unexpose = getattr(app, 'mobile_unexpose', None)
-        if callable(unexpose):
+        unexpose = app.mobile_unexpose
+        if unexpose is not None:
             unexpose()
     return {'revoked': True, 'bindingId': r.binding_id, 'clientPublic': r.client_public, 'generation': r.generation}
 
