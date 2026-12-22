@@ -40,12 +40,24 @@ Decision (2026-11-27): the files of this directory are not scanned for
 plugin, including shapes that are wrong on purpose, so the suite-wide marker
 check and the marker count skip the whole directory and judge only the test
 files that carry a marker.
+
+Decision (2026-12-22): three self-tests write a temporary probe directory
+directly under ``tests/`` and delete it when they finish:
+``test_windows_suite_harness.py``, ``test_fd_hygiene_collection.py`` and
+``test_daemon_application_test_cleanup.py``.  They stay there because the probe
+must load the real root ``conftest.py``.  A suite-wide scan that runs in another
+worker at the same time could list such a file and fail to read it after it was
+deleted.  ``suite_files`` therefore drops directories directly under ``tests/``
+whose names start with one of ``PROBE_DIR_PREFIXES`` before it descends, so it
+never lists their files.  A directory of that name deeper in the tree is read as
+usual.
 """
 
 from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -534,6 +546,23 @@ def marker_problems(tree: ast.Module, *, conftest: bool = False) -> list[tuple[i
 
 
 GATE = Path(__file__).resolve().parent
+PROBE_DIR_PREFIXES = ("windows-suite-probe-", "fd-guard-probe-", "appclose-probe-")
+
+
+def suite_files(tests: Path = TESTS) -> list[Path]:
+    """Every ``.py`` file under ``tests`` that the marker checks read, sorted.
+
+    The gate's own directory is left out, and so are the temporary probe
+    directories directly under ``tests``.
+    """
+
+    found: list[Path] = []
+    for directory, names, files in os.walk(tests):
+        here = Path(directory)
+        if here == tests:
+            names[:] = [name for name in names if not name.startswith(PROBE_DIR_PREFIXES)]
+        found.extend(here / name for name in files if name.endswith(".py"))
+    return sorted(path for path in found if not path.is_relative_to(GATE))
 
 
 def suite_marker_problems(tests: Path = TESTS, *, root: Path = ROOT) -> list[tuple[str, int, str]]:
@@ -547,9 +576,7 @@ def suite_marker_problems(tests: Path = TESTS, *, root: Path = ROOT) -> list[tup
     """
 
     found: list[tuple[str, int, str]] = []
-    for path in sorted(tests.rglob("*.py")):
-        if path.is_relative_to(GATE):
-            continue
+    for path in suite_files(tests):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         name = path.relative_to(root).as_posix()
         if path.name == "conftest.py":
