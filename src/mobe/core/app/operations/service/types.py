@@ -26,6 +26,9 @@ from typing import Literal, Protocol
 LAUNCHD_LABEL = "com.hyprial.mobe.daemon"
 DEFAULT_SYSTEMD_UNIT = "mobe.service"
 PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+SUPERVISOR_COMMAND_TIMEOUT_SECONDS = 15.0
+SUPERVISOR_EXIT_TIMEOUT_SECONDS = 120.0
+SUPERVISOR_STOP_MARGIN_SECONDS = 30.0
 
 
 def default_proxy_environment(

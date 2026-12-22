@@ -12,6 +12,10 @@
 # Decision 2026-12-07: an input the trusted checkout cannot read counts as changed, so a missing reproduction
 # input gets the same rebase finding instead of crashing the review. The actor turn checker inputs use the
 # same comparison and raise their own stale finding; no gate run for the exact pair stays a separate hint.
+# Decision 2026-12-22 (owner, #1737): gate.yml is compared by structure (gate_workflow_scope), first with the
+# merge's first parent, then with dev. A protected part changed by the PR needs an owner merge; other
+# inputs stay whole-file. That module needs PyYAML, which only the review job installs, so it is imported on use.
+# Gate evidence is read from the complete job list, and a repeated job or trusted step name fails.
 # Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
 # prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
 # replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
@@ -35,6 +39,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -69,7 +74,10 @@ ATTEMPTS = 2
 ROOT = Path(__file__).resolve().parents[2]
 GENERATED_REGISTRY = 'scripts/ci/architecture-review-generated.json'
 GENERATED_STEP = 'Verify generated architecture review inputs'
-GATE_WORKFLOW = '.github/workflows/gate.yml'
+OMITTED_GENERATED_LIMIT = 8_000
+OMITTED_GENERATED_NOTICE = ('The gate reproduced the files in omitted_generated.files exactly, '
+                            'so do not flag those files as missing from changes or files.')
+GATE_WORKFLOW = actor_check.GATE_WORKFLOW
 REPRODUCTION_INPUTS = (GATE_WORKFLOW, GENERATED_REGISTRY, 'scripts/ci/architecture_review.py')
 REGENERATE = {
     'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
@@ -174,6 +182,34 @@ class StaleReproductionInputs(Exception):
                          'rebase onto current dev and rerun the gate')
 
 
+def blob_id(blob):
+    return hashlib.sha1(f'blob {len(blob)}\0'.encode() + blob, usedforsecurity=False).hexdigest()
+
+
+def gate_workflow_at(commit):
+    """The exact gate.yml bytes of a commit; the blob id proves the content is complete."""
+    answer = api(f'contents/{GATE_WORKFLOW}?ref={commit}')
+    blob = base64.b64decode(answer['content'])
+    if blob_id(blob) != answer['sha']:
+        raise ValueError('gate.yml content does not match its blob id')
+    return blob.decode('utf-8')
+
+
+def gate_workflow_is_older(merge, trusted):
+    """Compare the merge's gate.yml by structure; raise when the PR itself changes a protected part."""
+    from scripts.ci import gate_workflow_scope
+
+    try:
+        parent = api('git/commits/' + merge)['parents'][0]['sha']
+        texts = gate_workflow_at(parent), gate_workflow_at(merge), trusted.decode('utf-8')
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise actor_check.ProtectedGateChange([f'cannot read gate.yml: {type(error).__name__}']) from error
+    kind, reasons = gate_workflow_scope.verdict(*texts)
+    if kind == 'owner':
+        raise actor_check.ProtectedGateChange(reasons)
+    return kind != 'normal'
+
+
 def changed_inputs(merge, paths):
     changed = []
     for path in paths:
@@ -182,8 +218,9 @@ def changed_inputs(merge, paths):
         except OSError:
             changed.append(path)
             continue
-        oid = hashlib.sha1(f'blob {len(blob)}\0'.encode() + blob, usedforsecurity=False).hexdigest()
-        if api(f'contents/{path}?ref={merge}')['sha'] != oid:
+        if api(f'contents/{path}?ref={merge}')['sha'] == blob_id(blob):
+            continue
+        if path != GATE_WORKFLOW or gate_workflow_is_older(merge, blob):
             changed.append(path)
     return changed
 
@@ -228,10 +265,38 @@ def verified_generated(pull):
     run, merge = found
     if changed := changed_reproduction_inputs(merge):
         raise StaleReproductionInputs(changed, merge, pull['base']['sha'])
-    jobs = api(f'actions/runs/{run["id"]}/jobs')['jobs']
-    return any(job['name'] == 'static' and job['head_sha'] == pull['head']['sha'] and
-               any(step['name'] == f'{GENERATED_STEP} ({merge})' and step['conclusion'] == 'success' for step in job['steps'])
-               for job in jobs)
+    try:
+        [job] = [job for job in gate_jobs(run) if job['name'] == 'static' and job['head_sha'] == pull['head']['sha']]
+        return trusted_steps(job, GENERATED_STEP).get(f'{GENERATED_STEP} ({merge})') == 'success'
+    except ValueError:
+        return False
+
+
+def gate_jobs(run):
+    """Every job of the run; fails when the list is incomplete or two names differ only in case or spacing."""
+    page = api(f'actions/runs/{run["id"]}/jobs?per_page=100')
+    jobs, seen = page['jobs'], {}
+    if page['total_count'] != len(jobs):
+        raise ValueError(f'gate job list is incomplete: {len(jobs)} of {page["total_count"]}')
+    for job in jobs:
+        normalized = actor_check.normalized_name(job['name'])
+        if normalized in seen:
+            raise ValueError(f'duplicate gate job name: {seen[normalized]!r} and {job["name"]!r}')
+        seen[normalized] = job['name']
+    return jobs
+
+
+def trusted_steps(job, prefix):
+    """Conclusions of the job's steps whose name starts with prefix; a repeated name fails."""
+    steps, wanted = {}, actor_check.normalized_name(prefix)
+    for step in job['steps']:
+        normalized = actor_check.normalized_name(step['name'])
+        if not normalized.startswith(wanted):
+            continue
+        if normalized in {actor_check.normalized_name(name) for name in steps}:
+            raise ValueError(f'duplicate gate step name: {step["name"]!r}')
+        steps[step['name']] = step['conclusion']
+    return steps
 
 
 def actor_gate_steps(pull):
@@ -242,10 +307,8 @@ def actor_gate_steps(pull):
     run, merge = found
     if changed := changed_inputs(merge, actor_check.TRUSTED_INPUTS):
         raise actor_check.StaleInputs(changed, merge, pull['base']['sha'])
-    jobs = api(f'actions/runs/{run["id"]}/jobs?per_page=100')['jobs']
-    return {job['name']: {step['name']: step['conclusion'] for step in job['steps']} for job in jobs
-            if (job['name'] == actor_check.STATIC_JOB or job['name'].startswith(actor_check.SHARD_JOB))
-            and job['head_sha'] == pull['head']['sha']}
+    return {job['name']: trusted_steps(job, actor_check.GUARD_STEP) for job in gate_jobs(run)
+            if job['name'].startswith(actor_check.SHARD_JOB) and job['head_sha'] == pull['head']['sha']}
 
 
 def note(line):
@@ -313,14 +376,14 @@ def validate(report, finish):
     return report
 
 
-def ask(policy, content):
+def ask(policy, content, *, prompt=PROMPT):
     key = os.getenv('DEEPSEEK_API_KEY')
     if not key:
         raise ValueError('DEEPSEEK_API_KEY is unavailable to this repository')
     payload = {'model': os.getenv('DEEPSEEK_MODEL') or 'deepseek-flash',
                'response_format': {'type': 'json_object'}, 'max_tokens': MAX_TOKENS,
                'thinking': {'type': 'enabled'},
-               'messages': [{'role': 'system', 'content': PROMPT + '\n' + policy},
+               'messages': [{'role': 'system', 'content': prompt + '\n' + policy},
                             {'role': 'user', 'content': content}]}
     req = Request('https://api.deepseek.com/chat/completions', data=json.dumps(payload).encode(),
                   headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
@@ -416,12 +479,16 @@ def section_required(files, body):
             '/architecture-review replay' in (body or ''))
 
 
+def file_metadata(file):
+    return {'path': file['filename'], 'status': file['status'], 'additions': file['additions'],
+            'deletions': file['deletions']}
+
+
 def declared_files(handwritten, reviewed):
     sizes = {}
     for path, patch in reviewed:
         sizes[path] = sizes.get(path, 0) + len(json.dumps(patch, ensure_ascii=False))
-    return [{'path': file['filename'], 'status': file['status'], 'additions': file['additions'],
-             'deletions': file['deletions'], 'patch_size': sizes.get(file['filename'], 0)} for file in handwritten]
+    return [file_metadata(file) | {'patch_size': sizes.get(file['filename'], 0)} for file in handwritten]
 
 
 def replay_declaration(body):
@@ -501,6 +568,8 @@ def report_for(pull, files):
             return {'status': 'incomplete',
                     'summary': 'The PR gate reproduced generated files with outdated trusted inputs.',
                     'findings': [str(stale)]}
+        except actor_check.ProtectedGateChange as protected:
+            return {'status': 'incomplete', 'summary': actor_check.OWNER_HINT, 'findings': protected.reasons}
         if not verified:
             return {'status': 'incomplete',
                     'summary': 'Generated files require a source change and exact reproduction in the PR gate.',
@@ -514,6 +583,16 @@ def report_for(pull, files):
         content |= {'review': DECLARED_REVIEW, 'files': declared_files(handwritten, reviewed)}
     else:
         content['changes'] = changes
+    separators = (',', ':') if replay else None
+    if generated:
+        omitted = {'notice': OMITTED_GENERATED_NOTICE,
+                   'files': [file_metadata(file) for file in files if file['filename'] in outputs]}
+        size = len(json.dumps(omitted, ensure_ascii=False, separators=separators))
+        if size > OMITTED_GENERATED_LIMIT:
+            return {'status': 'incomplete',
+                    'summary': 'The omitted generated file list exceeds model input capacity. Arrange a manual review.',
+                    'findings': [f'Omitted generated file metadata has {size} serialized characters']}
+        content['omitted_generated'] = omitted
     if replay:
         summary = replay['summary']
         summary['residual_paths'] = sorted(set(summary['residual_paths']) |
@@ -528,7 +607,10 @@ def report_for(pull, files):
         policy = '\n'.join(path + '\n' + api(f'contents/{path}?ref={base["sha"]}', raw=True) for path in DOCS)
     else:
         policy = '\n'.join(path + '\n' + (ROOT / path).read_text(encoding='utf-8') for path in DOCS)
-    return ask(policy, json.dumps(content, ensure_ascii=False, separators=(',', ':') if replay else None))
+    serialized = json.dumps(content, ensure_ascii=False, separators=separators)
+    if generated:
+        return ask(policy, serialized, prompt=f'{PROMPT}\n{OMITTED_GENERATED_NOTICE}')
+    return ask(policy, serialized)
 
 
 def main():

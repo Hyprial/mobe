@@ -121,14 +121,14 @@ class MagpieManagement:
     def ensure_admin(self) -> None:
         self._session()
 
-    def open_session(self) -> ManagementSession:
-        return self._session()
+    def open_session(self, *, connect_only: bool = False) -> ManagementSession:
+        return self._session(connect_only=connect_only)
 
-    def request(self, path: str, body: dict | None = None) -> dict:
-        return self.open_session().request(path, body)
+    def request(self, path: str, body: dict | None = None, *, connect_only: bool = False) -> dict:
+        return self.open_session(connect_only=connect_only).request(path, body)
 
-    def _session(self) -> ManagementSession:
-        gateway, visible_models = self._provider.ready()
+    def _session(self, *, connect_only: bool = False) -> ManagementSession:
+        gateway, visible_models = self._provider.ready(connect_only=connect_only)
         directory = self._provider.directory
         with locked(directory, "admin.lock"):
             pinned, _ = _verified_gateway(gateway)

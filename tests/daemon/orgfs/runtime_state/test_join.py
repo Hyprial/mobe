@@ -12,11 +12,16 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 
 from .support import Peer, Peers, eventually, text, tree
+
+
+_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="requires POSIX permission bits")
 
 
 def _space_dirs(peer: Peer) -> list[str]:
@@ -30,6 +35,41 @@ def _assert_not_joined(peer: Peer, space_id: str) -> None:
         peer.fs.stat(space_id, "id:root")
     assert error.value.code == "unknown-space"
     assert _space_dirs(peer) == []
+
+
+@_POSIX_ONLY
+def test_begin_join_flushes_spaces_parent_before_space_json(peers: Peers, monkeypatch) -> None:
+    assert os.geteuid() != 0
+    peer = peers.add("node-member", "user:member")
+    space_id = "6f1a4d3e-0000-4000-8000-000000000001"
+    spaces = peer.spaces_root
+    spaces.mkdir(parents=True)
+    target = os.stat(spaces)
+    original_mode = spaces.stat().st_mode & 0o777
+    spaces.chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            peer.fs.begin_join(space_id)
+        space_dir = spaces / space_id
+        assert not (space_dir / "space.json").exists()
+        with pytest.raises(PermissionError):
+            peer.fs.begin_join(space_id)
+        assert not (space_dir / "space.json").exists()
+
+        spaces.chmod(original_mode)
+        flushed: list[int] = []
+        real_fsync = os.fsync
+
+        def recording_fsync(descriptor: int) -> None:
+            if os.path.samestat(os.fstat(descriptor), target):
+                flushed.append(descriptor)
+            real_fsync(descriptor)
+
+        monkeypatch.setattr("mobe.kernel.impl.manysys.fs.durability.os.fsync", recording_fsync)
+        peer.fs.begin_join(space_id)
+        assert flushed
+    finally:
+        spaces.chmod(original_mode)
 
 
 def test_join_copies_the_space_and_announces_the_new_holder(peers: Peers) -> None:

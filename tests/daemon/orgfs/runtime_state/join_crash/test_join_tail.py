@@ -203,18 +203,15 @@ def test_an_announce_that_fails_does_not_fail_the_join(peers: Peers) -> None:
     _owner, member, (space_id,) = _pair(peers)
     runtime = member.runtime
     assert runtime is not None
-    original = runtime._new_sync  # noqa: SLF001
+    session = runtime._session  # noqa: SLF001
+    original = session.put
 
-    def new_sync(space: str, gate: Any, *, node_level: bool) -> Any:
-        sync = original(space, gate, node_level=node_level)
-        if node_level:
-            def announce() -> None:
-                raise RuntimeError("session is rebuilding")
+    def put(key: str, payload: bytes) -> None:
+        if "/org/fs/announce/" in key:
+            raise RuntimeError("session is rebuilding")
+        original(key, payload)
 
-            sync.announce = announce
-        return sync
-
-    runtime._new_sync = new_sync  # noqa: SLF001
+    session.put = put
 
     info = member.fs.join(space_id)
 

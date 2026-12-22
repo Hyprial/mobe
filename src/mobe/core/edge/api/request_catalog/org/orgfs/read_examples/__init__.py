@@ -164,7 +164,7 @@ ORGFS_READ_EXAMPLES = (
     ),
     _set(
         "orgfs.status", {"spaceId": _SPACE_ID},
-        {"space_id": _SPACE_ID, "synced": None, "holders_online": [], "content_pending": 0, "rejected_updates": 0},
+        {"space_id": _SPACE_ID, "synced": None, "holders_online": [], "content_pending": 0, "rejected_updates": 0, "sync_blocked": None},
         producer="daemon/impl/orgfs/composition/state/content.py:StateContent.status -> StateSpaces.status (fresh durable space plus one write, no remote holders)",
         gap="status always returns a populated space status record; empty holder arrays are fields, not an absent status",
     ),

@@ -220,6 +220,11 @@ class KeySpace:
             f"{_orgfs_segment(node, name='node')}"
         )
 
+    def orgfs3_sync_any(self, node: str) -> str:
+        """Declaration side: one pull handler for every space of one node."""
+
+        return f"{self.prefix}/org/fs3/sync/*/{_orgfs_segment(node, name='node')}"
+
     def orgfs3_update(self, space_id: str) -> str:
         """Protocol 3 broadcast channel of one space's committed updates."""
 

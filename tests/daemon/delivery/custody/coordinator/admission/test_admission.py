@@ -5,12 +5,17 @@ import inspect
 import threading
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
-from mobe.core.domain.messaging.inbox.actor import DeliveryCustody, DeliveryCustodyCoordinator, DispatchIoCompleted
+from mobe.core.domain.messaging.inbox.actor import DeliveryCustody, DeliveryCustodyCoordinator, DispatchIoCompleted, InboxAuthorityTimeout
 from mobe.core.domain.messaging.inbox.authority import DeliveryCustodyFacade
 from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.contracts.ports import ReceiveCompleted, ReceiveMessageCommand, RetryDueCommand, RetryIoCompleted, SubmissionCompleted, SubmitMessageCommand
+from mobe.core.domain.messaging.inbox.contracts.api import SubmissionResult
 from mobe.core.domain.messaging.inbox.tracking.progress import PROGRESS_INTENT, ProgressEvent, encode_progress_event
 from mobe.core.domain.messaging.inbox.links.pull import DEFAULT_HOLD_TTL_MS
 from mobe.core.domain.messaging.inbox.service import InboxService
@@ -584,3 +589,85 @@ def test_failed_restart_factory_keeps_custody_generation_equal_to_engine(
         )
     )
     _close(coordinator, events)
+
+
+def test_reply_submit_retries_a_locked_receipt_read_until_it_finds_the_receipt() -> None:
+    """A transient SQLite read error does not hide a committed reply receipt."""
+    message = replace(
+        _message("reply-read-once"), intent="reply", idempotency_key="reply:original"
+    )
+    receipt = SubmissionResult(message.message_id, True)
+    calls = 0
+
+    def read(_correlation: str, _message_id: str):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return receipt
+
+    facade = DeliveryCustodyFacade.__new__(DeliveryCustodyFacade)
+    facade._reads = SimpleNamespace(submission_result=read)
+    facade._call = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        InboxAuthorityTimeout("inbox command timed out")
+    )
+
+    assert facade.submit(message) is receipt
+    assert calls == 2
+
+
+def test_reply_submit_keeps_timeout_and_read_error_context_after_receipt_grace() -> None:
+    """A locked receipt read ends with the original timeout after the handoff grace."""
+    message = replace(
+        _message("reply-read-timeout"), intent="reply", idempotency_key="reply:original"
+    )
+    read_error = sqlite3.OperationalError("database is locked")
+    calls = 0
+
+    def read(_correlation: str, _message_id: str):
+        nonlocal calls
+        calls += 1
+        raise read_error
+
+    facade = DeliveryCustodyFacade.__new__(DeliveryCustodyFacade)
+    facade._reads = SimpleNamespace(submission_result=read)
+    facade._call = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        InboxAuthorityTimeout("inbox command timed out")
+    )
+    with pytest.raises(InboxAuthorityTimeout) as raised:
+        facade.submit(message)
+
+    assert calls > 1
+    assert raised.value.__notes__ == [
+        "receipt read failed: OperationalError: database is locked"
+    ]
+    assert str(raised.value) == "inbox command timed out"
+
+
+def test_reply_timeout_keeps_its_cause_and_forgets_a_recovered_read_error() -> None:
+    """Only a read that still fails at the end is mentioned; the cause never changes."""
+    message = replace(
+        _message("reply-read-recovers"), intent="reply", idempotency_key="reply:original"
+    )
+    cause = InboxAuthorityTimeout("actor reply timed out")
+    calls = 0
+
+    def read(_correlation: str, _message_id: str):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return None
+
+    def time_out(*_args, **_kwargs):
+        raise InboxAuthorityTimeout("inbox command timed out") from cause
+
+    facade = DeliveryCustodyFacade.__new__(DeliveryCustodyFacade)
+    facade._reads = SimpleNamespace(submission_result=read)
+    facade._call = time_out
+    with pytest.raises(InboxAuthorityTimeout) as raised:
+        facade.submit(message)
+
+    assert calls > 1
+    assert raised.value.__cause__ is cause
+    assert not hasattr(raised.value, "__notes__")

@@ -19,6 +19,7 @@ from mobe.kernel import (
     project_http_params_schema,
 )
 
+from ...ports import MobilePort
 from ..daemon.readiness import READINESS_PROBES
 from .codec import TARGET_HOST_RE, canonical_json_bytes, derive_target_host
 from .methods import _live_server_public, _store
@@ -79,7 +80,7 @@ _HELLO_ALLOWED_KEYS = _HELLO_KEYS | frozenset({"capabilities"})
 _RPC_REQUIRED_KEYS = frozenset({"wire", "type", "requestId", "method", "params"})
 _RPC_ALLOWED_KEYS = _RPC_REQUIRED_KEYS | frozenset({"revision", "operationKey"})
 
-TargetHostResolver = Callable[[Any, str], str | None]
+TargetHostResolver = Callable[[MobilePort, str], str | None]
 
 _VALIDATOR_LOCK = threading.Lock()
 _SCHEMA_VALIDATORS: dict[tuple[str, str], SchemaValidator] = {}
@@ -149,10 +150,10 @@ def _validator_for(cache_key: tuple[str, str], schema: Mapping[str, Any]) -> Sch
         return validator
 
 
-def _mobile_method_readiness(app: Any, spec: MethodSpec) -> tuple[str, bool]:
+def _mobile_method_readiness(app: MobilePort, spec: MethodSpec) -> tuple[str, bool]:
     if not _is_restore_done(app):
         return "not-ready", False
-    if spec.mode == "server-stream" and not callable(getattr(app, "open_subscription", None)):
+    if spec.mode == "server-stream" and app.open_subscription is None:
         return "not-ready", False
     binding = spec.effective_http_binding
     readiness = binding.readiness if binding is not None else None
@@ -195,7 +196,7 @@ def _negotiate_capabilities(requested: Collection[str], registry: MethodRegistry
 
 
 def build_mobile_catalog(
-    app: Any,
+    app: MobilePort,
     *,
     registry: MethodRegistry | None = None,
     capabilities: Collection[str] = (),
@@ -228,19 +229,19 @@ def build_mobile_catalog(
     return compute_catalog_digest(methods), methods
 
 
-def _is_restore_done(app: Any) -> bool:
-    is_ready = getattr(app, "is_restore_complete", None)
-    return True if not callable(is_ready) else bool(is_ready())
+def _is_restore_done(app: MobilePort) -> bool:
+    is_ready = app.is_restore_complete
+    return is_ready is None or bool(is_ready())
 
 
-def _serving_owner_uid(app: Any) -> str | None:
-    trusted_fn = getattr(app, "trusted_owner_uid", None)
-    owner_uid = trusted_fn() if callable(trusted_fn) else None
+def _serving_owner_uid(app: MobilePort) -> str | None:
+    trusted_fn = app.trusted_owner_uid
+    owner_uid = trusted_fn() if trusted_fn is not None else None
     return owner_uid.strip() if isinstance(owner_uid, str) and owner_uid.strip() else None
 
 
 def resolve_expected_target_host(
-    app: Any, owner_uid: str, *, resolver: TargetHostResolver | None = None
+    app: MobilePort, owner_uid: str, *, resolver: TargetHostResolver | None = None
 ) -> str | None:
     """Resolve the current targetHost from live forwarding serverPublic and owner UID."""
 
@@ -251,7 +252,7 @@ def resolve_expected_target_host(
 
 
 def _check_pair_envelope(
-    app: Any,
+    app: MobilePort,
     frame: Mapping[str, Any],
     expected_keys: frozenset[str],
     expected_type: str,
@@ -288,7 +289,7 @@ def _check_pair_envelope(
 
 
 def handle_pair_frame(
-    app: Any,
+    app: MobilePort,
     frame: Mapping[str, Any],
     *,
     peer_public: str,
@@ -321,7 +322,7 @@ def handle_pair_frame(
 
 
 def handle_pair_status_frame(
-    app: Any,
+    app: MobilePort,
     frame: Mapping[str, Any],
     *,
     peer_public: str,
@@ -356,7 +357,7 @@ def handle_pair_status_frame(
 
 
 def handle_hello(
-    app: Any,
+    app: MobilePort,
     frame: Mapping[str, Any],
     *,
     peer_public: str,
@@ -490,7 +491,7 @@ def _map_invoke_error(
 
 
 def handle_rpc_request(
-    app: Any,
+    app: MobilePort,
     session: HelloSession,
     frame: Mapping[str, Any],
     *,
@@ -615,7 +616,7 @@ def handle_rpc_request(
         and http_binding.identity.mode in {"local-owner-selector", "local-owner-user-selector"}
         and http_binding.identity.param
     ):
-        owner = getattr(app, "owner", None)
+        owner = app.owner
         if not isinstance(owner, str) or not owner.strip():
             return _rpc_err(
                 raw_id, ipc_errors.CALLER_NOT_AUTHORIZED, "serving owner unavailable",

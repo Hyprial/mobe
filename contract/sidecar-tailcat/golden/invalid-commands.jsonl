@@ -36,7 +36,7 @@
 {"v":8,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"org-space","deviceIds":["b"],"expectedRevision":9007199254740992,"confirmed":true,"reason":"test"}}
 {"v":8,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"org-space","deviceIds":["b"],"expectedRevision":1,"reason":"missing confirmation"}}
 {"v":8,"op":"membership-status","requestId":"r","params":null}
-{"v":8,"op":"org-admission-fetch","requestId":"r","params":{"tailnetId":"org-space"}}
+{"v":8,"op":"dm-roster","requestId":"roster","params":{"tailnetId":"org-space"}}
 {"v":8,"op":"status","extra":1}
 {"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder"}
 {"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"relative"}
@@ -59,3 +59,8 @@
 {"v":8,"op":"invite-withdraw","requestId":"withdraw","params":{"tailnetId":"org-space","operationId":"op","inviteId":"invite-1"}}
 {"v":8,"op":"invite-decisions","requestId":"list","params":{"tailnetId":"org-space","token":"invalid"}}
 {"v":8,"op":"invite-create","requestId":"invite-existing-unbound","params":{"operationId":"invite-existing-invalid-1","tailnetId":"org-space","spaceId":"child-space","expiresAtMs":1793076000000,"existingMember":true}}
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"0123456789ABCDEF0123456789ABCDEF","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}}
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"0123456789abcdef0123456789abcdef","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"}}
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"0123456789abcdef0123456789abcdef","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=","tailnetId":"root"}}
+{"v":8,"op":"member-signing-key","requestId":"k1","params":{"tailnetId":"root","deviceUid":"0123456789abcdef0123456789abcdef","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}}
+{"v":8,"op":"dm-roster","requestId":"k1","params":{"tailnetId":"root","spaceId":"root","signingKeys":false}}

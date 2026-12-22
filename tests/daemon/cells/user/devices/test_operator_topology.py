@@ -170,7 +170,7 @@ def _gates(app, peer, connector, origin="ipc"):
     app._member_terminal_connector = connector
     outcome = {}
     try:
-        app._admit_member_delivery_retry({}, origin)
+        app.admit_member_delivery_retry({}, origin)
         outcome["retry"] = "admitted"
     except DaemonRequestError as refused:
         outcome["retry"] = refused.code

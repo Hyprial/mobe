@@ -140,8 +140,9 @@ describe('device dependencies and first-use provider authorization', () => {
     await user.click(within(group).getByRole('button', { name: /本机模型账号/ }));
     expect(await screen.findByRole('heading', { name: '本机模型账号', level: 1 })).toBeVisible();
     expect(await screen.findByText('还没有本机模型账号')).toBeVisible();
-    expect(list).toHaveBeenCalled();
-    expect(inspect).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(inspect.mock.calls.map(([params]) => params.tool)).toEqual(['magpie']);
+    expect(inspect).toHaveBeenCalledBefore(list);
     expect(document.body).not.toHaveTextContent(/AI 引擎|接入 AI|已接入/);
     await user.click(screen.getByRole('button', { name: '添加' }));
     const dialog = await screen.findByRole('dialog', { name: '选择模型服务商' });

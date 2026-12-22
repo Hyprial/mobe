@@ -177,7 +177,9 @@ class Scenario:
                 "lark_client", "user_delivery", "transport", "inbox",
             )
         }
-        self.app = SimpleNamespace()
+        self.app = SimpleNamespace(
+            _actor_hosts=SimpleNamespace(host_for=lambda _owner: None, shutdown=lambda _timeout: True)
+        )
         begin = source.index("        recipient_wakes: RecipientWakeCoordinator | None = None")
         end = source.index("        self._fetch_receipt_publisher = FetchReceiptPublisher", begin)
         block = textwrap.dedent(source[begin:end])
@@ -189,7 +191,7 @@ class Scenario:
             "harnesses": self.harnesses,
             "directory": self.directory,
             "presence": self.presence,
-            "RecipientWakeCoordinator": lambda *_args: self.wakes,
+            "RecipientWakeCoordinator": lambda *_args, **_options: self.wakes,
             "inbox_coordinator": self.inbox_coordinator,
             "shared_inbox_events": object(),
             "self": self.app,

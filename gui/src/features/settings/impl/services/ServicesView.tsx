@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Dialog, Field, Icon, Select, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
-import { useProviderKeysController, type ProviderAccountsApi } from '../../../model';
+import { CheckedProviderAccounts, type ProviderAccountsApi, type ProviderKeysViewProps } from '../../../model';
 import { useOrgDomain, useViewedOrgDetail } from '../../../org';
 import './services.css';
 
@@ -18,9 +18,13 @@ export function canOpenServices(canCall: (method: string) => boolean): boolean {
   return canCall('user.provider.list') || canCall('org.list') || canCall('service.grants') || canCall('network.exposures');
 }
 
-function GatewaySummary({ api }: { api: ProviderAccountsApi }) {
-  const { model, actions } = useProviderKeysController(api);
+function GatewaySummary({ model, actions }: ProviderKeysViewProps) {
   if (model.gateway === 'loading') return <p role="status">正在读取本机模型账号…</p>;
+  if (model.recovery) return <>
+    {model.gateway === 'running' && <p>本机 Magpie · 已配置 {model.providers.length} 个服务商的本机模型账号</p>}
+    <p role="alert">{model.recovery.title}。{model.recovery.hint}
+      <Button size="compact" variant="text" onClick={actions.onRefresh}>{model.recovery.retry}</Button></p>
+  </>;
   if (model.gateway !== 'running') return <p role="status">本机模型账号状态未确认。
     <Button size="compact" variant="text" onClick={actions.onRefresh}>重新读取</Button></p>;
   return <p>本机 Magpie · 已配置 {model.providers.length} 个服务商的本机模型账号</p>;
@@ -65,7 +69,7 @@ function ShareDialog({ currentOrgId, close, onShare, port, model }: {
     }
   }
   return <Dialog open onClose={() => { if (!inFlight.current) close(); }} closeOnBackdrop title="共享给组织" className="services-share"
-    description={port ? `允许成员访问本机端口 ${port}。` : '成员通过本机 Magpie 网关使用模型。密钥留在本机，用量计入提供方。'}
+    description={port ? `允许获授权的设备访问本机端口 ${port}。` : '获授权的设备通过本机 Magpie 网关使用模型。密钥留在本机，用量计入提供方。'}
     actions={[{ label: '取消', disabled: busy, onClick: close }, {
       label: onShare ? '确认共享' : model ? '等待服务就绪' : '确认共享 · 待实现', variant: 'primary',
       disabled: !ready || !onShare || busy || uncertain || model?.busy || model?.loading, onClick: submit,
@@ -74,16 +78,18 @@ function ShareDialog({ currentOrgId, close, onShare, port, model }: {
       <strong>当前组织 · {org?.name ?? (unknown ? '未确认' : snapshot.status === 'ready' ? '请先加入组织' : '读取中…')}</strong>
       {pinnedOrg && pinnedOrg !== viewedId && <p role="alert">组织已变化，请关闭后重新选择。</p>}
       {unknown && <Button size="sm" onClick={retry}>重新读取组织</Button>}
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy} aria-describedby="service-scope-note">
         <legend>共享范围</legend>
-        <label><input type="radio" name="scope" checked={!whole} onChange={() => setWhole(false)} />指定成员</label>
-        <label><input type="radio" name="scope" checked={whole} onChange={() => setWhole(true)} />整个组织</label>
+        <label><input type="radio" name="scope" checked={!whole} onChange={() => setWhole(false)} />某个成员的一台设备</label>
+        <label><input type="radio" name="scope" checked={whole} onChange={() => setWhole(true)} />整个组织的所有设备</label>
       </fieldset>
-      {whole ? <p>包含当前和以后加入组织的成员设备。</p> :
-        <Field label="成员设备" htmlFor="service-device" hint="每次授权一台设备。">
+      <p id="service-scope-note">{whole ? '包含所有成员现在和以后加入组织的设备，换设备不用重新授权。'
+        : '授权只对所选的这一台设备有效。对方换设备或使用另一台设备时，需要重新授权。'}</p>
+      {!whole &&
+        <Field label="选择设备" htmlFor="service-device">
           <Select id="service-device" value={devices?.some(row => row.value === device) ? device : ''}
             disabled={busy || !devices?.length || Boolean(unknown)} onValueChange={setDevice}
-            options={[{ value: '', label: !devices || unknown ? '设备名册未确认' : devices.length ? '选择成员设备' : '没有其他成员设备' }, ...devices ?? []]} />
+            options={[{ value: '', label: !devices || unknown ? '设备名册未确认' : devices.length ? '选择成员的一台设备' : '没有其他成员设备' }, ...devices ?? []]} />
         </Field>}
       <fieldset disabled={busy}>
         <legend>有效期</legend>
@@ -122,7 +128,10 @@ export function ServicesView({ currentOrgId, providers, onBack, model, actions =
         <div className="services-row services-gateway">
           <Icon name="sparkle" size="lg" />
           <div><strong>模型网关 (model-gateway)</strong>
-            {providers && <GatewaySummary api={providers} />}
+            {providers && <CheckedProviderAccounts api={providers}
+              intent={<p>允许后显示本机账号的服务商数量。共享网关需另行确认。</p>}>
+              {controller => <GatewaySummary {...controller} />}
+            </CheckedProviderAccounts>}
             <p>{!gateway ? '网关端口待确认' : !gateway.ready ? '网关尚未就绪' : gateway.exposurePort
               ? `已开放端口 ${gateway.exposurePort}` : '共享前需开放本机网关'}。密钥留在本机。</p>
           </div>

@@ -33,6 +33,9 @@ Decision record:
   the teleport target reports the harness as available only when
   ``shutil.which("claude")`` finds something; the SDK bootstrap seam means
   the stub is never the process that runs, and calling it is recorded too.
+- The model gateway is offline: ``MAGPIE_ADDR`` names a free port that nothing
+  holds, so both Linux and macOS refuse the connection.  A port that is bound
+  but not listening is refused on Linux and times out on macOS (KP-465).
 - Every teleport is driven through the public surface only: the raw
   ``teleport.run`` daemon request and the ``mobe agent teleport`` CLI.
 """
@@ -44,7 +47,6 @@ import hashlib
 import json
 import os
 import shutil
-import socket
 import sqlite3
 import sys
 import tempfile
@@ -157,14 +159,12 @@ def pair() -> Iterator[Pair]:
     source = _daemon(root, "src", SOURCE_NODE, stubs, listen=endpoint)
     target = _daemon(root, "tgt", TARGET_NODE, stubs, connect=endpoint)
     try:
-        with socket.socket() as offline:
-            offline.bind(('127.0.0.1', 0))
-            addr = f'127.0.0.1:{offline.getsockname()[1]}'
-            for daemon in (source, target):
-                daemon.env['MAGPIE_ADDR'] = addr
-            source.start()
-            target.start()
-            yield Pair(root, source, target, calls_log)
+        addr = free_tcp_endpoint().removeprefix("tcp/")
+        for daemon in (source, target):
+            daemon.env['MAGPIE_ADDR'] = addr
+        source.start()
+        target.start()
+        yield Pair(root, source, target, calls_log)
     finally:
         _stop(source)
         _stop(target)

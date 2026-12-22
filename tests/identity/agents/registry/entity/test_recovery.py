@@ -32,6 +32,7 @@ from .support import (
     OWNER,
     URI,
     _close_test_applications as _close_test_applications,
+    add_bound_routine,
     address,
     application,
     enable_routine_coordinator,
@@ -78,6 +79,81 @@ def test_destroy_removes_the_record_connectors_and_pending_messages(
     assert inbox.pending_messages(URI) == ()
     # A destroyed agent is no longer a target.
     assert app.handle("targets", {"kind": "agent"})["targets"] == []
+
+
+def test_destroy_preview_counts_member_messages_like_deletion(
+    tmp_path: Path,
+) -> None:
+    from mobe.kernel import canonical_agent_uri, member_actor_uri
+
+    member = canonical_agent_uri(OWNER, NODE, member_actor_uri("foo", "first"))
+    inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
+    try:
+        app = application(tmp_path)
+        app._inbox = inbox  # type: ignore[assignment]
+        app.handle("agent.create", {"name": "foo"})
+        assert inbox.receive(message_for(member)).accepted
+
+        preview = app.handle("agent.destroy.preview", {"name": "foo"})
+        result = app.handle("agent.destroy", {"operationId": preview["operationId"]})
+
+        assert preview["pendingMessages"] == 1
+        assert result["destroyedMessages"] == preview["pendingMessages"]
+    finally:
+        inbox.close()
+
+
+def test_destroy_preview_rechecks_real_routine_bindings_before_deletion(
+    tmp_path: Path,
+) -> None:
+    app = application(tmp_path)
+    enable_routines(app, tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    app.handle("agent.create", {"name": "foo"})
+    add_bound_routine(app, "first", "foo")
+
+    preview = app.handle("agent.destroy.preview", {"name": "foo"})
+
+    assert preview["routines"] == ["first"]
+    add_bound_routine(app, "second", "foo")
+
+    with pytest.raises(DaemonRequestError) as failure:
+        app.handle("agent.destroy", {"operationId": preview["operationId"]})
+
+    assert failure.value.code == "PREVIEW_STALE"
+    assert app.agents.get("foo") is not None
+    assert {
+        routine["name"]
+        for routine in app.handle("routine.list", {"actor": "user:op"})["routines"]
+    } == {"first", "second"}
+
+    refreshed = app.handle("agent.destroy.preview", {"name": "foo"})
+    result = app.handle("agent.destroy", {"operationId": refreshed["operationId"]})
+    assert result["removedRoutines"] == ["first", "second"]
+    assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
+
+
+def test_destroy_preview_rejects_removed_routine_without_deleting_messages(
+    tmp_path: Path,
+) -> None:
+    inbox = FakeInbox((message_for(URI),))
+    app = application(tmp_path, inbox=inbox)
+    enable_routines(app, tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    app.handle("agent.create", {"name": "foo"})
+    add_bound_routine(app, "first", "foo")
+    add_bound_routine(app, "second", "foo")
+
+    preview = app.handle("agent.destroy.preview", {"name": "foo"})
+    app.handle("routine.remove", {"name": "second", "actor": "user:op"})
+
+    with pytest.raises(DaemonRequestError) as failure:
+        app.handle("agent.destroy", {"operationId": preview["operationId"]})
+
+    assert failure.value.code == "PREVIEW_STALE"
+    assert app.agents.get("foo") is not None
+    assert app.handle("routine.list", {"actor": "user:op"})["routines"][0]["name"] == "first"
+    assert len(inbox.pending_messages(URI)) == 1
 
 
 def test_destroy_drains_canonical_and_pre_fix_legacy_bare_messages(

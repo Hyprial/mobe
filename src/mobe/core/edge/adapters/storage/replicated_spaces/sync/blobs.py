@@ -1,12 +1,11 @@
 # Decision record (C3, 2026-11-25, design §4.3 blob fallback):
 # - The blob plane is reused unchanged: key orgfs_blob(digest), the chunk
 #   codecs and BlobStore from storage/blobs.py.  The journal mesh's
-#   fetch_blob (network/sync.py) and _handle_blob (network/queries.py) are
+#   fetch_blob (network/sync.py) and its handler (network/queries.py) are
 #   methods bound to OrgFsMesh state (store, replica, member gate), so they are
 #   re-expressed here against the same codecs instead of imported; the
 #   chunk loop, the "absence answers never decide" rule and the final sha256
 #   check through blobs.assemble are kept as they were.
-# - The handler key is KeySpace.orgfs_blob_any() (§4.7 revision).
 # - request_blob / fetch_blob (§4.7 revision) follow OrgFsMesh.request_blob
 #   (network/recovery.py) and MeshSync.fetch_blob (network/sync.py): one
 #   coalesced worker job per digest whose waiters share one Event, at most 32
@@ -21,8 +20,8 @@
 #   P0; C3 report §4-8), which drops only that reason, so a digest the space
 #   also holds for another reason keeps those rows; the bytes are deleted only
 #   when no space references the digest any more.
-# - The handler answers only for its own space; other spaces' answers are
-#   "unknown-space", an absence code, matching the old replica path.
+# - The node's blob handler (``composition/node_queries``) finds the space
+#   named in the request; ``serve_blob`` answers for that space only.
 # - Package F6 (real-node finding R3-1): every blob request names its
 #   requester (node and author, the same self-reported source as the sync
 #   request) and the handler applies the pull rule to the author: a requester
@@ -35,8 +34,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
+from contextlib import AbstractContextManager
 import json
 from threading import Event
 import time
@@ -47,16 +47,15 @@ from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import (
     BlobError,
     assemble,
     decode_chunk,
-    encode_error,
     encode_request,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import decode_request as decode_blob_request
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     SYNC_BLOB_FETCH_QUEUE_LIMIT,
     SYNC_BLOB_FETCH_TIMEOUT_SECONDS,
     SYNC_BLOB_REASON,
     SYNC_BLOB_TTL_SECONDS,
     SYNC_FETCHED_BLOB_REASON,
+    QueryRefused,
     SyncError,
 )
 
@@ -65,10 +64,6 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSession
 
 _ABSENCE_CODES = frozenset({"unknown-blob", "unknown-space"})
-
-
-def blob_wildcard(keys: KeySpace) -> str:
-    return keys.orgfs_blob_any()
 
 
 def _parse(payload: bytes) -> dict[str, Any]:
@@ -87,34 +82,21 @@ class SyncBlobMixin:
     space_id: str
     node_id: str
     blob_store: BlobStore | None
+    _serving: Callable[[], AbstractContextManager[None]]
+    _query_place: Callable[[], AbstractContextManager[None]]
 
-    def _blob_error(self, code: str, message: str, details: dict[str, Any] | None = None) -> bytes:
-        return encode_error(
-            code, message, {**(details or {}), "nodeId": self.node_id, "spaceId": self.space_id}
-        )
+    def serve_blob(self, request: Mapping[str, Any]) -> bytes:
+        """The chunk frame for one decoded request, or ``QueryRefused``."""
 
-    def _handle_blob(self, selector: str, payload: bytes | None) -> Iterable[tuple[str, bytes]]:
-        if not self._enter_handler():
-            return ()
-        try:
+        with self._serving():
+            author = request["requester"]["author"]
+            if not self.host.requester_allowed(author):
+                reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
+                raise QueryRefused("not-a-member", "requester is not a current member", reason=reason)
             if self.blob_store is None:
-                return ((selector, self._blob_error("unknown-blob", "blob store is unavailable")),)
-            try:
-                value = decode_blob_request(payload or b"")
-                if value["spaceId"] != self.space_id:
-                    return ((selector, self._blob_error("unknown-space", "blob requested another space")),)
-                author = value["requester"]["author"]
-                if not self.host.requester_allowed(author):
-                    reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
-                    return ((selector, self._blob_error("not-a-member", "requester is not a current member",
-                                                        {"reason": reason})),)
-                return ((selector, self.blob_store.get_chunk(value)),)
-            except BlobError as exc:
-                return ((selector, self._blob_error(exc.code, str(exc), exc.details)),)
-            except (TypeError, ValueError) as exc:
-                return ((selector, self._blob_error("invalid-argument", str(exc))),)
-        finally:
-            self._leave_handler()
+                raise QueryRefused("unknown-blob", "blob store is unavailable")
+            with self._query_place():
+                return self.blob_store.get_chunk(request)
 
     def _put_temporary_blob(self, update: bytes) -> str | None:
         store = self.blob_store
@@ -255,4 +237,4 @@ class SyncBlobMixin:
             raise SyncError("blob-unavailable", str(exc), digest=digest) from exc
 
 
-__all__ = ["SyncBlobMixin", "blob_wildcard"]
+__all__ = ["SyncBlobMixin"]

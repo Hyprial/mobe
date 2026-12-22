@@ -33,6 +33,8 @@ def test_skill_impact(body, files, warned):
         ("fix(gui): keep drafts", "", GUI, True),
         ("feat: add pairing", "", ["install.sh"], True),
         ("fix(gui): keep drafts", "", [*GUI, "CHANGELOG.md"], False),
+        ("fix(gui): keep drafts", "", [*GUI, "docs/changelog/next/1-a.fixed.md"], False),
+        ("fix(gui): keep drafts", "", [*GUI, "docs/changelog/README.md"], True),
         ("fix(gui): keep drafts", "Changelog: not-needed: internal only", GUI, False),
         ("refactor: move ports", "", ["src/mobe/core/x.py"], False),
         ("test: tighten", "", ["src/mobe/core/x.py"], False),

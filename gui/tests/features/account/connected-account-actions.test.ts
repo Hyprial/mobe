@@ -6,6 +6,11 @@
  * by the server receipt, receipt restore after reload, no token in browser
  * storage, all five actions through the GeneratedClient, and register refused at
  * every layer.
+ *
+ * Retired connection during a login (signed-out invitation, 2026-12-22): a first sign-in promotes the daemon and
+ * the host retires the old connection before the poll of the old shell sends its next read. The port answers
+ * unknown and tells nobody to reconnect a second time; the same code after dispatch is a lost answer, not a
+ * retired view. The `SESSION_REQUIRED` 401 and catalog 409 cases still reconnect once.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CatalogDriftError, DomainError, HttpError, TransportError, type MethodAccess } from '../../../src/client';
@@ -164,6 +169,38 @@ describe('connected account port', () => {
     expect(onReconnect).toHaveBeenCalledTimes(1);
     await expect(actions.cancelAccount!()).resolves.toMatchObject({ cancelled: false });
     expect(client.auth.operation.cancel).not.toHaveBeenCalled();
+  });
+
+  function retiredConnection(method: string, dispatch: 'not-dispatched' | 'unknown' = 'not-dispatched') {
+    return new TransportError('configuration', 'BACKEND_CONNECTION_RETIRED',
+      'backend connection was retired; obtain the current connection', diagnostics(method, dispatch));
+  }
+
+  it('answers unknown, without a second reconnect, when the login poll meets the retired connection', async () => {
+    const { client, start, onReconnect } = waitingLogin();
+    client.auth.operation.get
+      .mockResolvedValueOnce(loginReceipt('pending'))
+      .mockResolvedValueOnce(loginReceipt('pending'))
+      .mockRejectedValueOnce(retiredConnection('auth.operation.get'));
+    const login = start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(login).resolves.toMatchObject({ status: 'unknown', message: expect.stringContaining('重新连接') });
+    await expect(login).resolves.not.toMatchObject({ status: 'failed' });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(3);
+    expect(onReconnect).not.toHaveBeenCalled();
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take a lost answer for a retired connection', async () => {
+    const { client, start, onReconnect } = waitingLogin();
+    client.auth.operation.get
+      .mockResolvedValueOnce(loginReceipt('pending'))
+      .mockRejectedValueOnce(retiredConnection('auth.operation.get', 'unknown'));
+    const login = start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(login).resolves.toMatchObject({ status: 'unknown', message: expect.stringContaining('最新回执未知') });
+    expect(onReconnect).not.toHaveBeenCalled();
   });
 
   it.each(['before', 'during'] as const)('ignores an older signed-out status read started %s login', async timing => {
@@ -894,9 +931,10 @@ it('status reads do not advance a pending login; its owner reconciles the receip
   expect(snapshot.pendingLogin).toEqual({ operationId: 'expired-login' });
   const account = await port.actions.readLoginOperation!('expired-login');
   expect(client.auth.operation.get).toHaveBeenCalledWith({ operationId: 'expired-login' });
-  expect(account).toMatchObject({ status: 'failed', message: '授权已过期，请重新登录。', retryable: true });
+  expect(account).toMatchObject({ status: 'failed', message: '授权已过期，请重新登录。', retryable: true, loginEnding: 'expired' });
   expect(client.onboarding.status).toHaveBeenCalledTimes(1);
   expect(client.auth.login.begin).not.toHaveBeenCalled();
+  expect((await port.actions.getAccountState!()).endedLogins).toEqual([{ operationId: 'expired-login', ending: 'expired' }]);
 });
 
 it('allows one manual new login after authoritative expiry and never replays automatically', async () => {
@@ -909,7 +947,9 @@ it('allows one manual new login after authoritative expiry and never replays aut
   const port = createConnectedAccountPort(asClient(client), allowAll());
   await port.actions.getAccountState!();
   expect(client.auth.login.begin).not.toHaveBeenCalled();
-  expect(await port.actions.authenticateAccount!({ account: '', token: '' }, 'login')).toMatchObject({ status: 'authenticated' });
+  const onOperation = vi.fn();
+  expect(await port.actions.authenticateAccount!({ account: '', token: '' }, 'login', { onOperation })).toMatchObject({ status: 'authenticated' });
+  expect(onOperation.mock.calls).toEqual([['new-login']]);
   expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
 });
 

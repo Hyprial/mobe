@@ -83,7 +83,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.composition.cells.org_documents import OrgCellDocuments
+from mobe.core.app.composition.cells.documents import sole_authority
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
@@ -99,7 +99,13 @@ from mobe.core.app.composition.cells.reconcile import (
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.edge.services.tailnet import read_left_orgs
 from mobe.core.app.onboarding.lifecycle.user_cell import matches_home_binding
-from mobe.core.domain.cells.interface import CellRuntimeUnavailable, open_identity_cache
+from mobe.core.domain.cells.interface import (
+    CellDocuments,
+    CellRuntimeUnavailable,
+    OrgAgentView,
+    OrgBindings,
+    open_identity_cache,
+)
 from mobe.kernel import canonical_user_uri
 
 CELL_RUNTIME_CLOSE_TIMEOUT_S = 5.0
@@ -231,14 +237,16 @@ def _compose(app: Any) -> CellRuntime:
     )
     cache = open_identity_cache(Path(app.state_dir), identity)
     try:
+        logger = getattr(app, "_log", None)
         runtime = CellRuntime(
             fs=fs,
             spaces=CellSpaces(fs, left_orgs=lambda: read_left_orgs(home)),
             cache=cache,
             identity=identity,
             writer_bindings=_no_writer_bindings,
-            logger=getattr(app, "_log", None),
-            org_documents=OrgCellDocuments(fs, writer),
+            logger=logger,
+            documents=CellDocuments(fs, writer, sole_authority(app)),
+            org_agent_view=OrgAgentView(fs, OrgBindings(fs, identity, cache, logger=logger), logger=logger),
         )
         runtime.start()
     except BaseException:

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
 
@@ -53,6 +54,7 @@ func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
 
 func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
 	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}}
+	m.rosterWake = make(chan struct{}, 1)
 	if err := m.open(path, self, validateDecisionStore); err != nil {
 		return nil, err
 	}
@@ -74,6 +76,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
+	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
 func decodeStore(data []byte, s any) error {

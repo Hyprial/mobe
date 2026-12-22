@@ -23,12 +23,14 @@ def test_serving_hello_requires_control_v2():
     hello = {"v": 8, "event": "hello", "sidecar": "test", "capabilities": capabilities}
     client._next = Mock(return_value=hello)
     client._send = Mock(side_effect=StopIteration)
+    waiter = object()
+    client._unregister_reply = lambda _waiter: None
     with pytest.raises(StopIteration):
-        client._start()
+        client._start(waiter)
     client._send.assert_called_once_with(client._up)
     capabilities[1] = "tailnet-control-v1"
     with pytest.raises(policy.ForwardingSidecarError) as caught:
-        client._start()
+        client._start(waiter)
     assert caught.value.code == "SIDECAR_PROTOCOL_MISMATCH"
 
 
@@ -50,7 +52,10 @@ def test_serving_wire_dispatches_invitation_decisions(monkeypatch):
         assert match(event)
         return event
 
-    client._await_response = reply
+    client._next = lambda _waiter, *, deadline: reply(
+        lambda candidate: candidate.get("requestId") == client._send.call_args.args[0]["requestId"],
+        deadline=deadline,
+    )
     assert client.membership_request(op, params) == page
 
 
