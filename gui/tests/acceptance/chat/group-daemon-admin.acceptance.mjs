@@ -291,7 +291,7 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
       const openIdx = net.posts.length;
       const form = await openGroupCreation(page);
       const candidates = form.getByRole('group', { name: '选择群成员', exact: true });
-      await candidates.getByRole('searchbox', { name: '搜索成员' }).waitFor();
+      await candidates.getByRole('searchbox', { name: '成员', exact: true }).waitFor();
       for (const name of Object.values(names)) {
         await candidates.getByRole('switch', { name: `${name} · Agent`, exact: true }).waitFor();
       }

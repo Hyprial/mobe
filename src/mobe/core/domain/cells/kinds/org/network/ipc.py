@@ -305,17 +305,23 @@ def _org_from_link(link: str) -> str | None:
         return None
 
 
+def _declared_error_data(
+    code: str, data: dict[str, Any] | None, declared_errors: tuple[MethodError, ...],
+) -> dict[str, Any] | None:
+    declared = next((item for item in declared_errors if item.code == code), None)
+    if declared is None or data is None:
+        return data
+    if declared.data_schema is None:
+        return None
+    fields = declared.data_schema["properties"]
+    return {key: value for key, value in data.items() if key in fields}
+
+
 def _translate(
     error: BaseException, *, declared_errors: tuple[MethodError, ...] = (),
 ) -> DaemonRequestError:
     if isinstance(error, OrgFsError):
-        declared = next((item for item in declared_errors if item.code == error.code), None)
-        data = error.details
-        if declared is not None:
-            if declared.data_schema is None:
-                return DaemonRequestError(error.code, str(error))
-            fields = declared.data_schema["properties"]
-            data = {key: value for key, value in data.items() if key in fields}
+        data = _declared_error_data(error.code, error.details, declared_errors)
         return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, InviteError):
         return DaemonRequestError(error.code, str(error))
@@ -326,7 +332,8 @@ def _translate(
             {"timeoutSeconds": error.details.get("timeoutSeconds")},
         )
     if isinstance(error, (OrgNetworkError, ForwardingSidecarError)):
-        return DaemonRequestError(error.code, str(error), error.details or None)
+        data = _declared_error_data(error.code, error.details or None, declared_errors)
+        return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, ValueError):
         return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error))
     return DaemonRequestError("ORG_NETWORK_ERROR", str(error))
@@ -452,7 +459,9 @@ def ipc_org_join(
         port = getattr(app, "org_request_admission", None)
         if port is None or deadline_seconds is None:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Invitation service unavailable.")
-        return port.accept_invitation(link, deadline_seconds=deadline_seconds)
+        return port.accept_invitation(
+            link, deadline_seconds=deadline_seconds, declared_errors=declared_errors,
+        )
     try:
         return _join_and_settle(app, link)
     except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:

@@ -1,7 +1,5 @@
 """Preserve the local launch timeout when the initial membership probe cannot run."""
 
-import json
-import queue
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +7,7 @@ import pytest
 from mobe.core.app.composition.tailnet import start_before_transport
 from mobe.core.edge.services.forwarding import ForwardingSidecarController, ForwardingSidecarError
 from mobe.core.edge.services.forwarding.controller import CAPABILITIES, FORWARD_PROTOCOL_VERSION
+from mobe.core.edge.services.forwarding.replies import ReplyDispatcher
 
 from .test_forwarding_supervisor import _supervisor
 
@@ -20,15 +19,16 @@ def test_local_start_timeout_survives_initial_membership_probe(phase):
     def launch(environ, on_exit):
         controller = object.__new__(ForwardingSidecarController)
         controller._timeout = 0.05
-        controller._events = queue.Queue()
+        controller._replies = ReplyDispatcher()
         controller._up = {"secret": "never-log-the-payload"}
         controller._send = lambda _: None
+        waiter = controller._register_reply(None, untagged="any")
         if phase == "running":
-            controller._events.put(json.dumps({
+            waiter.mailbox.put({
                 "v": FORWARD_PROTOCOL_VERSION, "event": "hello",
                 "sidecar": "test", "capabilities": sorted(CAPABILITIES),
-            }))
-        controller._start()
+            })
+        controller._start(waiter)
 
     supervisor, recorder = _supervisor(launch, events)
     app = SimpleNamespace(

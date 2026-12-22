@@ -44,7 +44,7 @@ def test_register_agents_ensures_cells_whose_id_is_agent_cell_id(tmp_path: Path)
     assert cells.lookup(theirs.cell_id) is None
     assert register_agents(cells, (mine,)) == registered
     cells.run_once()
-    content, _ = fs.read_text(space, f"cells/agent/{mine.cell_id}.json")
+    content, _ = fs.read_text(space, f"cells/agent/alice/{mine.cell_id}.json")
     assert mine.agent_id in content
 
 

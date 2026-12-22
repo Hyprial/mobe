@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any
 from mobe.kernel import ActorCell, EffectRequest, ipc_errors, release_off_turn
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.runtime.ports import PathRules, SpaceAdmissionSnapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
@@ -106,6 +106,7 @@ class OrgFsRuntime(
         actor_host_factory: Callable[[], Any] | None = None,
         device_owner_hint: Callable[[str], str | None] | None = None,
         on_remote_document: Callable[[str], None] | None = None,
+        path_rules: PathRules | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.node_id = node_id
@@ -136,6 +137,7 @@ class OrgFsRuntime(
             actor_host=self._actor_hosts.host,
             logger=logger,
             on_remote_document=on_remote_document,
+            path_rules=path_rules,
         )
         self.facade.mesh = self
         self._resource_lock = RLock()

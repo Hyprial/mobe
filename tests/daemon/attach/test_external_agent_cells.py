@@ -91,7 +91,7 @@ def test_register_reconciles_membership_and_keeps_owner_params(tmp_path: Path) -
     [again] = register_agents(cells, (agent,))
     assert again.has_member(agent.uri) and again.revision == after.revision + 1
     cells.run_once()
-    content, _ = fs.read_text(space, f"cells/agent/{agent.cell_id}.json")
+    content, _ = fs.read_text(space, f"cells/agent/alice/{agent.cell_id}.json")
     assert '"agent.custody"' in content and agent.uri in content
 
 

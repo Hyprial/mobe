@@ -115,8 +115,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
   误报为失败；只有替代进程退出、硬上限耗尽或旧 pid/epoch/version 仍在回答才发失败告警。
-- 手机配对（`mobe mobile pair|status|confirm|revoke`）见公开 skill `skills/mobe/references/setup.md`。短码最多可用 5 次；
-  agent 不得代为 `confirm`。
+- 手机配对（`mobe mobile pair|status|confirm|revoke`）见公开 skill `skills/mobe/references/setup.md`。短码最多可用 5 次；用户明确同意后，电脑上的 Agent 可以执行 `mobe mobile confirm`，手机上不执行；不得替用户决定是否允许。
 - `mobe version --json` — 除版本外报告 `installKind`（`script` / `developer-index` /
   `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
   `installOrigin`（PEP 610 当前安装来源）。
