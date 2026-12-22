@@ -23,10 +23,10 @@ proved only after one probe or fetch that began after the open frame, because th
 frames carry no readiness.  A stream that cannot open leaves the probe in place
 and is retried with backoff from 1 s to 30 s.
 
-Decision (2026-12-22, #1981): successful daemon probes are shared by
-requests that entered refresh before the probe started, for the same
-binding and catalog view only.  A request served by another's probe has skipped
-its own, so the owner check above applies to it as well.
+Successful fallback probes are shared by requests that entered refresh before
+the probe started and still have the same binding, catalog view and stream
+session. A request served by another's probe still goes through the owner
+check when required.
 """
 
 from __future__ import annotations
@@ -113,20 +113,22 @@ class SharedProbe:
 
     def __init__(self) -> None:
         self.started = 0
-        self.kept: tuple[_Binding, CatalogView, Backend] | None = None
+        self.kept: tuple[_Binding, CatalogView, int, Backend] | None = None
 
     def begin(self) -> None:
         self.started += 1
         self.kept = None
 
-    def keep(self, binding: _Binding, view: CatalogView, backend: Backend) -> None:
-        self.kept = (binding, view, backend)
+    def keep(self, binding: _Binding, view: CatalogView, session: int, backend: Backend) -> None:
+        self.kept = (binding, view, session, backend)
 
-    def serves(self, seen: int, binding: _Binding, view: CatalogView) -> Backend | None:
-        kept = self.kept
-        if kept is None or self.started <= seen or kept[0] is not binding or kept[1] is not view:
+    def serves(self, seen: int, binding: _Binding, view: CatalogView, session: int) -> Backend | None:
+        if self.kept is None or self.started <= seen:
             return None
-        return kept[2]
+        kept_binding, kept_view, kept_session, backend = self.kept
+        if kept_binding is not binding or kept_view is not view or kept_session != session:
+            return None
+        return backend
 
     def discard(self) -> None:
         self.kept = None

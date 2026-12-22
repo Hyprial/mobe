@@ -504,13 +504,13 @@ class RequestHttpServer:
                     if stream.proves(current):
                         stream.local.skipped = True
                         return current, current.backend.phase
-                    if (probe := stream.probes.serves(probe_seen, self._binding, current)) is not None:
+                    if (probe := stream.probes.serves(probe_seen, self._binding, current, session)) is not None:
                         stream.local.skipped = True
                         return current, probe.phase
                     stream.probes.begin()
                     probe = ping_backend(self._probe(self.request_once, 5), str(self.config.socket_path))
                     if probe == current.backend:
-                        stream.probes.keep(self._binding, current, probe)
+                        stream.probes.keep(self._binding, current, session, probe)
                         stream.prove(session, current)
                         return current, probe.phase
                 stream.probes.discard()

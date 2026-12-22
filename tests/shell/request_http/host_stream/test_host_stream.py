@@ -641,6 +641,54 @@ def test_request_after_probe_start_cannot_reuse_the_older_epoch(entry, monkeypat
     assert server.current_view().backend.epoch == "daemon-epoch-new"
 
 
+def test_a_reopened_stream_requires_a_new_probe(entry, monkeypatch):
+    daemon, server, _opener, _host = entry
+    stream = server._host_stream
+    binding = server._binding
+    assert stream._submit(stream._generation, frame(daemon, 1))
+    previous_session = stream.session()
+    assert not stream._submit(stream._generation, None)
+    view, phase = server.refresh(force=True, binding=binding)
+    assert stream.session() == -1
+    daemon.calls.clear()
+
+    waiting = threading.Event()
+    reopened = threading.Event()
+    waiter_thread = None
+
+    class DelayedWaiterLock(CountingRefreshLock):
+        def __enter__(self):
+            if threading.current_thread() is waiter_thread:
+                waiting.set()
+                assert reopened.wait(HANG_SECONDS)
+            return super().__enter__()
+
+    def wait_for_refresh():
+        nonlocal waiter_thread
+        waiter_thread = threading.current_thread()
+        return server.refresh(force=False, binding=binding)
+
+    monkeypatch.setattr(server, "_refresh_lock", DelayedWaiterLock(server._refresh_lock, 2))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        waiter = executor.submit(wait_for_refresh)
+        try:
+            assert waiting.wait(HANG_SECONDS)
+            assert server.refresh(force=False, binding=binding) == (view, phase)
+            assert calls_of(daemon, "ping") == 1
+            assert stream._submit(stream._generation, frame(daemon, 1))
+            assert stream.session() == previous_session + 1
+            assert server._binding is binding
+            assert server.current_view() is view
+            assert not server._needs_rehandshake
+            assert not stream.proves(view)
+        finally:
+            reopened.set()
+        assert waiter.result(timeout=HANG_SECONDS) == (view, phase)
+
+    assert calls_of(daemon, "ping") == 2
+    assert stream.proves(view)
+
+
 def test_failed_probe_is_not_shared_with_a_waiter(entry, monkeypatch):
     daemon, server, opener, _host = entry
     healthy(server, opener, daemon)
@@ -729,7 +777,8 @@ def test_a_replaced_binding_cannot_use_a_shared_probe(entry, tmp_path, monkeypat
     replacement = new_host(tmp_path)
     try:
         server.rebind(server.config, request_once=replacement)
-        assert server._host_stream.probes.serves(0, server._binding, old_view) is None
+        stream = server._host_stream
+        assert stream.probes.serves(0, server._binding, old_view, stream.session()) is None
         with pytest.raises(HttpFailure) as failure:
             server.refresh(force=False, binding=old_binding)
         assert failure.value.code == ipc_errors.DAEMON_UNAVAILABLE
