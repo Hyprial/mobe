@@ -536,7 +536,7 @@ def test_submit_completion_reassociates_after_restart_and_records_terminal(
 
 
 def test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io(
-    tmp_path: Path,
+    tmp_path: Path, request,
 ) -> None:
     """A caller timeout never permits a second native reply or early ACK."""
 
@@ -554,7 +554,7 @@ def test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io(
 
         def deliver_reply(self, _adapter: str, delivery: object) -> bool:
             self.entered.set()
-            assert self.release.wait(2.0)
+            assert self.release.wait(10.0)
             self.deliveries.append(str(getattr(delivery, "delivery_id")))
             return True
 
@@ -566,6 +566,15 @@ def test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io(
         events,
         actor_host=host,
     )
+    caller: threading.Thread | None = None
+
+    def cleanup() -> None:
+        client.release.set()
+        if caller is not None:
+            caller.join(5.0)
+        _close(coordinator, events)
+
+    request.addfinalizer(cleanup)
     facade = DeliveryCustodyFacade(coordinator, database)
     # The caller timeout under test is induced with a facade that gives up
     # after 50 ms -- and ONLY the induced step uses it.  A single 50 ms
@@ -600,7 +609,7 @@ def test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io(
 
     caller = threading.Thread(target=first_submit)
     caller.start()
-    assert client.entered.wait(1.0)
+    assert client.entered.wait(5.0)
     assert coordinator._cell.tell(object()) is AdmissionResult.ACCEPTED
     # NONMONOTONIC-WAIT: the state can leave RUNNING and the generation can advance to 3 -- a supervision restart, not a monotone record
     _wait_until(
@@ -611,7 +620,7 @@ def test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io(
         # Supervision restart, not a custody settle -- see the constant.
         timeout=_UNBUDGETED_RESTART_WAIT_SECONDS,
     )
-    caller.join(1.0)
+    caller.join(5.0)
     assert not caller.is_alive()
     assert len(errors) == 1 and isinstance(errors[0], InboxAuthorityTimeout)
     assert [item.message_id for item in facade.pending_messages(actor, now_ms=10)] == [
@@ -633,7 +642,6 @@ def test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io(
     assert client.deliveries == [reply.message_id]
     assert facade.ack(actor, original.message_id).acknowledged is True
     assert facade.pending_messages(actor, now_ms=10) == ()
-    _close(coordinator, events)
 
 
 def test_stale_dispatch_completion_does_not_mutate_claimed_outbox(

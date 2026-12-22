@@ -2,6 +2,7 @@
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ....ports import MessagePort
 from ...registry import BoundMethod
 
 
@@ -26,12 +27,12 @@ RETRY = MethodSpec(
 )
 
 
-def _admit(app, params, *, trusted_message_origin=None):
-    app._admit_member_delivery_retry(params, trusted_message_origin)
+def _admit(app: MessagePort, params, *, trusted_message_origin=None):
+    app.admit_member_delivery_retry(params, trusted_message_origin)
 
 
-def _retry(app, params, *, trusted_message_origin=None):
-    return app._ipc_member_delivery_retry(params)
+def _retry(app: MessagePort, params, *, trusted_message_origin=None):
+    return app.retry_delivery_to_member(params)
 
 
 BINDING = BoundMethod(RETRY, _retry, preauthorize=_admit)

@@ -394,7 +394,7 @@ def test_recipient_wake_startup_failure_runs_existing_rollback(fail_at: str) -> 
             return True
 
     class Wakes:
-        def __init__(self, *_args: object) -> None:
+        def __init__(self, *_args: object, **_options: object) -> None:
             events.append("wakes.created")
 
         def submit(self, _transition: object) -> None:
@@ -443,7 +443,9 @@ def test_recipient_wake_startup_failure_runs_existing_rollback(fail_at: str) -> 
         "presence": object(),
         "lark_client": object(),
         "user_delivery": object(),
-        "self": SimpleNamespace(),
+        "self": SimpleNamespace(
+            _actor_hosts=SimpleNamespace(host_for=lambda _owner: None, shutdown=lambda _timeout: True)
+        ),
         "threading": threading,
         "PortAdmission": PortAdmission,
     }

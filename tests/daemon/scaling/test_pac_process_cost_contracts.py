@@ -71,22 +71,30 @@ def _insert_notification(
     database: Any,
     *,
     event_id: str,
-    graph_id: str,
+    graph_id: str | None,
     at: int,
     edge: str = "edge",
+    kind: str = "turn",
+    plan_json: str | None = None,
 ) -> None:
+    resolved_plan = (
+        plan_json
+        if plan_json is not None or graph_id is None
+        else json.dumps({"graphId": graph_id})
+    )
     database.execute(
         "INSERT INTO notifications"
         "(event_id,edge,kind,recipient,text,sender,at,plan_json) "
-        "VALUES (?,?,'turn',?,?,?, ?,?)",
+        "VALUES (?,?,?,?,?,?,?,?)",
         (
             event_id,
             edge,
+            kind,
             OWNER,
-            f"notification for {graph_id}",
+            f"notification for {graph_id or event_id}",
             OWNER,
             at,
-            json.dumps({"graphId": graph_id}),
+            resolved_plan,
         ),
     )
 
@@ -260,10 +268,6 @@ def _bare_authority(database: Path) -> PacGraphAuthority:
     return authority
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="card af23508b: legacy scan applies LIMIT 128 before dead-row filtering",
-)
 def test_legacy_delivery_scan_returns_row_after_dead_prefix(tmp_path: Path) -> None:
     """Dead shared-table rows must not starve a later legacy delivery."""
 
@@ -274,6 +278,172 @@ def test_legacy_delivery_scan_returns_row_after_dead_prefix(tmp_path: Path) -> N
 
     at_n, at_4n = at_scales(delivered, 40)
     assert at_n and at_4n
+
+
+def test_legacy_delivery_scan_returns_plan_json_only_row_behind_dead_prefix(
+    tmp_path: Path,
+) -> None:
+    """Plan-only rows behind >128 dead and non-object rows stay selectable in order."""
+
+    database_path = tmp_path / "plan-only.sqlite3"
+    store = PacGraphStore(database_path)
+    database = store.write()
+    _insert_graph(database, "123")
+    for index in range(130):
+        graph_id = f"wf-dead-{index:04d}"
+        _insert_graph(database, graph_id, workflow=True, closed=True)
+        _insert_notification(
+            database,
+            event_id=f"wf-dead-{index:04d}",
+            graph_id=graph_id,
+            at=index,
+            edge=f"dead-{index:04d}",
+        )
+    non_selectable_plans = [
+        ("missing-graph", json.dumps({"graphId": "no-such-graph"})),
+        ("null-plan", None),
+        ("json-null", "null"),
+        ("json-array", "[1, 2]"),
+        ("json-number", "123"),
+        ("non-string-graph-id", json.dumps({"graphId": 123})),
+        ("empty-object", "{}"),
+    ]
+    for offset, (event_id, plan_json) in enumerate(non_selectable_plans, start=130):
+        _insert_notification(
+            database,
+            event_id=event_id,
+            graph_id=None,
+            at=offset,
+            edge="dead",
+            plan_json=plan_json,
+        )
+    _insert_graph(database, "plan-only-live")
+    _insert_notification(
+        database,
+        event_id="plan-only-event",
+        graph_id="plan-only-live",
+        at=200,
+        edge="plan-only",
+    )
+    _insert_graph(database, "flag-only-live")
+    database.execute(
+        "INSERT INTO flag_events"
+        "(event_id,graph_id,version,node_id,action,actor,at) "
+        "VALUES ('flag-only-event','flag-only-live',1,'node','set',?,201)",
+        (OWNER,),
+    )
+    _insert_notification(
+        database,
+        event_id="flag-only-event",
+        graph_id=None,
+        at=201,
+        edge="flag-only",
+        plan_json=None,
+    )
+    database.commit()
+    store.close()
+
+    rows = _bare_authority(database_path)._scan_deliveries()
+    assert [(row.graph_id, row.event_id, row.edge) for row in rows] == [
+        ("plan-only-live", "plan-only-event", "plan-only"),
+        ("flag-only-live", "flag-only-event", "flag-only"),
+    ]
+
+
+def test_legacy_delivery_scan_skips_malformed_plan_json_without_aborting(
+    tmp_path: Path,
+) -> None:
+    """Malformed plan_json in an unindexed store does not abort scanning later rows."""
+
+    database_path = tmp_path / "malformed-plan.sqlite3"
+    store = PacGraphStore(database_path)
+    database = store.write()
+    for index_name in (
+        "notifications_graph_pending",
+        "notifications_graph_retryable",
+        "notifications_tick_alert",
+    ):
+        database.execute(f"DROP INDEX IF EXISTS {index_name}")
+    _insert_notification(
+        database,
+        event_id="malformed-only",
+        graph_id=None,
+        at=1,
+        edge="bad",
+        plan_json="{not-json",
+    )
+    _insert_graph(database, "flag-backed")
+    database.execute(
+        "INSERT INTO flag_events"
+        "(event_id,graph_id,version,node_id,action,actor,at) "
+        "VALUES ('flag-with-bad-plan','flag-backed',1,'node','set',?,2)",
+        (OWNER,),
+    )
+    _insert_notification(
+        database,
+        event_id="flag-with-bad-plan",
+        graph_id=None,
+        at=2,
+        edge="flag",
+        plan_json="{not-json",
+    )
+    _insert_graph(database, "after-malformed")
+    _insert_notification(
+        database,
+        event_id="valid-after-bad",
+        graph_id="after-malformed",
+        at=3,
+        edge="ok",
+    )
+    database.commit()
+    store.close()
+
+    rows = _bare_authority(database_path)._scan_deliveries()
+    assert [(row.graph_id, row.event_id) for row in rows] == [
+        ("flag-backed", "flag-with-bad-plan"),
+        ("after-malformed", "valid-after-bad"),
+    ]
+
+
+def test_legacy_delivery_scan_selects_closed_graph_actor_alert_only(
+    tmp_path: Path,
+) -> None:
+    """Closed legacy graphs keep only actor_alert; workflow alerts stay excluded."""
+
+    database_path = tmp_path / "closed-kinds.sqlite3"
+    store = PacGraphStore(database_path)
+    database = store.write()
+    for index in range(130):
+        graph_id = f"wf-closed-{index:04d}"
+        _insert_graph(database, graph_id, workflow=True, closed=True)
+        _insert_notification(
+            database,
+            event_id=f"wf-closed-{index:04d}",
+            graph_id=graph_id,
+            at=index,
+            edge=f"wf-{index:04d}",
+            kind="actor_alert" if index == 0 else "turn",
+        )
+    _insert_graph(database, "legacy-closed", closed=True)
+    for offset, kind in enumerate(
+        ("turn", "withdraw", "overdue", "launch_failed", "actor_alert"),
+        start=200,
+    ):
+        _insert_notification(
+            database,
+            event_id=f"closed-{kind}",
+            graph_id="legacy-closed",
+            at=offset,
+            edge=kind,
+            kind=kind,
+        )
+    database.commit()
+    store.close()
+
+    rows = _bare_authority(database_path)._scan_deliveries()
+    assert [(row.graph_id, row.event_id, row.kind) for row in rows] == [
+        ("legacy-closed", "closed-actor_alert", "actor_alert"),
+    ]
 
 
 def test_legacy_delivery_scan_rows_stay_bounded(

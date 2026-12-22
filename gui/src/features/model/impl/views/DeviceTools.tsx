@@ -51,7 +51,8 @@ function ToolRow({ tool, row, port, recheck, checking }: {
   </div>;
 }
 
-export function DeviceTools({ api, engine, method = 'api-key', compact = true, onCount }: {
+export function DeviceTools({ api, engine, method = 'api-key', compact = true, onCount, magpieOnly = false }: {
+  magpieOnly?: boolean;
   compact?: boolean; onCount?: (installed: number | null) => void;
   api: ProviderAccountsApi; engine?: Engine; method?: 'api-key' | 'subscription';
 }) {
@@ -65,7 +66,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
   const chosen = intent.method === method ? intent.provider : '';
   const choose = (provider: string) => setIntent({ method, provider });
   const native = engine === 'agy' && !gateway;
-  const required: Tool[] = native ? ['agy'] : engine ? ['magpie', engine] : tools;
+  const required: Tool[] = native ? ['agy'] : engine ? ['magpie', engine] : magpieOnly ? ['magpie'] : tools;
   const recheck = () => { setChecking(true); setApproved(false); setRevision(n => n + 1); };
   useEffect(() => {
     if (!port) return;
@@ -82,7 +83,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
         }
         if (stale) return;
       }
-      if (!engine && onCount) {
+      if (!engine && !magpieOnly && onCount) {
         const known = tools.every(t => next[t]?.state === 'installed' || next[t]?.state === 'missing');
         onCount(known ? tools.filter(t => next[t]?.state === 'installed').length : null);
       }
@@ -91,7 +92,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
     }
     void read();
     return () => { stale = true; };
-  }, [engine, port, revision, native, onCount]);
+  }, [engine, port, revision, native, onCount, magpieOnly]);
   if (!port) return null;
   const ready = (tool: Tool) => rows[tool]?.state === 'installed' && rows[tool]?.compatibility !== 'unsupported';
   const blocked = required.filter(t => !ready(t));
@@ -131,7 +132,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
             <p>继续访问模型服务商时，daemon 会按需注册或启动当前用户的 Magpie 服务。</p>
             <Button onClick={() => setApproved(true)}>允许并读取服务商</Button>
           </div>}
-      </> : <>
+      </> : magpieOnly ? render('magpie') : <>
         <h2 className="user-settings__heading">模型网关</h2>
         <div className="device-tools__group">{render('magpie')}</div>
         <h2 className="user-settings__heading">Harness</h2>

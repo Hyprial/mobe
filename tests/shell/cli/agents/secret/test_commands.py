@@ -122,7 +122,7 @@ def test_a3_missing_key_refuses_write_and_redacts_read_fingerprints(
         "DOOR_PIN",
         "--no-validate",
         "--json",
-        input="9182\n",
+        input="Q9!z\n",
     )
     assert written.exit_code == 0
     store = _store(secret_home)
@@ -155,7 +155,7 @@ def test_a3_missing_key_refuses_write_and_redacts_read_fingerprints(
         event["fingerprint"] == "unavailable"
         for event in json.loads(history.stdout)["events"]
     )
-    assert "9182" not in listed.stdout + history.stdout
+    assert "Q9!z" not in listed.stdout + history.stdout
 
     store.key_path.write_bytes(b"x" * 32)
     store.key_path.chmod(0o600)
@@ -175,7 +175,7 @@ def test_a3_missing_key_refuses_write_and_redacts_read_fingerprints(
     mismatch_error = json.loads(mismatch.stdout)
     assert mismatch_error["code"] == "FINGERPRINT_UNAVAILABLE"
     assert "key_mismatch" in mismatch.stdout
-    assert store.get("door", "DOOR_PIN").value == "9182"
+    assert store.get("door", "DOOR_PIN").value == "Q9!z"
 
 
 def test_a3_history_flags_and_redacts_legacy_plaintext_tail(
@@ -197,7 +197,7 @@ def test_a3_history_flags_and_redacts_legacy_plaintext_tail(
               at_ms, actor, via, action, service, field, fingerprint, result
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (2, "user:owner", "cli", "set", "door", "DOOR_PIN", "len=4,tail=9182", "ok"),
+            (2, "user:owner", "cli", "set", "door", "DOOR_PIN", "len=4,tail=Q9!z", "ok"),
         )
 
     history = _invoke("history", "--agent", "worker", "--json")
@@ -207,7 +207,7 @@ def test_a3_history_flags_and_redacts_legacy_plaintext_tail(
     assert set_events[0]["fingerprintKind"] == "legacy_sha"
     assert set_events[1]["fingerprint"] == "unavailable"
     assert set_events[1]["fingerprintKind"] == "legacy_plaintext_tail"
-    assert "9182" not in history.stdout
+    assert "Q9!z" not in history.stdout
 
 
 def test_acceptance_7_unknown_service_refuses_without_override_and_counts_override(

@@ -119,6 +119,7 @@ def _directory_host(replicas: dict[str, object]) -> SimpleNamespace:
         _deferred_supplier_online=set(),
         _holders={"space-1": {"node-peer"}},
         _replicas=replicas,
+        _meshes=dict(replicas),
         _supplier_online=lambda _peer: True,
         _supplier_sync_effects=lambda _peer: [],
     )

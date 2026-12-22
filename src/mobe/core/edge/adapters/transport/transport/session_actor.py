@@ -351,6 +351,8 @@ DEFAULT_CALLBACK_PER_TOKEN_CAPACITY = 512
 
 
 class TransportSessionAuthority(SessionRecoveryMixin):
+    _recovery_notice, _refresh_payloads = RecoverCallbacks, (Reconfigure, RefreshCallbacks)
+
     def __init__(
         self, session, *, capacity=256, timeout=65.0,
         callback_capacity=DEFAULT_CALLBACK_PER_TOKEN_CAPACITY,
@@ -404,7 +406,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         self._callbacks_complete = True
         self._generation_rejected = False
         self._native_overflow_seen = 0
-        self._recover_after = 0.0
+        self._init_recovery_state()
         if scheduler is not None:
             self._recovery_scheduler = scheduler
             self._owns_scheduler = False
@@ -452,10 +454,12 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 actor_host=host,
             )
             self._callback_pool = callback_pool
+            self._install_native_rebuild_hook()
         except BaseException as error:
             # No constructor result exists for the application to close.
             # Effect lanes are still idle, so settle them before the actor.
             for resource, close in (
+                ("native rebuild hook", self._unhook_native_rebuild),
                 ("callback pool", None if callback_pool is None else lambda: callback_pool.close(5.0)),
                 ("control lane", None if control is None else control.close),
                 ("data lane", None if data is None else data.close),
@@ -546,7 +550,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         if isinstance(event, SessionCommand):
             self._deferred.append(event)
         elif isinstance(event, RecoverCallbacks):
-            pass
+            self._handle_recovery_notice()
         elif isinstance(event, EffectCompleted):
             command = self._active.pop(event.operation_id, None)
             if command is None:
@@ -559,14 +563,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             payload = command.payload
             completion_hooks: tuple[str, ...] = ()
             if isinstance(payload, (Reconfigure, RefreshCallbacks)):
-                with self._guard:
-                    self._callbacks_complete = (
-                        event.error is None and not self._generation_rejected
-                    )
-                    if self._callbacks_complete:
-                        completion_hooks = tuple(self._completion_hooks)
-                if not self._callbacks_complete:
-                    self._schedule_recovery()
+                completion_hooks = self._on_refresh_settled(event.error)
             if event.error is None:
                 if isinstance(payload, Declare):
                     self._declarations[payload.token] = payload
@@ -605,31 +602,13 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             raise TypeError("unsupported transport command")
         self._pump()
 
-    def _schedule_recovery(self):
-        if not self._recovery_allowed():
-            # A closed/degraded session needs a native reopen, not a
-            # once-a-second callback refresh that can never succeed.
-            return
-        with self._guard:
-            now = time.monotonic()
-            if self._closing or self._recover_after > now:
-                return
-            self._recover_after = now + 1.0
-            generation = self._generation
-        self._recovery_scheduler.schedule(
-            "callback-history",
-            generation,
-            1.0,
-            lambda _generation: self._cell.tell(RecoverCallbacks()),
-        )
-
     def _pump(self):
         if not self._deferred and not self._active and not self._barrier:
             with self._guard:
                 if (
                     not self._closing
                     and not self._callbacks_complete
-                    and time.monotonic() >= self._recover_after
+                    and self._refresh_due()
                     and len(self._pending) < self._capacity
                 ):
                     command = SessionCommand(uuid4().hex, RefreshCallbacks())
@@ -902,6 +881,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             # a callback may be awaiting an I/O command admitted before close.
             with self._guard:
                 self._closing = True
+            self._cancel_recovery()
             self._callback_pool.close_admission()
             if not self._callback_pool.drain(
                 max(0.0, deadline - time.monotonic())

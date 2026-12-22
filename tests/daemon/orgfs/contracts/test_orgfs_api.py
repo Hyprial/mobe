@@ -206,6 +206,7 @@ def test_space_status_is_the_one_status_type() -> None:
         "holders_online",
         "content_pending",
         "rejected_updates",
+        "sync_blocked",
     )
     assert inspect.signature(OrgFs.status).return_annotation in (SpaceStatus, "SpaceStatus")
     assert not hasattr(coordinator, "StateSpaceStatus")

@@ -68396,6 +68396,34 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "ORGFS_SPACES_FULL"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spaceId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "invalid-argument"
                         },
                         "data": {
@@ -70836,6 +70864,37 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "enum": [
+                                "discovery",
+                                "token",
+                                "mailbox",
+                                "local-state",
+                                "daemon"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "enum": [
+                                "timeout",
+                                "unreachable",
+                                "refused",
+                                "invalid-response",
+                                "unavailable",
+                                "unexpected"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -71605,6 +71664,34 @@
                           },
                           "required": [
                             "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORGFS_SPACES_FULL"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spaceId"
                           ],
                           "type": "object"
                         },
@@ -77744,6 +77831,34 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "ORGFS_SPACES_FULL"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spaceId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "invalid-argument"
                         },
                         "data": {
@@ -78607,6 +78722,34 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "ORGFS_SPACES_FULL"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spaceId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "no-holder-online"
                         },
                         "data": {
@@ -79430,6 +79573,37 @@
                       "properties": {
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "enum": [
+                                "discovery",
+                                "token",
+                                "mailbox",
+                                "local-state",
+                                "daemon"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "enum": [
+                                "timeout",
+                                "unreachable",
+                                "refused",
+                                "invalid-response",
+                                "unavailable",
+                                "unexpected"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -81446,6 +81620,34 @@
                             ]
                           },
                           "properties": {},
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORGFS_SPACES_FULL"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spaceId"
+                          ],
                           "type": "object"
                         },
                         "message": {
@@ -86019,6 +86221,34 @@
                             ]
                           },
                           "properties": {},
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORGFS_SPACES_FULL"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spaceId"
+                          ],
                           "type": "object"
                         },
                         "message": {
@@ -98719,6 +98949,7 @@
                       "holders_online": [],
                       "rejected_updates": 0,
                       "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+                      "sync_blocked": null,
                       "synced": null
                     }
                   ],
@@ -98740,6 +98971,13 @@
                     "space_id": {
                       "type": "string"
                     },
+                    "sync_blocked": {
+                      "enum": [
+                        "registrations-full",
+                        "bind-failed",
+                        null
+                      ]
+                    },
                     "synced": {
                       "type": [
                         "boolean",
@@ -98752,7 +98990,8 @@
                     "synced",
                     "holders_online",
                     "content_pending",
-                    "rejected_updates"
+                    "rejected_updates",
+                    "sync_blocked"
                   ],
                   "type": "object"
                 }
@@ -99471,6 +99710,7 @@
               "holders_online": [],
               "rejected_updates": 0,
               "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+              "sync_blocked": null,
               "synced": null
             }
           },
@@ -174061,6 +174301,22 @@
           "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
         },
         {
+          "code": "ORGFS_SPACES_FULL",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "spaceId"
+            ],
+            "type": "object"
+          },
+          "description": "this device already syncs as many spaces as its transport can hold"
+        },
+        {
           "code": "invalid-argument",
           "dataSchema": {
             "additionalProperties": false,
@@ -175584,8 +175840,38 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": "the mailbox service is unavailable"
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "enum": [
+                  "discovery",
+                  "token",
+                  "mailbox",
+                  "local-state",
+                  "daemon"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "timeout",
+                  "unreachable",
+                  "refused",
+                  "invalid-response",
+                  "unavailable",
+                  "unexpected"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this device's mailbox records, and daemon is an unexpected error; no data means the service is not configured"
         },
         {
           "code": "ORG_REQUEST_AUTHORITY_CHANGED",
@@ -176007,6 +176293,22 @@
             "type": "object"
           },
           "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
+        },
+        {
+          "code": "ORGFS_SPACES_FULL",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "spaceId"
+            ],
+            "type": "object"
+          },
+          "description": "this device already syncs as many spaces as its transport can hold"
         },
         {
           "code": "no-holder-online",
@@ -179852,6 +180154,22 @@
           "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
         },
         {
+          "code": "ORGFS_SPACES_FULL",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "spaceId"
+            ],
+            "type": "object"
+          },
+          "description": "this device already syncs as many spaces as its transport can hold"
+        },
+        {
           "code": "invalid-argument",
           "dataSchema": {
             "additionalProperties": false,
@@ -180486,6 +180804,22 @@
           "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
         },
         {
+          "code": "ORGFS_SPACES_FULL",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "spaceId"
+            ],
+            "type": "object"
+          },
+          "description": "this device already syncs as many spaces as its transport can hold"
+        },
+        {
           "code": "no-holder-online",
           "dataSchema": {
             "additionalProperties": false,
@@ -181001,8 +181335,38 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": "the mailbox service is unavailable"
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "enum": [
+                  "discovery",
+                  "token",
+                  "mailbox",
+                  "local-state",
+                  "daemon"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "timeout",
+                  "unreachable",
+                  "refused",
+                  "invalid-response",
+                  "unavailable",
+                  "unexpected"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this device's mailbox records, and daemon is an unexpected error; no data means the service is not configured"
         },
         {
           "code": "RATE_LIMITED",
@@ -182508,6 +182872,22 @@
             "type": "object"
           },
           "description": "orgfs runtime error"
+        },
+        {
+          "code": "ORGFS_SPACES_FULL",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "spaceId"
+            ],
+            "type": "object"
+          },
+          "description": "this device already syncs as many spaces as its transport can hold"
         }
       ],
       "httpBinding": {
@@ -185411,6 +185791,22 @@
             "type": "object"
           },
           "description": "orgfs runtime error"
+        },
+        {
+          "code": "ORGFS_SPACES_FULL",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "spaceId"
+            ],
+            "type": "object"
+          },
+          "description": "this device already syncs as many spaces as its transport can hold"
         }
       ],
       "httpBinding": {
@@ -194049,6 +194445,13 @@
           "space_id": {
             "type": "string"
           },
+          "sync_blocked": {
+            "enum": [
+              "registrations-full",
+              "bind-failed",
+              null
+            ]
+          },
           "synced": {
             "type": [
               "boolean",
@@ -194061,7 +194464,8 @@
           "synced",
           "holders_online",
           "content_pending",
-          "rejected_updates"
+          "rejected_updates",
+          "sync_blocked"
         ],
         "type": "object"
       },
@@ -194082,6 +194486,7 @@
             "holders_online": [],
             "rejected_updates": 0,
             "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+            "sync_blocked": null,
             "synced": null
           }
         },

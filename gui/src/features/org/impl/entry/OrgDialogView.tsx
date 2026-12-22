@@ -41,7 +41,8 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
 
 export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
-    onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable } = controller;
+    onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable,
+    verifiedInvite, inviteWaiting, onStopWaiting } = controller;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (preview) title.current?.focus();
@@ -56,7 +57,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const existing = request ? controller.existingMembership : null;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
   const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
-  const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : '核对组织';
+  const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : verifiedInvite ? ORG_COPY.joinOrg : '核对组织';
   return (
     <Dialog
       open
@@ -83,23 +84,29 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           onSubmit();
         }}
       >
-        <Field label={fieldLabel} htmlFor={fieldId} error={fieldError ?? undefined}>
-          <input
-            id={fieldId}
-            className="org-dialog__input"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={placeholder}
-            type={mode === 'join' ? 'password' : 'text'}
-            value={draft}
-            disabled={busy || joined !== null}
-            onChange={(event) => onDraft(event.target.value)}
-          />
-        </Field>
+        {joined && !request ? null : (
+          <Field label={fieldLabel} htmlFor={fieldId} error={fieldError ?? undefined}>
+            <input
+              id={fieldId}
+              className="org-dialog__input"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={placeholder}
+              type={mode === 'join' ? 'password' : 'text'}
+              value={draft}
+              disabled={busy || joined !== null}
+              onChange={(event) => onDraft(event.target.value)}
+            />
+          </Field>
+        )}
+        {verifiedInvite ? <Notice><span id={inviteHintId}>
+          {controller.accountName ? <>当前账号 <bdi>{controller.accountName}</bdi>。</> : null}{ORG_COPY.inviteProofSharing}
+        </span></Notice> : null}
         {preview ? (
           <div className="org-dialog__preview">
             <h3 ref={title} tabIndex={-1}>
               核对组织 <bdi>{preview.name}</bdi>
+              <span>当前账号 <bdi>{controller.accountName}</bdi></span>
               <span>目录 ID <bdi dir="ltr">{preview.spaceId}</bdi></span>
             </h3>
             {controller.deviceOnly ? (
@@ -121,21 +128,29 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
             </Button>
           </div>
         ) : joined ? (
-          <Button type="button" variant="primary" onClick={onClose}>完成</Button>
+          <>
+            {!request ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
+            <Button type="button" variant="primary" onClick={onClose}>完成</Button>
+          </>
+        ) : inviteWaiting ? (
+          <Button type="button" variant="secondary" onClick={onStopWaiting}>停止等待</Button>
         ) : !checkUnavailable && !requestUnknown && (request || !pending) ? (
-          <Button type="submit" variant="primary" loading={busy || checking} disabled={existing !== null || waiting || cooldown > 0 || checking}>
+          <Button type="submit" variant="primary" loading={busy || checking}
+            aria-describedby={verifiedInvite ? inviteHintId : undefined}
+            disabled={existing !== null || waiting || cooldown > 0 || checking}>
             {submitLabel}
           </Button>
         ) : null}
-        {mode === 'join' && !busy ? (
+        {mode === 'join' && !busy && !joined ? (
           <Button type="button" variant="secondary" onClick={onClose}>取消</Button>
         ) : null}
       </form>
+      {inviteWaiting ? <Notice role="status">{ORG_COPY.inviteWait}</Notice> : null}
       {request && busy ? <Notice>{ORG_COPY.requestJoining}</Notice> : null}
       {!create && progress ? (
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />
       ) : null}
-      {joined ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
+      {request && joined ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
       {existing !== null ? (
         <Notice role="status">本机组织列表显示你已加入「<bdi>{existing}</bdi>」，无需重复申请。</Notice>
       ) : pending || outcome ? (
@@ -166,9 +181,10 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
 }
 
 /** The `org-dialog` modal wired to the shell. */
-export function OrgDialogScreen({ shell, initialMode }: {
+export function OrgDialogScreen({ shell, accountName, initialMode }: {
   readonly shell: OrgEntryShell;
+  readonly accountName: string | null;
   readonly initialMode?: OrgDialogMode;
 }) {
-  return <OrgDialogView controller={useOrgDialog(shell, initialMode)} />;
+  return <OrgDialogView controller={useOrgDialog(shell, accountName, initialMode)} />;
 }

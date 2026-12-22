@@ -9,11 +9,27 @@ from the previous name and the new one equals the renamed derivation.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
+import sqlite3
+import threading
+import time
+
 import pytest
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage, InboxAuthorityTimeout, InboxAuthorityUnavailable, SubmissionResult
+from mobe.core.domain.messaging.inbox.actor import DeliveryCustodyCoordinator
+from mobe.core.domain.messaging.inbox.authority import DeliveryCustodyFacade
+from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
+from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
+
+from tests.daemon.delivery.custody.coordinator.support import (
+    _Events,
+    _actor_host,
+    _close as _close_coordinator,
+    _wait_until,
+)
 
 from ..support import (
     CANONICAL,
@@ -123,6 +139,122 @@ def test_failed_lark_reply_keeps_original_pending_without_ack(
     assert len(inbox.submitted) == 1
     assert inbox.acks == []
     assert inbox.pending_messages(official_address(app)) != ()
+
+
+def test_lark_reply_locked_receipt_read_stays_pending_and_retries_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = _Events()
+    client_entered = threading.Event()
+    client_release = threading.Event()
+    deliveries: list[str] = []
+
+    class ReplyClient:
+        def reply_online(self, _adapter: str) -> bool:
+            return True
+
+        def deliver_reply(self, _adapter: str, delivery: object) -> bool:
+            client_entered.set()
+            assert client_release.wait(10.0)
+            deliveries.append(str(getattr(delivery, "delivery_id")))
+            return True
+
+    client = ReplyClient()
+    database = tmp_path / "inbox.sqlite3"
+    coordinator = DeliveryCustodyCoordinator(
+        database,
+        LarkReplyBridgeTransport(MemoryDeliveryTransport(), client),
+        events,
+        actor_host=_actor_host(),
+    )
+    durable = DeliveryCustodyFacade(coordinator, database)
+    impatient = DeliveryCustodyFacade(coordinator, database, timeout=0.05)
+    reads = impatient._reads.submission_result
+    locked = threading.Event()
+    locked.set()
+
+    def locked_read(correlation: str, message_id: str):
+        if locked.is_set():
+            raise sqlite3.OperationalError("database is locked")
+        return reads(correlation, message_id)
+
+    impatient._reads.submission_result = locked_read
+    submit_calls = 0
+
+    class InboxProxy:
+        def __getattr__(self, name: str):
+            return getattr(durable, name)
+
+        def submit(self, message: InboxMessage, **kwargs: object) -> SubmissionResult:
+            nonlocal submit_calls
+            submit_calls += 1
+            return (impatient if submit_calls == 1 else durable).submit(
+                message, **kwargs
+            )
+
+        def close(self) -> None:
+            return None
+
+        def shutdown(self) -> None:
+            return None
+
+    try:
+        inbox = InboxProxy()
+        app = application(tmp_path, inbox)
+        address = register_member(app)
+        original = replace(
+            pending_message(),
+            sender="adapter:lark:e2e",
+            recipient=address,
+            created_at_ms=time.time_ns() // 1_000_000,
+        )
+        assert durable.receive(original).acknowledged
+        assert durable.pending_messages(address) == (original,)
+        request = {
+            "actor": "alice",
+            "sessionRef": "session-1",
+            "messageId": original.message_id,
+            "message": "locked reply",
+            "summary": "locked reply",
+        }
+
+        logged: list[tuple[object, object]] = []
+        monkeypatch.setattr(
+            app,
+            "_log",
+            lambda _level, _source, event, **fields: logged.append(
+                (event, fields.get("failure"))
+            ),
+        )
+        first = app.handle("message.reply", request)
+        locked.clear()
+        assert first["code"] == "REPLY_SETTLEMENT_PENDING"
+        assert first["retryable"] is True
+        assert (
+            "harness.reply.receipt_read_failed",
+            "receipt read failed: OperationalError: database is locked",
+        ) in logged
+        assert durable.pending_messages(address, now_ms=10) == (original,)
+        assert client_entered.wait(5.0)
+
+        client_release.set()
+        _wait_until(
+            lambda: getattr(
+                durable.reply_submission_result(str(first["replyMessageId"])), "queued", True
+            )
+            is False,
+            timeout=5.0,
+        )
+        retried = app.handle("message.reply", request)
+
+        assert retried["replied"] is True
+        assert retried["acknowledged"] is True
+        assert retried["queued"] is False
+        assert deliveries == [first["replyMessageId"]]
+        assert submit_calls == 2
+    finally:
+        client_release.set()
+        _close_coordinator(coordinator, events)
 
 
 def test_lark_reply_retry_returns_settled_receipt_after_background_ack(
