@@ -8,7 +8,9 @@ import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 
-from .support import Node, seed, wait_until
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import spaces_full
+
+from .support import Native, Node, seed, wait_until
 
 
 @pytest.mark.parametrize(("declarations", "stored"), [(1024, 448), (80, 12), (70, 6), (84, 3)])
@@ -96,5 +98,71 @@ def test_a_purged_id_is_refused_before_anything_is_reserved_or_written(tmp_path:
         assert node.runtime._room_reserved == set()  # noqa: SLF001
         assert not (node.state_dir / "orgfs" / "spaces" / space).exists()
         assert node.runtime.facade.spaces() == ()
+    finally:
+        node.close()
+
+
+class _BlobHandlerRefused(Native):
+    """The transport refuses the node's block handler until ``refusing`` is cleared."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refusing = True
+
+    def _handler(self, key: str, *args: object, **kwargs: object) -> object:
+        if self.refusing and "blob" in str(key):
+            raise RuntimeError("the transport refused the handler")
+        return self._declare(key, *args, **kwargs)
+
+    declare_query_handler = declare_queryable = _handler
+
+
+def _listed_and_bound(node: Node) -> tuple[int, int]:
+    return len(node.runtime.facade.spaces()), len(node.runtime._meshes)  # noqa: SLF001
+
+
+def test_creations_keep_their_room_while_the_node_handlers_are_missing(tmp_path: Path) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=70, native=wire)
+    try:
+        node.bind()
+        assert not node.runtime._node_queries.ready  # noqa: SLF001
+        outcomes = []
+        for index in range(3):
+            try:
+                space = node.create(f"space-{index}")
+            except OrgFsError as error:
+                outcomes.append(error.code)
+                continue
+            wait_until(lambda space=space: node.runtime._sync_blocked(space) is not None)  # noqa: SLF001
+            outcomes.append("created")
+        assert outcomes == ["created", spaces_full("x").code, spaces_full("x").code]
+        wire.refusing = False
+        node.runtime._start_missing_syncs()  # noqa: SLF001 - what maintenance does
+        wait_until(lambda: _listed_and_bound(node) == (1, 1))
+        assert node.runtime._room_reserved == set()  # noqa: SLF001
+        for index in range(64):
+            node.transport.subscribe(f"other/{index}", lambda _sample: None)
+    finally:
+        node.close()
+    again = Node(tmp_path.resolve(), declarations=70)
+    try:
+        again.bind()
+        assert _listed_and_bound(again) == (1, 1)
+        for index in range(64):
+            again.transport.subscribe(f"other/{index}", lambda _sample: None)
+    finally:
+        again.close()
+
+
+def test_without_node_handlers_only_the_room_they_leave_is_counted(tmp_path: Path) -> None:
+    wire = _BlobHandlerRefused()
+    node = Node(tmp_path.resolve(), declarations=69, native=wire)
+    try:
+        node.bind()
+        with pytest.raises(OrgFsError) as refused:
+            node.create("first")
+        assert refused.value.code == spaces_full("x").code
+        assert _listed_and_bound(node) == (0, 0)
     finally:
         node.close()

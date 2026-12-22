@@ -55,6 +55,8 @@ _MESSAGES: Final = {
     UNAVAILABLE: "the space cannot be served now",
 }
 
+NODE_HANDLERS: Final = 2
+
 Frames = Iterable[tuple[str, bytes]]
 FindSpace = Callable[[str], StateSpaceSync | str]
 
@@ -74,6 +76,7 @@ class NodeQueries:
         self._state = Condition(Lock())
         self._attempt: object | None = None
         self._registrations: list[Registration] = []
+        self._declared = 0
         self._opening = False
         self._ready = False
         self._closing = False
@@ -84,6 +87,13 @@ class NodeQueries:
     def ready(self) -> bool:
         with self._state:
             return self._ready
+
+    @property
+    def missing(self) -> int:
+        """How many of the two handlers still need a declaration."""
+
+        with self._state:
+            return 0 if self._ready else NODE_HANDLERS - self._declared
 
     def open(self, session: TransportSession) -> bool:
         """Declare both handlers unless they are declared; answer whether they are."""
@@ -101,6 +111,8 @@ class NodeQueries:
                 (self._keys.orgfs_blob_any(), self._answer_blob),
             ):
                 declared.append(session.declare_query_handler(key, self._handler(attempt, answer)))
+                with self._state:
+                    self._declared = len(declared)
         except Exception as error:  # noqa: BLE001 - maintenance declares again
             failure = error
         with self._state:
@@ -113,6 +125,7 @@ class NodeQueries:
             self._retire(declared)
         with self._state:
             self._opening = False
+            self._declared = 0
             self._ready = opened
             report = failure is not None and not self._failing
             self._failing = failure is not None

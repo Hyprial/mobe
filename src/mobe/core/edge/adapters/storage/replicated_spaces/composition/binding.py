@@ -27,10 +27,13 @@
 #   does not see rebuild hooks, which the transport also counts; the
 #   directory holds one, so it is subtracted here.
 #   Declarations in progress and hooks of other owners are covered by the
-#   reserve.
+#   reserve.  The node's two query handlers count while they are missing
+#   (lead ruling r2 item 2), so a failed declaration frees no room for spaces.
 # - Checking and declaring are two steps.  A created or joining space keeps its
 #   room reserved until it is bound; a declaration that still finds the
 #   transport full leaves a complete, unbound space that maintenance retries.
+#   A new space that waits only for the node's handlers keeps its room until
+#   it is bound, retired or cleaned, so the next creation cannot take it.
 """Announce coalescing and bounded binding of spaces to the transport."""
 
 from __future__ import annotations
@@ -214,8 +217,9 @@ class RuntimeBinding:
         with self._resource_lock:
             bound = set(self._meshes)
         spaces = len(self._room_reserved - bound - {space_id}) + 1
+        missing = self._node_queries.missing
         return (
-            declarations - DIRECTORY_HOOKS - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
+            declarations - DIRECTORY_HOOKS - missing - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
             and callbacks - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
         )
 
@@ -240,7 +244,7 @@ class RuntimeBinding:
 
     def _may_bind(self, space_id: str) -> bool:
         if not self._node_queries.ready:
-            self._note_unbound(space_id, BIND_FAILED)
+            self._note_unbound(space_id, BIND_FAILED, keep_room=True)
             return False
         with self._room_lock:
             if self._has_room(space_id):
@@ -253,10 +257,13 @@ class RuntimeBinding:
         with self._room_lock:
             self._unbound.pop(space_id, None)
 
-    def _note_unbound(self, space_id: str, reason: str, error: Exception | None = None) -> None:
+    def _note_unbound(
+        self, space_id: str, reason: str, error: Exception | None = None, *, keep_room: bool = False,
+    ) -> None:
         """Remember why a space has no sync; one log line per reason."""
 
-        self.release_space_room(space_id)
+        if not keep_room:
+            self.release_space_room(space_id)
         with self._room_lock:
             known = self._unbound.get(space_id)
             self._unbound[space_id] = reason
