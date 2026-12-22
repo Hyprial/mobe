@@ -378,8 +378,9 @@ confirmation pair with the same binding and replay rules as destruction
 incarnation; execute accepts only the `operationId` and answers
 `PREVIEW_STALE` when the Agent changed, or when a reset would now remove other
 items than the preview listed). Execute checks the removals again after stopping
-the runtime, and a cell revision conflict during the write also returns
-`PREVIEW_STALE`. The preview lists `clears`
+the runtime. When the cell changes before the write, it reads and compares again:
+other edits are kept, changed removals return `PREVIEW_STALE`, and so does a cell
+that keeps changing. The preview lists `clears`
 (`harness`, `modelBindings`, `cwd`, `launchSpecs`, `harnessArgs`,
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
 `runtimeCapabilities`), led by `customDeny` and then `customAllow` when a
@@ -401,7 +402,7 @@ private and holds its own Git repository. A refusal (`INVALID_ARGUMENT`,
 no setting and leaves the `operationId` usable until it expires.
 It then stops the runtime and removes launch specs, rechecks the cell removals,
 clears stored model bindings, and resets the cell using the same cell revision
-as the recheck. The fresh cell has one harness member named by the Agent
+as the last recheck. The fresh cell has one harness member named by the Agent
 address, no `cell.entry`, and no harness kind, model or tool rules. Extra harness
 members are removed; adapter members stay with their data and connections, as
 do other cell params such as the responsibility. Finally, reset clears the

@@ -17,8 +17,10 @@
 #   listed: a custom rule or extra member that appeared since is refused the
 #   same way, so nothing is removed unseen; other cell edits do not matter.
 #   After the runtime stops, reset rechecks removals using the cell snapshot
-#   that supplies the update and its expected revision; a write-time revision
-#   conflict also requires a new preview.
+#   that supplies the update and its expected revision.  The daemon also writes
+#   cells itself (it seeds default rules), so a revision conflict reads and
+#   compares again; only changed removals, or a cell that keeps changing for
+#   ``CELL_ATTEMPTS`` reads, require a new preview.
 # - #1731 (2026-12-21): preview and result carry ``displayName`` with the
 #   meaning it has in ``agent.list`` (null when the owner set none), and list
 #   ``main`` as kept only for the main Agent.
@@ -43,6 +45,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from mobe.core.app.application.actors.cell_admin import adapter_members, check_agent_cell_update
@@ -54,6 +57,7 @@ CLEARED = ("customDeny", "customAllow", "harness", "modelBindings", "cwd", "laun
            "harnessArgs", "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
            "runtimeCapabilities")
 KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "adapters", "main")
+CELL_ATTEMPTS = 5
 SUMMARY = (
     "Stop this Agent and clear its harness, model and launch settings. "
     "Its address, name, memory, conversations and groups are kept."
@@ -66,6 +70,11 @@ def _late_stale() -> DaemonRequestError:
         "The reset did not finish because the Agent changed since the preview. "
         "The Agent may have been stopped. Run the preview again.",
     )
+
+
+def _revision_conflict(error: DaemonRequestError) -> bool:
+    return (error.code == ipc_errors.INVALID_ARGUMENT and isinstance(error.data, dict)
+            and {"expected", "current"} <= error.data.keys())
 
 
 def _refused(code: str, reason: str) -> DaemonRequestError:
@@ -183,12 +192,17 @@ class _AgentResetMixin:
     def _refuse_unready_reset(self, agent: Any) -> None:
         """Raise the reason a later step would fail, before any setting changes."""
 
-        update = self._cell_reset(agent, self._reset_cell(agent))
-        if update is not None:
-            try:
+        def check(cell: dict[str, Any] | None) -> None:
+            update = self._cell_reset(agent, cell)
+            if update is not None:
                 check_agent_cell_update(self, update)
-            except DaemonRequestError as error:
-                raise _refused(error.code, str(error)) from error
+
+        try:
+            self._on_current_cell(agent, check)
+        except DaemonRequestError as error:
+            if error.code == ipc_errors.PREVIEW_STALE:
+                raise
+            raise _refused(error.code, str(error)) from error
         domain = self._agent_session_domains.agent
         try:
             domain.prepare_workspace(agent.actor)
@@ -216,19 +230,26 @@ class _AgentResetMixin:
                 "kept": self._kept(agent)}
 
     def _reset_agent_cell(self, agent: Any, removed: dict[str, list[str]]) -> None:
-        cell = self._reset_cell(agent)
-        if _removed(agent, cell) != removed:
-            raise _late_stale()
-        update = self._cell_reset(agent, cell)
-        self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
-        if update is not None:
-            try:
+        def write(cell: dict[str, Any] | None) -> None:
+            if _removed(agent, cell) != removed:
+                raise _late_stale()
+            update = self._cell_reset(agent, cell)
+            self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
+            if update is not None:
                 self.agent_cell_update(update, trusted_message_origin="ipc")
+
+        self._on_current_cell(agent, write)
+
+    def _on_current_cell(self, agent: Any, step: Callable[[dict[str, Any] | None], None]) -> None:
+        """Run *step* on a fresh read of the cell, again when the cell changed under it."""
+
+        for _ in range(CELL_ATTEMPTS):
+            try:
+                return step(self._reset_cell(agent))
             except DaemonRequestError as error:
-                if (error.code == ipc_errors.INVALID_ARGUMENT and isinstance(error.data, dict)
-                        and {"expected", "current"} <= error.data.keys()):
-                    raise _late_stale() from error
-                raise
+                if not _revision_conflict(error):
+                    raise
+        raise _late_stale()
 
     def _kept(self, agent: Any) -> list[str]:
         absent = set() if agent.is_main else {"main"}

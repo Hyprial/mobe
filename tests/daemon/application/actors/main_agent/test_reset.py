@@ -65,7 +65,7 @@ def test_reset_clears_harness_settings_and_keeps_identity(app, monkeypatch):
                         lambda agent_id: cleared.append(agent_id) or clear(agent_id), raising=False)
     preview, result = reset(app, "worker")
     assert preview["main"] is False and preview["running"] is False
-    assert result["reset"] is True and stops == ["worker"] and cleared == [before.agent_id]
+    assert result["reset"] is True and stops == ["worker"] and set(cleared) == {before.agent_id}
     after = app.agents.require("worker")
     assert (after.uri, after.agent_id, after.entity_token) == (before.uri, before.agent_id, before.entity_token)
     assert after.display_name == "helper"
