@@ -39,13 +39,6 @@
     {"path":"src/mobe/core/edge/adapters/transport/transport/zenoh/transport.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.link_diagnostics","count":1},
     {"path":"src/mobe/core/edge/adapters/transport/transport/zenoh/transport.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.locks","count":1},
     {"path":"src/mobe/core/edge/adapters/transport/transport/zenoh/transport.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
-    {"path":"tests/conftest.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.config","count":1},
-    {"path":"tests/conftest.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.transport","count":1},
-    {"path":"tests/conftest.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
-    {"path":"tests/conftest.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
-    {"path":"tests/daemon/application/composition/wiring/test_application_wiring_ownership.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
-    {"path":"tests/daemon/application/startup/test_daemon_presence_diagnostics.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.presence","count":1},
-    {"path":"tests/daemon/outbox/lifecycle/test_outbox_final_attempt_wake.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.presence","count":1},
     {"path":"tests/daemon/pac/graphs/test_pac_graph_db_created_on_startup.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.config","count":1},
     {"path":"tests/daemon/pac/graphs/test_pac_graph_db_created_on_startup.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
     {"path":"tests/daemon/presence/test_presence_delete_reconcile.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh","count":2},
@@ -64,8 +57,8 @@
     {"path":"tests/daemon/transport/reconfigure/test_zenoh_reconfigure.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.transport","count":1},
     {"path":"tests/daemon/transport/reconfigure/test_zenoh_reconfigure.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
     {"path":"tests/daemon/transport/reconfigure/test_zenoh_reconfigure.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
-    {"path":"tests/daemon/transport/session/test_transport_session_actor.py","kind":"legacy-name","subject":"ZenohConfig","count":2},
-    {"path":"tests/daemon/transport/session/test_transport_session_actor.py","kind":"legacy-name","subject":"ZenohTransport","count":3},
+    {"path":"tests/daemon/transport/session/test_transport_session_actor.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
+    {"path":"tests/daemon/transport/session/test_transport_session_actor.py","kind":"legacy-name","subject":"ZenohTransport","count":2},
     {"path":"tests/daemon/transport/transport/test_link_diagnostics_matrix.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.link_diagnostics","count":1},
     {"path":"tests/daemon/transport/transport/test_zenoh_transport_lock.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh","count":1},
     {"path":"tests/daemon/transport/transport/test_zenoh_transport_lock.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.config","count":1},
@@ -87,9 +80,6 @@
     {"path":"tests/daemon/transport/zenoh/test_zenoh_session_status.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.transport","count":1},
     {"path":"tests/daemon/transport/zenoh/test_zenoh_session_status.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
     {"path":"tests/daemon/transport/zenoh/test_zenoh_session_status.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
-    {"path":"tests/integration/actor_preservation/delivery/test_actor_preserved_outbox_final_attempt_wake.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.presence","count":1},
-    {"path":"tests/support/user_cell/handoff_peer.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
-    {"path":"tests/support/user_cell/handoff_peer.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
-    {"path":"tests/tooling/e2e/test_peer_restart_relearn_timing.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.config","count":1}
+    {"path":"tests/integration/actor_preservation/delivery/test_actor_preserved_outbox_final_attempt_wake.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.presence","count":1}
   ]
 }
