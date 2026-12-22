@@ -5,13 +5,12 @@ import json
 import re
 from secrets import token_hex
 
-from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.domain.messaging.interface import RecordOutcomeUnknown
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 
 from ....history.receipts import operator_binding
 from .. import authority, seats
-from . import dialog, grammar, originals
+from . import dialog, grammar, originals, scope
 from .dialog import require
 from .wire import conversation
 
@@ -95,9 +94,7 @@ class Connection:
                    and target[:2] == (r.peer["owner"], r.peer["deviceId"])]
         require(len(matches) == 1)
         route, = matches
-        directory = app._published_chat_directory()
-        require(directory["orgDirectoryStatus"].get(route.org) == "ok" and seats.owns(app, route, target[0])
-                and peer._published(app, route, agent, incoming=True, targets=directory["targets"]))
+        require(seats.owns(app, route, target[0]) and scope.published(app, route, agent, incoming=True))
         return route, dict(user=user, agent=agent, generation=generation, org=self.org, device=app.node_id,
                            pin=route.pin, seat=seats.binding(route), conversation=conversation(user, agent))
 

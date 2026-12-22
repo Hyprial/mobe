@@ -11,6 +11,7 @@ from mobe.core.domain.cells.kinds.org.interface import read_org_name
 from mobe.core.domain.messaging.interface import (
     EVENT_RECEPTION, GroupLog, ReceptionSetting, SystemEvent, reception_setting,
 )
+from mobe.core.runtime.ports import StorageError
 from mobe.kernel import DaemonRequestError, canonical_user_uri, is_user_id_segment, member_actor_parts, parse_agent_uri
 
 from ... import requests
@@ -86,14 +87,58 @@ def _owner(app, read, manager):
         raise PermissionError
 
 
-def _verify(app, route, address):
+def _publisher(view, device, address):
+    """Only the authority's own verified Agent document can fill a partial directory."""
+    if not view or view.failed or view.binding.state != "verified":
+        return False
+    writer = canonical_user_uri(device["owner"])
+    uid = canonical_user_uri(device["uid"])
+    if view.binding.writer_of(uid) != writer or view.incomplete_for({writer}):
+        return False
+    agent_id = parse_agent_uri(address)[2]
+    matches = [row for row in view.cells if row.agent_id == agent_id and not row.cell.retired]
+    if len(matches) != 1 or agent_id in view.ambiguous:
+        return False
+    row, = matches
+    if row.writer != writer or row.cell.authority != uid:
+        return False
+    harnesses = {member.ref for member in row.cell.members if member.role == "harness"}
+    if "agent.device" in row.cell.params:
+        return row.cell.params["agent.device"] == device["deviceId"] and harnesses <= {address}
+    return harnesses == {address}
+
+
+def published(app, route, address, *, incoming):
+    """A complete roster and the exact authority device are required on both ends.
+
+    A new member's own Agent documents may not yet be indexed. Check the intended
+    publisher against one stable scan, never a name or a legacy inventory alone.
+    """
+    space = route.view["spaceId"]
+    cells = getattr(app, "current_cell_runtime", lambda: None)()
+    view = cells.org_agents(space) if cells else None
     directory = app._published_chat_directory()
+    if not peer._published(app, route, address, incoming=incoming, targets=directory["targets"]):
+        return False
+    status = directory["orgDirectoryStatus"].get(route.org)
+    if status == "ok":
+        return True
+    device = route.peer if incoming else route.local
+    if status != "partial" or not _publisher(view, device, address):
+        return False
+    try:
+        online = app._require_orgfs_runtime().status(space).holders_online
+    except (StorageError, DaemonRequestError, OSError, RuntimeError):
+        return False
+    return route.peer["deviceId"] in online and cells.org_agents(space) == view
+
+
+def _verify(app, route, address):
     if (route.local["owner"] != app.owner or route.local["deviceId"] != app.node_id
             or route.local["uid"] == route.peer["uid"] or route.peer["owner"] == app.owner
             or route.peer["deviceId"] == app.node_id or not is_user_id_segment(route.peer["uid"])
             or route.view.get("authorityDeviceId") != app.node_id or not seats.owns(app, route, app.owner)
-            or directory["orgDirectoryStatus"].get(route.org) != "ok"
-            or not peer._published(app, route, address, incoming=False, targets=directory["targets"])):
+            or not published(app, route, address, incoming=False)):
         raise PermissionError
     session = online(app, address)
     if not session:

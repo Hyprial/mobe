@@ -25,6 +25,7 @@ type Config = {
   multi?: boolean;
   self?: boolean;
   partial?: boolean;
+  unavailable?: boolean;
   old?: boolean;
   empty?: boolean;
   missing?: boolean;
@@ -60,7 +61,7 @@ function fixture(config: Config = {}) {
       orgs: scope.map(key => ({ id: key, name: '青禾组织', spaceId: 's1', kind: 'work', role: 'member',
         lifecycle: 'active', authorityDevice: false, ownerLabel: null, deviceCount: 2, parentId: null, tailnetId: 'desk' })),
       orgAgentDirectory: { [org]: [directory], other: [directory] },
-      orgAgentDirectoryStatus: { [org]: config.partial ? 'partial' : 'ok', other: 'ok' } },
+      orgAgentDirectoryStatus: { [org]: config.unavailable ? 'unavailable' : config.partial ? 'partial' : 'ok', other: 'ok' } },
     createGateway: () => createUnwiredGateway(),
   };
   const history: Page['entries'] = [];
@@ -169,7 +170,22 @@ describe('the verified private chat turn', () => {
     expect(requests('send')).toHaveLength(3);
   });
 
-  it.each([{ old: true }, { self: true }, { separate: true }, { partial: true }, { multi: true }])(
+  it.each(['ordinary', 'offered'] as const)('asks the daemon for a scoped check on partial listings (%s)', async outcome => {
+    const { view, requests, send } = fixture({ partial: true, fault: outcome === 'ordinary' ? 'ordinary' : undefined });
+    render(view());
+    await post(primary);
+    await waitFor(() => expect(requests('send')).toHaveLength(1));
+    if (outcome === 'ordinary') {
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(requests('displayed')).toHaveLength(0);
+    } else {
+      await screen.findByText(offer);
+      await waitFor(() => expect(requests('displayed')).toHaveLength(1));
+      expect(send).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([{ old: true }, { self: true }, { separate: true }, { unavailable: true }, { multi: true }])(
     'preserves ordinary chat on an ineligible or ambiguous connection %o', async options => {
       const { view, requests, send } = fixture(options);
       render(view());
