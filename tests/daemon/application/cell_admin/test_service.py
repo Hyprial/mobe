@@ -229,10 +229,10 @@ def _make_app(
         _cell_actor_registry=_FakeActorRegistry({CELL_ID: snapshot} if snapshot else {}),
         _require_orgfs_runtime=require_orgfs,
     )
-    app._ipc_agent_cell_get = lambda params, *, trusted_message_origin=None: get_agent_cell(
+    app.agent_cell_get = lambda params, *, trusted_message_origin=None: get_agent_cell(
         app, params, trusted_message_origin=trusted_message_origin
     )
-    app._ipc_agent_cell_update = lambda params, *, trusted_message_origin=None: update_agent_cell(
+    app.agent_cell_update = lambda params, *, trusted_message_origin=None: update_agent_cell(
         app, params, trusted_message_origin=trusted_message_origin
     )
     return app, facade

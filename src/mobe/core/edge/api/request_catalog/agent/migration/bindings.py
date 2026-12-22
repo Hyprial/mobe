@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from ...registry import BoundMethod
@@ -10,14 +11,14 @@ from ..entity import call_with_legacy_agent_errors
 from .specs import EXECUTE_SPEC, PREFLIGHT_SPEC, REBIND_SPEC, ROLLBACK_SPEC
 
 
-def _call(app: Any, method: str, params: Mapping[str, Any]):
+def _call(app: AgentPort, method: str, params: Mapping[str, Any]):
     return call_with_legacy_agent_errors(
-        lambda: app._handle_agent_migration(method, dict(params))
+        lambda: app.agent_migration_request(method, dict(params))
     )
 
 
 def admit_rebind(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin=None
+    app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None
 ):
     if trusted_message_origin == "worker":
         raise DaemonRequestError(
@@ -26,19 +27,19 @@ def admit_rebind(
         )
 
 
-def rebind(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def rebind(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.config.rebind", params)
 
 
-def preflight(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def preflight(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.migrate.preflight", params)
 
 
-def execute(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def execute(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.migrate.execute", params)
 
 
-def rollback(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def rollback(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.migrate.rollback", params)
 
 

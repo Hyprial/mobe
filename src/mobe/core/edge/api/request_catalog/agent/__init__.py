@@ -6,7 +6,7 @@ Decision record (M-01, 2026-10-31)
   ``MIGRATED_FAMILIES`` because every other ``agent.*`` name must keep reaching
   the legacy router unchanged.  This module is therefore the minimal partial
   registration point, not a family migration.
-- The read handlers delegate to ``app._handle_agent`` so the existing business
+- The read handlers delegate to ``app.agent_request`` so the existing business
   logic, return shape and authorization order stay the single implementation.
   The typed-error translation copied here is the router's own agent boundary
   (``AgentError``/``DomainCommandError``/``AgentHomeError`` to
@@ -48,6 +48,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.identity import AgentError, SecretSource
 from mobe.kernel import (
     IdempotencySpec,
@@ -270,19 +271,19 @@ AGENT_RESOLVE_SPEC = MethodSpec(
     idempotency=IdempotencySpec(mode="safe", scope="agent-resolution"),
 )
 
-def _legacy_agent_call(app: Any, method: str, params: Mapping[str, Any]) -> JsonObject:
+def _legacy_agent_call(app: AgentPort, method: str, params: Mapping[str, Any]) -> JsonObject:
     from .entity import call_with_legacy_agent_errors
 
     return call_with_legacy_agent_errors(
-        lambda: app._handle_agent(method, dict(params))
+        lambda: app.agent_request(method, dict(params))
     )
 
 
-def agent_resolve(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> JsonObject:
+def agent_resolve(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> JsonObject:
     return _legacy_agent_call(app, "agent.resolve", params)
 
 def agent_list(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -291,7 +292,7 @@ def agent_list(
 
 
 def agent_secret_list(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,

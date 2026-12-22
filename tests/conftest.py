@@ -808,3 +808,6 @@ def pytest_configure(config):
     from tests.support.turn_guard.plugin import configure as configure_turn_guard
 
     configure_turn_guard(config)
+    from tests.support.engine_guard import configure as configure_engine_guard
+
+    configure_engine_guard(config)

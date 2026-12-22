@@ -52,6 +52,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.identity import AgentError
 from mobe.kernel import (
     HttpBinding,
@@ -262,12 +263,12 @@ AGENT_PROVIDER_SPECS = (
 
 
 def provider_default(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._handle_agent_provider_request(
+    return app.agent_credential_request(
         AGENT_PROVIDER_DEFAULT,
         dict(params),
         trusted_message_origin=trusted_message_origin,
@@ -275,12 +276,12 @@ def provider_default(
 
 
 def provider_login(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._handle_agent_provider_request(
+    return app.agent_credential_request(
         AGENT_PROVIDER_LOGIN,
         dict(params),
         trusted_message_origin=trusted_message_origin,

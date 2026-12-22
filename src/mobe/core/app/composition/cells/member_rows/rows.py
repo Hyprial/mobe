@@ -48,17 +48,13 @@ def _model_vendor(spec: Any) -> str | None:
 
 def _agent_for_id(app: Any, agent_id: str) -> Any:
     agents = getattr(app, "agents", None)
-    listing = getattr(agents, "list", None)
-    if not callable(listing):
+    find = getattr(agents, "by_agent_id", None)
+    if not callable(find):
         return None
     try:
-        items = tuple(listing())
+        return find(agent_id)
     except Exception:  # noqa: BLE001 - directory failures map to missing local facts
         return None
-    for item in items:
-        if getattr(item, "agent_id", None) == agent_id:
-            return item
-    return None
 
 
 def _matching_desired_spec(
