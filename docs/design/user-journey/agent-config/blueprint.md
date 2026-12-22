@@ -1,6 +1,6 @@
 # Agent 配置：服务蓝图
 
-当前状态：部分实现（#1702 衔接 AC-1 至 AC-4 的主 Agent 首次配置与启动，其他场景见 #1468）
+当前状态：部分实现（#1702 衔接 AC-1 至 AC-4 的主 Agent 首次配置与启动，其他场景见 #1468）。AC-2、AC-3、AC-15 中[注册或启动 Magpie 前的确认](../../../reference/decisions.md#d-magpie-service-consent)已由负责人确认，尚未实现。
 
 > **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
 
@@ -69,7 +69,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-2 添加模型账号（旧 B2、M2）
 - mobe：不适用（起步）
-- 确认：浏览器授权本身
+- 确认：添加前读取账号和目录沿用 AC-15。订阅登录另在浏览器授权
 - daemon：`user.provider.login`、`user.provider.login.status`、`user.provider.login.cancel`
 - 错误：授权、保存分别报告；超时或结果未知给「重新检查」
 - GUI：在原页嵌入添加流程，完成后回到原页并刷新模型列表
@@ -79,9 +79,9 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-3 给 mobe 选模型（旧 B3、B4）
 - mobe：不适用（起步）
-- 确认：无
+- 确认：读取模型列表时只连接已有网关。需要注册或启动服务时，GUI 先征得本次同意
 - daemon：`user.provider.models`，`agent.model.configure`，`agent.start`
-- 错误：模型列表失败带原因（网关不在线、管理密钥被拒、超时），坏行跳过并标不完整（#1475）；保存成功、启动失败分开报告
+- 错误：模型列表失败带原因（网关不在线、身份无法核对、访问被拒、管理密钥无法核对、超时），坏行跳过并标不完整（#1475）；保存成功、启动失败分开报告
 - GUI：模型选择器，「保存并启动」一次完成
 - CLI：`mobe agent model configure <名字> --harness <harness> --model <模型> --binding-revision … --cell-revision … --operation-id …`，再 `mobe agent start <harness> --name <名字>`
 - 手机：不适用
@@ -190,7 +190,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-15 查看账号（旧 M1、M4）
 - mobe：命令 `mobe provider list`
-- 确认：无
+- 确认：已运行时可直接查看。GUI 无法确认服务正在运行时先询问，自动读取不注册或启动服务。参数不兼容时按[旧端恢复流程](../../magpie-service-consent.md#旧版拒绝或参数不兼容)明确允许后只展示账号列表。命令行沿用原规则
 - daemon：`user.provider.list`、`user.provider.catalog`
 - 错误：网关不可达时说明，不显示成没有账号
 - GUI：设置 → 本机 → 本机模型账号（替换「接入 AI」「已接入的 AI 引擎」）

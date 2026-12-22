@@ -38,9 +38,11 @@ Decision notes (phase A, S3):
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
@@ -65,6 +67,8 @@ _SCHEMA = (
     " PRIMARY KEY (cell_id, space_id))",
     "CREATE TABLE IF NOT EXISTS user_replica_receipts ("
     " cell_id TEXT PRIMARY KEY, document TEXT NOT NULL, peer_node TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS space_writers ("
+    " space_id TEXT PRIMARY KEY, writers TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS cache_meta ("
     " key TEXT PRIMARY KEY,"
     " value TEXT NOT NULL)",
@@ -202,6 +206,25 @@ class CellCache:
     def drop_copies(self, cell_id: str) -> None:
         with self._lock:
             self._connection.execute("DELETE FROM cell_copies WHERE cell_id = ?", (cell_id,))
+
+    def space_writers(self) -> dict[str, dict[str, str]]:
+        """The last verified writer of each authority, per organization space."""
+
+        with self._lock:
+            rows = self._connection.execute("SELECT space_id, writers FROM space_writers").fetchall()
+        return {space_id: dict(json.loads(writers)) for space_id, writers in rows}
+
+    def set_space_writers(self, space_id: str, writers: Mapping[str, str]) -> None:
+        with self._lock:
+            self._connection.execute(
+                "INSERT INTO space_writers (space_id, writers) VALUES (?, ?)"
+                " ON CONFLICT(space_id) DO UPDATE SET writers = excluded.writers",
+                (space_id, json.dumps(dict(writers), sort_keys=True)),
+            )
+
+    def drop_space_writers(self, space_id: str) -> None:
+        with self._lock:
+            self._connection.execute("DELETE FROM space_writers WHERE space_id = ?", (space_id,))
 
     def close(self) -> None:
         with self._lock:

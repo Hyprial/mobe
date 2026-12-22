@@ -228,6 +228,9 @@ class _RoutinesMixin:
             and self.routine_actor_key(binding) == key
         ]
 
+    def routines_bound_to_agent(self, agent: Any) -> list[dict[str, object]]:
+        return self.routines_bound_to(agent.uri)
+
     def _compensate_default_agent_incarnation(
         self, settlement_id: str, actor: str, expected_entity_token: str
     ) -> bool:

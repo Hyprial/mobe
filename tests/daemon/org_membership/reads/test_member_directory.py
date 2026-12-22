@@ -6,7 +6,7 @@ from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
-from mobe.core.domain.cells.kinds.org.network.member_agents import MemberAgentDirectory, publish_for_app, chat_targets_for_app
+from mobe.core.domain.cells.kinds.org.network.member_agents import MemberAgentDirectory, chat_directory_for_app, publish_for_app
 from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from tests.daemon.org_membership.storage.support import FakeFacade
@@ -59,8 +59,8 @@ def patch_live_devices(monkeypatch, facade: DirectoryFacade) -> None:
     from mobe.core.domain.cells.kinds.org.network import member_agents
 
     monkeypatch.setattr(member_agents, "OrgFsDirectoryStore", lambda _fs, **_kwargs: SimpleNamespace(
-        list_devices=lambda _org: [SimpleNamespace(device_id="node-b"), *(
-            [SimpleNamespace(device_id="node-a")] if "a@example" in facade.active_users else []
+        list_devices=lambda _org: [SimpleNamespace(owner="b@example", device_id="node-b"), *(
+            [SimpleNamespace(owner="a@example", device_id="node-a")] if "a@example" in facade.active_users else []
         )],
     ))
 
@@ -100,13 +100,13 @@ def test_chat_targets_only_include_agents_owned_by_current_org_members(monkeypat
     monkeypatch.setattr(member_agents, "for_app", lambda _app, repair_current: SimpleNamespace(active={"group-team": {}}))
     app = SimpleNamespace(owner="b@example", _require_orgfs_runtime=lambda: SimpleNamespace(facade=facade))
 
-    assert chat_targets_for_app(app) == [{
+    assert chat_directory_for_app(app)["targets"] == [{
         "targetKind": "agent", "targetUri": remote["agent"], "actor": remote["agent"],
         "status": "unknown", "deliverable": True, "agentId": remote["agentId"],
         "displayName": "a-1", "orgs": ["group-team"],
     }]
     facade.active_users.clear()
-    assert chat_targets_for_app(app) == []
+    assert chat_directory_for_app(app)["targets"] == []
 
 
 def test_chat_targets_exclude_stale_member_inventory_after_device_leaves(monkeypatch) -> None:
@@ -123,11 +123,11 @@ def test_chat_targets_exclude_stale_member_inventory_after_device_leaves(monkeyp
     facade.owner = "b@example"
     monkeypatch.setattr(member_agents, "for_app", lambda _app, repair_current: SimpleNamespace(active={"group-team": {}}))
     monkeypatch.setattr(member_agents, "OrgFsDirectoryStore", lambda _fs, **_kwargs: SimpleNamespace(
-        list_devices=lambda _org: [SimpleNamespace(device_id="node-b")],
+        list_devices=lambda _org: [SimpleNamespace(owner="b@example", device_id="node-b")],
     ), raising=False)
     app = SimpleNamespace(owner="b@example", _require_orgfs_runtime=lambda: SimpleNamespace(facade=facade))
 
-    assert chat_targets_for_app(app) == [{
+    assert chat_directory_for_app(app)["targets"] == [{
         "targetKind": "agent", "targetUri": local["agent"], "actor": local["agent"],
         "status": "unknown", "deliverable": True, "agentId": local["agentId"],
         "displayName": "b-1", "orgs": ["group-team"],
@@ -149,7 +149,7 @@ def test_chat_directory_reports_incomplete_org_inventory(monkeypatch) -> None:
 
 def test_chat_directory_does_not_start_orgfs_before_login() -> None:
     app = SimpleNamespace(owner=None, _require_orgfs_runtime=lambda: (_ for _ in ()).throw(AssertionError("must not open OrgFS")))
-    assert chat_targets_for_app(app) == []
+    assert chat_directory_for_app(app)["targets"] == []
 
 
 def test_chat_directory_marks_offline_member_inventory_partial(monkeypatch) -> None:
