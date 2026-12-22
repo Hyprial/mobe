@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -18,6 +18,7 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, Or
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.runtime.ports import InviteGrant, Scope, TailnetError
 from mobe.identity import DeviceRecord, INVITES_DIR, ORG_META_DOC, decode_invite, write_device_record
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, make_tailnet_service
 
 OWNER, NODE_ID = "alice", "node-owner"
@@ -49,7 +50,7 @@ def issuance(tmp_path: Path):
             server_public=key("server-" + NODE_ID), client_public=key("client-" + NODE_ID),
         ),
     )
-    fs = LocalOrgFs(author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     root, acl = _create_org(fs, ORG)
     now = datetime.now(UTC).replace(microsecond=0)
     sidecar = FakeMembershipSidecar(owner=OWNER, device_id=NODE_ID, now_ms=int(now.timestamp() * 1000))

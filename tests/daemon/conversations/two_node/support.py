@@ -30,7 +30,8 @@ Decision notes (OrgFS package S, 2026-11-25):
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import hashlib
 import time
 from collections.abc import Callable
@@ -88,7 +89,7 @@ def start_node(bus: _Bus, root: Path, node_id: str, peer: str) -> Node:
     presence.online = {peer}
     runtime = OrgFsRuntime(
         root / node_id, node_id=node_id, author=OWNER, device_owner_hint={node_id: OWNER, peer: OWNER}.get,
-    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     runtime.bind_transport(
         session,
         supplier_online=presence.supplier_online,

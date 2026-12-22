@@ -36,11 +36,13 @@ moved by value is not followed.
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
 
 import pytest
 
+from scripts.ci.probe_dirs import files_under, is_probe_path
 from tests.tooling.ci.windows.registries.registry_gate import (
     GATE,
     LOCKED_REASONS,
@@ -48,12 +50,12 @@ from tests.tooling.ci.windows.registries.registry_gate import (
     REASON_PATTERNS,
     ROOT,
     SCRIPT_NEEDS,
-    TESTS,
     conftest_problems,
     marker_calls,
     marker_problems,
     script_imports,
     string_mappings,
+    suite_files,
     suite_marker_problems,
 )
 
@@ -84,7 +86,7 @@ def test_the_gate_file_is_not_judged_by_the_marker_check_it_runs() -> None:
 
 
 def test_the_suite_uses_the_marker_widely_enough_to_make_the_gate_meaningful() -> None:
-    files = [path for path in sorted(TESTS.rglob("*.py")) if not path.is_relative_to(GATE) and marker_calls(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))]
+    files = [path for path in suite_files() if marker_calls(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))]
     calls = sum(len(marker_calls(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))) for path in files)
     assert (calls, len(files)) == (40, 16), (calls, len(files))
 
@@ -382,3 +384,50 @@ def test_a_registered_need_pattern_matches_the_module_it_names() -> None:
     assert [bool(re.search(REASON_PATTERNS["SIGHUP"], line)) for line in ("signal.SIGHUP", "SIGHUP", "signal.SIGHUP_extra")] == [True, False, False]
     for need, line in (("SIGUSR1", "signal.SIGUSR1"), ("SIGUSR2", "signal.SIGUSR2"), ("SIGTERM-exit-143", "assert process.returncode == 143"), ("SIGTERM-exit-143", "os.kill(pid, signal.SIGTERM)"), ("/proc", "open('/proc/self/fd')"), ("/proc", "os.listdir('/dev/fd')"), ("AF_UNIX-path", "socket.AF_UNIX"), ("AF_UNIX-path", 'mkdtemp(dir="/tmp")'), ("macos-bundle", "Contents/MacOS/mobe-desktop")):
         assert re.search(REASON_PATTERNS[need], line), (need, line)
+
+
+def test_temporary_probe_directories_at_the_top_of_tests_are_not_read(tmp_path: Path) -> None:
+    tests = tmp_path / "tests"
+    misplaced = "import pytest\npytestmark = pytest.mark.posix_only('pty')\n"
+    for name in ("windows-suite-probe-a1", "fd-guard-probe-b2", "appclose-probe-c3"):
+        (tests / name).mkdir(parents=True)
+        (tests / name / "conftest.py").write_text(misplaced, encoding="utf-8")
+    nested = tests / "daemon" / "windows-suite-probe-nested"
+    nested.mkdir(parents=True)
+    (nested / "conftest.py").write_text(misplaced, encoding="utf-8")
+    assert suite_marker_problems(tests, root=tmp_path) == [("tests/daemon/windows-suite-probe-nested/conftest.py", 2, IN_CONFTEST)]
+
+
+def test_probe_paths_are_the_directories_directly_under_tests() -> None:
+    for name in ("windows-suite-probe-a1", "fd-guard-probe-b2", "appclose-probe-c3"):
+        assert is_probe_path(f"tests/{name}/conftest.py")
+        assert is_probe_path(f"tests/{name}/deep/test_a.py")
+    for relative in (
+        "tests/daemon/windows-suite-probe-nested/conftest.py",
+        "tests/windows-suite-probe-regular.py",
+        "scripts/windows-suite-probe-a1/x.py",
+        "tests/test_a.py",
+        "tests",
+    ):
+        assert not is_probe_path(relative), relative
+
+
+def test_files_under_never_enters_a_probe_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tests = tmp_path / "tests"
+    probe = tests / "fd-guard-probe-x1"
+    probe.mkdir(parents=True)
+    (probe / "test_probe.py").write_text("x = 1\n", encoding="utf-8")
+    kept = [tests / "test_a.py", tests / "windows-suite-probe-regular.py", tests / "deep" / "appclose-probe-y2" / "test_b.py"]
+    for path in kept:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x = 1\n", encoding="utf-8")
+    entered: list[Path] = []
+    real_scandir = os.scandir
+
+    def watched_scandir(path):
+        entered.append(Path(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", watched_scandir)
+    assert files_under(tests, tmp_path) == sorted(kept)
+    assert probe not in entered

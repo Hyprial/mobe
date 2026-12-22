@@ -56,7 +56,7 @@ def test_agent_start_uses_saved_binding_without_legacy_default(
     params = {"name": "worker"}
     if member_form is not None:
         params["member"] = getattr(agent, member_form)
-    assert app._ipc_agent_start(params)["running"] is True
+    assert app.start_agent(params)["running"] is True
     assert calls[0][1]["harness"] == "pi"
     assert "provider" not in calls[0][1] and "model" not in calls[0][1]
     assert calls[1][1]["model"] == "hy4-flash"

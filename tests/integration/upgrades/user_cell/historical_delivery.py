@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import hashlib
 import json
 import sqlite3
@@ -37,7 +38,7 @@ def archive() -> dict:
 
 def install_segments(home: Path) -> None:
     data = archive()
-    store = OrgFsRuntime(home / "baseline-history", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    store = OrgFsRuntime(home / "baseline-history", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     try:
         fs = store.facade
         space = fs.create_space("mobe-home", space_id=data["space"]).space_id
@@ -52,7 +53,7 @@ def install_segments(home: Path) -> None:
 
 def check_archived_bodies(home: Path, message_id: str) -> list[str]:
     """Read both original locations and compare the bytes to their queue grants."""
-    store = OrgFsRuntime(home / "baseline-history", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    store = OrgFsRuntime(home / "baseline-history", node_id=NODE, author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     try:
         def opened(name):
             uri = (home / "state" / f"{name}.sqlite3").as_uri() + "?mode=ro"

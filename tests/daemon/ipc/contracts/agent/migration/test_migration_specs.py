@@ -223,9 +223,9 @@ def test_unknown_legacy_params_reach_the_authoritative_handler(
 
 def test_open_agent_and_migration_prefix_dispatch_are_retired() -> None:
     router_source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
-    registry_source = inspect.getsource(registry_ops._AgentRegistryOpsMixin._handle_agent)
+    registry_source = inspect.getsource(registry_ops._AgentRegistryOpsMixin.agent_request)
     migration_source = inspect.getsource(
-        agents_migration._AgentMigrationMixin._handle_agent_migration
+        agents_migration._AgentMigrationMixin.agent_migration_request
     )
     assert 'method.startswith("agent.")' not in router_source
     assert 'method.startswith("agent.migrate.")' not in registry_source

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .node.adapter import FakeAdapterPort, FakeAdapterRemoval
+from .node.agent import FakeAgentPort
 from .node.identity import FakeIdentityPort
 from .node.maintenance import FakeMaintenancePort
 from .node.network import FakeNetworkPort
@@ -17,6 +18,7 @@ class FakeRoutineWorkflowPort(FakeRoutinePort, FakeWorkflowPort):
 __all__ = [
     "FakeAdapterPort",
     "FakeAdapterRemoval",
+    "FakeAgentPort",
     "FakeIdentityPort",
     "FakeMaintenancePort",
     "FakeNetworkPort",

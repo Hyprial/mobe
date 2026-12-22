@@ -11,7 +11,7 @@ went with it; tests that need an online member use
 """
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 import json
 from pathlib import Path
@@ -241,7 +241,7 @@ def enable_routines(app: DaemonApplication, state_dir: Path) -> None:
     service = RoutineService(
         pac=Pac(), alarm=object(), state_dir=state_dir,
         load_authored=load_authored_routine,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
     app._routine_service = RoutineServiceAdapter(service)
 
 
@@ -260,7 +260,7 @@ def enable_routine_coordinator(app: DaemonApplication, state_dir: Path) -> None:
             else None
         ),
         load_authored=load_authored_routine,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
     app._routine_coordinator = RoutineCoordinatorAdapter(coordinator)
 
 

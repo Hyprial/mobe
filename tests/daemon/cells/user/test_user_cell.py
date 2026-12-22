@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 import json
 from pathlib import Path
 
@@ -14,6 +14,8 @@ from mobe.core.domain.cells.ports import CellIdentity, SpaceRef
 from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.domain.cells.runtime.mirror import CellMirror, Rejection, RemoteCopy
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+
+from tests.support.actor_hosts import module_actor_host_registry
 
 FIXTURES = Path(__file__).with_name("fixtures")
 ZERO_MEMBER = json.loads((FIXTURES / "zero-member.json").read_text(encoding="utf-8"))
@@ -39,7 +41,7 @@ def test_codec_and_replica_admission(case: dict) -> None:
         writer="user:demo",
         home_bound=True,
     )
-    fs = LocalOrgFs(author=context["spaceOwner"], actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=context["spaceOwner"], actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space_id = fs.create_space("home").space_id
     fs.mkdir(space_id, "cells")
     fs.mkdir(space_id, "cells/user")
