@@ -317,6 +317,7 @@
 | KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
+| KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -3384,6 +3385,7 @@
   - 结论：崩溃来自 faulthandler 在信号处理器中的全线程转储；持有 GIL 的 `sys._current_frames()` 路径在同样负载下不崩。
 - 规避（修复合入并部署前）：生产 daemon 不发 SIGUSR1，不按 `daemon.stall.dump.armed` 的提示取栈。需要现场时，在隔离 home 上复现后再取。
 - 范围外：`arm_shutdown_stall_dump` 的 `faulthandler.dump_traceback_later`（关停卡住 30 秒才触发）与退出兜底处的 `dump_live_threads`（`faulthandler.dump_traceback`）同属 C 层全线程遍历，但只在关停卡死时各触发一次，不由外部信号驱动；本条不改。
+- 状态更新（2026-12-22，#1836）：`faulthandler` 的转储在写入卡住时一直占着解释器锁，其他 Python 线程都不能运行。退出兜底因此在转储之前启动最后保障：5 s 后由独立线程以退出码 75 离开，再过 1 s 由操作系统定时器（SIGALRM）结束进程。已知限制：Windows 没有该定时器，转储在写入时卡住仍可能退不出。
 - 状态：已修。SIGUSR1 不再交给 `faulthandler.register`；Python 信号处理器只向 `queue.SimpleQueue` 放一个请求（`put` 可重入，嵌套的信号处理器不会像 `threading.Event` 那样卡在自身的锁上），专用守护线程 `mobe-stall-dump` 取出请求、合并排队中的请求后，在 GIL 下用 `sys._current_frames()` 写全部线程的栈。转储文件不再常开，只在每次转储时打开。代价：解释器卡死、主线程不再执行字节码时，信号拿不到转储；关停卡死时的定时转储与退出兜底转储仍用 faulthandler。回归测试 `tests/daemon/shutdown/test_stall_signal_under_load.py`：64 个忙线程（其中 48 个不断创建并回收短命线程）、每 5 毫秒一次 SIGUSR1、至多 6 秒，修复前 4/4 段错误（第 18、65、367、113 次信号），修复后 3/3 通过；另有用例断言转储由 `mobe-stall-dump` 线程而非信号处理器中的主线程写出，且 SIGUSR1 未注册给 faulthandler。上文隔离复现在修复后 3/3 正常退出（各 749、790、763 次信号）。
 - 负责人：hc-next。
 
@@ -5466,3 +5468,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 修复。新增 `scripts/ci/probe_dirs.py`：`PROBE_DIR_PREFIXES` 列出三个前缀，`is_probe_path` 判断仓库路径是否在 `tests/` 下一层的 probe 目录里，`files_under` 用 `os.walk` 遍历并在进入 probe 目录之前把它去掉。七处扫描都改用它。更深层的同名目录与同名文件照常扫描。
 - 复现与验证（macOS arm64）。新的标记检查用例修复前失败、修复后通过；旧名检查的新用例用 dev 上的脚本失败、修复后通过。压力复现：另一线程不停地建、删 probe 目录，20 秒内旧遍历 58 次中 52 次报 `FileNotFoundError`，新遍历 51 次中 0 次。三个建 probe 的自测与全部读取方并行跑：修复前改名契约三项因读不到 `fd-guard-probe-*`、`appclose-probe-*` 下的文件而失败，修复后通过。
 - 今后。新增在 `tests/` 下建临时目录的自测，须把前缀加入 `PROBE_DIR_PREFIXES`。
+
+## KP-489 耗时长的入网操作可能被 daemon 自己中断
+
+- 现象。`forwarding-sidecar-io` 一次只处理一条命令，边车也逐条处理（`dm-roster` 除外）。兑换邀请等远程操作进行时，`status` 在 12 秒后超时。连续 3 次后 supervisor 以 `status-unreachable` 关闭并重启边车，正在进行的操作随之失败。替身边车下，期限 65 秒的兑换在约 50 秒时失败。
+- 影响。持续约 36 秒以上的兑换邀请、确认邀请等操作。通常几秒内完成的操作不受影响。真实入网是否发生过未知。
+- 规避。重新执行加入命令。
+- 决定。待测。先用真实边车和慢速授权设备复现，再单独设计长操作并行（#1887）。
+- 依据。#1754 的[实测记录](../notes/sidecar-reply-dispatch-2026-12-22/README.md)与[设计](../design/sidecar-reply-dispatch-2026-12-22.md)第 2 节。
+- 负责人。待定。

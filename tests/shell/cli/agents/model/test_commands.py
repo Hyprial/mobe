@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from mobe.kernel import RequestPortError
@@ -28,6 +29,36 @@ def test_configuration_sends_exact_arguments_once(monkeypatch):
         "expectedBindingRevision": 1, "expectedCellRevision": 4, "configuration": {
             "authKind": "connection", "harness": "pi", "mode": "headless", "model": "hy4-flash",
             "connectionRef": "ref", "configRevision": 3}})]
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
+def test_logical_configuration_sends_harness_mode_and_model_without_connection(monkeypatch, harness):
+    calls = []
+
+    def request(method, params=None, **kwargs):
+        calls.append((method, params))
+        return {"ok": True, "binding": {"bindingRevision": 2},
+                "operation": {"operationId": "op-1", "phase": "finalized"}, "runtime": "not-verified"}
+
+    monkeypatch.setattr(support, "_daemon_request", request)
+    result = CliRunner().invoke(app, ["agent", "model", "configure", "worker", "--harness", harness,
+        "--mode", "headless", "--model", "group/work", "--binding-revision", "1",
+        "--cell-revision", "4", "--operation-id", "op-1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("agent.model.configure", {"name": "worker", "operationId": "op-1",
+        "expectedBindingRevision": 1, "expectedCellRevision": 4,
+        "configuration": {"harness": harness, "mode": "headless", "model": "group/work"}})]
+
+
+@pytest.mark.parametrize("option", [["--connection", "ref"], ["--config-revision", "3"]])
+def test_one_connection_option_is_rejected_before_request(monkeypatch, option):
+    calls = []
+    monkeypatch.setattr(support, "_daemon_request", lambda *args, **kwargs: calls.append((args, kwargs)))
+    result = CliRunner().invoke(app, ["agent", "model", "configure", "worker", "--model", "group/work",
+        *option, "--binding-revision", "1", "--cell-revision", "4", "--operation-id", "op-1", "--json"])
+    assert result.exit_code == 2, result.output
+    assert "--connection and --config-revision" in result.output
+    assert calls == []
 
 
 def test_status_cancel_and_error_are_not_hidden_or_retried(monkeypatch):
