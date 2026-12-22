@@ -40,12 +40,24 @@ class _OnboardingAssemblyMixin:
     """Hold the one assembled onboarding request port for this application."""
 
     _onboarding_port: Any | None = None
+    _onboarding_http_ready: bool = False
     #: True only when this daemon assembled a *serving* account port; the IPC
     #: operator context is synthesized solely behind this marker.
     _onboarding_serving: bool = False
     #: One operator surface per daemon generation (never re-minted per request),
     #: so get/cancel see the same view that begin_auth recorded.
     _onboarding_operator_surface: Any | None = None
+
+    @property
+    def has_onboarding_host(self) -> bool:
+        """Whether a real onboarding host registered itself on this application.
+
+        The host owns the request port and the durable phase decision. Only
+        that host sets the marker. A request, bearer, phase/home/view field,
+        or trusted message origin cannot set it. Without registration, every
+        onboarding method stays disabled.
+        """
+        return self._onboarding_http_ready
 
     @property
     def onboarding(self) -> Any:
