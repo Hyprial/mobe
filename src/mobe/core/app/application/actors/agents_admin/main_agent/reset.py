@@ -29,6 +29,8 @@
 #   and the Agent's private workspace, which is prepared here instead of last.
 #   A refusal states the reason, changes no setting and comes before the
 #   operationId is claimed, so the same confirmation works once it is fixed.
+#   A workspace refusal names a neutral reason; the path and the failed check
+#   go to the daemon log only (A8: no host paths on the request surface).
 # - Platforms (2026-12-21): adapter members stay in the cell with their data
 #   and connections, because reset clears how the Agent runs, not where it is
 #   reachable; the owner disconnects a platform separately.  ``adapters`` is
@@ -87,13 +89,10 @@ def _refused(code: str, reason: str) -> DaemonRequestError:
     return DaemonRequestError(code, f"Agent reset was refused and nothing was changed: {reason}")
 
 
-def _workspace_remedy(reason: str, workspace: str) -> str:
-    if "workspace-git" in reason:
-        return f"{workspace} must be able to hold its own Git repository; check its .git entry, then reset again"
-    return (
-        f"{workspace} and the Agent's other home directories must be real directories that only "
-        "this account can access (mode 0700); fix that, then reset again"
-    )
+def _workspace_reason(error: AgentError) -> str:
+    if "workspace-git" in str(error):
+        return "the Agent's workspace cannot be version-controlled"
+    return "the Agent's workspace is not a private directory of this account"
 
 
 def _removed(agent: Any, cell: dict[str, Any] | None) -> dict[str, list[str]]:
@@ -211,8 +210,10 @@ class _AgentResetMixin:
         try:
             domain.prepare_workspace(agent.actor)
         except AgentError as error:
-            remedy = _workspace_remedy(str(error), str(domain.resolve_workspace_path(agent.actor)))
-            raise _refused(error.code, f"{error}. {remedy}") from error
+            self._log("warn", "agents", "agent.reset.workspace_refused", actor=agent.uri,
+                      workspace=str(domain.resolve_workspace_path(agent.actor)), detail=str(error))
+            raise _refused(error.code, f"{_workspace_reason(error)}; the daemon log has the "
+                           "details. Fix it, then reset again") from error
 
     def _reset_agent(self, agent: Any, removed: dict[str, list[str]]) -> dict[str, Any]:
         """One batch: the directory revision bumps at most once, also when a step fails."""

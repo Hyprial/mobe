@@ -308,7 +308,7 @@ const RESET_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SUBMIT_OUTCOME_UNKNOWN: '重置受理结果未知；请核对 Agent 状态。',
   LIFECYCLE_OPERATION_UNSETTLED: '重置时的停止指令已发出但结果未知；请核对 Agent 状态，不要盲目重试。',
   USER_AGENT_IMMUTABLE: '用户 Agent 不能重置，操作未执行。',
-  AGENT_HOME_ACCESS_FAILED: 'Agent 的工作区目录检查未通过，重置未执行，设置没有改动。请确认该目录只有本人可访问（权限 0700）、其中的 .git 正常，再重试。',
+  AGENT_HOME_ACCESS_FAILED: 'Agent 的工作区检查未通过，重置未执行，设置没有改动。具体原因见 daemon 日志，处理后再重试。',
   ORG_SOURCE_UNREACHABLE: 'OrgFS 已断开，重置未执行，设置没有改动。请恢复连接后重试。',
   LOCAL_OPERATOR_REQUIRED: '重置只能在这台电脑上发起，重置未执行。请在本机终端或桌面应用中操作。',
 };

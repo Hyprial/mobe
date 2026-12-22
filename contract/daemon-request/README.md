@@ -399,7 +399,8 @@ Execute first checks what a later step would fail on: that the cell update is
 valid and the organization source reachable, and that the Agent's workspace is
 private and holds its own Git repository. A refusal (`INVALID_ARGUMENT`,
 `ORG_SOURCE_UNREACHABLE`, `AGENT_HOME_ACCESS_FAILED`) states the reason, changes
-no setting and leaves the `operationId` usable until it expires.
+no setting and leaves the `operationId` usable until it expires. A workspace
+refusal names no host path or file; those details are in the daemon log.
 It then stops the runtime and removes launch specs, rechecks the cell removals,
 clears stored model bindings, and resets the cell using the same cell revision
 as the last recheck. The fresh cell has one harness member named by the Agent

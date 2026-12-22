@@ -28,6 +28,6 @@ EXAMPLES = (
         MethodExample(name="reset", kind="success", description="Confirmed reset completed; the Agent has no harness.", params={"operationId": _PREVIEW["operationId"]}, result=_EXECUTE),
         MethodExample(name="name-refused", kind="invalid-params", description="Direct name execution is refused.", params={"name": "mobe"}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Preview required.")),
         MethodExample(name="stale", kind="domain-error", description="The Agent changed after the preview; preview again.", params={"operationId": "stale"}, error=MethodExampleError(ipc_errors.PREVIEW_STALE, "Preview again.")),
-        MethodExample(name="workspace-refused", kind="domain-error", description="The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.", params={"operationId": "workspace-not-private"}, error=MethodExampleError(ipc_errors.AGENT_HOME_ACCESS_FAILED, "Agent reset was refused and nothing was changed: the workspace must have mode 0700.")),
+        MethodExample(name="workspace-refused", kind="domain-error", description="The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.", params={"operationId": "workspace-not-private"}, error=MethodExampleError(ipc_errors.AGENT_HOME_ACCESS_FAILED, "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again")),
     )),
 )

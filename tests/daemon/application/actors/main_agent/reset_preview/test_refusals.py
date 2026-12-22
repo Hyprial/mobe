@@ -85,9 +85,9 @@ def connection_to_a_removed_member(app, name, _monkeypatch):
 
 
 REFUSALS = [
-    pytest.param(open_workspace, "AGENT_HOME_ACCESS_FAILED", ("unsafe-mode", "0700", "workspace"),
+    pytest.param(open_workspace, "AGENT_HOME_ACCESS_FAILED", ("workspace is not a private directory", "daemon log"),
                  id="workspace-mode", marks=posix_modes),
-    pytest.param(foreign_git_marker, "AGENT_HOME_ACCESS_FAILED", ("workspace-git", ".git"), id="workspace-git"),
+    pytest.param(foreign_git_marker, "AGENT_HOME_ACCESS_FAILED", ("workspace cannot be version-controlled", "daemon log"), id="workspace-git"),
     pytest.param(unreachable_org_source, "ORG_SOURCE_UNREACHABLE", ("source offline",), id="org-source"),
     pytest.param(connection_to_a_removed_member, "INVALID_ARGUMENT", ("invalid cell structure",),
                  id="cell-connections"),
@@ -126,6 +126,28 @@ def test_a_predictable_failure_is_refused_before_any_change(app, monkeypatch, br
     assert call(app, "agent.reset", params)["reset"] is True
     assert touched == ["stop", "bindings"]
     assert app.agents.require("worker").model is None
+
+
+@pytest.mark.parametrize(("break_it", "detail"), [
+    pytest.param(open_workspace, "unsafe-mode", id="workspace-mode", marks=posix_modes),
+    pytest.param(foreign_git_marker, "workspace-git", id="workspace-git"),
+])
+def test_a_workspace_refusal_keeps_host_details_in_the_daemon_log(app, monkeypatch, break_it, detail):
+    configured(app, "worker")
+    break_it(app, "worker", monkeypatch)
+    logged = []
+    write = app._log
+    monkeypatch.setattr(app, "_log", lambda level, component, event, **fields: (
+        logged.append((event, fields)), write(level, component, event, **fields)))
+    params = {"operationId": call(app, "agent.reset.preview", {"name": "worker"})["operationId"]}
+    with pytest.raises(DaemonRequestError) as caught:
+        call(app, "agent.reset", params)
+    public = f"{caught.value} {caught.value.data}"
+    for private in (os.path.dirname(workspace_of(app, "worker")), ".git", "0700", detail):
+        assert private not in public
+    refused = [fields for event, fields in logged if event == "agent.reset.workspace_refused"]
+    assert [fields["workspace"] for fields in refused] == [str(workspace_of(app, "worker"))]
+    assert detail in refused[0]["detail"]
 
 
 @posix_modes

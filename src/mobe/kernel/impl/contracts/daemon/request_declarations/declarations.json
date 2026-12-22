@@ -2730,7 +2730,7 @@
     "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
     "error": {
      "code": "AGENT_HOME_ACCESS_FAILED",
-     "message": "Agent reset was refused and nothing was changed: the workspace must have mode 0700."
+     "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
     },
     "kind": "domain-error",
     "name": "workspace-refused",
