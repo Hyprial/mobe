@@ -29,6 +29,10 @@ from tests.identity.agents.registry.entity.support import (
 
 ALLOW, DENY = (list(rules) for rules in load_worker_channel_template("managed-worker").member_rules())
 STRICTER = [*DENY, "Bash(rm:*)"]
+LATE_STALE = (
+    "The reset did not finish because the Agent changed since the preview. "
+    "The Agent may have been stopped. Run the preview again."
+)
 
 
 @pytest.fixture
@@ -183,12 +187,110 @@ def test_a_removal_added_during_stop_needs_a_new_preview(app, monkeypatch, rules
         with pytest.raises(DaemonRequestError) as caught:
             call(app, "agent.reset", params)
         assert caught.value.code == "PREVIEW_STALE"
-        assert str(caught.value) == (
-            "The Agent was stopped and the reset did not finish, because what it removes "
-            "changed since the preview. Run the preview again."
-        )
+        assert str(caught.value) == LATE_STALE
     assert edited_cells == [call(app, "agent.cell.get", {"name": "worker"})["cell"]]
     assert store.status(agent.agent_id, agent.uri).binding == binding
+
+
+def test_a_refused_binding_cleanup_leaves_the_cell_untouched(app):
+    call(app, "agent.create", {"name": "worker"})
+    arrange(app, {"allow": ALLOW, "deny": STRICTER}, extra=("worker-codex",))
+    agent = app.agents.require("worker")
+    store = app.desired_state.model_binding_store
+    marker = store.mark_cleanup(agent.agent_id, agent.entity_token, "interrupted-destroy")
+    before = call(app, "agent.cell.get", {"name": "worker"})["cell"]
+
+    with pytest.raises(DaemonRequestError) as caught:
+        reset(app, "worker")
+
+    assert caught.value.code == "DAEMON_ERROR"
+    assert "revision-mismatch" in str(caught.value.__cause__)
+    assert call(app, "agent.cell.get", {"name": "worker"})["cell"] == before
+    assert store.status(agent.agent_id, agent.uri).cleanup == marker
+
+
+@pytest.mark.parametrize("edit_at", ["binding-clear", "cell-write"])
+def test_a_member_added_after_the_last_comparison_is_not_removed(app, monkeypatch, edit_at):
+    call(app, "agent.create", {"name": "worker"})
+    rules = {"allow": ALLOW, "deny": DENY}
+    arrange(app, rules)
+    agent = app.agents.require("worker")
+    preview = call(app, "agent.reset.preview", {"name": "worker"})
+    params = {"operationId": preview["operationId"]}
+    store = app.desired_state.model_binding_store
+    clear = store.clear_agent_bindings
+    write = app.agent_cell_update
+    edited = []
+
+    def add_member():
+        cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
+        details = {**cell["params"].get("cell.members", {}), "worker-codex": {"kind": "codex"}}
+        write({"name": agent.actor, "expectedRevision": cell["revision"],
+               "members": [*cell["members"], {"ref": "worker-codex", "role": "harness"}],
+               "params": {**cell["params"], "cell.members": details}}, trusted_message_origin="ipc")
+        edited.append(call(app, "agent.cell.get", {"name": "worker"})["cell"])
+
+    def clear_then_edit(agent_id):
+        cleared = clear(agent_id)
+        add_member()
+        return cleared
+
+    def edit_then_write(update, *, trusted_message_origin):
+        add_member()
+        return write(update, trusted_message_origin=trusted_message_origin)
+
+    if edit_at == "binding-clear":
+        monkeypatch.setattr(store, "clear_agent_bindings", clear_then_edit)
+    else:
+        monkeypatch.setattr(app, "agent_cell_update", edit_then_write)
+
+    for _ in range(2):
+        with pytest.raises(DaemonRequestError) as caught:
+            call(app, "agent.reset", params)
+        assert caught.value.code == "PREVIEW_STALE"
+        assert str(caught.value) == LATE_STALE
+    assert edited == [call(app, "agent.cell.get", {"name": "worker"})["cell"]]
+    assert {"ref": "worker-codex", "role": "harness"} in edited[0]["members"]
+
+
+@pytest.mark.parametrize(("code", "data"), [
+    ("INVALID_ARGUMENT", {"expected": 1}),
+    ("ORG_SOURCE_UNREACHABLE", {"expected": 1, "current": 2}),
+])
+def test_other_cell_write_errors_keep_their_code(app, monkeypatch, code, data):
+    call(app, "agent.create", {"name": "worker"})
+    arrange(app, {"allow": ALLOW, "deny": DENY})
+
+    def refuse_write(*args, **kwargs):
+        raise DaemonRequestError(code, "cell write refused", data=data)
+
+    monkeypatch.setattr(app, "agent_cell_update", refuse_write)
+    agent = app.agents.require("worker")
+    preview = call(app, "agent.reset.preview", {"name": "worker"})
+    removed = {"cleared": preview["clears"], "members": preview["removedMembers"]}
+    with pytest.raises(DaemonRequestError) as caught:
+        app._reset_agent_cell(agent, removed)
+    assert caught.value.code == code
+    assert caught.value.data == data
+
+
+def test_a_late_stale_message_does_not_claim_an_offline_agent_was_stopped(app, monkeypatch):
+    call(app, "agent.create", {"name": "worker"})
+    preview = call(app, "agent.reset.preview", {"name": "worker"})
+    assert preview["running"] is False
+    stop = app._stop_agent_runtime
+
+    def stop_and_edit(actor, *, keep):
+        stopped = stop(actor, keep=keep)
+        assert stopped == []
+        arrange(app, {"allow": ALLOW, "deny": STRICTER})
+        return stopped
+
+    monkeypatch.setattr(app, "_stop_agent_runtime", stop_and_edit)
+    with pytest.raises(DaemonRequestError) as caught:
+        call(app, "agent.reset", {"operationId": preview["operationId"]})
+    assert caught.value.code == "PREVIEW_STALE"
+    assert str(caught.value) == LATE_STALE
 
 
 def test_reset_keeps_a_responsibility_edit_during_stop(app, monkeypatch):

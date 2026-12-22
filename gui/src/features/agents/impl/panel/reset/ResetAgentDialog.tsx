@@ -41,7 +41,8 @@ export const RESET_DESCRIPTION = '重置会清除这个 Agent 的运行配置，
 const RESET_RUNNING_TEXT = '它正在运行，重置会先停止它。';
 const RESET_MAYBE_RUNNING_TEXT = '如果它正在运行，重置会先停止它。';
 const PREVIEW_EXPIRED_TEXT = '预览已过期，已重新列出会清除和保留的内容，请再确认一次。';
-const PREVIEW_STALE_TEXT = 'Agent 已发生变化，已重新列出会清除和保留的内容，请再确认一次。';
+const PREVIEW_STALE_WARNING = 'Agent 已发生变化，重置没有完成，它可能已经停止运行。';
+const PREVIEW_STALE_TEXT = `${PREVIEW_STALE_WARNING}已重新列出会清除和保留的内容，请再确认一次。`;
 
 const RESET_REQUIRES_READBACK = new Set([
   'LIFECYCLE_OPERATION_UNSETTLED',
@@ -140,7 +141,7 @@ export function ResetAgentDialog({ name, running, load, confirm, onReset, onCanc
     setBusy(true);
     try {
       if (!preview || now() >= preview.expiresAt) {
-        await reload(preview ? PREVIEW_EXPIRED_TEXT : null);
+        await reload(preview ? PREVIEW_EXPIRED_TEXT : notice);
         return;
       }
       await confirm(preview.operationId);
@@ -170,6 +171,7 @@ export function ResetAgentDialog({ name, running, load, confirm, onReset, onCanc
   }
 
   const rulesText = preview ? customRulesText(preview.clears, preview.main) : null;
+  const previewNotice = preview ? notice : notice === PREVIEW_STALE_TEXT ? PREVIEW_STALE_WARNING : null;
   const retryPreview = !preview && error !== null && !settled;
   return (
     <ConfirmDialog
@@ -184,7 +186,7 @@ export function ResetAgentDialog({ name, running, load, confirm, onReset, onCanc
         <div className="agent-panel__destroy">
           <p>{RESET_DESCRIPTION}</p>
           {!preview && !error ? <p role="status">正在列出会清除和保留的内容…</p> : null}
-          {notice && preview ? <p role="status">{notice}</p> : null}
+          {previewNotice ? <p role="status">{previewNotice}</p> : null}
           {preview && stopText(running, preview.running) ? <p>{stopText(running, preview.running)}</p> : null}
           {preview ? (
             <div className="agent-panel__reset-lists">

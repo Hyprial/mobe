@@ -7,7 +7,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { HttpTransport } from '../../../../src/client';
+import { DomainError, HttpTransport } from '../../../../src/client';
 import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
 import type { AgentResetPreviewResult } from '../../../../src/client/generated/types';
 import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
@@ -156,14 +156,40 @@ describe('main Agent and reset in the Agent panel', () => {
     }
   });
 
-  it('previews again when the daemon answers PREVIEW_STALE and resets nothing', async () => {
+  it('warns the Agent may have stopped and previews again when the daemon answers PREVIEW_STALE', async () => {
     const { shell } = await mount('mobe', { scenario: 'success', cases: { 'agent.reset': 'stale' } });
     fireEvent.click(await screen.findByRole('button', { name: '重置' }));
     const dialog = await screen.findByRole('dialog', { name: '重置 mobe' });
     await within(dialog).findByRole('list', { name: '会清除' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '重置' })); });
-    await waitFor(() => expect(within(dialog).getByText(/已重新列出/)).toBeTruthy());
+    await within(dialog).findByText(
+      'Agent 已发生变化，重置没有完成，它可能已经停止运行。已重新列出会清除和保留的内容，请再确认一次。',
+    );
+    expect(within(dialog).getByRole('list', { name: '会清除' })).toBeTruthy();
     expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it('keeps the PREVIEW_STALE warning when the replacement preview fails to load', async () => {
+    const load = vi.fn<() => Promise<AgentResetPreviewResult>>()
+      .mockResolvedValueOnce(preview())
+      .mockRejectedValueOnce(new Error('replacement preview unavailable'));
+    const confirm = vi.fn().mockRejectedValueOnce(new DomainError('PREVIEW_STALE', 'changed', undefined, {
+      method: 'agent.reset', requestId: null, status: 409, catalogDigest: null, dispatch: 'dispatched',
+      attempts: 1, startedAt: 0, durationMs: 0,
+    }));
+    const onReset = vi.fn();
+    render(<ResetAgentDialog name="worker" running={true} load={load} confirm={confirm} onReset={onReset}
+      onCancel={vi.fn()} />);
+    const box = within(await screen.findByRole('dialog', { name: '重置 worker' }));
+    await box.findByRole('list', { name: '会清除' });
+    fireEvent.click(box.getByRole('button', { name: '重置' }));
+    await box.findByRole('alert');
+    expect(box.getByText('Agent 已发生变化，重置没有完成，它可能已经停止运行。')).toBeTruthy();
+    expect(box.queryByText(/已重新列出/)).toBeNull();
+    expect(box.queryByRole('list', { name: '会清除' })).toBeNull();
+    await waitFor(() => expect(box.getByRole('button', { name: '重新预览' })).toBeEnabled());
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('op-1');
+    expect(onReset).not.toHaveBeenCalled();
   });
 
   it('says why when the daemon refuses to delete the main Agent', async () => {

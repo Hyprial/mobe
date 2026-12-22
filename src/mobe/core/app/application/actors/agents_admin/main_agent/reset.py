@@ -2,12 +2,14 @@
 # - ``agent.reset`` returns an Agent to the state a harness-less
 #   ``agent.create`` produces.  It stops the runtime first, then removes the
 #   Agent's launch specs (through the same lifecycle deactivation destroy
-#   uses; the application never writes desired harness rows itself), resets
-#   its cell to the fresh shape (one harness member named by the Agent address,
-#   no ``cell.entry``, no member kind or model; other cell params such as the
-#   responsibility stay), clears stored model bindings, and clears the record's harness fields with
-#   ``Agent.harness_cleared`` (cwd back to the daemon's default workspace).  Address, display name, avatar, memory, conversations,
-#   group memberships and the main marker are kept.
+#   uses; the application never writes desired harness rows itself). It then
+#   rechecks cell removals, clears stored model bindings, resets the cell to
+#   the fresh shape (one harness member named by the Agent address, no
+#   ``cell.entry``, no member kind or model; other cell params such as the
+#   responsibility stay), and clears the record's harness fields with
+#   ``Agent.harness_cleared`` (cwd back to the daemon's default workspace).
+#   Address, display name, avatar, memory, conversations, group memberships
+#   and the main marker are kept.
 # - Confirmation mirrors destroy: the preview issues an operationId bound to
 #   caller, transport session and the Agent incarnation; execute accepts only
 #   that id, refuses a changed incarnation with PREVIEW_STALE and replays a
@@ -15,7 +17,8 @@
 #   listed: a custom rule or extra member that appeared since is refused the
 #   same way, so nothing is removed unseen; other cell edits do not matter.
 #   After the runtime stops, reset rechecks removals using the cell snapshot
-#   that supplies the update and its expected revision.
+#   that supplies the update and its expected revision; a write-time revision
+#   conflict also requires a new preview.
 # - #1731 (2026-12-21): preview and result carry ``displayName`` with the
 #   meaning it has in ``agent.list`` (null when the owner set none), and list
 #   ``main`` as kept only for the main Agent.
@@ -55,6 +58,14 @@ SUMMARY = (
     "Stop this Agent and clear its harness, model and launch settings. "
     "Its address, name, memory, conversations and groups are kept."
 )
+
+
+def _late_stale() -> DaemonRequestError:
+    return DaemonRequestError(
+        ipc_errors.PREVIEW_STALE,
+        "The reset did not finish because the Agent changed since the preview. "
+        "The Agent may have been stopped. Run the preview again.",
+    )
 
 
 def _refused(code: str, reason: str) -> DaemonRequestError:
@@ -193,7 +204,6 @@ class _AgentResetMixin:
     def _reset_agent_steps(self, agent: Any, removed: dict[str, list[str]]) -> dict[str, Any]:
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
         self._reset_agent_cell(agent, removed)
-        self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
         domain = self._agent_session_domains.agent
         current = self.agents.require(agent.actor)
         self.agents.save(current.harness_cleared(
@@ -208,14 +218,17 @@ class _AgentResetMixin:
     def _reset_agent_cell(self, agent: Any, removed: dict[str, list[str]]) -> None:
         cell = self._reset_cell(agent)
         if _removed(agent, cell) != removed:
-            raise DaemonRequestError(
-                ipc_errors.PREVIEW_STALE,
-                "The Agent was stopped and the reset did not finish, because what it removes "
-                "changed since the preview. Run the preview again.",
-            )
+            raise _late_stale()
         update = self._cell_reset(agent, cell)
+        self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
         if update is not None:
-            self.agent_cell_update(update, trusted_message_origin="ipc")
+            try:
+                self.agent_cell_update(update, trusted_message_origin="ipc")
+            except DaemonRequestError as error:
+                if (error.code == ipc_errors.INVALID_ARGUMENT and isinstance(error.data, dict)
+                        and {"expected", "current"} <= error.data.keys()):
+                    raise _late_stale() from error
+                raise
 
     def _kept(self, agent: Any) -> list[str]:
         absent = set() if agent.is_main else {"main"}
