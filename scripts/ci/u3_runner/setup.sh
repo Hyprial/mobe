@@ -13,7 +13,8 @@
 #   application of that path runs.
 # - Each case job gets its own machine, so this starts from an untouched
 #   account; an existing application home, receipt or staging folder is
-#   refused rather than reused.
+#   refused rather than reused. The single top-level installer is captured;
+#   failure prints only the last 30 sanitized lines through u3_show_failure.
 # - With a size given (`setup.sh <mebibytes>`), a writable disk image of that
 #   size is created and mounted at <home>/Applications before anything is put
 #   there, for the disk-full case. The image is sparse, so only what is
@@ -67,12 +68,15 @@ fi
 trap 'u3_isolation_off' EXIT
 u3_isolation_on || fail "isolation could not be switched on"
 
-cd "$U3_ROOT"
+install_log="$U3_EVIDENCE/installer.log"
+[ -f "$U3_INSTALLER" ] && [ ! -L "$U3_INSTALLER" ] || fail "the top-level installer is missing"
 /usr/bin/env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_BIN_HOME -u UV_TOOL_DIR -u UV_TOOL_BIN_DIR \
     -u UV_PYTHON_INSTALL_DIR -u UV_INSTALL_DIR \
-    PATH=/usr/bin:/bin MOBE_NETWORK_ISOLATED=1 /bin/sh install.sh \
-    --local-seed "$old_app/Contents/Resources/offline-seed" >/dev/null 2>&1 ||
+    PATH=/usr/bin:/bin MOBE_NETWORK_ISOLATED=1 /bin/sh "$U3_INSTALLER" \
+    --local-seed "$old_app/Contents/Resources/offline-seed" >"$install_log" 2>&1 || {
+    u3_show_failure installer "$install_log"
     fail "the public installer did not complete"
+}
 
 u3_receipt_matches "$NEW_VERSION" "$TRACK" || fail "receipt does not name the wheel of the old application's seed"
 u3_tool_python || fail "receipt names no interpreter"

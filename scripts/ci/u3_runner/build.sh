@@ -21,11 +21,10 @@
 #     new   the version, commit and track of the wheel in the seed, read from
 #           the sealed seed manifest, because the product applies an update
 #           only to a version and track the receipt names as installed.
-# - Output: <U3_ROOT>/app-old/mobe.app, <U3_ROOT>/app-new/mobe.app and
-#   <U3_ROOT>/build.env holding OLD_VERSION, NEW_VERSION, NEW_COMMIT, TRACK.
-# - The offline seed and the licenses stay in the checkout only while the
-#   bundle is built; they are removed before the copies are made so nothing
-#   outside the built bundle can be mistaken for part of it.
+# - Output: <U3_ROOT>/app-old/mobe.app, <U3_ROOT>/app-new/mobe.app,
+#   <U3_ROOT>/install.sh from the checkout, and <U3_ROOT>/build.env.
+# - The offline seed and licenses used to build the bundle are removed from
+#   the checkout after copying the app and before checking the source tree.
 # - Only a GitHub-hosted Mac may run this, on the commit the runner checked
 #   out; anything else is refused before a tool is started.
 
@@ -92,21 +91,20 @@ u3_bundle_paths build "$app" || exit 1
 [ -x "$app/Contents/MacOS/mobe-desktop" ] || fail "bundle has no main binary"
 [ -d "$app/Contents/Resources/offline-seed" ] || fail "bundle has no offline seed"
 
-/bin/cp -R "$app" "$U3_ROOT/app-old"
-/bin/cp -R "$app" "$U3_ROOT/app-new"
-/bin/rm -rf "$seed" clients/native/src-tauri/licenses
+/bin/mkdir "$U3_ROOT/app-old" "$U3_ROOT/app-new" || fail "cannot create bundle wrappers"
+/bin/cp -R "$app" "$U3_ROOT/app-old/mobe.app" || fail "cannot copy old bundle"
+/bin/cp -R "$app" "$U3_ROOT/app-new/mobe.app" || fail "cannot copy new bundle"
+/bin/cp "$GITHUB_WORKSPACE/install.sh" "$U3_INSTALLER" || fail "cannot copy the public installer"
+/bin/rm -rf "$seed" clients/native/src-tauri/licenses || fail "cannot remove build-only inputs"
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || fail "tracked source changed during the build"
 
-for copy in app-old app-new; do
-    /bin/cp "$GITHUB_WORKSPACE/install.sh" "$U3_ROOT/$copy/install.sh"
-done
 u3_set_keys "$U3_ROOT/app-old/mobe.app" "$old_version" 0000000000000000000000000000000000000000 "$U3_TRACK" ||
     fail "cannot write the old version keys"
 u3_set_keys "$U3_ROOT/app-new/mobe.app" "$new_version" "$new_commit" "$new_track" ||
     fail "cannot write the new version keys"
 for copy in app-old app-new; do
     u3_sign_adhoc "$U3_ROOT/$copy/mobe.app" || fail "ad hoc signing of $copy failed"
-    /usr/bin/codesign --verify --deep --strict "$U3_ROOT/$copy/mobe.app"
+    /usr/bin/codesign --verify --deep --strict "$U3_ROOT/$copy/mobe.app" || fail "cannot verify $copy seal"
 done
 
 app_kib="$(/usr/bin/du -sk "$U3_ROOT/app-old/mobe.app" | /usr/bin/awk '{print $1}')"

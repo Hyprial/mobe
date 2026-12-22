@@ -27,7 +27,9 @@
 #   product's own identity check; this file starts no such tool itself.
 # - Nothing here prints a name, an e-mail address, a token or a daemon log.
 #   Evidence is verdict lines, version keys, timings, counts, file names and
-#   screenshots of the application window.
+#   screenshots of the application window. Failures that otherwise vanish get
+#   their last 30 sanitized lines printed: remove both spellings of the home,
+#   credential-shaped fields and link tokens, including inside long words.
 # - "Byte-identical" is the digest of the whole bundle: every regular file's
 #   bytes, every symbolic link's target and each entry's relative name and
 #   kind, in one SHA-256. It is computed by the system Perl and its core
@@ -67,6 +69,7 @@
 #   system tools of macOS.
 
 U3_ROOT="${RUNNER_TEMP:?}/u3"
+U3_INSTALLER="${U3_ROOT}/install.sh"
 U3_EVIDENCE="${U3_ROOT}/evidence"
 U3_HOME="${HOME:?}"
 U3_APPS="${U3_HOME}/Applications"
@@ -93,6 +96,17 @@ U3_POINT_WORST=$(( U3_PAUSE_BUDGET + 60 + U3_START_BUDGET + 65 + U3_STOP_BUDGET 
 u3_pass() { printf 'RESULT %s PASS %s\n' "$1" "$2"; return 0; }
 u3_fail() { printf 'RESULT %s FAIL %s\n' "$1" "$2"; return 1; }
 u3_unknown() { printf 'RESULT %s UNKNOWN %s\n' "$1" "$2"; return 1; }
+
+u3_show_failure() {
+    printf 'U3_DIAGNOSTIC %s last-30-lines\n' "$1" >&2
+    LC_ALL=C /usr/bin/perl -pe '
+        s/\Q$ENV{HOME}\E/~/g if $ENV{HOME};
+        s/\Q$ENV{U3_HOME}\E/~/g if $ENV{U3_HOME};
+        s/([A-Za-z0-9_]*(?:password|passwd|secret|credential|token|api[_-]?key|auth)[A-Za-z0-9_]*)([[:space:]]*[:=][[:space:]]*)(\S+)/$1$2<redacted>/ig;
+        s/([?&][^&=[:space:]]*(?:token|key|sig|credential|auth)[^&=[:space:]]*=)[^&[:space:]]*/$1<redacted>/ig;
+        s/([^[:space:]]+\@[^[:space:]]+)/<address-redacted>/g;
+    ' "$2" | /usr/bin/tail -n 30 >&2
+}
 
 u3_target_is() { [ "$(u3_plist_key "$U3_TARGET" MobeReleaseVersion)" = "$1" ]; }
 
@@ -170,8 +184,12 @@ u3_set_keys() {
 }
 
 u3_sign_adhoc() {
-    /usr/bin/codesign --force --deep --sign - "$1" >/dev/null 2>&1 &&
-        /usr/bin/codesign --verify --deep --strict "$1" >/dev/null 2>&1
+    local log="$U3_EVIDENCE/ad-hoc-sign.log"
+    /bin/mkdir -p "$U3_EVIDENCE" || return 1
+    /usr/bin/codesign --force --deep --sign - "$1" >"$log" 2>&1 &&
+        /usr/bin/codesign --verify --deep --strict "$1" >>"$log" 2>&1 && return 0
+    u3_show_failure ad-hoc-sign "$log"
+    return 1
 }
 
 u3_write_pending() {
