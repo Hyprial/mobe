@@ -34,6 +34,7 @@ import './model-providers.css';
 
 export interface ProviderKeysViewProps {
   readonly setup?: 'api-key' | 'subscription';
+  readonly onOpenTools?: () => void;
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
 }
@@ -55,7 +56,7 @@ function removeDisplayLabel(
   return maskCredentialLabel(credential.id, credential.kind, index >= 0 ? index : 0).label;
 }
 
-export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProps) {
+export function ProviderKeysView({ model, actions, setup, onOpenTools }: ProviderKeysViewProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const searchId = useId();
   const disabledFoldId = useId();
@@ -273,12 +274,15 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
   };
 
   const renderBody = () => {
+    const { recovery } = model;
     if (isStale) {
-      const title = model.gateway === 'service-error' ? PAGE_COPY.serviceErrorTitle : PAGE_COPY.readFailed;
+      const title = recovery?.title ?? (model.gateway === 'service-error' ? PAGE_COPY.serviceErrorTitle : PAGE_COPY.readFailed);
+      const retry = recovery?.retry ?? (model.gateway === 'service-error' ? PAGE_COPY.recheck : '重新读取');
       return (
         <>
-          <Notice tone="warning" role="alert" action={{ label: model.gateway === 'service-error' ? PAGE_COPY.recheck : '重新读取', onClick: actions.onRefresh }}>
+          <Notice tone="warning" role="alert" action={{ label: retry, onClick: actions.onRefresh }}>
             {`${title}。当前显示上次读取结果，写入操作已暂停。`}
+            {recovery?.hint}
           </Notice>
           {renderDirectory()}
         </>
@@ -290,10 +294,17 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
       case 'read-failed':
         return <ErrorState title={PAGE_COPY.readFailed} message="刷新后再核对账号和 Key。" retryable retryLabel="重新读取" onRetry={actions.onRefresh} />;
       case 'service-error':
-        return <ErrorState title={PAGE_COPY.serviceErrorTitle} message={PAGE_COPY.serviceErrorHint} retryable retryLabel={PAGE_COPY.recheck} onRetry={actions.onRefresh} />;
+        return <ErrorState title={recovery?.title ?? PAGE_COPY.serviceErrorTitle} message={recovery?.hint ?? PAGE_COPY.serviceErrorHint}
+          retryable retryLabel={recovery?.retry ?? PAGE_COPY.recheck} onRetry={actions.onRefresh} />;
       case 'forbidden':
         return <ErrorState title={PAGE_COPY.forbiddenTitle} message={PAGE_COPY.forbidden} />;
       case 'running':
+        if (recovery) return <>
+          <Notice tone="warning" role="alert" action={{ label: recovery.retry, onClick: actions.onRefresh }}>
+            {recovery.title}。{recovery.hint}
+          </Notice>
+          {displayProviders.length > 0 && renderDirectory()}
+        </>;
         return renderDirectory();
     }
   };
@@ -315,6 +326,9 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
           <Button variant="secondary" size="sm" loading={model.refreshing} onClick={actions.onRefresh}>
             刷新
           </Button>
+          {onOpenTools && <Button variant="secondary" size="sm" disabled={model.refreshing} onClick={onOpenTools}>
+            第三方依赖
+          </Button>}
         </div>
       </div>}
       {showFilterBar || directory ? (

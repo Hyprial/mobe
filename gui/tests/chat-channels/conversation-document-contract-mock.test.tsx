@@ -118,7 +118,7 @@ it('renders the same chat DOM and controls through the preview and daemon client
       await userEvent.click(defaultRow);
       const stream = await screen.findByRole('list', { name: '消息' });
       expect(await within(stream).findByText('hello')).toBeVisible();
-      await userEvent.type(screen.getByRole('textbox', { name: '发消息' }), 'parity draft');
+      await userEvent.type(await screen.findByRole('textbox', { name: '发消息' }), 'parity draft');
       expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
       const chat = view.container.querySelector('[data-page="chat"]')!;
       return [...chat.querySelectorAll('*')].map(node => [

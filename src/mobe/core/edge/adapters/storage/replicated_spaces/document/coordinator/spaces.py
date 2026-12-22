@@ -856,8 +856,13 @@ class StateSpaces:
         view = AdmissionViewOf(self, space)
         snapshot = self._registry(space.info.space_id).admission_snapshot
         if snapshot is None:
-            return view, ProtectionPolicy.from_view(view)
-        return view, ProtectionPolicy.from_view(view, documents=snapshot.documents, sections=snapshot.sections)
+            return view, ProtectionPolicy.from_view(view, path_rules=self._path_rules)
+        return view, ProtectionPolicy.from_view(
+            view,
+            documents=snapshot.documents,
+            sections=snapshot.sections,
+            path_rules=self._path_rules,
+        )
 
     def _check_row_write(self, space: _Space, node: _Node, extra_paths: tuple[str, ...] = ()) -> None:
         view, policy = self._write_view(space)

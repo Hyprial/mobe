@@ -66,6 +66,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return m.setAuthorities(p)
 	case dmRosterOp:
 		return m.dmRoster(ctx, r)
+	case signingKeySetOp:
+		return m.setSigningKey(r)
 	case "invite-create":
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
@@ -271,6 +273,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		// inventing a full roster at the authority's new revision.
 		m.mu.Lock()
 		delete(m.leases, id)
+		m.keySchedule.Forget(id)
 		m.codes[id] = "MEMBER_REVOKED"
 		hook := m.changed
 		m.mu.Unlock()
@@ -362,7 +365,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if !sameIdentity(row, s) {
 				return nil, fail("MEMBER_CONFLICT")
 			}
-			if r.Op == admissionFetchOp || r.Op == dmRosterOp {
+			if r.Op == admissionFetchOp || r.Op == dmRosterOp || r.Op == memberSigningKeyOp {
 				if tn.Closed || s.DeviceID == m.self.DeviceID {
 					return nil, fail("AUTHORITY_REQUIRED")
 				}
@@ -639,6 +642,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	}
 	if r.Op == "tailnet-forget" {
 		delete(m.pendingRosters, id)
+		m.keySchedule.Forget(id)
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)
@@ -987,14 +991,4 @@ func (m *DecisionStore) Withdraw(p WithdrawParams) (WithdrawResult, error) {
 		return WithdrawResult{}, err
 	}
 	return out, nil
-}
-
-const maxResultBytes = MaxFrame - 1024
-
-func bounded(v any) (json.RawMessage, error) {
-	b := marshal(v)
-	if len(b) > maxResultBytes {
-		return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
-	}
-	return b, nil
 }

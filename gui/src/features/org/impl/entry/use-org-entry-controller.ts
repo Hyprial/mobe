@@ -199,6 +199,7 @@ export interface OrgDialogController {
   readonly onMode: (mode: OrgDialogMode) => void;
   readonly onDraft: (text: string) => void;
   readonly preview: InvitePreview | null;
+  readonly accountName: string | null;
   readonly deviceOnly: boolean;
   readonly checking: boolean;
   readonly checkUnavailable: boolean;
@@ -208,7 +209,7 @@ export interface OrgDialogController {
   readonly onClose: () => void;
 }
 
-export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 'create'): OrgDialogController {
+export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, initialMode: OrgDialogMode = 'create'): OrgDialogController {
   const domain = useOrgDomain();
   const modes = useDialogModes();
   const [chosen, setChosen] = useState<OrgDialogMode>(initialMode);
@@ -260,7 +261,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     setFieldError(null);
     setOutcome(null);
     setProgress(null);
-  }, [domain.gateway, mode, discard]);
+  }, [domain.gateway, mode, accountName, discard]);
   useEffect(() => {
     if (!preview) return;
     const timer = window.setTimeout(() => {
@@ -271,6 +272,10 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   }, [preview, discard]);
 
   const check = async (link: string) => {
+    if (!accountName) {
+      setOutcome({ tone: 'error', text: '无法核对当前账号，请取消并检查登录状态。' });
+      return;
+    }
     const id = ++round.current;
     setChecking(true);
     setOutcome(null);
@@ -476,11 +481,12 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       }
     },
     preview,
+    accountName,
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     checking,
     checkUnavailable,
     onConfirm: () => {
-      if (!preview || inFlight.current || mode !== 'join') return;
+      if (!preview || !accountName || inFlight.current || mode !== 'join') return;
       discard();
       const confirm = domain.labelled('确认加入').confirmJoin;
       if (!confirm || preview.expiresAtMs <= Date.now()) {
