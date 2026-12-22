@@ -2719,6 +2719,18 @@
     "params": {
      "operationId": "stale"
     }
+   },
+   {
+    "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+    "error": {
+     "code": "AGENT_HOME_ACCESS_FAILED",
+     "message": "Agent reset was refused and nothing was changed: the workspace must have mode 0700."
+    },
+    "kind": "domain-error",
+    "name": "workspace-refused",
+    "params": {
+     "operationId": "workspace-not-private"
+    }
    }
   ],
   "agent.reset.preview": [
@@ -30952,6 +30964,16 @@
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+    },
+    {
+     "code": "AGENT_HOME_ACCESS_FAILED",
+     "dataSchema": null,
+     "description": "The Agent's private workspace failed its check; no setting was changed and the message states the reason; no data payload."
+    },
+    {
+     "code": "ORG_SOURCE_UNREACHABLE",
+     "dataSchema": null,
+     "description": "The cell cannot be written because the organization source is unavailable; no setting was changed; no data payload."
     }
    ],
    "httpBinding": {

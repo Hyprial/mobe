@@ -35,21 +35,32 @@ ERROR_CODES = (
     ipc_errors.DOMAIN_COMMAND_TIMEOUT, ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
     ipc_errors.LIFECYCLE_OPERATION_UNSETTLED,
 )
+REFUSAL_CODES = (ipc_errors.AGENT_HOME_ACCESS_FAILED, ipc_errors.ORG_SOURCE_UNREACHABLE)
+ERRORS = (
+    *(MethodError(code) for code in ERROR_CODES),
+    MethodError(
+        ipc_errors.USER_AGENT_IMMUTABLE,
+        description="The named agent is the owner's user agent, which is never administered; no data payload.",
+    ),
+)
+REFUSALS = (
+    MethodError(
+        ipc_errors.AGENT_HOME_ACCESS_FAILED,
+        description="The Agent's private workspace failed its check; no setting was changed and the message states the reason; no data payload.",
+    ),
+    MethodError(
+        ipc_errors.ORG_SOURCE_UNREACHABLE,
+        description="The cell cannot be written because the organization source is unavailable; no setting was changed; no data payload.",
+    ),
+)
 COMMON = {
     "owner": "daemon.agent",
-    "errors": (
-        *(MethodError(code) for code in ERROR_CODES),
-        MethodError(
-            ipc_errors.USER_AGENT_IMMUTABLE,
-            description="The named agent is the owner's user agent, which is never administered; no data payload.",
-        ),
-    ),
     "audience": ("local-operator", "internal"), "http_exposed": True,
     "http_binding": HttpBinding(IdentityBinding("none")),
 }
 
 PREVIEW = MethodSpec(
-    name="agent.reset.preview", **COMMON,
+    name="agent.reset.preview", **COMMON, errors=ERRORS,
     params_schema={"type": "object", "properties": {"name": STRING},
                    "required": ["name"], "additionalProperties": False},
     result_schema={"type": "object", "properties": {
@@ -66,7 +77,7 @@ PREVIEW = MethodSpec(
 )
 
 EXECUTE = MethodSpec(
-    name="agent.reset", **COMMON,
+    name="agent.reset", **COMMON, errors=(*ERRORS, *REFUSALS),
     params_schema={"type": "object", "properties": {"operationId": STRING},
                    "required": ["operationId"], "additionalProperties": False},
     result_schema={"type": "object", "properties": {
