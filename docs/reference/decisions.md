@@ -86,7 +86,7 @@
 | <a id="d-no-daemon"></a>login --no-daemon 和进程内登录 | 2026-11-18 | [变更记录 L358](../../CHANGELOG.md#L358) | 被 [init 不登录，登录统一由 daemon 托管](#d-login) 取代 | 登录选项 | 保留 Codex 和构建工具同名选项 |
 | <a id="d-switch"></a>login --switch-account 与 owner 自动改写 | 2026-11-23 | [参考记录](known-problems.md) | 被 [一个 home 永久绑定单一账号，换账号换 home](#d-one-home) 取代 | CLI、owner_migration | KP-112，检查旧稿的跨账号流程 |
 | <a id="d-switch-rehearsal"></a>登录 switch 预演与 --dry-run | 2026-11-23 | [变更记录 L355](../../CHANGELOG.md#L355) | 已退役 | scripts/archived、隔离指南 | 仅作归档，不执行旧态演练 |
-| <a id="d-one-home"></a>一个 home 永久绑定单一账号，换账号换 home | 2026-11-23 | [迁移与操作](../guides/migration-account-binding.md) | 生效中 | settings.homeAccount、登录 | 保留冲突拒绝测试 |
+| <a id="d-one-home"></a>一个 home 永久绑定单一账号，换账号换 home；是否留有业务数据按 `<home>/state` 和实际生效的 state 目录一并判断（2026-12-22，#2004） | 2026-11-23 | [迁移与操作](../guides/migration-account-binding.md) | 生效中 | settings.homeAccount、登录 | 保留冲突拒绝测试 |
 | <a id="d-oidc"></a>Casdoor 旧 home 登录与复用 | 2026-12-05 合入 | [迁移与操作](../guides/migration-casdoor-to-oidc.md) | 已退役 | 登录、旧 home | 切换到 OIDC，保留明确拒绝 |
 | <a id="d-interactive"></a>交互会话自登记、旧启动方法与会话 effect 表 | 2026-12-09 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 被 [交互成员由 daemon 创建和监督，载体经成员 relay 上报](#d-member) 取代 | session.*、交互场景 | 四个跑者仍读恒空数组，升级老端断言保留 |
 | <a id="d-member"></a>交互成员由 daemon 创建和监督，载体经成员 relay 上报 | 2026-12-09 | [现行契约](../../contract/daemon-lifecycle/interactive-turn-refresh.md) | 生效中 | 成员启动、turn 回执 | S10 终端驱动迁移另验，KP-307 不恢复旧数组 |
