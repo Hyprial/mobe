@@ -57,6 +57,14 @@ class SpaceAgents:
     unverified: int = 0
     missing: int = 0
     failed: bool = False
+    incomplete_writers: frozenset[str | None] = frozenset()
+
+    def incomplete_for(self, writers: set[str]) -> bool:
+        """Whether any incomplete document belongs to a current or unknown writer."""
+
+        if self.incomplete_writers:
+            return None in self.incomplete_writers or not self.incomplete_writers.isdisjoint(writers)
+        return bool(self.unverified or self.missing)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +92,18 @@ class OrgAgentView:
         self._bindings = bindings
         self._logger = logger
         self._documents: dict[str, dict[str, _Document]] = {}
-        self._published: MappingProxyType[str, SpaceAgents] = MappingProxyType({})
+        self._published: MappingProxyType[str, SpaceAgents] | None = MappingProxyType({})
 
     def agents(self, space_id: str) -> SpaceAgents | None:
         """The agents of one space, or None before its first scan."""
 
-        return self._published.get(space_id)
+        published = self._published
+        return SpaceAgents(failed=True) if published is None else published.get(space_id)
+
+    def mark_failed(self) -> None:
+        """Publish an unavailable view when the pass could not refresh it."""
+
+        self._published = None
 
     def refresh(self, spaces: Iterable[SpaceRef]) -> None:
         found: dict[str, SpaceAgents] = {}
@@ -121,17 +135,20 @@ class OrgAgentView:
         current: dict[tuple[str, str], list[tuple[str, AgentCell]]] = {}
         old: dict[tuple[str, str], list[tuple[str, AgentCell]]] = {}
         unverified = 0
+        incomplete_writers: set[str | None] = set()
         for place in places:
             document = documents.get(place.node_id)
             if document is None:
+                incomplete_writers.add(place.owner)
                 continue
             if document.withdrawn:
                 writers = set(document.authors)
-                unverified += len(writers) != 1 or place.owner not in (None, *writers)
-                continue
+                if len(writers) == 1 and place.owner in (None, *writers):
+                    continue
             row = self._verified(space, place, document, binding)
             if row is None:
                 unverified += 1
+                incomplete_writers.update((place.owner,) if place.owner else document.authors or (None,))
                 continue
             layout = old if place.owner is None else current
             layout.setdefault((row.writer, row.agent_id), []).append((place.node_id, row))
@@ -146,6 +163,7 @@ class OrgAgentView:
             frozenset(agent_id for agent_id, owners in live.items() if owners > 1),
             unverified,
             len(places) - len(documents),
+            incomplete_writers=frozenset(incomplete_writers),
         )
 
     def _places(self, space: SpaceRef) -> Iterator[_Place]:

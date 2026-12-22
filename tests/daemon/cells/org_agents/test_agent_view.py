@@ -149,11 +149,14 @@ def test_somebody_elses_retirement_does_not_count(view: View) -> None:
     assert view.scan().ambiguous == frozenset()
 
 
-@pytest.mark.parametrize("count", [10, 60])
-def test_unchanged_documents_are_not_read_again(view: View, count: int) -> None:
+@pytest.mark.parametrize("count", [10, 60, 1000])
+def test_unchanged_documents_are_not_read_again(view: View, count: int, monkeypatch) -> None:
     cells = [agent(mint_agent_id()) for _ in range(count)]
-    for cell in cells:
-        view.put(cell)
+    with monkeypatch.context() as bulk:
+        bulk.setattr(view.space.cluster, "settle", lambda: None)
+        for cell in cells:
+            view.put(cell)
+    view.space.cluster.settle()
     assert len(view.scan().cells) == count
     view.fs.reads = 0
     view.scan()

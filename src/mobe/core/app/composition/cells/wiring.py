@@ -87,6 +87,7 @@ from mobe.core.app.composition.cells.documents import sole_authority
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
+from mobe.core.domain.cells.org_agents import OrgAgentView, OrgBindings
 from mobe.core.domain.cells.ports import CellIdentity, CellRuntimePort
 from mobe.core.domain.cells.reconcile import CellReconcileCoordinator
 from mobe.core.domain.cells.runtime import CellRuntime
@@ -231,14 +232,16 @@ def _compose(app: Any) -> CellRuntime:
     )
     cache = open_identity_cache(Path(app.state_dir), identity)
     try:
+        logger = getattr(app, "_log", None)
         runtime = CellRuntime(
             fs=fs,
             spaces=CellSpaces(fs, left_orgs=lambda: read_left_orgs(home)),
             cache=cache,
             identity=identity,
             writer_bindings=_no_writer_bindings,
-            logger=getattr(app, "_log", None),
+            logger=logger,
             documents=CellDocuments(fs, writer, sole_authority(app)),
+            org_agent_view=OrgAgentView(fs, OrgBindings(fs, identity, cache, logger=logger), logger=logger),
         )
         runtime.start()
     except BaseException:
