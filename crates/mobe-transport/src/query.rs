@@ -49,8 +49,8 @@ enum Admission {
     Closed,
 }
 
-#[derive(Default)]
 struct QueryAdmission {
+    limit: usize,
     state: Mutex<AdmissionState>,
     changed: Condvar,
 }
@@ -62,6 +62,14 @@ struct AdmissionState {
 }
 
 impl QueryAdmission {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+        }
+    }
+
     fn set_mode(&self, mode: Admission) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.mode != Admission::Closed {
@@ -75,10 +83,11 @@ impl QueryAdmission {
         match state.mode {
             Admission::Closed => Err(TransportError::Closed),
             Admission::Paused => Err(TransportError::Overloaded),
-            Admission::Open => {
+            Admission::Open if state.outstanding < self.limit => {
                 state.outstanding += 1;
                 Ok(QueryPlace(self.clone()))
             }
+            Admission::Open => Err(TransportError::Overloaded),
         }
     }
 
@@ -151,7 +160,8 @@ pub(crate) struct QueryPool {
 
 impl QueryPool {
     pub(crate) fn new(capacity: usize) -> TransportResult<Self> {
-        let (sender, receiver) = sync_channel::<QueryTask>(capacity);
+        let limit = capacity + QUERY_WORKER_COUNT;
+        let (sender, receiver) = sync_channel::<QueryTask>(limit);
         let receiver = Arc::new(Mutex::new(receiver));
         let mut workers = Vec::with_capacity(QUERY_WORKER_COUNT);
         for worker in 0..QUERY_WORKER_COUNT {
@@ -164,7 +174,7 @@ impl QueryPool {
         }
         Ok(Self {
             capacity,
-            admission: Arc::default(),
+            admission: Arc::new(QueryAdmission::new(limit)),
             sender: Mutex::new(Some(sender)),
             workers: Mutex::new(workers),
         })

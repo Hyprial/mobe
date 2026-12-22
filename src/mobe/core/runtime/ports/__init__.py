@@ -315,6 +315,8 @@ from .interface import (
     TransportSession,
 )
 from .transport import (
+    DEFAULT_CONNECT_RETRY_MAX_MS,
+    DEFAULT_LEASE_MS,
     NativeTransport,
     TransportClosed,
     TransportConfigInvalid,
@@ -598,6 +600,8 @@ __all__ = [
     "decode_progress_event",
     "encode_progress_event",
     "AGENT_TELEPORT_OPS",
+    "DEFAULT_CONNECT_RETRY_MAX_MS",
+    "DEFAULT_LEASE_MS",
     "ActorOnlineTransition",
     "KeySpace",
     "PresenceProjection",

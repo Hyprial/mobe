@@ -507,3 +507,36 @@ fn error_and_panic_return_handler_places_and_leave_workers_available() {
     assert_eq!(session.callback_overflow_count(), 0);
     session.close(Some(WAIT)).unwrap();
 }
+
+#[test]
+fn fresh_pool_admits_capacity_plus_one_query_per_worker_before_refusing_one() {
+    for capacity in [0, 1, 16] {
+        let pool = QueryPool::new(capacity).unwrap();
+        let limit = capacity + QUERY_WORKER_COUNT;
+        let accepted: Vec<_> = (0..limit).map(|_| pool.admission.reserve()).collect();
+        assert!(
+            accepted.iter().all(Result::is_ok),
+            "capacity {capacity}: a query inside the limit was refused"
+        );
+
+        let refused = pool.admission.reserve();
+        assert_eq!(
+            refused.as_ref().err(),
+            Some(&TransportError::Overloaded),
+            "capacity {capacity}: one query over the limit was admitted"
+        );
+        assert_eq!(
+            pool.admission.state.lock().unwrap().outstanding,
+            limit,
+            "capacity {capacity}: a refused query must not hold a place"
+        );
+
+        drop(accepted);
+        assert_eq!(pool.admission.state.lock().unwrap().outstanding, 0);
+        assert!(
+            pool.admission.reserve().is_ok(),
+            "capacity {capacity}: finished queries did not free their places"
+        );
+        assert!(pool.shutdown(WAIT));
+    }
+}
