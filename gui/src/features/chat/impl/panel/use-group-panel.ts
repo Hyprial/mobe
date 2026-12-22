@@ -4,8 +4,8 @@
  *   group creation read `conversations.get` once and keep one unsettled key per write.
  * - 「＋ 添加成员」 needs `canManageMembers === true` and a served `conversations.members.add`.
  * - Members are added one at a time in selection order. The first refusal or unknown result stops the run and
- *   stays on its row: an unknown result offers 重试 with the same key, every failure offers 放弃. Nothing is
- *   resent automatically.
+ *   stays on its row even if the live directory removes that candidate. An unknown result offers 重试 with
+ *   the same key, every failure offers 放弃. Nothing is resent automatically.
  * - Removing members has no entry (owner decision #4); the controller keeps the adapter.
  * - DEV-UI-04 (2026-12-12): adds search and surviving selected summary in add-members view, explicit cancel
  *   without discarding unknown operations, factual owner/device/addedBy attribution, separate ordinary member
@@ -23,7 +23,7 @@ import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useGroupRoster } from '../members/use-group-roster';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import { formatAgentAttribution, matchesMemberQuery, parseAgentUriAttribution } from '../new/group-draft';
-import { candidateAvatarKey } from '../new/new-view-model';
+import { candidateAvatarKey, type GroupCandidateSeed } from '../new/new-view-model';
 import { personName } from '../new/use-conversation-people';
 import { useGroupCandidates } from '../new/use-new-controllers';
 import type { ConversationPorts } from '../ports';
@@ -84,12 +84,15 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const [draft, setDraft] = useState<string | null>(null);
   const [addQuery, setAddQuery] = useState('');
   const [selected, setSelected] = useState<readonly string[]>([]);
-  const [stoppedAt, setStoppedAt] = useState<string | null>(null);
+  const [attempted, setAttempted] = useState<{
+    readonly id: string;
+    readonly seed: GroupCandidateSeed | undefined;
+  } | null>(null);
   const groupOrg = resolveViewedOrgId(input.currentOrgId ?? null, org.snapshot);
   useLayoutEffect(() => {
     setSelected([]);
     setAddQuery('');
-    setStoppedAt(null);
+    setAttempted(null);
   }, [id, groupOrg]);
   const addView = useRef<symbol | null>(null);
   const addRun = useRef<symbol | null>(null);
@@ -114,13 +117,20 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
   const roster = useGroupRoster(groupOrg, id, view === 'add');
   const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)), [candidates.candidateSeeds, present]);
+  const add = snapshot.addMember;
+  const ownAdd = add.status !== 'idle' && add.groupId === id ? add : null;
+  const retainedSeed = ownAdd ? attempted?.seed : undefined;
+  const displaySeeds = useMemo(() => {
+    if (!retainedSeed || openSeeds.some(seed => seed.id === retainedSeed.id)) return openSeeds;
+    return [...openSeeds, retainedSeed];
+  }, [openSeeds, retainedSeed]);
 
   const eligible = useMemo(() => new Set(openSeeds.filter(seed => !roster.reason(seed)).map(seed => seed.id)), [openSeeds, roster.reason]);
   const eligibleNow = useRef(eligible);
   useLayoutEffect(() => { eligibleNow.current = eligible; }, [eligible]);
   const remaining = selected.filter(member => eligible.has(member));
 
-  const keys = useMemo(() => [...members.map(memberKey), ...openSeeds.map(candidateAvatarKey)], [members, openSeeds]);
+  const keys = useMemo(() => [...members.map(memberKey), ...displaySeeds.map(candidateAvatarKey)], [members, displaySeeds]);
   const avatars = useAvatars(ports?.avatar, keys);
   const groupAvatar = useAvatar(ports?.avatar, avatarKey({ kind: 'group', conversationId: id }));
 
@@ -206,7 +216,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     };
   }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError]);
 
-  const candidateRows = useMemo<readonly PanelMember[]>(() => openSeeds.map((seed) => {
+  const candidateRows = useMemo<readonly PanelMember[]>(() => displaySeeds.map((seed) => {
     const typeLabel = seed.kind === 'agent'
       ? (formatAgentAttribution(seed.ownerLabel, seed.deviceLabel) ?? 'Agent')
       : seed.ownerLabel && seed.ownerLabel !== seed.name
@@ -222,13 +232,11 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       avatar: avatarOf(seed.kind, seed.id, seed.name, avatars.get(candidateAvatarKey(seed))),
       subject: null,
     };
-  }), [openSeeds, avatars, roster.reason]);
+  }), [displaySeeds, avatars, roster.reason]);
 
-  const add = snapshot.addMember;
-  const ownAdd = add.status !== 'idle' && add.groupId === id ? add : null;
   const failedId = ownAdd?.status === 'unknown'
-    ? openSeeds.find(seed => seed.reference === ownAdd.member)?.id ?? ownAdd.member
-    : ownAdd?.status === 'rejected' ? stoppedAt : null;
+    ? displaySeeds.find(seed => seed.reference === ownAdd.member)?.id ?? ownAdd.member
+    : ownAdd?.status === 'rejected' ? attempted?.id ?? null : null;
   const failedCode = ownAdd?.status === 'rejected' ? ownAdd.code : undefined;
   const failed = ownAdd && failedId && (ownAdd.status === 'unknown' || ownAdd.status === 'rejected')
     ? { id: failedId, code: failedCode, notice: ownAdd.message, crossOwner: failedCode === 'UNSUPPORTED_TARGET' }
@@ -262,12 +270,15 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       for (const member of membersToAdd) {
         const seed = openSeeds.find(row => row.id === member);
         if (member !== retryMember && (!seed || !eligibleNow.current.has(member))) return;
-        setStoppedAt(member);
+        setAttempted(current => {
+          const previousSeed = current?.id === member ? current.seed : undefined;
+          return { id: member, seed: seed ?? previousSeed };
+        });
         const result = member === retryMember ? await controller.retryAddMember() : await controller.addMember(id, seed?.reference ?? member);
         if (addView.current !== scope || !result) return;
         setSelected(current => current.filter(row => row !== member));
       }
-      setStoppedAt(null);
+      setAttempted(null);
       setAddQuery('');
       leaveAdd('members');
     } finally {
@@ -345,7 +356,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState();
       setSelected([]);
       setAddQuery('');
-      setStoppedAt(null);
+      setAttempted(null);
       leaveAdd('members');
     },
     onRetryCandidates: candidates.retry,
@@ -355,7 +366,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       controller.dismissAddMemberState();
       const rest = selected.filter(row => row !== failed.id);
       setSelected(rest);
-      setStoppedAt(null);
+      setAttempted(null);
     } : undefined,
     onTogglePublish: status === 'ready' && membershipRole === 'manager'
       && Boolean(capabilities.groupAdmin?.setMemberPublish) && canCall('conversations.members.publish.set')

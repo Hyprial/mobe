@@ -212,8 +212,8 @@ class _SurfaceHost(_MessageQueriesMixin):
     """The real inbox-surface readers over one real ``InboxService``.
 
     WG-032/033 cross the product handlers rather than re-deriving their
-    output: ``_ipc_message_pending_list`` builds the pending row (C07) and
-    ``_ipc_message_read_body`` raises the frozen error code (C04).  Only the
+    output: ``list_pending_messages`` builds the pending row (C07) and
+    ``read_message_body`` raises the frozen error code (C04).  Only the
     identity fence is replaced (the corpus never authenticates); the pinned
     values are product-constructed.
     """
@@ -241,7 +241,7 @@ class _SurfaceHost(_MessageQueriesMixin):
         return (address,)
 
     def pending_rows(self, actor: str) -> list[JsonObject]:  # C07 rows
-        answer = self._ipc_message_pending_list(
+        answer = self.list_pending_messages(
             "message.pending.list", {"actor": actor, "sessionRef": "wire-session"})
         return list(answer["messages"])
 
@@ -694,14 +694,14 @@ class _WireEvaluator:
             host = _SurfaceHost(inbox)
             params: JsonObject = {"actor": message.recipient, "messageId": message.message_id,
                                  "sessionRef": "wire-session"}
-            body = host._ipc_message_read_body("message.read_body", params)
+            body = host.read_message_body("message.read_body", params)
             fetched = bool(body["fetched"])
             still_pending = any(
                 row["messageId"] == message.message_id
                 for row in host.pending_rows(message.recipient)
             )
             try:
-                host._ipc_message_read_body(
+                host.read_message_body(
                     "message.read_body",
                     {**params, "messageId": "msg-not-in-this-inbox"},
                 )

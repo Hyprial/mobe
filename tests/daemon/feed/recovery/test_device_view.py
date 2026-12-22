@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.kernel import DaemonRequestError
 
@@ -11,6 +12,7 @@ from tests.daemon.feed.support import (
     DIRECT_ID, DIRECT_RECAP_ID, GROUP_ID, HIDDEN_RECAP_ID, ORG_DEV, OWNER_ID,
     RECAP_DRAFT_ID, RECAP_PUB_ID, WORKER_ID, build_demo_app, call,
 )
+from tests.support.actor_hosts import module_actor_host_registry
 
 
 def home(*, empty=False):
@@ -18,7 +20,7 @@ def home(*, empty=False):
     app._bound_inbox_uid = lambda: app.owner
     if empty:
         app.conversations.clear()
-        app._conversation_placement = type(app._conversation_placement)(app, fs=type(app._conversation_placement.read_fs())(author=OWNER_ID))
+        app._conversation_placement = type(app._conversation_placement)(app, fs=type(app._conversation_placement.read_fs())(author=OWNER_ID, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
         app._conversation_placement.write_space(OWNER_ID)
         app._conversation_placement.read_fs().create_space(ORG_DEV)
     return app

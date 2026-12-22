@@ -121,6 +121,7 @@ from typing import Any
 
 import yaml
 
+from scripts.ci.probe_dirs import is_probe_path
 from tests.support.ci_download import gate_scope_policy
 from tests.tooling.release.shell.support import PACKAGING, ROOT
 
@@ -628,7 +629,7 @@ def test_only_the_listed_files_name_the_package_script_the_sign_tool_or_the_swit
     assert ENTRY_POINT.search("./release.sh --developer-id") and ENTRY_POINT.search("python packaging/clients/sign_bundle.py")
     assert not ENTRY_POINT.search("def sign_bundle(path):")
     listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True)
-    namers = {name for name in listed.stdout.splitlines() if _names_an_entry_point(ROOT / name)}
+    namers = {name for name in listed.stdout.splitlines() if not is_probe_path(name) and _names_an_entry_point(ROOT / name)}
     unlisted = sorted(namers - set(ENTRY_POINT_NAMERS))
     assert unlisted == [], unlisted
     stale = sorted(set(ENTRY_POINT_NAMERS) - namers)

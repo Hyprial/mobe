@@ -60,13 +60,13 @@ COMMON_MESSAGE_ERRORS = frozenset(
     }
 )
 HANDLERS = {
-    "message.pending.list": "_ipc_message_pending_list",
-    "message.pending.wait": "_ipc_message_pending_wait",
-    "message.read_body": "_ipc_message_read_body",
-    "message.settle_hint": "_ipc_message_settle_hint",
-    "message.ack": "_ipc_message_ack",
-    "message.reply": "_ipc_message_reply",
-    "outbox.prune": "_ipc_outbox_prune",
+    "message.pending.list": "list_pending_messages",
+    "message.pending.wait": "wait_pending_messages",
+    "message.read_body": "read_message_body",
+    "message.settle_hint": "record_settle_hint",
+    "message.ack": "acknowledge_message",
+    "message.reply": "submit_message_reply",
+    "outbox.prune": "prune_outbox_entries",
 }
 PARAM_FIELDS = {
     "message.pending.list": {"actor", "from", "sessionRef", "onBehalfOf", "fetched"},
@@ -337,25 +337,25 @@ class ProxyApp:
             result = result(method, params)
         return deepcopy(result)
 
-    def _ipc_message_pending_list(self, method, params, _trusted_message_origin=None):
+    def list_pending_messages(self, method, params, _trusted_message_origin=None):
         return self._answer(method, params, _trusted_message_origin)
 
-    def _ipc_message_pending_wait(self, method, params, _trusted_message_origin=None):
+    def wait_pending_messages(self, method, params, _trusted_message_origin=None):
         return self._answer(method, params, _trusted_message_origin)
 
-    def _ipc_message_read_body(self, method, params, _trusted_message_origin=None):
+    def read_message_body(self, method, params, _trusted_message_origin=None):
         return self._answer(method, params, _trusted_message_origin)
 
-    def _ipc_message_settle_hint(self, method, params, _trusted_message_origin=None):
+    def record_settle_hint(self, method, params, _trusted_message_origin=None):
         return self._answer(method, params, _trusted_message_origin)
 
-    def _ipc_message_ack(self, method, params, _trusted_message_origin=None):
+    def acknowledge_message(self, method, params, _trusted_message_origin=None):
         return self._answer(method, params, _trusted_message_origin)
 
-    def _ipc_message_reply(self, method, params, _trusted_message_origin=None):
+    def submit_message_reply(self, method, params, _trusted_message_origin=None):
         return self._answer(method, params, _trusted_message_origin)
 
-    def _ipc_outbox_prune(self, params):
+    def prune_outbox_entries(self, params):
         return self._answer("outbox.prune", params, None)
 
 

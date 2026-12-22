@@ -16,6 +16,8 @@ from mobe.core.edge.adapters.provider.provider_key_management.storage.orgfs impo
 from mobe.identity import ProviderKeys
 from mobe.kernel import ipc_errors
 
+from tests.support.actor_hosts import module_actor_host_registry
+
 KEY_ID = "pk.mfrggzdfmztwq2lknnwg23tpob"
 AGENT = "0123abcd-4567-4890-abcd-ef0123456789"
 META = storage.key_meta_path(KEY_ID)
@@ -31,14 +33,14 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[storage.Ow
         finally:
             runtime.close()
     else:
-        fs = LocalOrgFs(author="user:owner@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        fs = LocalOrgFs(author="user:owner@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         yield storage.FixedSpaceResolver(fs, fs.create_space("personal-owner").space_id).store_for("owner")
 
 
 def test_fixed_resolver_yields_owner_store(store: storage.OwnerStore) -> None:
     assert isinstance(store, OrgFsOwnerStore)
     assert isinstance(store, storage.OwnerStore)
-    assert isinstance(storage.FixedSpaceResolver(LocalOrgFs(author="user:a", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), "s"), storage.OwnerSpaceResolver)
+    assert isinstance(storage.FixedSpaceResolver(LocalOrgFs(author="user:a", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)), "s"), storage.OwnerSpaceResolver)
 
 
 def test_create_reads_back_and_creates_parents(store: storage.OwnerStore) -> None:

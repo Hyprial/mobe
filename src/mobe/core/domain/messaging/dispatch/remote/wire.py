@@ -31,20 +31,6 @@ class _RemoteStateCompleted:
     error: Exception | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class _RemoteEffect:
-    generation: int
-    command: _RemoteStateCommand
-
-
-@dataclass(frozen=True, slots=True)
-class _RemoteEffectCompleted:
-    generation: int
-    correlation_id: str
-    result: object = None
-    error: Exception | None = None
-
-
 class _PendingRemoteState:
     def __init__(self) -> None:
         self.event = threading.Event()

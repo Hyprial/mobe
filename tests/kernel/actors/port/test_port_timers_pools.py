@@ -514,7 +514,7 @@ def test_dead_letter_panic_exception_does_not_stop_other_timers() -> None:
         _wait_until(lambda: log == ["survived"], timeout=3.0)
         assert calls == [("panic", "stopped")]
     finally:
-        assert abi.shutdown(1.0) is True
+        assert engine.shutdown(1.0) is True
 
 
 def _owner(

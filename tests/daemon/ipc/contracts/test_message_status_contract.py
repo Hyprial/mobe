@@ -45,7 +45,7 @@ def test_message_status_rejects_unknown_parameters() -> None:
 )
 def test_message_status_preserves_reachable_error_code_and_data(code, data) -> None:
     class App:
-        def _ipc_message_status(self, params, *, _trusted_message_origin=None):
+        def read_message_status(self, params, *, _trusted_message_origin=None):
             raise DaemonRequestError(code, "legacy status failure", data)
 
     with pytest.raises(DaemonRequestError) as raised:
@@ -62,7 +62,7 @@ def test_message_status_accepts_null_message_selector_without_proxy() -> None:
     assert binding is not None
 
     class App:
-        def _ipc_message_status(self, params, *, _trusted_message_origin=None):
+        def read_message_status(self, params, *, _trusted_message_origin=None):
             return {
                 "ok": True,
                 "from": params["from"],
@@ -102,7 +102,7 @@ def test_message_status_rejects_null_on_behalf_of() -> None:
 
 def test_message_status_rejects_invalid_result_at_registry_boundary() -> None:
     class App:
-        def _ipc_message_status(self, params, *, _trusted_message_origin=None):
+        def read_message_status(self, params, *, _trusted_message_origin=None):
             return {"ok": True, "records": []}
 
     with pytest.raises(DaemonRequestError) as raised:
@@ -116,7 +116,7 @@ def test_message_status_accepts_bounded_timeout_and_forwards_origin(timeout) -> 
     class App:
         seen = None
 
-        def _ipc_message_status(self, params, *, _trusted_message_origin=None):
+        def read_message_status(self, params, *, _trusted_message_origin=None):
             self.seen = (params["timeoutSeconds"], _trusted_message_origin)
             return {
                 "ok": True,
