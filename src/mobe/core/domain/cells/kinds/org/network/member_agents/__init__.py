@@ -36,9 +36,6 @@ from mobe.kernel import (
     canonical_user_uri,
     identity_slug,
     is_agent_id_segment,
-    is_identity_id_segment,
-    member_actor_parts,
-    member_actor_uri,
     parse_agent_uri,
 )
 
@@ -242,29 +239,12 @@ def _unique_rows(rows: Iterable[dict[str, str]]) -> tuple[list[dict[str, str]], 
     return [by_id[key] for key in sorted(by_id.keys() - ambiguous)], ambiguous
 
 
-def named_harness_entry(entry: AgentCell) -> str | None:
-    """Recognize only the one declared entry alongside any canonical URI members."""
-    from mobe.core.domain.cells.structure import parse_structure
-
-    structure = parse_structure(entry.cell)
-    name = structure.entry
-    if (not name or structure.problems or not name.isprintable() or name.strip() != name
-            or ":" in name or "@" in name or is_identity_id_segment(name)):
-        return None
-    if "cell.entry" not in entry.cell.params and name not in entry.cell.param("cell.members", {}):
-        return None
-    names = [member.name for member in structure.harness_members if parse_agent_uri(member.name) is None]
-    if names != [name] or member_actor_parts(member_actor_uri(entry.agent_id, name)) != (entry.agent_id, name):
-        return None
-    return name
-
-
 def _cell_device(entry: AgentCell, owner: str, legacy_devices: set[str], snapshot: SpaceAgents) -> str | None:
     harnesses = [parse_agent_uri(member.ref) for member in entry.cell.members if member.role == "harness"]
     if None in harnesses:
         if (snapshot.binding.state != "verified" or snapshot.binding.writer_of(entry.cell.authority) != entry.writer
                 or snapshot.incomplete_for({entry.writer}) or entry.agent_id in snapshot.ambiguous
-                or named_harness_entry(entry) is None):
+                or entry.named_harness_entry() is None):
             return None
         harnesses = [address for address in harnesses if address is not None]
     device = entry.cell.param("agent.device")

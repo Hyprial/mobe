@@ -10,7 +10,6 @@ from dataclasses import dataclass
 
 from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.domain.cells.kinds.org.interface import read_org_name
-from mobe.core.domain.cells.kinds.org.network.member_agents import named_harness_entry
 from mobe.core.domain.messaging.interface import (
     EVENT_RECEPTION, GroupLog, ReceptionSetting, SystemEvent, reception_setting,
 )
@@ -109,7 +108,7 @@ def _publisher(app, view, device, address, *, incoming):
     if harnesses - {address}:
         if any(parse_agent_uri(ref) and ref != address for ref in harnesses):
             return False
-        name = named_harness_entry(row)
+        name = row.named_harness_entry()
         if not name or harnesses - {address} != {name}:
             return False
         if not incoming and app._harness_entry_member(app.agents.get(address)) != name:
