@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
 import mobe.identity as identity
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors, MachineIdentity
 
 SECRET = b"SYNTHETIC-SERVICE-GRANT-KEY-NEVER-VALID"
 GRANT_ID = "sg." + "abcdefghijklmnopqrstuvwxyz"
@@ -16,7 +16,8 @@ GRANT_ID = "sg." + "abcdefghijklmnopqrstuvwxyz"
 def store(tmp_path, device="device-b", kind="user", sub="bob"):
     return identity.EncryptionKey.Store(
         state_dir=tmp_path / "state", kind=kind, subject=sub if kind == "user" else None,
-        device_uid=device, fingerprint="machine-" + device)
+        device_uid=device,
+        identity=MachineIdentity("known", "test", "machine-" + device))
 
 
 def grant(sealed, public):

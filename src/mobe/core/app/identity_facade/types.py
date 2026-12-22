@@ -372,8 +372,9 @@ if TYPE_CHECKING:
     from mobe.core.runtime.agent.home.environment import derived_proxy_environment as derived_proxy_environment
     from mobe.core.domain.cells.kinds.agent.state.worker_state import desired_generation as desired_generation
     from mobe.core.domain.cells.kinds.user.device import (
-        device_key_path as device_key_path, device_record_path as device_record_path, machine_binding_path as machine_binding_path, machine_fingerprint as machine_fingerprint, mark_first_published as
-        mark_first_published,
+        device_key_path as device_key_path, device_record_path as device_record_path,
+        machine_binding_path as machine_binding_path,
+        mark_first_published as mark_first_published,
     )
     from mobe.core.domain.cells.kinds.org.org_directory import encode_invite as encode_invite
     from mobe.core.domain.cells.kinds.agent.runtime.enforcement import explain as explain
@@ -477,7 +478,7 @@ __all__ = [
     'decode_invite', 'default_bootstrap', 'default_role_grants_document', 'create_user_provider', 'delete_user_provider', 'derived_proxy_environment', 'desired_generation', 'device_key_path', 'device_record_path',
     'directory_device_path', 'directory_owner_principal', 'encode_invite', 'explain', 'explain_target', 'id_form_minting', 'identity_credential_path', 'identity_slug', 'inspect_logout_artifacts',
     'install_native_credential', 'install_native_credential_set', 'invite_deep_link', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger',
-    'load_packaged_support_matrix', 'machine_binding_path', 'machine_fingerprint', 'mark_first_published', 'may_send', 'migrate_legacy_agent_keep_list', 'name_taken_remedy', 'native_secrets_root', 'node_owner_or_none',
+    'load_packaged_support_matrix', 'machine_binding_path', 'mark_first_published', 'may_send', 'migrate_legacy_agent_keep_list', 'name_taken_remedy', 'native_secrets_root', 'node_owner_or_none',
     'home_account_conflict_message', 'legacy_business_data_present', 'normalize_capabilities', 'normalize_harness_args', 'normalize_issuer', 'official_agent_uri', 'option_value', 'org_from_space_name', 'org_space_name', 'parse_bootstrap_yaml', 'parse_principal', 'parse_protected_directory_doc_id',
     'parse_protected_directory_node_id', 'parse_tool_declaration', 'preflight_codex_credential', 'prepare_legacy_claude_native_root', 'principal_kind', 'principal_matches_local_actor',
     'protected_directory_author_allowed', 'protected_directory_doc_id', 'protected_directory_node_id', 'read_device_record', 'read_user_provider_value', 'read_home_binding', 'read_identity_admission', 'read_identity_credential',

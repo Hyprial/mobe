@@ -182,7 +182,7 @@ def _make_gateway(
         identity_factory=IdentityCredentialService,
         transaction_factory=IdentityTransactionLock.acquire,
         provisioner=_RecordingProvisioner(),
-        user_key=lambda _home, _state_dir, _owner, _dev: {
+        user_key=lambda _home, _state_dir, _owner, _dev, _identity: {
             "state": "unbound",
             "code": ipc_errors.USER_KEY_UNBOUND,
         },

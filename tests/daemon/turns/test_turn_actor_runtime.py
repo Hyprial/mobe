@@ -340,6 +340,40 @@ def test_completion_relay_retries_backend_overload_without_losing_final() -> Non
     assert runtime.drain(1.0) is True
 
 
+def test_late_failure_after_stop_does_not_publish_a_failed_turn() -> None:
+    from mobe.core.engine import ActorEvent, ActorEventKind, ActorState
+
+    started, events, notices, aborted = [], [], [], []
+    runtime = TurnRuntime(
+        name="late-failure",
+        io_submit=lambda gen, version, delivery: started.append(delivery.delivery_id),
+        io_interrupt=lambda *args: None,
+        io_close=lambda *args: None,
+        io_abort=lambda gen, ready: (aborted.append(gen), ready()),
+        io_failure_decision=lambda *args: None,
+        event_sink=events.append,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    runtime.bind_directory_notice(lambda: notices.append(runtime.read_run_facts()))
+    try:
+        assert runtime.submit(_enqueue("one")) is PortAdmission.ACCEPTED
+        _wait_until(lambda: started == ["one"])
+        assert runtime._handle.stop(2)
+        events.clear()
+        runtime._on_actor_event(ActorEvent(
+            ActorEventKind.CHILD_FAILED, runtime._handle.handle, 1, code="RuntimeError"
+        ))
+        assert runtime._handle.snapshot().state is ActorState.STOPPED
+        assert runtime.read_results() == ()
+        assert events == []
+        assert aborted == []
+        assert started == ["one"]
+        assert notices[-1].open_count == 0
+        assert not notices[-1].resync_required
+    finally:
+        assert runtime.drain(2)
+
+
 def test_actor_crash_aborts_generation_and_never_restarts_same_turn() -> None:
     starts: list[str] = []
     accepted: list[tuple[int, int, str]] = []

@@ -103,7 +103,7 @@ class UserKeyRecorder:
     def __init__(self) -> None:
         self.calls: list[tuple[Path, Path, str, object]] = []
 
-    def __call__(self, home, state_dir, owner, device):
+    def __call__(self, home, state_dir, owner, device, _identity):
         self.calls.append((Path(home), Path(state_dir), owner, device))
         return {"state": "unbound", "code": "USER_KEY_UNBOUND"}
 

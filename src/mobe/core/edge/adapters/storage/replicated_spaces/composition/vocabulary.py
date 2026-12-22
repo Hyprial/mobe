@@ -97,6 +97,8 @@ class _MeshCreation:
 _DirectoryCallOperation = _JoinSpace | _CheckoutSpace | _OpenSpaceMesh
 
 
+LIFECYCLE_CLOSING = "directory lifecycle is closing"
+
 @dataclass(frozen=True, slots=True)
 class _LifecycleFailure:
     kind: str
@@ -109,6 +111,7 @@ class _LifecycleFailure:
 class _LifecycleOutcome:
     value: object = None
     error: _LifecycleFailure | None = None
+    unwaited: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +124,7 @@ class _LifecycleCommand:
 @dataclass(slots=True)
 class _LifecycleWaiter:
     done: threading.Event
+    deadline: float = float("inf")
     value: object = None
     error: _LifecycleFailure | None = None
 
