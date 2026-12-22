@@ -13,11 +13,10 @@ from .support import (
     _REAL_LAUNCH_DAEMON_PROCESS,
     _fake_upgrade,
 )
-from mobe.cli.commands.common import support as _cli_support
+from mobe.cli.commands.common import daemon_start, support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.common.support as _cli_owner_1
-import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 
@@ -83,9 +82,9 @@ def test_upgrade_reads_the_real_launcher_answer_not_a_stub_shape(
     from the one production used to hit (flat dict whose ``.get("daemon")``
     is None).  Covering only the stub branch would prove "a swapped stub
     goes red", not "the real return value reads".  So this test routes the
-    REAL `_launch_daemon_process` through `_perform_upgrade`: only its ping
-    answer and child process are faked, and the upgrade reader must get
-    `running`/`pid` out of what the launcher actually returns.
+    REAL `_launch_daemon_process` through `_perform_upgrade` with fake IPC
+    and process boundaries. The upgrade reader must get `running`/`pid`
+    out of what the launcher actually returns.
     """
 
     class FakeDaemonProcess:
@@ -164,8 +163,9 @@ def test_upgrade_reads_the_real_launcher_answer_not_a_stub_shape(
     monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
     monkeypatch.setattr(_cli_get_services(), "_daemon_probe", probe_misses)
     monkeypatch.setattr(_cli_get_services(), "_daemon_ready_for_process", lambda pid, **_kw: True)
+    monkeypatch.setattr(daemon_start, "_require_socket_path_fits", lambda _services: None)
     monkeypatch.setattr(
-        _cli_subprocess, "Popen", lambda *args, **kwargs: FakeDaemonProcess()
+        daemon_start, "spawn_detached_daemon", lambda *args, **kwargs: FakeDaemonProcess()
     )
 
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "--json"])
