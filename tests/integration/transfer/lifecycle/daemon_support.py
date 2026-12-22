@@ -181,7 +181,9 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     yield factory
     for app in apps:
+        app._harnesses.stop()
         app.agents.close()
+        app._actor_hosts.shutdown(5.0)
 
 
 def _seed_worker(

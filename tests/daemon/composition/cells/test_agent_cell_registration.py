@@ -10,7 +10,8 @@ it can fail composition, agent creation or messaging, also with OrgFS down.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import threading
 import uuid
 from pathlib import Path
@@ -86,7 +87,7 @@ class _Agents(AgentDirectoryReads):
 
 
 def _app(tmp_path: Path, agents: _Agents) -> Any:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[tuple[str, dict[str, Any]]] = []
     runtime = SimpleNamespace(facade=fs)

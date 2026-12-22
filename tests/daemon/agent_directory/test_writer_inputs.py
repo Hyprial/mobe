@@ -10,7 +10,7 @@ import threading
 from functools import partial
 from types import SimpleNamespace
 
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.domain.cells.actor import CellActorSnapshot, CellActorSnapshotStore
 from mobe.core.domain.cells import new_run_ledger
@@ -62,7 +62,7 @@ def test_a_started_turn_sends_one_frame():
     runtime = TurnRuntime(name="dir-test", io_submit=lambda *args: None,
                           io_interrupt=lambda *args: None, io_close=lambda *args: None,
                           io_abort=lambda *args: None, io_failure_decision=lambda *args: None,
-                          actor_host_fallback=standalone_actor_host_registry)
+                          actor_host_fallback=module_actor_host_registry)
     try:
         with chain(lambda: {"a": {"busy": runtime.read_in_flight() is not None}}) as (notice, count):
             runtime.bind_directory_notice(partial(notice, "a"))

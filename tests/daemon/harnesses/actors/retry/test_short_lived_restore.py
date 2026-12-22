@@ -7,6 +7,8 @@
 #   time, so a slow poll re-marked the same process and the run counted 2 or
 #   3 restarts. The restart count itself is no longer asserted: every round
 #   must produce a new process or fail at the deadline.
+# - #1761: a stop that meets a restart in flight reports an incomplete drain and
+#   keeps its engine. The budget-zero test repeats the stop until it is complete.
 """A successful launch must not replenish the budget of a crash loop."""
 import time
 
@@ -131,3 +133,7 @@ def test_budget_zero_keeps_the_infinite_retry_opt_in(tmp_path):
         assert runtime.drain_failed_events() == ()
     finally:
         runtime.stop()
+        deadline = time.monotonic() + 10.0
+        while not runtime.drain_complete and time.monotonic() < deadline:
+            time.sleep(0.01)
+            runtime.stop()

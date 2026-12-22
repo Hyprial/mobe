@@ -1,6 +1,7 @@
 """CRDT map content is one file, with independent block updates."""
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 
 import pytest
@@ -37,7 +38,7 @@ def test_concurrent_edits_to_different_blocks_merge_and_reopen():
 
 
 def test_blocks_and_plain_text_cannot_overwrite_each_other():
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("meeting").space_id
     fs.write_text(space, "notes", wire(one="text"), create_only=True, blocks=True)
     snapshot = fs.read_text_snapshot(space, "notes")
@@ -54,7 +55,7 @@ def test_blocks_and_plain_text_cannot_overwrite_each_other():
 
 
 def test_atomic_marker_key_is_a_regular_block_key():
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("marker").space_id
     value = {"__mobe_atomic_json__": "ordinary"}
     fs.write_text(space, "marker", wire(**value), create_only=True, blocks=True)
@@ -68,7 +69,7 @@ def test_large_block_map_exceeding_text_max_appends_updates_and_rehydrates(tmp_p
     def stores(space_id: str, create: bool) -> FileStateStore:
         return FileStateStore.open(tmp_path / space_id, create=create)
 
-    fs = LocalOrgFs(author="user:alice", store_factory=stores, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", store_factory=stores, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     try:
         space = fs.create_space("feed").space_id
         fs.mkdir(space, "conv")
@@ -95,7 +96,7 @@ def test_large_block_map_exceeding_text_max_appends_updates_and_rehydrates(tmp_p
     finally:
         fs.close_effects()
 
-    reopened = LocalOrgFs(author="user:alice", store_factory=stores, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    reopened = LocalOrgFs(author="user:alice", store_factory=stores, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     try:
         reopened.load_space(space)
         restored = reopened.read_text_snapshot(space, "conv/blocks.json")
@@ -112,7 +113,7 @@ def test_large_block_map_exceeding_text_max_appends_updates_and_rehydrates(tmp_p
 
 
 def test_block_map_enforces_per_entry_cap_and_retains_plain_text_limit():
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("caps").space_id
 
     exact_key = "k" * 64
