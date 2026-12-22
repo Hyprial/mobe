@@ -268,7 +268,7 @@
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 已修复（unreleased (dev)，#640） |
 | KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理）；核实 2026-12-14 |
 | KP-433 | 慢网络下 uv 读取依赖响应体超时，macOS DMG 首开和 CLI 安装可能失败 | 待修（2026-12-12；进程级 `UV_HTTP_TIMEOUT` 临时规避；DMG 改离线种子，CLI 在线安装另行处理超时和镜像）；核实 2026-12-14 |
-| KP-434 | GUI 请求架构检查在基线上已有差异，当前 dev 门未执行该脚本 | 已登记（2026-12-12）。接入 CI 前按每个切片的干净基线逐字节比较，禁止新增条目或扩容账本；核实 2026-12-14 |
+| KP-434 | GUI 请求架构检查在基线上已有差异，当前 dev 门未执行该脚本 | 差异已清理（2026-12-22，#1878），待接入 CI。修正误判规则，删除 4 条过期账本；3 处合理用法登记为带理由的例外 |
 | KP-436 | OrgFS join 错误排序用例偶发返回 `supplier-not-online` | 已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败；核实 2026-12-14 |
 | KP-437 | 首次登录测试在驱动首次轮询前检查 `identity.polls`，偶发读到空列表 | 待修（2026-12-13）。在 dev 和 #743 上将驱动延后 250 ms，均复现第 93 行失败；核实 2026-12-14 |
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过；核实 2026-12-14 |
@@ -4953,7 +4953,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-434 GUI 请求架构脚本在基线上已有差异，dev 门未执行
 
-- 决定：已登记（2026-12-12）。接入 CI 前按每个切片的干净基线逐字节比较，禁止新增条目或扩容账本；核实 2026-12-14
+- 决定：差异已清理（2026-12-22，#1878），待接入 CI。修正误判规则，删除 4 条过期账本；3 处合理用法登记为带理由的例外
 - 核实依据：本次用锁文件指定的 TypeScript 5.9.3 在未改动的基线上运行 `scripts/ci/check_gui_request_architecture.mjs`，返回 1，报告 13 项违规。`.github/workflows/gate.yml:161-170` 未调用该脚本。
 
 - 现象：2026-12-12 在干净 dev 提交 `b300a4f389dbd60326678a1f4f32addd8387d869` 运行 `node scripts/ci/check_gui_request_architecture.mjs --base-ref b300a4f389dbd60326678a1f4f32addd8387d869 --json`，退出码 1，报告 24 条 violations。完整标准输出 SHA256 为 `225fc8973381db742972e11bd3946cba0b1672769a88a403781bdc2b7835db06`。该数字包括脚本对差异的多种报告。
