@@ -1,6 +1,6 @@
 # 改 gate.yml 的 PR 如何走正常合入路径
 
-当前状态：未实现
+当前状态：已由 #1974 实现，合入后生效
 
 2026-12-22 · #1737（父议题 #1736）· 实现：#1738 · [决策](../reference/decisions.md#d-gate-review-scope) · [实测记录与原型](../notes/gate-review-scope-2026-12-22/README.md)
 
@@ -47,18 +47,27 @@ PR 代码仍只作为数据读取，不执行。**这比现在更严：**这项�
 | `gate` 任务 | 除「新增一个 `needs`，并同时要求它成功」以外的改动 |
 | 其他已有任务 | 改任务级设置；修改、删除或重排已有步骤 |
 | 已有任务中的新步骤 | 使用 `uses`，或出现 `GITHUB_ENV`、`GITHUB_PATH`、`GITHUB_OUTPUT`、`GITHUB_STATE` |
-| 新任务 | 申请写权限；使用 secrets 或 environment；调用其他工作流；显示名含表达式，或与 `static`、`gate`、`actor-turn-audit`、`pytest` 冲突 |
-| 整个文件 | 无法解析，或含重复键、锚点、别名、标签 |
+| 新任务 | 申请写权限；使用 secrets 或 environment；调用其他工作流；显示名含表达式，或名称与受保护名称冲突（见下） |
+| 已有任务的新步骤、新任务 | 使用 secrets；带 `continue-on-error`；新步骤设置 `shell`、`working-directory`、`id`，或与同任务的步骤重名；出现比较模块不认识的键 |
+| 整个文件 | 无法解析，或含重复键、锚点、别名、标签；含制表符和换行符以外的控制字符，或 U+0085、U+2028、U+2029、U+FEFF |
 
 其余改动走正常路径，即新增普通静态检查、新增独立任务和修改注释。
 
+新任务的步骤可以使用 `uses`，这是有意不拦：独立任务至少要用它取得代码，而新任务在自己的 runner 上运行，不改变已有任务的步骤和结论。对 `uses` 的限制只针对已有任务中的新步骤。
+
 这里的「`pytest` 任务」指 `gate.yml` 中名为 `pytest` 的任务定义，不是测试文件。日常新增或修改 `tests/` 下的测试不受本规则影响；例外仍是可信输入中原有的 `tests/support/turn_guard/__init__.py` 与 `plugin.py`，它们继续按整个文件比较。
+
+**名称冲突**同时比较任务键和显示名。保留名称是：旧文件中的全部任务键与显示名、以 `pytest` 开头的分片名，以及 `contributing-rules`、`no-new-blocking-waits`、`architecture-review`。比较前做 NFKC 归一、大小写折叠，并去除首尾空白、合并中间空白，因此 `Gate`、`PyTest (1)` 都算冲突。两个新任务之间也不得重名。依据：
+
+- [提交状态的 `context` 不区分大小写](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status)，见 GitHub 文档。
+- check run 接口的 `check_name` 过滤区分大小写，2026-12-22 在同一提交上实测：`static` 有 1 条，`STATIC` 和 `Static` 为 0 条。
+- 必需检查按名称匹配 check run 时是否区分大小写：UNKNOWN。所以判断冲突时从严，读取结果时按原名精确匹配。
 
 出现 `GITHUB_ENV` 等字样只是提醒性质的文字匹配，不能保证发现所有写法。
 
 **第二步，dev 是否已前进：**第一步通过后，以 dev 当前的 `gate.yml` 为旧版本，对合并提交再做一次同样的比较。不通过说明那次运行缺少 dev 后来的内容，提示变基并重跑 gate。
 
-其他可信输入仍按整个文件比较。读取任务结论时，同名任务出现两次即判失败。
+其他可信输入仍按整个文件比较。读取任务结论时，任务列表不完整、同名任务出现两次，或所核对的步骤重名，都判失败。
 
 生成物复现（`REPRODUCTION_INPUTS`）中的 `gate.yml` 使用同一套规则；登记表和 `architecture_review.py` 仍按整个文件比较。
 
