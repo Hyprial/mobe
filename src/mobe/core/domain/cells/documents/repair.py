@@ -44,20 +44,19 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mobe.core.domain.cells.codec import decode
-from mobe.core.domain.cells.interface import (
-    CELLS_ROOT,
+from mobe.core.domain.cells.model import CellError
+from mobe.core.domain.cells.ports import CellDocumentState
+from mobe.core.domain.cells.runtime.layout import CELLS_ROOT, owner_directory
+from mobe.core.domain.cells.runtime.mirror import copy_rank
+from mobe.core.domain.cells.runtime.places import (
     ROOT,
     cell_documents,
     children,
-    copy_rank,
     kind_directories,
     named_directories,
-    owner_directory,
     writer_directories,
 )
-from mobe.core.domain.cells.model import CellError
-from mobe.core.domain.cells.ports import CellDocumentState
-from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+from mobe.core.runtime.ports import StorageError
 from mobe.identity import ORG_META_DOC
 
 FIRST_DELAY_S = 5.0
@@ -88,7 +87,7 @@ class CellDocuments:
         try:
             state = json.loads(self._fs.read_text(space_id, ORG_META_DOC)[0])["state"]
             authors = tuple(self._fs.document_authors(space_id, ORG_META_DOC))
-        except (OrgFsError, ValueError, KeyError, TypeError):
+        except (StorageError, ValueError, KeyError, TypeError):
             return None
         if authors != (self._writer,) or not isinstance(state, str):
             return None
@@ -125,7 +124,7 @@ class CellDocuments:
             kept = {
                 str(row.node_id) for row in children(self._fs, space_id, directories[0])
             } if len(directories) > 1 else set()
-        except OrgFsError:
+        except StorageError:
             return unknown
         states = {
             cell_id: self._settle(space_id, cell_id, rows.get(cell_id, []), directories, kept)
@@ -133,7 +132,7 @@ class CellDocuments:
         }
         try:
             self._tidy(space_id, kind, owner)
-        except OrgFsError:
+        except StorageError:
             pass
         return states
 
@@ -157,7 +156,7 @@ class CellDocuments:
             return None
         try:
             self._fs.remove(space_id, f"id:{node_id}")
-        except OrgFsError:
+        except StorageError:
             return False
         return True
 
@@ -183,7 +182,7 @@ class CellDocuments:
                 self._clear(space_id, row)
             if len(own) > 1:
                 self._keep_one(space_id, own)
-        except (OrgFsError, CellError):
+        except (StorageError, CellError):
             return "unknown"
         return "present" if own else "missing"
 
@@ -221,7 +220,7 @@ class CellDocuments:
         if row.kind == "doc":
             try:
                 self._fs.write_text(space_id, node, "{}", expect_version=str(row.version))
-            except OrgFsError as error:
+            except StorageError as error:
                 if error.code != "invalid-argument":
                     raise
         self._fs.remove(space_id, node)

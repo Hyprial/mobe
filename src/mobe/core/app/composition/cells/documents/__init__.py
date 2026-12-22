@@ -1,6 +1,5 @@
-"""The path owner's care for its cell documents in OrgFS."""
+"""App-side authority lookup for cell document ownership."""
 
 from mobe.core.app.composition.cells.documents.authority import sole_authority
-from mobe.core.app.composition.cells.documents.repair import CellDocuments
 
-__all__ = ["CellDocuments", "sole_authority"]
+__all__ = ["sole_authority"]

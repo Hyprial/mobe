@@ -83,7 +83,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.composition.cells.documents import CellDocuments, sole_authority
+from mobe.core.app.composition.cells.documents import sole_authority
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
@@ -99,7 +99,7 @@ from mobe.core.app.composition.cells.reconcile import (
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.edge.services.tailnet import read_left_orgs
 from mobe.core.app.onboarding.lifecycle.user_cell import matches_home_binding
-from mobe.core.domain.cells.interface import CellRuntimeUnavailable, open_identity_cache
+from mobe.core.domain.cells.interface import CellDocuments, CellRuntimeUnavailable, open_identity_cache
 from mobe.kernel import canonical_user_uri
 
 CELL_RUNTIME_CLOSE_TIMEOUT_S = 5.0

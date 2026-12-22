@@ -17,7 +17,8 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.composition.cells.documents import CellDocuments, sole_authority
+from mobe.core.app.composition.cells.documents import sole_authority
+from mobe.core.domain.cells.documents import CellDocuments
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
