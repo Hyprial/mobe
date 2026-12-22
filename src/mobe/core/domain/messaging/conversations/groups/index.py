@@ -18,8 +18,9 @@
 # - ``_build`` is the only place that makes parsed entries from whole
 #   documents.  It reuses whole texts already in hand and reads the others.
 # - Whether a space holds the document is kept apart from its cursor: a plain
-#   text document has no cursor.  A space that never held it costs nothing,
-#   which with several homes is the usual case; one that held it and lost it
+#   text document has no cursor.  A space that never held it costs one lookup
+#   that finds nothing, no parse and no build, which with several homes is the
+#   usual case; one that held it and lost it
 #   drops its part, seats and entries included.
 # - A facade without ``DocumentChanges`` gets the full read on every call.
 # - A seat in a part only says that the group may be shared.  It is shared when
