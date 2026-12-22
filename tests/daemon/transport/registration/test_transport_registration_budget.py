@@ -13,7 +13,12 @@ import pytest
 
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
 from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
-from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from mobe.core.edge.adapters.transport.transport.session_actor import (
+    ChangeRebuildHook,
+    Declare,
+    TransportSessionAuthority,
+)
+from mobe.kernel import AdmissionResult
 
 
 class Registration:
@@ -197,6 +202,149 @@ def test_observational_timeout_retains_accepted_native_registration(kind) -> Non
     finally:
         release.set()
         owner.close()
+
+
+@pytest.fixture
+def single_registration_owner():
+    native = Native()
+    owner = TransportSessionAuthority(
+        native,
+        timeout=3.0,
+        declaration_capacity=1,
+        callback_registration_capacity=1,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+    try:
+        yield native, owner
+    finally:
+        owner.close()
+
+
+def test_native_registration_timeout_releases_credit(single_registration_owner, monkeypatch):
+    native, owner = single_registration_owner
+
+    def fail_subscribe(_key, _callback):
+        raise TimeoutError("native subscription timed out")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native, "subscribe", fail_subscribe)
+        with pytest.raises(TimeoutError, match="native subscription timed out"):
+            owner.subscribe("sample/fail", lambda _sample: None)
+
+    assert owner.projection().pending == 0
+    assert owner._callbacks == {}
+    assert owner.callback_pool_snapshot().registrations == 0
+    owner.subscribe("sample/recovered", lambda _sample: None).close()
+
+
+@pytest.mark.parametrize("failure", ["subscription", "hook", "completion_hook", "lane"])
+def test_registration_failure_after_caller_timeout_releases_credit(
+    single_registration_owner, monkeypatch, failure,
+):
+    native, owner = single_registration_owner
+    release = threading.Event()
+    error = OSError("registration failed")
+    original_operate = owner._operate
+    original_submit = owner._control.submit
+
+    def fail_subscribe(_key, _callback):
+        assert release.wait(3)
+        raise error
+
+    def operate(effect):
+        if isinstance(effect.command.payload, ChangeRebuildHook):
+            assert release.wait(3)
+            raise error
+        return original_operate(effect)
+
+    def submit(request):
+        if isinstance(request.payload.command.payload, Declare):
+            assert release.wait(3)
+            return AdmissionResult.OVERLOADED
+        return original_submit(request)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "_timeout", 0.02)
+        if failure == "lane":
+            patch.setattr(owner._control, "submit", submit)
+        elif failure == "subscription":
+            patch.setattr(native, "subscribe", fail_subscribe)
+        else:
+            patch.setattr(owner, "_operate", operate)
+        try:
+            with pytest.raises(TimeoutError, match="remains accepted"):
+                if failure == "hook":
+                    owner.on_rebuild(lambda: None)
+                elif failure == "completion_hook":
+                    owner.on_rebuild_complete(lambda: None)
+                else:
+                    owner.subscribe("sample/fail", lambda _sample: None)
+            with owner._guard:
+                reply, = owner._pending.values()
+                assert len(owner._callbacks) == 1
+            assert not reply.ready.is_set()
+        finally:
+            release.set()
+        assert reply.ready.wait(3)
+
+    if failure == "lane":
+        assert str(reply.error) == "transport effect overloaded"
+    else:
+        assert reply.error is error
+    assert owner.projection().pending == 0
+    assert owner._callbacks == {}
+    assert owner.callback_pool_snapshot().registrations == 0
+    if failure in {"hook", "completion_hook"}:
+        assert not owner._hooks and not owner._completion_hooks
+        register = owner.on_rebuild if failure == "hook" else owner.on_rebuild_complete
+        register(lambda: None)()
+    else:
+        owner.subscribe("sample/recovered", lambda _sample: None).close()
+
+
+def test_unaccepted_registration_releases_credit(single_registration_owner, monkeypatch):
+    native, owner = single_registration_owner
+    cell_type = type(owner._cell)
+    original_tell = cell_type.tell
+
+    def tell(cell, command):
+        if cell is owner._cell and isinstance(getattr(command, "payload", None), Declare):
+            return AdmissionResult.OVERLOADED
+        return original_tell(cell, command)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cell_type, "tell", tell)
+        with pytest.raises(RuntimeError, match="transport admission overloaded"):
+            owner.subscribe("sample/unaccepted", lambda _sample: None)
+
+    assert native.registrations == []
+    assert owner.projection().pending == 0
+    assert owner._callbacks == {}
+    assert owner.callback_pool_snapshot().registrations == 0
+    owner.subscribe("sample/recovered", lambda _sample: None).close()
+
+
+def test_failed_retire_preserves_registration_for_retry(single_registration_owner, monkeypatch):
+    native, owner = single_registration_owner
+    registration = owner.subscribe("sample/first", lambda _sample: None)
+
+    def fail_close():
+        raise OSError("native retire failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native.registrations[0], "close", fail_close)
+        with pytest.raises(OSError, match="native retire failed"):
+            registration.close()
+
+    assert owner.projection().registrations == 1
+    assert len(owner._callbacks) == 1
+    assert owner.callback_pool_snapshot().registrations == 1
+    with pytest.raises(RuntimeError, match="declaration capacity exhausted"):
+        owner.subscribe("sample/overflow", lambda _sample: None)
+    registration.close()
+    assert native.registrations[0].closed
+    owner.subscribe("sample/recovered", lambda _sample: None).close()
 
 
 def test_real_loopback_native_declarations_share_control_owner_budget() -> None:
