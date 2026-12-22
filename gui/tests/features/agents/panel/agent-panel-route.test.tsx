@@ -352,8 +352,43 @@ describe('agents route module in the shell', () => {
     expect(newCreate).toHaveBeenCalledExactlyOnceWith({ name: 'create-on-new-client' });
   });
 
+  async function mountEditWithMainMarker(main: boolean | undefined) {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const originalList = connection.client.agent.list.bind(connection.client.agent);
+    const list = vi.spyOn(connection.client.agent, 'list').mockImplementation(async (params) => {
+      if (main === undefined) throw new Error('directory unavailable');
+      const listed = await originalList(params);
+      return {
+        ...listed,
+        agents: listed.agents.map((agent) => {
+          if (agent.actor !== 'worker') return agent;
+          return { ...agent, main };
+        }),
+      };
+    });
+    const capabilities = createConnectedGuiCapabilities(connection);
+    render(<Harness capabilities={capabilities} path={[{ type: 'navigate', page: 'agent-edit', agentId: 'worker' }]} />);
+    return list;
+  }
+
+  it('hides deletion for the main Agent on the edit page', async () => {
+    const list = await mountEditWithMainMarker(true);
+    const page = await screen.findByRole('region', { name: /worker/ }, { timeout: 5000 });
+    await waitFor(() => expect(list).toHaveResolved(), { timeout: 5000 });
+    await act(async () => { await Promise.allSettled(list.mock.results.map(result => result.value)); });
+    expect(within(page).queryByRole('button', { name: '删除 Agent' })).toBeNull();
+  });
+
+  it('hides deletion when the edit page cannot confirm the Agent is ordinary', async () => {
+    const list = await mountEditWithMainMarker(undefined);
+    const page = await screen.findByRole('region', { name: /worker/ }, { timeout: 5000 });
+    await waitFor(() => expect(list).toHaveBeenCalled(), { timeout: 5000 });
+    await act(async () => { await Promise.allSettled(list.mock.results.map(result => result.value)); });
+    expect(within(page).queryByRole('button', { name: '删除 Agent' })).toBeNull();
+  });
+
   it('deletes from the edit page with the shared dialog and returns to chat', async () => {
-    await mount([{ type: 'navigate', page: 'agent-edit', agentId: 'worker' }]);
+    await mountEditWithMainMarker(false);
     const page = await screen.findByRole('region', { name: /worker/ }, { timeout: 5000 });
     const remove = await within(page).findByRole('button', { name: '删除 Agent' }, { timeout: 5000 });
     fireEvent.click(remove);

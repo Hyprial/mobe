@@ -27,7 +27,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -187,30 +187,45 @@ class StateDatabase:
 
     @contextmanager
     def transaction(
-        self, schema: str | None = None
+        self, schema: str | None = None, *, mark_stage: Callable[[str], None] | None = None,
     ) -> Iterator[sqlite3.Connection]:
         """One write transaction on one short-lived connection.
 
         ``schema`` (``CREATE ... IF NOT EXISTS`` statements) is applied on
         the same connection BEFORE the transaction begins --
         ``executescript`` would otherwise implicitly commit mid-transaction.
+        The optional stage marker records timestamps and must return immediately.
         """
 
+        if mark_stage is not None:
+            mark_stage("writeLockWait")
         with self._write_lock:
+            if mark_stage is not None:
+                mark_stage("open")
             db = self._connect()
             try:
                 if schema is not None:
                     db.executescript(schema)
+                if mark_stage is not None:
+                    mark_stage("begin")
                 self._begin_write(db)
+                if mark_stage is not None:
+                    mark_stage("write")
                 try:
                     yield db
                 except BaseException:
                     db.rollback()
                     raise
                 else:
+                    if mark_stage is not None:
+                        mark_stage("commit")
                     db.commit()
             finally:
+                if mark_stage is not None:
+                    mark_stage("close")
                 self._close(db)
+        if mark_stage is not None:
+            mark_stage("transactionReturn")
 
     @staticmethod
     def _is_transient_lock(error: sqlite3.OperationalError) -> bool:

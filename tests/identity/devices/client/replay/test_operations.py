@@ -119,6 +119,7 @@ def test_same_id_rejects_body_or_route_changes_before_connect(
     with support.LoopbackAuthority(
         [lambda _request: None if outcome == "UNKNOWN" else _reject()],
         max_sessions=2,
+        followup_accept_timeout=0.5,
     ) as server:
         client = _client(server)
         with pytest.raises(TransportClientError) as first:

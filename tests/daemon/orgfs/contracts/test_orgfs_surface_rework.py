@@ -21,7 +21,7 @@ def test_daemon_wraps_checkout_results_as_orgfs_json() -> None:
     application = object.__new__(DaemonApplication)
     application._orgfs_runtime = runtime
 
-    assert application._handle_orgfs(
+    assert application.dispatch_orgfs(
         "orgfs.checkout", {"spaceId": "space-1", "enabled": True}
     ) == {"operation": "checkout:space-1:True", "values": ["projected"]}
 
@@ -38,7 +38,7 @@ def test_daemon_routes_local_space_purge_without_content_plan_semantics() -> Non
     application = object.__new__(DaemonApplication)
     application._orgfs_runtime = runtime
 
-    assert application._handle_orgfs(
+    assert application.dispatch_orgfs(
         "orgfs.space_purge", {"spaceId": "space-1"}
     ) == {"spaceId": "space-1", "purged": True, "localOnly": True}
     assert calls == ["space-1"]

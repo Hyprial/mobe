@@ -594,15 +594,11 @@ def test_dispatch_presence_enumeration_sits_under_a_request_snapshot() -> None:
     )
     org_catalog_source = org_catalog.read_text(encoding="utf-8")
     view_specs_source = (org_catalog.parent / "view_specs.py").read_text(encoding="utf-8")
-    for method in ("_ipc_org_fetch", "_ipc_hosts"):
+    for method in ("fetch_org_context", "list_hosts"):
         direct = f"self.{method}(" in dispatch
-        # org.fetch and hosts moved behind the daemon-request MethodRegistry;
-        # their bindings still call the same _ipc_org_fetch/_ipc_hosts
-        # handlers.  Keep each handler body in the AST scan while accepting
-        # the registered binding as proof of reachability.
         registered = (
-            (method == "_ipc_org_fetch" and '"_ipc_org_fetch"' in org_catalog_source)
-            or (method == "_ipc_hosts" and '"_ipc_hosts"' in view_specs_source)
+            (method == "fetch_org_context" and f"app.{method}" in org_catalog_source)
+            or (method == "list_hosts" and f"app.{method}" in view_specs_source)
         )
         if not direct and not registered:
             raise AssertionError(f"Native IPC dispatch no longer calls {method}")
