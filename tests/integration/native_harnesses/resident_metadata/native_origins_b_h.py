@@ -279,6 +279,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/cells/runtime/places.py": ("resident", ("new-module: cell document directories found by node id (#1689)",)),
     "daemon/impl/cells/runtime/service.py": ("resident", ("new-module: phase A S3 cell runtime",)),
     "core/domain/cells/runtime/holder/__init__.py": ("resident", ("new-module: Agent cell holder decisions",)),
+    "core/domain/cells/runtime/holder/wait.py": ("resident", ("new-module: per-space Agent conflict wait",)),
     "daemon/impl/composition/cells/__init__.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),
     "daemon/impl/composition/cells/params.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),
     "daemon/impl/composition/cells/spaces.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),

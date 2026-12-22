@@ -6,6 +6,8 @@ Written and edit describe flush events for a cell shared across spaces.
 
 from enum import Enum
 
+from .wait import ConflictWait
+
 
 class Action(Enum):
     A1_DEFER = 1
@@ -66,4 +68,4 @@ def decide(held: bool | None, local: str, copy: str, waiting: bool) -> Action:
     raise ValueError(f"unknown Agent copy state {copy!r}")
 
 
-__all__ = ["Action", "decide"]
+__all__ = ["Action", "ConflictWait", "decide"]
