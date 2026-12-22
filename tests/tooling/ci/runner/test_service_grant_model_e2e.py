@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.configuration.network_profile import NetworkProfile
+
 ROOT = Path(__file__).resolve().parents[4]
 RUNNER = ROOT / "contract/e2e/run-service-grant.py"
 ISSUER = "https://staging.example.test"
@@ -28,7 +30,7 @@ def runner(monkeypatch):
 
 @pytest.fixture
 def scenario(runner, tmp_path):
-    profile = runner["load_staging_profile"](runner["parse_args"](["--issuer", ISSUER, "--client-id", CLIENT]))
+    profile = NetworkProfile(org="fixture", issuer=ISSUER, client_id=CLIENT)
     return runner["Scenario"](tmp_path, Path("mobe"), "/fixture/sidecar", {}, profile, "/fixture/magpie", None)
 
 
@@ -66,7 +68,7 @@ def test_magpie_prerequisite_comes_only_from_the_named_variable(runner, tmp_path
 
 
 def test_missing_magpie_blocks_only_the_model_phases(runner, tmp_path):
-    profile = runner["load_staging_profile"](runner["parse_args"](["--issuer", ISSUER, "--client-id", CLIENT]))
+    profile = NetworkProfile(org="fixture", issuer=ISSUER, client_id=CLIENT)
     reason = "missing executable: MOBE_E2E_MAGPIE"
     scenario = runner["Scenario"](tmp_path, Path("mobe"), "/fixture/sidecar", {}, profile, None, reason)
     scenario.space_id = "space"
