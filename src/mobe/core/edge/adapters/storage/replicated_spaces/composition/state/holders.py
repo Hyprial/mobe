@@ -5,11 +5,19 @@
 # - Only busy holders are asked again, and only while no holder refused for
 #   good.  The waits are random between zero and a limit that doubles, so that
 #   devices which were refused together do not come back together.
-# - Asking again ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first busy
-#   answer, so a slow holder asked before does not use up the time.  It also
-#   ends when no caller waits for the join any more, and when the runtime
-#   closes.  The join runs on one of the four workers of the directory
-#   lifecycle, as before.
+# - Asking ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first busy answer,
+#   for every holder after it, in the first round as well, so a slow holder
+#   asked before does not use up the time.  No holder is asked once no caller
+#   (the first or one that joined it) waits any more, or once the runtime
+#   closes; each question gets the time that is left as its deadline, the
+#   callers' own deadlines included.  A holder that refuses for good in a
+#   later round ends the join at once.  The join runs on one of the four
+#   workers of the directory lifecycle, as before.
+# - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
+#   have been taken in, the join is kept only if a caller still waits at that
+#   moment.  A caller that left before it gets its timeout and the space is
+#   discarded, on disk too.  A caller that leaves after it gets its timeout,
+#   but the space stays joined and the next listing shows it.
 # - A device that does not hold the space, or cannot serve it now, answers
 #   since O2a; it was silent before.  For a join both still mean "no holder",
 #   which the org join repeats until its own limit.
@@ -54,11 +62,21 @@ def join_error_code(code: str) -> str:
 
 
 class HolderRounds:
-    """Iterate over ``(holder, timeout)``; a holder noted as busy comes again."""
+    """Iterate over ``(holder, deadline)``; a holder noted as busy comes again.
 
-    def __init__(self, holders: Iterable[str], pause: Callable[[float], bool]) -> None:
+    ``pause`` waits and answers whether to stop; ``callers`` answers until when
+    a caller waits, or None when none waits any more.
+    """
+
+    def __init__(
+        self,
+        holders: Iterable[str],
+        pause: Callable[[float], bool],
+        callers: Callable[[], float | None] = lambda: float("inf"),
+    ) -> None:
         self._holders = list(holders)
         self._pause = pause
+        self._callers = callers
         self._deadline: float | None = None
         self._busy: list[str] = []
         self._final = False
@@ -73,9 +91,26 @@ class HolderRounds:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
         self._final = self._final or rank > 2
 
+    def awaited(self) -> bool:
+        """Whether a caller still waits: the commit point of a join."""
+
+        until = self._callers()
+        return until is not None and until > time.monotonic()
+
+    def _until(self) -> float | None:
+        callers = self._callers()
+        if callers is None:
+            return None
+        now = time.monotonic()
+        until = min(callers, now + JOIN_ROUND_TIMEOUT_SECONDS if self._deadline is None else self._deadline)
+        return until if until > now else None
+
     def __iter__(self) -> Iterator[tuple[str, float]]:
         for holder in self._holders:
-            yield holder, JOIN_ROUND_TIMEOUT_SECONDS
+            until = self._until()
+            if until is None:
+                return
+            yield holder, until
         limit = BUSY_WAIT_SECONDS
         while self._busy and self._deadline is not None and not self._final:
             wait = random.uniform(0.0, limit)
@@ -84,10 +119,10 @@ class HolderRounds:
                 return
             again, self._busy = self._busy, []
             for holder in again:
-                remaining = self._deadline - time.monotonic()
-                if remaining <= 0:
+                until = self._until()
+                if until is None or self._final:
                     return
-                yield holder, remaining
+                yield holder, until
 
 
 __all__ = [

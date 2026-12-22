@@ -131,7 +131,7 @@ def test_the_joiners_do_not_ask_again_in_step(joining: Any, monkeypatch: pytest.
             lanes.add(threading.current_thread().name)
             return len(waits[index]) >= 4
 
-        monkeypatch.setattr(node.serving.runtime, "_closed_event", SimpleNamespace(wait=waited, set=lambda: None))
+        monkeypatch.setattr(node.serving.runtime, "_closed_event", SimpleNamespace(wait=waited, set=lambda: None, is_set=lambda: False))
         node.refused()
     assert lanes and all("orgfs-directory-lifecycle" in name for name in lanes), lanes
     for turn in range(4):
@@ -264,3 +264,133 @@ def test_closing_ends_the_wait_of_a_join(joining: Any, monkeypatch: pytest.Monke
             time.sleep(0.005)
         node.serving.runtime._closed_event.set()  # noqa: SLF001 - what close does first
     assert refused[0].code == "unavailable"
+
+
+def _serve_as(dispatcher: Serving, name: str) -> Callable[[str, bytes], list[bytes]]:
+    """``name`` answers with the pages of the dispatcher, which holds the space."""
+
+    def answer(key: str, payload: bytes) -> list[bytes]:
+        frames = dispatcher.wire.ask(key.replace(f"/{name}", "/node-a"), payload)
+        return [frame.replace(b'"supplier":"node-a"', f'"supplier":"{name}"'.encode()) for frame in frames]
+
+    return answer
+
+
+def _in_turn(*answers: Callable[[str, bytes], list[bytes]]) -> Callable[[str, bytes], list[bytes]]:
+    calls = iter(answers)
+    return lambda key, payload: next(calls)(key, payload)
+
+
+def _after(event: threading.Event, answer: Callable[[str, bytes], list[bytes]]) -> Callable[[str, bytes], list[bytes]]:
+    def held(key: str, payload: bytes) -> list[bytes]:
+        assert event.wait(WAIT_SECONDS)
+        time.sleep(0.05)
+        return answer(key, payload)
+
+    return held
+
+
+WAIT_SECONDS = 5.0
+
+
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(holders, "BUSY_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(holders, "BUSY_WAIT_LIMIT_SECONDS", 0.01)
+
+
+def _left_alone(tmp_path: Path, answers: dict[str, Callable[[str, bytes], list[bytes]]], space: str,
+                left: threading.Event) -> tuple[list[tuple[str, float]], float, list[str]]:
+    """One caller joins with a short wait and leaves; then the node is closed and opened again."""
+
+    node = Joining(tmp_path / "joiner", answers)
+    try:
+        with pytest.raises(OrgFsError) as error:
+            node.serving.runtime.join(space, timeout=0.5)
+        gone = time.monotonic()
+        left.set()
+        time.sleep(1.0)
+        assert error.value.details["leg"] == "join-orgfs"
+        asked = list(node.asked)
+    finally:
+        node.serving.close()
+    again = Serving(tmp_path / "joiner")
+    try:
+        kept = [info.space_id for info in again.runtime.facade.spaces()]
+    finally:
+        again.close()
+    return asked, gone, kept
+
+
+def test_no_holder_is_asked_after_the_last_caller_left(tmp_path: Path, quick: None) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        left = threading.Event()
+        asked, gone, kept = _left_alone(tmp_path, {
+            "node-b": _in_turn(refuse("busy"), _after(left, refuse("busy"))),
+            "node-c": _in_turn(refuse("busy"), _serve_as(dispatcher, "node-c")),
+        }, space, left)
+    finally:
+        dispatcher.close()
+    assert [holder for holder, _at in asked] == ["node-b", "node-c", "node-b"]
+    assert all(at < gone for _holder, at in asked)
+    assert space not in kept
+
+
+def test_an_answer_that_arrives_after_the_caller_left_does_not_keep_the_space(tmp_path: Path) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        left = threading.Event()
+        asked, _gone, kept = _left_alone(
+            tmp_path, {"node-c": _after(left, _serve_as(dispatcher, "node-c"))}, space, left,
+        )
+    finally:
+        dispatcher.close()
+    assert [holder for holder, _at in asked] == ["node-c"]
+    assert space not in kept
+
+
+def test_a_caller_that_waits_still_gets_the_space(tmp_path: Path, joining: Any, quick: None) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        node = joining({
+            "node-b": refuse("busy"),
+            "node-c": _in_turn(refuse("busy"), _serve_as(dispatcher, "node-c")),
+        })
+        assert node.serving.runtime.join(space, timeout=5.0).space_id == space
+    finally:
+        dispatcher.close()
+
+
+def test_the_busy_limit_also_holds_for_the_rest_of_the_first_round(joining: Any, short: float) -> None:
+    def slow(_key: str, _payload: bytes) -> list[bytes]:
+        time.sleep(0.6 * short)
+        return []
+
+    node = joining({"node-b": refuse("busy"), "node-c": slow, "node-d": slow, "node-e": refuse("busy")})
+    node.refused()
+    first = node.asked[0][1]
+    assert all(at - first < short for _holder, at in node.asked)
+    assert "node-e" not in [holder for holder, _at in node.asked]
+
+
+@pytest.mark.parametrize("code", ["not-a-member", "invalid-argument"])
+def test_a_refusal_for_good_in_a_later_round_ends_the_join(joining: Any, quick: None, code: str) -> None:
+    node = joining({"node-b": _in_turn(refuse("busy"), refuse(code)), "node-c": refuse("busy")})
+    assert node.refused().code == code
+    assert [holder for holder, _at in node.asked] == ["node-b", "node-c", "node-b"]
+
+
+def test_closing_during_a_later_round_asks_nobody_else(joining: Any, quick: None) -> None:
+    nodes: list[Joining] = []
+
+    def closing(key: str, payload: bytes) -> list[bytes]:
+        nodes[0].serving.runtime._closed_event.set()  # noqa: SLF001 - what close does first
+        return refuse("busy")(key, payload)
+
+    nodes.append(joining({"node-b": _in_turn(refuse("busy"), closing), "node-c": refuse("busy")}))
+    nodes[0].refused()
+    assert [holder for holder, _at in nodes[0].asked] == ["node-b", "node-c", "node-b"]

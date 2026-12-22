@@ -121,6 +121,7 @@ class _LifecycleCommand:
 @dataclass(slots=True)
 class _LifecycleWaiter:
     done: threading.Event
+    deadline: float = float("inf")
     value: object = None
     error: _LifecycleFailure | None = None
 

@@ -318,7 +318,8 @@ class RuntimeLifecycle:
                 return self._ensure_mesh_sync(operation.space_id)
         authority = self._ensure_lifecycle_authority()
         operation_id = uuid.uuid4().hex
-        waiter = _LifecycleWaiter(threading.Event())
+        wait = ORGFS_LIFECYCLE_WAIT_SECONDS if timeout is None else timeout
+        waiter = _LifecycleWaiter(threading.Event(), deadline=time.monotonic() + wait)
         with self._lifecycle_lock:
             if self._lifecycle_closing:
                 raise OrgFsError("unavailable", {"message": "directory lifecycle is closing"})
@@ -340,7 +341,6 @@ class RuntimeLifecycle:
                 "resource-exhausted" if admission is AdmissionResult.OVERLOADED else "unavailable",
                 {"message": "directory lifecycle admission was " + admission.value},
             )
-        wait = ORGFS_LIFECYCLE_WAIT_SECONDS if timeout is None else timeout
         started = time.monotonic()
         if not waiter.done.wait(wait):
             with self._lifecycle_lock:
@@ -466,15 +466,16 @@ class RuntimeLifecycle:
             return info
         return self._ask_lifecycle(_JoinSpace(space_id), timeout=timeout)  # type: ignore[return-value]
 
-    def _join_awaited(self, space_id: str) -> bool:
-        """Whether a caller still waits for the running join of ``space_id``."""
+    def _join_deadline(self, space_id: str) -> float | None:
+        """Until when a caller waits for the running join of ``space_id``; None when none waits."""
 
         with self._lifecycle_lock:
             authority = self._lifecycle_authority
             running = authority.running.get(("join", space_id)) if authority is not None else None
             if authority is None or running is None:
-                return True
-            return any(item in authority.waiters for item in (running, *authority.aliases.get(running, ())))
+                return float("inf")
+            return max((authority.waiters[item].deadline for item in (running, *authority.aliases.get(running, ()))
+                        if item in authority.waiters), default=None)
 
     def _join_shortcut(self, space_id: str) -> SpaceInfo | None:
         """A space whose join already finished, answered without queueing."""

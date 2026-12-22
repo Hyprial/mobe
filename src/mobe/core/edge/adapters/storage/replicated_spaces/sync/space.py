@@ -68,6 +68,10 @@
 #   stays durable on its sender and the next pull of any sync of the space
 #   recovers it.  Close therefore waits only for the one apply already
 #   running and for in-flight query handlers (one page each).
+# - #1833 O2a, lead ruling r2 item 1: the temporary sync of a join asks only
+#   when the join asks it (``asks_by_itself=False``).  It schedules no round
+#   of its own, so nothing is asked after the join stopped; the joined space's
+#   own sync fetches what one round left.
 """StateSpaceSync: the protocol 3 SpaceSync implementation for one space."""
 
 from __future__ import annotations
@@ -154,6 +158,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         *,
         announcement_source: AnnouncementSource | None = None,
         holder_discovery: HolderDiscovery | None = None,
+        asks_by_itself: bool = True,
     ) -> None:
         if not node_id:
             raise ValueError("node_id must not be empty")
@@ -169,6 +174,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._logger = logger
         self._announcement_source = announcement_source
         self._holder_discovery = holder_discovery
+        self._asks_by_itself = asks_by_itself
         self._blob_waiters: dict[str, list[Event]] = {}
         self._closed = False
         self._close_done = False
@@ -306,7 +312,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._supplier_sync_local_health.forget(peer)
 
     def schedule_sync_from(self, peer: str) -> bool:
-        if not peer or peer == self.node_id or self._closed or not self._member_node(peer):
+        if not self._asks_by_itself or not peer or peer == self.node_id or self._closed or not self._member_node(peer):
             return False
         return super().schedule_sync_from(peer)
 

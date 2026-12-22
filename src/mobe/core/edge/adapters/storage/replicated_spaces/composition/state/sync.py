@@ -192,6 +192,7 @@ import os
 from pathlib import Path
 from threading import Lock
 import threading
+import time
 from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
@@ -408,6 +409,7 @@ class StateLifecycle:
             self.logger,
             announcement_source=self._announcement_spaces if node_level else None,
             holder_discovery=self._holder_discovery(space_id),
+            asks_by_itself=node_level,
         )
 
     def _create_mesh_sync(self, space_id: str) -> _SpaceResourceHandle | None:
@@ -899,10 +901,10 @@ class StateLifecycle:
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
         )
 
-        asking = HolderRounds(
-            holders,
-            lambda seconds: self._closed_event.wait(seconds) or not self._join_awaited(space_id),
-        )
+        def awaited() -> float | None:
+            return None if self._closed_event.is_set() else self._join_deadline(space_id)
+
+        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds), awaited)
 
         def keep(error: OrgFsError) -> None:
             nonlocal best
@@ -912,9 +914,9 @@ class StateLifecycle:
 
         try:
             gate = self._node_gate(space_id)
-            for holder, timeout in asking:
+            for holder, until in asking:
                 try:
-                    temporary.sync_from(holder, timeout=timeout)
+                    temporary.sync_from(holder, timeout=max(0.0, until - time.monotonic()), deadline_monotonic=until)
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue
@@ -928,6 +930,10 @@ class StateLifecycle:
                          "message": "supplier's device owner is not a current member"},
                     ))
                     continue
+                if not asking.awaited():
+                    keep(OrgFsError("unavailable", {"spaceId": space_id, "reason": "caller-left",
+                                                    "message": "no caller waits for the join any more"}))
+                    break
                 try:
                     info = self.facade.complete_join(
                         space_id, confirm=lambda: self._drop_join_marker(space_id)
