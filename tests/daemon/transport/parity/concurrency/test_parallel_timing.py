@@ -18,8 +18,9 @@ Decision record (file header; no inline comments by repository rule):
   test, because the claim is about time. A handler that never holds longer is
   a weaker claim; so the measured time is only compared with the Python one,
   which pays the same holds.
-- All times are printed, and on failure they are in the message: one number
-  without the others cannot be judged.
+- Every round's seconds are printed (visible with pytest's ``-s``), and on
+  failure they are also in the message: one number without the others cannot
+  be judged. A passing run therefore leaves its times in a log kept with ``-s``.
 """
 
 from __future__ import annotations
@@ -91,9 +92,11 @@ def _wait_until_served(owner, keys: list[str], *, timeout: float = 10.0) -> None
 
 def test_four_queries_at_once_take_the_rust_transport_no_longer_than_the_python_one() -> None:
     times: dict[str, list[float]] = {"python": [], "rust": []}
-    for _ in range(ROUNDS):
+    for round_number in range(ROUNDS):
         for impl in ("python", "rust"):
-            times[impl].append(_one_round(impl))
+            seconds = _one_round(impl)
+            times[impl].append(seconds)
+            print(f"PARALLEL_QUERIES round={round_number} {impl}={seconds:.4f}s", flush=True)
 
     best = {impl: min(rounds) for impl, rounds in times.items()}
     report = " ".join(f"{impl}={rounds}" for impl, rounds in times.items())
