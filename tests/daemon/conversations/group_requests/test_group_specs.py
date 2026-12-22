@@ -35,6 +35,9 @@ def test_group_methods_and_their_errors() -> None:
     declared = {name: {error.code for error in spec.errors} - CALLER for name, spec in SPECS.items()}
 
     assert declared == {
+        "conversations.reception": {
+            "CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
+        },
         "conversations.admission": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED",
             "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
@@ -74,7 +77,7 @@ def test_the_group_methods_bind_the_list_selector() -> None:
     for name, spec in SPECS.items():
         assert spec.http_exposed is True, name
         assert spec.http_binding == CONVERSATIONS_LIST_SPEC.http_binding, name
-        if name == "conversations.admission":
+        if name in ("conversations.admission", "conversations.reception"):
             assert spec.audience == ("local-operator",)
         else:
             assert spec.audience == CONVERSATIONS_LIST_SPEC.audience, name

@@ -110,6 +110,13 @@ def test_stub_conversations_port_rejects_unknown_members() -> None:
             _TRUSTED_MESSAGE_ORIGIN,
         ),
         (
+            "conversations.reception",
+            {"x": 1},
+            "handle_reception",
+            ({"x": 1}, _ORIGIN_VALUE),
+            {},
+        ),
+        (
             "conversations.admission",
             {"x": 1},
             "handle_group_admission",

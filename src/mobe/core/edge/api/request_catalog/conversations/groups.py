@@ -80,7 +80,7 @@ from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ...ports import ConversationsPort, MessagePort
 from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
-from . import _HTTP, _IDENTITY, CALLER_ERRORS
+from . import _HTTP, _IDENTITY, CALLER_ERRORS, CELL_ID_PATTERN
 from .blocks import BLOCK_NOT_FOUND_ERROR
 from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, ROOT_GROUP_ID, TAGS
 
@@ -269,7 +269,8 @@ def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[Metho
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
-        audience=("local-operator",) if name == "conversations.admission" else ("local-operator", "bound-agent"),
+        audience=("local-operator",) if name in ("conversations.admission", "conversations.reception")
+        else ("local-operator", "bound-agent"),
         http_exposed=True,
         http_binding=_HTTP,
         confirmation="none",
@@ -406,8 +407,40 @@ _ADMISSION = _spec(
 )
 
 
+def conversations_reception(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.handle_reception(dict(params), trusted_message_origin)
+
+
+_TURN_ID = {**_STRING, "pattern": "^[0-9a-f]{32}$"}
+_DOCUMENT = {**_STRING, "pattern": CELL_ID_PATTERN}
+_RECEIPT = {**_TURN_ID, "description": "Single-use local display receipt. Held only by the GUI session host."}
+_RECEPTION_RESULT = _data(ok={"const": True}, phase={"type": "string", "enum": [
+    "none", "ordinary", "prompt", "offered", "canceled", "unavailable", "displayed", "forgotten", "invalid",
+    "unknown", "pending", "approved", "revoked", "consumed", "expired",
+]})
+_RECEPTION_RESULT["properties"].update(
+    messageId=_TURN_ID, conversationId=_STRING, document=_DOCUMENT, replyId=_TURN_ID, receipt=_RECEIPT,
+    groupId=ROOT_GROUP_ID, expiresAt={"type": "integer", "minimum": 0},
+)
+_RECEPTION = _spec(
+    "conversations.reception",
+    _params(["recipient", "org", "action"], recipient=_STRING, org=_STRING,
+            action={"type": "string", "enum": ["send", "displayed", "forget", "result"]},
+            operation=_TURN_ID, text={**_STRING, "maxLength": 220}, document=_DOCUMENT,
+            replyId=_TURN_ID, receipt=_RECEIPT),
+    _RECEPTION_RESULT,
+    (MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="requires the original local operator"),
+     MethodError(ipc_errors.DAEMON_UNAVAILABLE, description="cannot verify the private conversation now"),
+     OUTCOME_UNKNOWN_ERROR),
+    mutates=True,
+)
+
+
 GROUP_BINDINGS = (
     (_ADMISSION, conversations_admission),
+    (_RECEPTION, conversations_reception),
     (CONVERSATIONS_GROUP_CREATE_SPEC, conversations_group_create),
     (CONVERSATIONS_GROUP_LIST_SPEC, conversations_group_list),
     (CONVERSATIONS_CREATE_SPEC, conversations_create),

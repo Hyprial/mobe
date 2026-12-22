@@ -49,6 +49,7 @@ from mobe.kernel import ipc_errors
 
 from .config import HostConfig, is_loopback_name
 from .envelope import HostFailure
+from .web.reception import ReceptionView
 
 CONTROL_COOKIE = "mobe_gui_control"
 SESSION_COOKIE = "mobe_gui_session"
@@ -160,6 +161,7 @@ class GuiSession:
     methods: dict[str, SessionMethod]
     revoked: bool = False
     checked_invites: dict[str, int] = field(default_factory=dict, repr=False)
+    reception: ReceptionView = field(default_factory=ReceptionView, repr=False)
 
 
 @dataclass(frozen=True)

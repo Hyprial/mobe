@@ -87,9 +87,13 @@ def result(link, reply):
             request=profile["request"], client=profile["client"], ref=profile["ref"], confirmation=row["op"],
         ))
         link.current()
-        require(set(result) == {"phase"} and result["phase"] in (
-            "unknown", "pending", "approved", "revoked", "consumed", "expired",
-        ))
+        if result.get("phase") == "consumed":
+            require(set(result) == {"phase", "groupId"} and isinstance(result["groupId"], str)
+                    and is_group_id_segment(result["groupId"]))
+        else:
+            require(set(result) == {"phase"} and result["phase"] in (
+                "unknown", "pending", "approved", "revoked", "expired",
+            ))
         return result
     except (RecordUnavailable, OSError):
         return {"phase": "unknown"}

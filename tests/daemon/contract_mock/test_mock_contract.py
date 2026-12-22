@@ -301,6 +301,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "conversations.create",
         "conversations.get",
         "conversations.admission",
+        "conversations.reception",
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",

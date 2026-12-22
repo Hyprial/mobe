@@ -48,6 +48,9 @@ class FakeConversationsPort:
     ) -> Any:
         raise NotImplementedError("handle_group_admission")
 
+    def handle_reception(self, params: Any, trusted_origin: str | None) -> Any:
+        raise NotImplementedError("handle_reception")
+
     def edit_conversation_block(
         self, params: Any, _trusted_message_origin: str | None = None
     ) -> Any:

@@ -228,7 +228,7 @@ request: Host, Origin, Fetch Metadata (section 2); then read the current authori
 | `POST /daemon/session/status` | 405 → body (415, 413, 400, 400 object) → body is `{}` (400) → control valid (401) |
 | `POST /daemon/session/logout` | 405 → body (415, 413, 400, 400 object) → authenticate (401 `SESSION_REQUIRED`, then 403 `GENERATION_REJECTED`) → CSRF (403) → revoke |
 | `GET /daemon/readyz`, `GET /daemon/request` | 405 → authenticate → digest pin (409 `CATALOG_MISMATCH`) → relay or synthesise → authority re-check |
-| `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → consume checked invitation for `org.join.confirm` (409 on refusal) → relay → authority re-check (409, `unknown` after a write) → bind successful `org.join.preview` (409 if expired) |
+| `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → consume checked invitation for `org.join.confirm` (409 on refusal) → check the private turn for `conversations.reception` (400 on refusal) → relay → authority re-check (409, `unknown` after a write) → bind successful `org.join.preview` (409 if expired) or check the private reply and withhold its receipt (502 on invalid reply) |
 
 Consequences that the suite pins: session, status and logout read the body before they
 authenticate (an unauthenticated `text/plain` call is 415, not 401); a method call
@@ -247,6 +247,19 @@ at most 64 operations per session, evicting the oldest first. An expired preview
 confirmation without exactly one live `operationId` returns 409 `INVITE_INVALID` with
 `not-dispatched` and no catalog digest. Confirmation consumes the operation before relay.
 A failed or lost reply cannot authorize a second attempt.
+
+For `conversations.reception` the host holds one private turn in the authenticated
+view. A prompt or offer must answer this view's original send. Keep the selected
+organization and recipient, the source operation, document, reply and deadline.
+Only this view may register display of that reply once, before expiry. Recheck the
+session after relay. The daemon's display receipt stays in host memory. A matching
+follow-up consumes it before relay, even if delivery later becomes uncertain.
+Reject browser-supplied receipts and mismatched or expired continuations with
+400 `INVALID_ARGUMENT` and `not-dispatched`. A new question supersedes the old
+one. Forgetting the turn or changing session discards the association. A status
+read does not create or consume it. Late results cannot grant another send.
+An invalid relayed binding returns 502 `UPSTREAM_INVALID_RESPONSE` and `unknown`.
+Neither ordinary messages nor history lookup can supply a private turn.
 
 ## 6. Headers
 
@@ -276,10 +289,13 @@ application/json` when there is a body; `x-mobe-catalog-digest` set to the pinne
 (never the browser's); `x-mobe-request-id`, the browser's when non-empty, otherwise the
 host's id; and its own `authorization: Bearer <token>`. Cookies, `origin`, `host`, view,
 generation, CSRF and every other browser header are never forwarded. The body is the browser's
-bytes, unchanged. Redirects are not followed (a redirect is a transport failure) and the
+bytes, unchanged, except that the host serializes `conversations.reception` parameters
+after the section 5 checks and inserts its receipt only for that follow-up. Redirects are not followed (a redirect is a transport failure) and the
 upstream timeout is 15 s.
 
-**From the upstream** the host relays the status code and the body bytes unchanged for any
+**From the upstream** the host re-encodes successful `conversations.reception` envelopes
+after removing the display receipt and recomputes the body length. For all other
+relays it forwards the status code and the body bytes unchanged for any
 status, 2xx or not, and rebuilds the headers: the three fixed headers above, the
 `x-mobe-*` response headers by the rules in the table, and `Content-Length`. Every other
 upstream header (`set-cookie`, `content-type` variants, anything custom) is dropped. The body
@@ -316,11 +332,11 @@ dispatch}` plus optional `method` and `data`. Host request ids are `gui-<uuid>`.
 The closed table of host codes, with statuses and the dispatch values each may carry, is
 `errors` in the corpus; a code may be added within an existing status class without a version
 bump (section 13). Upstream envelopes that pass through are opaque bytes governed by
-`contract/http-request` and `contract/daemon-request`; the host rebuilds only their headers.
+`contract/http-request` and `contract/daemon-request`; the host rebuilds only their headers except for the private-turn binding in section 5.
 
 | Status | Codes |
 |---|---|
-| 400 | `INVALID_REQUEST` |
+| 400 | `INVALID_REQUEST`, `INVALID_ARGUMENT` |
 | 401 | `SESSION_REQUIRED`, `LAUNCH_GRANT_EXPIRED` |
 | 403 | `HTTP_HOST_DENIED`, `ORIGIN_REQUIRED`, `ORIGIN_REJECTED`, `LAUNCH_GRANT_INVALID`, `GENERATION_REJECTED`, `CSRF_REJECTED` |
 | 404, 405, 413, 415, 429 | `METHOD_NOT_FOUND`, `HTTP_METHOD_NOT_ALLOWED`, `HTTP_REQUEST_TOO_LARGE`, `HTTP_UNSUPPORTED_MEDIA_TYPE`, `SESSION_CAPACITY` |

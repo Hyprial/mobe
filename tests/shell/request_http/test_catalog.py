@@ -214,6 +214,7 @@ def test_only_eligible_operator_routes_become_routes() -> None:
         "conversations.create",
         "conversations.get",
         "conversations.admission",
+        "conversations.reception",
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",

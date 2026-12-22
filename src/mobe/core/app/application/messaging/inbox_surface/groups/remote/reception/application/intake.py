@@ -159,4 +159,6 @@ def result(app, log, route, agent, data):
             phase = authority._witness(db, row, read)
     if phase == "approved" and authority._now() >= row["decision"] + 60_000:
         phase = "expired"
+    if phase == "consumed":
+        return {"phase": phase, "groupId": row["root"]}
     return {"phase": phase}
