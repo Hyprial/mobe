@@ -348,11 +348,19 @@ the local seed. The service and GUI still use the interpreter named by the
 shared installation receipt.
 
 The daemon's existing script-kind auto-upgrade replaces the uv tool environment
-and therefore upgrades the mobe GUI and daemon used by later app launches. It
-does not replace the signed native executable; replacing that executable is a
-DMG operation. A newer or older DMG does not itself replace or downgrade the
-installed mobe. Behavior of an already-open GUI during an auto-upgrade remains
-unmeasured and must not be described as seamless.
+used by later GUI and daemon launches. A newer or older DMG does not itself
+replace or downgrade that environment.
+
+On macOS, the shell checks for `pending.json` in
+`~/Library/Application Support/com.hyprial.mobe/app-update/` before normal
+startup. With no pending file it continues without further update work. When
+a prepared bundle matches the installation receipt, the shell verifies a
+copy beside the installed app and replaces the app under the installer's lock.
+If opening the replacement fails, the shell restores the previous bundle and
+continues startup. After a successful open, it retains the backup until the
+replacement loads its GUI session. Then it removes the recorded backup and
+the matching staging directory. The shell neither downloads bundles nor writes
+the installation receipt.
 
 ## Launch smokes
 
