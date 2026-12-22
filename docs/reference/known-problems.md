@@ -212,7 +212,7 @@
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修复（v0.5.5.6，#414） |
 | KP-217 | actor turn 静态扫描解不出 `self.<attr>.method(...)` 这类经实例属性持有的端口调用，只经这类边可达的阻塞等待会漏报 | 已知限制，修法见正文；KP-213 门的运行时守卫部分兜底；核实 2026-12-14 |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 已修复（v0.5.5.6，#458） |
-| KP-219 | 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错 | 暂不修（既有，读代码推出，未复现），排期待定；核实 2026-12-14 |
+| KP-219 | 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错 | 待修：daemon 侧已复现，按 #1889 的设计修复，2026-12-22 |
 | KP-220 | pytest shard 1 在 99% 时超时，缺少四个用例的完成记录 | 待核实 |
 | KP-221 | Agy 1.5.25 的 ACP 会话未列出或接受自定义 Gemini 模型 | 保留启动前拒绝，待 ACP 支持；核实 2026-12-14 |
 | KP-222 | home lease 续租诊断用例偶发在首次 claim 时超时 | 已修复（v0.5.5.6，#495） |
@@ -3133,8 +3133,10 @@
 
 ## KP-219 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错
 
-- 决定：暂不修（既有，读代码推出，未复现），排期待定；核实 2026-12-14
-- 核实依据：`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py:368-370` 仍在确认校验前调用 `depart_deleted_org`，`src/mobe/core/domain/cells/kinds/org/network/lifecycle/deletion.py:648-653` 直接完成本机离开并返回无 `operationId` 的对象，`gui/src/features/org/impl/api/org-request-api.ts:576-586,762-765` 的 `leavePreview` 仍校验 `operationId` 非空并抛 `bad('leavePreview')`。
+- 决定：待修（2026-12-22，协调者裁定），方案见 [设计](../design/org-leave-deleted-org-2026-12-22.md)（#1889）。取代 2026-12-08 的「暂不修」。
+- 复现（2026-12-22，dev `33f86940d`，真实组织服务代码加内存版网络）：组织删除后只发一次 `confirmed: false` 的 `org.leave`，`leftOrgs` 就写入该组织，本机已关闭的 tailnet 被删除。GUI 的报错仍由读代码推出。
+- `mobe org leave`（2026-12-22）：组织有 `deleted` 标记时选不中，返回 `INVALID_ARGUMENT`，不清理。
+- 核实依据（2026-12-14）：`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py:368-370` 仍在确认校验前调用 `depart_deleted_org`，`src/mobe/core/domain/cells/kinds/org/network/lifecycle/deletion.py:648-653` 直接完成本机离开并返回无 `operationId` 的对象，`gui/src/features/org/impl/api/org-request-api.ts:576-586,762-765` 的 `leavePreview` 仍校验 `operationId` 非空并抛 `bad('leavePreview')`。
 
 - 来源：既有，本机离开的改动之前就有这条路径。行号按登记本条的提交。
 - 现象：
