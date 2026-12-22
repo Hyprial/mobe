@@ -121,7 +121,7 @@ export function ModelPicker({ harness, current, read, tools, onPick, onConfigure
             className="ui-native-control" type="search" aria-label="筛选可用模型" autoComplete="off"
             placeholder="筛选模型或供应商" value={query} onChange={(e) => setQuery(e.target.value)}
           />}
-          {pending ? <GatewayConsent pending={pending} onRecheck={() => setAttempt(n => n + 1)} />
+          {pending ? <GatewayConsent pending={pending} />
             : models === undefined ? <p role="status">正在读取模型目录</p>
               : models === null ? <p role="alert">模型目录读取失败：{failure}。</p>
                 : models.length === 0 ? <p>当前引擎没有可用模型。</p> : (

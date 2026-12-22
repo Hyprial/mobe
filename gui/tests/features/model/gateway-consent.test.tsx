@@ -66,21 +66,27 @@ describe('model account reads that can register or start Magpie', () => {
     expect(api.catalog).toHaveBeenCalledTimes(1);
   });
 
-  it('does not retry a failed registration through the catalog or carry approval to recheck', async () => {
+  it.each([
+    [undefined, '重新检查'],
+    ['service-unavailable', '重试注册并读取账号'],
+    ['gateway-timeout', '重新检查'],
+  ] as const)('rechecks a failed registration (%s) without reusing consent', async (reason, retry) => {
     const api = accounts('unregistered');
-    api.list.mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'not-dispatched'));
+    api.list.mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'not-dispatched', 'user.provider.list', reason));
     const user = userEvent.setup();
     renderWithNotifications(<LocalModelAccounts api={api} />);
     await user.click(await approval());
     const error = await screen.findByRole('alert');
     expect(error).toHaveTextContent('Magpie');
     expect(api.catalog).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '重新检查' }));
+    await user.click(screen.getByRole('button', { name: retry }));
     expect(await approval()).toBeVisible();
     expect(api.list).toHaveBeenCalledTimes(1);
     expect(api.catalog).not.toHaveBeenCalled();
+    const checks = api.tools.inspect.mock.calls.length;
     api.tools.inspect.mockResolvedValue(inspection('running'));
     await user.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(api.tools.inspect).toHaveBeenCalledTimes(checks + 1);
     expect(await empty()).toBeVisible();
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(api.catalog).toHaveBeenCalledTimes(1);
@@ -97,6 +103,29 @@ describe('model account reads that can register or start Magpie', () => {
     expect(api.catalog).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '重新检查' }));
     expect(await empty()).toBeVisible();
+  });
+
+  it('waits for a fresh decision if the service is still stopped and ignores recheck results after leaving', async () => {
+    const api = accounts('stopped');
+    const user = userEvent.setup();
+    const view = renderWithNotifications(<LocalModelAccounts api={api} />);
+    const first = await approval();
+    const recheck = () => user.click(screen.getByRole('button', { name: '重新检查' }));
+    await recheck();
+    expect(await approval()).toBeVisible();
+    expect(api.tools.inspect).toHaveBeenCalledTimes(2);
+    expect(first).not.toBeInTheDocument();
+    first.click();
+    let resolve!: () => void;
+    api.tools.inspect.mockImplementationOnce(() => new Promise(done => {
+      resolve = () => done(inspection('running'));
+    }));
+    await recheck();
+    expect(api.tools.inspect).toHaveBeenCalledTimes(3);
+    view.unmount();
+    await act(async () => resolve());
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
   });
 
   it('never treats an inspection for a different tool as proof Magpie is running', async () => {

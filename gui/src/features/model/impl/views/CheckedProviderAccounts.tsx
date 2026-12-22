@@ -25,7 +25,7 @@ function Accounts({ api, intent, showTool, children }: ReadProps) {
   const { model, actions } = useProviderKeysController(api, check);
   if (pending) return <>
     {intent}
-    <GatewayConsent pending={pending} showTool={!!showTool} onRecheck={actions.onRefresh} />
+    <GatewayConsent pending={pending} showTool={!!showTool} />
   </>;
   return children({ model, actions });
 }

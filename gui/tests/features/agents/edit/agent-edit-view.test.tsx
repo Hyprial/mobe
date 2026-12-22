@@ -289,6 +289,10 @@ describe('AgentEditView', () => {
     expect(dialog.getByText(/服务未注册/)).toBeVisible();
     expect(dialog.getByText(/Codex 0.174.0/)).toBeVisible();
     expect(dialog.queryByRole('searchbox')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '重新检查' }));
+    expect(await approval()).toBeVisible();
+    expect(inspect.mock.calls.map(([input]) => input.tool)).toEqual(['magpie', 'codex', 'magpie', 'codex']);
+    expect(readModelChoices).not.toHaveBeenCalled();
     fireEvent.keyDown(await approval(), { key: 'Escape' });
     expect(dialog.getByRole('button', { name: '选择模型' })).toHaveFocus();
     expect(readModelChoices).not.toHaveBeenCalled();
