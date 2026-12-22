@@ -68,7 +68,6 @@ func Code(err error) string {
 	return "INTERNAL"
 }
 
-const admissionFetchOp = "org-admission-fetch"
 const dmRosterOp = "dm-roster"
 
 type AdmissionRead struct {
@@ -134,13 +133,6 @@ type DMRoster struct {
 type AdmissionFetchParams struct {
 	TailnetID string `json:"tailnetId"`
 	SpaceID   string `json:"spaceId"`
-}
-
-type AdmissionFetchResult struct {
-	TailnetID         string          `json:"tailnetId"`
-	SpaceID           string          `json:"spaceId"`
-	AuthorityDeviceID string          `json:"authorityDeviceId"`
-	Description       json.RawMessage `json:"description"`
 }
 
 type AdmissionDescriptionProvider func(context.Context, AdmissionRead, Sender) (json.RawMessage, error)
