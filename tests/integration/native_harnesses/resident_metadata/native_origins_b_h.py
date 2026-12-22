@@ -735,4 +735,9 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/conversations/groups/reception.py": ("resident", ("new-module: validate ordered root reception settings (#1723)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/reception/__init__.py": ("resident", ("new-module: bound reception on direct messages (#1723)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/reception/scope.py": ("resident", ("new-module: match one explicitly designated root and live entry (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/wire.py": ("resident", ("new-module: authenticated versioned private conversation round trip (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/dialog.py": ("resident", ("new-module: issue a single scoped reception restatement from verified originals (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/grammar.py": ("resident", ("new-module: closed grammar for the restricted reception conversation (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/originals.py": ("resident", ("new-module: store reception turns as ordinary private history without worker injection (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/client.py": ("resident", ("new-module: bind an applicant display and outbound turn to the live login and private document (#1723)",)),
 }

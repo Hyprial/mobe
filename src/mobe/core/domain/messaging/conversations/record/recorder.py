@@ -337,12 +337,17 @@ class ConversationRecorder:
 
     def recover_owner_message(self, user: str, agent: str, packet: dict) -> None:
         """Confirm an exact local record without changing an existing delivery or its grants."""
+        self.record_direct_original(user, agent, packet)
+
+    def record_direct_original(self, user: str, agent: str, packet: dict) -> str:
+        """Persist only a validated interaction, returning its local history cell after readback."""
         authority = self._authority()
         row = restore_entry(authority, user, agent, packet)
         written = self._blocks.append(authority, row.cell_id, [row], only_missing=True)
         _, stored = written[row.key]
         if export_entry(authority, user, stored) != packet:
             raise RecordUnavailable("owner-history-conflict")
+        return row.cell_id
 
     def start(self) -> None:
         if self._thread is not None:
