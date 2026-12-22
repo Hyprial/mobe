@@ -16,6 +16,7 @@ from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
     observe_account,
 )
+import mobe.core.app.application.onboarding.lifecycle.recovery as recovery_module
 from mobe.core.app.application.onboarding.lifecycle import ServingRecovery
 from mobe.core.app.application.onboarding.provisioning import (
     DeviceProvisioningError,
@@ -28,6 +29,7 @@ from mobe.core.app.onboarding.operations.journal import (
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.core.edge.api.request_catalog.onboarding.state import StoreSnapshot
 from mobe.identity import DeviceRecord, IdentitySnapshot
+from mobe.kernel.impl.manysys.fs.account import MachineIdentifier, MachineIdentityStatus
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example.test"
@@ -450,3 +452,404 @@ def test_ready_hook_is_started_once_per_gateway(tmp_path):
     assert gateway._recovery.join(30) is True
     assert home.provisioner.calls == 1
     gateway.close()
+
+
+class _RetryScheduler:
+    def __init__(self) -> None:
+        self.calls = []
+        self.cancelled = []
+
+    def schedule(self, key, generation, delay, callback):
+        self.calls.append((key, generation, delay, callback))
+        return True
+
+    def cancel(self, key):
+        self.cancelled.append(key)
+        return True
+
+    def run_next(self):
+        key, generation, _delay, callback = self.calls.pop(0)
+        callback(generation)
+        return key
+
+
+def test_unreadable_identity_retries_key_creation_with_bounded_backoff(tmp_path, monkeypatch):
+    home = Home(tmp_path, device=_device())
+    scheduler = _RetryScheduler()
+    readings = iter([MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)])
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+
+    def read_machine_identity():
+        return next(readings, known)
+
+    monkeypatch.setattr(recovery_module, "machine_identity", read_machine_identity)
+    calls = []
+
+    def user_key(_home, _state_dir, _owner, _device, _identity):
+        calls.append("user")
+        return {"state": "unbound", "code": "USER_KEY_UNBOUND"}
+
+    def encryption_key(_home, _state_dir, _identity):
+        calls.append("encryption")
+        return {"keyId": "key", "publicKey": "public"}
+
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: home.device,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=home.provisioner,
+        user_key=user_key,
+        encryption_key=encryption_key,
+        scheduler=scheduler,
+    )
+    try:
+        assert recovery._ensure_user_key(OWNER, home.device) is None
+        assert scheduler.calls[0][2] == 5.0
+        assert scheduler.run_next() == "machine-identity-key-retry"
+        assert calls == ["encryption", "user"]
+        assert recovery._retry_delay == 5.0
+        assert not scheduler.calls
+    finally:
+        recovery.close()
+    assert scheduler.cancelled == ["machine-identity-key-retry"]
+
+
+def test_identity_retry_keeps_backoff_after_step_exception(tmp_path, monkeypatch):
+    home = Home(tmp_path, device=_device())
+    scheduler = _RetryScheduler()
+    unreadable = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([unreadable, known, known])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings))
+    encryption_attempts = 0
+
+    def encryption_key(_home, _state_dir, _identity):
+        nonlocal encryption_attempts
+        encryption_attempts += 1
+        if encryption_attempts == 1:
+            raise OSError("temporarily unavailable")
+        return {"keyId": "key", "publicKey": "public"}
+
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: home.device,
+        journal_reader=lambda root: home.journal_reader(root),
+        user_key=lambda _home, _state_dir, _owner, _device, _identity: {
+            "state": "unbound", "code": "USER_KEY_UNBOUND"
+        },
+        encryption_key=encryption_key,
+        scheduler=scheduler,
+    )
+    try:
+        assert recovery._ensure_user_key(OWNER, home.device) is None
+        assert scheduler.calls[0][2] == 5.0
+        scheduler.run_next()
+        assert scheduler.calls[0][2] == 10.0
+        assert recovery._retry_delay == 20.0
+        scheduler.run_next()
+        assert encryption_attempts == 2
+        assert recovery._retry_delay == 5.0
+        assert not scheduler.calls
+    finally:
+        recovery.close()
+
+
+def test_shutdown_cancels_identity_retry_before_callback_mutates_state(tmp_path, monkeypatch):
+    home = Home(tmp_path, device=_device())
+    scheduler = _RetryScheduler()
+    monkeypatch.setattr(
+        recovery_module,
+        "machine_identity",
+        lambda: MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None),
+    )
+    calls = []
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: home.device,
+        journal_reader=lambda root: home.journal_reader(root),
+        user_key=lambda _home, _state_dir, _owner, _device, _identity: calls.append("user"),
+        encryption_key=lambda _home, _state_dir, _identity: calls.append("encryption"),
+        scheduler=scheduler,
+    )
+    recovery._ensure_user_key(OWNER, home.device)
+    recovery.close()
+
+    assert recovery._retry_delay == 10.0
+    assert scheduler.run_next() == "machine-identity-key-retry"
+    assert calls == []
+    assert scheduler.cancelled == ["machine-identity-key-retry"]
+
+
+def test_identity_retry_reschedules_when_login_holds_run_lock(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    scheduler = _RetryScheduler()
+    unreadable = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([unreadable, known])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings))
+    calls = []
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: home.device,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=home.provisioner,
+        user_key=lambda _home, _state_dir, _owner, _device, _identity: calls.append("user") or {
+            "state": "bound"
+        },
+        encryption_key=lambda _home, _state_dir, _identity: calls.append("encryption") or {
+            "keyId": "key"
+        },
+        scheduler=scheduler,
+    )
+    try:
+        assert recovery._ensure_user_key(OWNER, home.device) is None
+        assert scheduler.calls[0][2] == 5.0
+        assert recovery._run_lock.acquire(blocking=False)
+        scheduler.run_next()
+        assert scheduler.calls[0][2] == 10.0
+        assert calls == []
+        recovery._run_lock.release()
+        scheduler.run_next()
+        assert calls == ["encryption", "user"]
+    finally:
+        if recovery._run_lock.locked():
+            recovery._run_lock.release()
+        recovery.close()
+
+
+def test_identity_retry_stops_when_owner_changes_after_provisioning(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    scheduler = _RetryScheduler()
+    unreadable = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([unreadable, known])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings))
+    calls = []
+
+    def ensure(*, home, owner):
+        home_object.identity = IdentitySnapshot(OTHER_OWNER, "oidc", ISSUER)
+        home_object.device = _device(owner)
+        return home_object.device
+
+    home_object = home
+    home.provisioner = CallableProvisioner(ensure)
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: None,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=home.provisioner,
+        user_key=lambda *_args: calls.append("user") or {"state": "bound"},
+        encryption_key=lambda *_args: calls.append("encryption") or {"keyId": "key"},
+        scheduler=scheduler,
+    )
+    try:
+        assert recovery._ensure_user_key(OWNER, None) is None
+        scheduler.run_next()
+        assert calls == []
+        assert home.initialize_states() == []
+        assert not scheduler.calls
+    finally:
+        recovery.close()
+
+
+def _scheduled_recovery(home, scheduler, calls):
+    return ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: home.device,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=home.provisioner,
+        user_key=lambda _home, _state, owner, device, _identity: (
+            calls.append((owner, device.owner)) or {"state": "unbound", "code": "USER_KEY_UNBOUND"}
+        ),
+        encryption_key=lambda *_args: {"keyId": "key", "publicKey": "public"},
+        scheduler=scheduler,
+    )
+
+
+def test_identity_retry_reprovisions_a_device_of_another_owner(tmp_path, monkeypatch):
+    home = Home(tmp_path, device=_device(OTHER_OWNER))
+    scheduler = _RetryScheduler()
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings, known))
+    calls = []
+    recovery = _scheduled_recovery(home, scheduler, calls)
+    try:
+        assert recovery.run() == "device-failed"
+        assert home.device.owner == OTHER_OWNER
+        scheduler.run_next()
+        assert home.provisioner.calls == 1
+        assert home.device.owner == OWNER
+        assert calls == [(OWNER, OWNER)]
+        assert home.initialize_states() == [(OWNER, "completed")]
+        assert not scheduler.calls
+    finally:
+        recovery.close()
+
+
+def test_identity_retry_respects_the_failure_receipt_limit(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    home.provisioner.error = RuntimeError("controlled device failure")
+    scheduler = _RetryScheduler()
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: known)
+    recovery = _scheduled_recovery(home, scheduler, [])
+    limit = recovery_module._MAX_FAILURE_RECEIPTS
+    try:
+        for _ in range(limit):
+            assert recovery.run() == "device-failed"
+        assert home.device_states() == ["failed"] * limit
+        recovery._schedule_identity_retry()
+        scheduler.run_next()
+        assert home.provisioner.calls == limit + 1
+        assert home.device_states() == ["failed"] * limit
+    finally:
+        recovery.close()
+
+
+def test_close_during_running_identity_retry_prevents_followup_side_effects(
+    tmp_path, monkeypatch
+):
+    home = Home(tmp_path)
+    scheduler = _RetryScheduler()
+    unreadable = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([unreadable, known])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings))
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def ensure(*, home, owner):
+        entered.set()
+        assert release.wait(30)
+        home_object.device = _device(owner)
+        return home_object.device
+
+    home_object = home
+    home.provisioner = CallableProvisioner(ensure)
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: None,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=home.provisioner,
+        user_key=lambda *_args: calls.append("user") or {"state": "bound"},
+        encryption_key=lambda *_args: calls.append("encryption") or {"keyId": "key"},
+        scheduler=scheduler,
+    )
+    assert recovery._ensure_user_key(OWNER, None) is None
+    callback = threading.Thread(target=scheduler.run_next)
+    callback.start()
+    assert entered.wait(30)
+    recovery.close()
+    release.set()
+    callback.join(30)
+
+    assert not callback.is_alive()
+    assert calls == []
+    assert home.initialize_states() == []
+    assert not scheduler.calls
+
+
+def test_first_login_retry_completes_initialize_without_restart(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    scheduler = _RetryScheduler()
+    unreadable = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([unreadable, known])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings))
+    calls = []
+
+    def encryption_key(_home, _state_dir, identity):
+        calls.append(("encryption", identity.status))
+        return {"keyId": "key", "publicKey": "public"}
+
+    def user_key(_home, _state_dir, _owner, _device, identity):
+        calls.append(("user", identity.status))
+        return {"state": "unbound", "code": "USER_KEY_UNBOUND"}
+
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=home.read_identity,
+        device_reader=lambda _home: home.device,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=home.provisioner,
+        user_key=user_key,
+        encryption_key=encryption_key,
+        scheduler=scheduler,
+    )
+    try:
+        assert recovery.run() == "device-failed"
+        assert scheduler.calls[0][2] == 5.0
+        scheduler.run_next()
+        assert calls == [("encryption", MachineIdentityStatus.KNOWN),
+                         ("user", MachineIdentityStatus.KNOWN)]
+        assert home.initialize_states() == [(OWNER, "completed")]
+        assert home.project().initialized is True
+        assert not scheduler.calls
+    finally:
+        recovery.close()
+
+
+@pytest.mark.parametrize("failure", ["user", "encryption", "device", "raises"])
+def test_permanent_failure_stops_the_identity_retry(tmp_path, monkeypatch, failure):
+    home = Home(tmp_path)
+    scheduler = _RetryScheduler()
+    unreadable = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    readings = iter([unreadable])
+    monkeypatch.setattr(recovery_module, "machine_identity", lambda: next(readings, known))
+
+    def encryption_key(*_args):
+        if failure == "encryption":
+            raise RuntimeError("controlled encryption failure")
+        return {"keyId": "key", "publicKey": "public"}
+
+    def failing_device(*, home, owner):
+        raise RuntimeError("controlled device failure")
+
+    device = None if failure == "device" else _device()
+    reader = home.read_identity
+    recovery = ServingRecovery(
+        operations=home.service,
+        home=home.dir,
+        identity_reader=lambda path: reader(path),
+        device_reader=lambda _home: device,
+        journal_reader=lambda root: home.journal_reader(root),
+        provisioner=CallableProvisioner(failing_device),
+        user_key=lambda *_args: {
+            "state": "unavailable" if failure == "user" else "unbound",
+            "code": "USER_KEY_QUARANTINED" if failure == "user" else "USER_KEY_UNBOUND",
+        },
+        encryption_key=encryption_key,
+        scheduler=scheduler,
+    )
+    try:
+        assert recovery._ensure_user_key(OWNER, device) is None
+        if failure == "raises":
+            monkeypatch.setattr(
+                recovery, "_owner", lambda: (_ for _ in ()).throw(RuntimeError("controlled"))
+            )
+        runs = 0
+        while scheduler.calls and runs < 10:
+            scheduler.run_next()
+            runs += 1
+        assert runs == 3
+        assert not scheduler.calls
+    finally:
+        recovery.close()
