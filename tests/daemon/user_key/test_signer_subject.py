@@ -121,3 +121,114 @@ def test_a_new_login_replaces_a_key_that_was_already_quarantined(world):
     ensure_login_user_key(world.home, world.state, OWNER, read_device_record(world.home))
     _, (_, public, _) = local_signing_identity(world.app)
     assert public != old["publicKey"]
+
+
+NEW_UID = "f2345678123442348234123456789abc"
+
+
+def _set_up_again(world):
+    """The same account sets this device up again: a new device uid and a new key, as recovery does."""
+    world.device(NEW_UID)
+    UserKey.Store(state_dir=world.state, owner=OWNER, subject="test-sub", device_uid=NEW_UID,
+                  fingerprint=machine_fingerprint()).ensure()
+    record = json.loads(world.key.read_text())
+    assert record["deviceUid"] == NEW_UID and record["state"] == "unbound"
+    return world.key.read_bytes()
+
+
+def _status(world):
+    return handle("userKey.status", world.app, {}, trusted_message_origin="ipc")
+
+
+def test_a_cached_signer_from_before_the_device_was_set_up_again_does_not_condemn_the_new_key(world):
+    compose(world.app)
+    fresh = _set_up_again(world)
+    with pytest.raises(UserKey.Error) as refused:
+        _status(world)
+    assert refused.value.code == "USER_KEY_UNBOUND" and "try again" in str(refused.value)
+    assert world.key.read_bytes() == fresh
+    assert _status(world)["state"] == "unbound"
+    assert signer_for(world.app).store.device_uid == NEW_UID
+    assert world.key.read_bytes() == fresh
+
+
+def test_a_late_signer_neither_condemns_the_new_key_nor_replaces_the_newer_signer(world, monkeypatch):
+    import threading
+
+    from mobe.core.app.user_key import ipc
+
+    read, paused, release, outcome = ipc.read_onboarding_identity, threading.Event(), threading.Event(), []
+
+    def reading(home):
+        found = read(home)
+        if threading.current_thread().name == "late":
+            paused.set()
+            assert release.wait(10)
+        return found
+
+    monkeypatch.setattr(ipc, "read_onboarding_identity", reading)
+
+    def late():
+        try:
+            outcome.append(_status(world))
+        except UserKey.Error as error:
+            outcome.append(error.code)
+
+    worker = threading.Thread(target=late, name="late")
+    worker.start()
+    assert paused.wait(10)
+    fresh = _set_up_again(world)
+    assert _status(world)["state"] == "unbound"
+    newer = signer_for(world.app)
+    release.set()
+    worker.join(10)
+    assert outcome == ["USER_KEY_UNBOUND"]
+    assert world.key.read_bytes() == fresh
+    assert signer_for(world.app) is newer and newer.store.device_uid == NEW_UID
+    assert _status(world)["state"] == "unbound"
+
+
+def test_a_key_of_another_machine_is_still_quarantined(world):
+    record = json.loads(world.key.read_text())
+    atomic_json_write(world.key, {**record, "machineFingerprint": "another-machine"})
+    world.key.chmod(0o600)
+    with pytest.raises(UserKey.Error) as refused:
+        local_signing_identity(world.app)
+    assert refused.value.code == "USER_KEY_QUARANTINED"
+    assert json.loads(world.key.read_text())["state"] == "quarantined"
+
+
+def _commit(signer):
+    from mobe.core.app.user_key.policy import Caller
+
+    with pytest.raises(UserKey.Error):
+        signer.sign("orgfs.commit-as-user", {}, Caller("daemon", "daemon", frozenset()))
+
+
+def test_the_rate_count_belongs_to_the_daemon_not_to_one_signer(world):
+    _break(world, "damaged")
+    for _ in range(2):
+        _commit(signer_for(world.app))
+    _repair(world)
+    signer = signer_for(world.app)
+    assert signer.limiter.internal_commits == 2
+    _commit(signer)
+    assert signer_for(world.app).limiter.internal_commits == 3
+
+
+def test_two_first_calls_at_once_share_one_count(world):
+    import threading
+
+    start, signers = threading.Barrier(2), []
+
+    def first():
+        start.wait()
+        signers.append(compose(world.app))
+
+    workers = [threading.Thread(target=first) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(10)
+    assert len(signers) == 2 and signers[0].limiter is signers[1].limiter
+    assert signer_for(world.app).limiter is signers[0].limiter

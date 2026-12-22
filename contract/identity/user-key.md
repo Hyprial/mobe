@@ -83,10 +83,12 @@ the first 32 lowercase hex characters of SHA-256(public key bytes).
 States: `unbound`, `bound`, `quarantined`, `retired`. A bound flag on disk is **not**
 a trust anchor. U1's production signer always remains disabled.
 
-Fingerprint, deviceUid or sub mismatch quarantines the record. While the local
-account or device record cannot be read, there is nothing to compare: signing is
-refused with `USER_KEY_UNBOUND`, the record stays unchanged, and a later call
-works once the records are readable. Login scrubs its
+Fingerprint, deviceUid or sub mismatch quarantines the record, but only against a
+complete identity that is still current: before it writes, the daemon's signer
+reads the local account and device record again. While that identity cannot be
+established, or names another device than the one the signer was built for, a
+valid record is not changed and the next call reads the records again. An
+absent, damaged or already quarantined key keeps its own error. Login scrubs its
 private field before archiving the public record under `quarantine/<keyId>.json`
 and generating a new key. A crash after scrubbing cannot leave an archived private
 key; rerunning login resumes from the public quarantined record. Owner-slug

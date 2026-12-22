@@ -8,36 +8,74 @@ other origin is refused with LOCAL_OPERATOR_REQUIRED before the signer sees it.
 Decision (#1854, 2026-12-22): a signer is kept only when the account and the
 device uid were read. Otherwise it serves one call, which refuses to sign, and
 the next call reads the records again; no daemon restart is needed.
+
+Decision (#1854 round 2, 2026-12-23): before the store marks a record
+quarantined it reads the account and device record again (``current``). If they
+are now incomplete or name another device, the snapshot is stale: the store
+refuses, writes nothing, and this signer is forgotten if it is still the cached
+one. A signer is cached only when none is, so a late result never replaces a
+newer one. The rate count and the signing lock belong to the daemon generation
+(``app``), not to one signer, so short-lived signers count too.
 """
 from __future__ import annotations
 
 from functools import partial
 from pathlib import Path
+import threading
 
 from mobe.identity import IdentityRecordError, UserKey, machine_fingerprint, read_onboarding_identity
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, canonical_user_uri, ipc_errors
-from .policy import Caller
+from .policy import Caller, RateLimiter
 from .service import Signer
 
 METHODS = frozenset({"userKey.sign", "userKey.status", "userKey.rotate", "userKey.revoke", "userKey.renew"})
 
 
-def compose(app) -> Signer:
-    """Build this device's signer; keep it on ``app`` only with a complete account."""
-    sub = uid = ""
+_GUARD = threading.Lock()
+
+
+def _identity(app) -> tuple[str, str] | None:
+    """This device's (subject, device uid) as the records say now; ``None`` unless both are known."""
     try:
         identity, _, subject = read_onboarding_identity(Path(app.mobe_home))
-        if identity.owner == app.owner and subject is not None:
-            sub, uid = subject.user_id, subject.device_uid
+        if identity.owner == app.owner and subject is not None and subject.user_id and subject.device_uid:
+            return subject.user_id, subject.device_uid
     except (IdentityRecordError, OSError, ValueError, TypeError, AttributeError):
         pass
-    store = UserKey.Store(state_dir=app.state_dir, owner=app.owner, subject=sub,
-                          device_uid=uid, fingerprint=machine_fingerprint())
+    return None
+
+
+def _shared(app) -> tuple[RateLimiter, threading.RLock]:
+    with _GUARD:
+        if getattr(app, "_user_key_shared", None) is None:
+            app._user_key_shared = (RateLimiter(), threading.RLock())
+        return app._user_key_shared
+
+
+def compose(app) -> Signer:
+    """Build this device's signer; keep it on ``app`` only with a complete account."""
+    found = _identity(app)
+    sub, uid = found or ("", "")
+    limiter, lock = _shared(app)
+    signer = None
+
+    def current():
+        fresh = _identity(app)
+        if fresh != found:
+            with _GUARD:
+                if getattr(app, "_user_key_signer", None) is signer:
+                    app._user_key_signer = None
+        return fresh
+
+    store = UserKey.Store(state_dir=app.state_dir, owner=app.owner, subject=sub, device_uid=uid,
+                          fingerprint=machine_fingerprint(), current=current)
     # Local verification does not activate production. No settings/IPC field
     # can inject an issuer, trust source or signing activation.
-    signer = Signer(store)
-    if sub:
-        app._user_key_signer = signer
+    signer = Signer(store, limiter=limiter, lock=lock)
+    if found:
+        with _GUARD:
+            if getattr(app, "_user_key_signer", None) is None:
+                app._user_key_signer = signer
     return signer
 
 

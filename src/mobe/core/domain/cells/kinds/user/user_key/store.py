@@ -16,6 +16,10 @@
 #   store that was built without a subject, device uid or fingerprint knows
 #   nothing about the record: it refuses with ``AccountUnavailable`` and
 #   writes nothing. Before this, one such read made a valid key unusable.
+# - A store may carry ``current``, which reads the account and device record
+#   again. It is called only before a record would be quarantined, inside the
+#   file lock. When the records now say something else, or nothing complete,
+#   the store's own identity is stale: it refuses and writes nothing.
 """Fenced daemon-state key storage; login is the only generation operation."""
 from __future__ import annotations
 
@@ -60,8 +64,9 @@ def unique_fields(pairs):
 
 class Store:
     def __init__(self, *, state_dir: Path, owner: str, subject: str,
-                 device_uid: str, fingerprint: str):
+                 device_uid: str, fingerprint: str, current=None):
         self.state_dir = Path(state_dir)
+        self.current = current
         self.owner = owner
         self.subject = subject
         self.device_uid = device_uid
@@ -176,7 +181,8 @@ class Store:
         if (record.machine_fingerprint != self.fingerprint
                 or record.device_uid != self.device_uid or record.subject != self.subject):
             if record.state != "quarantined":
-                if not (self.fingerprint and self.device_uid and self.subject):
+                if not (self.fingerprint and self.device_uid and self.subject) or (
+                        self.current is not None and self.current() != (self.subject, self.device_uid)):
                     raise AccountUnavailable
                 record = replace(record, state="quarantined")
                 self._write(record)

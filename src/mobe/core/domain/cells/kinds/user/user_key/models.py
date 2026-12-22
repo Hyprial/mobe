@@ -24,11 +24,12 @@ class Error(DaemonRequestError):
 
 
 class AccountUnavailable(Error):
-    """This device's account or device record could not be read; nothing is known about the key."""
+    """The account or device record cannot be read, or changed meanwhile; nothing is known about the key."""
 
     def __init__(self) -> None:
         super().__init__(ipc_errors.USER_KEY_UNBOUND)
-        self.args = ("user key signing unavailable: this device's account record cannot be read now; try again",)
+        self.args = ("user key signing unavailable: this device's account or device record cannot be read now "
+                     "or has just changed; try again",)
 
 
 @dataclass(frozen=True)
