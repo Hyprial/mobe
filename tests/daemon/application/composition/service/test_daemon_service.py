@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.operations.service import (
+    LAUNCHD_LABEL,
     ServiceConfig,
     ServiceManager,
     ServiceOwnershipError,
@@ -94,7 +95,7 @@ _GOLDEN_LAUNCHD = """<?xml version="1.0" encoding="UTF-8"?>
   <key>KeepAlive</key>
   <true/>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Interactive</string>
   <key>ThrottleInterval</key>
   <integer>5</integer>
   <key>ExitTimeOut</key>
@@ -510,9 +511,12 @@ class FakeLaunchd:
     def __init__(self) -> None:
         self.loaded = False
         self.bootstrap_attempts = 0
+        self.commands: list[tuple[str, ...]] = []
 
-    def __call__(self, command):  # type: ignore[no-untyped-def]
+    def __call__(self, command, *, timeout: float | None = None):  # type: ignore[no-untyped-def]
+        del timeout
         command = tuple(command)
+        self.commands.append(command)
         if command[:2] == ("launchctl", "print"):
             if not self.loaded:
                 return completed(
@@ -562,6 +566,49 @@ def test_launchd_manager_install_and_uninstall_are_idempotent(tmp_path: Path) ->
     assert second.changed is False
     assert removed.installed is False and removed.loaded is False
     assert removed.changed is True and removed_again.changed is False
+
+
+def test_launchd_install_reloads_an_existing_background_priority_unit(
+    tmp_path: Path,
+) -> None:
+    runner = FakeLaunchd()
+    runner.loaded = True
+    manager = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+        ),
+        platform="launchd",
+        service_home=tmp_path,
+        runner=runner,
+        uid=501,
+        sleep=lambda _seconds: None,
+    )
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
+    old = manager._rendered().replace(
+        "<key>ProcessType</key>\n  <string>Interactive</string>",
+        "<key>ProcessType</key>\n  <string>Background</string>",
+    )
+    manager.unit_path.write_text(old, encoding="utf-8")
+    os.chmod(manager.unit_path, 0o644)
+
+    installed = manager.install(preserve_priority=False)
+
+    assert installed.changed is True
+    assert "<string>Interactive</string>" in manager.unit_path.read_text(
+        encoding="utf-8"
+    )
+    bootout = runner.commands.index(
+        ("launchctl", "bootout", f"gui/501/{LAUNCHD_LABEL}")
+    )
+    bootstrap = next(
+        index
+        for index, command in enumerate(runner.commands)
+        if command[:2] == ("launchctl", "bootstrap")
+    )
+    assert bootout < bootstrap
 
 
 def _recording_runner(commands: list[tuple[str, ...]]):

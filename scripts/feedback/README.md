@@ -12,7 +12,7 @@
 
 1. 配置仓库 Actions secrets `FEISHU_SYNC_APP_ID`、`FEISHU_SYNC_APP_SECRET`、`FEEDBACK_CONFIG` 和 `SYNC_APP_PRIVATE_KEY`，以及变量 `SYNC_APP_ID`。`FEEDBACK_CONFIG` 的 JSON 键为 `wiki_node_token`、`feedback_table_id` 和 `members_table_id`。保持 `SYNC_ENABLED` 与 `PHASE3_PUBLIC_CREATES` 未设置或为 `false`。
 2. 确认同步应用只能访问反馈 Wiki 和目标 Base，可读反馈、成员和进度，可更新反馈和进度。若需要 `review` 模式，在反馈表建立文本字段 `待审核反馈` 并确认其访问范围。GitHub App 安装到本仓库，授权组织 Projects 读写、Issue 读写和 PR 读取。
-3. 新工作流进入 `dev` 后，手动运行 `mode=check`。在飞书与 GitHub Project 中对照新增记录、字段差异、待发布计数和大批量修改提示。通过后再安排切换。`check` 只读，缺配置会给出 notice。
+3. 新工作流进入 `dev` 后，手动运行 `mode=check`。在飞书与 GitHub Project 中对照新增记录、字段差异、待发布计数和大批量修改提示。通过后再安排切换。`check` 只读，缺配置会给出 notice。步骤摘要的 `Comment fields` 显示评论字段是否齐全，区分已确认缺字段与读取失败。核对日志中的 `FEEDBACK_COMMENT_FIELDS_UNAVAILABLE`，出现时评论数和最新评论已跳过。
 4. 禁用旧仓库的同步工作流，确认排队和运行中的任务均已结束，并暂停旧本地人工审批。然后在私下核对旧 `.approved` 的未决记录与飞书里的自动发布预约。已发单或结果不明时，先核实既有 Issue 及其回链，不能重发或仅凭超时释放预约。撤下飞书侧指向旧仓库的 HTTP 动作，撤销旧 Feishu dispatch 令牌与 `ISSUE_DISPATCH_TOKEN`。核对完成再将新仓库的 `SYNC_ENABLED` 设为 `true`，确保两套写入端不同时活动。
 5. 手动运行 `mode=sync` 并在目标表完成读回核对，随后观察一次定时运行。PM 修改超过 30 次写入或 10 次清空时，需要在 `dev` 手动运行并明确勾选 `confirm_large_pm`。切换时保持 `PHASE3_PUBLIC_CREATES` 关闭：现有风险筛查不是脱敏，自动建单仍使用反馈描述原文。只有负责人确认该字段可公开后，才考虑单独启用。
 6. 确认切换后由维护者永久停用旧 workflow 并归档旧仓库。回滚时先关闭新仓库的 `SYNC_ENABLED`，等待新写入任务结束并确认排空，再恢复旧写入端。

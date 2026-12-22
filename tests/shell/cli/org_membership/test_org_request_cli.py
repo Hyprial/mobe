@@ -181,6 +181,27 @@ def test_org_request_joins_in_one_step_and_reuses_org_join_result(
     assert [call["method"] for call in calls[2:]] == ["org.join", "org.request"]
 
 
+def test_org_join_explains_conflict_without_remapping_org_request(monkeypatch, tmp_path: Path) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    original = 'Tailnet membership command failed.'
+    data = {'detail': 'test'}
+
+    def request(method, params=None, **_kwargs):
+        raise _cli_support.CliError('MEMBER_CONFLICT', original, data)
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    for subcommand, link in [('join', 'v3.payload'), ('request', ADDRESS_V2)]:
+        result = CliRunner().invoke(_cli_root_app, ['org', subcommand, link, '--json'])
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert (payload['ok'], payload['code'], payload['data']) == (False, 'MEMBER_CONFLICT', data)
+        if subcommand == 'join':
+            assert 'account or device conflicts with a membership record' in payload['error']
+            assert 'Check the original account and contact the organization owner.' in payload['error']
+        else:
+            assert payload['error'] == original
+
+
 def test_org_list_explains_partial_without_retry_or_selection(monkeypatch, tmp_path: Path) -> None:
     _isolated_env(monkeypatch, tmp_path)
     calls = []

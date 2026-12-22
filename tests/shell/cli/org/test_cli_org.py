@@ -685,6 +685,7 @@ def test_org_leave_and_remove_pass_their_arguments_through(
     assert json.loads(left.stdout)["phase"] == "complete"
     assert "on this machine" in left.stderr
     assert "administrator" in left.stderr
+    assert "After leaving, this device currently cannot rejoin this organization." in left.stderr
     assert "global propagation" not in left.stderr
     removed = CliRunner().invoke(
         _cli_root_app, ["org", "remove", "group-acme", "bob", "--yes", "--json"]
@@ -727,6 +728,7 @@ def test_org_leave_confirmation_failure_does_not_direct_members_to_authority(
     assert unconfirmed.exit_code == 1
     assert json.loads(unconfirmed.stdout)["code"] == "CONFIRMATION_REQUIRED"
     assert "local departure" in unconfirmed.stdout
+    assert "After leaving, this device currently cannot rejoin this organization." in unconfirmed.stderr
 
     pending = runner.invoke(_cli_root_app, [*args, "--yes"])
     assert pending.exit_code == 1
