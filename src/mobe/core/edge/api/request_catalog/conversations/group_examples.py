@@ -270,6 +270,19 @@ GROUP_EXAMPLES = (
                     "title": "release", "recipient": "agent:alice:node:worker", "state": "pending", "expiresAt": 0}]},
             ),
             MethodExample(
+                name="reception-off", kind="success", description="the creator has not assigned an Agent",
+                params={"from": OPERATOR, "conversationId": GROUP_ID, "action": "reception"},
+                result={"ok": True, "items": [], "reception": {"org": None, "recipient": None, "version": "off"}},
+            ),
+            MethodExample(
+                name="reception-on", kind="success", description="the creator checks the current Agent",
+                params={"from": OPERATOR, "conversationId": GROUP_ID, "action": "reception"},
+                result={"ok": True, "items": [], "reception": {
+                    "org": "group-12345678-1234-4234-8234-123456789abc",
+                    "recipient": WORKER_ADDRESS, "version": "2b299596-53fb-48fe-ab05-03053ca4cdf4",
+                }},
+            ),
+            MethodExample(
                 name="empty", kind="empty", description="no applications", reason="no member has applied",
                 params={"from": OPERATOR, "conversationId": _UNKNOWN_GROUP, "action": "list"},
                 result={"ok": True, "items": []},

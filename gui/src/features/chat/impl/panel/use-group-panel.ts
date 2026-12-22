@@ -315,6 +315,11 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   };
 
   const edit = title.edit;
+  const authority = org.snapshot.orgs?.find(row => row.id === groupOrg && row.lifecycle === 'active'
+    && row.authorityDevice === true && (!row.authority || row.authority.syncState === 'ready'));
+  const local = candidates.candidateStatus === 'ready' ? candidates.agentRows : [];
+  const session = capabilities.chatSession;
+  const admission = capabilities.groupAdmin?.admission;
   const actions: GroupPanelActions = {
     onClose: () => { addView.current = null; openPanel(null); },
     onBack: () => { leaveAdd('members'); setDraft(null); edit?.clearError(); },
@@ -341,6 +346,22 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onApplyAgent: status === 'ready' && membershipRole === 'member'
       ? () => report('申请带入 Agent', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-request' })
       : undefined,
+    reception: status === 'ready' && admission && canCall('conversations.admission') && membershipRole === 'manager'
+      && canCall('conversations.reception') && detail?.self && detail.self === detail.createdBy && session
+      && members.some(row => row.kind === 'user' && row.memberId === detail.self && row.manager) ? {
+        send: admission,
+        scope: JSON.stringify([groupOrg, session.actor, session.generation, detail.createdBy, detail.title,
+          members.map(row => [row.memberId, row.address, row.joinedAtMs])]),
+        org: authority,
+        label: key => org.snapshot.orgs?.find(row => row.id === key)?.name || key,
+        choices: authority ? members.flatMap(member => {
+          const address = member.address;
+          if (member.kind !== 'agent' || !address) return [];
+          const rows = local.filter(row => row.agentId === member.memberId && row.uri === address);
+          if (rows.length !== 1 || rows[0].runState.runtime === 'offline') return [];
+          return [{ address, name: rows[0].displayName, host: rows[0].host }];
+        }) : [],
+      } : undefined,
     review: status === 'ready' && membershipRole === 'manager' && capabilities.groupAdmin?.admission
       && canCall('conversations.admission') ? {
         send: capabilities.groupAdmin.admission,

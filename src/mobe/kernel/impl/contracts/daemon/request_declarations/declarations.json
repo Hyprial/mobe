@@ -4575,6 +4575,42 @@
     }
    },
    {
+    "description": "the creator has not assigned an Agent",
+    "kind": "success",
+    "name": "reception-off",
+    "params": {
+     "action": "reception",
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+    },
+    "result": {
+     "items": [],
+     "ok": true,
+     "reception": {
+      "org": null,
+      "recipient": null,
+      "version": "off"
+     }
+    }
+   },
+   {
+    "description": "the creator checks the current Agent",
+    "kind": "success",
+    "name": "reception-on",
+    "params": {
+     "action": "reception",
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+    },
+    "result": {
+     "items": [],
+     "ok": true,
+     "reception": {
+      "org": "group-12345678-1234-4234-8234-123456789abc",
+      "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+      "version": "2b299596-53fb-48fe-ab05-03053ca4cdf4"
+     }
+    }
+   },
+   {
     "description": "no applications",
     "kind": "empty",
     "name": "empty",

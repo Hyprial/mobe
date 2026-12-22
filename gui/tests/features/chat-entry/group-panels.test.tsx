@@ -6,6 +6,7 @@
  * - jsdom evidence with hand-written ports only.
  */
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import type { AgentsApi } from '../../../src/features/agents';
 import { conversationsModule } from '../../../src/app/routes/conversations';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
@@ -82,6 +83,7 @@ function capabilities(api: Partial<GroupAdminApi>): GuiCapabilities {
 }
 
 interface HarnessProps {
+  readonly legacy?: boolean;
   readonly currentOrgId?: string;
   readonly caps: GuiCapabilities;
   readonly ports?: Partial<ConversationPorts>;
@@ -89,9 +91,9 @@ interface HarnessProps {
   readonly toast?: Parameters<typeof useGroupPanel>[0]['notify'];
 }
 
-function GroupHarness({ currentOrgId, caps, ports, openPanel = vi.fn(), toast = vi.fn() }: HarnessProps) {
+function GroupHarness({ currentOrgId, caps, ports, legacy, openPanel = vi.fn(), toast = vi.fn() }: HarnessProps) {
   const view = useGroupPanel({ conversationId: GROUP_ID, currentOrgId, capabilities: caps, ports: ports as ConversationPorts | undefined,
-    canCall: () => true, canChangeAvatar: false, navigate: vi.fn(), openPanel, notify: toast });
+    canCall: method => !legacy || method !== 'conversations.reception', canChangeAvatar: false, navigate: vi.fn(), openPanel, notify: toast });
   return <GroupPanel {...view} />;
 }
 
@@ -477,4 +479,144 @@ describe('person panel', () => {
     render(<PersonHarness caps={capabilities({})} />);
     expect(screen.getByRole('heading', { name: 'zhou' })).toBeInTheDocument();
   });
+});
+
+describe('reception in the root group member panel', () => {
+  const uri = 'agent:owner:desk:' + WORKER_ID;
+  const org = 'group-desk';
+  const base = { conversationId: GROUP_ID };
+  const lookup = { ...base, action: 'reception' };
+  const off = { version: 'off', org: null, recipient: null };
+  const active = { version: 'v2', org, recipient: uri };
+  const answer = (reception: typeof off | typeof active) => ({ ok: true as const, items: [], reception });
+  const enable = { ...base, action: 'setReception', receptionVersion: 'off', org, recipient: uri };
+  const group = detail([BASE_MEMBERS[0], { ...BASE_MEMBERS[2], address: uri }]);
+  const button = (name: string) => screen.getByRole('button', { name });
+  const choose = '选择 Worker 接待';
+  function display(admission: NonNullable<GroupAdminApi['admission']>, config: {
+    detail?: GroupDetail; authority?: boolean; address?: string; other?: boolean; legacy?: boolean; offline?: boolean;
+  } = {}) {
+    const { source } = groupDirectory(() => true, config.authority ?? true, true);
+    const local = { actor: WORKER_ID, agentId: WORKER_ID, uri: config.address ?? uri, owner: 'owner',
+      host: 'desk', displayName: 'Worker', provider: null, model: null, harness: null, preferredHarness: null,
+      capabilities: [], runState: { runtime: config.offline ? 'offline' as const : 'online' as const }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+      hasLastSessionId: true, lastActiveAtMs: 10 };
+    const caps = { ...capabilities({ admission, getGroup: async () => config.detail ?? group }),
+      agents: { list: async () => [local] } as AgentsApi };
+    const [desk] = source.initial.orgs!;
+    const data = config.other ? { ...source, initial: { ...source.initial,
+      orgs: [desk, { ...desk, id: 'lab', name: '另一组织' }] } } : source;
+    return (currentOrgId = org) => <OrgDomainProvider source={data}>
+      <GroupHarness currentOrgId={currentOrgId} caps={caps} legacy={config.legacy} />
+    </OrgDomainProvider>;
+  }
+  async function enter() {
+    fireEvent.click(await screen.findByRole('button', { name: '设置群接待' }));
+  }
+
+  it('starts closed, confirms disclosure, writes once with the observed version and checks both changes', async () => {
+    const send = vi.fn().mockResolvedValueOnce(answer(off)).mockResolvedValueOnce(answer(active))
+      .mockResolvedValueOnce(answer(active)).mockResolvedValueOnce(answer({ ...off, version: 'v3' }))
+      .mockResolvedValueOnce(answer({ ...off, version: 'v3' }));
+    render(display(send)());
+    await screen.findByRole('button', { name: '审批入群申请' });
+    expect(send).not.toHaveBeenCalled();
+    await enter();
+    fireEvent.click(await screen.findByRole('button', { name: choose }));
+    expect(screen.getByText(/群全名和创建者/)).toHaveTextContent('案头');
+    fireEvent.click(button('取消'));
+    expect(send.mock.calls).toEqual([[lookup]]);
+    fireEvent.click(button(choose));
+    const confirm = button('确认开启接待');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(await screen.findByRole('button', { name: '停止接待' })).toBeVisible();
+    expect(send.mock.calls).toEqual([[lookup], [enable], [lookup]]);
+    fireEvent.click(button('停止接待'));
+    expect(send).toHaveBeenCalledTimes(3);
+    fireEvent.click(button('确认停止接待'));
+    await screen.findByText('未开启接待');
+    expect(send.mock.calls.slice(3)).toEqual([[{ ...base, action: 'setReception', receptionVersion: 'v2' }], [lookup]]);
+  });
+
+  it.each(['unknown', 'changed'] as const)('requires readback on %s and never replays the write', async fault => {
+    const send = vi.fn().mockResolvedValueOnce(answer(off));
+    if (fault === 'unknown') send.mockRejectedValueOnce(new Error('private detail'));
+    else send.mockResolvedValueOnce(answer(active));
+    send.mockResolvedValueOnce(answer(fault === 'unknown' ? active : off)).mockResolvedValue(answer(off));
+    render(display(send)());
+    await enter();
+    fireEvent.click(await screen.findByRole('button', { name: choose }));
+    fireEvent.click(button('确认开启接待'));
+    if (fault === 'unknown') {
+      await screen.findByText(/尚未核实/);
+      expect(screen.queryByText(/private detail/)).toBeNull();
+      fireEvent.click(button('重新核对设置'));
+      expect(await screen.findByRole('button', { name: '停止接待' })).toBeVisible();
+    } else {
+      await screen.findByText(/已变化/);
+    }
+    expect(send.mock.calls).toEqual([[lookup], [enable], [lookup]]);
+  });
+
+  it('discards the old selection and late read on organization changes', async () => {
+    let settle!: (v: ReturnType<typeof answer>) => void;
+    const send = vi.fn().mockResolvedValueOnce(answer(off))
+      .mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    const view = display(send, { other: true });
+    const panel = render(view());
+    await enter();
+    fireEvent.click(await screen.findByRole('button', { name: choose }));
+    panel.rerender(view('lab'));
+    expect(screen.queryByText('确认开启接待')).toBeNull();
+    await enter();
+    panel.rerender(view());
+    await act(async () => settle(answer(active)));
+    expect(screen.queryByText('停止接待')).toBeNull();
+    expect(send.mock.calls).toEqual([[lookup], [lookup]]);
+  });
+
+  it('keeps review accessible on a connection that does not support reception', async () => {
+    const send = vi.fn();
+    render(display(send, { legacy: true })());
+    await screen.findByRole('button', { name: '审批入群申请' });
+    expect(screen.queryByRole('button', { name: '设置群接待' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('checks the new address and version on reassignment before reporting the new choice', async () => {
+    const from = { ...active, recipient: 'agent:owner:desk:' + RESEARCH_ID, version: 'v1' };
+    const send = vi.fn().mockResolvedValueOnce(answer(from)).mockResolvedValue(answer(active));
+    render(display(send)());
+    await enter();
+    fireEvent.click(await screen.findByRole('button', { name: choose }));
+    expect(screen.getByText(/未执行授权将失效/)).toBeVisible();
+    expect(send.mock.calls).toEqual([[lookup]]);
+    fireEvent.click(button('确认更换接待'));
+    await screen.findByText(/已指定/);
+    expect(send.mock.calls).toEqual([[lookup], [{ ...enable, receptionVersion: 'v1' }], [lookup]]);
+    expect(button('停止接待')).toBeVisible();
+  });
+
+  it.each([{ authority: false }, { offline: true }, { address: 'agent:owner:elsewhere:' + WORKER_ID }])(
+    'prevents selection without matching local facts, while still allowing revocation (%o)', async config => {
+      const send = vi.fn().mockResolvedValueOnce(answer(off)).mockResolvedValue(answer(active));
+      render(display(send, config)());
+      await enter();
+      await screen.findByText('未开启接待');
+      expect(screen.queryByRole('button', { name: choose })).toBeNull();
+      fireEvent.click(button('重新核对设置'));
+      expect(await screen.findByRole('button', { name: '停止接待' })).toBeVisible();
+      expect(send.mock.calls).toEqual([[lookup], [lookup]]);
+    });
+
+  it.each([{ ...group, createdBy: 'user:someone' }, { ...group, canManageMembers: false },
+    { ...group, members: [{ ...group.members[0], manager: false }, group.members[1]] }])(
+    'offers no setting unless the current manager is the creator', async detail => {
+      const send = vi.fn();
+      render(display(send, { detail })());
+      await screen.findByText('2 位成员');
+      expect(screen.queryByRole('button', { name: '设置群接待' })).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+    });
 });
