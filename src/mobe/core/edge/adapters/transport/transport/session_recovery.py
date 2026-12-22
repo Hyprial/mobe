@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import zenoh
@@ -155,7 +156,7 @@ class SessionRecoveryMixin:
             close_hook()
 
     def _on_native_rebuilt(self) -> None:
-        self._recovery_scheduler.schedule(
+        self._schedule_recovery_timer(
             _REOPEN_TIMER_KEY,
             0,
             0.0,
@@ -186,7 +187,7 @@ class SessionRecoveryMixin:
         if rearm_generation is None:
             return
         if reset_backoff:
-            self._recovery_scheduler.schedule(
+            self._schedule_recovery_timer(
                 _REOPEN_TIMER_KEY,
                 rearm_generation,
                 self._REFRESH_BACKOFF_INITIAL_SECONDS,
@@ -277,17 +278,20 @@ class SessionRecoveryMixin:
         with self._guard:
             if self._closing or self._closed:
                 return
-            try:
-                self._recovery_scheduler.schedule(
-                    _RECOVERY_TIMER_KEY, generation, delay, self._send_recovery_notice,
-                )
-                return
-            except RuntimeError as error:
-                if error.args != ("can't start new thread",):
-                    raise
-                self._recovery_scheduler.cancel(_RECOVERY_TIMER_KEY)
-                reason = str(error)
-        logger.warning("Could not start callback recovery timer: %s", reason)
+            self._schedule_recovery_timer(
+                _RECOVERY_TIMER_KEY, generation, delay, self._send_recovery_notice,
+            )
+
+    def _schedule_recovery_timer(
+        self, key: str, generation: int, delay: float, callback: Callable[[int], None],
+    ) -> None:
+        try:
+            self._recovery_scheduler.schedule(key, generation, delay, callback)
+        except RuntimeError as error:
+            if error.args != ("can't start new thread",):
+                raise
+            self._recovery_scheduler.cancel(key)
+            logger.warning("Could not start callback recovery timer %s: %s", key, error)
 
     def _cancel_recovery(self) -> None:
         self._unhook_native_rebuild()
