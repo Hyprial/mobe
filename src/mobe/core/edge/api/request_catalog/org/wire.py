@@ -55,6 +55,7 @@ UNAVAILABLE_DATA: dict[str, Any] = {
     "properties": {
         "message": {"type": "string"},
         "spaceId": {"type": "string"},
+        "reason": {"type": "string"},
         "leg": {"type": "string"},
         "budgetSeconds": {"type": "number"},
     },

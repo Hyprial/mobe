@@ -79,12 +79,12 @@ class ManualTimers:
 class Node:
     """One state directory with its runtime, transport authority and log."""
 
-    def __init__(self, state_dir: Path, *, declarations: int = 1024) -> None:
+    def __init__(self, state_dir: Path, *, declarations: int = 1024, native: Native | None = None) -> None:
         self.state_dir = state_dir
         self.declarations = declarations
         self.log: list[tuple[str, Fields]] = []
         self.timers = ManualTimers()
-        self.native = Native()
+        self.native = native or Native()
         self.runtime = OrgFsRuntime(
             state_dir, node_id="node-a", author="user:owner", scheduler=self.timers,
             logger=lambda _level, event, **fields: self.log.append((event, fields)),
