@@ -283,17 +283,15 @@ def test_t_d1_10_one_blocked_space_never_stops_the_other(tmp_path: Path) -> None
 
 
 def test_t_d1_9_the_cell_runtime_has_no_repair_or_remove_path() -> None:
-    """Guard shared cell storage. Org kind and owner document repair (#1747, #1689, #1860) live apart."""
+    """Guard shared cell storage. Org kind code and the path owner's ``documents/repair.py`` (#1860) live apart."""
     forbidden = re.compile(
         r"(?<![A-Za-z0-9])_repair\b|document_repaired|_fs\.remove\(|\bfs\.remove\("
     )
     mirror = CELLS_SRC / "runtime/mirror.py"
-    excluded = (CELLS_SRC / "kinds", CELLS_SRC / "documents")
-    modules = sorted(
-        path for path in CELLS_SRC.rglob("*.py")
-        if not any(path.is_relative_to(root) for root in excluded)
-    )
+    owner_repair = CELLS_SRC / "documents/repair.py"
+    modules = sorted(path for path in CELLS_SRC.rglob("*.py") if not path.is_relative_to(CELLS_SRC / "kinds"))
     assert mirror in modules
+    modules.remove(owner_repair)
     hits = [
         f"{path.relative_to(CELLS_SRC)}:{number}"
         for path in modules
