@@ -25,7 +25,8 @@ and is retried with backoff from 1 s to 30 s.
 
 Decision (2026-12-22, #1981): successful daemon probes are shared by
 requests that entered refresh before the probe started, for the same
-binding and catalog view only.
+binding and catalog view only.  A request served by another's probe has skipped
+its own, so the owner check above applies to it as well.
 """
 
 from __future__ import annotations
