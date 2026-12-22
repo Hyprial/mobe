@@ -208,12 +208,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
         if "to" in params or is_group_id_segment(str(params.get("conversationId") or "")):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "local user send requires a single selection")
         target = canonical_user_uri(uid)
-        return self._ipc_message_send(
+        return self.submit_message(
             "message.send", {**params, "to": [target]}, "daemon",
             expected_local_target=target, recorded_message_id=recorded_message_id,
         )
 
-    def _ipc_message_send(
+    def submit_message(
         self, method, params, _trusted_message_origin: str | None = None, *,
         expected_local_target: str | None = None, recorded_message_id: str | None = None,
     ) -> Any:
