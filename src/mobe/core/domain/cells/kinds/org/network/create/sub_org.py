@@ -33,7 +33,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.runtime.ports import AllLocal, Scope
-from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
+from mobe.identity import ORG_META_DOC, is_canonical_uuid4, org_from_space_name, org_space_name
 from mobe.kernel import canonical_user_uri, ipc_errors
 
 
@@ -349,6 +349,7 @@ def resolve_sub_org_context(
         service,
         child_org=org,
         parent_org=parent,
+        parent_space_hint=recorded_parent_space,
         missing_parent_is_unknown=True,
         require_owner=True,
     )
@@ -433,6 +434,7 @@ def validate_repair_sub_org_binding(
                 service,
                 child_org=org,
                 parent_org=parent_org,
+                parent_space_hint=parent_space_id,
                 missing_parent_is_unknown=False,
                 require_owner=True,
             )
@@ -463,6 +465,7 @@ def validate_repair_sub_org_binding(
                 seen_anc.add(curr_anc)
                 anc_space, _reason = resolve_org_directory_space(fs, curr_anc)
                 if anc_space is None:
+                    _require_parent_storage(fs, curr_anc, expected_anc_space)
                     raise OrgNetworkError(
                         "ORG_ACTION_NOT_AUTHORIZED",
                         f"parent org {curr_anc!r} is missing",
@@ -502,11 +505,19 @@ def validate_repair_sub_org_binding(
     return fields, None
 
 
+def _require_parent_storage(fs: OrgFs, org: str, space_hint: str | None) -> None:
+    encoded_id = org.removeprefix("group-")
+    space_id = encoded_id if is_canonical_uuid4(encoded_id) else space_hint
+    if space_id is not None and fs.has_refused_space(space_id):
+        raise OrgFsError("unavailable", {"spaceId": space_id, "message": f"parent org {org!r} is unavailable"})
+
+
 def walk_parent_chain(
     service: Any,
     *,
     child_org: str,
     parent_org: str,
+    parent_space_hint: str | None = None,
     member_uri: str | None = None,
     missing_parent_is_unknown: bool = False,
     require_owner: bool = False,
@@ -545,6 +556,7 @@ def walk_parent_chain(
             )
         space = service._find_space(org_space_name(current))
         if space is None:
+            _require_parent_storage(service._fs, current, parent_space_hint if len(chain) == 1 else expected_next_space)
             if missing_parent_is_unknown and len(chain) == 1:
                 raise OrgNetworkError(
                     "unknown-space",

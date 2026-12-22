@@ -56,7 +56,7 @@ from typing import Any
 
 import typer
 
-from mobe.error.codes import DAEMON_ERROR, SUBMIT_OUTCOME_UNKNOWN
+from mobe.error.codes import DAEMON_ERROR, ORG_STORAGE_UNAVAILABLE, SUBMIT_OUTCOME_UNKNOWN
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 from mobe.cli.output import notice, progress, report_error, warn
@@ -281,6 +281,11 @@ def _failure(
         data["nextSteps"] = ["mobe daemon start"] if committed else ["mobe login"]
         if committed and isinstance(failure, dict):
             failure_code = failure.get("code")
+            if failure_code == ORG_STORAGE_UNAVAILABLE:
+                data["nextSteps"] = ["mobe daemon restart"]
+                return services.CliError(
+                    failure_code, "repair the storage and restart the daemon to recover the default organization", data,
+                )
             if (
                 isinstance(failure_code, str)
                 and failure_code

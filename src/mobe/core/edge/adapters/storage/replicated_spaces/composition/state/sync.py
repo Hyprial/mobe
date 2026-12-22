@@ -693,6 +693,7 @@ class StateLifecycle:
             return self._join_locked(space_id)
 
     def _join_locked(self, space_id: str) -> SpaceInfo:
+        self.facade._raise_space_refusal(space_id)
         existing = self.facade._existing_space(space_id)
         if existing is not None:
             listed = space_id in {info.space_id for info in self.facade.spaces()}

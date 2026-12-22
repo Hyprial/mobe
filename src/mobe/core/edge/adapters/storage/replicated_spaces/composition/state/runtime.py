@@ -57,7 +57,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge i
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.reclaims import RuntimeBlobReclaims
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
@@ -149,6 +149,7 @@ class OrgFsRuntime(
         )
         self.facade.mesh = self
         self.facade.space_room = self
+        self.facade._before_space_load = self._check_space_load
         self.facade._unbind_failed_load = self.stores.detach
         self._resource_lock = RLock()
         self._init_binding(scheduler)
@@ -212,8 +213,8 @@ class OrgFsRuntime(
         self._blob_reclaim_lock = Lock()
         self._blob_reclaim_cursor = ""
         self._blob_reclaim_page = None
-        self._resume_space_purges()
-        self._resume_member_departures()
+        completed_purges = self._resume_space_purges()
+        self._resume_member_departures(completed_purges)
         self._retry_blob_reclaims()
         self.facade._on_space_ready = self._retry_blob_reclaims
 
@@ -245,10 +246,20 @@ class OrgFsRuntime(
         self._closed = True
 
     def _open_store(self, space_id: str, create: bool) -> FileStateStore:
+        if create:
+            self.facade._raise_space_refusal(space_id)
         store = FileStateStore.open(
             self._spaces_root / space_id, create=create, logger=self.logger
         )
         return self.stores.record(space_id, store)
+
+    def _check_space_load(self, space_id: str) -> None:
+        self._require_space_id(space_id)
+        try:
+            self._join_marker(space_id).lstat()
+        except FileNotFoundError:
+            return
+        raise _join_incomplete(space_id, "the space has an unfinished join")
 
     def _discard_space_directory(self, space_id: str) -> None:
         """Remove an unconfirmed space directory through the purge fence (§9 R6)."""
@@ -283,6 +294,9 @@ class OrgFsRuntime(
                     f"unexpected directory under {self._spaces_root}: {entry.path}; "
                     "space directories must be UUIDs",
                 )
+            if entry.verdict == "unavailable":
+                self._refuse_space_io(space_id, entry.reason or "space directory cannot be read")
+                continue
             if entry.verdict == "discard":
                 self._discard_unfinished(space_id, entry.reason or "uninitialized")
                 continue
@@ -301,10 +315,24 @@ class OrgFsRuntime(
                     spaceId=space_id,
                     reason=exc.details.get("reason"),
                 )
+            except OSError as exc:
+                self._refuse_space_io(space_id, str(exc))
             except OrgFsError as exc:
-                if exc.code != "unknown-space":
+                reason = exc.details.get("reason")
+                if exc.code == "unavailable" and reason in (
+                    "undecodable-update", "invalid-admission-record", "join-incomplete",
+                ):
+                    self._refuse_space_io(space_id, exc.message, reason=reason)
+                elif exc.code == "unknown-space":
+                    self._discard_unfinished(space_id, "meta-without-space-root")
+                else:
                     raise
-                self._discard_unfinished(space_id, "meta-without-space-root")
+
+    def _refuse_space_io(self, space_id: str, detail: str, *, reason: str | None = None) -> None:
+        reasons = {"reason": reason} if reason is not None else {}
+        message = "space storage could not be opened during startup" if reason is None else detail
+        self.facade.refuse_space(space_id, "unavailable", {"spaceId": space_id, "message": message, **reasons})
+        self._log("warn", "orgfs.space.unavailable", spaceId=space_id, detail=detail, **reasons)
 
     def _discard_unfinished(self, space_id: str, reason: str) -> None:
         self._discard_space_directory(space_id)
