@@ -108,6 +108,13 @@ def _publisher(view, device, address):
     return harnesses == {address}
 
 
+def _online_holders(app, space):
+    try:
+        return frozenset(app._require_orgfs_runtime().status(space).holders_online)
+    except (StorageError, DaemonRequestError, OSError, RuntimeError):
+        return frozenset()
+
+
 def published(app, route, address, *, incoming):
     """A complete roster and the exact authority device are required on both ends.
 
@@ -126,11 +133,7 @@ def published(app, route, address, *, incoming):
     device = route.peer if incoming else route.local
     if status != "partial" or not _publisher(view, device, address):
         return False
-    try:
-        online = app._require_orgfs_runtime().status(space).holders_online
-    except (StorageError, DaemonRequestError, OSError, RuntimeError):
-        return False
-    return route.peer["deviceId"] in online and cells.org_agents(space) == view
+    return route.peer["deviceId"] in _online_holders(app, space) and cells.org_agents(space) == view
 
 
 def _verify(app, route, address):
@@ -173,7 +176,12 @@ def configure(app, log, root, manager, *, version, org, recipient):
         routes = [route for route in seats.routes_for(app) if route.org == org]
         if not recipient or not org or len({_authority(route) for route in routes}) != 1:
             raise PermissionError
+        # The setting belongs to the creator's seat. Only configuration can choose
+        # a live peer. Each subsequent request must verify its own actual sender.
         route = routes[0]
+        if len(routes) > 1:
+            online = _online_holders(app, route.view["spaceId"])
+            route = next((r for r in routes if r.peer["deviceId"] in online), route)
         _verify(app, route, recipient)
         target, join = _eligible(read, route, recipient)
         setting = ReceptionSetting(version, org, recipient, join, _authority(route))

@@ -321,3 +321,47 @@ def test_partial_listing_alone_never_establishes_the_target(scoped_directory, ca
     with pytest.raises(PermissionError):
         s.r.configure()
     assert not s.r.s.review() and not s.r.s.delivered
+
+
+@pytest.mark.parametrize("first_offline", [True, False])
+def test_a_partial_directory_checks_the_applicant_independently_of_roster_order(
+    scoped_directory, monkeypatch, first_offline,
+):
+    s = scoped_directory
+    r = s.r
+    away = replace(r.route, peer=dict(r.route.peer, deviceId="another-device"))
+    routes = [away, r.route] if first_offline else [r.route, away]
+    monkeypatch.setattr(seats, "routes_for", lambda app: iter(routes))
+    r.configure()
+    assert r.resolve().root == r.s.root
+    with pytest.raises(PermissionError):
+        r.scope.publication(r.app, r.log, away, r.address)
+    with pytest.raises(PermissionError):
+        r.scope.resolve(r.app, r.log, away, r.address, "release")
+    s.online.holders_online = (away.peer["deviceId"],)
+    with pytest.raises(PermissionError):
+        r.resolve()
+    assert not r.s.review() and not r.s.delivered
+
+
+@pytest.mark.parametrize("case", ["wrong-space", "unrelated-peer", "offline", "missing-writer"])
+def test_configuring_reception_still_requires_a_single_verified_publisher(
+    scoped_directory, monkeypatch, case,
+):
+    s = scoped_directory
+    r = s.r
+    other = replace(r.route, peer=dict(r.route.peer, deviceId="another-device"))
+    if case == "wrong-space":
+        other = replace(other, view=dict(other.view, spaceId="another-space"))
+    if case == "unrelated-peer":
+        other = replace(other, org="another-org")
+        s.online.holders_online = (other.peer["deviceId"],)
+    if case == "offline":
+        s.online.holders_online = ()
+    if case == "missing-writer":
+        s.current[0] = replace(s.view, incomplete_writers=frozenset({s.owner}))
+    monkeypatch.setattr(seats, "routes_for", lambda app: iter((r.route, other)))
+    with pytest.raises(PermissionError):
+        r.configure()
+    assert r.scope.current(r.log.read_status(r.s.root)) == ("off", None)
+    assert not r.s.review() and not r.s.delivered
