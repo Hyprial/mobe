@@ -1,7 +1,6 @@
 """Read-only consistency report between the public mobe repository and the feedback table."""
 
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -182,9 +181,7 @@ def audit(api, phase_api, *, gate=False):
     data["counts"].update({name: len(items) for name, items in findings.items()})
     text = summary(data)
     print(text)
-    if step := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(step, "a", encoding="utf-8") as handle:
-            handle.write(text + "\n")
+    s.write_step_summary(text)
     if gate:
         baseline = json.loads(Path(__file__).with_name("baseline.json").read_text(encoding="utf-8"))
         if regressions(data, baseline):

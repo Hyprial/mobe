@@ -341,21 +341,24 @@ class Cloud:
         self.board = board["id"]
 
     def comment_fields(self):
-        """Return which optional comment fields exist; never raises."""
+        """Return the optional fields found, or None if the probe is inconclusive."""
         try:
             data = self.feishu(
                 self.path.replace("/records", "/fields") + "?page_size=100"
             )
-            items = (data or {}).get("items") or (data or {}).get("fields") or []
-            names = {
-                str(one.get("field_name") or one.get("name") or "")
-                for one in items
-                if isinstance(one, dict)
-            }
-            return [name for name in OPTIONAL if name in names]
+            items = data.get("items", data.get("fields")) if isinstance(data, dict) else None
+            if not isinstance(items, list) or any(not isinstance(one, dict) for one in items):
+                raise Failure("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
+            names = [one.get("field_name") or one.get("name") for one in items]
+            if any(not isinstance(name, str) or not name for name in names):
+                raise Failure("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
+            present = [name for name in OPTIONAL if name in names]
+            if data.get("has_more") and len(present) < len(OPTIONAL):
+                raise Failure("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
+            return present
         except Failure:
             print("FEEDBACK_COMMENT_FIELDS_UNAVAILABLE")
-            return []
+            return None
 
     def records(self):
         offset = 0
@@ -802,7 +805,8 @@ def dispatch(api):
     number = int(os.environ["DISPATCH_NUMBER"])
     issue, location = resolve_issue(api, number)
     plan = {}
-    comments = all(name in api.comment_fields() for name in OPTIONAL)
+    present = api.comment_fields()
+    comments = set(OPTIONAL).issubset(present or ())
     api.field_names = FIELDS + OPTIONAL if comments else list(FIELDS)
     records = list(api.records())
     if issue is None:
@@ -851,15 +855,28 @@ def dispatch(api):
     print("Dispatch applied:", number, "changes:", len(changes))
 
 
+def write_step_summary(text):
+    if step := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(step, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+
+
 def main(api=None, *, check=None, phase3=False):
     if check is None:
         check = "--check" in sys.argv
     if api is None:
         api = Cloud()
     present = api.comment_fields()
-    comments = all(name in present for name in OPTIONAL)
-    if present and not comments:
-        print("Comment fields incomplete")
+    comments = set(OPTIONAL).issubset(present or ())
+    if present is None:
+        status = "read failed"
+    elif comments:
+        status = "configured"
+    else:
+        status = "not configured"
+        if present:
+            print("Comment fields incomplete")
+    write_step_summary(f"\n- Comment fields: {status}\n")
     api.field_names = FIELDS + OPTIONAL if comments else list(FIELDS)
     records = list(api.records())
     if len(dict(records)) != len(records):
