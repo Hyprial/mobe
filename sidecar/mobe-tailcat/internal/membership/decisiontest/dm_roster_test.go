@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
@@ -237,6 +239,109 @@ func TestDMRosterAfterClientAnnouncement(t *testing.T) {
 	if err != nil || membership.DecodeFields(data, &roster) != nil || roster.TailnetRevision != 3 || len(roster.Members) != 2 {
 		t.Fatalf("DM roster unavailable after announcement: %v", err)
 	}
+}
+
+func TestJoiningDMRosterWhileAnotherAuthorityIsSlow(t *testing.T) {
+	t.Run("new authority", func(t *testing.T) { checkJoiningDMRoster(t, false) })
+	t.Run("duplicate while fetching", func(t *testing.T) { checkJoiningDMRoster(t, true) })
+}
+
+func checkJoiningDMRoster(t *testing.T, repeat bool) {
+	synctest.Test(t, func(t *testing.T) {
+		f, server, _ := dmPair(t, true, false)
+		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
+			return dmProof(f, true), nil
+		})
+		slow := newPeerFixture(t, true).invite.Authority
+		var stalled, dials atomic.Int32
+		var hold atomic.Bool
+		release := make(chan struct{})
+		client := f.client(t, func(ctx context.Context, pin membership.Authority) (net.Conn, error) {
+			switch pin {
+			case slow:
+				stalled.Add(1)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			case f.invite.Authority:
+				dials.Add(1)
+				if hold.Swap(false) {
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				a, b := net.Pipe()
+				go server.ServeControl(b, f.peer)
+				return a, nil
+			default:
+				t.Error("unexpected authority")
+				return nil, context.Canceled
+			}
+		})
+		execute := func(op string, params any) json.RawMessage {
+			t.Helper()
+			data, err := client.Execute(t.Context(), membership.Request{V: 8, Op: op, RequestID: op, Params: mustJSONBytes(t, params)})
+			if err != nil {
+				t.Fatalf("%s: %v", op, err)
+			}
+			return data
+		}
+		initNetwork := func(id string, pin membership.Authority) {
+			t.Helper()
+			execute("membership-init", membership.InitParams{
+				OperationID: "init-" + id, TailnetID: id, Authority: pin,
+				Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
+			})
+		}
+		initNetwork("unrelated", slow)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go client.Run(ctx)
+		synctest.Wait()
+		if stalled.Load() != 1 {
+			t.Fatal("expected one unrelated fetch in progress")
+		}
+
+		initNetwork("root", f.invite.Authority)
+		execute("roster-fetch", membership.FetchParams{TailnetID: "root"})
+		announce := membership.AnnounceParams{
+			OperationID: "join", TailnetID: "root", Address: f.sender.Address, ClientPublicByServer: map[string]string{},
+		}
+		execute("member-announce", announce)
+		hold.Store(repeat)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if repeat {
+			if hold.Load() {
+				t.Fatal("the announced roster did not start loading")
+			}
+			execute("member-announce", announce)
+			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+			requireCode(t, err, "ROSTER_ROLLBACK")
+			before := dials.Load()
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			if dials.Load() != before {
+				t.Fatal("a duplicate announcement started a parallel fetch")
+			}
+			close(release)
+			synctest.Wait()
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			if dials.Load() != before {
+				t.Fatal("a duplicate announcement triggered a redundant fetch")
+			}
+		}
+		raw := execute("dm-roster", membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"})
+		var result membership.DMRoster
+		if membership.DecodeFields(raw, &result) != nil || result.TailnetRevision != 3 || len(result.Members) != 2 {
+			t.Fatal("expected both verified identities at the announced revision")
+		}
+		if stalled.Load() != 1 {
+			t.Fatal("the announcement triggered an unrelated roster fetch")
+		}
+	})
 }
 
 func TestAnnounceReceiptAloneDoesNotAdmitDM(t *testing.T) {

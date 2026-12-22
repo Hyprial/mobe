@@ -249,6 +249,23 @@ def test_no_directory_is_outside_the_scope(
     assert paths == sorted([*listed, ALLOWLIST_RELATIVE, "tests/test_clean.py"])
 
 
+def test_untracked_probe_directories_under_tests_are_not_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard, tracked = _workspace_guard(tmp_path, monkeypatch)
+    probes = [
+        _write(tmp_path, f"tests/{prefix}x1/test_probe.py", f"import {OLD}\n")
+        for prefix in ("windows-suite-probe-", "fd-guard-probe-", "appclose-probe-")
+    ]
+    nested = "tests/deep/fd-guard-probe-x1/test_kept.py"
+    _write(tmp_path, nested, "import mobe\n")
+
+    paths, _ = guard._tracked_scope(None)
+
+    assert paths == sorted([ALLOWLIST_RELATIVE, nested, tracked])
+    assert all(probe.relative_to(tmp_path).as_posix() not in paths for probe in probes)
+
+
 def test_unknown_untracked_native_source_is_scanned_and_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
