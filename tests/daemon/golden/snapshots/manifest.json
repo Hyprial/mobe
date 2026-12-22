@@ -453,6 +453,10 @@
    "covered": false,
    "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
   },
+  "conversations.reception": {
+   "covered": false,
+   "reason": "New operator-only reception method without a pre-change golden. The two-device dialogue, original display, bound confirmation and result readback run in tests/daemon/conversations/reception and tests/shell/gui/host/app/reception."
+  },
   "conversations.title.set": {
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
