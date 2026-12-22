@@ -1,21 +1,32 @@
 """Organizations missing from the registry are registered again from the local replicas."""
 
-from threading import Event, Thread
+from functools import partial
+from threading import Event, RLock, Thread
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.onboarding.first_login.completion import FirstLoginRun
+from mobe.core.app.application.onboarding.relogin import ServingReloginDriver, _Driven, identity_summary
 from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
+from mobe.core.app.daemon_wiring.onboarding.org_registry import discover_organizations_for_app
 from mobe.core.domain.cells.kinds.org.network.authorities import update_policy
 from mobe.core.domain.cells.kinds.org.network.create.metadata import ACCOUNT_DEFAULT
 from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org, ipc_org_create
 from mobe.core.domain.cells.kinds.org.network.lifecycle.registry import org_registry_changed
+from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable
 from mobe.kernel import canonical_user_uri
+from tests.daemon.identity.org_registry.support import (
+    FakeBetterAuthOrgRegistryServer,
+    make_registry_claim_port,
+    seed_bound_home,
+)
 
 from ..support import OTHER_UID, UID, FakeOrgRegistryBackend, IsolatedOrgApp, canonical_uuid4
 
 ISSUER = "https://issuer.example.invalid"
+BASE = "/api/auth/mobe/org-registry/orgs"
 DAY = 24 * 3600.0
 
 
@@ -177,6 +188,126 @@ def test_an_undecided_default_is_never_replaced_by_a_new_one(home, matches):
     assert home.app.space_ids() >= {personal, team, known_team}
     assert "org.org.registry.undecided" in home.events()
     assert home.lifecycle.reregistration._due < float("inf")
+
+
+@pytest.fixture
+def login_registry(home, monkeypatch):
+    personal, team = home.default(), home.ordinary()
+    with FakeBetterAuthOrgRegistryServer() as server:
+        app = home.app
+        credential_home = seed_bound_home(app.mobe_home.parent, server.issuer, owner=app.owner)
+        registry = make_registry_claim_port(credential_home, issuer=server.issuer, owner=app.owner)
+        admission = app.org_request_admission
+        monkeypatch.setattr(app, "user_issuer", server.issuer)
+        monkeypatch.setattr(admission, "principal", lambda: MailboxPrincipal(server.issuer, UID, app.owner, 1))
+        monkeypatch.setattr(admission, "org_registry_claim", lambda: registry)
+        monkeypatch.setattr(admission, "set_policy", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(admission, "address", lambda _: {"address": None})
+        yield server.state, personal, team
+
+
+def finish_relogin(home, operation_id):
+    principal = home.app.org_request_admission.principal()
+    operation = {"operationId": operation_id, "state": "authenticated"}
+    driver = ServingReloginDriver(
+        lock=RLock(),
+        operations=SimpleNamespace(get=lambda *_: SimpleNamespace(state="authenticated")),
+        relogin=None,
+        recovery=SimpleNamespace(recover_relogin=lambda _: {"ready": True}),
+        identity_reader=lambda: principal,
+        set_credential=lambda _: None,
+        mark_unknown=lambda *_: None,
+        auth_operation_fn=lambda *_: operation,
+        discover_organizations=partial(discover_organizations_for_app, home.app),
+    )
+    run = FirstLoginRun(operation)
+    driven = driver._driven[operation_id] = _Driven(run, 0)
+    context = CallContext(Surface("home-binding", "host-control", "view", "serving-1"), "serving", "local-operator")
+    driver._step_recovery(operation_id, context, principal, identity_summary(principal.issuer), run, driven)
+    return run.answer()["operation"]
+
+
+def registry_row(org_id, *, org_type="group", creator=UID):
+    return {"id": org_id, "type": org_type, "creator": creator, "createdAt": 123, "joinAddress": None}
+
+
+@pytest.mark.parametrize("readback", ["missing", "redacted", "id-conflict"])
+def test_an_unconfirmed_personal_registration_blocks_a_new_default_on_both_logins(home, login_registry, readback):
+    state, personal, team = login_registry
+    assert home.marker(personal) is True
+    row = registry_row(personal, creator=OTHER_UID if readback == "id-conflict" else UID)
+    state.orgs_by_id[personal] = row
+    lookup = (200, {"org": {**row, "creator": None}}) if readback == "redacted" else (404, {"error": "org_not_found"})
+    state.registry_routes["GET", f"{BASE}/{personal}"] = lookup
+    state.registry_routes["GET", f"{BASE}/{personal}/join-address"] = (404, {"error": "org_not_found"})
+
+    for attempt in range(2):
+        operation = finish_relogin(home, f"login-{attempt}")
+        assert operation["state"] == "authenticated"
+        assert operation["completion"]["stage"] == "serving"
+        assert operation["completion"]["failure"] is None
+        assert state.orgs_by_id[team]["type"] == "group"
+        state.registry_response = (200, {"orgs": [record for org_id, record in state.orgs_by_id.items() if org_id != personal]})
+
+    assert [request["body"] for request in state.claim_requests if request["body"]["type"] == "personal"] == [
+        {"id": personal, "type": "personal"},
+        {"id": personal, "type": "personal"},
+    ]
+    lookups = [route for method, route, _, _ in state.registry_requests if method == "GET" and route == f"{BASE}/{personal}"]
+    assert len(lookups) == (0 if readback == "id-conflict" else 2)
+    assert state.personal_by_creator == {}
+    assert home.marker(personal) is True
+
+
+def test_an_unconfirmed_personal_registration_retries_on_the_normal_background_schedule(home, login_registry):
+    state, personal, team = login_registry
+    row = state.orgs_by_id[personal] = registry_row(personal)
+    path = ("GET", f"{BASE}/{personal}")
+    state.registry_routes[path] = (200, {"org": {**row, "creator": None}})
+
+    home.check()
+    assert state.orgs_by_id[team]["type"] == "group"
+    state.registry_response = (200, {"orgs": [state.orgs_by_id[team]]})
+    for now, expected in ((3599.0, 1), (3600.0, 2), (10799.0, 2), (10800.0, 3)):
+        home.check(now=now)
+        assert sum(request["body"]["id"] == personal for request in state.claim_requests) == expected, now
+    assert "org.org.registry.undecided" in home.events()
+    assert home.marker(personal) is True
+
+    state.registry_routes[path] = (200, {"org": row})
+    home.check(now=25200.0)
+    assert home.marker(personal) is False
+    assert home.lifecycle.reregistration._due == 25200.0 + DAY
+
+
+def test_reading_a_registered_group_type_allows_a_new_default(home, login_registry):
+    state, personal, team = login_registry
+    row = state.orgs_by_id[personal] = registry_row(personal)
+    state.registry_routes["GET", f"{BASE}/{personal}"] = (200, {"org": row})
+
+    operation = finish_relogin(home, "login")
+
+    assert operation["completion"]["stage"] == "serving"
+    assert home.marker(personal) is False
+    assert state.orgs_by_id[team]["type"] == "group"
+    assert state.personal_by_creator[UID] != personal
+
+
+def test_recovery_uses_another_personal_organization_returned_by_the_claim(home, login_registry):
+    state, personal, team = login_registry
+    winner = canonical_uuid4()
+    state.orgs_by_id[winner] = registry_row(winner, org_type="personal")
+    state.personal_by_creator[UID] = winner
+    admission = home.app.org_request_admission
+
+    known, undecided = home.lifecycle.reregistration.recover(admission.org_registry_claim(), admission.principal())
+
+    assert set(known) == {winner, team}
+    assert known[winner].is_default_for_creator
+    assert not undecided
+    assert personal not in state.orgs_by_id
+    assert state.personal_by_creator == {UID: winner}
+    assert home.marker(personal) is True
 
 
 @pytest.mark.parametrize("problem", ["seat-unknown", "metadata-unreadable"])

@@ -4,6 +4,10 @@
 
 - **`gate`** 汇总静态检查、Python 分片、GUI 和合入审计。看失败子作业的日志定位问题。只编辑 PR 标题或正文不会重跑它。
 - **`no-new-blocking-waits`** 检查 actor 处理一次任务时是否新增阻塞等待。架构评审在 PR 的 `gate` 完成后对当前头提交发布状态。出现「需 owner 确认」时，按 [合入流程](../guides/merge-procedure-pr-merge-guard.md) 处理。`actor-turn-audit` 是合入后核验等待账本增长的作业。旧 PR 缺少此状态时，推送新提交或对该 PR 重新运行架构评审。仅编辑正文不会补发此状态。
+  - 等待扫描由评审任务用 dev 上的可信代码扫描合并提交。本条和下面三条自 #1974 合入起生效。
+  - 改了 `gate.yml` 的 PR 按[结构比较](../design/gate-review-scope-2026-12-22.md)：只新增普通静态检查或独立任务时走正常路径。
+  - 提示 `gate.yml is older than dev` 时，变基并重跑 gate。
+  - 提示 `gate protected parts changed by this PR` 时，须由负责人合入。
 - **`contributing-rules`** 核验提交身份、适用的架构说明和[设计与讨论引用](../../CONTRIBUTING.md#设计先行)。补齐正文并保存即可重查。若只改了目标分支，推送新提交或关闭再重开 PR 以触发两套工作流。
 
 表中必需项指分支规则直接要求的检查。`main` 只要求 `gate`。合入前可用

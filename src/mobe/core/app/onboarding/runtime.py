@@ -315,7 +315,7 @@ class BootstrapRuntime:
         self._surface = surface
         context = self._context(surface)
         try:
-            home_binding, legacy_business_data = prepare_permit_binding(self.home)
+            home_binding, legacy_business_data = prepare_permit_binding(self.home, self.state_dir)
         except IdentityRecordError as error:
             raise BootstrapError(BOOTSTRAP_IDENTITY_UNAVAILABLE, str(error)) from error
         begin_record = self._operations.begin_auth(

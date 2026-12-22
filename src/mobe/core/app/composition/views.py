@@ -232,6 +232,7 @@ class AgentDirectoryFacade:
         harness_args: object = None,
         preferred_harness: str | None = None,
         reuse_existing: bool = False,
+        entity_token: str | None = None,
     ) -> Agent:
         command = CreateAgentCommand(
                 correlation_id=f"agent-command:create:{uuid.uuid4().hex}",
@@ -244,6 +245,7 @@ class AgentDirectoryFacade:
             capabilities=_capability_pairs(capabilities),
             harness_args=_harness_pairs(harness_args),
             preferred_harness=preferred_harness,
+            entity_token=entity_token,
         )
         event = self._domains.call_agent(command, AgentMutationCompleted)
         assert event.agent is not None

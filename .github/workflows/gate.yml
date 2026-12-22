@@ -183,6 +183,10 @@ jobs:
           fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_module_boundaries.py \
             --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
+      - name: OrgFS layering
+        env:
+          MODULE_BOUNDARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_orgfs_layering.py \
             --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
       - name: Application port (edge.api)

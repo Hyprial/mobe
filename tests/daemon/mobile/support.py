@@ -12,6 +12,7 @@ from mobe.core.edge.api.request_catalog.mobile.codec import NODEKEY_RE, TAILCAT_
 from mobe.core.edge.api.request_catalog.mobile.state import MobileAccessStore
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.identity import HomeBinding, write_settings_identity
+from tests.support.application_port.node.mobile import FakeMobilePort
 
 VECTOR_OWNER_UID = 'u:test'
 VECTOR_SERVER_PUBLIC = 'nodekey:' + ('0' * 63) + '1'
@@ -102,7 +103,7 @@ def bind_home_identity(home: Path, *, owner: str = TEST_OWNER, user_id: str = TE
 
 
 @dataclass
-class FakeDaemonApp:
+class FakeDaemonApp(FakeMobilePort):
     mobe_home: Path
     owner: str | None = TEST_OWNER
     user_id: str | None = TEST_USER_ID

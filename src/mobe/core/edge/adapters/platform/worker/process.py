@@ -7,6 +7,7 @@ import secrets
 import socket
 import subprocess
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -189,6 +190,7 @@ class AdapterWorkerProcess:
         return self._link.request("invoke", payload, timeout)
 
     def _await_ready(self) -> None:
+        started = time.monotonic()
         try:
             frame = recv_worker_frame(
                 self._ready_fd, self._token, timeout=self._startup_timeout
@@ -222,6 +224,13 @@ class AdapterWorkerProcess:
                 self._link = link
                 self._state = ONLINE
         except BaseException as error:
+            if isinstance(error, WorkerWireError) and error.code == "ADAPTER_WORKER_TIMEOUT":
+                elapsed = time.monotonic() - started
+                error = WorkerWireError(
+                    error.code,
+                    f"worker loading timed out after {elapsed:.3f}s "
+                    f"(limit {self._startup_timeout:g}s)",
+                )
             with self._guard:
                 if self._state == STARTING:
                     self._state = ERROR
@@ -376,6 +385,8 @@ class AdapterWorkerLauncher:
         process = None
         ready_socket = None
         control_socket = None
+        started = time.monotonic()
+        deadline = started + self.startup_timeout
         try:
             process = subprocess.Popen(
                 arguments,
@@ -387,14 +398,30 @@ class AdapterWorkerLauncher:
                 env=environment,
                 close_fds=True,
             )
-            for listener in listeners.values():
-                listener.settimeout(self.startup_timeout)
-            token_socket, _ = listeners["token"].accept()
-            token_socket.sendall(token)
-            token_socket.shutdown(socket.SHUT_WR)
-            token_socket.close()
-            ready_socket, _ = listeners["ready"].accept()
-            control_socket, _ = listeners["control"].accept()
+            for name in ("token", "ready", "control"):
+                remaining = max(0.0, deadline - time.monotonic())
+                if remaining <= 0:
+                    raise WorkerDisconnected(
+                        f"worker loading timed out after {time.monotonic() - started:.3f}s "
+                        f"(limit {self.startup_timeout:g}s)"
+                    )
+                listeners[name].settimeout(remaining)
+                try:
+                    accepted, _ = listeners[name].accept()
+                except (BlockingIOError, socket.timeout) as error:
+                    elapsed = time.monotonic() - started
+                    raise WorkerDisconnected(
+                        f"worker loading timed out after {elapsed:.3f}s "
+                        f"(limit {self.startup_timeout:g}s)"
+                    ) from error
+                if name == "token":
+                    accepted.sendall(token)
+                    accepted.shutdown(socket.SHUT_WR)
+                    accepted.close()
+                elif name == "ready":
+                    ready_socket = accepted
+                else:
+                    control_socket = accepted
         except BaseException:
             if process is not None:
                 process.terminate()
@@ -403,6 +430,8 @@ class AdapterWorkerLauncher:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=2.0)
+                if process.stdout is not None:
+                    process.stdout.close()
             for stream in (ready_socket, control_socket):
                 if stream is not None:
                     stream.close()
