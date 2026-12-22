@@ -16,7 +16,6 @@
     "tests/daemon/organizations/invite/test_hosted_registry_upgrade.py": 1,
     "tests/daemon/pac/graphs/test_pac_graph_authority.py": 1,
     "tests/daemon/queries/test_query_actor.py": 1,
-    "tests/daemon/restore/test_restore_threshold_states.py": 1,
     "tests/daemon/routing/addressing/test_id_form_presence.py": 1,
     "tests/daemon/sessions/test_session_ref_resume.py": 10,
     "tests/daemon/squire/addressing/routing/delivery/test_delivery.py": 1,

@@ -18,9 +18,9 @@ from tests.daemon.harnesses.codex.app_server.support import (
     read_log,
     recorded_codex_versions,
     spec,
-    standalone_actor_host_registry,
 )
 from tests.daemon.harnesses.codex.launch.test_member_terminals import prepare
+from tests.support.actor_hosts import module_actor_host_registry
 
 TOOL_PROFILE = ("-c", 'shell_environment_policy={inherit="all"}', "-c", "allow_login_shell=false")
 
@@ -70,7 +70,7 @@ def _thread_params(tmp_path, *, session_ref, full_access, args=()):
     process = CodexAppServerProcess(
         spec(session_ref=session_ref, cwd=str(tmp_path), args=args), command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log)}, worker_channel=channel,
-        actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
+        actor_host_fallback=module_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
     method = "thread/resume" if session_ref else "thread/start"
     try:
         assert process.wait_ready(timeout=5.0)
