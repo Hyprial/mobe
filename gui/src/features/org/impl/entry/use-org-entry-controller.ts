@@ -7,7 +7,16 @@
  * - Actions go through the domain's reporting gateway, so a refused method notifies once, by the gateway. A mode
  *   whose method the catalogue refuses is not offered; with neither mode the join-or-create entries are absent.
  *   The gateway is labelled with the pressed control (创建组织, 加入组织), so an unavailable toast names it.
- * - The invitation draft and one-shot reference live only in this dialog.
+ * - The invitation draft and one-shot reference live only in this dialog. A link pasted before sign-in is the one
+ *   exception: the shell holds it outside this dialog and hands it over as `HeldInvitation`, from where it is taken
+ *   once and then never again. The dialog asks about the account shown and the link waits for that click; nothing
+ *   starts it by itself, and only once `accountName` is known: the first session after sign-in can carry an
+ *   account whose name is not there yet.
+ * - The reset on an account change does not run for a held link, and never reaches the link itself, which lives in
+ *   the shell. Every render of the shell can hand this dialog a new gateway object, and a reset would move the
+ *   round on and drop the answer of the one `org.join` that was sent. Nothing of the dialog is kept across that
+ *   join: there is no draft and no preview, and the account was confirmed by the click. Another account closes
+ *   the dialog from the shell.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
  * - Address requests accept surrounding whitespace and matching quotes at the operator boundary, then submit the
@@ -52,7 +61,7 @@ export interface OrgEntryShell {
 
 export type OrgDialogMode = 'create' | 'join' | 'request';
 
-function invitationVersion(raw: string): 'v3' | 'v4' | null {
+export function invitationVersion(raw: string): 'v3' | 'v4' | null {
   const link = raw.trim();
   const quoted = (link.startsWith("'") || link.startsWith('"')) && link.endsWith(link[0]);
   const code = quoted ? link.slice(1, -1).trim() : link;
@@ -219,6 +228,11 @@ export interface OrgDialogController {
   readonly verifiedInvite: boolean;
   readonly inviteWaiting: boolean;
   readonly onStopWaiting: () => void;
+  /** The signed-in account to confirm before a held link is used; null when no question is pending. */
+  readonly confirmAccount: string | null;
+  readonly onConfirmAccount: () => void;
+  /** True while the dialog is open for a link held since before sign-in. */
+  readonly held: boolean;
   readonly checking: boolean;
   readonly checkUnavailable: boolean;
   readonly onConfirm: () => void;
@@ -227,7 +241,15 @@ export interface OrgDialogController {
   readonly onClose: () => void;
 }
 
-export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, initialMode: OrgDialogMode = 'create'): OrgDialogController {
+/** A link held since before sign-in; taken once when the shown account is confirmed. */
+export interface HeldInvitation {
+  /** True while the session that may use the link is the signed-in one; the question is shown only then. */
+  readonly ask: boolean;
+  readonly markShown: () => void;
+  readonly take: () => string | undefined;
+}
+
+export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, initialMode: OrgDialogMode = 'create', held?: HeldInvitation): OrgDialogController {
   const domain = useOrgDomain();
   const modes = useDialogModes();
   const [chosen, setChosen] = useState<OrgDialogMode>(initialMode);
@@ -236,7 +258,11 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<JoinProgress | null>(null);
-  const [outcome, setOutcome] = useState<OrgDialogOutcome | null>(null);
+  const [otherOutcome, setOtherOutcome] = useState<OrgDialogOutcome | null>(null);
+  const [heldOutcome, setHeldOutcome] = useState<OrgDialogOutcome | null>(null);
+  const heldTab = held !== undefined && mode === 'join';
+  const outcome = heldTab ? heldOutcome : otherOutcome;
+  const setOutcome = heldTab ? setHeldOutcome : setOtherOutcome;
   const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [checking, setChecking] = useState(false);
@@ -280,7 +306,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     setPreview(null);
   }, []);
   useLayoutEffect(() => {
-    if (mode !== 'join') return;
+    if (mode !== 'join' || held !== undefined) return;
     discard();
     setDraft('');
     setFieldError(null);
@@ -312,8 +338,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
         const unsupported = !result || result.kind === 'unavailable' ||
           (result.kind === 'failed' && result.code === 'SERVICE_UNAVAILABLE');
         setCheckUnavailable(unsupported);
-        setOutcome({ tone: 'error', text: result?.kind === 'failed' && result.code === 'INVITE_INVALID'
-          ? '邀请已失效，请重新核对。' : unavailable });
+        const known = result?.kind === 'failed' && !result.unknown && result.code ? JOIN_FAILURES[result.code] : undefined;
+        setOutcome(known ? { tone: 'error', text: known.reason, next: known.next }
+          : { tone: 'error', text: result?.kind === 'ok' ? '核对已过期，请重新核对。' : unavailable });
       }
     } catch {
       if (round.current === id && alive.current) setOutcome({ tone: 'error', text: unavailable });
@@ -349,7 +376,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
-      setProgress(result.kind === 'failed' && result.code === 'MEMBER_CONFLICT' ? null : { kind: 'failed', step: lastStep });
+      setProgress(null);
       setOutcome({ tone: 'error', text: known.reason, next: known.next });
       return;
     }
@@ -418,6 +445,12 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
       }
     }, 'verified');
   };
+
+  const heldAccount = held?.ask && heldTab && accountName && !busy && joined === null ? accountName : null;
+  const markShown = held?.markShown;
+  useLayoutEffect(() => {
+    if (heldAccount !== null) markShown?.();
+  }, [heldAccount, markShown]);
 
   const submitRequest = async (address: string) => {
     const requestJoin = domain.labelled(ORG_COPY.requestJoin).requestJoin;
@@ -523,7 +556,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
       createIntent.current = null;
       setDraft(next === 'request' ? continuation?.address ?? '' : '');
       setFieldError(null);
-      setOutcome(null);
+      setOtherOutcome(null);
       setProgress(null);
     },
     onDraft: (text) => {
@@ -545,6 +578,13 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
     inviteWaiting,
     onStopWaiting: () => inviteAttempt.current?.abort(),
+    confirmAccount: heldAccount,
+    held: held !== undefined,
+    onConfirmAccount: () => {
+      if (!held || inFlight.current) return;
+      const link = held.take();
+      if (link) submitVerified(link);
+    },
     checking,
     checkUnavailable,
     onConfirm: () => {

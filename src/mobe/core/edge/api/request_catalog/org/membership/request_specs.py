@@ -25,6 +25,7 @@ from typing import Any
 
 from mobe.kernel import DaemonRequestError, HttpBinding, IdempotencySpec, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
+from ....ports import OrgPort, OrgRequestService
 from ..wire import UNKNOWN_SPACE_DATA
 from .schemas import AUTHORITY_POLICY, DEVICE_IDS
 
@@ -153,22 +154,22 @@ ORG_REQUEST_POLICY_SPEC = MethodSpec(
 )
 
 
-def _admission(app: Any):
-    port = getattr(app, "org_request_admission", None)
+def _admission(app: OrgPort) -> OrgRequestService:
+    port = app.org_request_admission
     if port is None:
         raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "organization request service is unavailable")
     return port
 
 
-def org_address(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
+def org_address(app: OrgPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
     return _admission(app).address(params["org"])
 
 
-def org_request_policy_set(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
+def org_request_policy_set(app: OrgPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
     return _admission(app).set_policy(params["org"], params["accept"])
 
 
-def org_request(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
+def org_request(app: OrgPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
     """Run one membership request under the method's declared deadline."""
 
     from .. import ORG_REQUEST_SPEC

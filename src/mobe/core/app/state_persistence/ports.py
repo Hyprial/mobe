@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 import time
 from mobe.core.edge.adapters.platform.spec import AdapterSpec
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from typing import Any, Literal
@@ -23,6 +23,7 @@ from mobe.core.app.lifecycle_manager  import (
     _LifecycleStore,
     backfill_domain_attested_effects,
 )
+from mobe.core.app.lifecycle_manager.store import _ReservationTiming, _track_reservation
 from mobe.kernel  import (
     MutationProvenance,
 )
@@ -113,7 +114,8 @@ class StatePersistenceVersionConflict(RuntimeError):
 
 
 class _Pending:
-    def __init__(self) -> None:
+    def __init__(self, reservation_timing: _ReservationTiming | None = None) -> None:
+        self.reservation_timing = reservation_timing
         self.event = threading.Event()
         self.generation: int | None = None
         self.result: object = None
@@ -220,7 +222,9 @@ class _Generation:
         complete: Any,
         command_costs: CallCostCounters,
         execution_wall: CallCostCounters | None = None,
+        *, reservation_timing: Callable[[str], _ReservationTiming | None] | None = None,
     ) -> None:
+        self.reservation_timing = reservation_timing
         self.generation = generation
         self.execution_wall = execution_wall
         self.desired = desired
@@ -368,7 +372,11 @@ class _Generation:
                 result = self.desired.set_service_registry(command.cache)
                 self.projection.publish(result)
             elif isinstance(command, ReserveLifecycle):
-                result = self.journal.reserve(command.operation)
+                timing = self.reservation_timing(command.correlation_id) if self.reservation_timing else None
+                if timing is not None:
+                    timing.mark("writer")
+                with _track_reservation(timing):
+                    result = self.journal.reserve(command.operation)
             elif isinstance(command, PrepareLifecycleEffect):
                 result = self.journal.prepare_effect(
                     command.operation_id, command.ordinal, command.effect_name,

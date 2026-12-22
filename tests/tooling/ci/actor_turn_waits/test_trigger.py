@@ -17,7 +17,7 @@ BASE, HEAD, MERGE = "b" * 40, "c" * 40, "d" * 40
 DIRECT = ("cell-*", "src/mobe/fix/cell.py", "Cell.direct.<locals>._op", "wait")
 JOIN = ("cell-*", "src/mobe/fix/cell.py", "Cell.threads.<locals>._op", "join")
 GUARD = {f"{actor.GUARD_STEP} ({MERGE})": "success"}
-GREEN = {"static": {f"{actor.AST_STEP} ({MERGE})": "success"}, "pytest (1)": GUARD, "pytest (2)": GUARD}
+GREEN = {"static": {f"Actor turn waits ({MERGE})": "success"}, "pytest (1)": GUARD, "pytest (2)": GUARD}
 
 
 class FakeObjects:
@@ -47,11 +47,14 @@ def pull(base_ref: str = "dev") -> dict:
     return {"number": 9, "base": {"ref": base_ref, "sha": BASE}, "head": {"sha": HEAD}, "merge_commit_sha": MERGE}
 
 
-def run(objects, files, *, base_ref="dev", steps=GREEN, root=None):
+def run(objects, files, *, base_ref="dev", steps=GREEN, root=None, include_merge=True):
+    if include_merge and MERGE not in objects.trees:
+        objects.trees[MERGE] = (tree.SOURCES, FULL_LEDGER)
     return actor.check(pull(base_ref), files, [], objects=objects, root=root, steps=lambda _: steps)
 
 
 LEDGER = tree.ledger([tree.ast_row(DIRECT)])
+FULL_LEDGER = tree.ledger([tree.ast_row(row) for row in tree.EXPECTED])
 TOUCHED_HELPERS = tree.HELPERS.replace("    return middle()\n", "    value = middle()\n    return value\n")
 TOUCH = change("src/mobe/fix/helpers.py", tree.HELPERS, TOUCHED_HELPERS)
 
@@ -76,8 +79,28 @@ def test_a_change_to_a_reached_helper_is_touched_and_needs_the_gate_steps():
     assert unguarded.problems == [f"gate step {actor.GUARD_STEP} ({MERGE}) in pytest (2): missing"]
     no_shards = run(objects, [TOUCH], steps={"static": GREEN["static"]})
     assert no_shards.problems == [f"gate step {actor.GUARD_STEP} ({MERGE}) in pytest (*): missing"]
-    no_static = run(objects, [TOUCH], steps={"pytest (1)": GUARD})
-    assert no_static.problems == [f"gate step {actor.AST_STEP} ({MERGE}) in static: missing"]
+
+
+def test_merge_scan_rejects_an_unledgered_wait_even_when_static_succeeds():
+    objects = FakeObjects({BASE: (tree.SOURCES, FULL_LEDGER), HEAD: (tree.SOURCES, FULL_LEDGER),
+                           MERGE: (tree.SOURCES, LEDGER)})
+    verdict = run(objects, [TOUCH], steps=GREEN)
+    assert any(problem.startswith("merge:") for problem in verdict.problems)
+    assert any(note.startswith("merge actor turn scan: ") for note in verdict.notes)
+    assert objects.fetched == [[BASE, HEAD], [MERGE]]
+
+
+def test_clean_merge_tree_passes_without_a_static_step():
+    objects = FakeObjects({BASE: (tree.SOURCES, FULL_LEDGER), HEAD: (tree.SOURCES, FULL_LEDGER),
+                           MERGE: (tree.SOURCES, FULL_LEDGER)})
+    verdict = run(objects, [TOUCH], steps={"pytest (1)": GUARD})
+    assert verdict.problems == []
+
+
+def test_merge_commit_that_cannot_be_fetched_fails_closed():
+    objects = FakeObjects({BASE: (tree.SOURCES, FULL_LEDGER), HEAD: (tree.SOURCES, FULL_LEDGER)})
+    verdict = run(objects, [TOUCH], steps=GREEN, include_merge=False)
+    assert verdict.problems == [f"fail closed: fetched commit does not match {MERGE}"]
 
 
 HELPERS_PATH, MOVED = "src/mobe/fix/helpers.py", "src/mobe/fix/helpers_moved.py"
@@ -125,7 +148,7 @@ def test_stacked_pr_is_judged_on_its_exact_base_not_on_dev(tmp_path):
     (tmp_path / "scripts/ci/actor-turn-waits-baseline.json").write_text(json.dumps(LEDGER))
     objects = FakeObjects({BASE: (tree.SOURCES, stacked_base), HEAD: (tree.SOURCES, stacked_base)})
     verdict = run(objects, [TOUCH], base_ref="feat/stack-1", root=tmp_path)
-    assert objects.fetched == [[BASE, HEAD]]
+    assert objects.fetched == [[BASE, HEAD], [MERGE]]
     assert verdict.problems == []
 
 
@@ -170,7 +193,7 @@ def test_a_new_override_row_is_marked_for_the_owner_in_report_and_status():
 NEWER_DEV, DEV_TIP = "1" * 40, "2" * 40
 
 
-def gate_checked(monkeypatch, *, runs: bool, changed=(), parents=(BASE, HEAD), compare=None):
+def gate_checked(monkeypatch, *, runs: bool, changed=(), parents=(BASE, HEAD), compare=None, duplicate=False, hidden=0):
     gate = {"id": 55, "event": "pull_request", "head_sha": HEAD, "pull_requests": [pull()]}
 
     def api(path, **_):
@@ -190,13 +213,17 @@ def gate_checked(monkeypatch, *, runs: bool, changed=(), parents=(BASE, HEAD), c
             data = (review.ROOT / name).read_bytes()
             return {"sha": "f" * 40 if name in changed else hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()}
         assert path == "actions/runs/55/jobs?per_page=100"
-        return {"jobs": [{"name": job, "head_sha": HEAD, "steps": [{"name": step, "conclusion": result}
-                                                                    for step, result in steps.items()]}
-                         for job, steps in GREEN.items()]}
+        rows = [{"name": job, "head_sha": HEAD, "steps": [{"name": step, "conclusion": result}
+                                                               for step, result in job_steps.items()]}
+                for job, job_steps in GREEN.items()]
+        if duplicate:
+            rows.append({**rows[1], "name": "Pytest (1)"})
+        return {"total_count": len(rows) + hidden, "jobs": rows}
 
     monkeypatch.setattr(review, "api", api)
     objects = FakeObjects({BASE: (tree.SOURCES, LEDGER),
-                           HEAD: ({**tree.SOURCES, HELPERS_PATH: TOUCHED_HELPERS}, LEDGER)})
+                           HEAD: ({**tree.SOURCES, HELPERS_PATH: TOUCHED_HELPERS}, LEDGER),
+                           MERGE: (tree.SOURCES, FULL_LEDGER)})
     return actor.check(pull(), [TOUCH], [], objects=objects, root=None, steps=review.actor_gate_steps)
 
 
@@ -220,10 +247,25 @@ def test_no_gate_run_for_the_exact_pair_fails_with_its_own_hint(monkeypatch):
     assert "rerun the gate" in description and "rebase" not in description
 
 
+def test_duplicate_shard_job_name_fails_closed(monkeypatch):
+    verdict = gate_checked(monkeypatch, runs=True, duplicate=True)
+    assert any("duplicate gate job name" in problem for problem in verdict.problems)
+
+
+def test_an_incomplete_job_list_fails_closed(monkeypatch):
+    verdict = gate_checked(monkeypatch, runs=True, hidden=1)
+    assert any("gate job list is incomplete" in problem for problem in verdict.problems)
+
+
+def test_only_a_case_variant_of_pytest_does_not_count_as_a_shard():
+    assert actor.gate_results({"Pytest (1)": GUARD}, MERGE) == [
+        f"gate step {actor.GUARD_STEP} ({MERGE}) in pytest (*): missing"]
+
+
 def test_a_gate_run_on_a_merge_over_a_newer_dev_still_gives_its_steps(monkeypatch):
     ahead = {"status": "ahead", "ahead_by": 15, "behind_by": 0}
     assert gate_checked(monkeypatch, runs=True, parents=(NEWER_DEV, HEAD), compare=ahead).problems == []
-    assert set(review.actor_gate_steps(pull())) == set(GREEN)
+    assert set(review.actor_gate_steps(pull())) == set(GREEN) - {"static"}
 
 
 @pytest.mark.parametrize("compare", [None, {"status": "diverged", "ahead_by": 3, "behind_by": 2},

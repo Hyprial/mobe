@@ -40211,7 +40211,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "BLOCK_NOT_FOUND",
@@ -40534,7 +40534,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -41419,7 +41419,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -42879,7 +42879,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -43197,7 +43197,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
@@ -43465,7 +43465,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -43830,7 +43830,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -44153,7 +44153,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -44451,7 +44451,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -47762,6 +47762,26 @@
       "type": "object"
      },
      "description": "this conversation has no block with this id"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -48513,6 +48533,26 @@
      "description": "only recap blocks can be published to the feed"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
+    },
+    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -48775,6 +48815,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -50496,6 +50556,26 @@
       "type": "object"
      },
      "description": "this conversation has no block with this id"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -54001,7 +54081,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": null,
@@ -57649,7 +57729,8 @@
          "enum": [
           "SERVICE_NOT_AUTHORIZED",
           "SERVICE_NOT_REGISTERED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "SUBMIT_OUTCOME_UNKNOWN"
          ]
         },
         "grantId": {
@@ -88616,6 +88697,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the service grant write may or may not be saved; read the grant state before writing again"
     }
    ],
    "httpBinding": {
@@ -89859,6 +89960,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the service grant write may or may not be saved; read the grant state before writing again"
     }
    ],
    "httpBinding": {
@@ -90069,6 +90190,7 @@
         "unavailable"
        ]
       },
+      "description": "Completeness of each organization's agent list, by organization. ok: every current member's agent records arrived and were verified. partial: the listed agents are usable, but some may be missing or not yet verified. unavailable: the organization could not be read and none of its agents are listed.",
       "type": "object"
      },
      "targets": {
@@ -91084,6 +91206,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "The owner-home device history could not be confirmed."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the device write may or may not be saved; read device state before writing again"
     }
    ],
    "httpBinding": null,
@@ -92625,6 +92767,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "The owner-home device history could not be confirmed."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the device write may or may not be saved; read device state before writing again"
     }
    ],
    "httpBinding": null,
@@ -97720,7 +97882,7 @@
       "properties": {},
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "SUMMARY_REQUIRED",

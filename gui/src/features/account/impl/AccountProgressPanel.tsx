@@ -6,6 +6,9 @@
  * state. Warnings are retained from progress events even when a later
  * committed event arrives, so an unrecognised progress event is never hidden
  * by the final host snapshot.
+ * `confirming` (signed-out invitation, 2026-12-22) is the state after the login operation ended and its
+ * final state is still awaited, as when the first sign-in replaces the serving session: the panel says that the
+ * result is being confirmed, shows no code to approve again, retries nothing and keeps the cancel.
  */
 import { useEffect, useState } from 'react';
 import { Button, Notice } from '../../../components/primitives';
@@ -20,6 +23,12 @@ export interface AccountProgressCopy {
   readonly title: string;
   readonly detail: string;
 }
+
+/** The sign-in is over as far as this view can see; only its final state is still awaited. */
+const CONFIRMING: AccountProgressCopy = {
+  title: '正在确认登录结果…',
+  detail: '等待最终登录状态。',
+};
 
 export function accountProgressCopy(
   progress: AccountProgress | null,
@@ -38,11 +47,7 @@ export function accountProgressCopy(
         detail: '授权后还需等待登录完成。',
       };
     case 'authenticated':
-      return {
-        title: '正在确认登录结果…',
-        detail:
-          '等待最终登录状态。',
-      };
+      return CONFIRMING;
     case 'committed':
       return {
         title: '正在确认登录结果…',
@@ -63,9 +68,9 @@ export function accountProgressCopy(
   }
 }
 
-export function waitNotice(elapsed: number): string | null {
+export function waitNotice(elapsed: number, canRetry = true): string | null {
   if (elapsed >= WAIT_TIMEOUT_SECONDS) {
-    return `等待已超过 ${WAIT_TIMEOUT_SECONDS} 秒，登录仍未确认。可取消或重试。`;
+    return `等待已超过 ${WAIT_TIMEOUT_SECONDS} 秒，登录仍未确认。${canRetry ? '可取消或重试。' : '可取消或更换邀请。'}`;
   }
   if (elapsed >= LONG_WAIT_SECONDS) {
     return '仍在等待登录结果…';
@@ -95,11 +100,16 @@ interface AccountProgressPanelProps {
   readonly active: boolean;
   readonly authorizing: boolean;
   readonly onCancel: () => void;
-  readonly onRetry: () => void;
+  readonly onRetry?: () => void;
   /** Native system-browser opener; its presence suppresses all WebView popups. */
   readonly onOpenAuthorization?: () => Promise<AuthOpenResult>;
   readonly cancelLabel?: string;
   readonly canRetryWarnings?: boolean;
+  /**
+   * The login operation has ended and its final state is still awaited (the view was replaced mid-login). The
+   * panel says so and keeps the cancel: no code is shown to approve again, nothing is retried, no wait runs out.
+   */
+  readonly confirming?: boolean;
 }
 
 type OpenAttempt =
@@ -116,13 +126,15 @@ export function AccountProgressPanel({
   onOpenAuthorization,
   cancelLabel = '取消登录',
   canRetryWarnings = true,
+  confirming = false,
 }: AccountProgressPanelProps) {
   const [elapsed, setElapsed] = useState(0);
   const [warnings, setWarnings] = useState<AccountProgress[]>([]);
   const [authorizationElapsed, setAuthorizationElapsed] = useState(0);
   const [openAttempt, setOpenAttempt] = useState<OpenAttempt>({ kind: 'idle' });
   const [autoOpenFailed, setAutoOpenFailed] = useState(false);
-  const authorization = progress?.event === 'device' ? progress : null;
+  const shown = confirming ? null : progress;
+  const authorization = shown?.event === 'device' ? shown : null;
   const authorizationKey = authorization
     ? [
         authorization.event,
@@ -140,9 +152,9 @@ export function AccountProgressPanel({
   const settledOpen =
     openAttempt.kind === 'settled' ? openAttempt.result : null;
   const opening = openAttempt.kind === 'opening';
-  const nativeOpenFailed = settledOpen
+  const nativeOpenFailed = !confirming && (settledOpen
     ? !(settledOpen.ok && settledOpen.opened)
-    : autoOpenFailed;
+    : autoOpenFailed);
   const canNativeOpen =
     nativeOpen &&
     authorizationUrl !== undefined &&
@@ -217,9 +229,10 @@ export function AccountProgressPanel({
     }
   }
 
-  const copy = accountProgressCopy(progress, authorizing || !!authorization);
-  const waited = authorizing ? waitNotice(elapsed) : null;
-  const timedOut = elapsed >= WAIT_TIMEOUT_SECONDS;
+  const copy = confirming ? CONFIRMING : accountProgressCopy(shown, authorizing || !!authorization);
+  const detail = !onRetry && shown?.event === 'unknown' ? '请继续等待，或取消并更换邀请。' : copy.detail;
+  const waited = confirming || !authorizing ? null : waitNotice(elapsed, !!onRetry);
+  const timedOut = !confirming && elapsed >= WAIT_TIMEOUT_SECONDS;
 
   return (
     <div className="account-progress" data-account-progress>
@@ -229,20 +242,21 @@ export function AccountProgressPanel({
             <span className="ui-button__spinner" aria-hidden="true" />
             {copy.title}
           </p>
-          {progress?.event === 'unknown'
-            ? <p className="account-progress__detail">{copy.detail}</p> : null}
+          {shown?.event === 'unknown'
+            ? <p className="account-progress__detail">{detail}</p> : null}
           {waited && <p className="account-progress__detail">{waited}</p>}
           {authorization?.userCode && !expired && <p>授权码：{authorization.userCode}</p>}
           {authorization && <p className="account-progress__meta">{validityLabel(authorization, authorizationElapsed)}</p>}
           {authorization && !expired && (
             <p className="account-progress__detail">
-              切换账号或授权被拒时，请先点“{cancelLabel}”，在浏览器切换账号后重新登录 mobe，使用新链接授权。
+              {onRetry ? `切换账号或授权被拒时，请先点“${cancelLabel}”，在浏览器切换账号后重新登录 mobe，使用新链接授权。`
+                : '需要切换账号时，请取消登录。'}
             </p>
           )}
           {nativeOpenFailed && (
             <p role="alert" className="account-progress__detail">
               {settledOpen?.retryable === false
-                ? '无法打开系统浏览器，请稍后重试登录。'
+                ? (onRetry ? '无法打开系统浏览器，请稍后重试登录。' : '无法打开系统浏览器，请取消登录。')
                 : settledOpen
                   ? '无法打开系统浏览器，请点击“打开授权页”重试。'
                   : '无法自动打开系统浏览器，请点击“打开授权页”重试。'}
@@ -250,7 +264,7 @@ export function AccountProgressPanel({
           )}
           {authorization && nativeOpen && authorization.openAvailable === false && (
             <p className="account-progress__detail">
-              无法打开系统浏览器，请取消后重新登录。
+              {onRetry ? '无法打开系统浏览器，请取消后重新登录。' : '无法打开系统浏览器，请取消登录。'}
             </p>
           )}
           <div className="settings-actions">
@@ -271,7 +285,7 @@ export function AccountProgressPanel({
                 {cancelLabel}
               </Button>
             )}
-            {authorizing && timedOut && (
+            {authorizing && timedOut && onRetry && (
               <Button variant="primary" onClick={onRetry}>
                 重试登录
               </Button>
@@ -285,12 +299,12 @@ export function AccountProgressPanel({
           tone="warning"
           title="登录进度未识别"
           action={
-            canRetryWarnings
+            canRetryWarnings && onRetry
               ? { label: '重试登录', onClick: onRetry }
               : undefined
           }
         >
-          收到未识别的进度，未视为成功。请重试登录。
+          收到未识别的进度，未视为成功。{onRetry ? '请重试登录。' : '请检查登录状态。'}
         </Notice>
       ))}
     </div>

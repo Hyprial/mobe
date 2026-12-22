@@ -500,7 +500,8 @@ describe('the organisation dialog: join', () => {
   });
 
   it.each([
-    ['MEMBER_CONFLICT', /这台设备未能通过邀请/],
+    ['MEMBER_CONFLICT', /当前账号或设备与成员记录冲突.*请核对原账号，并联系组织所有者/],
+    ['INVITE_INVALID', /链接可能无效，也可能是账号或设备与原记录冲突/],
     ['INVITE_EXPIRED', /邀请已过期/],
     ['INVITE_CONSUMED', /邀请已被使用/],
     ['IDENTITY_CONFLICT', /账号.*不匹配/],
@@ -510,6 +511,7 @@ describe('the organisation dialog: join', () => {
     const dialog = await openDialog(double);
     fireEvent.submit(verifiedInput(dialog));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+    expect(within(dialog).queryByText(/连接失败/)).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(1);
   });
 
@@ -517,7 +519,8 @@ describe('the organisation dialog: join', () => {
     const double = port(() => joinResult(key), () => { throw domainError(code, 'org.join.preview', 'dispatched'); });
     const dialog = await openDialog(double);
     joinIn(dialog, LINK);
-    await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('alert');
+    if (code === 'INVITE_INVALID') expect(alert).toHaveTextContent(/链接可能无效，也可能是账号或设备与原记录冲突/);
     expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(0);
     if (code === 'SERVICE_UNAVAILABLE') {

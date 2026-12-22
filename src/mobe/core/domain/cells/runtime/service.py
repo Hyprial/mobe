@@ -102,7 +102,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mobe.core.domain.cells.model import (
     EAGER_KINDS,
@@ -139,6 +139,9 @@ from mobe.core.domain.cells.runtime.mirror import (
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.kernel import mint_cell_id
 
+if TYPE_CHECKING:
+    from mobe.core.domain.cells.org_agents import OrgAgentView, SpaceAgents
+
 DEFAULT_INTERVAL_S = 5.0
 WRITE_ATTEMPTS = 3
 THREAD_NAME = "cell-runtime"
@@ -167,8 +170,10 @@ class CellRuntime:
         logger: Callable[..., None] | None = None,
         interval_s: float = DEFAULT_INTERVAL_S,
         documents: CellDocumentsPort | None = None,
+        org_agent_view: OrgAgentView | None = None,
     ) -> None:
         self._documents = documents
+        self._org_agent_view = org_agent_view
         self._spaces = spaces
         self._cache = cache
         self._identity = identity
@@ -214,6 +219,12 @@ class CellRuntime:
     @property
     def identity(self) -> CellIdentity:
         return self._identity
+
+    def org_agents(self, space_id: str) -> SpaceAgents | None:
+        """The last published organization scan, or None before the first one."""
+
+        view = self._org_agent_view
+        return None if view is None else view.agents(space_id)
 
     def index(self) -> CellIndex:
         with self._lock:
@@ -403,15 +414,21 @@ class CellRuntime:
 
         with self._pass_lock:
             changed = False
+            spaces = None
             try:
-                writer_of = self._pass_writer_of()
-                self._tend_documents()
-                self._flush(writer_of)
-                changed = self._refresh(writer_of)
+                try:
+                    writer_of = self._pass_writer_of()
+                    self._tend_documents()
+                    self._flush(writer_of)
+                finally:
+                    spaces = self._read_spaces()
+                if spaces is not None:
+                    changed = self._refresh(writer_of, spaces)
                 self._observe_user_replica()
             except Exception as error:  # noqa: BLE001 - a pass never kills the runtime
                 self._log("warn", "cell.pass_failed", errorType=type(error).__name__,
                           detail=str(error)[:300])
+            self._refresh_org_agents(spaces)
             with self._lock:
                 generation = self._index.generation
                 retry = self._retry_index
@@ -573,13 +590,29 @@ class CellRuntime:
             if self._cells.get(intent.cell_id) is intent:
                 self._install(copy, dropped=intent)
 
-    def _refresh(self, writer_of: WriterOf) -> bool:
+    def _read_spaces(self) -> tuple[SpaceRef, ...] | None:
         try:
-            spaces = self._spaces.read_spaces()
+            return self._spaces.read_spaces()
         except Exception as error:  # noqa: BLE001 - OrgFS down: serve the cache
             self._log("warn", "cell.spaces_unavailable", errorType=type(error).__name__)
             self._mark_source_stale(f"read-spaces:{type(error).__name__}")
-            return False
+            return None
+
+    def _refresh_org_agents(self, spaces: tuple[SpaceRef, ...] | None) -> None:
+        view = self._org_agent_view
+        if view is None:
+            return
+        if spaces is None:
+            view.mark_failed()
+            return
+        try:
+            view.refresh(space for space in spaces if space.role == "org")
+        except Exception as error:  # noqa: BLE001 - directory and index scans fail independently
+            view.mark_failed()
+            self._log("warn", "cell.org_agents_failed", errorType=type(error).__name__,
+                      detail=str(error)[:300])
+
+    def _refresh(self, writer_of: WriterOf, spaces: tuple[SpaceRef, ...]) -> bool:
         changed = False
         scan_failed = False
         for space in spaces:
