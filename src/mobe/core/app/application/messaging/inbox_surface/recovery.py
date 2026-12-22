@@ -27,10 +27,10 @@ class _MemberDeliveryRecoveryMixin:
             result["nextDeliveryAfter"] = rows[_PAGE - 1]["seq"]
         return result
 
-    def _admit_member_delivery_retry(self, params, origin):
+    def admit_member_delivery_retry(self, params, origin):
         ipc_errors.require_local_operator(origin, "Delivery retry requires local operator IPC.")
 
-    def _ipc_member_delivery_retry(self, params):
+    def retry_delivery_to_member(self, params):
         actor = params["recipient"]
         if not _local_actor(self, actor):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Use the local actor URI from the inbox result.")

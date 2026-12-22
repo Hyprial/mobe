@@ -597,7 +597,7 @@ class _StatusViewsMixin:
 
         return chat_directory_for_app(self)
 
-    def _ipc_targets(self, params) -> Any:
+    def list_message_targets(self, params) -> Any:
         kind = params.get("kind")
         if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
             raise DaemonRequestError(

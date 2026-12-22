@@ -17,7 +17,7 @@ from ..members import Candidate
 
 
 def chat_targets_for_app(app):
-    return app._ipc_targets({"kind": "agent"})["targets"]
+    return app.list_message_targets({"kind": "agent"})["targets"]
 
 
 def _digest(parts):

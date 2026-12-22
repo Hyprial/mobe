@@ -100,7 +100,7 @@ import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { needsMembershipCheck } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
-import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS } from '../domain/copy';
+import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
 import { peopleFromMembers, sameUser } from '../domain/selectors';
 import type {
   OrgDetail,
@@ -190,6 +190,10 @@ function identityFailure(error: unknown): string {
 
 function reasonFor(error: unknown): string {
   if (error instanceof DomainError) {
+    const phase = (error.data as { readonly phase?: unknown } | null | undefined)?.phase;
+    if (error.code === 'SERVICE_UNAVAILABLE' && typeof phase === 'string' && ORG_LOCAL_PHASES.has(phase)) {
+      return ORG_LOCAL_FAILURE;
+    }
     return ORG_FAILURE_REASONS[error.code] ?? error.message;
   }
   if (error instanceof TransportError) {

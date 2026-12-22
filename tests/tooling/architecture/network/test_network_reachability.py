@@ -384,8 +384,8 @@ def test_send_and_lookup_remain_visible_to_network_gate() -> None:
     }
 
     for method, handler, short_name in (
-        ("message.send", message_send, "_ipc_message_send"),
-        ("message.send.lookup", message_send_lookup, "_ipc_message_send_lookup"),
+        ("message.send", message_send, "submit_message"),
+        ("message.send.lookup", message_send_lookup, "lookup_sent_message"),
     ):
         assert METHOD_REGISTRY.get(method).handler is handler
         name = handler.__module__ + "." + handler.__qualname__

@@ -183,7 +183,7 @@ class _RpcCapableFakeApp(FakeDaemonApp):
             "entries": [], "nextCursor": None, "legacyConversationId": None,
         }
 
-    def _ipc_message_send(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+    def submit_message(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         conv_id = params.get("conversationId", DIRECT_ID)
         target = params["to"][0] if "to" in params else conv_id
@@ -195,7 +195,7 @@ class _RpcCapableFakeApp(FakeDaemonApp):
             ],
         }
 
-    def _ipc_message_send_key_lookup(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+    def lookup_message_by_key(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         return {"status": "accepted", "commandId": "cmd_1", "conversationId": DIRECT_ID, "messageId": "m_test_1"}
 

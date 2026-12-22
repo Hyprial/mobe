@@ -248,6 +248,10 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
 };
 
+/** SERVICE_UNAVAILABLE 的 phase 指明本机处理失败时使用；签发服务步骤仍用 ORG_FAILURE_REASONS。 */
+export const ORG_LOCAL_PHASES: ReadonlySet<string> = new Set(['local-state', 'daemon']);
+export const ORG_LOCAL_FAILURE = '本机处理邀请和申请信箱时失败。请重试，或在终端运行 mobe doctor 检查。';
+
 /** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
 export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
   ORG_ACTION_NOT_AUTHORIZED: '当前身份没有修改「接受申请」开关的权限，请在管理设备上使用有权限的账号操作。',
