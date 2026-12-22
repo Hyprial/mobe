@@ -29,12 +29,17 @@
 # - A listing is the authority on which groups exist: ``retire`` forgets the
 #   record and the lock of every other group, under that group's lock, so a
 #   history no space holds any more is not kept for the life of the facade.
+#   A group with a lock and no record (its first read failed) goes as well.
+# - A group's lock is borrowed under ``guard`` and given back in ``finally``;
+#   it is dropped only while nobody holds or waits for it, so two readers of
+#   one group never get two locks.  Nobody waits for it while holding ``guard``.
 """One incrementally refreshed record per group, shared by every reader."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import chain
 import threading
@@ -91,6 +96,14 @@ class GroupRecord:
 
 
 @dataclass(eq=False, slots=True)
+class _Slot:
+    """The refresh lock of one group and how many readers hold or wait for it."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    users: int = 0
+
+
+@dataclass(eq=False, slots=True)
 class _Feed:
     """The counters and records of one facade."""
 
@@ -100,7 +113,7 @@ class _Feed:
     everything: int = 0
     moved: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
     records: dict[str, GroupRecord] = field(default_factory=dict)
-    refreshing: dict[str, threading.Lock] = field(default_factory=dict)
+    refreshing: dict[str, _Slot] = field(default_factory=dict)
     watch: DocumentWatch | None = None
 
     def notice(self, space: str, paths: frozenset[str] | None) -> None:
@@ -130,9 +143,34 @@ class _Feed:
                 found.add(group_id)
             return self.sequence, frozenset(found)
 
-    def lock(self, group_id: str) -> threading.Lock:
+    def borrow(self, group_id: str) -> threading.Lock:
+        """The group's lock; it stays the group's until ``give_back``."""
+
         with self.guard:
-            return self.refreshing.setdefault(group_id, threading.Lock())
+            slot = self.refreshing.setdefault(group_id, _Slot())
+            slot.users += 1
+            return slot.lock
+
+    def give_back(self, group_id: str) -> None:
+        with self.guard:
+            self.refreshing[group_id].users -= 1
+
+    @contextmanager
+    def locked(self, group_id: str) -> Iterator[None]:
+        lock = self.borrow(group_id)
+        try:
+            with lock:
+                yield
+        finally:
+            self.give_back(group_id)
+
+    def drop(self, group_id: str) -> None:
+        """Forget the group's lock when nobody holds or waits for it."""
+
+        with self.guard:
+            slot = self.refreshing.get(group_id)
+            if slot is not None and slot.users == 0:
+                del self.refreshing[group_id]
 
 
 class GroupIndex:
@@ -185,7 +223,7 @@ class GroupIndex:
         record = feed.records.get(group_id)
         if record is not None and _current(feed, record, spaces, group_id):
             return record
-        with feed.lock(group_id):
+        with feed.locked(group_id):
             record = feed.records.get(group_id)
             if record is not None and _current(feed, record, spaces, group_id):
                 return record
@@ -194,20 +232,19 @@ class GroupIndex:
     def rebuild(self, feed: _Feed, spaces: tuple[str, ...], group_id: str) -> GroupRecord:
         """Build the record from the whole documents, whatever the counters say."""
 
-        with feed.lock(group_id):
+        with feed.locked(group_id):
             stamp = feed.stamp(spaces, group_id)
             return self._publish(feed, group_id, self._build(feed, spaces, group_id, stamp, "check", {}))
 
     def retire(self, feed: _Feed, listed: frozenset[str]) -> None:
         """Forget every group that is not in *listed*."""
 
-        for group_id in [group_id for group_id in list(feed.records) if group_id not in listed]:
-            lock = feed.lock(group_id)
-            with lock:
+        with feed.guard:
+            known = {*feed.records, *feed.refreshing}
+        for group_id in sorted(known - listed):
+            with feed.locked(group_id):
                 feed.records.pop(group_id, None)
-            with feed.guard:
-                if feed.refreshing.get(group_id) is lock and not lock.locked():
-                    del feed.refreshing[group_id]
+            feed.drop(group_id)
 
     def _refresh(
         self, feed: _Feed, spaces: tuple[str, ...], group_id: str, old: GroupRecord | None

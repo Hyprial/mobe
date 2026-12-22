@@ -262,7 +262,7 @@ def test_the_index_is_read_without_the_space_lock_and_told_without_its_locks(sha
 
     share.patch.setattr(share.index, "read", outside)
     feed = share.index.feed(share.fs)
-    with feed.lock(share.cid):
+    with feed.locked(share.cid):
         share.elsewhere(lambda: share.say("while a reader refreshes"))
     share.sync()
     assert held and not any(held)

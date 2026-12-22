@@ -426,3 +426,35 @@ def test_a_home_that_joins_during_the_check_is_not_a_miss(pair: Pair, copy_devic
     pair.wake(5, compare="none")
     assert copy_device.extra.entry_id in "".join(pair.got[pair.share.cid])
     assert pair.share.count(MISSED) == 0
+
+
+def test_a_group_whose_first_read_failed_leaves_no_lock_when_it_goes(pair: Pair) -> None:
+    real, failed = pair.fs.read_blocks_since, []
+
+    def once(space: str, path: str, *rest: Any) -> Any:
+        if path == block_path(cid) and not failed:
+            failed.append(path)
+            raise OSError("the first read failed on purpose")
+        return real(space, path, *rest)
+
+    pair.share.patch.setattr(pair.fs, "read_blocks_since", once)
+    cid = pair.block_group()
+    pair.wake(5, compare="none")
+    assert failed and cid in pair.share.first.due and cid in pair.share.index._feed.refreshing
+    pair.fs.move(pair.share.space_id, "conversations", "aside")
+    pair.wake(5, compare="none")
+    pair.wake(301, compare="none")
+    assert cid not in _kept(pair) and cid not in pair.share.first.due
+
+
+def test_retiring_a_group_keeps_the_lock_a_reader_already_took(pair: Pair) -> None:
+    feed, cid = pair.share.index._feed, pair.share.cid
+    taken = feed.borrow(cid)
+    pair.fs.move(pair.share.space_id, "conversations", "aside")
+    pair.wake(5, compare="none")
+    assert cid not in feed.records
+    assert feed.borrow(cid) is taken
+    feed.give_back(cid)
+    feed.give_back(cid)
+    pair.wake(301, compare="none")
+    assert cid not in feed.refreshing
