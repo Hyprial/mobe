@@ -608,7 +608,8 @@ def test_f4_old_layout_copy_must_not_overwrite_or_retire_held_cell(world, retire
 
 
 @pytest.mark.parametrize(
-    "held, retired", [(True, False), (True, True), (False, False), (None, False)]
+    "held, retired",
+    [(True, False), (True, True), (False, False), (False, True), (None, False)],
 )
 def test_old_layout_without_local_copy_is_migrated(world, held, retired):
     w = world
@@ -626,8 +627,11 @@ def test_old_layout_without_local_copy_is_migrated(world, held, retired):
         with pytest.raises(StorageError):
             w.fs.stat(w.space, w.old)
     else:
-        assert rt.lookup(CID) is None and not rt.dirty() and not w.cache.copies(CID)
+        expected = replace(c, retired=retired) if held is False else None
+        assert rt.lookup(CID) == expected and not rt.dirty() and not w.cache.copies(CID)
         assert w.fs.stat(w.space, w.old)
+        with pytest.raises(StorageError):
+            w.fs.stat(w.space, w.path)
 
 
 @pytest.mark.parametrize("held", [None, False])
@@ -640,10 +644,16 @@ def test_old_layout_with_local_cell_requires_readable_membership(world, held):
     )
     w.held = held
     rt.run_once()
-    assert rt.lookup(CID) == w.read() == c and not rt.dirty()
+    expected = replace(c, name="old", revision=9) if held is False else c
+    assert rt.lookup(CID) == expected and w.read() == c and not rt.dirty()
     assert w.fs.stat(w.space, w.old)
     w.held = True
     rt.run_once()
+    if held is False:
+        assert w.read() == expected and w.fs.stat(w.space, w.old)
+        w.now += 5000
+        rt.run_once()
+    assert w.read() == expected and not rt.dirty()
     with pytest.raises(StorageError):
         w.fs.stat(w.space, w.old)
 

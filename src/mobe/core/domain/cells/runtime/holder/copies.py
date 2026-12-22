@@ -6,6 +6,9 @@ is then retried by the ordinary dirty flush. The runtime lock protects the
 identity check and the local commit, never an organization write.
 A pending first write needs no repair until a document blocks it. Tending
 an empty path would start the repair delay before the first create attempt.
+Legacy reads never supply current-path copy versions. A newly confirmed
+holder checks current content before removing a legacy document because a
+previous read-only pass may have adopted a newer legacy revision.
 """
 
 from __future__ import annotations
@@ -183,6 +186,19 @@ class AgentCopies:
         if present is None:
             self.missing(cell, sid)
 
+    def _read_only(self, found: RemoteCopy, local: Cell | None) -> bool:
+        rt = self.rt
+        incoming = found.cell
+        if local is None:
+            return rt._install(found, dropped=None)
+        dirty = incoming.cell_id in rt._dirty
+        if incoming.revision > local.revision or (
+            incoming.revision == local.revision
+            and (dirty or rt._outranks(incoming, local))
+        ):
+            return rt._install(found, dropped=local if dirty else None)
+        return False
+
     def _old(self, space: SpaceRef, found: ReadResult) -> bool:
         if (
             not isinstance(found, RemoteCopy)
@@ -197,16 +213,27 @@ class AgentCopies:
             held = self.held(local or cell)
             waiting = self.wait.active((cid, sid))
             action = decide(held, self._local(local), "old", waiting)
-            if action is not Action.A17_MIGRATE or not held or waiting:
-                return False
-            if local is None and cell.retired:
+            if action is not Action.A17_MIGRATE or held is None:
                 return False
             if local is not None and local.authority != cell.authority:
+                return False
+            if not held:
+                return self._read_only(found, local)
+            if waiting or (local is None and cell.retired):
                 return False
         try:
             current = rt._mirror.stat(space, cell.kind, cid)
         except Exception:
             return False
+        if current is not None and local is not None:
+            try:
+                copy = rt._mirror.read(space, cell.kind, cid, (rt._pass_bindings or {}).get)
+            except Exception:
+                return False
+            if not isinstance(copy, RemoteCopy) or copy.cell.authority != cell.authority:
+                return False
+            if copy.cell.revision < local.revision or not rt._same_content(local, copy.cell):
+                return self.observe(space, copy, intent=local)
         with rt._lock:
             if rt._cells.get(cid) is not local:
                 return False
@@ -268,12 +295,7 @@ class AgentCopies:
             if action in (Action.A3_READ, Action.A6_ADOPT):
                 changed = rt._install(found, dropped=None)
             elif action is Action.A4_MERGE:
-                dirty = cid in rt._dirty
-                if incoming.revision > local.revision or (
-                    incoming.revision == local.revision
-                    and (dirty or rt._outranks(incoming, local))
-                ):
-                    changed = rt._install(found, dropped=local if dirty else None)
+                changed = self._read_only(found, local)
             elif action is Action.A9_MATCH:
                 if waiting:
                     return False
