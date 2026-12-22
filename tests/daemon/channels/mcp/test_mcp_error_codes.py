@@ -213,6 +213,27 @@ async def test_unexpected_exception_is_not_converted_to_tool_error(
 
 
 @pytest.mark.parametrize(
+    "exc",
+    [
+        RuntimeError("internal secret /var/private/token=abc"),
+        ValueError("unexpected internal parse token=xyz"),
+    ],
+)
+async def test_unexpected_exception_shows_only_generic_text_over_mcp(
+    exc: Exception,
+) -> None:
+    """Truly unexpected bugs reach the MCP client only as the generic text."""
+
+    server = _server_raising(exc)
+    is_error, text = await _call_tool_text(server, "harness_whoami", {})
+    assert is_error is True
+    assert text == "Error executing tool harness_whoami"
+    assert "secret" not in text
+    assert "/var/private" not in text
+    assert "token=" not in text
+
+
+@pytest.mark.parametrize(
     "make_exc",
     [
         asyncio.CancelledError,
