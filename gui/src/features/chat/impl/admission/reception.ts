@@ -15,10 +15,11 @@ type Turn = Reference & {
   phase: 'prompt' | 'offered';
   shown?: Promise<boolean>;
 };
-export type Progress = { phase: Response['phase']; groupId?: string; checking?: boolean; ref?: Reference };
+export type Progress = { phase: Response['phase']; groupId?: string; checking?: boolean; ref?: Reference; initialFailure?: boolean };
 
 const changed = '本次核对已失效，请重新说明要加入的群。';
 const unknown = '提交结果待核对。请先让创建者核对本次申请。';
+const checkFirst = '请先核对申请进度，本次未发送。';
 const cancel = new Set(['取消', '不加入', '不想加入', '不用了', '不', '否', '算了', '先不加入']);
 const confirm = new Set(['确认', '确认加入']);
 
@@ -74,8 +75,8 @@ function reference(turn: Turn): Reference {
   return { document: turn.document, replyId: turn.replyId };
 }
 
-function refusal(): ChatSendOutcome {
-  return { status: 'not-started', reason: 'invalid-intent', notice: changed };
+function refusal(notice = changed): ChatSendOutcome {
+  return { status: 'not-started', reason: 'invalid-intent', notice };
 }
 
 export class PrivateExchange {
@@ -94,10 +95,11 @@ export class PrivateExchange {
 
   start() {
     this.active = true;
-    if (this.read()?.conversationId?.startsWith('dc.')) void this.check();
+    void this.check();
     return () => {
       this.active = false;
       ++this.version;
+      this.progress = undefined;
       this.drop();
     };
   }
@@ -112,16 +114,21 @@ export class PrivateExchange {
     if (!this.active || this.turn || previous?.checking) return;
     const mine = ++this.version;
     const ref = previous?.ref;
-    if (previous) this.show({ ...previous, checking: true });
+    const initial = !previous || previous.initialFailure === true;
+    this.show({ phase: 'none', ...previous, checking: true });
     try {
       const answer = await this.call({ ...this.scope, action: 'result', ...ref });
       if (!this.active || mine !== this.version) return;
-      if (answer.phase === 'none' && !previous) return;
-      this.show({ phase: answer.ok && answer.phase !== 'none' && answer.phase !== 'invalid' ? answer.phase : 'unknown',
-        groupId: answer.groupId, ref });
-      if (answer.phase === 'consumed') this.refresh();
+      if (answer.ok && answer.phase === 'none' && initial) {
+        this.show();
+        return;
+      }
+      const phase = answer.ok && ['pending', 'approved', 'consumed', 'expired', 'revoked'].includes(answer.phase)
+        ? answer.phase : 'unknown';
+      this.show({ phase, groupId: answer.groupId, ref });
+      if (phase === 'consumed') this.refresh();
     } catch {
-      if (this.active && mine === this.version && previous) this.show({ phase: 'unknown', ref });
+      if (this.active && mine === this.version) this.show({ phase: 'unknown', ref, initialFailure: initial });
     }
   }
 
@@ -168,6 +175,10 @@ export class PrivateExchange {
     this.typed = this.active && (!this.turn || this.turn.shown) ? { text, turn: this.turn } : undefined;
   }
 
+  private awaitingResult() {
+    return this.progress?.checking || this.progress?.phase === 'unknown';
+  }
+
   classify(text: string, options?: ComposerSendOptions) {
     const prior = this.turn;
     const fresh = this.typed?.text === text && this.typed.turn === prior;
@@ -176,6 +187,7 @@ export class PrivateExchange {
     const confirmation = confirm.has(text);
     const possible = explicit || (prior && (cancel.has(text)
       || (prior.phase === 'offered' ? confirmation : !confirmation && !/^(>|转发|引用)/.test(text))));
+    if (plain && possible && this.awaitingResult()) return async () => refusal(checkFirst);
     if (!plain || !possible || !fresh) {
       this.drop();
       if (plain && prior && confirmation) return async () => refusal();
@@ -186,6 +198,7 @@ export class PrivateExchange {
 
   private async dispatch(text: string, prior: Turn | undefined, confirmation: boolean): Promise<ChatSendOutcome | null> {
     if (!this.active || this.turn !== prior || !visiblePage()) return refusal();
+    if (this.awaitingResult()) return refusal(checkFirst);
     const mine = ++this.version;
     const ref = prior && reference(prior);
     if (prior && (!await prior.shown || !this.active || mine !== this.version || this.turn !== prior
@@ -198,7 +211,9 @@ export class PrivateExchange {
     this.show();
     const operation = crypto.randomUUID().replaceAll('-', '');
     const uncertain = (): ChatSendOutcome => {
-      if (confirmation && this.active && mine === this.version) this.show({ phase: 'unknown', ref });
+      if (this.active && mine === this.version) {
+        this.show(confirmation ? { phase: 'unknown', ref } : { phase: 'unknown', initialFailure: true });
+      }
       return { status: 'unknown', operationKey: operation, reason: 'dispatch-unknown',
         notice: confirmation ? '' : '未能核实消息是否送达，请先核对原私聊。' };
     };

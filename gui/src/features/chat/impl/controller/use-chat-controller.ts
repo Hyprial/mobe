@@ -585,6 +585,7 @@ function useChatProjection({
     const label = groupSelected ? '群聊' : subject.avatar.kind === 'person' ? '私聊' : '新对话';
     items.push({ id: subject.id, label: `${subject.title} · ${label}` });
   }
+  const tabScope = route.orgId ? { orgId: route.orgId } : {};
   const actions: ChatActions = {
     tabs: subject ? {
       items, selected: activeId ?? subject.id, blocked,
@@ -594,13 +595,13 @@ function useChatProjection({
       select: (id) => {
         if (groupSelected && !blocked && groupSelected !== id) groupTabs.onSelect?.(id);
         if (blocked || id === activeId || !directSelected) return;
-        if (sessions.some(row => row.documentId === id)) navigate({ page: 'chat', conversationId: id });
-        else if (drafts.includes(id)) navigate({ page: 'chat', targetUri: directSelected, draftId: id });
-        else if (id === directSelected) navigate({ page: 'chat', targetUri: directSelected });
+        if (sessions.some(row => row.documentId === id)) navigate({ page: 'chat', conversationId: id, ...tabScope });
+        else if (drafts.includes(id)) navigate({ page: 'chat', targetUri: directSelected, draftId: id, ...tabScope });
+        else if (id === directSelected) navigate({ page: 'chat', targetUri: directSelected, ...tabScope });
       },
       add: directSelected && controller && sendable && subject.avatar.kind === 'agent'
         && state.targets.some(row => row.id === directSelected)
-        ? () => navigate({ page: 'chat', targetUri: directSelected, draftId: controller.tabDrafts.create(directSelected) })
+        ? () => navigate({ page: 'chat', targetUri: directSelected, draftId: controller.tabDrafts.create(directSelected), ...tabScope })
         : undefined,
     } : undefined,
     assistantOwner: identity,

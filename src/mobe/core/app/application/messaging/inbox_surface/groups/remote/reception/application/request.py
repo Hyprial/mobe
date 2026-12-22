@@ -34,7 +34,7 @@ def _latest(app, caller, org, recipient, params):
     slot = dialog.slot(dict(user=user, agent=recipient, conversation=client.conversation(user, recipient)))
     with client.store(app) as db:
         rows = db.execute("""SELECT profile, reply FROM reception_outgoing WHERE slot=?
-                          AND phase IN ('submitting','unknown','pending') ORDER BY rowid DESC""", (slot,))
+                          AND phase IN ('submitting','unknown','pending','verified') ORDER BY rowid DESC""", (slot,))
         for row in rows:
             profile = json.loads(row["profile"])
             bound = profile["binding"]

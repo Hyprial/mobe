@@ -218,8 +218,9 @@ export function useOrgOverview(
     onManageRequests: domain.gateway.getOrgAddress && domain.gateway.setRequestPolicy
       && !domain.refusal('getOrgAddress') && !domain.refusal('setRequestPolicy') ? onManage : undefined,
     onMessage: access.chat ? (targetUri) => {
-      if (targetUri?.startsWith('agent:')) shell.navigate({ page: 'chat', targetUri });
-      else openMemberChat(targetUri);
+      if (targetUri?.startsWith('agent:')) {
+        if (viewedId) shell.navigate({ page: 'chat', targetUri, orgId: viewedId });
+      } else openMemberChat(targetUri);
     } : undefined,
     onOpenOrg: (orgId, tab) => shell.navigate(tab === undefined ? { page: 'org', orgId } : { page: 'org', orgId, tab }),
     onJoinOrCreate: joinOrCreate,

@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import authority
+from mobe.core.app.application.messaging.inbox_surface.groups.remote.reception.application import sender
 from mobe.core.domain.messaging.interface import RecordOutcomeUnknown
 from mobe.kernel import DaemonRequestError
 from tests.daemon.conversations.group_sharing.test_admission_authority import service as service
@@ -156,11 +157,65 @@ def test_dropped_answer_requires_lookup_not_retry(submission, where, monkeypatch
         result = p.submit()
     assert result["phase"] == "unknown"
     assert p.submit() == result
+    with monkeypatch.context() as patch:
+        patch.setattr(p.a.client.Connection, "probe", lambda *_: pytest.fail("started a second turn"))
+        with pytest.raises(RecordOutcomeUnknown):
+            p.a.say("请拉我进release")
     assert p.status()["phase"] == ("unknown" if where == "confirmation" else "pending")
     with pytest.raises(PermissionError):
         p.submit(operation=uuid4().hex)
     assert len(p.events) == len(p.s.review()) == int(where == "application")
     assert not p.s.delivered
+    if where == "confirmation":
+        with pytest.raises(RecordOutcomeUnknown):
+            p.a.say("我想进群")
+    else:
+        p.grant()
+        p.s.boot.advance(61_000)
+        assert p.status()["phase"] == "expired"
+        assert p.a.say("我想进群")["phase"] == "prompt"
+        assert p.submit() == result
+
+
+def test_another_tab_cannot_replace_a_confirmation_during_the_probe(submission, monkeypatch):
+    p = submission
+    other = p.a.connection()
+    probe = other.probe
+
+    def race(profile):
+        version = probe(profile)
+        with monkeypatch.context() as patch:
+            patch.setattr(sender, "_send", lambda *args: "unknown")
+            assert p.submit()["phase"] == "unknown"
+        return version
+
+    monkeypatch.setattr(other, "probe", race)
+    with pytest.raises(RecordOutcomeUnknown):
+        other.talk("我想进群", uuid4().hex, None)
+    assert not p.events and not p.s.review()
+
+
+def test_lookup_can_finish_before_an_inflight_confirmation_returns(submission, monkeypatch):
+    p = submission
+    send = sender._send
+
+    def submit_then_read(*args):
+        with pytest.raises(RecordOutcomeUnknown):
+            p.a.say("我想进群")
+        assert send(*args) == "pending"
+        assert p.status() == {"phase": "pending"}
+        return "unknown"
+
+    monkeypatch.setattr(sender, "_send", submit_then_read)
+    original = p.submit()
+    assert original["phase"] == "unknown"
+    assert p.submit() == original
+    assert p.status() == {"phase": "pending"}
+    assert len(p.events) == len(p.s.review()) == 1
+    key = p.grant()
+    p.s.review("revoke", request=key)
+    assert p.status() == {"phase": "revoked"}
+    assert p.a.say("我想进群")["phase"] == "prompt"
 
 
 def test_identical_delivery_replays_are_read_only_and_foreign_binding_is_rejected(submission):

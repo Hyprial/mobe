@@ -40,6 +40,7 @@ type Config = {
   lookup?: string;
   waitDisplay?: Promise<void>;
   waitSend?: Promise<void>;
+  failQuestion?: boolean;
 };
 
 function Chat({ frames, ...props }: ChatControllerInput & Pick<Config, 'frames'>) {
@@ -74,6 +75,7 @@ function fixture(config: Config = {}) {
     if (action === 'result') {
       const value = lookup;
       await config.waitLookup;
+      if (value === 'throw') throw new Error('private diagnostic');
       return { ok: true, phase: value, ...(value === 'consumed' ? { groupId: 'g.' + 'q'.repeat(26) } : {}) };
     }
     if (action === 'forget') return { ok: true, phase: 'forgotten' };
@@ -82,6 +84,7 @@ function fixture(config: Config = {}) {
       return { ok: true, phase: 'displayed' };
     }
     await config.waitSend;
+    if (config.failQuestion) throw new Error('private diagnostic');
     if (config.fault === 'ordinary') return { ok: true, phase: 'ordinary' };
     const base = { ok: true, messageId: op, conversationId: dc, document: config.document ?? doc };
     if (text === '确认' || text === '确认加入') {
@@ -209,6 +212,19 @@ describe('boundaries of a private request', () => {
     await screen.findByText(/等待创建者审批/);
     expect(requests('send')[1]).toMatchObject({ replyId: firstReply, document: doc });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('retains the explicit organisation while creating and selecting private chat tabs', async () => {
+    const { view, navigate, requests } = fixture({ multi: true });
+    const { rerender } = render(view({ conversationId: doc, orgId: 'other' }));
+    const add = await screen.findByRole('button', { name: /与 小青 新建对话$/ });
+    fireEvent.click(add);
+    expect(navigate).toHaveBeenCalledWith({ page: 'chat', targetUri: peer, draftId: expect.any(String), orgId: 'other' });
+    rerender(view(navigate.mock.calls.at(-1)![0]));
+    const [original] = await screen.findAllByRole('tab');
+    fireEvent.click(original);
+    expect(navigate).toHaveBeenLastCalledWith({ page: 'chat', conversationId: doc, orgId: 'other' });
+    expect(requests('send')).toHaveLength(0);
   });
 
   it('allows a deliberate organization but does not fall back to the first for multi-org targets', async () => {
@@ -374,14 +390,89 @@ describe('out-of-order and stale views', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('does not let a delayed status read displace a newer request', async () => {
+  it('waits for the original status before accepting a fresh request', async () => {
     const waiting = pause();
-    const { requests } = await offered({ waitLookup: waiting.promise, lookup: 'revoked' });
-    await post('确认');
-    await screen.findByText(/等待创建者审批/);
+    const { view, requests, send } = fixture({ waitLookup: waiting.promise, lookup: 'revoked' });
+    render(view());
+    await waitFor(() => expect(requests('result')).toHaveLength(1));
+    await post(primary);
+    await screen.findByText(/请先核对申请进度/);
+    expect(requests('send')).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
     await act(async () => waiting.resume());
-    expect(screen.queryByText(/已撤销/)).toBeNull();
+    await screen.findByText(/已撤销/);
+    expect(requests('send')).toHaveLength(0);
+    await post(primary);
+    await screen.findByText(offer);
+    expect(requests('send')).toHaveLength(1);
+  });
+
+  it('offers a lookup if a different tab has submitted since opening this chat', async () => {
+    const { view, requests, send, setStatus } = fixture({ failQuestion: true });
+    render(view());
+    await post(primary);
+    await screen.findByText(/未能核实消息是否送达/);
+    setStatus('pending');
+    fireEvent.click(screen.getByRole('button', { name: '核对申请进度' }));
+    await screen.findByText(/等待创建者审批/);
+    expect(requests('send')).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByText(/private diagnostic/)).toBeNull();
+  });
+
+  it('surfaces a failed lookup on reopen and only resumes on a verified empty lookup', async () => {
+    const { view, requests, send, setStatus } = fixture({ lookup: 'throw' });
+    render(view());
+    await screen.findByText(/请先让创建者核对本次申请/);
+    expect(screen.queryByText(/private diagnostic/)).toBeNull();
+    await post('你好');
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await post(primary);
+    await screen.findByText(/请先核对申请进度/);
+    expect(requests('send')).toHaveLength(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    setStatus('none');
+    fireEvent.click(screen.getByRole('button', { name: '核对申请进度' }));
+    await waitFor(() => expect(screen.queryByText(/请先让创建者核对本次申请/)).toBeNull());
+    expect(requests('result')).toHaveLength(2);
+    expect(requests('send')).toHaveLength(0);
+    await post(primary);
+    await screen.findByText(offer);
+    expect(requests('send')).toHaveLength(1);
+  });
+
+  it('does not clear an unknown submission on a later missing status after reopening', async () => {
+    const { view, requests, send, setStatus } = fixture({ lookup: 'unknown' });
+    render(view());
+    await screen.findByText(/请先让创建者核对本次申请/);
+    setStatus('none');
+    fireEvent.click(screen.getByRole('button', { name: '核对申请进度' }));
+    await waitFor(() => expect(requests('result')).toHaveLength(2));
+    await post(primary);
+    await screen.findByText(/请先核对申请进度/);
+    expect(requests('send')).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(['unknown', 'throw'] as const)('blocks a second reception turn after %s even when a specific receipt is missing', async fault => {
+    const { requests, send, setStatus } = await offered({ fault });
+    await post('确认加入');
+    await screen.findByText(/请先让创建者核对本次申请/);
+    setStatus('none');
+    fireEvent.click(screen.getByRole('button', { name: '核对申请进度' }));
+    await waitFor(() => expect(requests('result').at(-1)).toMatchObject({ replyId: firstReply, document: doc }));
+    await post(ask);
+    await screen.findByText(/请先核对申请进度/);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(ask);
     expect(requests('send')).toHaveLength(2);
+    expect(send).not.toHaveBeenCalled();
+    setStatus('revoked');
+    fireEvent.click(screen.getByRole('button', { name: '核对申请进度' }));
+    await screen.findByText(/已撤销/);
+    expect(requests('send')).toHaveLength(2);
+    await post(ask);
+    await screen.findByText(prompt);
+    expect(requests('send')).toHaveLength(3);
   });
 
   it('accepts only one submission during an unresolved approval request', async () => {
