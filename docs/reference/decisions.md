@@ -81,6 +81,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-magpie-service-consent"></a>本机模型账号、目录与模型选择自动读取时只连接已有网关 | 2026-12-22 | #1283、设计 #1869、实现 #1870、[服务操作与确认](../design/magpie-service-consent.md) | 负责人已选定运行中直接查看，设计合入后约束实现 | 仅局部取代[原设计](../design/provider-magpie-2026-11-27.md)第 4、19 条以及[产品旅程](../design/user-journey/agent-config/journey.md)和[服务蓝图](../design/user-journey/agent-config/blueprint.md) AC-2、AC-3、AC-15 的 GUI 确认条件。保留 CLI、显式允许后的读取与模型执行规则 | 验证服务在检查后退出、旧端拒绝、身份不符与独立系统用户的实际注册。管理密钥初始化仍按原契约执行 |
 | <a id="d-sdk-first-start"></a>后台 Claude 先由 daemon 按需准备 SDK，再计启动时限。首步覆盖手动启动，同一 home 内已接入的同键请求共用下载，按成员查询和取消 | 2026-12-22 | #1952、[首次启动设计](../design/sdk-first-start-2026-12-22.md)（#1953） | 负责人 2026-12-22 批准，未实现；分三步，见 #1954 | daemon、启动与恢复、请求契约、GUI、CLI | 手动准备无总限，自动恢复每次 daemon 会话限两小时。复用 #1919 完整包，未接入入口仍可联网，两个 uv 版本分别验收 |
 | <a id="d-device-tools"></a>当前设备的第三方依赖按需检测和安装 | 2026-12-17 | Issue #912、[双人演示交接](../design/user-journey/dual-demo-522/README.md)（#1177）、[四个本机操作员方法与安装契约](../../contract/identity/device-tools.md) | 生效中 | 登录与协作不依赖个人 AI。仅本机操作员可发起检测、批准安装、查询和取消。每个 daemon 同时一个任务，安装与服务、授权和模型绑定分开核对 | 逐项确认 Magpie 固定资产、适用条款和平台。回执失效后复检，禁止自动重发。未确认的资产仅提供手动指引 |
 | <a id="d-org-authority-recovery"></a>多授权方的凭据刷新与复归设备成员补齐 | 2026-12-18 | [恢复设计](../design/org-authority-refresh-and-rejoin.md)（#1224） | 提交评审，合入后约束实现 | 由凭据层完成已开始的刷新。复归授权方从已信任的授权方补齐传输记录，再应用组织文档中的授权列表 | #1221、#1222。核对刷新中断、三端传输就绪与托管冷启动 |
