@@ -10,6 +10,7 @@ import pytest
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.edge.adapters.transport.transport import session_actor as session
+from mobe.core.edge.adapters.transport.transport import session_recovery
 from mobe.kernel import AdmissionResult, EffectCompleted, GenerationScheduler
 
 
@@ -349,6 +350,178 @@ def test_failed_retry_timer_settles_control_and_pumps_deferred_send(rig, monkeyp
         assert owner.projection().pending == 0
     finally:
         sent.release.set()
+
+
+@pytest.fixture
+def recovery_clock(monkeypatch):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(session_recovery, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    return clock
+
+
+def test_four_timer_start_failures_preserve_actor_and_settle_deferred_send(
+    rig, monkeypatch, caplog, recovery_clock,
+):
+    owner = rig.open()
+    initial = owner._cell.snapshot()
+    failure = OSError("native reconfigure failed")
+    rig.timers.start_error = RuntimeError("can't start new thread")
+    native_blocked = rig.gate()
+    send_deferred = Event()
+    send_entered = Event()
+    original_pump = owner._pump
+
+    def reconfigure(endpoints):
+        if endpoints == ("fourth",):
+            native_blocked.hold()
+        raise failure
+
+    def pump():
+        original_pump()
+        if any(isinstance(command.payload, session.Publish) for command in owner._deferred):
+            send_deferred.set()
+
+    def put(key, payload):
+        rig.native.sent.append((key, payload))
+        send_entered.set()
+
+    monkeypatch.setattr(owner, "_pump", pump)
+    rig.native.reconfigure_connect = reconfigure
+    rig.native.put = put
+    later = None
+    try:
+        for endpoints in (("first",), ("second",), ("third",), ("fourth",)):
+            pair = rig.admit(session.Reconfigure(endpoints))
+            if endpoints == ("fourth",):
+                native_blocked.wait()
+                later = rig.admit(publish(0))
+                assert send_deferred.wait(WAIT)
+                native_blocked.release.set()
+            with pytest.raises(OSError) as caught:
+                rig.wait(pair)
+            assert caught.value is failure
+            if endpoints != ("fourth",):
+                owner._cell.ask(session.RecoverCallbacks(), timeout=WAIT)
+        assert rig.timers.started == [("callback-history", delay) for delay in (1.0, 2.0, 4.0, 5.0)]
+        assert send_entered.wait(WAIT)
+        assert later is not None
+        settled = later[1].ready.wait(0.25)
+        state = owner._cell.snapshot()
+        assert (state.state, state.generation, state.failures_in_window, settled) == (
+            initial.state, initial.generation, 0, True,
+        )
+        rig.wait(later)
+        assert rig.native.sent == [("send/0", b"payload")]
+        assert owner.projection().pending == 0
+        assert not any(owner._pending_by_category.values())
+        assert not owner._active and not owner._errors and not owner._deferred
+        assert all(lane.snapshot().outstanding == 0 for lane in (owner._data, owner._send, owner._control))
+        assert "callback-history" not in rig.scheduler._entries
+        warnings = [record for record in caplog.records if record.name == session_recovery.__name__]
+        assert len(warnings) == 4
+        assert all(record.levelname == "WARNING" and "can't start new thread" in record.message for record in warnings)
+        owner.close(WAIT)
+        assert rig.native.closes == 1
+    finally:
+        if not owner.projection().closed and owner._cell.snapshot().state.value == "quarantined":
+            assert owner._cell.reset()
+
+
+def test_failed_timer_start_preserves_new_native_config_after_replay_error(rig, recovery_clock):
+    owner = rig.open()
+    native_config = SimpleNamespace(connect=("new",))
+    replay_error = OSError("replay failed")
+    rig.timers.start_error = RuntimeError("can't start new thread")
+
+    def reconfigure(_endpoints):
+        rig.native.config = native_config
+
+    def replay():
+        raise replay_error
+
+    rig.native.reconfigure_connect = reconfigure
+    owner.on_rebuild(replay)
+    with pytest.raises(OSError) as caught:
+        owner.reconfigure_connect(native_config.connect)
+    assert caught.value is replay_error
+    assert rig.timers.started == [("callback-history", 1.0)]
+    assert owner.config == native_config
+    assert not owner.projection().callbacks_complete
+    assert owner._recover_after == recovery_clock.now + 1
+
+
+def test_command_after_backoff_refreshes_when_retry_timer_could_not_start(
+    rig, monkeypatch, recovery_clock,
+):
+    owner = rig.open()
+    refresh = Future()
+    original = owner._operate
+    rig.timers.start_error = RuntimeError("can't start new thread")
+
+    def reconfigure(_endpoints):
+        raise OSError("native reconfigure failed")
+
+    def operate(effect):
+        command = effect.command
+        if isinstance(command.payload, session.RefreshCallbacks):
+            with owner._guard:
+                refresh.set_result((command, owner._pending[command.operation_id]))
+        return original(effect)
+
+    rig.native.reconfigure_connect = reconfigure
+    monkeypatch.setattr(owner, "_operate", operate)
+    with pytest.raises(OSError, match="native reconfigure failed"):
+        owner.reconfigure_connect(())
+    owner._cell.ask(session.RecoverCallbacks(), timeout=WAIT)
+    assert rig.timers.started == [("callback-history", 1.0)]
+    pending_timer = "callback-history" in rig.scheduler._entries
+    assert not owner.projection().callbacks_complete
+    deadline = owner._recover_after
+    assert deadline == recovery_clock.now + 1
+
+    recovery_clock.now = deadline - 0.5
+    owner.put("before", b"payload")
+    owner._cell.ask(session.RecoverCallbacks(), timeout=WAIT)
+    assert not refresh.done()
+    assert not owner.projection().callbacks_complete
+
+    recovery_clock.now = deadline + 0.5
+    owner.put("after", b"payload")
+    rig.wait(refresh.result(WAIT))
+    assert owner.projection().callbacks_complete
+    assert owner._recover_after == 0
+    assert rig.timers.started == [("callback-history", 1.0)]
+    assert not pending_timer, "scheduler kept the timer that failed to start"
+
+
+def test_initial_callback_recovery_timer_failure_preserves_backoff(rig, monkeypatch, recovery_clock):
+    owner = rig.open()
+    rig.timers.start_error = RuntimeError("can't start new thread")
+    monkeypatch.setattr(rig.native, "callback_overflow_count", lambda: 1, raising=False)
+
+    assert not owner.projection().callbacks_complete
+    assert owner._recover_after == recovery_clock.now + 1
+    assert rig.timers.started == [("callback-history", 1.0)]
+    assert "callback-history" not in rig.scheduler._entries
+    assert not owner.projection().callbacks_complete
+    assert len(rig.timers.started) == 1
+
+
+def test_unexpected_timer_error_still_reaches_actor_supervision(rig, recovery_clock):
+    owner = rig.open()
+    rig.timers.start_error = RuntimeError("unexpected scheduler error")
+    failure = OSError("native reconfigure failed")
+
+    def reconfigure(_endpoints):
+        raise failure
+
+    rig.native.reconfigure_connect = reconfigure
+    with pytest.raises(OSError) as caught:
+        owner.reconfigure_connect(())
+    assert caught.value is failure
+    owner._cell.ask(session.RecoverCallbacks(), timeout=WAIT)
+    assert owner._cell.snapshot().failures_in_window == 1
+    assert owner.projection().pending == 0
 
 
 def test_failed_reconfigure_does_not_schedule_retry_during_close(rig, monkeypatch):
