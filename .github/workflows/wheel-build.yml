@@ -7,6 +7,7 @@ on:
       - uv.lock
       - pyproject.toml
       - src/mobe/gui_build_hook.py
+      - src/mobe/cli/packaging/locked_dependencies.py
       - scripts/build/locked_dependencies.py
       - .github/workflows/wheel-build.yml
       - .github/workflows/wheel-release.yml
