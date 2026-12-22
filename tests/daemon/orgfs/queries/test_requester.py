@@ -285,13 +285,25 @@ def test_an_announce_while_the_absence_that_starts_a_pause_is_recorded_ends_it(
     assert health.hold_remaining("node-b") == 0 and health.failure_count("node-b") == 0
 
 
-def test_an_announce_beside_a_busy_answer_never_clears_a_pause_for_busy(
-    asking: Serving, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_an_announce_after_a_busy_answer_was_counted_keeps_its_pause(asking: Serving) -> None:
     space = asking.space("team")
     sync = asking.runtime._meshes[space]  # noqa: SLF001
     health = sync._supplier_sync_local_health  # noqa: SLF001
-    answering, release, checked, finish = (threading.Event() for _ in range(4))
+    asking.wire.on_query = _answers("no-holder-online", "no-holder-online", "busy")
+    assert sync.schedule_sync_from("node-b")
+    wait_until(lambda: health.failure_count("node-b") == FAILURES)
+    wait_until(sync.idle)
+    with background(lambda: _announce(asking, space)) as announced:
+        pass
+    assert announced == [None], announced
+    assert health.failure_count("node-b") == FAILURES and health.hold_remaining("node-b") > 0
+
+
+def test_an_announce_before_a_busy_answer_is_counted_clears_only_the_absence(asking: Serving) -> None:
+    space = asking.space("team")
+    sync = asking.runtime._meshes[space]  # noqa: SLF001
+    health = sync._supplier_sync_local_health  # noqa: SLF001
+    answering, release = threading.Event(), threading.Event()
     seen: list[str] = []
 
     def reply(key: str, payload: bytes) -> Any:
@@ -300,26 +312,17 @@ def test_an_announce_beside_a_busy_answer_never_clears_a_pause_for_busy(
             assert release.wait(5)
         return _refuse("no-holder-online" if len(seen) < 2 else "busy", seen)(key, payload)
 
-    forget = health.forget
-
-    def forgetting(node: str) -> None:
-        checked.set()
-        assert finish.wait(5)
-        forget(node)
-
-    monkeypatch.setattr(health, "forget", forgetting)
     asking.wire.on_query = reply
     try:
         assert sync.schedule_sync_from("node-b")
         assert answering.wait(5) and health.failure_count("node-b") == 2
-        with background(lambda: _announce(asking, space)):
-            checked.wait(1.0)
-            release.set()
-            wait_until(sync.idle)
-            finish.set()
+        with background(lambda: _announce(asking, space)) as announced:
+            pass
+        assert announced == [None], announced
+        assert health.failure_count("node-b") == 0
     finally:
         release.set()
-        finish.set()
-    count = health.failure_count("node-b")
-    assert count >= 1, "the busy answer was cleared with the absence before it"
-    assert (health.hold_remaining("node-b") > 0) is (count >= FAILURES)
+    wait_until(sync.idle)
+    busy = len(seen) - 2
+    assert busy >= 1 and health.failure_count("node-b") == busy, (seen, health.failure_count("node-b"))
+    assert (health.hold_remaining("node-b") > 0) is (busy >= FAILURES)
