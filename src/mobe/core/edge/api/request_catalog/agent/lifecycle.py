@@ -9,7 +9,7 @@ Decision record (GUI v1 agents line, implBc, 2026-11-02)
   package ``__init__`` free of a circular import.
 - ``agent.create`` declares the existing IPC surface exactly as the handler
   accepts it, including the ``agent.provider.default`` merge wrapper: the
-  registry handler calls ``app._handle_agent_create_with_default`` so
+  registry handler calls ``app.create_agent_with_default`` so
   ``providerDefault`` is part of every successful create result.  Legacy value
   domains (``existing``, ``harness``, ``runtime``, ``config``,
   ``includeResumeSnapshot``, unknown keys) stay permissive per the M-01/M-02
@@ -42,7 +42,7 @@ Decision record (implB2, 2026-11-02; codex-daemon-request REWORK of PR #2270)
   registered ``agent.create`` authority, ``_refuse_if_running``, durable
   launch intent from desired state, the ``_ipc_lifecycle_start`` funnel with
   its registered-args merge, custody and readiness observation) moved into
-  ``DaemonApplication._ipc_agent_start``.  S9 C/E (2026-12-09) removed the
+  ``DaemonApplication.start_agent``.  S9 C/E (2026-12-09) removed the
   frozen ``lifecycle.start`` wire method and its replaceInteractive switch;
   ``agent.start`` is the only start method.
 - The result distinguishes accepted from running: ``running`` is true only
@@ -65,7 +65,7 @@ Decision record (implB2, 2026-11-02; codex-daemon-request REWORK of PR #2270)
   create-inherited set for the create-on-start path (``AGENT_EXISTS``,
   ``AGENT_ALREADY_RUNNING`` with the same binding data, commit/rollback and
   default-routine codes).  The inventory scanner now walks
-  ``_ipc_agent_start`` and ``_ipc_lifecycle_start`` so a new code literal on
+  ``start_agent`` and ``_ipc_lifecycle_start`` so a new code literal on
   the start walk fails the guard until declared.
 
 Decision record (codex-daemon-request REWORK of PR #2270, 2026-11-02; evidence
@@ -74,7 +74,7 @@ Decision record (codex-daemon-request REWORK of PR #2270, 2026-11-02; evidence
   served empty handler, which the rule document forbids; this supersedes the
   dispatcher's transient allowance. ``agent.start`` is unregistered: no
   binding in ``AGENT_LIFECYCLE_BINDINGS``, absent from ``daemon.catalog``, not
-  admitted by HTTP; the legacy router falls through to ``_handle_agent``, which
+  admitted by HTTP; the legacy router falls through to ``agent_request``, which
   answers ``METHOD_NOT_FOUND``. ``AGENT_START_SPEC``, its schemas and the
   example set stay in this module, dormant, for implB2 to register together
   with the real background-start handler and the same mechanical error
@@ -82,7 +82,7 @@ Decision record (codex-daemon-request REWORK of PR #2270, 2026-11-02; evidence
 
 Decision record (implBc round 3, 2026-11-02; revBc round 2 REJECT @ 17c39514cc)
 - Bc-r2-1: ``agent.stop`` now declares the complete fixed
-  ``_ipc_down`` → ``_run_lifecycle_operation`` error set.  The boundary mints
+  ``lifecycle_down`` → ``_run_lifecycle_operation`` error set.  The boundary mints
   ``SUBMIT_OUTCOME_UNKNOWN`` (data ``{operationId}`` — the reconciliation id a
   never-retried stop needs when the reservation outcome is unknown) and
   ``DAEMON_START_FAILED`` (a live manager's admission refusal, or a
@@ -136,7 +136,7 @@ Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
   and the create/stop declarations stay here.  The full B2-1/B2-3 decision
   records live at the head of ``start.py``; the launch producer enumeration
   lives in ``tests/daemon/ipc/contracts/agent/inventory/``.
-- B2-2 belongs to ``DaemonApplication._ipc_agent_start`` (decision record
+- B2-2 belongs to ``DaemonApplication.start_agent`` (decision record
   there): every start — fresh and existing — routes through the registered
   ``agent.create`` authority (``existing="reuse"``) before the lifecycle
   attempt, restoring the CLI's create-before-start ordering: a failed start
@@ -157,7 +157,7 @@ Decision record (implBc round 2, 2026-11-02; revBc REJECT @ a598bd911a)
   translation, HARNESS_START_FAILED and the then-active default Routine
   refusals were already declared. The port-admission ``DomainCommandError``
   codes surface as the registry's DAEMON_ERROR exactly as for the accepted
-  M-01 reads.  ``agent.stop``'s ``_ipc_down`` path raises
+  M-01 reads.  ``agent.stop``'s ``lifecycle_down`` path raises
   only declared codes (INVALID_ARGUMENT, LIFECYCLE_MANAGER_UNAVAILABLE,
   LIFECYCLE_OPERATION_UNSETTLED); ``agent.start`` raises only the typed
   refusal.
@@ -186,6 +186,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.identity import AgentAlreadyRunning, AgentError
 from mobe.kernel import (
     HttpBinding,
@@ -690,7 +691,7 @@ AGENT_STOP_SPEC = MethodSpec(
 
 
 def agent_create(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -698,17 +699,17 @@ def agent_create(
     from .entity import call_with_legacy_agent_errors
 
     return call_with_legacy_agent_errors(
-        lambda: app._handle_agent_create_with_default(dict(params))
+        lambda: app.create_agent_with_default(dict(params))
     )
 
 
 def agent_stop(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_down(
+    return app.lifecycle_down(
         {"target": params["name"], "all": False, "agentsOnly": True}
     )
 

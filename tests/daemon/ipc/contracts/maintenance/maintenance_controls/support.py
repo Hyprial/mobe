@@ -290,7 +290,7 @@ class ProxyApp(FakeMaintenancePort):
             "scheduler": self._autoupdate.status(),
         }
 
-    def _ipc_down(self, params: dict[str, Any], *, keep_intent: bool = False) -> Any:
+    def lifecycle_down(self, params: dict[str, Any], *, keep_intent: bool = False) -> Any:
         self.calls.append(("down", params))
         self.down_keep_intents.append(keep_intent)
         if self.error is not None:

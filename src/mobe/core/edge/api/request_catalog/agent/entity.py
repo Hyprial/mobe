@@ -8,7 +8,7 @@ Decision record (A8, 2026-12-03)
 Decision record (implBc round 2, 2026-11-02)
 - revBc round 2 (Bc-3) requires real nested entity schemas on ``agent.create``.
   The create result carries three entity shapes produced elsewhere: the status
-  row from ``DaemonApplication._agent_status_json`` (the same producer behind
+  row from ``DaemonApplication.agent_status_json`` (the same producer behind
   ``agent.list`` rows), and the identity snapshots from ``Agent.to_json()`` for
   ``resumePreviousSnapshot``/``resumeSnapshot``.  Both spec modules now consume
   these shapes from this one module instead of declaring parallel copies; the
@@ -303,7 +303,7 @@ AGENT_IDENTITY_SNAPSHOT = {
 
 
 def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -> dict[str, Any]:
-    """The ``_agent_status_json`` row shape.
+    """The ``agent_status_json`` row shape.
 
     ``with_activity=True`` is the ``agent.list`` row (activity hints always
     attached, ``lastActiveAtMs`` always present).  ``with_activity=False`` is

@@ -11,7 +11,10 @@ from mobe.kernel import (
     SupervisionPolicy,
     create_actor_host,
 )
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.engine import ActorSnapshot
+
+from tests.support.engine_guard import own_for_module
 
 TellOverride = Callable[[ActorCell, object], AdmissionResult | None]
 SnapshotOverride = Callable[[ActorCell, ActorSnapshot], ActorSnapshot]
@@ -22,9 +25,28 @@ def new_actor_host(
     policies: Mapping[str, SupervisionPolicy] | None = None,
     random_source: Callable[[], float] | None = None,
 ) -> ActorHost:
-    return create_actor_host(
-        ActorEngineConfig(policies=policies, random_source=random_source)
+    """A host owned by the running test module, which shuts it down at its end.
+
+    Callers pass the result straight into a product object that only borrows a
+    host, so no caller could close it (#1761).  Closing it earlier is fine.
+    """
+
+    return own_for_module(
+        create_actor_host(
+            ActorEngineConfig(policies=policies, random_source=random_source)
+        )
     )
+
+
+def module_actor_host_registry():
+    """The product's standalone fallback registry, owned by the running test module.
+
+    For tests that hand a fallback to a product object and never close that
+    object.  A test that does close it should pass the product's own factory,
+    so that the guard still proves the close (#1761).
+    """
+
+    return own_for_module(standalone_actor_host_registry())
 
 
 class InterceptingCell(ActorCell):

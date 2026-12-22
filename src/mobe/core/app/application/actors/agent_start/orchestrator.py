@@ -99,7 +99,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         if spec.session_ref is None:
             created = invoke_registered_request(app, "agent.create", create)
         else:
-            created = app._handle_agent(
+            created = app.agent_request(
                 "agent.create", create, resume_token=agent.entity_token
             )
     except DaemonRequestError as error:

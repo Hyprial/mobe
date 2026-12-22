@@ -127,13 +127,13 @@ class _AgentResetMixin:
 
         if cell_runtime(self) is None:
             return
-        cell = self._ipc_agent_cell_get({"name": agent.actor}, trusted_message_origin="ipc")["cell"]
+        cell = self.agent_cell_get({"name": agent.actor}, trusted_message_origin="ipc")["cell"]
         params = {key: value for key, value in cell["params"].items()
                   if key not in ("cell.entry", "cell.members")}
         members = [{"ref": agent.uri, "role": "harness"}]
         if cell["members"] == members and params == cell["params"]:
             return
-        self._ipc_agent_cell_update({
+        self.agent_cell_update({
             "name": agent.actor, "expectedRevision": cell["revision"],
             "members": members, "params": params,
         }, trusted_message_origin="ipc")

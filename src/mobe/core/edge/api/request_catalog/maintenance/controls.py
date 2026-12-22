@@ -5,7 +5,7 @@ Decision record (B6a maintenance controls draft, 2026-12-12)
   ``http_binding=None``), preserving the HTTP inventory and leaving
   ``MAINTENANCE_BINDINGS`` strictly read-only.
 - Both callbacks delegate directly to the existing producers
-  (``app.autoupdate_trigger`` and ``app._ipc_down``) without changing
+  (``app.autoupdate_trigger`` and ``app.lifecycle_down``) without changing
   production behavior.  In particular, ``autoupdate.trigger`` does not insert
   a ``DAEMON_NOT_READY`` guard when ``_autoupdate`` is missing or ``None``:
   pre-migration ``autoupdate_trigger()`` raises ``AttributeError``, which
@@ -13,7 +13,7 @@ Decision record (B6a maintenance controls draft, 2026-12-12)
   ``data`` payload; changing that wire error code to ``DAEMON_NOT_READY``
   requires an explicit owner decision.
 - ``down`` keeps ``keep_intent`` strictly a Python-only keyword argument on
-  ``app._ipc_down``: ``keep_intent`` / ``keepIntent`` are never declared as
+  ``app.lifecycle_down``: ``keep_intent`` / ``keepIntent`` are never declared as
   wire parameters and ``down(...)`` never forwards ``keep_intent``.
 - Result schemas and error declarations reuse the existing maintenance status
   fields (``read_specs._RESULT``) and lifecycle stop schemas/errors
@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
-from mobe.core.edge.api.ports import MaintenancePort
+from mobe.core.edge.api.ports import AgentPort, MaintenancePort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ..agent.lifecycle import _STOP_ERRORS, _STOP_RESULT
@@ -197,15 +197,15 @@ def _handle_autoupdate_trigger(
 
 
 def _handle_down(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    """Delegate ``down`` to ``_ipc_down`` without exposing ``keep_intent``."""
+    """Delegate ``down`` to ``lifecycle_down`` without exposing ``keep_intent``."""
 
     del trusted_message_origin
-    return app._ipc_down(dict(params))
+    return app.lifecycle_down(dict(params))
 
 
 BINDINGS = (

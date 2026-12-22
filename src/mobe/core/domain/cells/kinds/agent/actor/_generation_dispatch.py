@@ -282,16 +282,14 @@ class _GenerationDispatchMixin:
                     version=self.version.bump() if changed else self.version.read(),
                 )
             elif isinstance(command, RollbackRetiredAgentSessionRefsCommand):
-                changed = bool(
-                    self.registry.rollback_retired_session_refs(
-                        command.destroy_attempt
-                    )
-                )
+                restored = self.registry.rollback_retired_session_refs(command.destroy_attempt)
+                changed = bool(restored)
                 self._completed(
                     command,
                     operation="rollback-retired-session-refs",
                     changed=changed,
                     version=self.version.bump() if changed else self.version.read(),
+                    affected=tuple(dict.fromkeys(self.projection.actor_key(uri) for uri in restored)),
                 )
             elif isinstance(command, SetRestoreDispositionCommand):
                 self.registry.suppress_restore(

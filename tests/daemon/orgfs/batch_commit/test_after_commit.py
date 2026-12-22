@@ -28,10 +28,13 @@ import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _ContentDocument
-from mobe.core.engine.backends.reference_abi import PanicException
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 from .support import Gate, start, wait_until
+
+
+class PanicException(BaseException):
+    """Shaped like the panic payload that PyO3 raises; it is no ``Exception``."""
 
 PROMPT_SECONDS = 8.0
 

@@ -22,6 +22,7 @@ Windows suite probe directory rather than by argument.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -34,6 +35,7 @@ from pathlib import Path
 import pytest
 
 from scripts.verify import check_mobe_merge_residuals as rename_gate
+from scripts.ci.probe_dirs import PROBE_DIR_PREFIXES, files_under
 from scripts.verify.check_mobe_merge_residuals import is_organization_shared_secret_at
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -86,11 +88,9 @@ def _contract_texts() -> tuple[list[tuple[Path, str]], list[str]]:
 
 
 def _live_python_files() -> list[Path]:
-    tests_root = ROOT / "tests"
     test_files = []
-    for path in tests_root.rglob("*.py"):
-        relative = path.relative_to(tests_root)
-        if len(relative.parts) > 1 and relative.parts[0].startswith("windows-suite-probe-"):
+    for path in files_under(ROOT / "tests", ROOT):
+        if path.suffix != ".py":
             continue
         if path.relative_to(ROOT).as_posix() in paths.TOOL_TESTS:
             continue
@@ -196,8 +196,8 @@ def _make_live_root(root: Path) -> tuple[Path, Path, Path]:
     return source, regular, nested
 
 
-def _make_windows_suite_probe(root: Path) -> Path:
-    probe = Path(tempfile.mkdtemp(prefix="windows-suite-probe-", dir=root / "tests"))
+def _make_windows_suite_probe(root: Path, prefix: str = "windows-suite-probe-") -> Path:
+    probe = Path(tempfile.mkdtemp(prefix=prefix, dir=root / "tests"))
     (probe / "test_probe.py").write_text(
         f"import {OLD_LOWER}\nVALUE = {OLD_ENV_PREFIX!r}\n",
         encoding="utf-8",
@@ -210,13 +210,14 @@ def test_live_python_files_excludes_only_direct_probe_trees(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source, regular, nested = _make_live_root(tmp_path)
-    probe = _make_windows_suite_probe(tmp_path)
+    probes = [_make_windows_suite_probe(tmp_path, prefix) for prefix in PROBE_DIR_PREFIXES]
     prefixed_regular = regular.with_name("windows-suite-probe-regular.py")
     prefixed_regular.write_text(f'{NEW_ENV_PREFIX} = "present"\n', encoding="utf-8")
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
 
     assert _live_python_files() == sorted([source, regular, nested, prefixed_regular])
-    assert probe / "test_probe.py" not in _live_python_files()
+    for probe in probes:
+        assert probe / "test_probe.py" not in _live_python_files()
 
 
 def test_live_python_files_excludes_stale_probe_path_without_stat(
@@ -224,19 +225,18 @@ def test_live_python_files_excludes_stale_probe_path_without_stat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source, regular, nested = _make_live_root(tmp_path)
-    probe = _make_windows_suite_probe(tmp_path)
-    stale_probe_file = probe / "test_probe.py"
+    probe = _make_windows_suite_probe(tmp_path, "fd-guard-probe-")
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    original_rglob = Path.rglob
+    real_walk = os.walk
     tests_root = tmp_path / "tests"
 
-    def remove_probe_during_tests_enumeration(path: Path, pattern: str) -> Iterator[Path]:
-        if path == tests_root:
-            shutil.rmtree(probe)
-            yield stale_probe_file
-        yield from original_rglob(path, pattern)
+    def remove_probe_after_listing_tests(top, *args, **kwargs) -> Iterator:
+        for entry in real_walk(top, *args, **kwargs):
+            yield entry
+            if Path(entry[0]) == tests_root and probe.exists():
+                shutil.rmtree(probe)
 
-    monkeypatch.setattr(Path, "rglob", remove_probe_during_tests_enumeration)
+    monkeypatch.setattr(os, "walk", remove_probe_after_listing_tests)
 
     assert _live_python_files() == sorted([source, regular, nested])
     assert not probe.exists()
@@ -332,8 +332,7 @@ def test_code_paths_and_sidecar_module_are_renamed() -> None:
     code_paths = [
         path.relative_to(ROOT).as_posix()
         for root in code_roots
-        for path in (ROOT / root).rglob("*")
-        if path.is_file()
+        for path in files_under(ROOT / root, ROOT)
     ]
     offenders = [
         path

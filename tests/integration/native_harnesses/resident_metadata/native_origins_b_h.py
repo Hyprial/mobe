@@ -712,6 +712,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/model_provider/selection.py": ("resident", ("relocated from core/runtime/harness/model_provider.py: harness-local model-provider selection helpers (#1334)",)),
     "core/edge/api/ports/node/maintenance.py": ("resident", ("new-module: edge.api consumer-owned MaintenancePort Protocol for config.get (#1357, #1452)",)),
     "core/edge/api/ports/node/identity.py": ("resident", ("new-module: edge.api consumer-owned IdentityPort Protocol for identity.whoami and user.device handlers (#1357, #1414)",)),
+    "core/edge/api/ports/node/agent.py": ("resident", ("new-module: edge.api consumer-owned AgentPort Protocol for agent.* and down handlers (#1357, #1414)",)),
     "core/edge/api/ports/node/network.py": ("resident", ("new-module: edge.api consumer-owned NetworkPort Protocol for network.* handlers (#1357, #1414)",)),
     "core/app/configuration/operator_settings.py": ("resident", ("new-module: read-only operator settings view behind config.get (#1452)",)),
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),

@@ -3,9 +3,9 @@
 #   section 4). Two independent checks: a static AST scan of every suite file
 #   and a fresh-interpreter import of the selected backend plus all support
 #   code, inspecting sys.modules.
-# - Allowed mobe imports: mobe._core.actors (native). P8 removed the
-#   pykka adapter, so neither remaining backend loads a mobe.kernel module;
-#   mobe.daemon, identity, biz and shell are forbidden for every backend.
+# - Allowed mobe imports: mobe._core.actors (native). The
+#   backend loads no mobe.kernel module, and mobe.daemon, identity, biz and
+#   shell are forbidden.
 """Import closure: the suite loads no business package."""
 
 from __future__ import annotations
@@ -67,7 +67,4 @@ def test_runtime_import_closure(backend_name: str) -> None:
     assert done.returncode == 0, done.stderr
     loaded = json.loads(done.stdout.strip().splitlines()[-1])
     assert [m for m in loaded if m.startswith(FORBIDDEN)] == []
-    if backend_name in ("reference-abi", "native"):
-        assert [m for m in loaded if m.startswith("mobe.kernel")] == []
-    if backend_name == "native":
-        assert set(loaded) <= {"mobe", "mobe._core", "mobe._core.actors"}
+    assert set(loaded) <= {"mobe", "mobe._core", "mobe._core.actors"}

@@ -10,7 +10,7 @@
 """Shared fakes and YAML builders for the agent-teleport routine tests."""
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 import threading
 import time
@@ -112,7 +112,7 @@ def make_service(
         source_query=source or SourceRecorder(),
         binding_key=binding_key,
         load_authored=load_authored_routine,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
 
 
 def wait_for(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
