@@ -318,6 +318,7 @@
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
+| KP-491 | `HARNESS_STATE_DIR` 经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件，此后加入该空间一律被拒 | 只登记，不修（#1833 不改删除逻辑）；规避：用解析后的真实路径；核实 2026-12-22 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5478,3 +5479,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。先用真实边车和慢速授权设备复现，再单独设计长操作并行（#1887）。
 - 依据。#1754 的[实测记录](../notes/sidecar-reply-dispatch-2026-12-22/README.md)与[设计](../design/sidecar-reply-dispatch-2026-12-22.md)第 2 节。
 - 负责人。待定。
+
+## KP-491 状态目录经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件
+
+- 现象。加入空间时，调用方在应答前离开，#1833 起本机会删除这次加入刚写下的空间文件。删除逻辑拒绝经过符号链接的上级目录（原因 `unsafe-ancestry`，"purge ancestor is not a real directory"），文件留下；此后加入同一空间都报 "an earlier join left files that could not be removed"。
+- 可达情形。`MOBE_HOME` 不受影响：系统链接（macOS 的 `/tmp`、`/var`、`/etc`）在 OrgFS 拿到路径之前已被解析；经过用户自建链接的 `MOBE_HOME` 在初始化检查处即被拒（`unsafe-directory`）。仍可达的是 `HARNESS_STATE_DIR` 指向经过用户自建符号链接的路径：这个路径不解析，私有目录检查也接受它。
+- 复现（macOS，测试脚本实测）。脚本把经过符号链接的状态目录直接交给 OrgFS（绕过上面两处检查），让临时拉取变慢，调用方先离开：删除每次都被拒，下一次加入失败。同一脚本换成真实路径后，删除成功，下一次加入成功。没有在真实 daemon 中运行。
+- 影响。只在上述配置下：该空间在本机无法再加入。
+- 规避。`HARNESS_STATE_DIR` 使用解析后的真实路径，不经过符号链接。
+- 决定。只登记，不修。#1833 不改删除逻辑；是否放宽对链接的检查另行决定。
+- 依据。#1833 的实测记录（2026-12-22）。
