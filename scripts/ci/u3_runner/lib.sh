@@ -209,12 +209,17 @@ u3_wait_until_fast() {
 }
 
 u3_isolation_on() {
-    /bin/launchctl setenv MOBE_NETWORK_ISOLATED 1
-    /bin/launchctl setenv MOBE_USAGE_DISABLE 1
-    /bin/launchctl setenv MOBE_PEER_DISCOVERY 0
-    /bin/launchctl unsetenv MOBE_HOME
-    /bin/launchctl unsetenv MOBE_SHELL_LAUNCHER
-    /bin/launchctl unsetenv MOBE_SHELL_NO_SERVICE
+    local name value
+    /bin/launchctl setenv MOBE_NETWORK_ISOLATED 1 || return 1
+    /bin/launchctl setenv MOBE_USAGE_DISABLE 1 || return 1
+    /bin/launchctl setenv MOBE_PEER_DISCOVERY 0 || return 1
+    /bin/launchctl unsetenv MOBE_HOME || return 1
+    /bin/launchctl unsetenv MOBE_SHELL_LAUNCHER || return 1
+    /bin/launchctl unsetenv MOBE_SHELL_NO_SERVICE || return 1
+    for name in MOBE_NETWORK_ISOLATED:1 MOBE_USAGE_DISABLE:1 MOBE_PEER_DISCOVERY:0 MOBE_HOME: MOBE_SHELL_LAUNCHER: MOBE_SHELL_NO_SERVICE:; do
+        value="$(/bin/launchctl getenv "${name%%:*}")" || return 1
+        [ "$value" = "${name#*:}" ] || return 1
+    done
 }
 
 u3_isolation_off() {

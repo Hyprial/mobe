@@ -64,8 +64,8 @@ if [ -n "$image_mib" ]; then
     printf 'U3_SETUP_IMAGE mib=%s\n' "$image_mib"
 fi
 
-u3_isolation_on
 trap 'u3_isolation_off' EXIT
+u3_isolation_on || fail "isolation could not be switched on"
 
 cd "$U3_ROOT"
 /usr/bin/env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_BIN_HOME -u UV_TOOL_DIR -u UV_TOOL_BIN_DIR \

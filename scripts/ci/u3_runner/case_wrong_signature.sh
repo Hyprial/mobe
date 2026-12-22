@@ -43,8 +43,8 @@ u3_hosted_only || u3_refuse "hosted runner only"
 [ -x "${U3_PROBE_BIN:?}" ] || u3_refuse "no driver binary"
 [ -d "$U3_TARGET/Contents" ] || u3_refuse "no installed application"
 
-u3_isolation_on
 trap 'u3_isolation_off' EXIT
+u3_isolation_on || u3_refuse "isolation could not be switched on"
 
 u3_reason_count() {
     [ -f "$U3_LOG" ] || { printf '0'; return; }

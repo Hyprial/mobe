@@ -40,8 +40,8 @@ u3_hosted_only || u3_refuse "hosted runner only"
 [ "$(cat "$U3_ROOT/mount")" = "$U3_APPS" ] || u3_refuse "the disk image is not mounted where the application is"
 [ "$(u3_plist_key "$U3_TARGET" MobeReleaseVersion)" = "$OLD_VERSION" ] || u3_refuse "installed application is not the old one"
 
-u3_isolation_on
 trap 'u3_isolation_off' EXIT
+u3_isolation_on || u3_refuse "isolation could not be switched on"
 
 free_kib() { LC_ALL=C /bin/df -k "$U3_APPS" | /usr/bin/awk 'NR == 2 { print $4 }'; }
 

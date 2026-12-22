@@ -35,8 +35,8 @@ u3_hosted_only || u3_refuse "hosted runner only"
 . "$U3_ROOT/build.env"
 [ -d "$U3_TARGET/Contents" ] || u3_refuse "no installed application"
 
-u3_isolation_on
 trap 'u3_isolation_off' EXIT
+u3_isolation_on || u3_refuse "isolation could not be switched on"
 
 /bin/rm -rf "$U3_STAGING"
 [ ! -e "$U3_STAGING" ] || u3_refuse "the staging folder could not be removed"

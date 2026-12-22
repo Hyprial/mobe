@@ -62,8 +62,8 @@ u3_hosted_only || u3_refuse "hosted runner only"
 [ -d "$U3_TARGET/Contents" ] || u3_refuse "no installed application"
 [ -n "${U3_CASE_STARTED:-}" ] || u3_refuse "no case start time"
 
-u3_isolation_on
 trap 'u3_isolation_off' EXIT
+u3_isolation_on || u3_refuse "isolation could not be switched on"
 
 u3_version_word() {
     case "$1" in

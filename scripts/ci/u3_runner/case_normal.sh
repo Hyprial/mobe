@@ -43,8 +43,8 @@ u3_hosted_only || u3_refuse "hosted runner only"
 [ -d "$U3_TARGET/Contents" ] || u3_refuse "no installed application"
 [ ! -e "$U3_APPS/$U3_LOCK_NAME" ] || u3_refuse "a lock is already present"
 
-u3_isolation_on
 trap 'u3_isolation_off' EXIT
+u3_isolation_on || u3_refuse "isolation could not be switched on"
 
 out="$log_dir/driver.log"
 seconds() { LC_ALL=C /usr/bin/awk -v label="$1" '$1 == "U3_PROBE_SECONDS" && $2 == label { print $3; exit }' "$out"; }
