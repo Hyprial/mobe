@@ -1,6 +1,6 @@
 """Batch 3: read-only orgfs.* MethodSpec declarations.
 
-Every handler forwards to ``DaemonApplication._handle_orgfs``; these tests pin
+Every handler forwards to ``DaemonApplication.dispatch_orgfs``; these tests pin
 the read profiles, forwarding and the real result shapes captured from an
 isolated daemon.
 """
@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import ipc_errors
+from tests.support.application_port.organization import FakeOrgPort
 
 _READ_METHODS = (
     "orgfs.spaces",
@@ -140,8 +141,8 @@ def test_batch_three_profiles_are_read_only() -> None:
 def test_each_read_handler_forwards_to_the_orgfs_bridge(method: str) -> None:
     calls: list[tuple[str, dict[str, Any], str | None]] = []
 
-    class App:
-        def _handle_orgfs(
+    class App(FakeOrgPort):
+        def dispatch_orgfs(
             self, name: str, params: dict[str, Any], *, trusted_origin: str | None
         ) -> dict[str, Any]:
             calls.append((name, dict(params), trusted_origin))
@@ -207,8 +208,8 @@ def test_mcp_session_envelope_reaches_the_bridge_unchanged() -> None:
 
     calls: list[tuple[str, dict[str, Any]]] = []
 
-    class App:
-        def _handle_orgfs(
+    class App(FakeOrgPort):
+        def dispatch_orgfs(
             self, name: str, params: dict[str, Any], *, trusted_origin: str | None
         ) -> dict[str, Any]:
             calls.append((name, dict(params)))

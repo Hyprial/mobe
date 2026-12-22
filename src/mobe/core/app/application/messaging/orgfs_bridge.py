@@ -451,7 +451,7 @@ class _OrgFsBridgeMixin:
             )
         return self._org_context_bridge
 
-    def _handle_orgfs(
+    def dispatch_orgfs(
         self, method: str, params: JsonObject, *, trusted_origin: str | None = None
     ) -> Any:
         from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -862,6 +862,6 @@ class _OrgFsBridgeMixin:
     def _ipc_orgfs(
         self, method, params, _trusted_message_origin: str | None = None
     ) -> Any:
-        return self._handle_orgfs(
+        return self.dispatch_orgfs(
             method, params, trusted_origin=_trusted_message_origin
         )

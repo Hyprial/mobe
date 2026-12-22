@@ -6,7 +6,7 @@ Decision record (org-members batch 1, 2026-11-02)
   live in the legacy router; closing the family would turn them all into
   ``METHOD_NOT_FOUND``.
 - Both handlers forward to the existing implementations instead of copying
-  their logic: ``ipc_org_list`` for the read, ``app._ipc_org_fetch`` for the
+  their logic: ``ipc_org_list`` for the read, ``app.fetch_org_context`` for the
   write.  The declarations describe what those handlers already return.
 - ``org.fetch`` is a write: it stages candidates in this node's org-context
   store.  It is declared ``mutates=True``/``retry=never``.  ``requestMode``
@@ -132,6 +132,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import OrgPort
 from .membership import MEMBERSHIP_BINDINGS
 from .membership.schemas import LIST_RESULT
 from .acl import BATCH6_ACL_BINDINGS
@@ -919,12 +920,12 @@ def org_list(
 
 
 def org_fetch(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    handler = getattr(app, "_ipc_org_fetch", None)
+    handler = app.fetch_org_context
     if handler is None:
         raise DaemonRequestError(
             ipc_errors.DAEMON_NOT_READY, "org-context fetch is not wired"
