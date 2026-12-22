@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.domain.cells import refuse_legacy_agent_method
+from mobe.core.edge.api.ports import AgentPort
 
 from ..entity import call_with_legacy_agent_errors
 from .specs import (
@@ -22,45 +23,45 @@ from .specs import (
 )
 
 
-def _call(app: Any, method: str, params: Mapping[str, Any]):
+def _call(app: AgentPort, method: str, params: Mapping[str, Any]):
     return call_with_legacy_agent_errors(
-        lambda: app._handle_agent(method, dict(params))
+        lambda: app.agent_request(method, dict(params))
     )
 
 
-def get(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def get(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.get", params)
 
 
-def readiness(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def readiness(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.readiness", params)
 
 
-def grant(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def grant(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.grant", params)
 
 
-def grants(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def grants(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.grants", params)
 
 
-def revoke(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def revoke(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.revoke", params)
 
 
-def unblock(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
+def unblock(app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None):
     return _call(app, "agent.unblock", params)
 
 
 def restore_policy(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin=None
+    app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None
 ):
     refuse_legacy_agent_method(app, "agent.restore-policy", params)
     return _call(app, "agent.restore-policy", params)
 
 
 def restore_threshold(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin=None
+    app: AgentPort, params: Mapping[str, Any], *, trusted_message_origin=None
 ):
     return _call(app, "agent.restore-threshold", params)
 

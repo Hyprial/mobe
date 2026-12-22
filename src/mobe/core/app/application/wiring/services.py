@@ -51,24 +51,24 @@ class _WiringServicesMixin:
 
         return AdapterRemovalService(self)
 
-    def _attach_agent(self, name: str) -> dict[str, Any]:
+    def attach_agent(self, name: str) -> dict[str, Any]:
         from mobe.core.app.composition.cells.attach import attach_agent
 
         return attach_agent(self, name)
 
-    def _detach_agent(self, name: str) -> dict[str, Any]:
+    def detach_agent(self, name: str) -> dict[str, Any]:
         from mobe.core.app.composition.cells.attach import detach_agent
 
         return detach_agent(self, name)
 
-    def _ipc_agent_cell_get(
+    def agent_cell_get(
         self, params: Any, *, trusted_message_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.actors.cell_admin import get_agent_cell
 
         return get_agent_cell(self, params, trusted_message_origin=trusted_message_origin)
 
-    def _ipc_agent_cell_update(
+    def agent_cell_update(
         self, params: Any, *, trusted_message_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.actors.cell_admin import update_agent_cell

@@ -9,7 +9,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from pathlib import Path
 from typing import Any
 import uuid
@@ -58,7 +59,7 @@ class IsolatedOrgApp:
             self.state_dir,
             node_id=node_id,
             author=f"user:{owner}",
-        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         write_device_record(
             self.mobe_home,
             DeviceRecord(

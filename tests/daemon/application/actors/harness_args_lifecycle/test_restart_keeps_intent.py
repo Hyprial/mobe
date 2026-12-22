@@ -13,7 +13,9 @@ from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import shutil
+import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +60,22 @@ def _durable_rows(app: Any) -> list[Any]:
     state_db = StateDatabase(Path(app.state_dir) / "lifecycle-operations.sqlite3")
     store = DesiredStateStore(Path(app.state_dir) / "desired-state.json", state_db=state_db)
     return [spec for spec in store.load().harnesses if spec.name == "foo"]
+
+
+def _copy_restart_state(state_db: StateDatabase, home: Path) -> None:
+    database = state_db.path
+    database_files = {database.name, f"{database.name}-wal", f"{database.name}-shm"}
+    ignore_ephemeral = shutil.ignore_patterns("*.sock", "*.lock", "*.lease")
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        ignored = ignore_ephemeral(directory, names)
+        if Path(directory) == database.parent:
+            ignored.update(database_files.intersection(names))
+        return ignored
+
+    shutil.copytree(database.parent, home, dirs_exist_ok=True, ignore=ignore)
+    with state_db.read() as reader, closing(sqlite3.connect(home / database.name)) as writer:
+        reader.backup(writer)
 
 
 def _break(launcher: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
@@ -144,8 +162,7 @@ def test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent(
         assert [row.status for row in seen["at_stop"]] == ["running"]
         assert [row.status for row in seen["rows"]] == ["running"]
         home = tmp_path_factory.mktemp("killed-home")
-        shutil.copytree(app.state_dir, home, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("*.sock", "*.lock", "*.lease"))
+        _copy_restart_state(app.state_db, home)
     finally:
         release.set()
     booted, relauncher, close = _boot(home, monkeypatch)

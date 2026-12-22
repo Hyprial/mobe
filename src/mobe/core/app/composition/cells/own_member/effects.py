@@ -10,7 +10,7 @@ Decision notes:
   live configuration digest matches and, for a policy, its recorded ready
   frame acknowledged the desired policy digest (``action=adopt``);
   otherwise ENSURE and POLICY_APPLY restart that same harness through
-  ``_ipc_down`` + ``_ipc_lifecycle_start`` (the restart recipe of the
+  ``lifecycle_down`` + ``_ipc_lifecycle_start`` (the restart recipe of the
   deleted authority service) and verify the acknowledgement.  A failed
   apply relaunches the previous spec; a raise after the stop takes the same
   rollback branch.  STOP downs it; the captured spec lets a following
@@ -158,7 +158,7 @@ class OwnMemberEffects:
             return None
         if not (
             callable(getattr(self._app, "_ipc_lifecycle_start", None))
-            and callable(getattr(self._app, "_ipc_down", None))
+            and callable(getattr(self._app, "lifecycle_down", None))
         ):
             return None
         found = None
@@ -490,7 +490,7 @@ class OwnMemberEffects:
         return None
 
     def _own_down(self, own: _OwnHarness, *, keep_intent: bool = False) -> None:
-        self._app._ipc_down(
+        self._app.lifecycle_down(
             {"target": own.actor, "provider": own.spec.harness, "agentsOnly": True},
             keep_intent=keep_intent,
         )

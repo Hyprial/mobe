@@ -60,7 +60,7 @@ def test_closed_agent_results_omit_hosting_fields():
 def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     agent = app.agents.create("shape-worker", preferred_harness="codex")
     row = AGENT_LIST_SPEC.result_schema["properties"]["agents"]["items"]
-    assert "startupFailure" not in app._handle_agent("agent.list", {})["agents"][0]
+    assert "startupFailure" not in app.agent_request("agent.list", {})["agents"][0]
     store = _LifecycleStore(app.state_db)
     target = replace(_spec(agent.actor), actor=agent.uri)
     target = replace(target, harness=replace(target.harness, cwd=agent.cwd))
@@ -71,23 +71,23 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
                     "Harness did not become ready", ipc_errors.HARNESS_START_FAILED)
     with monkeypatch.context() as patch:
         patch.setattr(app, "_lifecycle_manager", store)
-        observed = app._handle_agent("agent.list", {})["agents"][0]
+        observed = app.agent_request("agent.list", {})["agents"][0]
         assert observed["startupFailure"]["operationId"] == failed.operation_id
         assert set(observed["startupFailure"]) == set(row["properties"]["startupFailure"]["properties"])
         Draft202012Validator(row).validate(observed)
         store.reserve(LifecycleOperation.create("shape-start-retry", target))
-        assert "startupFailure" not in app._handle_agent("agent.list", {})["agents"][0]
+        assert "startupFailure" not in app.agent_request("agent.list", {})["agents"][0]
     produced = set(agent.to_json()) - {"entityToken"}
     produced |= set(app._agent_liveness.snapshot(agent.actor))
-    produced |= _literal_dict_keys(app._agent_status_json)
+    produced |= _literal_dict_keys(app.agent_status_json)
     produced |= _literal_dict_keys(app._restore_agent_projection)
     produced |= set(app._cell_run_state_field(agent.uri))
     produced |= set(observed)
     install_retained_user_agent(app)
-    retained = app._handle_agent("agent.get", {"name": USER_AGENT_NAME})["agent"]
+    retained = app.agent_request("agent.get", {"name": USER_AGENT_NAME})["agent"]
     assert retained["userAgent"] is True and retained["userActor"]
     assert _REMOVED_HOSTING_KEYS.isdisjoint(retained)
-    listed = app._handle_agent("agent.list", {"includeUserAgent": True})["agents"]
+    listed = app.agent_request("agent.list", {"includeUserAgent": True})["agents"]
     assert [item["uri"] for item in listed] == [agent.uri]
     assert {"userAgent", "userActor"}.isdisjoint(listed[0])
     assert not produced & _RETIRED_UNPRODUCED_KEYS
@@ -110,7 +110,7 @@ def test_hidden_agent_status_fields_only_belong_to_reads_that_can_return_them(ap
 
 def test_run_state_shape_and_enum_sources(app):
     app.agents.create("shape-run")
-    result = app._handle_agent("agent.list", {})["agents"][0]["runState"]
+    result = app.agent_request("agent.list", {})["agents"][0]["runState"]
     schema = AGENT_LIST_SPEC.result_schema["properties"]["agents"]["items"]["properties"]["runState"]
     assert set(result) == set(schema["properties"])
     for key, source in (("state", RunState), ("baseState", BaseRunState),

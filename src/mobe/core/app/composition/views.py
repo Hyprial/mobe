@@ -149,6 +149,19 @@ class AgentDirectoryFacade:
         projection = self._domains.agent.read_agent(local)
         return None if projection is None else _agent(projection)
 
+    def by_agent_id(self, agent_id: str) -> Agent | None:
+        """The listed agent with this ``a.`` id, whatever owner and machine its URI names.
+
+        Unfenced on purpose: ``get`` refuses the id of an agent created before the
+        machine or owner name changed, but ``list`` keeps that agent and its cell
+        still needs its launch facts.  Never use this for routing or authorisation;
+        those need the owner and machine check that ``get`` makes.
+        """
+
+        projection = self._domains.agent.read_agent(agent_id)
+        found = projection is not None and projection.agent_id == agent_id
+        return _agent(projection) if found else None
+
     def current(self, actor: str) -> Agent | None:
         """Read durable launch intent on the bounded registry read lane."""
         local = self.local_actor(actor)
@@ -189,8 +202,15 @@ class AgentDirectoryFacade:
     def list(self) -> tuple[Agent, ...]:
         return tuple(_agent(item) for item in self._domains.agent.read_agents())
 
-    def on_mutation(self, listener: Callable[[str | None], None]) -> Callable[[], None]:
-        """Run *listener* with the mutated actor after each agent mutation; returns the unregister."""
+    def agent_set_revision(self) -> int:
+        """Moves by one for every Agent added to or removed from the directory (#1665)."""
+
+        return self._domains.agent.read_agent_set_revision()
+
+    def on_mutation(
+        self, listener: Callable[[tuple[str, ...], bool], None]
+    ) -> Callable[[], None]:
+        """Run *listener* with the affected actors and ``changed`` after each agent mutation."""
 
         return self._domains.on_agent_mutation(listener)
 

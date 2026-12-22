@@ -21,6 +21,7 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.cli.commands.doctor.commands import _restore_doctor_check
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.actor_hosts import new_actor_host
 from tests.support.runtime.environment import UNIT_USER_ID
 
 
@@ -607,6 +608,7 @@ def test_later_reconcile_cannot_bypass_suppression() -> None:
     launcher = _Launcher()
     runtime = ManagedHarnessRuntime(
         launcher,
+        actor_host=new_actor_host(),
         restart_backoff_seconds=0,
         start_timeout_seconds=2,
         automatic_restore_allowed=lambda _spec: allowed["value"],

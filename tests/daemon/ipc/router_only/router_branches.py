@@ -26,8 +26,8 @@ GATE_NAMES = frozenset({"METHOD_REGISTRY", "MIGRATED_METHODS"})
 ALWAYS_SERVED = frozenset({"ping", "daemon.catalog", "shutdown"})
 DISPATCH_FUNCTIONS = (
     (ipc_router, "handle"),
-    (agents_registry_ops, "_handle_agent"),
-    (agents_migration, "_handle_agent_migration"),
+    (agents_registry_ops, "agent_request"),
+    (agents_migration, "agent_migration_request"),
 )
 
 
