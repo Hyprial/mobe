@@ -49,7 +49,7 @@
 - [ ] CLI 命令或参数变了：同步 [公开 skill](../../skills/mobe/SKILL.md)（操作员命令的唯一出处），运维细节变了再同步
       `src/mobe/skills/mobe-ops`（[d-skills-home](../reference/decisions.md#d-skills-home)）。
 - [ ] 功能改变了用户旅程：按 [用户旅程](../design/user-journey/README.md) 的规则更新。
-- [ ] 面向用户的改动：在 CHANGELOG `[Next]` 加一行，见 [CONTRIBUTING.md 第 5 条](../../CONTRIBUTING.md#changelog)。
+- [ ] 面向用户的改动：在 `docs/changelog/next/` 加一个片段文件，见 [CONTRIBUTING.md 第 5 条](../../CONTRIBUTING.md#changelog)。
 - [ ] 实现了设计或调查文档中的行为：更新该文档的 [状态行](../README.md#status-line)。
 - [ ] 新发现但暂不修的问题：登记 [已知问题](../reference/known-problems.md)。
 

@@ -11,6 +11,7 @@ from mobe.core.app.application.messaging.inbox_surface.groups import group_read_
 from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.kernel import DaemonRequestError
 from tests.daemon.conversations.group_messages.group_message_support import send
 from tests.daemon.conversations.group_sharing.test_remote_members import ADD, ADDRESS, BOT, _routes, _setup
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
@@ -18,19 +19,24 @@ from tests.support.actor_hosts import module_actor_host_registry
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 
-def _pair(boot, patch):
+def _pair(boot, patch, guest=None, routes=None):
     from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange, seats
 
-    routes, _ = _routes(boot, patch)
+    if routes is None:
+        routes, _ = _routes(boot, patch)
     route = routes[0]
     for row in (route.local, route.peer):
         row.update(masterPublic="k-" + row["deviceId"], serverPublic="s-" + row["deviceId"])
     route.view.update(tailnetRevision=1, revision="a" * 64)
     box, bus = Box(), Bus()
     patch.setattr(boot.app, "_tailnet_service", box, raising=False)
-    guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
-                            agents=SimpleNamespace(get=lambda key: None))
+    if guest is None:
+        guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
+                                agents=SimpleNamespace(get=lambda key: None))
+    else:
+        guest._tailnet_service = box
     other = replace(route, local=route.peer, peer=route.local)
+
     def lookup(app, *, required_org=None, space_id=None):
         return [item for item in (routes if app is boot.app else [other])
                 if (required_org is None or item.org == required_org)
@@ -41,11 +47,14 @@ def _pair(boot, patch):
     directory = next(space for space in boot.fs.spaces() if space.space_id == route.view["spaceId"])
     guest._require_orgfs_runtime = lambda: SimpleNamespace(facade=SimpleNamespace(spaces=lambda: [directory]))
     owner_log = requests.group_log(boot.app)
+
     def local():
         return SimpleNamespace(groups=lambda: ())
 
     first = exchange.GroupExchange(peer.DirectMessages(boot.app, bus, KeySpace()), lambda: owner_log)
     second = exchange.GroupExchange(peer.DirectMessages(guest, bus, KeySpace()), local)
+    if guest is not None:
+        guest._direct_messages = SimpleNamespace(groups=second, close=second.close)
     return first, second, other, bus
 
 
@@ -467,3 +476,119 @@ def test_projected_history_uses_current_roster_and_visible_participants(golden_d
     finally:
         first.close()
         second.close()
+
+
+@pytest.mark.parametrize("fault", ["none", "receipt-lost", "post-lost", "query-raises", "owner-undecidable", "no-route"])
+def test_remote_post_outcome_distinguishes_missing_receipt_from_no_route(
+    golden_daemon, monkeypatch, fault
+):
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest_daemon = golden_daemon(id_form=True, user_agent=True, node="node-b")
+    guest_app = guest_daemon.app
+    guest_app.owner = "guest"
+    guest_app.agents = SimpleNamespace(get=lambda key: None)
+    guest_app._conversation_placement = boot.app._conversation_placement
+    monkeypatch.setattr(guest_app, "_bound_inbox_uid", lambda: "guest")
+    first, second, route, _ = _pair(boot, monkeypatch, guest_app, routes)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    first.sync()
+    assert cid in second.current()
+    fs = boot.fs.inner
+    factory = fs._store_factory
+    fired, owner_error = [], []
+    key = "remote-post-key-0123456789"
+
+    def post():
+        return guest_app.handle(
+            "message.send",
+            {
+                "from": "user:guest",
+                "conversationId": cid,
+                "message": "posted remotely",
+                "summary": "test",
+                "idempotencyKey": key,
+            },
+            _trusted_message_origin="ipc",
+        )
+
+    try:
+        if fault == "none":
+            result = post()
+            assert result["messageId"]
+        elif fault in ("receipt-lost", "post-lost", "query-raises"):
+            real = second.channel.direct.session.query
+
+            class TransportFault(Exception):
+                pass
+
+            def lost(*args, **kwargs):
+                if fault == "post-lost":
+                    fired.append("post")
+                    return iter(())
+                for _reply in real(*args, **kwargs):
+                    fired.append("receipt")
+                if fault == "query-raises":
+                    raise TransportFault
+                return iter(())
+
+            with monkeypatch.context() as fault_patch:
+                fault_patch.setattr(second.channel.direct.session, "query", lost)
+                with pytest.raises(DaemonRequestError) as raised:
+                    post()
+            assert (raised.value.code, raised.value.data) == (
+                "SUBMIT_OUTCOME_UNKNOWN", {"commitState": "unknown"}
+            )
+            assert fired
+            if fault == "receipt-lost":
+                first.sync()
+            result = post()
+            assert result["deliveries"] == [{
+                "target": cid,
+                "messageId": result["messageId"],
+                "conversationId": cid,
+                "accepted": True,
+                "queued": False,
+                **({"duplicate": True} if fault == "receipt-lost" else {}),
+            }]
+            entries = requests.group_log(boot.app, local_only=True).read_status(cid).entries
+            assert [row.entry_id for row in entries if not row.system] == [result["messageId"]]
+        elif fault == "owner-undecidable":
+            append = messages.append_message
+
+            def recording(*args, **kwargs):
+                try:
+                    return append(*args, **kwargs)
+                except Exception as error:
+                    owner_error.append((getattr(error, "code", type(error).__name__), getattr(error, "data", None)))
+                    raise
+
+            def refuse(space, create):
+                fired.append("reopen")
+                raise OSError("disk gone")
+
+            spaces = {row.space_id for row in fs.spaces()}
+            with monkeypatch.context() as fault_patch:
+                fault_patch.setattr(messages, "append_message", recording)
+                fault_patch.setattr(fs, "_store_factory", refuse)
+                for space in spaces:
+                    fs._registry(space).store.fail_next("commit.after")
+                with pytest.raises(DaemonRequestError) as raised:
+                    post()
+            assert (raised.value.code, raised.value.data) == (
+                "SUBMIT_OUTCOME_UNKNOWN", {"commitState": "unknown"}
+            )
+            assert fired and owner_error
+        else:
+            with monkeypatch.context() as fault_patch:
+                fault_patch.setattr(second.channel.direct, "_current", lambda current: False)
+                with pytest.raises(DaemonRequestError) as raised:
+                    post()
+            assert (raised.value.code, raised.value.data) == ("DAEMON_UNAVAILABLE", None)
+            entries = requests.group_log(boot.app, local_only=True).read_status(cid).entries
+            assert all(row.system for row in entries)
+    finally:
+        fs._store_factory = factory
+        first.close()

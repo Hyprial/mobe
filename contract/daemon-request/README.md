@@ -436,6 +436,24 @@ response remains `dispatch=unknown` and is recovered by `message.send.key_lookup
 never by an automatic resend. Generated clients and Contract Mock consume the
 same projected schema.
 
+`targets` builds an organization's agent rows from the agent cell documents in
+its directory space that pass the writer check, against the members and devices
+read on each call. During the transition from the per-device
+`agents-<device>.json` lists, a cell written by a device on an earlier version
+is listed only if that device's list also names it, and an agent known only
+from such a list is still listed. A retired cell is never listed.
+`orgDirectoryStatus` keeps its three values:
+
+- `unavailable`: the space, its members, its devices or its cells could not be
+  read. None of that organization's agents are listed.
+- `partial`: the organization's writers are not confirmed, or were carried over
+  from an earlier check; a current member's document has not arrived or failed
+  the check; two owners claim one agent id (neither row is listed); a device has
+  no agent cell; an agent is known only from a per-device list; the first scan
+  has not finished; or no other replica is online to compare with. "No agents
+  on this device" and "not synced yet" look the same, so both are `partial`.
+- `ok`: none of the above.
+
 A standalone `targets` read has a 45-second deadline. The daemon verifies
 membership across the available organizations, which can take several
 network round trips. The GUI keeps other requests responsive during

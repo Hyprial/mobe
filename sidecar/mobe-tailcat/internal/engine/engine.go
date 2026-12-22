@@ -7,6 +7,10 @@
 // and Tailcat addresses (which embed the PSK) never enter argv, stdout
 // events, or logs. The address is written only to the 0600 addressFile;
 // peer addresses arrive via map-peer and are kept in memory only.
+//
+// Down drains Tailcat clients and the server concurrently under one deadline
+// so queued FINs can leave the in-process netstacks. Wait for Down to return
+// before calling Up again on the same Engine.
 package engine
 
 import (
@@ -37,7 +41,10 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
 
-const dialTimeout = 5 * time.Second
+const (
+	dialTimeout     = 5 * time.Second
+	tcpDrainTimeout = 2 * time.Second
+)
 
 // DERPOverride selects a local test relay instead of the default DERP
 // map (design doc §3.3, up.derp; test-only).
@@ -179,6 +186,7 @@ type Engine struct {
 	Logf                 func(string, ...any)
 
 	serviceDialStartedForTest func(string)
+	slotOpenedForTest         func()
 }
 
 func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
@@ -631,6 +639,8 @@ func (e *Engine) Down() {
 		return
 	}
 	e.up = false
+	clients := e.clients
+	e.clients = nil
 	e.cancel()
 	if e.control != nil {
 		_ = e.control.Close()
@@ -664,11 +674,27 @@ func (e *Engine) Down() {
 		delete(e.mobileExposed, port)
 		exposed.close()
 	}
+	for _, client := range clients {
+		for lease := range client.leases {
+			e.releaseClientLocked(lease)
+		}
+	}
 	e.peerPort = 0
 	e.controlPort = 0
 	server := e.server
 	e.server = nil
 	e.mu.Unlock()
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), tcpDrainTimeout)
+	var drains sync.WaitGroup
+	for _, client := range clients {
+		drains.Go(func() { client.drainTCP(drainCtx) })
+	}
+	_ = server.DrainTCP(drainCtx)
+	drains.Wait()
+	drainCancel()
+	for _, client := range clients {
+		_ = client.close()
+	}
 	_ = server.Close()
 	e.wg.Wait()
 	if member != nil {

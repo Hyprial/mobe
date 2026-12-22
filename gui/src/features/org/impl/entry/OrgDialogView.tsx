@@ -154,7 +154,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
       {existing !== null ? (
         <Notice role="status">本机组织列表显示你已加入「<bdi>{existing}</bdi>」，无需重复申请。</Notice>
       ) : pending || outcome ? (
-        <div className={pending || requestUnknown ? 'org-dialog__pending' : undefined}>
+        <div className={pending || requestUnknown ? 'org-dialog__outcome org-dialog__pending' : 'org-dialog__outcome'}>
           {pending ? (
             <Notice tone="warning" role="status" title={request ? ORG_COPY.requestPendingTitle : ORG_COPY.inviteWait}>
               {waiting ? `请等待 ${Math.ceil(pending.remaining / 1000)} 秒后再查询。` : '现在可以再次查询。'}

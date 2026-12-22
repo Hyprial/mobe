@@ -9,7 +9,8 @@ import threading
 import time
 
 from mobe.core.domain.messaging.interface import (
-    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordUnavailable, fold_group, ordered,
+    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordOutcomeUnknown, RecordUnavailable,
+    fold_group, ordered,
 )
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 
@@ -359,8 +360,12 @@ class SharedLog(GroupLog):
         data = {"entry": item.to_line(), "join": allowed[item.sender],
                 "mentions": [joins[mid] for mid in item.mentions]}
         try:
-            if self.exchange.channel.direct._current(route) and self.exchange.channel.send(route, group_id, "post", data):
+            if self.exchange.channel.direct._current(route) and self.exchange.channel.send(
+                route, group_id, "post", data, unknown_on_missing=True
+            ):
                 return {item.entry_id: item}
+        except RecordOutcomeUnknown:
+            raise
         except FAILURES:
             pass
         raise RecordUnavailable("remote-group-not-confirmed")

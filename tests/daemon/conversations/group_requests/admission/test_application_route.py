@@ -63,6 +63,32 @@ def test_roster_outage_precedes_send_and_fresh_request_can_recover(application, 
     assert a.send.call_args.args[3]["request"] == "b" * 32
 
 
+def test_required_route_trace_repeats_for_each_failed_request(application):
+    a = application
+    traces = []
+    a.app._log_trace = lambda *args, **fields: traces.append((args, fields))
+    a.app._dm_roster.side_effect = TailnetError("private sidecar diagnostic", code="AUTHORITY_UNREACHABLE")
+    for _ in range(2):
+        with pytest.raises(DaemonRequestError):
+            a.submit()
+    assert [fields["reason"] for _args, fields in traces] == [
+        "AUTHORITY_UNREACHABLE", "AUTHORITY_UNREACHABLE",
+    ]
+
+
+def test_required_route_trace_keeps_unverified_roster_reason(application):
+    a = application
+    traces = []
+    a.app._log_trace = lambda *args, **fields: traces.append((args, fields))
+    a.app._dm_roster.return_value = None
+    for _ in range(2):
+        assert list(peer.routes_for(a.app, required_org=a.org)) == []
+    assert [fields["reason"] for _args, fields in traces] == [
+        "unverified_roster", "unverified_roster",
+    ]
+
+
+
 @pytest.mark.parametrize("case", ["session", "delegated", "wrong-user", "unconfirmed", "wrong-org", "wrong-target",
                                   "wrong-authority", "missing-seat", "revoked", "bad-pin", "conflict"])
 def test_invalid_identity_or_scope_never_sends(application, case):
