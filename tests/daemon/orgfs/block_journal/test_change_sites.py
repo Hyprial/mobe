@@ -9,10 +9,12 @@
 #   can write it.  Code outside a function belongs to ``<module>``.
 #   In ``space_state.py`` "blocks" is the name of a write option, not the root.
 # - ``_ContentDocument.update`` wraps ``apply_update`` under a name that dicts
-#   and sets share, so every ``.update(`` with one argument is counted per
-#   function: a new one, or one more in a known function, must be reviewed.
+#   and sets share, so every ``.update(`` with one argument, by position or by
+#   name, is counted per function: a new one, or one more in a known function,
+#   must be reviewed.  Calls through another name are the alias rule's.
 # - ``recording`` must not run inside a transaction or ``local_commit`` either,
-#   so a ``with`` around it that opens one counts as well.
+#   so a ``with`` around it that opens one counts as well, also when the
+#   context was bound to a name first.
 # - Naming the two recorded places is not enough: the change must be lexically
 #   in the body of ``recording``, and ``recording`` must be entered before the
 #   transaction, because the events come when the transaction ends.
@@ -110,7 +112,7 @@ def _wrapped(sources: Sources) -> dict[tuple[str, str], int]:
         for owner, node in _owned(ast.parse(text)):
             if (
                 isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "update"
-                and len(node.args) == 1 and not node.keywords
+                and len(node.args) + len(node.keywords) == 1
             ):
                 found[path, owner] = found.get((path, owner), 0) + 1
     return found
@@ -139,10 +141,18 @@ def _recorded(function: ast.AST) -> set[ast.AST]:
         target.id for node in ast.walk(function) if isinstance(node, ast.Assign) and _calls(node.value, "recording")
         for target in node.targets if isinstance(target, ast.Name)
     }
+    openers = {
+        target.id for node in ast.walk(function) if isinstance(node, ast.Assign)
+        and any(_calls(node.value, opener) for opener in _OPENERS)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
     inside: set[ast.AST] = set()
     for node, around in _withs(function, ()):
         first = node.items[0].context_expr
-        opened = any(_calls(item.context_expr, opener) for outer in around for item in outer.items for opener in _OPENERS)
+        opened = any(
+            _name(item.context_expr) in openers or any(_calls(item.context_expr, opener) for opener in _OPENERS)
+            for outer in around for item in outer.items
+        )
         if (_calls(first, "recording") or _name(first) in named) and not opened:
             inside.update(step for line in node.body for step in _here(line))
     return inside
@@ -232,6 +242,13 @@ MUTANTS = {
         "            with document.transaction():\n                with registry.journal.recording(doc_id, document):\n"
         "    " + _RECORDED,
     ),
+    "inside a bound transaction": _replaced(
+        REMOTE,
+        "            with registry.journal.recording(doc_id, document):\n" + _RECORDED,
+        "            txn = document.transaction()\n            with txn:\n"
+        "                with registry.journal.recording(doc_id, document):\n    " + _RECORDED,
+    ),
+    "wrapper by keyword": _added("\n\ndef _other(content, update):\n    content.update(state=update)\n"),
     "wrapper": _added("\n\ndef _other(content, update):\n    content.update(update)\n"),
     "wrapper once more": _replaced(REMOTE, _RECORDED, _RECORDED + "                document.update(update)\n"),
 }
