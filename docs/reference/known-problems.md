@@ -5559,3 +5559,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。修复中，见 #2103：删除内容之前，确认本机没有其他空间还在用它。
 - 依据。2026-12-23 在隔离环境用两个真实的 OrgFS 实例实测 28 例；最近一次发布的版本只核对了代码，没有运行。
 - 负责人。由 agent t3b8@hq 跟踪。
+
+## KP-494 组织切换浏览器场景仍在查找旧的组织选择框
+
+- 现象与影响。2026-12-23 在 macOS arm64 核对 #1311 的组织入口。对纯 dev `3d2fcb643` 与 #2110 的 `422834e7e` 运行 `uv run python contract/e2e/run-org-switch-browser.py`，两边 OS-00 都创建了两个隔离组织。OS-BROWSER 等待 `section[data-page="org"]` 超时，OS-01 失败，OS-02 至 OS-06 未执行，OS-07 清理通过。
+- 依据。[浏览器步骤](../../contract/e2e/_org_switch/browser.mjs)接着还要读 `#org-view-org` 和 `data-org-viewed`。[当前名册](../../gui/src/features/org/impl/overview/OrgOverviewView.tsx)从侧栏打开，外层为 `div`，机器有独立标签。两版的浏览器步骤和名册视图相同。
+- 临时核验。通过侧栏分别打开两份名册，核对 `org.network` 的组织、成员、机器、概览与返回后的标题。已对照两个组织的查询和返回值，无 `org.fetch` 和跨源请求。该补测保留原场景的失败记录，未覆盖旧刷新断言。
+- 决定。待测。由 jjkysy 跟踪 E2E-032 的断言与现行名册交互的对齐。本次只记录接待入口验收边界，不修改组织选择行为或现有断言。
