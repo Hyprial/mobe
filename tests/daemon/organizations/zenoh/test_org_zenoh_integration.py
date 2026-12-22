@@ -1,20 +1,40 @@
+"""OrgContextMesh pub/sub and broadcast query tests over real loopback sessions.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_real_zenoh_sessions_publish_and_query_on_isolated_port`` runs on
+  python, rust, and both mixed python/rust directions through
+  ``open_transport_session``.
+- ``test_real_zenoh_broadcast_query_collects_each_concrete_node`` runs on
+  python, rust, and a mixed python/rust 3-node topology.
+"""
+
 from __future__ import annotations
 
-import socket
-import time
 from pathlib import Path
+import time
+
+import pytest
 
 from mobe.core.domain.cells.kinds.org.document import parse_document
 from mobe.core.domain.cells.kinds.org.mesh import OrgContextMesh
 from mobe.core.domain.cells.kinds.org.store import OrgContextStore
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
-        return int(listener.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 def _document(version: int = 7, *, title: str = "Live Zenoh organization"):
@@ -39,10 +59,27 @@ residents: []
     )
 
 
-def test_real_zenoh_sessions_publish_and_query_on_isolated_port(tmp_path: Path) -> None:
-    endpoint = f"tcp/127.0.0.1:{_free_port()}"
-    source_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    receiver_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize(
+    ("source_impl", "receiver_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_real_zenoh_sessions_publish_and_query_on_isolated_port(
+    tmp_path: Path, source_impl: str, receiver_impl: str
+) -> None:
+    endpoint = free_endpoint()
+    source_transport = open_transport_session(source_impl, listen=(endpoint,))
+    try:
+        receiver_transport = open_transport_session(receiver_impl, connect=(endpoint,))
+    except BaseException:
+        source_transport.close()
+        raise
+    wait_pair_connected(source_transport, receiver_transport)
     source_store = OrgContextStore(tmp_path / "source")
     receiver_store = OrgContextStore(tmp_path / "receiver")
     source_store.adopt(_document())
@@ -74,16 +111,36 @@ def test_real_zenoh_sessions_publish_and_query_on_isolated_port(tmp_path: Path) 
         source_transport.close()
 
 
+@pytest.mark.parametrize(
+    ("a_impl", "b_impl", "receiver_impl"),
+    [
+        ("python", "python", "python"),
+        ("rust", "rust", "rust"),
+        ("python", "rust", "rust"),
+    ],
+    ids=["python", "rust", "mixed-python-rust"],
+)
 def test_real_zenoh_broadcast_query_collects_each_concrete_node(
-    tmp_path: Path,
+    tmp_path: Path, a_impl: str, b_impl: str, receiver_impl: str
 ) -> None:
-    endpoint_a = f"tcp/127.0.0.1:{_free_port()}"
-    endpoint_b = f"tcp/127.0.0.1:{_free_port()}"
-    source_a_transport = ZenohTransport(ZenohConfig(listen=(endpoint_a,)))
-    source_b_transport = ZenohTransport(ZenohConfig(listen=(endpoint_b,)))
-    receiver_transport = ZenohTransport(
-        ZenohConfig(connect=(endpoint_a, endpoint_b))
-    )
+    endpoint_a = free_endpoint()
+    endpoint_b = free_endpoint()
+    source_a_transport = open_transport_session(a_impl, listen=(endpoint_a,))
+    try:
+        source_b_transport = open_transport_session(b_impl, listen=(endpoint_b,))
+    except BaseException:
+        source_a_transport.close()
+        raise
+    try:
+        receiver_transport = open_transport_session(
+            receiver_impl, connect=(endpoint_a, endpoint_b)
+        )
+    except BaseException:
+        source_b_transport.close()
+        source_a_transport.close()
+        raise
+    wait_pair_connected(source_a_transport, receiver_transport)
+    wait_pair_connected(source_b_transport, receiver_transport)
     source_a_store = OrgContextStore(tmp_path / "source-a")
     source_b_store = OrgContextStore(tmp_path / "source-b")
     receiver_store = OrgContextStore(tmp_path / "receiver")

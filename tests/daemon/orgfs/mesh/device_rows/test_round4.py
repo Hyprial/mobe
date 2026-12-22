@@ -9,12 +9,15 @@
 #   test and the journal envelope helpers were deleted with the replicas,
 #   content purge and the journal store.  ``test_r4_c_put_broadcast`` no
 #   longer calls ``broadcast_pending``: the runtime publishes every commit.
+# - S6 slice A4 (2026-12-22): ``replicas`` opens four loopback sessions via
+#   ``open_transport_session`` on python and rust; ``test_r4_c_put_broadcast_reaches_the_receiver``
+#   also runs both mixed python/rust owner-vs-peer directions. ``state_org``
+#   tests use an in-process state harness and never open a transport session.
 """ROUND 4 device-row admission, storage-key, and purge acceptance."""
 
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
-import socket
 import time
 from pathlib import Path
 
@@ -23,12 +26,17 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Rejected
 from mobe.identity import (
     DirectoryDevice,
     directory_device_path,
     protected_directory_doc_id,
+)
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
 )
 
 from .support import ORG, Frame, Org, new_row
@@ -39,10 +47,17 @@ BOB = "bob@example"
 CAROL = "carol@example"
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
 
 
 def _eventually(action, *, timeout: float = 8.0):
@@ -76,17 +91,24 @@ def _device(owner: str, device_id: str, *, address: str) -> DirectoryDevice:
     )
 
 
-@pytest.fixture
-def replicas(tmp_path: Path):
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    transports = [
-        ZenohTransport(ZenohConfig(listen=(endpoint,))),
-        ZenohTransport(ZenohConfig(connect=(endpoint,))),
-        ZenohTransport(ZenohConfig(connect=(endpoint,))),
-        ZenohTransport(ZenohConfig(connect=(endpoint,))),
-    ]
-    # Model private sidecar admission (§7) before cold directory replication.
-    # Protected path/author/commit checks below remain real, including forgeries.
+@pytest.fixture(
+    params=[("python", "python"), ("rust", "rust")],
+    ids=["python", "rust"],
+)
+def replicas(tmp_path: Path, request: pytest.FixtureRequest):
+    owner_impl, peer_impl = request.param
+    endpoint = free_endpoint()
+    transports = []
+    try:
+        transports.append(open_transport_session(owner_impl, listen=(endpoint,)))
+        for _ in range(3):
+            peer_transport = open_transport_session(peer_impl, connect=(endpoint,))
+            transports.append(peer_transport)
+            wait_pair_connected(transports[0], peer_transport)
+    except BaseException:
+        for transport in reversed(transports):
+            transport.close()
+        raise
     device_owners = {"node-owner": f"user:{OWNER}", "node-alice": f"user:{ALICE}", "node-bob": f"user:{BOB}", "node-carol": f"user:{CAROL}"}
     owner = OrgFsRuntime(
         tmp_path / "owner", node_id="node-owner", author=f"user:{OWNER}", device_owner_hint=device_owners.get, 
@@ -102,7 +124,6 @@ def replicas(tmp_path: Path):
     actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtimes = (owner, alice, bob, carol)
     try:
-        time.sleep(0.3)
         online = {runtime.node_id for runtime in runtimes}.__contains__
         for runtime, transport in zip(runtimes, transports, strict=True):
             runtime.bind_transport(transport, supplier_online=online)
@@ -128,6 +149,17 @@ def replicas(tmp_path: Path):
             transport.close()
 
 
+@pytest.mark.parametrize(
+    "replicas",
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+    indirect=True,
+)
 def test_r4_c_put_broadcast_reaches_the_receiver(replicas) -> None:
     _tmp_path, space_id, owner, alice, _bob, _carol = replicas
     row = _device(

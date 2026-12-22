@@ -1,8 +1,16 @@
-"""Only the requesting device can commit the exact return into the bound user's history."""
+"""Only the requesting device can commit the exact return into the bound user's history.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_user_return_uses_device_transport_and_committed_receipt`` runs on
+  python, rust, and both mixed python/rust directions through
+  ``open_transport_session``.
+- ``test_retry_confirms_user_return_only_on_the_requesting_device`` runs on
+  both python and rust through ``open_transport_session``.
+- The memory-transport and fake-session unit tests never open a real session
+  and remain unchanged.
+"""
 
 from dataclasses import replace
-from ipaddress import IPv4Address
-import socket
 import time
 from types import SimpleNamespace
 
@@ -13,11 +21,27 @@ from mobe.core.domain.messaging.inbox import (
     ZenohDeliveryTransport, ZenohInboxEndpoint,
 )
 from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from mobe.kernel import canonical_agent_uri, canonical_user_uri, reply_message_id
 from tests.daemon.transport.inbox.test_zenoh_inbox_integration import (
-    _Presence, _RecordingSession, _actor_owned_sender, _port,
+    _Presence, _RecordingSession, _actor_owned_sender,
 )
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 UID = "u.ou_" + "a" * 32
@@ -43,10 +67,27 @@ def answer():
     )
 
 
-def test_user_return_uses_device_transport_and_committed_receipt(tmp_path):
-    endpoint = f"tcp/{IPv4Address(socket.INADDR_LOOPBACK)}:{_port()}"
-    left = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    right = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize(
+    ("left_impl", "right_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_user_return_uses_device_transport_and_committed_receipt(
+    tmp_path, left_impl: str, right_impl: str
+):
+    endpoint = free_endpoint()
+    left = open_transport_session(left_impl, listen=(endpoint,))
+    try:
+        right = open_transport_session(right_impl, connect=(endpoint,))
+    except BaseException:
+        left.close()
+        raise
+    wait_pair_connected(left, right)
     requester = _actor_owned_sender(
         tmp_path / "ask.db", ZenohDeliveryTransport(left, _Presence(AGENT), origin_node=HERE),
     )
@@ -77,10 +118,16 @@ def test_user_return_uses_device_transport_and_committed_receipt(tmp_path):
         left.close()
 
 
-def test_retry_confirms_user_return_only_on_the_requesting_device(tmp_path):
-    endpoint = f"tcp/{IPv4Address(socket.INADDR_LOOPBACK)}:{_port()}"
-    left = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    right = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_retry_confirms_user_return_only_on_the_requesting_device(tmp_path, impl: str):
+    endpoint = free_endpoint()
+    left = open_transport_session(impl, listen=(endpoint,))
+    try:
+        right = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        left.close()
+        raise
+    wait_pair_connected(left, right)
     receiver = InboxService(tmp_path / "recv.db", MemoryDeliveryTransport(), node_id=HERE)
     status = DeliveryStatusEndpoint(left, receiver.delivery_status, holder=HERE)
     transport = ZenohDeliveryTransport(right, _Presence(HERE), origin_node=THERE)
