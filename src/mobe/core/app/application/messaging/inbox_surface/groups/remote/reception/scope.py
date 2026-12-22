@@ -2,6 +2,8 @@
 
 The setting is an ordered root entry. Its id fences edits and pending offers.
 The generation of the entry worker is a separate constraint on each exchange.
+Configuration can choose a live peer of the same creator seat. Each request
+must independently verify its own sender.
 """
 
 from dataclasses import dataclass
@@ -108,6 +110,13 @@ def _publisher(view, device, address):
     return harnesses == {address}
 
 
+def _online_holders(app, space):
+    try:
+        return frozenset(app._require_orgfs_runtime().status(space).holders_online)
+    except (StorageError, DaemonRequestError, OSError, RuntimeError):
+        return frozenset()
+
+
 def published(app, route, address, *, incoming):
     """A complete roster and the exact authority device are required on both ends.
 
@@ -126,11 +135,7 @@ def published(app, route, address, *, incoming):
     device = route.peer if incoming else route.local
     if status != "partial" or not _publisher(view, device, address):
         return False
-    try:
-        online = app._require_orgfs_runtime().status(space).holders_online
-    except (StorageError, DaemonRequestError, OSError, RuntimeError):
-        return False
-    return route.peer["deviceId"] in online and cells.org_agents(space) == view
+    return route.peer["deviceId"] in _online_holders(app, space) and cells.org_agents(space) == view
 
 
 def _verify(app, route, address):
@@ -174,6 +179,9 @@ def configure(app, log, root, manager, *, version, org, recipient):
         if not recipient or not org or len({_authority(route) for route in routes}) != 1:
             raise PermissionError
         route = routes[0]
+        if len(routes) > 1:
+            online = _online_holders(app, route.view["spaceId"])
+            route = next((r for r in routes if r.peer["deviceId"] in online), route)
         _verify(app, route, recipient)
         target, join = _eligible(read, route, recipient)
         setting = ReceptionSetting(version, org, recipient, join, _authority(route))
