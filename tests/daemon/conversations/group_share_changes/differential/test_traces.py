@@ -3,6 +3,9 @@
 #   through the test bus to its real peer; the old share sends to a model of
 #   the same peer, which keeps a snapshot 60 s after it arrived.  Every wake
 #   compares what both handed over and which groups each peer shows.
+# - A lost notice is found only by the check, so until then the two shares may
+#   differ.  ``wake`` compares nothing, only the peers, or everything; a case
+#   says which, and from when.
 # - The cases build their groups with the store's own operations, so a plain
 #   text document, a move or a removal is what the daemon would see.
 """Fixed traces: the new share sends what the old one sent, and its peer shows the same groups."""
@@ -16,13 +19,14 @@ from typing import Any
 
 import pytest
 
-from mobe.core.domain.messaging.conversations.record.blocks import block_path
+from mobe.core.domain.messaging.conversations.record.blocks import block_path, update_blocks
 from mobe.kernel import mint_group_id
 
 from ..support import Share
 from .old_sync import OldShare
 
 VIEW_SECONDS = 60
+MISSED = "group.share_missed_change"
 
 
 class Pair:
@@ -32,6 +36,8 @@ class Pair:
         self.share, self.fs = share, share.fs
         self.old: list[tuple[str, str, list[str]]] = []
         self.seen: dict[str, float] = {}
+        self.latest: dict[str, list[str]] = {}
+        self.got: dict[str, list[str]] = {}
         self.before = OldShare(share.app, share.first.local, SimpleNamespace(send=self._old))
         self.homes: tuple[str, ...] = ()
         lookup = share.placement.read_spaces
@@ -41,6 +47,7 @@ class Pair:
         self.old.append((cid, action, list(data)))
         if action == "snapshot":
             self.seen[cid] = self.share.clock[0]
+            self.latest[cid] = list(data)
         else:
             self.seen.pop(cid, None)
         return True
@@ -53,6 +60,26 @@ class Pair:
         self.homes = (*self.homes, space)
         return space
 
+    def block_group(self, cid: str | None = None) -> str:
+        """A copy of the seated group, written as a block map in one commit."""
+
+        cid = cid or mint_group_id()
+        rows = self.share.log.read_status(self.share.cid).entries
+        lines = {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows}
+        update_blocks(self.fs, self.share.space_id, cid, lambda values: values.update(lines))
+        return cid
+
+    def silenced(self, work: Any) -> Any:
+        """*work* while the index is told nothing."""
+
+        [watch] = self.fs._document_feed.watches
+        sink = watch.sink
+        watch.sink = lambda *_args: None
+        try:
+            return work()
+        finally:
+            watch.sink = sink
+
     def text_group(self, space: str | None = None, cid: str | None = None) -> str:
         """A copy of the seated group, written as an ordinary text document."""
 
@@ -62,22 +89,35 @@ class Pair:
         self.fs.write_text(space or self.share.space_id, block_path(cid), json.dumps(values), blocks=False)
         return cid
 
-    def wake(self, seconds: float = 0) -> list[str]:
+    def wake(self, seconds: float = 0, compare: str = "all") -> list[str]:
         """One wake of each share after *seconds*; the groups the new one sent."""
 
         self.share.clock[0] += seconds
         new = self.share.sync()
+        self.got.update((cid, data) for cid, action, data in new if action == "snapshot")
         self.old.clear()
         self.before.sync()
-        assert new == self.old
-        now = self.share.clock[0]
-        assert set(self.share.second.current()) == {cid for cid, at in self.seen.items() if now - at < VIEW_SECONDS}
+        if compare == "all":
+            assert new == self.old
+        if compare in ("all", "peer"):
+            shown = set(self.share.second.current())
+            now = self.share.clock[0]
+            assert shown == {cid for cid, at in self.seen.items() if now - at < VIEW_SECONDS}
+            assert all(self.got[cid] == self.latest[cid] for cid in shown)
         return [cid for cid, _action, _data in new]
 
-    def run(self, until: float, every: float = 5) -> None:
+    def run(self, until: float, every: float = 5, compare: str = "all") -> None:
         start = self.share.clock[0]
         while self.share.clock[0] - start < until:
-            self.wake(every)
+            self.wake(every, compare)
+
+    def until_the_check(self) -> list[str]:
+        """Wakes that compare nothing, up to and with the next check; what that one sent."""
+
+        due = self.share.first.checked + 300
+        while self.share.clock[0] + 5 < due:
+            self.wake(5, compare="none")
+        return self.wake(5, compare="none")
 
 
 @pytest.fixture
@@ -122,3 +162,49 @@ def test_a_home_that_never_held_the_group_costs_no_build(pair: Pair) -> None:
     pair.share.say("two")
     assert pair.share.cid in pair.wake()
     assert len(pair.share.built()) == built
+
+
+def test_a_group_added_while_its_notice_was_lost_is_shared_from_the_check(pair: Pair) -> None:
+    cid = pair.silenced(pair.block_group)
+    assert cid not in pair.wake(5, compare="none")
+    assert cid in pair.until_the_check()
+    assert pair.share.count(MISSED) == 1
+    pair.run(120, compare="peer")
+
+
+def test_a_group_removed_while_its_notice_was_lost_stops_at_the_check(pair: Pair) -> None:
+    cid = pair.block_group()
+    pair.wake(21)
+    pair.silenced(lambda: pair.fs.remove(pair.share.space_id, block_path(cid)))
+    assert cid not in pair.until_the_check()
+    assert pair.share.count(MISSED) == 1
+    pair.run(VIEW_SECONDS, compare="none")
+    pair.run(120)
+
+
+def test_a_message_whose_notice_was_lost_is_sent_from_the_check(pair: Pair) -> None:
+    written = pair.silenced(lambda: pair.share.say("nobody is told"))
+    pair.until_the_check()
+    assert written in "".join(pair.got[pair.share.cid]) and pair.share.count(MISSED) == 1
+    pair.run(120, compare="peer")
+
+
+def test_a_group_added_during_the_check_is_not_a_miss(pair: Pair) -> None:
+    real, landed = type(pair.share.log).read_status, []
+    cid = mint_group_id()
+
+    def between(log: Any, read: str) -> Any:
+        if not landed:
+            landed.append(cid)
+            pair.share.elsewhere(lambda: pair.block_group(cid))
+        return real(log, read)
+
+    checked = pair.share.first.checked
+    while pair.share.clock[0] + 5 < checked + 300:
+        pair.wake(5, compare="none")
+    pair.share.patch.setattr(type(pair.share.log), "read_status", between)
+    pair.wake(5, compare="none")
+    assert pair.share.first.checked > checked
+    pair.share.patch.setattr(type(pair.share.log), "read_status", real)
+    assert landed and pair.share.count(MISSED) == 0
+    assert cid in pair.wake(5, compare="none")

@@ -9,6 +9,9 @@
 #   like before; its cursor did not move.
 # - The check every ``CHECK_SECONDS`` reads whole documents.  A commit that
 #   lands during it moves the counter, and the group waits for the next one.
+#   It also sets which groups are shared: a listed group takes the record it
+#   verified, an unlisted one stops without a withdraw, as the old share did.
+#   A difference is a miss only when no notice since the last wake names it.
 """Serve only live group grants. Peers keep short-lived projections, never a second authority."""
 
 from __future__ import annotations
@@ -253,11 +256,16 @@ class GroupExchange:
             self.shared.pop(cid, None)
 
     def _check(self, view):
-        """Compare every record with a full read that uses no cursor and no key log."""
+        """Compare every record and the set of shared groups with a full read that uses no cursor and no key log."""
 
         self.checked = time.monotonic()
         groups = view.groups()
-        self.good = {cid: at for cid, at in self.good.items() if cid in set(groups)}
+        listed = set(groups)
+        self.good = {cid: at for cid, at in self.good.items() if cid in listed}
+        missed, unsure = set(), set()
+        for cid in sorted(set(self.shared) - listed):
+            del self.shared[cid]
+            unsure.add(cid)
         for cid in groups:
             if self.stop.is_set():
                 return
@@ -265,13 +273,22 @@ class GroupExchange:
                 record = view.read(cid)
                 read = self.local().read_status(cid)
                 if view.is_current(cid, record) and (read if has_seat(read) else None) != record.read:
-                    self._keep(cid, view.rebuild(cid))
-                    self.app._log("warn", "conversations", "group.share_missed_change", groupId=cid)
+                    record = view.rebuild(cid)
+                    missed.add(cid)
+                current = self.shared.get(cid)
+                if cid not in self.due and current is not record.read and current != record.read:
+                    unsure.add(cid)
+                self._keep(cid, record)
                 self.good[cid] = time.monotonic()
             except FAILURES as error:
                 self.app._log("warn", "conversations", "group.share_check_failed", groupId=cid,
                               errorType=type(error).__name__,
                               sinceGoodCheckSeconds=int(time.monotonic() - self.good.get(cid, self.started)))
+        _mark, racing = view.changed(self.mark)
+        if racing is not None:
+            missed |= unsure - racing
+        for cid in sorted(missed):
+            self.app._log("warn", "conversations", "group.share_missed_change", groupId=cid)
 
     def _sync_group(self, route, pin, identity, cid, read):
         key = (cid, pin)
