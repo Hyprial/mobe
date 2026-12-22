@@ -6,7 +6,7 @@
 # Package F5 (2026-11-25): ``orgfs.space_purge`` declares the same refusal.
 """Write ``orgfs.*`` MethodSpecs (batch 4).
 
-Handlers forward to ``DaemonApplication._handle_orgfs``.  Export/import are
+Handlers forward to ``OrgPort.dispatch_orgfs``.  Export/import are
 local-owner-selector methods because their path policy needs the trusted
 local operator; the HTTP entry injects ``from`` and validates it against the
 configured principal.
@@ -27,6 +27,7 @@ from mobe.kernel import (
 )
 
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR
+from ....ports import OrgPort
 from .wire import (
     MEMBER,
     NODE,
@@ -226,14 +227,14 @@ _CHECKOUT_RESULT = _object(
 
 def _forward(
     method: str,
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     trusted_message_origin: str | None,
 ) -> JsonObject:
     from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 
     try:
-        return app._handle_orgfs(
+        return app.dispatch_orgfs(
             method, dict(params), trusted_origin=trusted_message_origin
         )
     except (DaemonRequestError, OrgFsError) as error:
@@ -251,7 +252,7 @@ def _forward(
 
 def _handler(method: str):  # noqa: ANN202 - small generated-style wrapper
     def call(
-        app: Any,
+        app: OrgPort,
         params: Mapping[str, Any],
         *,
         trusted_message_origin: str | None = None,

@@ -136,7 +136,7 @@ class _WiringServicesMixin:
 
         return operate(self, action, params)
 
-    def _ipc_top_inspect(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def inspect_top_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         from mobe.core.app.operations.top import inspect_snapshot
 
         return inspect_snapshot(snapshot)

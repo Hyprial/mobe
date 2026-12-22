@@ -2,7 +2,7 @@
 
 Decision record (org lifecycle batch 2, 2026-11-02)
 - Every handler forwards to the existing ``ipc_org_*`` entry point (or the
-  application's ``_ipc_org_publish``); no lifecycle or authorization logic is
+  application's ``publish_org_context``); no lifecycle or authorization logic is
   copied here.
 - ``org.network`` is a read (``mutates=False``, ``retry="safe"``); the other
   two are writes (``mutates=True``, ``retry="never"``).
@@ -41,6 +41,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import OrgPort
 from .membership.schemas import AUTHORITY_VIEW
 from .wire import (
     AMBIGUOUS_SPACE_DATA,
@@ -467,12 +468,12 @@ def org_repair(
 
 
 def org_publish(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    handler = getattr(app, "_ipc_org_publish", None)
+    handler = app.publish_org_context
     if handler is None:
         raise DaemonRequestError(
             ipc_errors.DAEMON_NOT_READY, "org-context publish is not wired"
