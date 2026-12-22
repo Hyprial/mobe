@@ -26,12 +26,15 @@ whole reason for dumping.
 
 from __future__ import annotations
 
+import _thread
 import faulthandler
 import os
 import queue
 import signal
 import sys
 import threading
+import time
+from contextlib import suppress
 
 #: How long teardown may take before the stall is assumed real.  Deliberately
 #: well past a healthy close (which is sub-second) and past the CLI's own ten
@@ -39,6 +42,44 @@ import threading
 STALL_SECONDS = 30.0
 
 _ENV_DISABLE = "MOBE_NO_SHUTDOWN_STALL_DUMP"
+
+EXIT_GRACE_SECONDS = 5.0
+
+_set_timer = getattr(signal, "setitimer", None)
+_REAL_TIME = getattr(signal, "ITIMER_REAL", 0)
+
+
+def guarantee_exit(code: int) -> None:
+    """End this process soon, whatever the caller's diagnostics do next.
+
+    The exit backstop calls this before it logs and dumps.  Normally it leaves
+    by itself long before ``EXIT_GRACE_SECONDS``; this is for a diagnostic that
+    never returns.  Two timers, because one cannot cover both cases:
+
+    - A raw thread calls ``os._exit(code)``.  It is not a ``threading.Thread``,
+      so it needs none of that module's locks and stays out of the thread
+      inventory the backstop logs.
+    - ``faulthandler`` keeps the interpreter lock while its write blocks, and
+      then no Python thread runs.  One second later the operating system's
+      timer ends the process by SIGALRM, which this codebase does not handle.
+      The exit code is lost, the exit is not.  Windows has no such timer, so a
+      dump that blocks inside its write can still hold the process there.
+
+    ``faulthandler.dump_traceback_later`` could also exit, but it has a single
+    slot, which ``arm_shutdown_stall_dump`` uses.
+    """
+
+    grace = EXIT_GRACE_SECONDS
+
+    def leave_after_grace() -> None:
+        time.sleep(grace)
+        os._exit(code)
+
+    with suppress(BaseException):
+        _thread.start_new_thread(leave_after_grace, ())
+    if _set_timer is not None:
+        with suppress(BaseException):
+            _set_timer(_REAL_TIME, grace + 1.0)
 
 
 def arm_shutdown_stall_dump(

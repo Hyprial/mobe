@@ -97,6 +97,8 @@ class FakeDaemon:
         self.hints: dict[str, str] = {}
         self.received_at: list[float] = []
         self.turn_delay: dict[str, float] = {}
+        self.held: dict[str, tuple[threading.Event, threading.Event]] = {}
+        self.refused: list[str] = []
         self.drop_response: dict[str, int] = {}
         self.accepted_turns: list[tuple[str, str, str | None]] = []
         self.accepted_refreshes: list[dict[str, Any]] = []
@@ -116,6 +118,12 @@ class FakeDaemon:
     def fail_next(self, method: str, code: str, times: int = 1) -> None:
         with self._lock:
             self._errors.setdefault(method, []).extend([code] * times)
+
+    def hold_next(self, method: str) -> tuple[threading.Event, threading.Event]:
+        """Stop the next request before it is checked: (it arrived, let it go on)."""
+
+        self.held[method] = gate = (threading.Event(), threading.Event())
+        return gate
 
     def clear_errors(self, method: str) -> None:
         with self._lock:
@@ -172,6 +180,9 @@ class FakeDaemon:
         params = frame.get("params") or {}
         if method in self.turn_delay:
             time.sleep(self.turn_delay[method])
+        if gate := self.held.pop(str(method), None):
+            gate[0].set()
+            gate[1].wait(10.0)
         with self._lock:
             errors = self._errors.get(method)
             code = errors.pop(0) if errors else None
@@ -184,6 +195,7 @@ class FakeDaemon:
         binding = WorkerBinding(ACTOR, SESSION_REF, self.epoch)
         inner = wire["params"].get("request")
         if wire["params"] != binding.envelope(inner):
+            self.refused.append(str(method))
             return _error(request_id, "STALE_SESSION")
         try:
             bound_request(inner, binding)
