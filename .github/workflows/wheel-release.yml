@@ -1,7 +1,15 @@
 name: wheel-release
-run-name: wheel-release ${{ inputs.track }} ${{ inputs.sha }} dry_run=${{ inputs.dry_run }}
+run-name: ${{ github.event_name == 'pull_request' && 'Verify locked wheel dependencies' || format('wheel-release {0} {1} dry_run={2}', inputs.track, inputs.sha, inputs.dry_run) }}
 
 on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - src/mobe/gui_build_hook.py
+      - scripts/build/locked_dependencies.py
+      - .github/workflows/wheel-release.yml
   workflow_dispatch:
     inputs:
       track:
@@ -41,8 +49,8 @@ permissions:
   contents: read
 
 env:
-  SOURCE_SHA: ${{ inputs.sha }}
-  MOBE_RELEASE_TRACK: ${{ inputs.track }}
+  SOURCE_SHA: ${{ inputs.sha || github.sha }}
+  MOBE_RELEASE_TRACK: ${{ inputs.track || 'internal' }}
   STAGED_MANIFEST_SHA256: ${{ inputs.staged_manifest_sha256 }}
   RELEASE_MANIFEST: ${{ inputs.release_manifest }}
   UV_VERSION: "0.11.7"
@@ -50,7 +58,7 @@ env:
 
 jobs:
   admit:
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
@@ -84,7 +92,9 @@ jobs:
 
   build:
     needs: admit
-    if: github.ref == 'refs/heads/dev' && inputs.dry_run
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'pull_request' ||
+      (needs.admit.result == 'success' && github.ref == 'refs/heads/dev' && inputs.dry_run)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -113,7 +123,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
@@ -157,6 +167,11 @@ jobs:
           EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
         run: |
           set -eu
+          source_root="$PWD"
+          if [[ -z "$EXPECTED_VERSION" ]]; then
+            base_version=$(git show "${SOURCE_SHA}:VERSION")
+            export EXPECTED_VERSION="${base_version}+g${SOURCE_SHA:0:7}"
+          fi
           cd "$RUNNER_TEMP"
           uv venv --python 3.12 wheel-smoke
           bin=wheel-smoke/bin
@@ -167,10 +182,13 @@ jobs:
           fi
           wheels=(wheels/*.whl)
           test "${#wheels[@]}" = 1
-          uv pip install --python "$venv_python" "${wheels[0]}"
+          uv pip install --python "$venv_python" --only-binary :all: "${wheels[0]}"
           "$venv_python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
-          MOBE_HOME="$RUNNER_TEMP/smoke-home" "$bin/mobe" version --json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" wheels wheels --source-sha "$SOURCE_SHA"
+          "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" installed
+          MOBE_HOME="$RUNNER_TEMP/smoke-home" MOBE_NETWORK_ISOLATED=1 "$bin/mobe" version --json
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wheel-part-${{ matrix.slug }}
           overwrite: true
@@ -180,6 +198,7 @@ jobs:
 
   stage:
     needs: [admit, build]
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -188,6 +207,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -201,6 +221,8 @@ jobs:
       - name: Verify five native wheels and record their digests
         run: |
           uv run --no-project --python 3.12 python scripts/ci/verify_tailcat_wheels.py "$RUNNER_TEMP/wheels"
+          uv run --no-project --with packaging --python 3.12 python scripts/build/locked_dependencies.py \
+            wheels "$RUNNER_TEMP/wheels" --source-sha "$SOURCE_SHA"
           uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py make-manifest "$RUNNER_TEMP/wheels"
       - name: Check third-party notices ship inside every wheel
         run: |
@@ -231,7 +253,7 @@ jobs:
 
   publish:
     needs: admit
-    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -268,6 +290,8 @@ jobs:
             test "$(git rev-parse "refs/tags/v${BASE_VERSION}^{commit}")" = "$SOURCE_SHA"
           fi
           uv run --no-project --python 3.12 python scripts/ci/verify_tailcat_wheels.py "$RUNNER_TEMP/wheels"
+          uv run --no-project --with packaging --python 3.12 python scripts/build/locked_dependencies.py \
+            wheels "$RUNNER_TEMP/wheels" --source-sha "$SOURCE_SHA"
       - name: Verify the bound release manifest before any write
         if: inputs.release_manifest != ''
         env:

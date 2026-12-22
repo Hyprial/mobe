@@ -100,12 +100,30 @@ def test_release_builds_five_native_platforms_and_promotes_verified_artifact():
         assert writer.index("check-bound-manifest") < writer.index(script)
 
 
+def test_dependency_pr_runs_native_builds_without_staging_or_publication():
+    flow = yaml.safe_load((ROOT / ".github/workflows/wheel-release.yml").read_text())
+    trigger = flow[True]["pull_request"]
+    assert trigger["branches"] == ["dev"]
+    assert {"uv.lock", "pyproject.toml"} <= set(trigger["paths"])
+    assert flow["permissions"] == {"contents": "read"}
+    jobs = flow["jobs"]
+    build = jobs["build"]
+    assert "!cancelled()" in build["if"] and "github.event_name == 'pull_request'" in build["if"]
+    assert "permissions" not in build
+    dispatch = "github.event_name == 'workflow_dispatch'"
+    for job in ("admit", "stage", "publish"):
+        assert dispatch in jobs[job]["if"]
+    upload, = (step for step in build["steps"] if "actions/upload-artifact@" in step.get("uses", ""))
+    assert upload["if"] == dispatch
+
+
 @pytest.mark.parametrize(("runner_os", "interpreter"), [
     ("Windows", "wheel-smoke/Scripts/python.exe"),
     ("Linux", "wheel-smoke/bin/python"),
     ("macOS", "wheel-smoke/bin/python"),
 ])
-def test_wheel_smoke_uses_the_native_venv_python(runner_os, interpreter, monkeypatch, tmp_path):
+@pytest.mark.parametrize("install_rc", [0, 1])
+def test_wheel_smoke_uses_the_native_venv_python(runner_os, interpreter, install_rc, monkeypatch, tmp_path):
     jobs = yaml.safe_load((ROOT / ".github/workflows/wheel-release.yml").read_text())["jobs"]
     smoke_step, = (
         step["run"] for step in jobs["build"]["steps"]
@@ -116,23 +134,32 @@ def test_wheel_smoke_uses_the_native_venv_python(runner_os, interpreter, monkeyp
     (wheels / "mobe.whl").touch()
     monkeypatch.setenv("RUNNER_OS", runner_os)
     monkeypatch.setenv("RUNNER_TEMP", ".")
+    monkeypatch.setenv("EXPECTED_VERSION", "1.2.3")
+    monkeypatch.setenv("SOURCE_SHA", SHA)
     bin_dir = interpreter.rsplit("/", 1)[0]
     stubs = f"""
 uv() {{
     if [[ "$1" == pip ]]; then
         printf 'install %s\\n' "$4"
-        [[ "$4" == "{interpreter}" ]] || return 2
+        [[ "$4" == "{interpreter}" && "$5 $6" == "--only-binary :all:" ]] || return 2
+        return {install_rc}
     fi
 }}
-function {interpreter} {{ printf 'probe %s\\n' "$1"; }}
+function {interpreter} {{ printf 'probe %s %s\\n' "$1" "${{2##*/}}"; }}
 function {bin_dir}/mobe {{ printf 'mobe %s\\n' "$*"; }}
 """
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", stubs + smoke_step],
         cwd=tmp_path, capture_output=True, text=True, timeout=10,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.splitlines() == [f"install {interpreter}", "probe -I", "mobe version --json"]
+    assert result.returncode == install_rc, result.stdout + result.stderr
+    expected = [f"install {interpreter}"]
+    if install_rc == 0:
+        expected.extend([
+            "probe -I -c", "probe -I locked_dependencies.py",
+            "probe -I locked_dependencies.py", "mobe version --json",
+        ])
+    assert result.stdout.splitlines() == expected
 
 
 @pytest.fixture
