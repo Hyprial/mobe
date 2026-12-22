@@ -12,7 +12,7 @@ from mobe.core.domain.cells.kinds.org.network import member_agents
 from mobe.core.domain.cells.org_agents import AgentCell, SpaceAgents, SpaceBinding
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from tests.daemon.cells.org_agents.test_agent_view import agent, mint_agent_id
-from tests.daemon.cells.org_agents.test_space_bindings import BOB
+from tests.daemon.cells.org_agents.test_space_bindings import BOB, EVE
 from tests.daemon.org_membership.reads.test_member_directory import DirectoryFacade
 from tests.daemon.orgfs.coordinator.support import OWNER
 
@@ -198,6 +198,15 @@ def test_departed_members_document_does_not_keep_another_members_directory_parti
     assert directory.result() == ({agent_id: "helper"}, "partial")
     directory.fs.active_users.clear()
     assert directory.result() == ({agent_id: "helper"}, "ok")
+
+
+def test_a_departed_members_cells_do_not_count(directory):
+    shared, left_behind = mint_agent_id(), mint_agent_id()
+    directory.snapshot = replace(directory.snapshot, ambiguous=frozenset({shared}), cells=(
+        cell_row(shared, atomic=True), cell_row(shared, atomic=True, writer=EVE),
+        cell_row(left_behind, atomic=True, writer=EVE),
+    ))
+    assert directory.result() == ({shared: "helper"}, "ok")
 
 
 def test_member_removal_affects_only_the_organization_they_left(directory, monkeypatch):
