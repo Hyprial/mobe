@@ -8,43 +8,42 @@ peer the session did not dial before, through the declarations the caller
 already holds -- not that a new tuple was stored.
 
 Decision record (S6 slice A1, 2026-12-22): behavioural reconfigure tests run on
-both python and rust through ``build_native_transport`` wrapped in
-``TransportSessionAuthority`` (as in ``tests/daemon/transport/parity``), using
-contract ``KeySpace`` families where the original test used ad-hoc ``reconf/*``
-keys.  Tests that replace ``_session`` or monkeypatch ``zenoh.open``/``_replay``
-stay Python-only with markers naming the gap.
+both python and rust through ``open_transport_session`` (wrapping
+``build_native_transport`` in ``TransportSessionAuthority``), using contract
+``KeySpace`` families where the original test used ad-hoc ``reconf/*`` keys.
+
+Python-only tests in this file (no Rust factory/replay-injection seam from Python):
+- test_a_close_that_raises_after_closing_is_still_replaced: replaces private _session with _FakeSession and monkeypatches zenoh.open.
+- test_both_opens_failing_never_keeps_the_closed_session: replaces private _session and monkeypatches zenoh.open to fail both opens.
+- test_a_failed_replay_still_clears_rebuilding: monkeypatches private ZenohTransport._replay and asserts private _rebuilding.
+- test_a_publish_on_a_closed_session_reopens_and_retries_once: injects private _session with put_error and monkeypatches zenoh.open.
+- test_concurrent_publishes_reopen_the_dead_session_once: injects private _session=_AlwaysClosedSession and monkeypatches zenoh.open to count opens.
+- test_a_declare_on_a_closed_session_reopens_and_retries_once: injects private _session with declare_error and monkeypatches zenoh.open.
+- test_a_degraded_session_recovers_without_a_terminal_attempt: mutates private _session/_replay/_emit_diagnostic/_DEGRADED_RECOVERY_* and monkeypatches zenoh.open.
+- test_recovery_and_redial_never_install_two_sessions: mutates private _session/_DEGRADED_RECOVERY_* and monkeypatches zenoh.open to synchronize recovery with redial.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import closing
-from dataclasses import replace
-from functools import cache
 import socket
 import time
 
 import pytest
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
-from mobe.core.edge.adapters.transport.transport.native.loader import (
-    RustBindingUnavailable,
-    load_rust_transport,
-)
-from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 from tests.support.runtime.native_transport import warm_native_transport_runtime
-
-_AUTHORITY_OPTIONS = {
-    "actor_host_fallback": standalone_actor_host_registry,
-    "scheduler_factory": create_generation_scheduler,
-}
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    open_transport_session,
+    require_transport_impl,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -57,50 +56,9 @@ def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
-@cache
-def _default_config():
-    with closing(build_native_transport(None, implementation="python")) as native:
-        return native.config
-
-
-def _open_session(
-    impl: str,
-    *,
-    listen: tuple[str, ...] = (),
-    connect: tuple[str, ...] = (),
-) -> TransportSessionAuthority:
-    native = build_native_transport(
-        replace(_default_config(), listen=listen, connect=connect),
-        implementation=impl,
-    )
-    try:
-        session = TransportSessionAuthority(native, **_AUTHORITY_OPTIONS)
-    except BaseException:
-        native.close()
-        raise
-    expected = "RustTransport" if impl == "rust" else "PythonTransport"
-    reported = session.transport_info()["impl"]
-    if type(native).__name__ != expected or reported != impl:
-        session.close()
-        pytest.fail(
-            f"a {impl} session was requested; built {type(native).__name__}, "
-            f"transport_info reports {reported}"
-        )
-    return session
-
-
-@pytest.fixture(params=("python", "rust"))
+@pytest.fixture(params=IMPLEMENTATIONS)
 def impl(request: pytest.FixtureRequest) -> str:
-    value = request.param
-    if value == "rust":
-        try:
-            load_rust_transport()
-        except RustBindingUnavailable as error:
-            pytest.fail(
-                f"the rust case needs the compiled transport binding: {error}",
-                pytrace=False,
-            )
-    return value
+    return require_transport_impl(request.param)
 
 
 def _endpoint() -> str:
@@ -126,9 +84,9 @@ def pair(impl: str) -> Iterator[tuple[TransportSessionAuthority, TransportSessio
     """A (dials nobody) and B (listening on b): not connected to each other."""
 
     a_listen, b_listen = _endpoint(), _endpoint()
-    a = _open_session(impl, listen=(a_listen,))
+    a = open_transport_session(impl, listen=(a_listen,))
     try:
-        b = _open_session(impl, listen=(b_listen,))
+        b = open_transport_session(impl, listen=(b_listen,))
     except BaseException:
         a.close()
         raise
@@ -286,13 +244,6 @@ class _FakeToken:
         return None
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: replaces private _session with _FakeSession and monkeypatches "
-        "zenoh.open; Rust SessionOwner has no Python factory seam"
-    ),
-)
 def test_a_close_that_raises_after_closing_is_still_replaced(monkeypatch) -> None:
     """zenoh 1.9 close can close the session and then raise; the rebuild must
     still open a new session instead of keeping the dead one."""
@@ -313,13 +264,6 @@ def test_a_close_that_raises_after_closing_is_still_replaced(monkeypatch) -> Non
         a.close()
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: replaces private _session and monkeypatches zenoh.open to fail "
-        "both opens; Rust SessionOwner has no Python factory seam"
-    ),
-)
 def test_both_opens_failing_never_keeps_the_closed_session(monkeypatch) -> None:
     """If candidate and fallback opens both fail, the transport must not keep a
     closed session as its authority; it degrades and retries with a bound."""
@@ -345,13 +289,6 @@ def test_both_opens_failing_never_keeps_the_closed_session(monkeypatch) -> None:
         a.close()
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: monkeypatches private ZenohTransport._replay and asserts private "
-        "_rebuilding; Rust SessionOwner replay is internal to Rust"
-    ),
-)
 def test_a_failed_replay_still_clears_rebuilding(python_pair, monkeypatch) -> None:
     """Replay runs inside the rebuild gate; an exception there must not leave
     every caller waiting forever."""
@@ -370,13 +307,6 @@ def test_a_failed_replay_still_clears_rebuilding(python_pair, monkeypatch) -> No
     a.declare_liveliness("probe/after-boom")
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: injects private _session with put_error and monkeypatches "
-        "zenoh.open; Rust SessionOwner has no Python session-injection seam"
-    ),
-)
 def test_a_publish_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> None:
     a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
     original = a._session
@@ -398,13 +328,6 @@ class _AlwaysClosedSession(_FakeSession):
         raise RuntimeError("ZError: session closed")
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: injects private _session=_AlwaysClosedSession and monkeypatches "
-        "zenoh.open to count opens; Rust SessionOwner has no Python factory seam"
-    ),
-)
 def test_concurrent_publishes_reopen_the_dead_session_once(monkeypatch) -> None:
     import threading
 
@@ -446,13 +369,6 @@ def test_concurrent_publishes_reopen_the_dead_session_once(monkeypatch) -> None:
         a.close()
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: injects private _session with declare_error and monkeypatches "
-        "zenoh.open; Rust SessionOwner has no Python session-injection seam"
-    ),
-)
 def test_a_declare_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> None:
     a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
     original = a._session
@@ -470,14 +386,6 @@ def test_a_declare_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> 
         a.close()
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: mutates private _session/_replay/_emit_diagnostic/"
-        "_DEGRADED_RECOVERY_* and monkeypatches zenoh.open; Rust SessionOwner has no "
-        "Python recovery-clock/factory seam"
-    ),
-)
 def test_a_degraded_session_recovers_without_a_terminal_attempt(monkeypatch) -> None:
     import time
 
@@ -525,14 +433,6 @@ def test_a_degraded_session_recovers_without_a_terminal_attempt(monkeypatch) -> 
         a.close()
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: mutates private _session/_DEGRADED_RECOVERY_* and monkeypatches "
-        "zenoh.open to synchronize recovery with redial; Rust SessionOwner has no "
-        "Python factory seam"
-    ),
-)
 def test_recovery_and_redial_never_install_two_sessions(monkeypatch) -> None:
     import threading
     import time

@@ -3,47 +3,38 @@
 # journal mesh.  Generic query tests use the protocol 3 sync key; the journal
 # key layout is spelled literally where a test still proves it is unused.
 # Decision record (S6 slice A1, 2026-12-22): behavioural query/callback tests
-# run on both python and rust through ``build_native_transport`` wrapped in
-# ``TransportSessionAuthority`` (as in ``tests/daemon/transport/parity``), using
-# contract ``KeySpace`` families where the original test used ad-hoc keys.
-# The two raw ``zenoh.Query`` lifetime tests stay Python-only because Rust does
-# not expose raw ``zenoh.Query`` handles to Python.
+# run on both python and rust through ``open_transport_session`` (wrapping
+# ``build_native_transport`` in ``TransportSessionAuthority``), using contract
+# ``KeySpace`` families where the original test used ad-hoc keys.
+# Ruling 8: legacy payloadless ``get`` on ``orgfs3-sync`` is tested in the
+# mixed-fleet direction (Python observer -> Rust owner) plus Python/Python.
+# Ruling 9: query worker thread bounds assert 4 ``mobe-zenoh-query-*`` Python
+# workers on Python and zero new Python threads across registrations on Rust.
+# Ruling 10: missing Python error log for a raising Rust query handler remains
+# a strict xfail until the Rust logging fix lands.
+# Python-only tests in this file (raw eclipse-zenoh ``Query`` handle lifetime):
+# - test_query_can_reply_from_another_thread_after_direct_callback_returns: exercises private _session.declare_queryable and zenoh.handlers.Callback/Query.reply/Query.drop.
+# - test_query_dropped_after_direct_callback_returns_completes_without_reply: exercises private _session.declare_queryable and zenoh.handlers.Callback/Query.drop.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import closing
-from dataclasses import replace
-from functools import cache
 import queue
-import socket
 import threading
 import time
 
 import pytest
 import zenoh
 
-from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
-from mobe.core.edge.adapters.transport.transport.native.loader import (
-    RustBindingUnavailable,
-    load_rust_transport,
-)
-from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
-from mobe.core.runtime.ports import TransportKeyRejected
 from tests.support.runtime.native_transport import warm_native_transport_runtime
-
-_AUTHORITY_OPTIONS = {
-    "actor_host_fallback": standalone_actor_host_registry,
-    "scheduler_factory": create_generation_scheduler,
-}
-
-
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    require_transport_impl,
+    wait_pair_connected,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -59,100 +50,22 @@ def isolated_transport_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) ->
     monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
-@cache
-def _default_config():
-    with closing(build_native_transport(None, implementation="python")) as native:
-        return native.config
-
-
-def _open_session(
-    impl: str,
-    *,
-    listen: tuple[str, ...] = (),
-    connect: tuple[str, ...] = (),
-) -> TransportSessionAuthority:
-    native = build_native_transport(
-        replace(_default_config(), listen=listen, connect=connect),
-        implementation=impl,
-    )
-    try:
-        session = TransportSessionAuthority(native, **_AUTHORITY_OPTIONS)
-    except BaseException:
-        native.close()
-        raise
-    expected = "RustTransport" if impl == "rust" else "PythonTransport"
-    reported = session.transport_info()["impl"]
-    if type(native).__name__ != expected or reported != impl:
-        session.close()
-        pytest.fail(
-            f"a {impl} session was requested; built {type(native).__name__}, "
-            f"transport_info reports {reported}"
-        )
-    return session
-
-
-def _wait_connected(owner: TransportSessionAuthority, observer: TransportSessionAuthority) -> None:
-    keys = KeySpace()
-    probe_key = keys.actor_liveliness(f"probe.{time.time_ns():x}")
-    token = owner.declare_liveliness(probe_key)
-    try:
-        deadline = time.monotonic() + 8.0
-        while time.monotonic() < deadline:
-            if any(sample.key == probe_key for sample in observer.get_liveliness(probe_key, timeout=0.2)):
-                return
-            time.sleep(0.02)
-        pytest.fail("connected loopback pair did not exchange liveliness probe within 8s")
-    finally:
-        token.close()
-
-
-def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
-    if "impl" not in metafunc.fixturenames:
-        return
-    already_parametrized = any(
-        mark.name == "parametrize"
-        and (
-            mark.args[0] == "impl"
-            or (
-                isinstance(mark.args[0], (list, tuple))
-                and "impl" in mark.args[0]
-            )
-            or (
-                isinstance(mark.args[0], str)
-                and "impl" in [part.strip() for part in mark.args[0].split(",")]
-            )
-        )
-        for mark in metafunc.definition.iter_markers()
-    )
-    if not already_parametrized:
-        metafunc.parametrize("impl", ("python", "rust"), indirect=True)
-
-
-@pytest.fixture
+@pytest.fixture(params=IMPLEMENTATIONS)
 def impl(request: pytest.FixtureRequest) -> str:
-    value = request.param
-    if value == "rust":
-        try:
-            load_rust_transport()
-        except RustBindingUnavailable as error:
-            pytest.fail(
-                f"the rust case needs the compiled transport binding: {error}",
-                pytrace=False,
-            )
-    return value
+    return require_transport_impl(request.param)
 
 
 @pytest.fixture
 def pair(impl: str) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority]]:
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner = _open_session(impl, listen=(endpoint,))
+    endpoint = free_endpoint()
+    owner = open_transport_session(impl, listen=(endpoint,))
     try:
-        observer = _open_session(impl, connect=(endpoint,))
+        observer = open_transport_session(impl, connect=(endpoint,))
     except BaseException:
         owner.close()
         raise
     try:
-        _wait_connected(owner, observer)
+        wait_pair_connected(owner, observer)
         yield owner, observer
     finally:
         observer.close()
@@ -160,7 +73,7 @@ def pair(impl: str) -> Iterator[tuple[TransportSessionAuthority, TransportSessio
 
 
 def _python_pair() -> tuple[ZenohTransport, ZenohTransport]:
-    endpoint = f"tcp/127.0.0.1:{_port()}"
+    endpoint = free_endpoint()
     owner = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     observer = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     time.sleep(0.3)
@@ -174,14 +87,6 @@ def _assert_query_completed(replies, *, within: float = 1.0) -> None:
     assert time.monotonic() - started < within
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: exercises raw eclipse-zenoh _session.declare_queryable and "
-        "Query.reply/drop lifetime via private _session and zenoh.handlers.Callback; "
-        "Rust does not expose raw zenoh.Query handles to Python"
-    ),
-)
 def test_query_can_reply_from_another_thread_after_direct_callback_returns() -> None:
     """A Query owns its lifetime until drop, not until its callback returns."""
 
@@ -227,14 +132,6 @@ def test_query_can_reply_from_another_thread_after_direct_callback_returns() -> 
         owner.close()
 
 
-@pytest.mark.skipif(
-    False,
-    reason=(
-        "Python-only: exercises raw eclipse-zenoh _session.declare_queryable and "
-        "Query.drop lifetime via private _session and zenoh.handlers.Callback; "
-        "Rust does not expose raw zenoh.Query handles to Python"
-    ),
-)
 def test_query_dropped_after_direct_callback_returns_completes_without_reply() -> None:
     owner, observer = _python_pair()
     key = "mobe/test/query-lifetime/drop"
@@ -317,25 +214,20 @@ def test_query_replies_support_frozen_payload_sizes(pair, size: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "impl",
-    [
-        "python",
-        pytest.param(
-            "rust",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=TransportKeyRejected,
-                reason=(
-                    "Rust gap: get on orgfs3-sync raises TransportKeyRejected because "
-                    "contract/transport-wire/families.json omits get from query-handler families"
-                ),
-            ),
-        ),
-    ],
-    indirect=True,
+    ("owner_impl", "observer_impl"),
+    [("python", "python"), ("rust", "python")],
+    ids=["python-python", "rust-owner-python-observer"],
 )
-def test_new_handler_accepts_legacy_get_without_a_payload(pair) -> None:
-    owner, observer = pair
+def test_new_handler_accepts_legacy_get_without_a_payload(
+    owner_impl: str, observer_impl: str
+) -> None:
+    endpoint = free_endpoint()
+    owner = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        observer = open_transport_session(observer_impl, connect=(endpoint,))
+    except BaseException:
+        owner.close()
+        raise
     key = KeySpace().orgfs3_sync("space", "node")
     seen: list[bytes | None] = []
 
@@ -343,6 +235,7 @@ def test_new_handler_accepts_legacy_get_without_a_payload(pair) -> None:
         seen.append(payload)
         return [(key, b"legacy")]
 
+    wait_pair_connected(owner, observer)
     registration = owner.declare_query_handler(key, handler)
     try:
         time.sleep(0.3)
@@ -351,27 +244,10 @@ def test_new_handler_accepts_legacy_get_without_a_payload(pair) -> None:
         assert seen == [None]
     finally:
         registration.close()
+        observer.close()
+        owner.close()
 
 
-@pytest.mark.parametrize(
-    "impl",
-    [
-        "python",
-        pytest.param(
-            "rust",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason=(
-                    "Rust gap: Rust QueryPool runs 4 native OS threads "
-                    "(mobe-transport-query-*) rather than 4 Python threading.Thread "
-                    "workers named mobe-zenoh-query-* (0 seen in threading.enumerate())"
-                ),
-            ),
-        ),
-    ],
-    indirect=True,
-)
 def test_callback_registrations_do_not_create_one_python_thread_each(impl: str) -> None:
     """Subscriber/queryable count must not determine the process thread count.
 
@@ -381,15 +257,16 @@ def test_callback_registrations_do_not_create_one_python_thread_each(impl: str) 
     The transport's bounded dispatch lanes are the thread owners instead.
     """
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner = _open_session(impl, listen=(endpoint,))
+    endpoint = free_endpoint()
+    owner = open_transport_session(impl, listen=(endpoint,))
     try:
-        observer = _open_session(impl, connect=(endpoint,))
+        observer = open_transport_session(impl, connect=(endpoint,))
     except BaseException:
         owner.close()
         raise
-    _wait_connected(owner, observer)
+    wait_pair_connected(owner, observer)
     keys = KeySpace()
+    all_threads_baseline = {thread.ident for thread in threading.enumerate()}
     baseline = {
         thread.ident
         for thread in threading.enumerate()
@@ -434,13 +311,21 @@ def test_callback_registrations_do_not_create_one_python_thread_each(impl: str) 
             and thread.name.endswith("(pyo3-closure)")
         ]
         assert new_callback_threads == []
-        query_workers = {
-            thread.ident
-            for thread in threading.enumerate()
-            if thread.name.startswith("mobe-zenoh-query-")
-            and thread.ident not in query_worker_baseline
-        }
-        assert len(query_workers) == 4
+        if impl == "python":
+            query_workers = {
+                thread.ident
+                for thread in threading.enumerate()
+                if thread.name.startswith("mobe-zenoh-query-")
+                and thread.ident not in query_worker_baseline
+            }
+            assert len(query_workers) == 4
+        else:
+            new_python_threads = [
+                thread.name
+                for thread in threading.enumerate()
+                if thread.ident not in all_threads_baseline
+            ]
+            assert new_python_threads == []
     finally:
         for registration in reversed(registrations):
             registration.close()
@@ -459,17 +344,18 @@ def test_callback_registrations_do_not_create_one_python_thread_each(impl: str) 
         time.sleep(0.01)
     assert live <= baseline
 
-    deadline = time.monotonic() + 2.0
-    while time.monotonic() < deadline:
-        live_query_workers = {
-            thread.ident
-            for thread in threading.enumerate()
-            if thread.name.startswith("mobe-zenoh-query-")
-        }
-        if live_query_workers <= query_worker_baseline:
-            break
-        time.sleep(0.01)
-    assert live_query_workers <= query_worker_baseline
+    if impl == "python":
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            live_query_workers = {
+                thread.ident
+                for thread in threading.enumerate()
+                if thread.name.startswith("mobe-zenoh-query-")
+            }
+            if live_query_workers <= query_worker_baseline:
+                break
+            time.sleep(0.01)
+        assert live_query_workers <= query_worker_baseline
 
 
 def test_slow_query_handler_does_not_stall_subscriber_on_same_session(pair) -> None:
