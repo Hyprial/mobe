@@ -31,7 +31,7 @@ from mobe.core.edge.adapters.transport.transport import (
     LivelinessDirectory,
     TransportSample,
 )
-from mobe.core.edge.adapters.transport.transport.zenoh import presence as presence_module
+from mobe.core.edge.adapters.transport.transport.presence import directory as presence_module
 
 
 RECIPIENT = "agent:owner:node-b:worker"

@@ -211,6 +211,10 @@ class TransportControl(Protocol):
     def on_rebuild_complete(self, hook: Callable[[], None]) -> Callable[[], None]: ...
 
 
+class ControlledTransportSession(TransportSession, TransportControl, Protocol):
+    """Session operations and control for consumers that register rebuild hooks."""
+
+
 @runtime_checkable
 class PresenceView(Protocol):
     def actor_online(self, actor: str) -> bool: ...
@@ -219,6 +223,7 @@ class PresenceView(Protocol):
 
 
 __all__ = [
+    "ControlledTransportSession",
     "NativeTransport",
     "PresenceView",
     "Registration",

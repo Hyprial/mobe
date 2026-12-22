@@ -1,6 +1,6 @@
 # zenoh 搬进 Rust：会话、断线恢复与会话管理
 
-当前状态：部分实现（#1610；S4b 已对齐运行设置，默认实现切换待完成；未实现：S5 调用方切换、S6 测试与脚本、S7 与 S4c 删除 Python 实现）
+当前状态：部分实现（#1610；S4b 已对齐运行设置，S5a 已移动 presence 并切换指定调用方；默认实现切换待完成；未实现：S5b wiring 拆分及剩余调用方、S6 测试与脚本、S7 与 S4c 删除 Python 实现）
 
 #1556（父议题 #1555）· 2026-12-20（2026-12-21 按评审修订）· 已批准 · [决策](../reference/decisions.md#d-zenoh-rust)
 
@@ -189,7 +189,7 @@ authority 本身对外的控制面，今天按 `getattr` 取用：`session_healt
 - `transport/native/`：`loader.py`（2.2 节）、`selection.py`（2.6 节）、`adapter.py`（实现 `NativeTransport`，只做类型转换）、`python_impl.py`（N3 删除）。`transport/transport/` 已有 7 个直接文件（结构门禁上限），新文件一律放子目录；presence 移出后放 `transport/transport/presence/`。
 - `TransportSessionAuthority` 只把原生对象的类型从 `ZenohTransport` 改为 `NativeTransport`，并声明实现 `TransportControl`。它今天继承的 `SessionRecoveryMixin`（`session_recovery.py:115-161`：`session_health`、`set_endpoint_peers`、`link_diagnostic_counters`、`_recovery_allowed`、`_replay_declarations`）不含 zenoh 调用，S4 把它留在 `session_recovery.py`（改为调用 `NativeTransport` 的方法，`_replay_declarations` 传代数参数），没有新建 `session_control.py`。该文件里的原生侧代码（`TransportRecoveryMixin`、`reopen_native_once`、`rebuild_failure` 等，只被 `zenoh/transport.py` 使用）随 S7 删除，会话控制部分保留。
 - 调用方（S5）：`status/refresh.py`、`netendpoints/forwarding.py`、`messaging/maintenance.py`、`wiring/transport.py`、OrgFS `composition/directory.py` 与 `sync/space.py`、`org/mesh.py` 改为按 `TransportControl` 取用，不再用 `getattr` 或 `isinstance`。
-- presence（`zenoh/presence.py`）只用端口方法，S5 把它移到 `transport/transport/presence/directory.py`。
+- S5a 将 presence 移到 `transport/transport/presence/directory.py`，并保留 `transport.transport` 的 `LivelinessDirectory` 导出。状态、维护、转发、OrgFS 和 org mesh 经端口调用。org mesh 的订阅回调统一进入原有的 actor 与 effect lane。S5b 负责 `wiring/transport.py`。
 
 迁移表：
 
