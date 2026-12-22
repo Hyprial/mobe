@@ -185,6 +185,7 @@ _STARTUP_BOUNDARIES: dict[str, str] = {
     ),
     "_schedule_maintenance": "see _start_maintenance_scheduler",
     "_scheduled_maintenance": "see _start_maintenance_scheduler",
+    "_exit_process": "the final process exit port; it does not emit startup events",
     "_clock": (
         "injected monotonic clock callable used by SessionRoute expiry; "
         "it is not a DaemonApplication method or startup event emitter"
@@ -258,6 +259,10 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "a teardown step failed while shutting down; the launch report must "
         "name the startup step that failed (daemon.start.failed carries the "
         "phase), not the cleanup noise after it"
+    ),
+    "daemon.close.incomplete": (
+        "summarizes incomplete teardown after its per-step diagnostic events; "
+        "it is not the cause of a startup failure"
     ),
     "daemon.exit.forced": (
         "the exit backstop fired because the process would not leave after "

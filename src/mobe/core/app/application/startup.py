@@ -383,13 +383,17 @@ class _StartupMixin:
                                 errorType=type(error).__name__, error=str(error)[:500],
                             )
                             close_errors += (error,)
-                        if close_final or not process_exit_owned(self):
+                        if close_final:
+                            break
+                        if not process_exit_owned(self) and not (
+                            close_errors and not run_failed
+                            and exit_guards_wanted(self) and self.stop_policy.deliberate
+                        ):
                             break
                         close_final = True
                 finally:
                     self._shutdown_completed_steps = None
-                run_failed = run_failed or bool(close_errors)
-                if run_failed:
+                if run_failed or close_errors:
                     self._wait_before_relaunch()
             finally:
                 # Replace the broad close deadline with the final exit grace,
@@ -397,7 +401,8 @@ class _StartupMixin:
                 self._arm_exit_backstop()
                 try:
                     shutdown_errors = self._finish_shutdown_and_leave(
-                        previous_handlers, owned=close_final, failed=run_failed
+                        previous_handlers, owned=close_final, failed=run_failed,
+                        close_incomplete=bool(close_errors),
                     )
                     shutdown_errors = close_errors + shutdown_errors
                 finally:

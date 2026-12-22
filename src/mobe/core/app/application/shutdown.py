@@ -19,7 +19,7 @@ from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
 )
 from mobe.core.app.bootstrap.exit_independence import (
-    do_not_exit,
+    EXIT_CLEAN,
     exit_guards_wanted,
     finish_shutdown,
     process_exit_owned,
@@ -104,7 +104,8 @@ class _ShutdownMixin:
         return self.stop_policy.reason
 
     def _finish_shutdown_and_leave(
-        self, previous_handlers: Any, *, owned: bool | None = None, failed: bool = False
+        self, previous_handlers: Any, *, owned: bool | None = None,
+        failed: bool = False, close_incomplete: bool = False,
     ) -> tuple[BaseException, ...]:
         """Discharge the last obligations, record who is still here, then go.
 
@@ -138,8 +139,9 @@ class _ShutdownMixin:
         relapse. The list getting *shorter* is the success metric; the list
         staying the same means only that we are faster than it now.
 
-        Not exiting is the default, and the steps run either way: an embedded
-        daemon owes the same teardown, and only the departure is withheld.
+        An embedded daemon owes the same teardown but never exits here.
+        For a deliberate stop, close failure is a diagnostic, not a failing
+        process status. A startup or serving failure still exits nonzero.
         """
 
         if owned is None:
@@ -177,15 +179,40 @@ class _ShutdownMixin:
                 except BaseException:  # noqa: BLE001 - never block the exit
                     pass
 
+        tail_incomplete = False
+
+        def attempt(operation: Callable[[], None], resource: str) -> None:
+            nonlocal tail_incomplete
+            try:
+                operation()
+            except BaseException as error:
+                tail_incomplete = True
+                self._log_trace(
+                    "warn", "daemon.close.failed", resource=resource,
+                    errorType=type(error).__name__, error=str(error)[:500],
+                )
+                raise
+
+        def report_incomplete() -> None:
+            if close_incomplete or tail_incomplete:
+                self._log_trace("warn", "daemon.close.incomplete", detail="close incomplete")
+
+        def leave(code: int) -> None:
+            if code != EXIT_CLEAN and not failed and exit_guards_wanted(self) and self.stop_policy.deliberate:
+                self._exit_process(EXIT_CLEAN)
+            elif owned:
+                self._exit_process(code)
+
         return finish_shutdown(
             steps=(
-                self._close_home_lease,
-                lambda: self._restore_signal_handlers(previous_handlers),
-                record_departure,
+                lambda: attempt(self._close_home_lease, "home-lease"),
+                lambda: attempt(lambda: self._restore_signal_handlers(previous_handlers), "signals"),
+                lambda: attempt(record_departure, "departure-record"),
+                report_incomplete,
                 flush_records,
             ),
-            exit_process=self._exit_process if owned else do_not_exit,
-            failed=failed,
+            exit_process=leave,
+            failed=failed or close_incomplete,
         )
 
     def _close_home_lease(self) -> None:
