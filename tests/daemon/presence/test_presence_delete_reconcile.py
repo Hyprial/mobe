@@ -1,21 +1,50 @@
-"""An unordered DELETE is checked against current tokens, not guessed old/new."""
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+"""An unordered DELETE is checked against current tokens, not guessed old/new.
 
+Decision record (S6 slice A2, 2026-12-22):
+- Fourteen tests in this file drive ``LivelinessDirectory`` / ``PresenceAuthority``
+  with the in-memory fake ``Session`` double and never open a transport session;
+  they are unchanged.
+- ``test_native_live_query_reconciles_reordered_delete_and_real_departure`` now
+  runs on both python and rust through ``open_transport_session``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
 import queue
-import socket
 import threading
 import time
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from mobe.kernel import ActorCell
-
-from mobe.core.engine import ActorState, AdmissionResult
-from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory, TransportSample, ZenohConfig, ZenohTransport
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.edge.adapters.transport.transport import (
+    KeySpace,
+    LivelinessDirectory,
+    TransportSample,
+)
 from mobe.core.edge.adapters.transport.transport.presence_actor import PresenceAuthority
+from mobe.core.engine import ActorState, AdmissionResult
+from mobe.kernel import ActorCell
 from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 HOST = "node-b"
@@ -489,13 +518,19 @@ def test_failed_constructor_stops_owner_after_accepted_query_settles(monkeypatch
             assert real_close(owner, 1)
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 @pytest.mark.parametrize("identity", [HOST, DRIVER])
-def test_native_live_query_reconciles_reordered_delete_and_real_departure(identity):
-    with socket.socket() as port_socket:
-        port_socket.bind(("127.0.0.1", 0))
-        port = port_socket.getsockname()[1]
-    publisher = ZenohTransport(ZenohConfig(listen=(f"tcp/127.0.0.1:{port}",)))
-    observer = ZenohTransport(ZenohConfig(connect=(f"tcp/127.0.0.1:{port}",)))
+def test_native_live_query_reconciles_reordered_delete_and_real_departure(
+    impl: str, identity: str
+):
+    endpoint = free_endpoint()
+    publisher = open_transport_session(impl, listen=(endpoint,))
+    try:
+        observer = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        publisher.close()
+        raise
+    wait_pair_connected(publisher, observer)
     captured = queue.Queue()
 
     class CaptureSession:
