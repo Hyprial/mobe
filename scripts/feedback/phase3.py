@@ -1,0 +1,646 @@
+"""Plan and reconcile Feishu-owned triage and PR-derived development status."""
+
+import json
+import os
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
+
+from . import priority_approval as approval
+from . import sync as s
+
+STATUS = "Status"
+TRIAGE, PRIORITY, VERSION, OWNER = "处理状态", "优先级", "解决版本", "负责人"
+PM = (TRIAGE, PRIORITY, VERSION)
+PRIORITIES = ("P0", "P1", "P2")
+DEV = {"Todo": "待开发", "In progress": "开发中", "Done": "完成"}
+NUMBER, TITLE, LINK, DEV_STATUS, PRS = "Issue 编号", "标题", "链接", "开发状态", "关联 PR"
+PROGRESS_FIELDS = (TITLE, NUMBER, LINK, s.GH_STATE, DEV_STATUS, PRS, *PM, OWNER)
+PM_PENDING_DUPLICATES = frozenset({916, 1053})
+STATUS_HOLDS = frozenset({611, 1250, 1254})
+HUMAN_OVERRIDE = "9_human_override"
+PM_KNOWN_PENDING = "8_pm_known_pending"
+PM_MULTI_ROW_CONFLICTS = "8_pm_multi_row_conflicts"
+AUDIT_CATEGORIES = (
+    "8_pm_field_mismatches", PM_MULTI_ROW_CONFLICTS, PM_KNOWN_PENDING,
+    "9_dev_status_mismatches", HUMAN_OVERRIDE, "10_progress_missing", "10_progress_duplicates",
+    "10_progress_unexpected", "10_progress_value_mismatches",
+)
+
+
+def parse_issue_refs(body):
+    refs = set()
+    fence = None
+    for line in (body or "").splitlines():
+        marker = re.match(r"^[ \t]*(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        match = re.fullmatch(r"[ \t]*Issue:[ \t]+#([1-9][0-9]{0,9})[ \t]*", line)
+        if match:
+            refs.add(int(match[1]))
+    return refs
+
+
+def index_prs(pulls):
+    out = defaultdict(list)
+    for pull in pulls:
+        for number in parse_issue_refs(pull.get("body")):
+            out[number].append(pull)
+    return dict(out)
+
+
+def design_marker(pr):
+    return ((pr.get("title") or "").startswith(("design:", "design(")) or
+            (pr.get("head") or {}).get("ref", "").startswith("design/"))
+
+
+def design_path(path):
+    return path.startswith("docs/design/") or path in ("docs/reference/decisions.md", "GLOSSARY.md")
+
+
+def dev_status(issue, pulls):
+    state = str(issue["state"]).lower()
+    if state not in ("open", "closed") or any(p["state"] not in ("open", "closed") for p in pulls):
+        raise s.Failure("Unexpected issue or PR state")
+    merged = [pr for pr in pulls if pr.get("merged_at")]
+    if any(not design_marker(pr) and not pr["design_files_only"] for pr in merged):
+        return "Done"
+    if merged or any(pr["state"] == "open" for pr in pulls):
+        return "In progress"
+    return "Done" if state == "closed" else "Todo"
+
+
+def normalize_people(value):
+    if not isinstance(value, list):
+        value = [value] if isinstance(value, dict) else []
+    ids = set()
+    for one in value:
+        if not isinstance(one, dict):
+            continue
+        ident = one.get("id") or one.get("open_id") or one.get("user_id")
+        if isinstance(ident, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", ident):
+            ids.add(ident)
+    return tuple(sorted(ids))
+
+
+def member_map(records):
+    candidates = defaultdict(set)
+    for _, row in records:
+        people = normalize_people(row.get("飞书人员"))
+        login = s.cell(row.get("GitHub 登录名")).lower()
+        if len(people) == 1 and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?", login):
+            candidates[people[0]].add(login)
+    return {person: next(iter(logins)) for person, logins in candidates.items() if len(logins) == 1}
+
+
+def mapped_assignees(value, mapping):
+    people = set(normalize_people(value))
+    return {mapping[person].lower() for person in people & mapping.keys()}, people - mapping.keys()
+
+
+def seed_fields(issue, values, schema, members):
+    """Initial GH-row values only. Never guess an option or a partial owner set."""
+    fields = {}
+    for name in PM:
+        value = values.get(name)
+        options = schema[name]
+        if value and (options is None or value in options):
+            fields[name] = value if options is None else [value]
+    logins = {a['login'].lower() for a in issue.get('assignees') or []}
+    by_login = defaultdict(list)
+    for ident, login in members.items():
+        by_login[login].append(ident)
+    if logins and all(len(by_login[login]) == 1 for login in logins):
+        fields[OWNER] = [{'id': by_login[login][0]} for login in sorted(logins)]
+    return fields
+
+
+def pm_values(row):
+    priority = s.cell(row.get(PRIORITY))
+    raw_owner = row.get(OWNER)
+    people = normalize_people(raw_owner)
+    if raw_owner and (not people or (isinstance(raw_owner, list) and any(
+        not normalize_people(person) for person in raw_owner
+    ))):
+        raise s.Failure("Feishu returned a nonempty people cell without stable IDs; refusing assignee updates")
+    return {
+        TRIAGE: s.cell(row.get(TRIAGE)) or None,
+        PRIORITY: priority if priority in PRIORITIES else None,
+        VERSION: s.cell(row.get(VERSION)) or None,
+        OWNER: people,
+    }
+
+
+def integer(value):
+    if type(value) is int or (type(value) is float and value.is_integer()):
+        return int(value)
+    text = s.cell(value)
+    return int(text) if re.fullmatch(r"[0-9]{1,20}", text) else None
+
+
+def feedback_by_issue(records, issues):
+    by_url = {one["html_url"]: one for one in issues}
+    linked = defaultdict(list)
+    for _, row in records:
+        one = by_url.get(s.cell(row.get(s.URL)))
+        if (one is not None and one["number"] not in PM_PENDING_DUPLICATES
+                and integer(row.get(s.NUM)) == one["id"]):
+            linked[one["number"]].append(pm_values(row))
+    return linked
+
+
+def resolve_pm(values):
+    """Resolve the highest priority; require agreement on the other fields."""
+    if not values:
+        return {}, []
+    priorities = {one[PRIORITY] for one in values}
+    resolved = {PRIORITY: next((priority for priority in PRIORITIES if priority in priorities), None)}
+    conflicts = []
+    for name in (TRIAGE, VERSION, OWNER):
+        choices = {one[name] for one in values}
+        if len(choices) == 1:
+            resolved[name] = choices.pop()
+        else:
+            conflicts.append(name)
+    return resolved, conflicts
+
+
+def progress_value(field, value):
+    if field == NUMBER:
+        return integer(value)
+    if field == OWNER:
+        return normalize_people(value)
+    return s.cell(value) or None
+
+
+def projection(issue, pulls, status, pm):
+    reason = issue.get("state_reason") or issue.get("stateReason") or ""
+    desired = {
+        NUMBER: issue["number"], TITLE: issue["title"], LINK: issue["html_url"],
+        s.GH_STATE: s.state_value(issue["state"].upper(), reason.upper()), DEV_STATUS: DEV[status],
+        PRS: ", ".join(f"#{n}" for n in sorted({pr["number"] for pr in pulls})) or None,
+    }
+    desired.update({name: pm[name] for name in PM if name in pm})
+    if OWNER in pm:
+        desired[OWNER] = [{"id": ident} for ident in pm[OWNER]] or None
+    return desired
+
+
+@dataclass
+class Snapshot:
+    issues: list
+    records: list
+    fields: dict
+    schema: dict
+    items: dict
+    prs: dict
+    table: str | None
+    progress: list
+    members: dict
+    status_holds: frozenset = STATUS_HOLDS
+
+
+def snapshot(api, *, records=None, use_members=True, use_pulls=True):
+    issues = api.issues()
+    table = api.progress_table()
+    if table:
+        api.validate_progress_schema(table)
+    state = Snapshot(issues, api.feedback_records() if records is None else records,
+                     api.project_fields(), api.feedback_schema(), api.project_items(),
+                     index_prs(api.pulls()) if use_pulls else {}, table, api.progress_records(table) if table else [],
+                     member_map(api.member_records()) if use_members else {})
+    candidates = {}
+    if use_pulls:
+        for issue in issues:
+            number = issue['number']
+            item = state.items.get(issue['html_url'])
+            if (number not in STATUS_HOLDS and item and item['values'].get(STATUS) != 'Done'
+                    and dev_status(issue, state.prs.get(number, [])) == 'Done'):
+                candidates[item['id']] = number
+    if candidates:
+        state.status_holds |= {candidates[key] for key in api.recent_status_edits(list(candidates))}
+    return state
+
+
+def schema_gaps(state):
+    """Check schema before any write; return only additions the planner expects."""
+    status = state.fields.get(STATUS) or {}
+    if status.get("type") != "SINGLE_SELECT" or not set(DEV) <= status.get("options", {}).keys():
+        raise s.Failure("Project Status is missing development options")
+    gaps = Counter()
+    for name in PM:
+        if name not in state.schema:
+            raise s.Failure("Missing PM field schema: " + name)
+        options = state.schema[name]
+        field = state.fields.get(name)
+        if field is None:
+            gaps["schema.project." + name] = 1
+        elif field["type"] != ("TEXT" if options is None else "SINGLE_SELECT"):
+            raise s.Failure("Incompatible Project field: " + name)
+        elif options:
+            gaps["schema.options." + name] = len(set(options) - field["options"].keys())
+    if not state.table:
+        gaps["schema.progress.table"] = 1
+    return gaps
+
+
+def changes(state, *, numbers=None, use_pm=True, use_dev=True):
+    findings = {name: [] for name in AUDIT_CATEGORIES}
+    board, assignees, creates, updates, unmapped = [], [], [], {}, {}
+    missing_items = []
+    rows = defaultdict(list)
+    all_numbers = {one["number"] for one in state.issues}
+    deleted_numbers = {
+        ref[1] for _, row in state.records if s.cell(row.get(s.GH_STATE)) == "已删除"
+        if (ref := s.issue_ref(s.cell(row.get(s.URL)))) and ref[0] == "mobe"
+    }
+    for rid, row in state.progress:
+        number = integer(row.get(NUMBER))
+        if number not in all_numbers:
+            if numbers is not None and number not in numbers:
+                continue
+            if number in deleted_numbers:
+                if (s.cell(row.get(s.GH_STATE)), s.cell(row.get(DEV_STATUS))) != ("已删除", DEV["Done"]):
+                    findings["10_progress_value_mismatches"].append(f"{number}:deleted")
+                    if use_dev:
+                        updates[rid] = {s.GH_STATE: "已删除", DEV_STATUS: DEV["Done"]}
+            else:
+                findings["10_progress_unexpected"].append(str(number) if number else rid)
+            continue
+        rows[number].append((rid, row))
+
+    by_issue = feedback_by_issue(state.records, state.issues)
+    for issue in sorted(state.issues, key=lambda i: i["number"]):
+        number, url = issue["number"], issue["html_url"]
+        if numbers is not None and number not in numbers:
+            continue
+        label = str(number)
+        pm, conflicts = resolve_pm(by_issue.get(number, []))
+        if number in PM_PENDING_DUPLICATES:
+            findings[PM_KNOWN_PENDING].append(label)
+        findings[PM_MULTI_ROW_CONFLICTS].extend(f"{label}:{field}" for field in conflicts)
+        pulls = state.prs.get(number, [])
+        status = dev_status(issue, pulls)
+        item = state.items.get(url)
+        if not item:
+            missing_items.append(issue)
+        existing = item["values"] if item else {}
+        held = number in state.status_holds
+        if held:
+            findings[HUMAN_OVERRIDE].append(label)
+        elif use_dev and existing.get(STATUS) != status:
+            board.append((url, STATUS, status))
+            findings["9_dev_status_mismatches"].append(label)
+        if use_pm:
+            for name in PM:
+                desired = pm.get(name)
+                if not desired:
+                    continue
+                options = state.schema.get(name)
+                if options is not None and desired not in options:
+                    raise s.Failure(f"Value outside Feishu options for {name} on issue {number}")
+                if (existing.get(name) or None) != desired:
+                    board.append((url, name, desired))
+                    findings["8_pm_field_mismatches"].append(f"{label}:{name}")
+            want, unknown = mapped_assignees([{"id": ident} for ident in (pm.get(OWNER) or ())], state.members)
+            if unknown:
+                unmapped[label] = len(unknown)
+            actual = {a["login"].lower() for a in issue.get("assignees") or []}
+            if want and not unknown and actual != want:
+                assignees.append((number, sorted(want)))
+                findings["8_pm_field_mismatches"].append(f"{label}:{OWNER}")
+
+        current = rows[number]
+        if len(current) > 1:
+            findings["10_progress_duplicates"].append(label)
+            continue
+        desired = projection(issue, pulls, status, pm)
+        if held:
+            desired.pop(DEV_STATUS)
+            if not current and existing.get(STATUS) in DEV:
+                desired[DEV_STATUS] = DEV[existing[STATUS]]
+        if not current:
+            creates.append({name: value for name, value in desired.items() if value is not None})
+            findings["10_progress_missing"].append(label)
+        else:
+            rid, row = current[0]
+            patch = {name: value for name, value in desired.items()
+                     if (use_pm or name not in (*PM, OWNER))
+                     and progress_value(name, row.get(name)) != progress_value(name, value)}
+            if patch:
+                updates[rid] = patch
+                findings["10_progress_value_mismatches"].extend(f"{label}:{name}" for name in patch)
+    return board, assignees, missing_items, creates, updates, unmapped, findings
+
+
+def report(counts, unmapped, conflicts, pending, check, approvals=None):
+    summary = {"mode": "dry-run" if check else "applied", "changes": dict(sorted(counts.items())),
+               "unmapped_assignees_by_issue": unmapped,
+               "awaiting_pm_decision_duplicate_rows": pending,
+               "multi_row_conflicts": conflicts}
+    if approvals is not None:
+        summary["priority_approval"] = approvals
+    public = {
+        "changes": summary["changes"],
+        "unmapped_assignees": sum(unmapped.values()),
+        "awaiting_pm_decision_duplicate_rows": len(pending),
+        "multi_row_conflicts": len(conflicts),
+    }
+    if approvals is not None:
+        public["priority_approval"] = {key: value for key, value in approvals.items() if type(value) is int}
+    print("Phase 3:", json.dumps(public, ensure_ascii=False, sort_keys=True), flush=True)
+    return summary
+
+
+def repair_feedback_links(api, state, *, check, numbers):
+    issues = {issue["html_url"]: issue for issue in state.issues}
+    records = []
+    repairs = 0
+    for rid, row in state.records:
+        url = s.cell(row.get(s.URL))
+        issue = issues.get(url)
+        item = state.items.get(url, {}).get("id")
+        number_id, item_id = s.cell(row.get(s.NUM)), s.cell(row.get(s.ITEM))
+        if (issue and item and (numbers is None or issue["number"] in numbers)
+                and (not number_id or integer(row.get(s.NUM)) == issue["id"])
+                and (not item_id or item_id == item) and (not number_id or not item_id)):
+            if check:
+                row = {**row, s.NUM: issue["id"], s.ITEM: item}
+            else:
+                row = api.repair_link_metadata(rid, row, issue, item)
+                print(f"Feedback link metadata verified: #{issue['number']}", flush=True)
+            repairs += 1
+        records.append((rid, row))
+    return replace(state, records=records), repairs
+
+
+def guard_volume(plan, *, extra_writes=0, check=False):
+    board, assignees, _, creates, updates, _, _ = plan
+    values = [value for _, name, value in board if name in PM]
+    values.extend(logins for _, logins in assignees)
+    values.extend(value for row in [*creates, *updates.values()]
+                  for name, value in row.items() if name in (*PM, OWNER))
+    writes, clears = len(values) + extra_writes, sum(not value for value in values)
+    print(f'PM volume: {writes} writes, {clears} clears (limits: 30, 10)', flush=True)
+    if check or (writes <= 30 and clears <= 10):
+        return
+    if not (os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch' and
+            os.getenv('GITHUB_REF') == 'refs/heads/main' and os.getenv('MODE') in ('sync', 'phase3-sync') and
+            os.getenv('CONFIRM_LARGE_PM') == 'true'):
+        raise s.Failure(f'PM volume blocked: {writes} writes, {clears} clears. Review phase3-check, then '
+                        'manually dispatch on main with confirm_large_pm=true if approved.')
+
+
+def preflight(state, *, jobs=(), seeds=None, check=False):
+    """Model links and new rows before even metadata repairs or publication can write."""
+    state, _ = repair_feedback_links(None, state, check=True, numbers=None)
+    records = dict(state.records)
+    extra = 0
+    for job in jobs:
+        row = records[job.rid]
+        if job.existing:
+            records[job.rid] = {**row, s.URL: job.existing['html_url'], s.NUM: job.existing['id']}
+        else:
+            extra += 2 * sum(bool(value) for value in pm_values(row).values())
+    for issue in state.issues:
+        number = issue['number']
+        if seeds and number in seeds:
+            fields = seeds[number]
+            extra += len(fields)
+            records[f'planned-{number}'] = {s.NUM: issue['id'], s.URL: issue['html_url'], **fields}
+    planned = changes(replace(state, records=list(records.items())), use_dev=False)
+    guard_volume(planned, extra_writes=extra, check=check)
+
+
+def legacy_preflight(api, links, *, check=False):
+    state = snapshot(api, use_pulls=False)
+    schema_gaps(state)
+    todo = s.plan_creations(state.records, state.issues, links)
+    seeds = {one['number']: seed_fields(one, state.items.get(one['html_url'], {}).get('values', {}),
+                                        state.schema, state.members) for one in todo}
+    records = []
+    for rid, row in state.records:
+        link = links.get(s.cell(row.get(s.KEY)))
+        if link:
+            row = {**row, s.URL: s.DEST + str(link[2]), s.NUM: link[3]}
+        records.append((rid, row))
+    jobs = approval.plan(records, state.issues).jobs
+    preflight(replace(state, records=records), seeds=seeds, check=check,
+              jobs=[j for j in jobs if j.existing or os.getenv('PHASE3_PUBLIC_CREATES') == 'true'])
+    return seeds
+
+
+def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals=None):
+    counts = schema_gaps(state)
+    if not check and not state.table:
+        raise s.Failure("Provision 开发进度 in the browser before applying Phase 3")
+    if use_pm:
+        if numbers is None:
+            preflight(state, check=check)
+        state, counts["feedback.link_repairs"] = repair_feedback_links(api, state, check=check, numbers=numbers)
+    else:
+        counts = Counter({k: v for k, v in counts.items() if k == "schema.progress.table"})
+    board, assignees, missing, creates, updates, unmapped, findings = changes(
+        state, numbers=numbers, use_pm=use_pm, use_dev=use_dev)
+    if findings[HUMAN_OVERRIDE]:
+        print('Status held (human override):', ' '.join(findings[HUMAN_OVERRIDE]), flush=True)
+    counts.update({"project.items": len(missing),
+                   "progress.creates": len(creates), "progress.updates": len(updates),
+                   "project." + OWNER: len(assignees)})
+    for name in (STATUS, *PM):
+        counts["project." + name] = sum(field == name for _, field, _ in board)
+    for name in PROGRESS_FIELDS:
+        counts["progress." + name] = sum(name in row for row in creates) + sum(name in row for row in updates.values())
+    if not check:
+        fields = api.ensure_project_fields(state.schema) if use_pm and any(
+            value for key, value in counts.items() if key.startswith(("schema.project.", "schema.options."))) else state.fields
+        items = api.ensure_project_items(missing, state.items) if missing else state.items
+        if board:
+            api.write_project([(items[url]["id"], field, value) for url, field, value in board], fields)
+        for number, logins in assignees:
+            api.set_assignees(number, logins)
+        if creates or updates:
+            api.write_progress(state.table, creates, updates)
+    return report(counts, unmapped, findings[PM_MULTI_ROW_CONFLICTS], findings[PM_KNOWN_PENDING], check, approvals)
+
+
+def process_approvals(api, state, *, check, allow_creates, record_id=None):
+    schema_gaps(state)
+    batch = approval.plan(state.records, state.issues, only=record_id)
+    jobs = [job for job in batch.jobs if allow_creates or job.existing is not None]
+    if record_id is None and (jobs or batch.flags):
+        preflight(state, jobs=jobs, check=check)
+    summary = {**batch.summary, "flagged_records": batch.flags, "risk_flags_written": 0,
+               "held_for_pm_review": len(batch.jobs) - len(jobs), "published_or_relinked": 0}
+    published = set()
+    if not check:
+        if not state.table:
+            raise s.Failure("Provision 开发进度 in the browser before applying Phase 3")
+        for rid, reason in batch.flags.items():
+            if reason == "risk_check" and api.flag_publication_risk(rid):
+                summary["risk_flags_written"] += 1
+        published = approval.publish(api, jobs)
+        summary["published_or_relinked"] = len(published)
+        if published:
+            state = snapshot(api)
+            linked = {ref[1] for _, row in state.records
+                      if (ref := s.issue_ref(s.cell(row.get(s.URL)))) and ref[0] == "mobe"}
+            if not published <= linked & {issue["number"] for issue in state.issues}:
+                raise s.Failure("New priority approvals were not visible in the reconciliation snapshot")
+    return state, summary, published
+
+
+def reviewed_decisions(api, decisions, *, check):
+    """Apply a reviewed batch independently of the standing auto-create toggle."""
+    if not isinstance(decisions, dict) or not decisions:
+        raise s.Failure("Expected reviewed decisions keyed by Feishu record ID")
+    state = snapshot(api)
+    schema_gaps(state)
+    if not state.table:
+        raise s.Failure("Missing development progress table")
+    records = dict(state.records)
+    issues = {issue["number"]: issue for issue in state.issues}
+    batch = approval.plan(state.records, state.issues)
+    candidates = {job.rid: job for job in batch.jobs}
+    links, creates, already_created, blocked_creates = [], [], {}, {}
+    denied = set()
+    prospective = dict(records)
+    for rid, decision in decisions.items():
+        if not re.fullmatch(r"rec[A-Za-z0-9]{1,100}", rid) or rid not in records:
+            raise s.Failure("Unknown feedback record in reviewed decisions")
+        row = records[rid]
+        job = candidates.get(rid)
+        url = s.cell(row.get(s.URL))
+        if type(decision) is int and decision in issues:
+            issue = issues[decision]
+            item = state.items.get(issue["html_url"], {}).get("id")
+            issue_id = integer(row.get(s.NUM))
+            if (url == issue["html_url"] and issue_id == issue["id"] and item
+                    and s.cell(row.get(s.ITEM)) == item and s.cell(row.get(s.STATUS)) == "已加入看板"):
+                continue
+            same_target = (url == issue["html_url"] and (issue_id == issue["id"] or not s.cell(row.get(s.NUM)))
+                           and (not s.cell(row.get(s.ITEM)) or s.cell(row.get(s.ITEM)) == item))
+            if not same_target and (url or s.cell(row.get(s.NUM)) or s.cell(row.get(s.ITEM))):
+                ref = s.issue_ref(url)
+                current = f"#{ref[1]}" if ref and ref[0] == "mobe" else "incomplete or external link"
+                raise s.Failure(f"Reviewed feedback {rid} already has {current} with conflicting link metadata; expected #{decision}")
+            key = s.cell(row.get(s.KEY)) or s.generated_feedback_key(rid)
+            if (not re.fullmatch(r"FB-[a-zA-Z0-9-]{1,40}", key)
+                    or s.cell(row.get(s.ERROR)).startswith(s.AUTO_REPORT_CLAIM)):
+                raise s.Failure("Reviewed feedback link has an invalid key or live publication reservation: " + rid)
+            links.append((rid, row, issue))
+            prospective[rid] = {**row, s.URL: issue["html_url"], s.NUM: issue["id"]}
+        elif isinstance(decision, str) and re.fullmatch(r"(?:create|retry-denied):[0-9a-f]{64}", decision):
+            action, digest = decision.split(":", 1)
+            description = s.cell(row.get(approval.DESCRIPTION))
+            if digest != approval.description_digest(description):
+                raise s.Failure("Reviewed public copy changed: " + rid)
+            if job is not None:
+                creates.append(job)
+                continue
+            if action == "retry-denied" and batch.flags.get(rid) == "publication_reserved_reconcile_manually":
+                key = s.cell(row.get(s.KEY))
+                marker = approval.stable_marker(key)
+                priority = s.cell(row.get(PRIORITY))
+                if priority in PRIORITIES:
+                    payload = approval.sanitized_copy(key, description, marker)
+                    creates.append(approval.Publication(rid, key, marker, priority, description, payload, None))
+                    denied.add(rid)
+                    continue
+            ref = s.issue_ref(url)
+            issue = issues.get(ref[1]) if ref and ref[0] == "mobe" else None
+            marker = approval.stable_marker(s.cell(row.get(s.KEY)))
+            if (issue and integer(row.get(s.NUM)) == issue["id"] and s.cell(row.get(s.ITEM))
+                    and marker in (issue.get("body") or "").splitlines()):
+                already_created[rid] = issue["number"]
+                continue
+            if ref and ref[0] == "mobe":
+                blocked_creates[rid] = f"already_linked_to_{ref[1]}"
+            else:
+                blocked_creates[rid] = batch.flags.get(rid, "no_longer_eligible")
+        else:
+            raise s.Failure("Invalid reviewed feedback decision: " + rid)
+    print("Reviewed Phase 3 decisions:", json.dumps({
+        "links": [issue["number"] for _, _, issue in links],
+        "creates": len(creates),
+        "already_created": len(already_created),
+        "blocked_creates": len(blocked_creates),
+    }), flush=True)
+    planned = replace(state, records=list(prospective.items()))
+    preflight(planned, jobs=creates, check=check)
+    if check:
+        return run(api, planned, check=True)
+    for rid, row, issue in links:
+        api.link_reviewed_feedback(rid, row, issue)
+        print(f"Reviewed feedback linked: #{issue['number']}", flush=True)
+    published = approval.publish(api, creates, denied=denied)
+    fresh = snapshot(api)
+    if not published <= {issue["number"] for issue in fresh.issues}:
+        raise s.Failure("Reviewed creations are not yet visible in the reconciliation snapshot")
+    return run(api, fresh, check=False)
+
+
+def reconcile(api, *, check=False, allow_creates=False):
+    state, approvals, _ = process_approvals(api, snapshot(api), check=check, allow_creates=allow_creates)
+    return run(api, state, check=check, approvals=approvals)
+
+
+def feishu_change(api, record_id, *, check=False, allow_creates=False):
+    if not isinstance(record_id, str) or not re.fullmatch(r"rec[A-Za-z0-9]{1,100}", record_id):
+        raise s.Failure("Invalid Feishu record ID")
+    row = api.feedback_record(record_id)
+    if row is None:
+        return report({}, {}, [], [], check)
+    rid, fields = row
+    if rid != record_id:
+        raise s.Failure("Feishu returned an unexpected record ID")
+    ref = s.issue_ref(s.cell(fields.get(s.URL)))
+    if not ref and (s.cell(fields.get(s.URL)) or (
+            s.cell(fields.get(PRIORITY)) not in PRIORITIES
+            and not s.cell(fields.get(s.ERROR)).startswith(s.AUTO_REPORT_CLAIM))):
+        return report({}, {}, [], [], check)
+    records = [entry for entry in api.feedback_records() if entry[0] != rid] + [row]
+    state = snapshot(api, records=records)
+    if not ref:
+        state, approvals, published = process_approvals(api, state, check=check,
+                                                        allow_creates=allow_creates, record_id=rid)
+        if published:
+            return run(api, state, check=check, numbers=published, approvals=approvals)
+        return report({}, {}, [], [], check, approvals)
+    if ref[0] != "mobe" or not any(
+        one["html_url"] == s.cell(fields.get(s.URL))
+        and (not s.cell(fields.get(s.NUM)) or one["id"] == integer(fields.get(s.NUM)))
+        for one in state.issues
+    ):
+        raise s.Failure("Feishu record and issue keys disagree")
+    return run(api, state, check=check, numbers={ref[1]}, use_dev=False)
+
+
+def _validate_number(number):
+    if type(number) is not int or not 0 < number < 10**10:
+        raise s.Failure("Invalid issue or PR number")
+
+
+def pr_change(api, number, *, check=False):
+    _validate_number(number)
+    return run(api, snapshot(api, use_members=False), check=check, use_pm=False)
+
+
+def issue_change(api, number, *, check=False):
+    _validate_number(number)
+    return run(api, snapshot(api, use_members=False), check=check, numbers={number}, use_pm=False)
+
+
+def audit(api):
+    state = snapshot(api)
+    findings = changes(state)[-1]
+    gaps = schema_gaps(state)
+    for name, count in gaps.items():
+        if count:
+            findings["10_progress_value_mismatches" if name == "schema.progress.table" else "8_pm_field_mismatches"].append(name)
+    return findings

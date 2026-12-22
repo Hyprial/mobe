@@ -1,0 +1,95 @@
+name: Feishu feedback sync
+
+on:
+  issues:
+    types: [opened, edited, deleted, transferred, closed, reopened, labeled, unlabeled]
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, edited, closed, reopened, converted_to_draft, ready_for_review]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check the reconciliation, apply it, or refresh the private Base review field
+        type: choice
+        options: [check, sync, review]
+        default: check
+      confirm_large_pm:
+        description: Confirm the reviewed PM update count exceeds the normal write limits
+        type: boolean
+        default: false
+
+concurrency:
+  group: mobe-feedback-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  reconcile-feedback:
+    if: >-
+      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issue_comment' || github.event.issue.pull_request == null) &&
+      (github.event_name == 'workflow_dispatch' || vars.SYNC_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check configuration
+        id: configuration
+        env:
+          HAS_APP_ID: ${{ vars.SYNC_APP_ID != '' }}
+          HAS_APP_KEY: ${{ secrets.SYNC_APP_PRIVATE_KEY != '' }}
+          HAS_FEISHU_APP_ID: ${{ secrets.FEISHU_SYNC_APP_ID != '' }}
+          HAS_FEISHU_APP_SECRET: ${{ secrets.FEISHU_SYNC_APP_SECRET != '' }}
+          HAS_FEEDBACK_CONFIG: ${{ secrets.FEEDBACK_CONFIG != '' }}
+          SYNC_ENABLED: ${{ vars.SYNC_ENABLED }}
+          MODE: ${{ inputs.mode || 'sync' }}
+        run: |
+          if [[ "$HAS_APP_ID/$HAS_APP_KEY/$HAS_FEISHU_APP_ID/$HAS_FEISHU_APP_SECRET/$HAS_FEEDBACK_CONFIG" != true/true/true/true/true ]]; then
+            printf '%s\n' '::notice::FEEDBACK_CONFIGURATION_MISSING'
+          elif [[ "$MODE" != check && "$SYNC_ENABLED" != true ]]; then
+            printf '%s\n' '::notice::FEEDBACK_WRITES_DISABLED'
+          else
+            printf '%s\n' 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.configuration.outputs.ready == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        if: steps.configuration.outputs.ready == 'true'
+        with:
+          enable-cache: false
+      - name: Mint GitHub App token
+        if: steps.configuration.outputs.ready == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        with:
+          app-id: ${{ vars.SYNC_APP_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: mobe
+          permission-organization-projects: ${{ (inputs.mode || 'sync') == 'sync' && 'write' || 'read' }}
+          permission-issues: ${{ (inputs.mode || 'sync') == 'sync' && 'write' || 'read' }}
+          permission-pull-requests: read
+      - name: Reconcile feedback
+        if: steps.configuration.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROJECT_TOKEN: ${{ steps.app-token.outputs.token }}
+          PUBLIC_ISSUE_TOKEN: ${{ steps.app-token.outputs.token }}
+          SYNC_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          FEISHU_SYNC_APP_ID: ${{ secrets.FEISHU_SYNC_APP_ID }}
+          FEISHU_SYNC_APP_SECRET: ${{ secrets.FEISHU_SYNC_APP_SECRET }}
+          FEEDBACK_CONFIG: ${{ secrets.FEEDBACK_CONFIG }}
+          SYNC_ENABLED: ${{ vars.SYNC_ENABLED }}
+          PHASE3_PUBLIC_CREATES: ${{ vars.PHASE3_PUBLIC_CREATES }}
+          CONFIRM_LARGE_PM: ${{ inputs.confirm_large_pm }}
+          MODE: ${{ inputs.mode || 'sync' }}
+        run: uv run --no-project --python 3.12 python -B -m scripts.feedback.phase3_runner "$MODE"
