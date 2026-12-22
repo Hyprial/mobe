@@ -16,6 +16,14 @@ reason it may; every listed file must still have a use (no dead entries). New
 entries only through review of this file. Exemptions are by file, never by
 directory.
 
+A narrower exemption than EXEMPT, by one call and not by file: SPCTL_ASSESS
+with the reason in each entry. For a file named there exactly one call is
+left out of the scan, the one SPCTL_ASSESS_CALL matches (the tool path opens
+the line, and ``--assess`` is the first argument); every other line of the
+file is scanned like any other, so a second use of a signing tool in the same
+file still fails. An entry whose call is gone, or is no longer the only one
+in its file, is dead like a dead EXEMPT entry and must be removed.
+
 What it does NOT catch, stated plainly: a tool name or the switch assembled
 at run time (string concatenation, a variable holding ``codesign``, base64)
 in any file. Formal signing and temporary credential provisioning are confined
@@ -97,6 +105,46 @@ EXEMPT = {
     "tests/tooling/release/shell/signing/hardening/test_final_copy.py": "test of --verify-only --extract-to against the fakes",
 }
 
+SPCTL_ASSESS = {
+    "clients/native/launcher/src/app_update/system.rs": "launch-time app update: Gatekeeper assesses the verified copy before it replaces the application (checking only, no signing, key or keychain; approved by t1rd 2026-12-22)",
+}
+
+SPCTL_ASSESS_CALL = re.compile(
+    r'^(?P<indent>[ \t]*)"/usr/sbin/spctl",\n(?P=indent)&\[arg\("--assess"\),',
+    re.MULTILINE,
+)
+WITHOUT_TOOL = '"/usr/bin/true",'
+
+
+def without_spctl_assess(name: str, text: str) -> str:
+    """``text`` without its one allowed ``spctl --assess`` call, when ``name`` is listed.
+
+    The tool path on the call's first line is replaced; the rest of the call stays
+    and is scanned. When the file is not listed, or the call is not there exactly
+    once, ``text`` is returned unchanged and every use in it counts: an allowance
+    that cannot be placed with certainty allows nothing."""
+
+    if name not in SPCTL_ASSESS:
+        return text
+    found = list(SPCTL_ASSESS_CALL.finditer(text))
+    if len(found) != 1:
+        return text
+    call = found[0]
+    line = call.group(0).splitlines()[0]
+    replaced = line.replace('"/usr/sbin/spctl",', WITHOUT_TOOL)
+    return text[: call.start()] + replaced + text[call.start() + len(line) :]
+
+
+def dead_spctl_assess(texts: dict[str, str]) -> list[str]:
+    """The SPCTL_ASSESS entries whose allowed call is gone from their file, or is
+    no longer the only one there. Such an entry allows nothing and must be removed."""
+
+    return sorted(
+        name
+        for name in SPCTL_ASSESS
+        if len(SPCTL_ASSESS_CALL.findall(texts.get(name, ""))) != 1
+    )
+
 
 def _tracked() -> list[str]:
     listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True)
@@ -118,18 +166,22 @@ def uses_in(text: str, suffix: str) -> list[str]:
     return found
 
 
-def file_uses(path: Path) -> list[str]:
-    """The signing-tool uses in one repository file (Markdown, symlinks and non-files have none)."""
+def file_uses(path: Path, name: str = "") -> list[str]:
+    """The signing-tool uses in one repository file (Markdown, symlinks and non-files have none).
+
+    ``name`` is the path from the repository root; only then can the one allowed
+    ``spctl --assess`` call of a SPCTL_ASSESS file be left out."""
 
     if path.suffix == ".md" or path.is_symlink() or not path.is_file():
         return []
-    return uses_in(path.read_text(encoding="utf-8", errors="replace"), path.suffix)
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return uses_in(without_spctl_assess(name, text), path.suffix)
 
 
 def _users() -> dict[str, list[str]]:
     users = {}
     for name in _tracked():
-        found = file_uses(ROOT / name)
+        found = file_uses(ROOT / name, name)
         if found:
             users[name] = found
     return users
@@ -150,6 +202,111 @@ def test_only_the_listed_files_use_the_signing_tools_and_every_listed_file_still
     assert unlisted == {}, unlisted
     stale = sorted(name for name in EXEMPT if name not in users)
     assert stale == [], stale
+    texts = {name: (ROOT / name).read_text(encoding="utf-8") for name in SPCTL_ASSESS}
+    dead = dead_spctl_assess(texts)
+    assert dead == [], f"dead SPCTL_ASSESS entries, remove them: {dead}"
+
+
+SPCTL_FILE = "clients/native/launcher/src/app_update/system.rs"
+OTHER_FILE = "clients/native/launcher/src/app_update/state.rs"
+
+
+def _spctl_text() -> str:
+    return (ROOT / SPCTL_FILE).read_text(encoding="utf-8")
+
+
+def _call(text: str) -> str:
+    found = SPCTL_ASSESS_CALL.search(text)
+    assert found is not None, "the allowed call is not in the text"
+    return found.group(0)
+
+
+def _uses_of(name: str, text: str) -> list[str]:
+    return uses_in(without_spctl_assess(name, text), ".rs")
+
+
+def test_the_real_file_passes_only_through_its_one_allowed_call() -> None:
+    text = _spctl_text()
+    assert len(SPCTL_ASSESS_CALL.findall(text)) == 1
+    assert SPCTL_FILE in SPCTL_ASSESS and SPCTL_FILE not in EXEMPT
+    assert uses_in(text, ".rs") == ["spctl"], "the control: without the allowance the file is caught"
+    assert _uses_of(SPCTL_FILE, text) == []
+
+
+def test_the_allowance_changes_one_line_and_the_rest_of_the_call_is_still_scanned() -> None:
+    text = _spctl_text()
+    after = without_spctl_assess(SPCTL_FILE, text)
+    assert after == text.replace('"/usr/sbin/spctl",', WITHOUT_TOOL, 1), "exactly the tool path of the call is replaced"
+    assert '&[arg("--assess"), arg("--type"), arg("execute"), path],' in after, "the arguments of the call stay in the scanned text"
+    tampered = text.replace('arg("--type"), arg("execute")', 'arg("--type"), arg("notarytool")')
+    assert tampered != text
+    assert _uses_of(SPCTL_FILE, tampered) == ["notarytool"], "a signing tool named in the arguments of the allowed call is caught"
+
+
+def test_the_allowance_is_by_call_not_by_file() -> None:
+    text = _spctl_text()
+    assert without_spctl_assess(OTHER_FILE, text) == text, "an unlisted file is returned unchanged"
+    assert _uses_of(OTHER_FILE, text) == ["spctl"]
+
+
+def test_a_second_spctl_use_in_the_same_file_fails() -> None:
+    text = _spctl_text()
+    for label, extra, expected in [
+        ("a second call laid out the same way", '\n    "/usr/sbin/spctl",\n    &[arg("--assess"), arg("--type"), arg("execute"), path],\n', ["spctl", "spctl"]),
+        ("a second call with the tool path inside the line", '\n    checked("/usr/sbin/spctl", &[arg("--assess"), path], deadline, Reason::Gatekeeper)?;\n', ["spctl"]),
+        ("a comment that names the tool", "\n// a note that names spctl\n", ["spctl"]),
+        ("the tool path in a string", '\nconst TOOL: &str = "/usr/sbin/spctl";\n', ["spctl"]),
+    ]:
+        assert _uses_of(SPCTL_FILE, text + extra) == expected, (label, _uses_of(SPCTL_FILE, text + extra))
+
+
+def test_spctl_with_another_first_argument_fails() -> None:
+    for arguments in ["--status", "--disable", "--add", "--enable", "--assess-foo"]:
+        text = _spctl_text().replace('&[arg("--assess"),', f'&[arg("{arguments}"),', 1)
+        assert text != _spctl_text()
+        assert _uses_of(SPCTL_FILE, text) == ["spctl"], arguments
+
+
+def test_another_signing_tool_in_the_same_file_fails() -> None:
+    for extra in [
+        '\n    checked("/usr/bin/xcrun", &[arg("notarytool"), arg("submit"), path], deadline, Reason::Gatekeeper)?;\n',
+        '\n    checked("/usr/bin/xcrun", &[arg("stapler"), arg("staple"), path], deadline, Reason::Gatekeeper)?;\n',
+        '\n    let request = ProcessRequest { command: LaunchCommand::new("/usr/bin/env").with_prefix(["-i", "security", "unlock-keychain"]), ..};\n',
+        '\n    checked("/usr/bin/xcodebuild", &[arg("-exportArchive"), path], deadline, Reason::Gatekeeper)?;\n',
+    ]:
+        own = uses_in(extra, ".rs")
+        assert len(own) == 1 and own != ["spctl"], (extra, "the control: the pattern catches this line alone")
+        assert uses_in(extra, ".rs") == uses_in(extra.replace('arg("--assess"),', ""), ".rs"), "the control does not depend on --assess"
+        assert _uses_of(SPCTL_FILE, _spctl_text() + extra) == own, (extra, "the allowed call is still left out; the other tool is caught")
+
+
+def test_the_entry_is_dead_when_the_call_is_gone_or_no_longer_unique() -> None:
+    text = _spctl_text()
+    call = _call(text)
+    assert dead_spctl_assess({SPCTL_FILE: text}) == [], "the real file keeps its entry alive"
+    for label, changed in [
+        ("call removed", text.replace(call, "")),
+        ("tool path changed", text.replace(call, call.replace('"/usr/sbin/spctl",', WITHOUT_TOOL))),
+        ("first argument changed", text.replace(call, call.replace('&[arg("--assess"),', '&[arg("--status"),'))),
+        ("call written on one line", text.replace(call, call.replace('",\n', '", &[').replace('&[&[', '&['))),
+        ("a second identical call", text + call),
+        ("file gone", ""),
+    ]:
+        assert changed != text or label == "a second identical call", label
+        assert dead_spctl_assess({SPCTL_FILE: changed}) == [SPCTL_FILE], label
+    assert dead_spctl_assess({}) == [SPCTL_FILE]
+    inside = text.replace(call, call.replace('    "/usr/sbin/spctl",', '    checked("/usr/sbin/spctl",'))
+    assert inside != text
+    assert dead_spctl_assess({SPCTL_FILE: inside}) == [SPCTL_FILE], "the tool path must open the line of the allowed call"
+    assert _uses_of(SPCTL_FILE, inside) == ["spctl"], "the same call with other text before the tool path is a use"
+
+
+def test_another_file_with_the_same_call_still_fails(tmp_path: Path) -> None:
+    body = 'fn f() {\n    ' + _call(_spctl_text()) + ' arg("--type"), path], deadline, Reason::Gatekeeper)?;\n}\n'
+    other = tmp_path / "other.rs"
+    other.write_text(body, encoding="utf-8")
+    assert file_uses(other, OTHER_FILE) == ["spctl"]
+    assert file_uses(other) == ["spctl"]
 
 
 def test_the_patterns_catch_each_form_and_spare_the_harmless_ones() -> None:
