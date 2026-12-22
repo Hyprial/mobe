@@ -207,14 +207,10 @@ impl System {
 
     pub(super) fn identity_accepted(&self, copy: &Path, deadline: Instant) -> Result<(), Reason> {
         self.identity_display(copy, deadline)?;
+        let path = copy.as_os_str();
         checked(
             "/usr/sbin/spctl",
-            &[
-                arg("--assess"),
-                arg("--type"),
-                arg("execute"),
-                copy.as_os_str(),
-            ],
+            &[arg("--assess"), arg("--type"), arg("execute"), path],
             deadline,
             Reason::Gatekeeper,
         )?;
