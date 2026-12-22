@@ -1,9 +1,11 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use mobe_transport::{
-    Sink, Transport, TransportConfig, TransportError, TransportEvent, TransportSample,
+    SampleKind, Sink, Transport, TransportConfig, TransportError, TransportEvent, TransportSample,
 };
 
 struct ReentrantSink {
@@ -229,4 +231,267 @@ fn query_handler_failure_returns_contract_error_without_rerun() {
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+struct ParkingOrderSink {
+    park_payload: &'static [u8],
+    entered: SyncSender<()>,
+    release: Mutex<Receiver<()>>,
+    delivered: SyncSender<Vec<u8>>,
+}
+
+impl Sink for ParkingOrderSink {
+    fn send(&self, sample: TransportSample) {
+        if sample.payload == self.park_payload {
+            let _ = self.entered.send(());
+            let _ = self
+                .release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+        }
+        let _ = self.delivered.send(sample.payload);
+    }
+}
+
+struct SimpleChannelSink(SyncSender<TransportSample>);
+
+impl Sink for SimpleChannelSink {
+    fn send(&self, sample: TransportSample) {
+        let _ = self.0.send(sample);
+    }
+}
+
+struct ReentrantLivelinessSink {
+    transport: Weak<Transport>,
+    armed: Arc<AtomicBool>,
+    put_key: &'static str,
+    put_results: SyncSender<Result<(), TransportError>>,
+}
+
+impl Sink for ReentrantLivelinessSink {
+    fn send(&self, sample: TransportSample) {
+        if sample.kind == SampleKind::Put && self.armed.load(Ordering::Acquire) {
+            if let Some(transport) = self.transport.upgrade() {
+                let result = transport.put(self.put_key, sample.key.as_bytes());
+                let _ = self.put_results.send(result);
+            }
+        }
+    }
+}
+
+fn wait_pair_ready(listener: &Transport, client: &Transport) {
+    let key = "mobe/v1/msg/status/pair-ready";
+    let mut registration = listener
+        .declare_queryable(key, Box::new(|_| Ok(Some(b"ok".to_vec()))), 1)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(samples) = client.get(key, Duration::from_millis(200), None, false) {
+            if !samples.is_empty() {
+                registration.close();
+                return;
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    registration.close();
+    panic!("loopback transport pair did not connect within 5s");
+}
+
+#[test]
+fn parked_subscriber_callback_does_not_block_delivery_and_keeps_fifo_order() {
+    let (listener, endpoint) = tcp_listener();
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
+    let (a_tx, a_rx) = sync_channel(4);
+    let (b_tx, b_rx) = sync_channel(4);
+
+    let key_a = "mobe/v1/inbox/actor/parked";
+    let key_b = "mobe/v1/inbox/actor/unblocked";
+    let mut sub_a = listener
+        .subscribe(
+            key_a,
+            Arc::new(ParkingOrderSink {
+                park_payload: b"first",
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+                delivered: a_tx,
+            }),
+            1,
+        )
+        .unwrap();
+    let mut sub_b = listener
+        .subscribe(key_b, Arc::new(SimpleChannelSink(b_tx)), 1)
+        .unwrap();
+    let client = client(endpoint);
+    wait_pair_ready(&listener, &client);
+
+    client.put(key_a, b"first").unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    client.put(key_a, b"second").unwrap();
+    client.put(key_b, b"other").unwrap();
+    let other = b_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(other.payload, b"other");
+
+    release_tx.send(()).unwrap();
+    let first = a_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let second = a_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(first, b"first");
+    assert_eq!(second, b"second");
+
+    sub_b.close();
+    sub_a.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+    listener.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+#[test]
+fn full_subscriber_queue_is_reported_end_to_end() {
+    let transport = Transport::new(TransportConfig {
+        callback_queue_capacity: 2,
+        ..TransportConfig::default()
+    });
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let events_for_sink = Arc::clone(&events);
+    transport.set_event_sink(Arc::new(move |event| {
+        events_for_sink.lock().unwrap().push(event);
+    }));
+
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
+    let (delivered_tx, delivered_rx) = sync_channel(8);
+    let key = "mobe/v1/inbox/actor/overflow";
+    let mut registration = transport
+        .subscribe(
+            key,
+            Arc::new(ParkingOrderSink {
+                park_payload: b"start",
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+                delivered: delivered_tx,
+            }),
+            1,
+        )
+        .unwrap();
+
+    transport.put(key, b"start").unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    transport.put(key, b"q1").unwrap();
+    transport.put(key, b"q2").unwrap();
+    transport.put(key, b"dropped").unwrap();
+
+    assert_eq!(transport.callback_overflow_count(), 1);
+    assert_eq!(
+        transport.event_count(TransportEvent::SubscriberOverflow),
+        1
+    );
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| **event == TransportEvent::SubscriberOverflow)
+            .count(),
+        1
+    );
+
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        b"start"
+    );
+    assert_eq!(
+        delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        b"q1"
+    );
+    assert_eq!(
+        delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        b"q2"
+    );
+    assert_eq!(
+        delivered_rx.recv_timeout(Duration::from_millis(100)),
+        Err(RecvTimeoutError::Timeout)
+    );
+
+    registration.close();
+    transport.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+#[test]
+fn liveliness_callback_putting_back_during_reconfigure_replay_does_not_deadlock() {
+    let (listener_a, endpoint_a) = tcp_listener();
+    let (listener_b, endpoint_b) = tcp_listener();
+    let mut token_a = listener_a
+        .declare_liveliness("mobe/v1/liveliness/actor/peer-a", 1)
+        .unwrap();
+    let mut token_b = listener_b
+        .declare_liveliness("mobe/v1/liveliness/actor/peer-b", 1)
+        .unwrap();
+
+    let client = Arc::new(Transport::new(TransportConfig {
+        connect: vec![endpoint_a],
+        ..TransportConfig::default()
+    }));
+    let put_key = "mobe/v1/inbox/actor/reentry";
+    let (inbox_tx, inbox_rx) = sync_channel(8);
+    let (put_tx, put_rx) = sync_channel(8);
+    let armed = Arc::new(AtomicBool::new(false));
+
+    let mut sub_inbox = client
+        .subscribe(put_key, Arc::new(SimpleChannelSink(inbox_tx)), 1)
+        .unwrap();
+    let mut self_token = client
+        .declare_liveliness("mobe/v1/liveliness/actor/self", 1)
+        .unwrap();
+    let mut observer = client
+        .observe_liveliness(
+            "mobe/v1/liveliness/actor/*",
+            Arc::new(ReentrantLivelinessSink {
+                transport: Arc::downgrade(&client),
+                armed: Arc::clone(&armed),
+                put_key,
+                put_results: put_tx,
+            }),
+            true,
+            1,
+        )
+        .unwrap();
+    wait_pair_ready(&listener_a, &client);
+
+    armed.store(true, Ordering::Release);
+    let (done_tx, done_rx) = sync_channel(1);
+    let client_for_reconfigure = Arc::clone(&client);
+    let next_endpoints = vec![endpoint_b];
+    let handle = thread::spawn(move || {
+        let result = client_for_reconfigure.reconfigure_connect(next_endpoints);
+        let _ = done_tx.send(result);
+    });
+
+    let reconfigure_result = done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("reconfigure_connect deadlocked during liveliness replay");
+    reconfigure_result.unwrap();
+    handle.join().unwrap();
+
+    let put_result = put_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("replayed liveliness callback did not fire");
+    put_result.unwrap();
+    let delivered = inbox_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("reentrant put from liveliness replay was not delivered");
+    assert!(!delivered.payload.is_empty());
+    assert_eq!(client.health().generation, 1);
+
+    observer.close();
+    self_token.close();
+    sub_inbox.close();
+    token_b.close();
+    token_a.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+    listener_b.close(Some(Duration::from_secs(5))).unwrap();
+    listener_a.close(Some(Duration::from_secs(5))).unwrap();
 }

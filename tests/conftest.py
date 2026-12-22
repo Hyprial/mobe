@@ -387,6 +387,7 @@ def _warm_zenoh_runtime() -> None:
     address = f"tcp/127.0.0.1:{port}"
     holder = None
     guest = None
+    registration = None
     try:
         with contextlib.closing(
             build_native_transport(None, implementation="python")
@@ -399,15 +400,31 @@ def _warm_zenoh_runtime() -> None:
             replace(base, connect=(address,)), implementation="python"
         )
         probe_key = KeySpace().user_receipt("warmup", "probe")
-        registration = holder.declare_queryable(probe_key, lambda _q: b"{}")
-        guest.get(probe_key, timeout=1.0)
-        registration.close()
+        registration = holder.declare_queryable(
+            probe_key, lambda _q: b"{}", generation=1
+        )
+        deadline = time.monotonic() + 2.0
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if guest.get(probe_key, timeout=min(0.2, remaining)):
+                break
+            time.sleep(0.01)
     except Exception:
         pass
     finally:
+        if registration is not None:
+            try:
+                registration.close()
+            except Exception:
+                pass
         for transport in (guest, holder):
             if transport is not None:
-                transport.close()
+                try:
+                    transport.close()
+                except Exception:
+                    pass
 
 
 def _warm_threaded_http_server() -> None:
