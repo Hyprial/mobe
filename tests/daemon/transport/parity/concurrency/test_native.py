@@ -245,7 +245,7 @@ def test_a_put_is_delivered_while_four_queries_are_blocked_at_once(native) -> No
             one.send()
         began = time.monotonic()
         native.owner.put(keys.inbox(actor, "during"), b"during")
-        delivered = seen.wait_until(lambda collector: collector.holds(b"during"), timeout=1.0)
+        delivered = seen.wait_until(lambda collector: collector.holds(b"during"), timeout=BLOCKED_TIMEOUT / 5)
         seconds = time.monotonic() - began
     finally:
         for one in parked:
