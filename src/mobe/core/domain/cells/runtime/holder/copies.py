@@ -82,17 +82,20 @@ class AgentCopies:
 
     def held(self, cell: Cell) -> bool | None:
         aid = cell.binding.value
-        if aid not in self.membership:
-            self.membership[aid] = self._lookup(aid)
-        result = self.membership[aid]
-        if result is False and cell.retired:
-            with self.rt._lock:
-                if (
-                    self.rt._cells.get(cell.cell_id) is cell
-                    and cell.cell_id in self.rt._dirty
-                ):
-                    return True
-        return result
+        with self.rt._lock:
+            if aid in self.membership:
+                return self.membership[aid]
+            result = self._lookup(aid)
+            if result is False:
+                result = self._lookup(aid, live=True)
+            if result is not False:
+                self.membership[aid] = result
+                return result
+            return (
+                cell.retired
+                and self.rt._cells.get(cell.cell_id) is cell
+                and cell.cell_id in self.rt._dirty
+            )
 
     def _local(self, cell: Cell | None) -> str:
         if cell is None:

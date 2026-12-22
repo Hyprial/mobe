@@ -201,7 +201,11 @@ def local_cell_authority(app: Any) -> str:
 
 
 class _RegistryHolder:
-    """One registry snapshot per pass. Requests always consult the live projection."""
+    """Snapshot membership once per pass. Requests and snapshot misses use live reads.
+
+    A missing registry (including ``app.agents is None``) means unknown membership.
+    Keep the holder check installed so composition fails closed.
+    """
 
     def __init__(self, agents: Any) -> None:
         self._agents = agents
