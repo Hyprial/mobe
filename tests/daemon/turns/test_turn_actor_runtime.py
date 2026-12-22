@@ -447,12 +447,17 @@ def test_completion_relay_full_and_closed_paths_have_hard_deadlines() -> None:
     relay = _CompletionRelay(lambda command: AdmissionResult.OVERLOADED)
     command = _RecoveryReady(generation=1, failed_delivery_id=None)
     accepted = 0
-    started = time.monotonic()
-    while relay.submit(command, timeout=0.01) is PortAdmission.ACCEPTED:
-        accepted += 1
-    assert accepted >= 8
-    assert time.monotonic() - started < 0.5
-    assert relay.close(0.05) is False
+    try:
+        started = time.monotonic()
+        while relay.submit(command, timeout=0.01) is PortAdmission.ACCEPTED:
+            accepted += 1
+        assert accepted >= 8
+        assert time.monotonic() - started < 0.5
+        assert relay.close(0.05) is False
+    finally:
+        relay.close(2.0)
+        relay._thread.join(2.0)
+    assert not relay._thread.is_alive()
 
     closed = _CompletionRelay(lambda command: AdmissionResult.CLOSED)
     assert closed.submit(command, timeout=0.01) is PortAdmission.ACCEPTED
@@ -510,6 +515,7 @@ def test_query_hang_abort_has_deadline_and_forces_reconnect() -> None:
         assert force_calls == [True]
     finally:
         release.set()
+        process._stop_timeout_seconds = 2.0
         process.stop()
 
 
@@ -553,6 +559,7 @@ def test_turn_failure_decision_wait_has_hard_timeout() -> None:
         assert time.monotonic() - started < 0.5
     finally:
         process._turn_runtime.fail_io = original  # type: ignore[method-assign]
+        process._stop_timeout_seconds = 2.0
         process.stop()
 
 

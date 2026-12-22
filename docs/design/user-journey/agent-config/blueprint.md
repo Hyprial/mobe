@@ -1,5 +1,7 @@
 # Agent 配置：服务蓝图
 
+当前状态：部分实现（#1702 衔接 AC-1 至 AC-4 的主 Agent 首次配置与启动，其他场景见 #1468）
+
 > **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
 
 ## 已定事项
@@ -178,7 +180,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-14 重置 mobe（旧 E5b）
 - mobe：`mobe agent reset <名字>`（AC-G12，S2 #1519）；`mobe agent destroy` 对主 Agent 拒绝
-- 确认：`agent.reset.preview` 列出清除（harness、模型绑定、启动规格、启动参数、工作目录、首选与上次 harness、上次会话、模型与运行事实）与保留（地址、名字、头像、记忆、对话、群、主 Agent 标记）的内容
+- 确认：`agent.reset.preview` 列出清除（有自定义工具权限规则时排在最前，先禁止后允许，并说明重新选 harness 后用默认规则、需要重新设置；主 Agent 没有默认的禁止规则，改为说明重置后没有任何禁止规则；harness、模型绑定、启动规格、启动参数、工作目录、首选与上次 harness、上次会话、模型与运行事实；附加 harness 成员列出名字）与保留（地址、名字、头像、记忆、对话、群、平台接入、主 Agent 标记；后两项只在有时列出）的内容；断开平台由用户另行操作
 - daemon：`agent.destroy`、`agent.destroy.preview` 与 PAC 回收按主 Agent 标记拒绝或跳过，返回 `MAIN_AGENT_UNDELETABLE`；`teleport.run` 返回 `MAIN_AGENT_NOT_MOVABLE`；`agent.reset.preview` / `agent.reset` 先停运行再清除（[契约](../../../../contract/daemon-request/README.md#main-agent-and-agent-reset)）
 - 错误：`MAIN_AGENT_UNDELETABLE`、`MAIN_AGENT_NOT_MOVABLE` 已登记；重置被 `PREVIEW_STALE` 拒绝时保持原配置
 - GUI：主 Agent 设置页没有「删除」，有「停用」「重置」

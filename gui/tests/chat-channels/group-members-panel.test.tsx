@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { DomainError, TransportError } from '../../src/client';
 import { NotificationsProvider } from '../../src/components/notifications';
-import type { AgentsApi } from '../../src/features/agents';
+import { agentDirectoryOf, type AgentsApi } from '../../src/features/agents';
 import { ChatView, GroupNewView, GroupPanel, useChatController, useGroupNewController, useGroupPanel } from '../../src/features/chat';
 import type { GroupAdminApi, GroupDetail } from '../../src/features/chat-channels';
 import type { ObjectPanelSubject } from '../../src/state/routes';
@@ -328,6 +328,38 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     expect(await screen.findByText('2 位成员')).toBeVisible();
     expect(screen.queryByRole('button', { name: '＋ 添加成员' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /移除/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the add refusal visible when the Agent disappears from the directory during the request', async () => {
+    const user = userEvent.setup();
+    let rejectAdd!: (error: DomainError) => void;
+    const addMember = vi.fn(() => new Promise<never>((_, reject) => { rejectAdd = reject; }));
+    const worker = makeAgentRow(WORKER_URI, 'worker', WORKER_ID);
+    const reviewer = makeAgentRow(REVIEWER_URI, 'reviewer', REVIEWER_ID);
+    const list = vi.fn(async () => [worker, reviewer]);
+    const agents = { list };
+    render(<ChatWithPanel capabilities={{ ...makeCapabilities({ addMember }), agents }} />);
+
+    await user.click(await screen.findByRole('button', { name: '打开对象面板' }));
+    await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    await user.click(await screen.findByRole('switch', { name: 'reviewer' }));
+    await user.click(screen.getByRole('button', { name: '添加' }));
+    expect(addMember).toHaveBeenCalledOnce();
+
+    const directory = agentDirectoryOf(agents);
+    list.mockResolvedValue([worker]);
+    await act(async () => { await directory?.refresh(); });
+    expect(directory?.getSnapshot().rows).toEqual([worker]);
+    await act(async () => rejectAdd(new DomainError('AGENT_NOT_FOUND', 'missing', {}, {
+      method: 'conversations.members.add', requestId: 'r-1', status: 404, dispatch: 'dispatched',
+      catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+    })));
+
+    const candidateList = screen.getByRole('list', { name: '待添加成员' });
+    expect(within(candidateList).getByRole('switch', { name: 'reviewer' })).toBeDisabled();
+    expect(within(candidateList).getByText(/找不到这个 Agent/)).toBeVisible();
+    await user.click(within(candidateList).getByRole('button', { name: '放弃' }));
+    expect(screen.queryByRole('switch', { name: 'reviewer' })).not.toBeInTheDocument();
   });
 
   it('shows localized refusal copy on addMember and retains an unsettled key across closing and reopening GroupPanel', async () => {

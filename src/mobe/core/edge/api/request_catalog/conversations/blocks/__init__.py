@@ -24,6 +24,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodSpec, ipc_errors
 
+from ....ports import ConversationsPort
 from ...daemon.declared import (
     AT_MS,
     OUTCOME_UNKNOWN_ERROR,
@@ -119,17 +120,17 @@ MEMBERS_PUBLISH_SET_SPEC = _spec(
 
 
 def conversations_block_edit(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_conversations_block_edit(
+    return app.edit_conversation_block(
         dict(params), _trusted_message_origin=trusted_message_origin
     )
 
 
 def conversations_members_publish_set(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_conversations_members_publish_set(
+    return app.set_conversation_member_publish(
         dict(params), _trusted_message_origin=trusted_message_origin
     )
 

@@ -24,6 +24,7 @@ import pytest
 from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
 
+import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from mobe.core.app.application import DaemonApplication,DaemonRequestError
 from mobe.core.edge.api.ipc.params import _peer_process_id
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage, InboxService, MemoryDeliveryTransport

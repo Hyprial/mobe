@@ -95,8 +95,12 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
         raise ipc._translate(error) from error
 
 
-def ipc_org_request_policy_set(app: Any, params: Any) -> dict[str, Any]:
-    """``org.request_policy.set``: serialized toggle with sidecar and port I/O outside actor turns."""
+def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None = None) -> dict[str, Any] | None:
+    """``org.request_policy.set``: serialized toggle with sidecar and port I/O outside actor turns.
+
+    ``replacing`` names a public mailbox the issuer closed. The call then does
+    nothing and returns None unless that mailbox is still the published one.
+    """
     from ... import ipc
 
     body = _require_exact_params(params, frozenset({"org", "accept"}), "org.request_policy.set")
@@ -110,6 +114,8 @@ def ipc_org_request_policy_set(app: Any, params: Any) -> dict[str, Any]:
         with policy_operation_lock(lock_home, org):
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(accept)
+            if replacing is not None and plan.mailbox_id != replacing:
+                return None
             if accept:
                 issuer, mailbox_id = execute_mailbox_create(service, plan)
                 with actors.use_org(org) as actor:
@@ -129,12 +135,16 @@ def ipc_org_request_policy_set(app: Any, params: Any) -> dict[str, Any]:
         actors.prune_if_unowned(org)
 
 
-def join_approved_request(app: Any, link: str) -> dict:
-    """Join through an approved BetterAuth mailbox reply, as ``org.join`` does."""
+def join_approved_request(app: Any, link: str, *, declared_errors: tuple[Any, ...] = ()) -> dict:
+    """Join through an approved BetterAuth mailbox reply, as ``org.join`` does.
+
+    ``declared_errors`` are those of the calling method: a failed join then
+    carries only the fields that method declares, and keeps its code.
+    """
 
     from ... import ipc
 
-    return ipc.ipc_org_join(app, {"link": link})
+    return ipc.ipc_org_join(app, {"link": link}, declared_errors=declared_errors)
 
 
 def org_credential_issuer_for_app(app: Any, *, seat_version=None):

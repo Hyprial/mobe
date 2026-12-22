@@ -8,6 +8,7 @@ from typing import Any
 from mobe.identity import InvalidAgentNameError
 from mobe.kernel import HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
+from ...ports import MessagePort
 from .recovery import AFTER, ROW
 
 _STRING = {"type": "string", "minLength": 1}
@@ -75,8 +76,8 @@ MESSAGE_QUERY_SPEC = MethodSpec(
 )
 
 
-def message_query(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_message_query(dict(params), _trusted_message_origin=trusted_message_origin)
+def message_query(app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.query_messages(dict(params), _trusted_message_origin=trusted_message_origin)
 
 
 MESSAGE_QUERY_BINDING = (MESSAGE_QUERY_SPEC, message_query)
@@ -111,8 +112,8 @@ OUTBOX_LIST_SPEC = MethodSpec(
 )
 
 
-def outbox_list(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_outbox_list()
+def outbox_list(app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.list_outbox_entries()
 
 
 OUTBOX_LIST_BINDING = (OUTBOX_LIST_SPEC, outbox_list)

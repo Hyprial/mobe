@@ -145,6 +145,24 @@ does not provide a positive delay). Neither refusal issues a link or opens
 requests. Both methods keep `retry=never`. No mailbox addresses, credentials,
 or remote response bodies are returned with these errors.
 
+Before it reports the open mailbox limit, the daemon closes one of this home's
+invitation mailboxes whose last invitation expired at least an hour ago and
+repeats the create once.
+
+Any other mailbox failure of these two methods, and of `org.request_policy.set`
+with `accept=false`, is `SERVICE_UNAVAILABLE` with `{phase, reason}`:
+
+| `phase` | Failing part | `reason` |
+| --- | --- | --- |
+| `discovery`, `token`, `mailbox` | a request to the issuer | `timeout`, `unreachable`, `refused`, `invalid-response` |
+| `local-state` | mailbox records or locks on this device | `unavailable` |
+| `daemon` | an unexpected error | `unexpected` |
+
+Both fields are closed vocabularies. The daemon logs the same pair as
+`org.mailbox.failed`; an unexpected error adds only its class name. The data is
+absent when the mailbox service is not configured or network access is disabled.
+`AUTHORITY_UNREACHABLE` no longer covers an issuer failure.
+
 If the membership service times out during `org.invite`, the daemon returns
 `MEMBERSHIP_SIDECAR_TIMEOUT` without data (HTTP 500, `dispatch=dispatched`).
 The service's internal operation and timing details stay local. The caller
