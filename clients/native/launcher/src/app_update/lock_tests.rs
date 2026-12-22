@@ -11,11 +11,13 @@ use super::{apply, Build, Operations, Outcome, Paths, Reason, SwapNote};
 use crate::child::{spawn_captured, CaptureEvent};
 use crate::home::EnvChange;
 use crate::{ChildProcess, LaunchCommand};
-use std::cell::Cell;
-use std::fs;
+use std::cell::{Cell, OnceCell};
+use std::fs::{self, File};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 const LOCK: &str = ".mobe.app.install-lock";
@@ -818,6 +820,57 @@ fn a_lock_replaced_between_the_check_and_the_rename_is_not_taken() {
             "{kind}: the application is not replaced"
         );
     }
+}
+
+#[test]
+fn a_new_installer_lock_is_never_renamed_after_the_old_owner_exits() {
+    let fixture = Fixture::new();
+    fixture.held(PID, START);
+    fixture.table.holds(PID, OTHER_START);
+    let path = fixture.lock();
+    let old = File::open(&path).unwrap();
+    let queue = unsafe { libc::kqueue() };
+    assert!(queue >= 0, "could not observe installer lock renames");
+    let queue = unsafe { OwnedFd::from_raw_fd(queue) };
+    let replacement = Rc::new(OnceCell::new());
+    let opened = Rc::clone(&replacement);
+    let replacing = path.clone();
+    let queue_fd = queue.as_raw_fd();
+    fixture.table.between_check_and_rename(move || {
+        fs::remove_file(replacing.join("owner")).unwrap();
+        fs::remove_dir(&replacing).unwrap();
+        fs::create_dir(&replacing).unwrap();
+        let dir = File::open(&replacing).unwrap();
+        let watch = libc::kevent {
+            ident: dir.as_raw_fd() as libc::uintptr_t,
+            filter: libc::EVFILT_VNODE,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: libc::NOTE_RENAME,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        assert_eq!(
+            unsafe { libc::kevent(queue_fd, &watch, 1, std::ptr::null_mut(), 0, std::ptr::null()) },
+            0
+        );
+        opened.set(dir).unwrap();
+    });
+    assert!(Lock::take(&fixture.paths.target, &fixture.table)
+        .unwrap()
+        .is_none());
+    let id = super::FileId::of(&replacement.get().unwrap().metadata().unwrap());
+    assert_ne!(id, super::FileId::of(&old.metadata().unwrap()));
+    assert_eq!(super::FileId::dir(&path), Some(id));
+    assert!(!path.join("owner").exists());
+    assert_eq!(fixture.entries(), [LOCK, "mobe.app"]);
+
+    let timeout = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut event = std::mem::MaybeUninit::uninit();
+    assert_eq!(
+        unsafe { libc::kevent(queue_fd, std::ptr::null(), 0, event.as_mut_ptr(), 1, &timeout) },
+        0,
+        "the replacement lock was renamed even though it ended up back in place"
+    );
 }
 
 #[test]

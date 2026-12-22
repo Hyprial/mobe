@@ -20,6 +20,9 @@
 //! - A lock without a readable `owner` may belong to a holder that has not
 //!   written it yet, or to an older installer. It is held unless its directory
 //!   is more than three hours old.
+//! - After judging the owner gone, look again. The dead holder cannot release
+//!   that directory, the gate excludes launchers, and the installer only
+//!   removes its own lock. This does not cover aged locks with no valid owner.
 //! - Take-over renames the stale lock to a fresh private name beside it and
 //!   looks at what moved: it must show the same directory and the same `owner`
 //!   as the lock that was judged stale. If it does not, it goes back only
@@ -134,7 +137,10 @@ impl Lock {
         let Some(seen) = look(&path)? else {
             return Ok(None);
         };
-        if !abandoned(&seen, &path, ops) || !take_over(&path, &seen)? {
+        if !abandoned(&seen, &path, ops)
+            || look(&path)?.as_ref() != Some(&seen)
+            || !take_over(&path, &seen)?
+        {
             return Ok(None);
         }
         Self::create(&path, &line)
