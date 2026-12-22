@@ -312,8 +312,6 @@ class _CompletionRelay:
         return PortAdmission.CLOSING
 
     def close(self, timeout: float) -> bool:
-        if self._closed.is_set() and not self._thread.is_alive():
-            return True
         deadline = time.monotonic() + max(0.0, timeout)
         while self._queue.unfinished_tasks and time.monotonic() < deadline:
             time.sleep(0.002)

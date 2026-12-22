@@ -631,9 +631,10 @@ def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
     supervisor.stop(timeout=0.05)
     elapsed = time.monotonic() - started_at
     release.set()
-    assert supervisor._actor.close_runtime(2.0)
+    closed = supervisor._actor.close_runtime(2.0)
 
     assert elapsed < 0.5
+    assert closed
 
 
 def test_close_retains_handle_and_dependents_until_actor_stop_confirms(

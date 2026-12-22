@@ -154,10 +154,27 @@ def test_a_queued_turn_is_reported_as_preparation(carrier: Carrier) -> None:
     carrier.daemon.pending.append(request_message("m-1", "status?"))
     carrier.command({"cmd": "start"})
     carrier.wait_for_frames(TURN_STARTED, 1)
+    _wait_until(lambda: bool(carrier.command({"cmd": "noop"})["sent"]))
     carrier.daemon.epoch = "epoch-2"
     params = _refresh_at(carrier, "epoch-2")
 
     assert [row["phase"] for row in params["openRuns"]] == ["prepared"]
+
+
+def test_a_read_refused_by_a_new_epoch_closes_its_turn_and_is_repeated(carrier: Carrier) -> None:
+    """Without a message in hand the turn is empty: it ends, and the message opens the next one."""
+
+    carrier.daemon.turn_delay["message.pending.batch"] = 0.3
+    carrier.daemon.pending.append(request_message("m-1", "status?"))
+    carrier.command({"cmd": "start"})
+    carrier.wait_for_frames("message.pending.batch", 1)
+    carrier.daemon.epoch = "epoch-2"
+
+    assert _refresh_at(carrier, "epoch-2")["openRuns"] == []
+    _wait_until(lambda: bool(carrier.command({"cmd": "noop"})["sent"]))
+    first, ended, second = carrier.daemon.accepted_turns
+    assert (first[0], ended[:2], second[0]) == ("started", ("ended", first[1]), "started")
+    assert second[1] != first[1]
 
 
 def test_reconnect_after_the_turn_ended_reports_no_open_run(carrier: Carrier) -> None:

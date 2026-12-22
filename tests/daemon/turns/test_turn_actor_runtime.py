@@ -447,25 +447,22 @@ def test_completion_relay_full_and_closed_paths_have_hard_deadlines() -> None:
     relay = _CompletionRelay(lambda command: AdmissionResult.OVERLOADED)
     command = _RecoveryReady(generation=1, failed_delivery_id=None)
     accepted = 0
-    started = time.monotonic()
-    while relay.submit(command, timeout=0.01) is PortAdmission.ACCEPTED:
-        accepted += 1
-    assert accepted >= 8
-    assert time.monotonic() - started < 0.5
-    assert relay.close(0.05) is False
+    try:
+        started = time.monotonic()
+        while relay.submit(command, timeout=0.01) is PortAdmission.ACCEPTED:
+            accepted += 1
+        assert accepted >= 8
+        assert time.monotonic() - started < 0.5
+        assert relay.close(0.05) is False
+    finally:
+        relay.close(2.0)
+        relay._thread.join(2.0)
+    assert not relay._thread.is_alive()
 
     closed = _CompletionRelay(lambda command: AdmissionResult.CLOSED)
     assert closed.submit(command, timeout=0.01) is PortAdmission.ACCEPTED
     _wait_until(lambda: closed._queue.unfinished_tasks == 0)  # type: ignore[attr-defined]
     assert closed.close(0.2) is True
-
-
-def test_completion_relay_can_be_closed_again_after_its_thread_ended() -> None:
-    relay = _CompletionRelay(lambda completion: AdmissionResult.ACCEPTED)
-    assert relay.close(2.0) is True
-    assert not relay._thread.is_alive()
-
-    assert [relay.close(0.05) for _attempt in range(3)] == [True, True, True]
 
 
 def test_query_hang_abort_has_deadline_and_forces_reconnect() -> None:
