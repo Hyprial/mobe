@@ -154,8 +154,9 @@ Refusal:
 be parsed.
 
 The codes of `orgfs-error` are `invalid-argument`, `unknown-space`,
-`unavailable`, `not-a-member` and `busy`, and two more: `unknown-blob` (this node does not hold the block) and `out-of-range` (`offset`
-or `length` is not allowed, or lies outside the block).
+`unavailable`, `not-a-member` and `busy`, and two more: `unknown-blob` (this
+node lacks the block or the named space does not reference it) and
+`out-of-range` (`offset` or `length` is not allowed, or lies outside the block).
 
 ## Refusals
 

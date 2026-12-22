@@ -294,6 +294,9 @@ class MemoryHost:
             self._call("requester_removed")
             return not self.left and author in self.removed and author not in self.members
 
+    def has_blob_node(self, _digest: str) -> bool:
+        return False
+
     def supplier_allowed(self, node: str) -> bool:
         with self.lock:
             self._call("supplier_allowed")

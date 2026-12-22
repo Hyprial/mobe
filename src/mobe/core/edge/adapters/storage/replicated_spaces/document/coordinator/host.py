@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import QueryRefused
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 
 if TYPE_CHECKING:
@@ -321,6 +322,24 @@ class SpaceSyncHost:
         if space is None:
             return False
         return author in space.removed_members and author not in space.members
+
+    def has_blob_node(self, digest: str) -> bool:
+        """Read the named space's committed binary nodes without waiting for a writer."""
+
+        facade, space_id = self._facade, self.space_id
+        lock = facade._space_lock(space_id)
+        if not lock.acquire(blocking=False):
+            raise QueryRefused("busy", "the space's nodes are busy")
+        try:
+            with facade._lock:
+                space = facade._spaces.get(space_id)
+                registry = facade._registries.get(space_id)
+                ready = space_id not in facade._joining and facade._space_locks.get(space_id) is lock
+            if not ready or space is None or registry is None or registry.broken or registry.suspect:
+                raise QueryRefused("unavailable", "the space's nodes are unavailable")
+            return facade._bound_index(space, registry).has_blob(digest)
+        finally:
+            lock.release()
 
     def supplier_allowed(self, node: str) -> bool:
         return bool(self._node_gate(node))

@@ -93,10 +93,16 @@ class SyncBlobMixin:
             if not self.host.requester_allowed(author):
                 reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
                 raise QueryRefused("not-a-member", "requester is not a current member", reason=reason)
-            if self.blob_store is None:
+            store = self.blob_store
+            if store is None:
                 raise QueryRefused("unknown-blob", "blob store is unavailable")
             with self._query_place():
-                return self.blob_store.get_chunk(request)
+                chunk = store.get_referenced_chunk(request)
+                if chunk is not None:
+                    return chunk
+                if not self.host.has_blob_node(request["digest"]):
+                    raise QueryRefused("unknown-blob", "the named space does not reference this block")
+                return store.get_chunk(request)
 
     def _put_temporary_blob(self, update: bytes) -> str | None:
         store = self.blob_store
