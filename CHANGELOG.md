@@ -53,7 +53,6 @@ All notable changes to mobe are documented here.
 - 本机 Agent 会话可以代用户执行原先仅限用户终端的操作（服务商与模型设置、用户密钥、设备批准、daemon 代理、删除与重置 Agent 等），对应的 `mobe` 命令不再拒绝 Agent 会话。来自其他设备或成员的请求仍会被拒绝，并返回 `LOCAL_OPERATOR_REQUIRED`（#1637）。
 - Agent 会话执行 `mobe message inbox` 时也能看到成员投递记录（`memberDeliveries`）。Windows 引导期不再核对 daemon 代理请求是否来自桌面应用，同一系统用户的本机进程都可以调用；该项尚未在 Windows 真机验证（#1637）。
 - CLI 给离线 Agent 发消息时提醒消息可能在等待，加入组织后提示等组织变为 `active` 再切换（#1227）。
-- 设备间连接地址只接受 `tcp/`，macOS 与 Linux 另可用 `unixsock-stream/`，且不能带附加选项。启动时发现其他写法会拒绝启动，并在 `daemon start` 的失败信息里列出每个地址、来源和原因；以前这类地址会被直接交给底层库（#1610）。
 
 ### Fixed
 
