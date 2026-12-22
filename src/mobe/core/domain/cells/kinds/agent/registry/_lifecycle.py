@@ -687,6 +687,7 @@ class _RegistryLifecycleMixin:
                 actor=name,
                 owner=self.owner,
                 machine=self.machine,
+                entity_token=payload.entity_token,
                 cwd=payload.cwd,
                 config=payload.config_payload(),
                 provider=payload.provider,

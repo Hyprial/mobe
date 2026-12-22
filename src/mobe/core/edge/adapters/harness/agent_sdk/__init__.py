@@ -263,7 +263,9 @@ def _sdk_worker_interpreter() -> str | None:
     return executable
 
 
-def sdk_worker_command(*, uv_executable: str | None = None) -> tuple[str, ...]:
+def sdk_worker_command(
+    *, uv_executable: str | None = None, cache_dir: Path | None = None
+) -> tuple[str, ...]:
     bundled = os.environ.get("MOBE_BUNDLED_SDK_BOOTSTRAP")
     if bundled is not None:
         entry = Path(bundled)
@@ -292,11 +294,13 @@ def sdk_worker_command(*, uv_executable: str | None = None) -> tuple[str, ...]:
     # but not an augmented assignment, so building the list incrementally would
     # hide this uv fetch from that inventory.
     pinned = ("--python", interpreter) if interpreter is not None else ()
+    shared_cache = () if cache_dir is None else ("--cache-dir", str(cache_dir))
     return (
         uv,
         "run",
         "--isolated",
         "--no-project",
+        *shared_cache,
         "--with",
         f"claude-agent-sdk=={AGENT_SDK_VERSION}",
         *pinned,
@@ -369,10 +373,17 @@ class IsolatedAgentSdkClient:
         self._on_session_established = on_session_established
         self._on_created = on_created
         self._last_session_id = last_session_id
+        sdk_cache = (
+            worker_channel.mobe_home / "state" / "xdg" / "cache" / "uv"
+            if worker_channel is not None
+            else None
+        )
         self.command = (
             tuple(worker_command)
             if worker_command
-            else sdk_worker_command(uv_executable=uv_executable)
+            else sdk_worker_command(
+                uv_executable=uv_executable, cache_dir=sdk_cache
+            )
         )
         self._complete_launch = complete_launch
         runtime_context, base_environment, provider_environment = (

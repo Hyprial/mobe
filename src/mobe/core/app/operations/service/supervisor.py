@@ -22,6 +22,9 @@ from mobe.core.app.configuration.launchd_jobs import (
 
 from . import identity
 from .types import (
+    SUPERVISOR_COMMAND_TIMEOUT_SECONDS,
+    SUPERVISOR_EXIT_TIMEOUT_SECONDS,
+    SUPERVISOR_STOP_MARGIN_SECONDS,
     ServiceCommandError,
     ServiceStatus,
 )
@@ -155,13 +158,42 @@ class SupervisorCommands:
     def _unload(self) -> None:
         if self.platform == "launchd":
             label = identity.launchd_label(self.config)
-            self._require(("launchctl", "bootout", f"gui/{self.uid}/{label}"))
-            for _attempt in range(180):
-                if not self.status().loaded:
-                    return
-                self.sleep(0.25)
+            command = ("launchctl", "bootout", f"gui/{self.uid}/{label}")
+            try:
+                self._require(
+                    command,
+                    deadline=time.monotonic() + SUPERVISOR_COMMAND_TIMEOUT_SECONDS,
+                )
+            except ServiceCommandError as error:
+                if error.reason not in {
+                    "manager-command-timeout",
+                    "supervisor-start-hard-cap",
+                }:
+                    raise
+            deadline = (
+                time.monotonic()
+                + SUPERVISOR_EXIT_TIMEOUT_SECONDS
+                + SUPERVISOR_STOP_MARGIN_SECONDS
+            )
+            last_status_error: BaseException | None = None
+            while time.monotonic() < deadline:
+                try:
+                    if not self.status(deadline=deadline).loaded:
+                        return
+                except ServiceCommandError as error:
+                    if error.reason == "manager-command-unavailable":
+                        raise
+                    last_status_error = error
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    last_status_error = error
+                self.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+            detail = (
+                f"; last status error: {last_status_error}"
+                if last_status_error is not None
+                else ""
+            )
             raise ServiceCommandError(
-                f"timed out waiting for launchd to unload {label}",
+                f"timed out waiting for launchd to unload {label}; the daemon may stop later{detail}",
                 reason="manager-command-timeout",
             )
         self._require(
