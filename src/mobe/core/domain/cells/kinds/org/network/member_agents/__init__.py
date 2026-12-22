@@ -6,9 +6,7 @@ import json
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
-
-from mobe.core.domain.cells.org_agents import AgentCell, SpaceAgents
+from typing import TYPE_CHECKING, Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
@@ -35,6 +33,9 @@ from mobe.kernel import (
     is_agent_id_segment,
     parse_agent_uri,
 )
+
+if TYPE_CHECKING:
+    from mobe.core.domain.cells.interface import AgentCell, SpaceAgents
 
 
 _ROW_KEYS = frozenset({"agentId", "agent", "name", "owner", "deviceId"})

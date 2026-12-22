@@ -87,7 +87,6 @@ from mobe.core.app.composition.cells.documents import sole_authority
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
-from mobe.core.domain.cells.org_agents import OrgAgentView, OrgBindings
 from mobe.core.domain.cells.ports import CellIdentity, CellRuntimePort
 from mobe.core.domain.cells.reconcile import CellReconcileCoordinator
 from mobe.core.domain.cells.runtime import CellRuntime
@@ -100,7 +99,13 @@ from mobe.core.app.composition.cells.reconcile import (
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.edge.services.tailnet import read_left_orgs
 from mobe.core.app.onboarding.lifecycle.user_cell import matches_home_binding
-from mobe.core.domain.cells.interface import CellDocuments, CellRuntimeUnavailable, open_identity_cache
+from mobe.core.domain.cells.interface import (
+    CellDocuments,
+    CellRuntimeUnavailable,
+    OrgAgentView,
+    OrgBindings,
+    open_identity_cache,
+)
 from mobe.kernel import canonical_user_uri
 
 CELL_RUNTIME_CLOSE_TIMEOUT_S = 5.0
