@@ -377,7 +377,8 @@ confirmation pair with the same binding and replay rules as destruction
 (300-second preview, one daemon epoch, caller, transport session and Agent
 incarnation; execute accepts only the `operationId` and answers
 `PREVIEW_STALE` when the Agent changed, or when a reset would now remove other
-items than the preview listed). The preview lists `clears`
+items than the preview listed). Execute checks the removals again at the cell
+write, when the runtime may already be stopped. The preview lists `clears`
 (`harness`, `modelBindings`, `cwd`, `launchSpecs`, `harnessArgs`,
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
 `runtimeCapabilities`), led by `customDeny` and then `customAllow` when a
@@ -397,12 +398,12 @@ valid and the organization source reachable, and that the Agent's workspace is
 private and holds its own Git repository. A refusal (`INVALID_ARGUMENT`,
 `ORG_SOURCE_UNREACHABLE`, `AGENT_HOME_ACCESS_FAILED`) states the reason, changes
 no setting and leaves the `operationId` usable until it expires.
-It then stops the runtime, removes launch specs and stored model bindings,
-resets the cell to the fresh shape (one harness member named by the Agent
-address, no `cell.entry`, no harness kind, model or tool rules; extra harness
-members of a multi-member cell are removed; adapter members stay with their
-data and connections, as do other cell params such as the responsibility), and clears the
-listed record fields, including the runtime facts a launch wrote into
+It then stops the runtime and removes launch specs, resets the cell to the
+fresh shape (one harness member named by the Agent address, no `cell.entry`, no
+harness kind, model or tool rules; extra harness members of a multi-member cell
+are removed; adapter members stay with their data and connections, as do other
+cell params such as the responsibility), clears stored model bindings, and
+clears the listed record fields, including the runtime facts a launch wrote into
 `capabilities` (`harness`, `interactive`, `provider`, `model`, `tier`,
 `proactive_send`, `tool_injection`, `updated_at_ms`); `cwd` returns to the daemon's
 default workspace for that Agent. Reset is open to every ordinary Agent; the

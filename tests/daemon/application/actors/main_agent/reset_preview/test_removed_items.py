@@ -21,6 +21,7 @@ from tests.daemon.application.actors.main_agent.test_reset import (
     call,
     reset,
 )
+from tests.daemon.application.actors.model_binding.test_destroy import prepare as prepare_binding
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
@@ -150,6 +151,67 @@ def test_a_removal_the_preview_did_not_show_needs_a_new_preview(app, rules, extr
     preview, result = reset(app, "worker")
     assert listed in [*preview["clears"], *preview["removedMembers"]]
     assert result["cleared"] == preview["clears"] and result["removedMembers"] == preview["removedMembers"]
+
+
+@pytest.mark.parametrize(("rules", "extra"), [
+    ({"allow": ALLOW, "deny": STRICTER}, ()),
+    ({"allow": ALLOW, "deny": DENY}, ("worker-codex",)),
+], ids=["deny", "member"])
+def test_a_removal_added_during_stop_needs_a_new_preview(app, monkeypatch, rules, extra):
+    start_claude(app)
+    arrange(app, {"allow": ALLOW, "deny": DENY})
+    agent = app.agents.require("worker")
+    store = app.desired_state.model_binding_store
+    pending = prepare_binding(app, agent)
+    store.finalize(agent.agent_id, agent.uri, "op-1", pending.request_digest, 0)
+    binding = store.status(agent.agent_id, agent.uri).binding
+    assert binding is not None
+    preview = call(app, "agent.reset.preview", {"name": "worker"})
+    stop = app._stop_agent_runtime
+    edited_cells = []
+
+    def stop_and_edit(actor, *, keep):
+        stopped = stop(actor, keep=keep)
+        assert stopped == ["claude:worker"]
+        arrange(app, rules, extra=extra)
+        edited_cells.append(call(app, "agent.cell.get", {"name": "worker"})["cell"])
+        return stopped
+
+    monkeypatch.setattr(app, "_stop_agent_runtime", stop_and_edit)
+    params = {"operationId": preview["operationId"]}
+    for _ in range(2):
+        with pytest.raises(DaemonRequestError) as caught:
+            call(app, "agent.reset", params)
+        assert caught.value.code == "PREVIEW_STALE"
+        assert "Agent was stopped" in str(caught.value)
+        assert "settings were not cleared" in str(caught.value)
+        assert "preview again" in str(caught.value)
+    assert edited_cells == [call(app, "agent.cell.get", {"name": "worker"})["cell"]]
+    assert store.status(agent.agent_id, agent.uri).binding == binding
+
+
+def test_reset_keeps_a_responsibility_edit_during_stop(app, monkeypatch):
+    start_claude(app)
+    arrange(app, {"allow": ALLOW, "deny": STRICTER}, extra=("worker-codex",))
+    stop = app._stop_agent_runtime
+
+    def stop_and_edit(actor, *, keep):
+        stopped = stop(actor, keep=keep)
+        cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
+        call(app, "agent.cell.update", {
+            "name": "worker", "expectedRevision": cell["revision"],
+            "params": {**cell["params"], "responsibility": "Reviews notes."},
+        })
+        return stopped
+
+    monkeypatch.setattr(app, "_stop_agent_runtime", stop_and_edit)
+    preview, result = reset(app, "worker")
+    assert result["reset"] is True and result["stopped"] == ["claude:worker"]
+    assert result["cleared"] == preview["clears"]
+    assert result["removedMembers"] == preview["removedMembers"] == ["worker-codex"]
+    cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
+    assert cell["params"] == {"responsibility": "Reviews notes."}
+    assert cell["members"] == [{"ref": preview["actor"], "role": "harness"}]
 
 
 def test_seeded_rules_added_after_the_preview_do_not_make_it_stale(app):

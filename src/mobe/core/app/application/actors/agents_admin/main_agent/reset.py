@@ -2,11 +2,10 @@
 # - ``agent.reset`` returns an Agent to the state a harness-less
 #   ``agent.create`` produces.  It stops the runtime first, then removes the
 #   Agent's launch specs (through the same lifecycle deactivation destroy
-#   uses; the application never writes desired harness rows itself) and
-#   stored model bindings, resets its cell to the
-#   fresh shape (one harness member named by the Agent address, no
-#   ``cell.entry``, no member kind or model; other cell params such as the
-#   responsibility stay), and clears the record's harness fields with
+#   uses; the application never writes desired harness rows itself), resets
+#   its cell to the fresh shape (one harness member named by the Agent address,
+#   no ``cell.entry``, no member kind or model; other cell params such as the
+#   responsibility stay), clears stored model bindings, and clears the record's harness fields with
 #   ``Agent.harness_cleared`` (cwd back to the daemon's default workspace).  Address, display name, avatar, memory, conversations,
 #   group memberships and the main marker are kept.
 # - Confirmation mirrors destroy: the preview issues an operationId bound to
@@ -15,6 +14,8 @@
 #   completed result.  The id is also bound to the removed items the preview
 #   listed: a custom rule or extra member that appeared since is refused the
 #   same way, so nothing is removed unseen; other cell edits do not matter.
+#   After the runtime stops, reset rechecks removals using the cell snapshot
+#   that supplies the update and its expected revision.
 # - #1731 (2026-12-21): preview and result carry ``displayName`` with the
 #   meaning it has in ``agent.list`` (null when the owner set none), and list
 #   ``main`` as kept only for the main Agent.
@@ -140,20 +141,19 @@ class _AgentResetMixin:
         claimed = False
         try:
             current = self.agents.current(record.params["name"])
-            version = None if current is None else _previewed_version(
-                current, _removed(current, self._reset_cell(current)))
-            if version != record.resource_version:
+            removed = None if current is None else _removed(current, self._reset_cell(current))
+            if removed is None or _previewed_version(current, removed) != record.resource_version:
                 raise DaemonRequestError(
                     ipc_errors.PREVIEW_STALE,
                     "the Agent or what this reset removes changed since the preview; preview again")
             self._refuse_unready_reset(current)
             receipt = registry.claim(spec, params, caller=caller, session=session,
-                                     resource_version=version,
+                                     resource_version=record.resource_version,
                                      expected_digest=record.params_digest)
             if receipt.completed:
                 raise _Completed(receipt)
             claimed = True
-            result = self._reset_agent(current)
+            result = self._reset_agent(current, removed)
             registry.complete(record.operation_id, result)
             return result
         except _Completed as completed:
@@ -161,16 +161,18 @@ class _AgentResetMixin:
         except BaseException as error:
             if claimed:
                 code = getattr(error, "code", ipc_errors.DAEMON_ERROR)
+                message = (str(error) if code == ipc_errors.PREVIEW_STALE else
+                           "Agent reset did not complete; inspect the Agent before a new preview")
                 registry.complete(record.operation_id, {
                     "ok": False, "code": code if isinstance(code, str) else ipc_errors.DAEMON_ERROR,
-                    "message": "Agent reset did not complete; inspect the Agent before a new preview",
+                    "message": message,
                 })
             raise
 
     def _refuse_unready_reset(self, agent: Any) -> None:
         """Raise the reason a later step would fail, before any setting changes."""
 
-        update = self._cell_reset(agent)
+        update = self._cell_reset(agent, self._reset_cell(agent))
         if update is not None:
             try:
                 check_agent_cell_update(self, update)
@@ -183,16 +185,15 @@ class _AgentResetMixin:
             remedy = _workspace_remedy(str(error), str(domain.resolve_workspace_path(agent.actor)))
             raise _refused(error.code, f"{error}. {remedy}") from error
 
-    def _reset_agent(self, agent: Any) -> dict[str, Any]:
+    def _reset_agent(self, agent: Any, removed: dict[str, list[str]]) -> dict[str, Any]:
         """One batch: the directory revision bumps at most once, also when a step fails."""
         with agent_directory_batch(self):
-            return self._reset_agent_steps(agent)
+            return self._reset_agent_steps(agent, removed)
 
-    def _reset_agent_steps(self, agent: Any) -> dict[str, Any]:
-        removed = _removed(agent, self._reset_cell(agent))
+    def _reset_agent_steps(self, agent: Any, removed: dict[str, list[str]]) -> dict[str, Any]:
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
+        self._reset_agent_cell(agent, removed)
         self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
-        self._reset_agent_cell(agent)
         domain = self._agent_session_domains.agent
         current = self.agents.require(agent.actor)
         self.agents.save(current.harness_cleared(
@@ -204,8 +205,15 @@ class _AgentResetMixin:
                 "cleared": removed["cleared"], "removedMembers": removed["members"],
                 "kept": self._kept(agent)}
 
-    def _reset_agent_cell(self, agent: Any) -> None:
-        update = self._cell_reset(agent)
+    def _reset_agent_cell(self, agent: Any, removed: dict[str, list[str]]) -> None:
+        cell = self._reset_cell(agent)
+        if _removed(agent, cell) != removed:
+            raise DaemonRequestError(
+                ipc_errors.PREVIEW_STALE,
+                "The Agent was stopped, but its settings were not cleared because what this reset "
+                "removes changed since the preview. Run the preview again.",
+            )
+        update = self._cell_reset(agent, cell)
         if update is not None:
             self.agent_cell_update(update, trusted_message_origin="ipc")
 
@@ -223,10 +231,9 @@ class _AgentResetMixin:
             return None
         return self.agent_cell_get({"name": agent.actor}, trusted_message_origin="ipc")["cell"]
 
-    def _cell_reset(self, agent: Any) -> dict[str, Any] | None:
+    def _cell_reset(self, agent: Any, cell: dict[str, Any] | None) -> dict[str, Any] | None:
         """The update that gives the cell its fresh shape; None when it already has it."""
 
-        cell = self._reset_cell(agent)
         if cell is None:
             return None
         adapters = adapter_members(cell)
