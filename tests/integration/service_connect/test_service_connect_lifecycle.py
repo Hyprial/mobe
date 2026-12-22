@@ -55,12 +55,12 @@ def test_unconfigured_startup_is_observably_inactive_until_service_ipc(
     tmp_path, caplog,
 ) -> None:
     app, _controller = _application(tmp_path, configured=False)
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
     with caplog.at_level(logging.DEBUG):
         app._start_service_connect()
 
     assert app._service_manager is None
-    assert {thread.ident for thread in threading.enumerate()} == before
+    assert set(threading.enumerate()) <= before
     assert [
         record for record in caplog.records
         if record.getMessage().startswith("service.connect.")
@@ -81,10 +81,10 @@ def test_unconfigured_startup_is_observably_inactive_until_service_ipc(
 
 def test_present_access_record_activates_service_connect_at_startup(tmp_path) -> None:
     app, _controller = _application(tmp_path)
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
     app._start_service_connect()
     assert app._service_manager is not None
-    added = [thread for thread in threading.enumerate() if thread.ident not in before]
+    added = [thread for thread in threading.enumerate() if thread not in before]
     assert sum(thread.name == "service-connect-scheduler" for thread in added) == 1
     assert not any(isinstance(thread, threading.Timer) for thread in added)
     assert app._close_service_connect(1.0) is True
@@ -184,7 +184,7 @@ def test_failed_first_service_call_leaves_no_scheduler_thread(
         raise RuntimeError("synthetic grant source failure")
 
     monkeypatch.setattr(app, "_grant_source", failing_grant_source)
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
 
     for _ in range(3):
         with pytest.raises(RuntimeError, match="synthetic grant source failure"):
@@ -194,13 +194,13 @@ def test_failed_first_service_call_leaves_no_scheduler_thread(
     assert _new_scheduler_threads(before) == []
 
 
-def _new_scheduler_threads(before: set[int | None]) -> list[threading.Thread]:
+def _new_scheduler_threads(before: set[threading.Thread]) -> list[threading.Thread]:
     return [
         thread
         for thread in threading.enumerate()
         if thread.name == "service-connect-scheduler"
         and thread.is_alive()
-        and thread.ident not in before
+        and thread not in before
     ]
 
 

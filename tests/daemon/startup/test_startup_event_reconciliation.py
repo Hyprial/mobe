@@ -763,7 +763,7 @@ def test_service_connect_construction_failure_is_a_named_startup_phase(
         "_require_orgfs_runtime",
         lambda: (_ for _ in ()).throw(TypeError("synthetic state.load mismatch")),
     )
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
 
     with pytest.raises(TypeError, match="synthetic state.load mismatch"):
         app.run()
@@ -776,7 +776,7 @@ def test_service_connect_construction_failure_is_a_named_startup_phase(
         for thread in threading.enumerate()
         if thread.name == "service-connect-scheduler"
         and thread.is_alive()
-        and thread.ident not in before
+        and thread not in before
     ] == []
 
 

@@ -205,12 +205,12 @@ def test_callback_registrations_do_not_create_one_python_thread_each() -> None:
 
     owner, observer = _pair()
     baseline = {
-        thread.ident
+        thread
         for thread in threading.enumerate()
         if thread.name.endswith("(pyo3-closure)")
     }
     query_worker_baseline = {
-        thread.ident
+        thread
         for thread in threading.enumerate()
         if thread.name.startswith("mobe-zenoh-query-")
     }
@@ -242,15 +242,15 @@ def test_callback_registrations_do_not_create_one_python_thread_each() -> None:
         new_callback_threads = [
             thread.name
             for thread in threading.enumerate()
-            if thread.ident not in baseline
+            if thread not in baseline
             and thread.name.endswith("(pyo3-closure)")
         ]
         assert new_callback_threads == []
         query_workers = {
-            thread.ident
+            thread
             for thread in threading.enumerate()
             if thread.name.startswith("mobe-zenoh-query-")
-            and thread.ident not in query_worker_baseline
+            and thread not in query_worker_baseline
         }
         assert len(query_workers) == 4
     finally:
@@ -262,7 +262,7 @@ def test_callback_registrations_do_not_create_one_python_thread_each() -> None:
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
         live = {
-            thread.ident
+            thread
             for thread in threading.enumerate()
             if thread.name.endswith("(pyo3-closure)")
         }
@@ -274,7 +274,7 @@ def test_callback_registrations_do_not_create_one_python_thread_each() -> None:
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
         live_query_workers = {
-            thread.ident
+            thread
             for thread in threading.enumerate()
             if thread.name.startswith("mobe-zenoh-query-")
         }

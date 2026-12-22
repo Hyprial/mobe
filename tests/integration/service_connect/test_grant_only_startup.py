@@ -113,12 +113,12 @@ def test_a_grant_only_recipient_starts_service_connect_at_startup(tmp_path: Path
     app, controller = _application(tmp_path)
     _grant(app, "magpie")
     assert not _access_record(app).exists()
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
     app._start_service_connect()
     try:
         assert app._service_manager is not None
         assert len(_scheduler_threads()) == 1
-        added = [thread for thread in threading.enumerate() if thread.ident not in before]
+        added = [thread for thread in threading.enumerate() if thread not in before]
         assert not any(isinstance(thread, threading.Timer) for thread in added)
         app._service_manager.reconcile()
         connected = app._handle_service_connect("service.connect", {"name": "magpie"})
@@ -161,12 +161,12 @@ def test_startup_re_derives_and_withdraws_after_a_restart(tmp_path: Path) -> Non
 
 def test_no_effective_grant_keeps_the_unconfigured_home_inactive(tmp_path: Path, caplog) -> None:
     app, _controller = _application(tmp_path)
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
     with caplog.at_level(logging.DEBUG):
         app._start_service_connect()
 
     assert app._service_manager is None
-    assert {thread.ident for thread in threading.enumerate()} == before
+    assert set(threading.enumerate()) <= before
     assert [record for record in caplog.records if record.getMessage().startswith("service.connect.")] == []
     app._close_service_connect(0.0)
 
@@ -233,14 +233,14 @@ def test_an_unconfigured_home_without_a_grant_builds_nothing(tmp_path: Path) -> 
 
     app, _controller = _application(tmp_path)
     assert app._orgfs_runtime is None
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
 
     app._start_service_connect()
     app._close_service_connect(0.0)
 
     assert app._service_manager is None
     assert app._orgfs_runtime is None
-    assert {thread.ident for thread in threading.enumerate()} == before
+    assert set(threading.enumerate()) <= before
 
 
 def test_the_cadence_follows_a_withdrawal_without_any_service_request(

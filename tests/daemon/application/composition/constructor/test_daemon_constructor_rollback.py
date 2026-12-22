@@ -15,7 +15,7 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 def test_constructor_failure_drains_created_actor_threads(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    before = {thread.ident for thread in threading.enumerate()}
+    before = set(threading.enumerate())
 
     def fail_home_guard(*args: object, **kwargs: object) -> None:
         raise RuntimeError("injected home guard failure")
@@ -34,7 +34,7 @@ def test_constructor_failure_drains_created_actor_threads(
     while time.monotonic() < deadline:
         new_threads = [
             thread for thread in threading.enumerate()
-            if thread.ident not in before
+            if thread not in before
             and (
                 "actor" in thread.name.lower()
                 or "effect" in thread.name.lower()
