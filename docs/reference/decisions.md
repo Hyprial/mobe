@@ -25,6 +25,7 @@
 | <a id="d-comments"></a>代码注释限文件头，保留文档字符串与工具指令 | 2026-10-17 | [负责人裁定 L210](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L210) | 生效中 | scripts/ci/check_inline_comments.py | 增量检查，不要求改写旧记录 |
 | <a id="d-architecture"></a>手写差异超预算时按 PR 的 Architecture 节审查 | 2026-12-08 | [负责人裁定 L138](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L138) | 生效中 | scripts/ci/architecture_review.py | 不因预算强制拆 PR |
 | <a id="d-waits"></a>actor turn 等待账本只减，新增例外由负责人确认 | 2026-12-07 | [负责人裁定 L157](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L157) | 生效中 | scripts/ci/actor-turn-waits-baseline.json | 门禁代码与账本沿用该门最初针对的问题编号 KP-213，known-problems 中没有这一条，规则以本行为准；保留合并前确认 |
+| <a id="d-gate-review-scope"></a>改 `gate.yml` 不再一律需要负责人强制合入：等待扫描由评审任务用可信代码自己做；`gate.yml` 按结构比较，只新增普通静态检查或独立任务时走正常路径，改动受保护部分或已有检查仍由负责人处理 | 2026-12-22 | [设计](../design/gate-review-scope-2026-12-22.md)（#1737），负责人 2026-12-22 同意 | 已决定，待 #1738 实现 | `scripts/ci/architecture_review.py`、`architecture_review_actor.py` | 实现前仍按整份文件比较；[账本规则](#d-waits)不变 |
 | <a id="d-auth-backend"></a>登录服务端改动归独立 BetterAuth 仓库 | 2026-12-14 | [负责人裁定 L234](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L234) | 生效中 | 跨仓契约、客户端 | 本仓不复制服务端实现 |
 | <a id="d-e2e-policy"></a>PR 正文的 E2E 影响逐项声明 | 2026-11-10 | [迁移与操作](../guides/e2e-impact.md) | 已退役 | PR 模板、周期任务 | 保留周期结构校验，核对技能中旧要求 |
 | <a id="d-e2e-glibc"></a>仅本地 Linux 场景可显式选择按实测 glibc 下限标记临时 wheel | 2026-12-16 | [协调者裁定与实测](../notes/kp-428-local-wheel-2026-12-16/README.md) | 生效中 | KP-428 的共享构建函数 | 默认、CI 与发布仍严格校验 manylinux_2_17，临时包不得发布 |
