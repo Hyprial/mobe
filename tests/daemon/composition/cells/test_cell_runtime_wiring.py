@@ -10,7 +10,8 @@ dying runtime's hooks.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 import threading
 import uuid
@@ -36,6 +37,7 @@ from mobe.identity import org_space_name
 from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.kernel import ActorState, AdmissionResult
 from mobe.core.domain.cells.kinds.agent import Agent
+from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.cells.actor.actor_support import agent_cell
 from mobe.core.domain.cells.runtime import create_cell_cache
 from mobe.core.app.composition.cells.wiring import local_cell_authority
@@ -45,7 +47,7 @@ CELL_GROUP = "cell"
 
 
 def _app(tmp_path: Path) -> Any:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[str] = []
     runtime = SimpleNamespace(facade=fs)
@@ -70,8 +72,8 @@ def _app(tmp_path: Path) -> Any:
     return app
 
 
-class _Agents:
-    """The agent directory port the wiring reads: ``list`` only."""
+class _Agents(AgentDirectoryReads):
+    """The agent directory port the wiring reads, without ``on_mutation``."""
 
     def __init__(self, *agents: Agent) -> None:
         self.items = list(agents)

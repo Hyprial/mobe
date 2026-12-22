@@ -18,7 +18,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, cast
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs, MemoryStores
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 
@@ -193,7 +194,7 @@ class ParkedNode(Node):
             blobs=self.blobs,
             store_factory=self.stores,
             store_discard=self.stores.discard,
-            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry),
+            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
         )
 
 

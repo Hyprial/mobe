@@ -52,6 +52,7 @@ def test_watchers_run_after_space_authority_lock_is_released() -> None:
 
     assert delivered.wait(2)
     assert observed == [True]
+    assert facade.close_effects(timeout=5.0)
 
 
 def test_committed_watcher_effects_keep_space_commit_order() -> None:
@@ -90,6 +91,7 @@ def test_committed_watcher_effects_keep_space_commit_order() -> None:
 
     assert second_delivered.wait(2)
     assert observed == ["first", "second"]
+    assert facade.close_effects(timeout=5.0)
 
 
 def test_effect_lane_overload_rejects_mutation_before_commit(monkeypatch) -> None:

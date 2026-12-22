@@ -595,6 +595,7 @@ class AgentMutationCompleted:
     changed: bool
     agent: AgentProjection | None = None
     binding: AgentBindingProjection | None = None
+    affected: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,7 @@
 """Loopback production-entry coverage for the P1 mesh rework."""
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 import socket
 import time
@@ -63,7 +63,7 @@ def _bind_with_daemon_presence(runtime, transport):
     """Use the same host-class + shared liveliness verdict as DaemonApplication."""
 
     runtime.bind_device_owner_hint({"node-a": "user:owner", "node-b": "user:reader"}.get)
-    presence = LivelinessDirectory(transport, actor_host_fallback=standalone_actor_host_registry)
+    presence = LivelinessDirectory(transport, actor_host_fallback=module_actor_host_registry)
     bind_runtime(
         runtime, transport,
         observe_supplier_online=presence.observe_actor_online,

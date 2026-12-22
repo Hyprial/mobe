@@ -12,7 +12,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import hashlib
 import json
 from pathlib import Path
@@ -70,7 +71,7 @@ def _make_pair(tmp_path: Path):
         tmp_path / "home-node-b" / "state",
         node_id="node-b",
         author=f"user:{BOB_OWNER}",
-    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     bob = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,

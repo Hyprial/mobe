@@ -18,7 +18,7 @@ ps/agent.list(intg U2)与 targets(2026-09-05)已先后修过同一族,这两处�
 * 计数守卫 -- 一次 hosts / org.fetch 的 ``status()`` 与 ``load()`` 次数
   与远端 actor 数无关。hosts 钉**上界**(≤ 1);org 钉**本数**(== 1,
   把「必须装快照」也钉死)。
-* AST 结构守卫 -- ``handle()`` / ``_handle_agent()`` 分发方法体内任何
+* AST 结构守卫 -- ``handle()`` / ``agent_request()`` 分发方法体内任何
   presence actor 枚举点(``self._presence`` 链上的 ``online_actors()`` /
   ``raw_online_actors()``)必须位于 ``with self._worker_status_snapshot():``
   块内;新增批量 handler 裸奔即红(形态参照
@@ -489,7 +489,7 @@ def test_hosts_and_org_output_identical_when_worker_name_collides_with_node(
 # 结构守卫:分发方法体内的 presence 枚举必须装请求快照
 # --------------------------------------------------------------------------
 
-_DISPATCH_METHODS = ("handle", "_handle_agent")
+_DISPATCH_METHODS = ("handle", "agent_request")
 #: 枚举形态:一次调用就要对全部候选付代价的那几个名字。
 _ENUMERATION_ATTRS = {"online_actors", "raw_online_actors"}
 #: F6 后 _ipc_hosts 的枚举委托给 _online_host_nodes —— 该调用点本身也计入
@@ -568,7 +568,7 @@ def _watched_sites(
 
 
 def test_dispatch_presence_enumeration_sits_under_a_request_snapshot() -> None:
-    """AST 守卫:handle()/_handle_agent() 里的被监视调用必须在快照内;
+    """AST 守卫:handle()/agent_request() 里的被监视调用必须在快照内;
     且快照内的枚举点**至少 2 个**(hosts + org)—— 反空转下限(审查中2)。
 
     变异:M1/M2′ 枚举点裸奔红;变异 f(别名写法 presence = self._presence)

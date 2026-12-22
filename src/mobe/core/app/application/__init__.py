@@ -109,7 +109,7 @@ from mobe.core.app.composition import (
     build_device_tools,
     build_model_provider,
     build_provider_accounts,
-    AgentSessionDomains,
+    AgentDirectoryFacade, AgentSessionDomains,
     CorrelatedDomainEvents,
     HarnessPortClient,
     LarkPortClient,
@@ -603,7 +603,7 @@ class DaemonApplication(
             clock=actor_clock,
             agent_runtime_notice_reporter=self._report_agent_runtime_notices,
         ))
-        self.agents = self._agent_session_domains.agents
+        self.agents: AgentDirectoryFacade = self._agent_session_domains.agents
         self._operator_alarm_delivery = self._construct_or_rollback(
             lambda: OperatorAlarmDelivery(
                 delivery=lambda: OperatorAlarmLogPort(self),

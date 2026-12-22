@@ -73,7 +73,7 @@ def test_member_mode_is_used_for_launch_and_digests():
     live_spec = interactive.to_launch_spec("agent")
     assert live_spec.headless is False
     app = SimpleNamespace(
-        agents=SimpleNamespace(list=lambda: [SimpleNamespace(agent_id=facts.agent_id, actor="agent")]),
+        agents=SimpleNamespace(by_agent_id=lambda _id: SimpleNamespace(agent_id=facts.agent_id, actor="agent")),
         desired_state=SimpleNamespace(
             load=lambda: SimpleNamespace(harnesses=(live_spec,)),
             model_binding_store=SimpleNamespace(status=lambda *_: SimpleNamespace(cleanup=None, pending=None, binding=None)),

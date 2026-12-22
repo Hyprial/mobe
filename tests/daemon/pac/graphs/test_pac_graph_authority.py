@@ -1,7 +1,7 @@
 """PAC graph writer commits flags before outbound notification effects."""
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 import time
 import threading
@@ -94,7 +94,7 @@ def _node_flagged(database: Path, graph_id: str, node_id: str) -> bool:
 def _managed_authority(tmp_path: Path, yaml_text: str | None = None):
     state = tmp_path / "state"
     database = default_database_path(state)
-    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=module_actor_host_registry)
     runtime = _ActorRuntime()
     authority.attach_reconciler(runtime, tmp_path, "epoch")
     service = GraphWorkflowService(
@@ -163,7 +163,7 @@ def test_graph_authority_commits_flag_and_delivers_from_durable_outbox(
     database, graph_id = _graph(tmp_path)
 
     sender = NullSender()
-    authority = PacGraphAuthority(database, sender, actor_host_fallback=standalone_actor_host_registry)
+    authority = PacGraphAuthority(database, sender, actor_host_fallback=module_actor_host_registry)
     try:
         assert authority.activate_graph(graph_id, actor=OWNER)["ok"]
         result = authority.set_flag(graph_id, "first", actor=OWNER)
@@ -202,7 +202,7 @@ def test_slow_delivery_does_not_block_writer_and_restart_replays_outbox(
             assert release.wait(3.0)
             return super().send(**kwargs)
 
-    first = PacGraphAuthority(database, SlowSender(), actor_host_fallback=standalone_actor_host_registry)
+    first = PacGraphAuthority(database, SlowSender(), actor_host_fallback=module_actor_host_registry)
     try:
         first.activate_graph(graph_id, actor=OWNER)
         started = time.monotonic()
@@ -215,7 +215,7 @@ def test_slow_delivery_does_not_block_writer_and_restart_replays_outbox(
         first.close(3.0)
 
     replacement_sender = NullSender()
-    replacement = PacGraphAuthority(database, replacement_sender, actor_host_fallback=standalone_actor_host_registry)
+    replacement = PacGraphAuthority(database, replacement_sender, actor_host_fallback=module_actor_host_registry)
     try:
         deadline = time.monotonic() + 3.0
         while not replacement_sender.sent:
@@ -249,7 +249,7 @@ def test_legacy_delivery_lane_does_not_claim_workflow_outbox(
     finally:
         store.close()
     sender = NullSender()
-    authority = PacGraphAuthority(database, sender, actor_host_fallback=standalone_actor_host_registry)
+    authority = PacGraphAuthority(database, sender, actor_host_fallback=module_actor_host_registry)
     try:
         assert authority._scan_deliveries() == ()
         scanned = threading.Event()
@@ -274,7 +274,7 @@ def test_stale_actor_completion_cannot_release_new_generation_custody(
     tmp_path: Path,
 ) -> None:
     database, graph_id = _graph(tmp_path)
-    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=module_actor_host_registry)
     try:
         with authority._actor_lock:
             authority._actor_active[(graph_id, "worker")] = 2
@@ -290,7 +290,7 @@ def test_restore_facts_read_is_nonblocking_immutable_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database, _graph_id = _graph(tmp_path)
-    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=module_actor_host_registry)
     try:
         expected = authority.restore_facts("unknown")
         assert expected == PacRestoreFacts()
@@ -327,7 +327,7 @@ def test_timed_out_graph_command_retires_capacity_and_keeps_bounded_receipt(
         mailbox_capacity=1,
         completion_capacity=1,
         call_timeout=0.02,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
     try:
         with pytest.raises(PacGraphTimeout) as caught:
             authority.activate_graph(graph_id, actor=OWNER)
@@ -808,7 +808,7 @@ def test_legacy_delivery_lane_terminalizes_a_permanent_failure_once(
     def logger(level, component, event, **fields):
         logs.append((level, component, event, fields))
 
-    authority = PacGraphAuthority(database, RefusingSender(), logger=logger, actor_host_fallback=standalone_actor_host_registry)
+    authority = PacGraphAuthority(database, RefusingSender(), logger=logger, actor_host_fallback=module_actor_host_registry)
     try:
         authority.activate_graph(graph_id, actor=OWNER)
         assert authority.set_flag(graph_id, "first", actor=OWNER)["deliveryPending"]
