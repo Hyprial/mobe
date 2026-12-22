@@ -389,6 +389,120 @@ fn killed_holder_releases_the_lock_for_the_next_update() {
 
 const PID: u32 = 4242;
 
+#[test]
+fn two_takers_cannot_judge_the_same_stale_lock_at_once() {
+    let fixture = Fixture::new();
+    fixture.held(PID, START);
+    fixture.table.holds(PID, OTHER_START);
+    let target = &fixture.paths.target;
+    let stale = super::FileId::dir(&fixture.lock());
+    std::thread::scope(|scope| {
+        let (judging, paused) = std::sync::mpsc::channel();
+        let (resume, moving) = std::sync::mpsc::channel();
+        let taker = scope.spawn(move || {
+            let table = Table::new();
+            table.between_check_and_rename(move || {
+                judging.send(()).unwrap();
+                moving.recv_timeout(Duration::from_secs(10)).unwrap();
+            });
+            Lock::take(target, &table).unwrap()
+        });
+        paused.recv_timeout(Duration::from_secs(10)).unwrap();
+        let competing = Lock::take(target, &fixture.table);
+        let still_stale = super::FileId::dir(&fixture.lock()) == stale;
+        let bare_mkdir = fs::create_dir(fixture.lock());
+        resume.send(()).unwrap();
+        let holder = taker.join().unwrap();
+        assert!(competing.unwrap().is_none(), "a busy taker did not refuse");
+        assert!(still_stale, "another taker moved the lock during judgment");
+        assert_eq!(
+            bare_mkdir.unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert!(holder.is_some(), "one taker must acquire the stale lock");
+        drop(holder);
+        assert!(!fixture.lock().exists());
+    });
+}
+
+#[test]
+fn failed_owner_creation_preserves_an_existing_owner() {
+    for replaced in [false, true] {
+        let fixture = Fixture::new();
+        let path = fixture.lock();
+        fs::create_dir(&path).unwrap();
+        let dir = super::FileId::dir(&path).unwrap();
+        if replaced {
+            fs::rename(&path, fixture.root.path().join("original-lock")).unwrap();
+            fs::create_dir(&path).unwrap();
+        }
+        let owner = path.join("owner");
+        let content = format!("{PID} {START}\n");
+        fs::write(&owner, &content).unwrap();
+        let other_dir = super::FileId::dir(&path);
+        let other_owner = super::FileId::file(&owner).unwrap();
+        assert!(Lock::write_owner(&path, dir, "different\n").is_err());
+        assert_eq!(super::FileId::dir(&path), other_dir, "replaced={replaced}");
+        assert_eq!(
+            super::FileId::file(&owner),
+            Some(other_owner),
+            "replaced={replaced}"
+        );
+        assert_eq!(fixture.owner(), Some(content), "replaced={replaced}");
+    }
+}
+
+#[test]
+fn dropping_a_lock_leaves_unexpected_contents_in_place() {
+    let fixture = Fixture::new();
+    let holder = Lock::take(&fixture.paths.target, &fixture.table)
+        .unwrap()
+        .unwrap();
+    let extra = fixture.lock().join("unexpected");
+    fs::create_dir(&extra).unwrap();
+    fs::write(extra.join("proof"), b"keep").unwrap();
+    drop(holder);
+    assert!(!fixture.lock().join("owner").exists());
+    assert_eq!(fs::read(extra.join("proof")).unwrap(), b"keep");
+}
+
+fn malformed_owner_uses_age(owner: &str) {
+    let fixture = Fixture::new();
+    fixture.stage();
+    let path = fixture.lock();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("owner"), owner).unwrap();
+    fixture.stamp(&path, Duration::ZERO, false);
+    refused(&fixture, "fresh malformed owner");
+    assert!(
+        fixture.table.asked.take().is_empty(),
+        "invalid owner consulted ps: {owner:?}"
+    );
+    fixture.stamp(&path, 3 * HOUR + Duration::from_secs(1), false);
+    fixture.assert_relaunched();
+    assert!(fixture.table.asked.take().is_empty());
+}
+
+#[test]
+fn zero_and_out_of_range_pids_count_as_no_owner() {
+    for pid in [0, i32::MAX as u32 + 1, u32::MAX] {
+        malformed_owner_uses_age(&format!("{pid} {START}\n"));
+    }
+}
+
+#[test]
+fn noncanonical_owner_text_counts_as_no_owner() {
+    for owner in [
+        format!("{PID} Tue Dec  2 10:09:17 2026\n"),
+        format!("{PID} Tue\tDec 2 10:09:17  2026\n"),
+        format!("{PID} Tue Dec 2 10:09:17\t 2026\n"),
+        format!("0{PID} {START}\n"),
+        format!("+{PID} {START}\n"),
+    ] {
+        malformed_owner_uses_age(&owner);
+    }
+}
+
 fn refused(fixture: &Fixture, kind: &str) {
     fixture.stage();
     let before = fixture.snapshot();

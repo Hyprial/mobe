@@ -1,7 +1,10 @@
 //! The install lock: one updater at a time beside the application.
 //!
 //! Decisions:
-//! - The lock is a directory, because `install.sh` also takes it with `mkdir`.
+//! - The lock is a directory, because `install.sh` also takes it with `mkdir`
+//!   and never takes it over. Only a holder of the kernel lock on the parent
+//!   may take over. That lock spans `Lock::take`, not the update. It serializes
+//!   launcher takers; a bare installer `mkdir` can still win a vacant name.
 //!   Its holder writes `owner` inside: the holder's process number and that
 //!   process's start time on one line, `<pid> <start>`, taken from
 //!   `/bin/ps -o lstart= -p <pid>` under `LC_ALL=C TZ=UTC` with the whitespace
@@ -32,8 +35,9 @@ use super::state::{self, FileId};
 use super::Operations;
 use crate::{ChildProcessRunner, LaunchCommand, ProcessRequest, ProcessRunner, StopBudget};
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -74,7 +78,7 @@ fn process_start(pid: u32) -> Option<ProcessStart> {
     let text = std::str::from_utf8(&output.stdout).ok()?;
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match output.status {
-        Some(0) if line.split_whitespace().count() == 5 => Some(ProcessStart::Present(line)),
+        Some(0) if canonical_start(&line) => Some(ProcessStart::Present(line)),
         Some(1) if line.is_empty() && output.stderr.is_empty() => {
             if unsafe { libc::kill(native_pid, 0) } == -1
                 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -111,10 +115,13 @@ pub(super) struct Lock {
 }
 
 impl Lock {
-    /// `Ok(None)`: another holder keeps the lock, or it was lost in the race
-    /// to take it over or create it. `Err`: the lock could not be read or
-    /// created, or this process cannot read its own start time.
+    /// `Ok(None)`: the parent gate is unavailable, another holder keeps the
+    /// lock, or a competing creator won. `Err`: the lock could not be read
+    /// or created, or this process cannot read its own start time.
     pub(super) fn take(target: &Path, ops: &impl Operations) -> io::Result<Option<Self>> {
+        let Some(_gate) = target.parent().and_then(parent_gate) else {
+            return Ok(None);
+        };
         let path = target.with_file_name(LOCK);
         let pid = std::process::id();
         let start = start_time(pid).ok_or_else(|| io::Error::other("start time unknown"))?;
@@ -158,36 +165,40 @@ impl Lock {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
             Err(error) => return Err(error),
         }
-        let Some(dir) = FileId::dir(path) else {
-            let _ = fs::remove_dir(path);
+        let dir = FileId::dir(path).ok_or_else(|| io::Error::other("lock changed"))?;
+        Self::write_owner(path, dir, line).map(Some)
+    }
+
+    pub(super) fn write_owner(path: &Path, dir: FileId, line: &str) -> io::Result<Self> {
+        if FileId::dir(path) != Some(dir) {
             return Err(io::Error::other("lock changed"));
-        };
+        }
         let owner = path.join(OWNER);
-        let written = OpenOptions::new()
+        let mut file = match OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW_ANY)
             .open(&owner)
-            .and_then(|mut file| {
-                file.write_all(line.as_bytes())
-                    .and_then(|()| file.sync_all())
-            });
-        let failed = |error| {
-            let _ = fs::remove_file(&owner);
-            let _ = dir.remove_dir(path);
-            error
+        {
+            Ok(file) => file,
+            Err(error) => {
+                let _ = remove_empty_dir(path, dir);
+                return Err(error);
+            }
         };
-        if let Err(error) = written {
-            return Err(failed(error));
-        }
-        let Some(id) = FileId::file(&owner) else {
-            return Err(failed(io::Error::other("owner changed")));
-        };
-        Ok(Some(Self {
+        let id = FileId::of(&file.metadata()?);
+        let lock = Self {
             path: path.to_path_buf(),
             dir,
             owner: id,
-        }))
+        };
+        file.write_all(line.as_bytes())?;
+        file.sync_all()?;
+        if FileId::dir(path) != Some(dir) || FileId::file(&owner) != Some(id) {
+            return Err(io::Error::other("lock or owner changed"));
+        }
+        Ok(lock)
     }
 
     /// Remove `owner` and then the directory, only while both are still ours.
@@ -197,7 +208,7 @@ impl Lock {
             return Ok(());
         }
         self.owner.remove_file(&owner)?;
-        self.dir.remove_dir(&self.path)
+        remove_empty_dir(&self.path, self.dir)
     }
 }
 
@@ -205,6 +216,22 @@ impl Drop for Lock {
     fn drop(&mut self) {
         let _ = self.remove();
     }
+}
+
+fn parent_gate(parent: &Path) -> Option<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW_ANY)
+        .open(parent)
+        .ok()?;
+    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+}
+
+fn remove_empty_dir(path: &Path, dir: FileId) -> io::Result<()> {
+    if FileId::dir(path) != Some(dir) {
+        return Err(io::Error::other("directory changed"));
+    }
+    fs::remove_dir(path)
 }
 
 /// One look at a lock: which directory holds the name, and what its `owner`
@@ -233,10 +260,21 @@ fn look(path: &Path) -> io::Result<Option<Look>> {
 /// start time made of exactly the five fields `ps -o lstart=` prints under
 /// `LC_ALL=C` (`Tue Dec 22 10:09:17 2026`).
 fn parse_owner(line: &str) -> Option<(u32, &str)> {
-    let (pid, start) = line.split_once(' ')?;
-    let pid = pid.parse::<u32>().ok()?;
-    let fields = start.split(' ').filter(|field| !field.is_empty()).count();
-    (fields == 5 && start.trim() == start).then_some((pid, start))
+    let (number, start) = line.split_once(' ')?;
+    if number.starts_with('0') || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let pid = number.parse::<i32>().ok().filter(|pid| *pid > 0)? as u32;
+    canonical_start(start).then_some((pid, start))
+}
+
+fn canonical_start(start: &str) -> bool {
+    let mut fields = start.split(' ');
+    (0..5).all(|_| {
+        fields
+            .next()
+            .is_some_and(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_graphic()))
+    }) && fields.next().is_none()
 }
 
 /// The text of an `owner` file. Anything else (missing, a directory, a link,
@@ -313,7 +351,7 @@ fn remove_if_only_owner(aside: &Path, seen: &Look) {
     if !empty {
         let _ = fs::remove_file(aside.join(OWNER));
     }
-    let _ = seen.dir.remove_dir(aside);
+    let _ = remove_empty_dir(aside, seen.dir);
 }
 
 /// A name nobody has used beside the lock: `mkdtemp` makes it, so it is
