@@ -130,7 +130,7 @@ export function GroupPanel({ model, actions }: Props) {
               </li>)}
             </ul>
             {model.membershipRole === 'manager' && actions.reception &&
-              <ReceptionSettings key={model.id} root={model.id} access={actions.reception} />}
+              <ReceptionSettings key={`reception-${model.id}`} root={model.id} access={actions.reception} />}
             {model.membershipRole === 'manager' && (actions.review
               ? <ReviewApplications key={model.id} root={model.id} review={actions.review} />
               : <p className="chat-panel__controls" role="status">

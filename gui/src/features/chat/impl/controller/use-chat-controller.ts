@@ -69,6 +69,7 @@ import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { useRecapController } from './use-recap-controller';
 import { useGroupTabs } from './group-tabs';
+import { useReception } from '../admission/use-reception';
 import { useReadMarker } from './use-read-marker';
 import { useVerifiedContact } from '../assistant/use-verified-contact';
 import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
@@ -103,6 +104,7 @@ function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefi
 }
 
 export interface ChatControllerInput {
+  readonly currentOrgId?: string | null;
   readonly capabilities: GuiCapabilities;
   readonly route: ChatRouteRef & { readonly focusMessageId?: string; readonly orgId?: string };
   readonly navigate: (route: GuiRoute) => void;
@@ -184,7 +186,7 @@ export function useChatController(input: ChatControllerInput): ChatController {
 }
 
 function useChatProjection({
-  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, toast,
+  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, toast, currentOrgId,
   reportUnavailable,
 }: ProjectionInput): ChatController {
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
@@ -323,8 +325,8 @@ function useChatProjection({
     if (state.status !== 'ready' || selection.kind !== 'session') return;
     if (redirected.current === foundId) return;
     redirected.current = foundId;
-    navigate({ page: 'chat', conversationId: foundId, ...(route.focusMessageId ? { focusMessageId: route.focusMessageId } : {}) });
-  }, [foundId, navigate, route.focusMessageId, selection.kind, state.status, target]);
+    navigate({ page: 'chat', conversationId: foundId, ...(route.orgId ? { orgId: route.orgId } : {}), ...(route.focusMessageId ? { focusMessageId: route.focusMessageId } : {}) });
+  }, [foundId, navigate, route.orgId, route.focusMessageId, selection.kind, state.status, target]);
 
   useEffect(() => {
     if (state.status !== 'ready' || !activeTargetId || activeGroupId) return;
@@ -334,8 +336,8 @@ function useChatProjection({
     if (!next.conversationId || appliedRoute.current === chatRouteKey(next)) return;
     leavingRoute.current = chatRouteKey(ref);
     appliedRoute.current = chatRouteKey(next);
-    navigate(next);
-  }, [controller, state.status, state.sessions, selection, ref, activeTargetId, activeGroupId, activeEntry, navigate]);
+    navigate(route.orgId ? { ...next, orgId: route.orgId } : next);
+  }, [controller, state.status, state.sessions, selection, route.orgId, ref, activeTargetId, activeGroupId, activeEntry, navigate]);
 
   const groupSelected = selection.kind === 'group' && activeGroupId === selection.groupId ? selection.groupId : null;
   useEffect(() => {
@@ -445,6 +447,10 @@ function useChatProjection({
     ? entry.messages.filter(row => row.author !== 'system' && !row.membershipEvent && row.delivery === undefined).at(-1)?.id
     : undefined;
   const onLatestVisible = useReadMarker(readPorts, conversationId, latest, reportUnavailable);
+  const reception = useReception(capabilities, controller, state,
+    sendable && !route.draftId && subject?.avatar.kind === 'agent' && (!directEntry?.conversationId
+      || directEntry.conversationId.startsWith('dc.')) ? directSelected : null,
+    route.orgId ?? currentOrgId ?? undefined, onLatestVisible);
 
   let history: ChatHistoryInput | undefined;
   let input: Omit<ChatModelInput, 'subject' | 'now'> = {};
@@ -607,7 +613,9 @@ function useChatProjection({
       navigate({ page: 'agent-create' });
     } : undefined,
     ...recaps.actions,
-    onLatestVisible,
+    onLatestVisible: reception.visible,
+    onCompose: text => reception.exchange?.compose(text),
+    reception: reception.status,
     onRecapDraftChange: (draft) => {
       if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);
       else if (directSelected) controller?.setRecapDraft(directSelected, draft);
@@ -627,7 +635,9 @@ function useChatProjection({
         ? (text, options) => { void groupSend?.send(groupSelected, text, options); }
         : undefined)
       : directSelected && sendable && controller
-        ? (text, options) => { void controller.send(directSelected, text, options); }
+        ? (text, options) => {
+          if (!blocked) void controller.send(directSelected, text, options, reception.exchange?.classify(text, options));
+        }
         : undefined,
     onLoadOlder: model.history.canLoadOlder
       ? () => {

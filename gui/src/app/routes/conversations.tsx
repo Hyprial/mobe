@@ -66,6 +66,7 @@ function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
   const chat = useChatController({
+    currentOrgId: ctx.shell.currentOrgId,
     capabilities: ctx.capabilities,
     route,
     navigate: useConversationNavigation(ctx),

@@ -86,12 +86,14 @@ it('the preview shows the worker conversation from conversations.history and swi
   expect(await within(secondList).findByText('演示消息，请确认收到。')).toBeVisible();
   expect(within(secondList).queryByText('hello')).not.toBeInTheDocument();
 
-  const composer = screen.getByRole('textbox', { name: '发消息' });
+  const composer = await screen.findByRole('textbox', { name: '发消息' });
+  const reception = vi.spyOn(capabilities.groupAdmin!, 'reception');
   await user.type(composer, 'browser hello');
   await user.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() => expect(composer).toHaveValue(''));
   expect(within(secondList).getByText('演示消息，请确认收到。')).toBeVisible();
   expect(secondList.querySelectorAll('[data-message-id="message-1"]')).toHaveLength(1);
+  expect(reception).not.toHaveBeenCalled();
   expect(screen.queryByText(/发送结果未知/)).not.toBeInTheDocument();
 });
 

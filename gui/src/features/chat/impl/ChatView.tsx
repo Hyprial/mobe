@@ -237,6 +237,10 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
       <div className="chat-view__body">
         <Body model={model} actions={actions} mainAgent={mainAgent} />
       </div>
+      {actions.reception && <div className="chat-view__line">
+        <span role="status">{actions.reception.text}</span>
+        {actions.reception.check && <Button size="sm" variant="ghost" onClick={actions.reception.check}>核对申请进度</Button>}
+      </div>}
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
       {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
@@ -244,7 +248,10 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
       )}
       {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
       {!mainAgent?.settingUp && model.subject && model.composer.capability === 'ready' && (
-        <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+        <Composer model={model.composer} inputRef={composerInput} onDraftChange={value => {
+          actions.onCompose?.(value);
+          actions.onDraftChange(value);
+        }} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}
