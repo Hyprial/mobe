@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 
 from . import priority_approval as approval
 from . import sync as s
+from .sync import FailureCode
 
 STATUS = "Status"
 TRIAGE, PRIORITY, VERSION, OWNER = "处理状态", "优先级", "解决版本", "负责人"
@@ -72,7 +73,7 @@ def design_path(path):
 def dev_status(issue, pulls):
     state = str(issue["state"]).lower()
     if state not in ("open", "closed") or any(p["state"] not in ("open", "closed") for p in pulls):
-        raise s.Failure("Unexpected issue or PR state")
+        raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID, "Unexpected issue or PR state")
     merged = [pr for pr in pulls if pr.get("merged_at")]
     if any(not design_marker(pr) and not pr["design_files_only"] for pr in merged):
         return "Done"
@@ -133,7 +134,10 @@ def pm_values(row):
     if raw_owner and (not people or (isinstance(raw_owner, list) and any(
         not normalize_people(person) for person in raw_owner
     ))):
-        raise s.Failure("Feishu returned a nonempty people cell without stable IDs; refusing assignee updates")
+        raise s.Failure(
+            FailureCode.FEISHU_OWNER_VALUE_INVALID,
+            "Feishu returned a nonempty people cell without stable IDs; refusing assignee updates",
+        )
     return {
         TRIAGE: s.cell(row.get(TRIAGE)) or None,
         PRIORITY: priority if priority in PRIORITIES else None,
@@ -237,17 +241,17 @@ def schema_gaps(state):
     """Check schema before any write; return only additions the planner expects."""
     status = state.fields.get(STATUS) or {}
     if status.get("type") != "SINGLE_SELECT" or not set(DEV) <= status.get("options", {}).keys():
-        raise s.Failure("Project Status is missing development options")
+        raise s.Failure(FailureCode.GITHUB_PROJECT_SCHEMA_INVALID, "Project Status is missing development options")
     gaps = Counter()
     for name in PM:
         if name not in state.schema:
-            raise s.Failure("Missing PM field schema: " + name)
+            raise s.Failure(FailureCode.FEISHU_PM_SCHEMA_INVALID, "Missing PM field schema: " + name)
         options = state.schema[name]
         field = state.fields.get(name)
         if field is None:
             gaps["schema.project." + name] = 1
         elif field["type"] != ("TEXT" if options is None else "SINGLE_SELECT"):
-            raise s.Failure("Incompatible Project field: " + name)
+            raise s.Failure(FailureCode.GITHUB_PROJECT_SCHEMA_INVALID, "Incompatible Project field: " + name)
         elif options:
             gaps["schema.options." + name] = len(set(options) - field["options"].keys())
     if not state.table:
@@ -309,7 +313,8 @@ def changes(state, *, numbers=None, use_pm=True, use_dev=True):
                     continue
                 options = state.schema.get(name)
                 if options is not None and desired not in options:
-                    raise s.Failure(f"Value outside Feishu options for {name} on issue {number}")
+                    raise s.Failure(FailureCode.FEISHU_PM_VALUE_INVALID,
+                                    f"Value outside Feishu options for {name} on issue {number}")
                 if (existing.get(name) or None) != desired:
                     board.append((url, name, desired))
                     findings["8_pm_field_mismatches"].append(f"{label}:{name}")

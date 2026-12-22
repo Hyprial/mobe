@@ -9,7 +9,7 @@ from uuid import UUID
 import typer
 
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.commands.common.support import JsonObject
+from mobe.cli.commands.common.support import CliError, JsonObject
 from mobe.cli.commands.org.member.render import explain_org_readiness, join_progress, request_progress
 from mobe.cli.output import CliResult
 from mobe.error import codes
@@ -68,6 +68,23 @@ def org_invite(
 
     services.runtime.execute(operation, json_output=json_output)
 
+_INVITATION_REFUSALS = {
+    'MEMBER_CONFLICT': (
+        'The organization refused the join because the current account or device conflicts with a membership record. '
+        'Check the original account and contact the organization owner. If you just left, this device currently cannot rejoin.'
+    ),
+    'MEMBER_REVOKED': 'The organization revoked this membership. Contact the organization owner.',
+    'INVITE_INVALID': (
+        'The invitation could not be verified. The link may be invalid, or the account or device may conflict with '
+        'an existing record. Check your account and contact the organization owner.'
+    ),
+    'INVITE_EXPIRED': 'The invitation has expired. Ask the organization owner for a new link.',
+    'INVITE_CONSUMED': 'The invitation has already been used. Ask the organization owner for a new link.',
+    codes.IDENTITY_CONFLICT: 'The account or device does not match the invitation. Check the signed-in account.',
+    codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',
+}
+
+
 def _org_join_via_ipc(
     method: str,
     build_params: Callable[[], JsonObject],
@@ -82,12 +99,18 @@ def _org_join_via_ipc(
         services = get_services()
         from mobe.core.app.invites.join import request_join
 
-        result = request_join(
-            services.runtime,
-            method,
-            build_params(),
-            announce=announce or join_progress(json_output=json_output),
-        )
+        try:
+            result = request_join(
+                services.runtime,
+                method,
+                build_params(),
+                announce=announce or join_progress(json_output=json_output),
+            )
+        except CliError as error:
+            message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
+            if message is None:
+                raise
+            raise services.CliError(error.code, message, error.data) from error
         if not isinstance(result, dict):
             raise services.CliError(
                 "INVALID_RESPONSE", f"{method} must return an object"
@@ -234,7 +257,8 @@ def org_leave(
             unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
             describe=lambda _: (
                 f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
-                "An administrator can remove the remote membership separately."
+                "An administrator can remove the remote membership separately. "
+                "After leaving, this device currently cannot rejoin this organization."
             ),
             incomplete=("INVALID_RESPONSE", "The daemon did not confirm completion of the local departure."),
         )

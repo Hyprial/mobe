@@ -17,6 +17,7 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
 )
+from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
 from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
@@ -50,6 +51,7 @@ from mobe.core.app.daemon_wiring import (
 )
 from tests.fixtures.network.fake_oidc import FakeOidcConfig, fake_oidc
 
+from tests.daemon.identity.transport_proxy.support import OwnerlessHome
 from tests.identity.onboarding.home_binding.support import (
     CLIENT_ID,
     OTHER_UID,
@@ -158,11 +160,22 @@ def _seed_business_tree(home: Path, *, issuer: str, owner: str = PRIMARY_OWNER) 
     return seeded
 
 
-def _make_gateway(home: Path, service: OperationService, issuer: str) -> ServingOnboardingGateway:
+def _seed_state(tmp_path: Path, home: Path, layout: str, database: str) -> Path:
+    """Create the effective state directory with one business database in it."""
+
+    state_dir = home / "state" if layout == "default" else tmp_path / "separate-state"
+    state_dir.mkdir(mode=0o700)
+    (state_dir / database).write_bytes(b"legacy-data")
+    return state_dir
+
+
+def _make_gateway(
+    home: Path, service: OperationService, issuer: str, state_dir: Path | None = None
+) -> ServingOnboardingGateway:
     return ServingOnboardingGateway(
         operations=service,
         home=home,
-        state_dir=home / "state",
+        state_dir=state_dir or home / "state",
         identity_reader=read_identity_snapshot,
         device_reader=read_device_record,
         profile_resolver=lambda _home: AuthProfile(issuer, CLIENT_ID),
@@ -176,14 +189,15 @@ def _make_gateway(home: Path, service: OperationService, issuer: str) -> Serving
     )
 
 
+@pytest.mark.parametrize("layout", ["default", "separate"])
 def test_bootstrap_home_account_conflict_projects_identity_conflict_and_cli_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
 ) -> None:
     """Bootstrap login projects ``HOME_ACCOUNT_CONFLICT`` to ``IDENTITY_CONFLICT`` with zero writes."""
 
     monkeypatch.delenv("MOBE_OWNER", raising=False)
     home = create_home(tmp_path)
-    populate_legacy_item(home, "state/agents.sqlite3")
+    state_dir = _seed_state(tmp_path, home, layout, "agents.sqlite3")
     config = FakeOidcConfig(pending_polls=0, sub=OTHER_UID, preferred_username="bob")
     with fake_oidc(config) as server:
         write_settings_json(
@@ -203,7 +217,7 @@ def test_bootstrap_home_account_conflict_projects_identity_conflict_and_cli_erro
         before = snapshot_bytes(watched)
         runtime = BootstrapRuntime.admit(
             home=home,
-            state_dir=home / "state",
+            state_dir=state_dir,
             socket_path=home / "ipc.sock",
             identity_factory=IdentityCredentialService,
         )
@@ -274,14 +288,53 @@ def test_bootstrap_home_account_conflict_projects_identity_conflict_and_cli_erro
     assert raised.value.data["loginUserId"] == OTHER_UID
 
 
+@pytest.mark.parametrize(
+    ("seeded", "expected"), [(False, "committed"), (True, "failed")]
+)
+def test_first_login_with_a_separate_state_directory_depends_on_business_data(
+    monkeypatch: pytest.MonkeyPatch, seeded: bool, expected: str
+) -> None:
+    """What the bootstrap host itself writes there never blocks a fresh home."""
+
+    ownerless = OwnerlessHome()
+    try:
+        monkeypatch.delenv("MOBE_OWNER", raising=False)
+        monkeypatch.setenv("MOBE_HOME", str(ownerless.home))
+        state_dir = ownerless.root / "separate"
+        state_dir.mkdir(mode=0o700)
+        monkeypatch.setenv("HARNESS_STATE_DIR", str(state_dir))
+        if seeded:
+            (state_dir / "agents.sqlite3").write_bytes(b"legacy-data")
+        config = FakeOidcConfig(pending_polls=0, sub=PRIMARY_UID, preferred_username="alice")
+        with fake_oidc(config) as server, BootstrapWireHost.open(
+            ownerless.home, state_dir=state_dir
+        ) as host:
+            runtime = host.dispatcher.runtime
+            assert (state_dir / "bootstrap.json").exists()
+            surface = _surface()
+            runtime.begin_authentication(
+                surface=surface,
+                intent="login",
+                operation_key="separate-state-key",
+                operation_id="op-separate-state",
+                profile=AuthProfile(server.issuer, CLIENT_ID),
+            )
+            state = runtime.poll_authentication(surface=surface)
+        assert state.state == expected
+        assert state.error_code == ("HOME_ACCOUNT_CONFLICT" if seeded else None)
+    finally:
+        ownerless.cleanup()
+
+
+@pytest.mark.parametrize("layout", ["default", "separate"])
 def test_serving_relogin_driven_and_polled_reject_different_uid_zero_writes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
 ) -> None:
     """Serving relogin rejects different-uid login on both driven and polled paths."""
 
     monkeypatch.delenv("MOBE_OWNER", raising=False)
     home = create_home(tmp_path)
-    populate_legacy_item(home, "state/inbox.sqlite3")
+    state_dir = _seed_state(tmp_path, home, layout, "inbox.sqlite3")
     service = OperationService.open(tmp_path / "operations")
     surface = _surface()
     context = CallContext(surface=surface, phase="serving", caller="local-operator")
@@ -307,7 +360,7 @@ def test_serving_relogin_driven_and_polled_reject_different_uid_zero_writes(
             home / PERMIT_LEDGER_NAME,
         ]
         before = snapshot_bytes(watched)
-        gateway = _make_gateway(home, service, server.issuer)
+        gateway = _make_gateway(home, service, server.issuer, state_dir)
         try:
             driven = gateway.relogin(
                 context, operation_key="driven-conflict-0001", until="serving"

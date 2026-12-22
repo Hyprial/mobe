@@ -1,3 +1,5 @@
+// During Down, the detached client pool owns transport shutdown. Lease
+// release still invalidates leases under the engine lock.
 package engine
 
 import (
@@ -76,7 +78,7 @@ func (e *Engine) acquireClientLocked(address string) (*clientLease, error) {
 		if entry != nil {
 			// Close the old DERP connection before publishing a replacement
 			// with the same derived key, then migrate every surviving lease.
-			if err := e.closeClientForHandoffLocked(entry); err != nil {
+			if err := entry.close(); err != nil {
 				return nil, fmt.Errorf("%w: previous client generation did not close", errClientUnavailable)
 			}
 			replacement.refs = entry.refs
@@ -145,11 +147,14 @@ func (e *Engine) releaseClientLocked(lease *clientLease) {
 	}
 	if e.clients[entry.poolKey] == entry {
 		delete(e.clients, entry.poolKey)
+		drainCtx, cancel := context.WithTimeout(context.Background(), tcpDrainTimeout)
+		entry.drainTCP(drainCtx)
+		cancel()
+		_ = entry.close()
 	}
-	e.closeClientLocked(entry)
 }
 
-func (e *Engine) closeClientForHandoffLocked(entry *pooledClient) error {
+func (entry *pooledClient) close() error {
 	entry.closeOnce.Do(func() {
 		if entry.closeForTest != nil {
 			entry.closeForTest()
@@ -162,22 +167,10 @@ func (e *Engine) closeClientForHandoffLocked(entry *pooledClient) error {
 	return entry.closeErr
 }
 
-func (e *Engine) closeClientLocked(entry *pooledClient) {
-	entry.closeOnce.Do(func() {
-		if entry.closeForTest != nil {
-			entry.closeForTest()
-			return
-		}
-		if entry.client == nil {
-			return
-		}
-		if entry.ready.Load() {
-			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = entry.client.DrainTCP(drainCtx)
-			cancel()
-		}
-		_ = entry.client.Close()
-	})
+func (entry *pooledClient) drainTCP(ctx context.Context) {
+	if entry.client != nil && entry.ready.Load() {
+		_ = entry.client.DrainTCP(ctx)
+	}
 }
 
 func (e *Engine) clientLeaseCount(address string) int {

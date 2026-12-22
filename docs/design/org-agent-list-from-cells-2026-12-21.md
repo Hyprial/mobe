@@ -359,8 +359,9 @@ agent cell 今天按纯文本存储，两边同时修改时会按字符合并。
 | S3 #1688 | 退役、中断后补做、退役记录到期、离开组织前撤下 | Agent actor 的销毁事件；`service.py` 的 `retire`、`_flush`、`_requeue_missing_copies` | S2 |
 | S4 #1689 | 新布局；写入归属的本地检查与读者检查；修复受损文档，重建缺失文档；同名节点。`cells/org/` 的部分先由 #1747 完成 | `runtime/layout.py`；`mirror.py` 按节点 id 的读写；`edge/adapters/storage/replicated_spaces/membership/policy.py`；`domain/cells/kinds/org/org_directory/models.py`；`service.py` 的阻塞处理 | 最先做；在 #1633 之后，与 #1667 协调 |
 | S5 #1690 | `atomic_json`，停写旧清单 | `mirror.py`、`service.py`；`member_agents/`；`network/ipc.py`、`cell_actor/actor.py` | S1 至 S4；版本 N 已发布，且 §6.2 的前提成立 |
+| S6（议题待建） | 投递给另一台设备上已创建、从未启动的 Agent：目标设备在线就交给它；目标 daemon 有该 Agent 的 cell 就收进自己的收件箱，没有就用固定的错误码拒绝 | 发送端 `inbox_surface/send.py`、`messaging/inbox/links/zenoh_link.py` 的在线判断；目标端的收件入口（开工时确定）；`contract/run-all.sh` | S3 |
 
-顺序是 S4、S1、S2、S3，全部进入版本 N 之后才做 S5。S1 可以先于 S2 合入：文本格式的 cell 仍要求旧清单里也有，结果不会比今天多。
+顺序是 S4、S1、S2、S3、S6。S4、S1、S2、S3 全部进入版本 N 之后才做 S5；S6 不是版本 N 的条件。S1 可以先于 S2 合入：文本格式的 cell 仍要求旧清单里也有，结果不会比今天多。
 
 **与登记器改造（#1665）不重叠的办法。**#1665 决定登记器**何时**处理**哪个** Agent，本设计决定处理时**写什么、写到哪里**。
 
@@ -368,6 +369,13 @@ agent cell 今天按纯文本存储，两边同时修改时会按字符合并。
 - S2 和 S3 在 #1665 合入后开始。新逻辑放在 `domain/cells/runtime/` 和新包里，`agents.py` 只增加调用。`app/composition/cells/` 已有 7 个文件，达到目录上限，不能再加。
 - #1665 会让 `destroy` 事件带上 Agent 名。S3 使用同一事件，不另设通知。
 - #1665 用 `registration_key` 判断是否需要处理。S2 要把设备和排除设置的变化算进去，否则这些变化会被跳过。排除设置变更时直接点名该 Agent，不触发全量核对。
+
+**S6 的范围（2026-12-22 增加）。**S1 至 S3 只决定列出哪些 Agent、名字解析到谁。发送端今天还要等目标 Agent 自己宣布在线才交出消息，所以从未启动过的 Agent 收不到，消息一直留在发送端的发件箱。S6 改为：
+
+- 发送端只看目标设备是否在线，不要求自己能看到目标 Agent 的 cell。两台设备没有共同的组织时也适用。
+- 是否接收由目标 daemon 决定。拒绝必须带固定的错误码回到发送端，不能悄悄丢弃。错误码的名字在 S6 开工时确定，并同步 `contract/`。
+- 目标设备离线时不变，仍由发送端保留。
+- 失败测试用现有的 `contract/e2e/run-dual-instance-roundtrip.py`，并接入 `contract/run-all.sh`。
 
 **与群的关系。**负责人 2026-12-21 裁定，跨 owner 的群成员改为对等的 CRDT 副本，由 #1681 设计。本文不设计群席位：
 
@@ -402,6 +410,7 @@ agent cell 今天按纯文本存储，两边同时修改时会按字符合并。
 | 19 | 撤下、重建、修复受损文档；在两步之间中断；退役记录到期 | 都能到达第二个成员；中断后继续撤下，不重新创建；撤下期间其他成员不出现拒绝日志，状态不变为 `partial` | S2、S3、S4 |
 | 20 | 旧版设备写入不合规的改动，之后各节点写无关文件；版本 N 与 M 的节点混用 | 所有节点都能收到 | S4、S5 |
 | 21 | 成员被移除、销毁一个 Agent、再加入 | 首次扫描后不再列出已销毁的 Agent | S3 |
+| 22 | 两个没有共同组织的真实 daemon：发给对端已创建、从未启动的 Agent；发给对端没有的 Agent；对端离线 | 进入对端收件箱；发送端收到固定的错误码；留在发送端，对端上线后送达 | S6 |
 
 合入前运行 CI 的完整门。版本 N 发布前，用隔离的两个账号和真实 Tailcat 走一遍第 1、7、10、12 项。
 

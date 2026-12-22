@@ -312,8 +312,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
         const unsupported = !result || result.kind === 'unavailable' ||
           (result.kind === 'failed' && result.code === 'SERVICE_UNAVAILABLE');
         setCheckUnavailable(unsupported);
-        setOutcome({ tone: 'error', text: result?.kind === 'failed' && result.code === 'INVITE_INVALID'
-          ? '邀请已失效，请重新核对。' : unavailable });
+        const known = result?.kind === 'failed' && !result.unknown && result.code ? JOIN_FAILURES[result.code] : undefined;
+        setOutcome(known ? { tone: 'error', text: known.reason, next: known.next }
+          : { tone: 'error', text: result?.kind === 'ok' ? '核对已过期，请重新核对。' : unavailable });
       }
     } catch {
       if (round.current === id && alive.current) setOutcome({ tone: 'error', text: unavailable });
@@ -349,7 +350,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
-      setProgress(result.kind === 'failed' && result.code === 'MEMBER_CONFLICT' ? null : { kind: 'failed', step: lastStep });
+      setProgress(null);
       setOutcome({ tone: 'error', text: known.reason, next: known.next });
       return;
     }

@@ -482,8 +482,8 @@ def test_generated_gate_evidence_is_bound_to_the_reviewed_pair(monkeypatch, prob
             return {'workflow_runs': [gate]}
         if path == 'git/commits/' + merge:
             return {'parents': [{'sha': base}, {'sha': SHA}]}
-        assert path == 'actions/runs/55/jobs'
-        return {'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [step]}]}
+        assert path == 'actions/runs/55/jobs?per_page=100'
+        return {'total_count': 1, 'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [step]}]}
 
     monkeypatch.setattr(review, 'api', api)
     monkeypatch.setattr(review, 'changed_reproduction_inputs',
@@ -509,7 +509,7 @@ def moved_base_api(monkeypatch, *, parents, compare=AHEAD, failing=None, step_me
         'git/commits/' + MOVED_MERGE: {'parents': [{'sha': sha} for sha in parents]},
         'git/ref/heads/feat/stack-1': {'ref': 'refs/heads/feat/stack-1', 'object': {'type': 'commit', 'sha': BASE_TIP}},
         f'compare/{parents[0]}...{BASE_TIP}': compare,
-        'actions/runs/55/jobs': {'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [
+        'actions/runs/55/jobs?per_page=100': {'total_count': 1, 'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [
             {'name': f'{review.GENERATED_STEP} ({step_merge})', 'conclusion': 'success'}]}]},
     }
     calls = []
@@ -570,7 +570,7 @@ def test_changed_reproduction_inputs_lists_every_changed_input(monkeypatch):
     import hashlib
 
     merge = 'c' * 40
-    changed = [review.GATE_WORKFLOW, review.GENERATED_REGISTRY]
+    changed = [review.GENERATED_REGISTRY, 'scripts/ci/architecture_review.py']
 
     def api(path):
         name, ref = path.removeprefix('contents/').split('?ref=')
