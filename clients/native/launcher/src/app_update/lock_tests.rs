@@ -791,10 +791,7 @@ fn a_lock_replaced_between_the_check_and_the_rename_is_not_taken() {
                 fs::create_dir(&lock).unwrap();
                 fs::write(lock.join("owner"), format!("{PID} {START}\n")).unwrap();
             }
-            "released" => {
-                fs::remove_file(lock.join("owner")).unwrap();
-                fs::remove_dir(&lock).unwrap();
-            }
+            "released" => close_and_release(&lock),
             _ => {
                 fs::rename(&lock, &away).unwrap();
                 fs::write(&lock, b"a file now").unwrap();
@@ -822,6 +819,26 @@ fn a_lock_replaced_between_the_check_and_the_rename_is_not_taken() {
     }
 }
 
+fn close_and_release(path: &Path) {
+    fs::remove_file(path.join("owner")).unwrap();
+    fs::remove_dir(path).unwrap();
+}
+
+fn watch_rename(queue: i32, dir: &File) {
+    let watch = libc::kevent {
+        ident: dir.as_raw_fd() as libc::uintptr_t,
+        filter: libc::EVFILT_VNODE,
+        flags: libc::EV_ADD | libc::EV_CLEAR,
+        fflags: libc::NOTE_RENAME,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    assert_eq!(
+        unsafe { libc::kevent(queue, &watch, 1, std::ptr::null_mut(), 0, std::ptr::null()) },
+        0
+    );
+}
+
 #[test]
 fn a_new_installer_lock_is_never_renamed_after_the_old_owner_exits() {
     let fixture = Fixture::new();
@@ -837,31 +854,10 @@ fn a_new_installer_lock_is_never_renamed_after_the_old_owner_exits() {
     let replacing = path.clone();
     let queue_fd = queue.as_raw_fd();
     fixture.table.between_check_and_rename(move || {
-        fs::remove_file(replacing.join("owner")).unwrap();
-        fs::remove_dir(&replacing).unwrap();
+        close_and_release(&replacing);
         fs::create_dir(&replacing).unwrap();
         let dir = File::open(&replacing).unwrap();
-        let watch = libc::kevent {
-            ident: dir.as_raw_fd() as libc::uintptr_t,
-            filter: libc::EVFILT_VNODE,
-            flags: libc::EV_ADD | libc::EV_CLEAR,
-            fflags: libc::NOTE_RENAME,
-            data: 0,
-            udata: std::ptr::null_mut(),
-        };
-        assert_eq!(
-            unsafe {
-                libc::kevent(
-                    queue_fd,
-                    &watch,
-                    1,
-                    std::ptr::null_mut(),
-                    0,
-                    std::ptr::null(),
-                )
-            },
-            0
-        );
+        watch_rename(queue_fd, &dir);
         opened.set(dir).unwrap();
     });
     assert!(Lock::take(&fixture.paths.target, &fixture.table)
@@ -873,22 +869,10 @@ fn a_new_installer_lock_is_never_renamed_after_the_old_owner_exits() {
     assert!(!path.join("owner").exists());
     assert_eq!(fixture.entries(), [LOCK, "mobe.app"]);
 
-    let timeout = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
+    let timeout = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     let mut event = std::mem::MaybeUninit::uninit();
     assert_eq!(
-        unsafe {
-            libc::kevent(
-                queue_fd,
-                std::ptr::null(),
-                0,
-                event.as_mut_ptr(),
-                1,
-                &timeout,
-            )
-        },
+        unsafe { libc::kevent(queue_fd, std::ptr::null(), 0, event.as_mut_ptr(), 1, &timeout) },
         0,
         "the replacement lock was renamed even though it ended up back in place"
     );
