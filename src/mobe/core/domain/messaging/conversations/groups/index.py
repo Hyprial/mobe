@@ -26,6 +26,9 @@
 #   the merged entries still hold one: an earlier copy of the same entry
 #   without the seat wins the merge.  The parts stay parsed while any holds a
 #   seat, so such a group is not built again on every change.
+# - A listing is the authority on which groups exist: ``retire`` forgets the
+#   record and the lock of every other group, under that group's lock, so a
+#   history no space holds any more is not kept for the life of the facade.
 """One incrementally refreshed record per group, shared by every reader."""
 
 from __future__ import annotations
@@ -195,6 +198,17 @@ class GroupIndex:
             stamp = feed.stamp(spaces, group_id)
             return self._publish(feed, group_id, self._build(feed, spaces, group_id, stamp, "check", {}))
 
+    def retire(self, feed: _Feed, listed: frozenset[str]) -> None:
+        """Forget every group that is not in *listed*."""
+
+        for group_id in [group_id for group_id in list(feed.records) if group_id not in listed]:
+            lock = feed.lock(group_id)
+            with lock:
+                feed.records.pop(group_id, None)
+            with feed.guard:
+                if feed.refreshing.get(group_id) is lock and not lock.locked():
+                    del feed.refreshing[group_id]
+
     def _refresh(
         self, feed: _Feed, spaces: tuple[str, ...], group_id: str, old: GroupRecord | None
     ) -> GroupRecord:
@@ -290,6 +304,12 @@ class GroupView:
 
     def rebuild(self, group_id: str) -> GroupRecord:
         return self._guarded(self._index.rebuild, group_id)
+
+    def retire(self, listed: frozenset[str] | set[str] | tuple[str, ...]) -> None:
+        """Forget the groups a listing of these spaces did not show."""
+
+        if self._feed is not None:
+            self._index.retire(self._feed, frozenset(listed))
 
     def is_current(self, group_id: str, record: GroupRecord) -> bool:
         """Whether nothing was committed to the group since *record* was read."""

@@ -294,3 +294,27 @@ def test_an_earlier_copy_without_the_seat_ends_the_share_like_before(pair: Pair)
     pair.share.say("after the merge")
     pair.wake(5)
     assert len(pair.share.built()) == built and pair.share.count(MISSED) == 0
+
+
+def _kept(pair: Pair) -> set[str]:
+    """Every group the index or the share still holds something of."""
+
+    feed = pair.share.index._feed
+    return {*feed.records, *feed.refreshing, *(key[0] for key in pair.share.first.settled)}
+
+
+def test_a_group_that_left_every_home_leaves_nothing_behind(pair: Pair) -> None:
+    cid = pair.block_group()
+    pair.wake(21)
+    pair.fs.remove(pair.share.space_id, block_path(cid))
+    pair.until_the_check()
+    assert cid not in _kept(pair) and pair.share.cid in _kept(pair)
+
+
+def test_a_moved_parent_leaves_nothing_behind(pair: Pair) -> None:
+    pair.block_group()
+    pair.wake(21)
+    pair.fs.move(pair.share.space_id, "conversations", "aside")
+    pair.wake(5)
+    pair.until_the_check()
+    assert _kept(pair) == set()

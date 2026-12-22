@@ -16,6 +16,8 @@
 #   check cannot read is not sent from that wake on, so the peer's view lapses
 #   as with the old share; only a whole read that succeeds lets it out again.
 #   A failed listing sends nothing and is tried again at the next wake.
+# - Each listing retires what the index holds of other groups, and ``settled``
+#   follows ``shared`` also in a wake with nothing to send.
 """Serve only live group grants. Peers keep short-lived projections, never a second authority."""
 
 from __future__ import annotations
@@ -208,6 +210,7 @@ class GroupExchange:
         if view.incremental and time.monotonic() - self.checked >= CHECK_SECONDS and not self._check(view):
             return
         groups = [(cid, read) for cid, read in sorted(self.shared.items()) if cid not in failed]
+        self.settled = {key: done for key, done in self.settled.items() if key[0] in self.shared}
         if self.stop.is_set() or not groups:
             return
         active = set()
@@ -231,8 +234,7 @@ class GroupExchange:
                 except FAILURES as error:
                     self._delayed(type(error).__name__)
         self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
-        self.settled = {key: done for key, done in self.settled.items()
-                        if key[1] in active and key[0] in self.shared}
+        self.settled = {key: done for key, done in self.settled.items() if key[1] in active}
 
     def _refresh(self, view):
         """Read the groups that changed since the last wake; the ids whose read failed."""
@@ -243,6 +245,7 @@ class GroupExchange:
             self.shared = {cid: read for cid, read in self.shared.items() if cid in set(changed)}
             self.due.intersection_update(changed)
             self.unverified.intersection_update(changed)
+            view.retire(changed)
         for cid in sorted(self.unverified):
             if self.stop.is_set():
                 break
@@ -283,6 +286,7 @@ class GroupExchange:
         listed = set(groups)
         self.good = {cid: at for cid, at in self.good.items() if cid in listed}
         self.unverified.intersection_update(listed)
+        view.retire(listed)
         missed, unsure = set(), set()
         for cid in sorted(set(self.shared) - listed):
             del self.shared[cid]
