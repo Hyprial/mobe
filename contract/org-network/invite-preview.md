@@ -24,7 +24,7 @@ GUI 在提交前显示当前账号，并说明加入会向组织提供该账号�
 - 普通 v3 邀请走[显式加入](../../src/mobe/core/domain/cells/kinds/org/network/join/__init__.py)。
   [Tailcat 兑换](../../sidecar/mobe-tailcat/internal/membership/operations.go)在证明通过后进入
   `consumeLocked`。现有挑战属于兑换协议，不提供经授权的名称查询。
-  [组织准入描述读取](../tailcat-admission/README.md)要求已有有效成员设备。
+  [组织名册读取](../sidecar-tailcat/dm-roster.md)要求已有有效成员设备。
   本机组织列表、公开申请地址和解码成功均不能代替邀请校验。
 
 ## 共享界面与 daemon
