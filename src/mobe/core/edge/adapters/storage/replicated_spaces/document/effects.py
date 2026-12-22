@@ -40,7 +40,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _FACADE_EFFECT_CAPACITY, _FACADE_NETWORK_EFFECT_CAPACITY, _FacadeEffectBatch, _FacadeEffectResult, _MetaWatchNotification, _WatchNotification
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _FACADE_EFFECT_CAPACITY, _FACADE_NETWORK_EFFECT_CAPACITY, _FacadeEffectBatch, _FacadeEffectResult, _FacadeEffectWaiter, _MetaWatchNotification, _WatchNotification
 
 class FacadeEffects:
     """Responsibility methods on the sole LocalOrgFs state host.
@@ -348,7 +348,7 @@ class FacadeEffects:
         if lane is not None:
             lane.acknowledge(command.operation_id, command.generation)
         if waiter is not None:
-            waiter.set()
+            waiter.done.set()
         if space_id is not None:
             self._pump_network_effects()
 
@@ -359,7 +359,7 @@ class FacadeEffects:
         with self._lock:
             waiter = self._effect_waiters.get(operation_id)
         if waiter is not None:
-            waiter.wait(60.0)
+            waiter.done.wait(60.0)
 
 
     def detach_space(self, space_id: str, timeout: float = 5.0) -> bool:
@@ -399,7 +399,9 @@ class FacadeEffects:
         while time.monotonic() < deadline:
             with self._lock:
                 network_drained = space_id not in self._network_active_spaces
-                effects_drained = not self._effect_waiters
+                effects_drained = not any(
+                    waiter.space_id == space_id for waiter in self._effect_waiters.values()
+                )
             if network_drained and effects_drained:
                 break
             time.sleep(0.005)
@@ -814,22 +816,24 @@ class FacadeEffects:
         authority_lock = self._lock if space_id is None else self._space_lock(space_id)
         try:
             with authority_lock:
-                generation = self._effect_generation
-                if outermost and self._needs_post_commit_effects():
-                    self._ensure_effect_lane()
-                    operation_id = uuid.uuid4().hex
-                    admission = self._effect_lane.reserve(operation_id, generation)
-                    if admission is not AdmissionResult.ACCEPTED:
-                        raise OrgFsError(
-                            "resource-exhausted",
-                            {
-                                "message": "orgfs post-commit effect lane is "
-                                + admission.value
-                            },
-                        )
-                    reserved = True
-                    with self._lock:
-                        self._effect_waiters[operation_id] = threading.Event()
+                with self._lock:
+                    generation = self._effect_generation
+                    if outermost and space_id in self._detached_spaces:
+                        raise OrgFsError("unknown-space", {"spaceId": space_id})
+                    if outermost and self._needs_post_commit_effects():
+                        self._ensure_effect_lane_locked()
+                        operation_id = uuid.uuid4().hex
+                        admission = self._effect_lane.reserve(operation_id, generation)
+                        if admission is not AdmissionResult.ACCEPTED:
+                            raise OrgFsError(
+                                "resource-exhausted",
+                                {
+                                    "message": "orgfs post-commit effect lane is "
+                                    + admission.value
+                                },
+                            )
+                        reserved = True
+                        self._effect_waiters[operation_id] = _FacadeEffectWaiter(space_id)
                 if outermost:
                     self._effect_context.pending = []
                 try:

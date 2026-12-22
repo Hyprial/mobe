@@ -110,7 +110,7 @@ from mobe.core.runtime.ports import StoredWrite, StoredWrites
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText, unknown_outcome
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _FacadeEffectWaiter, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText, unknown_outcome
 
 BATCH_MAX_COMMANDS = 32
 BATCH_MAX_BYTES = 4 * 1024 * 1024
@@ -578,7 +578,7 @@ class FacadeSpaceState(StoredWrites):
         if lane is not None:
             lane.cancel_reservation(effect_id, command.effect_generation)
         if waiter is not None:
-            waiter.set()
+            waiter.done.set()
 
 
     def _on_space_state_command(
@@ -783,7 +783,9 @@ class FacadeSpaceState(StoredWrites):
                             + admission.value
                         },
                     )
-                self._effect_waiters[effect_id] = threading.Event()
+                self._effect_waiters[effect_id] = _FacadeEffectWaiter(
+                    None if isinstance(operation, _CreateSpace) else space_id
+                )
             command = _SpaceStateCommand(
                 operation_id, owner.generation, operation, effect_id, effect_generation
             )

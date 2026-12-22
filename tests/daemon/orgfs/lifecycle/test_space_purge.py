@@ -122,6 +122,44 @@ def test_space_purge_joins_admitted_broadcast_before_releasing_store_fds(
         runtime.close()
 
 
+@pytest.mark.parametrize("same_space", [False, True], ids=["other-space", "same-space"])
+def test_detach_waits_only_for_its_own_callbacks(tmp_path, same_space):
+    runtime = _runtime(tmp_path)
+    facade = runtime.facade
+    entered = threading.Event()
+    release = threading.Event()
+
+    def hold_callback(_event):
+        entered.set()
+        if not release.wait(10):
+            raise TimeoutError("test callback remained delayed")
+
+    try:
+        main, acl = _create_paired_spaces(runtime)
+        watched = acl.space_id if same_space else main.space_id
+        facade.watch(watched, "*.txt", hold_callback)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            write = pool.submit(facade.write_text, watched, "callback.txt", "written")
+            try:
+                assert entered.wait(5)
+                detached = pool.submit(facade.detach_space, acl.space_id, timeout=0.5)
+                assert detached.result(timeout=2) is (not same_space)
+                assert not write.done()
+                assert facade._effect_waiters
+                if same_space:
+                    with pytest.raises(OrgFsError) as fenced:
+                        with facade._post_commit_scope(acl.space_id):
+                            pytest.fail("a post-commit scope entered after the detach fence")
+                    assert fenced.value.code == "unknown-space"
+            finally:
+                release.set()
+            write.result(timeout=5)
+        assert not facade._effect_waiters
+        assert facade.detach_space(acl.space_id)
+    finally:
+        runtime.close()
+
+
 def test_space_purge_main_preserves_acl_across_restart(tmp_path):
     binding = {"org": "group-team", "state": "deleted"}
     runtime = _runtime(tmp_path, binding=binding)

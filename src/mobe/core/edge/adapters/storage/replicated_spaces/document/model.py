@@ -102,6 +102,12 @@ class _FacadeEffectBatch:
 
 
 @dataclass(frozen=True, slots=True)
+class _FacadeEffectWaiter:
+    space_id: str | None
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass(frozen=True, slots=True)
 class _FacadeEffectResult:
     failures: tuple[str, ...]
 
@@ -257,7 +263,12 @@ def _now() -> str:
 
 
 def _facade_locked(method: Callable[..., Any]) -> Callable[..., Any]:
-    """Serialize every facade mutation with inbound envelope application."""
+    """Serialize facade mutations with inbound application.
+
+    Direct mutation here is the join wrapper. Its reservation is node-wide:
+    join delegates to the lifecycle owner, and its document effects are
+    reserved separately by commands for the joined space.
+    """
 
     @wraps(method)
     def locked(self: "LocalOrgFs", *args: Any, **kwargs: Any) -> Any:
@@ -315,7 +326,7 @@ def _facade_locked(method: Callable[..., Any]) -> Callable[..., Any]:
                             )
                         reserved = True
                         with self._lock:
-                            self._effect_waiters[operation_id] = threading.Event()
+                            self._effect_waiters[operation_id] = _FacadeEffectWaiter(None)
                     try:
                         result = method(self, *args, **kwargs)
                     finally:
