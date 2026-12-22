@@ -10840,7 +10840,7 @@
     "clients/native/Cargo.lock": "ee9df2289841b15fdfb4c0ee4d46680f37dc99d1b24b25adda4d63c53bd01f50",
     "clients/native/src-tauri/Cargo.lock": "e093097c324b88e0f9025ddbb1742d658e47b2903f66b5a300e45b15819a4afb",
     "crates/Cargo.lock": "0fed23651046bfb42e37f70291d5e179d967f59f926d29ffa8db648965ea7fd4",
-    "gui/package-lock.json": "8453abd00ce57f54e9290e55de243f6991443095a9a6d49d1dc04b0247cb1734",
+    "gui/package-lock.json": "2bff009c540623db856768b42db205b6a5b850c5284c1d3277f6d3b42a05510a",
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",
     "packaging/legal/overrides.json": "5c5af8aaaddcdbdc787ceb80677dde619b72a0ec7e6e3a8905efacbc47ebad24",
     "packaging/legal/vendored.json": "e32e55fd2f7cdf80d2737b204e2469de8c4837a3e1c3ff5fb65427e97f9d9d70",
