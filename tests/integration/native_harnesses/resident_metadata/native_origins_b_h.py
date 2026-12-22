@@ -146,6 +146,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/forwarding/membership/maintenance.py": ("resident", ("tailcat-cycle v6: fenced offline re-pin",)),
     "daemon/impl/forwarding/membership/removal.py": ("resident", ("tailcat-cycle v6: confirmed removal journal",)),
     "daemon/impl/forwarding/policy.py": ("resident", ("src/mobe/daemon/forwarding.py",)),
+    "daemon/impl/forwarding/replies/__init__.py": ("resident", ("sidecar-reply-dispatch: request-owned reply mailboxes (#1754)",)),
     "daemon/impl/forwarding/services.py": ("resident", ("service-connect-v0.4: new resident implementation",)),
     "daemon/impl/forwarding/slots/__init__.py": ("resident", ("zenoh-slot-pool: fixed slot pool public surface",)),
     "daemon/impl/forwarding/slots/reconcile.py": ("resident", ("zenoh-slot-pool: slot binding reconcile",)),
