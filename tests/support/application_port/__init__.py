@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .messaging.message import FakeMessagePort, stub_message_port
 from .node.adapter import FakeAdapterPort, FakeAdapterRemoval
 from .node.agent import FakeAgentPort
 from .node.identity import FakeIdentityPort
@@ -21,8 +22,10 @@ __all__ = [
     "FakeAgentPort",
     "FakeIdentityPort",
     "FakeMaintenancePort",
+    "FakeMessagePort",
     "FakeNetworkPort",
     "FakeRoutinePort",
     "FakeRoutineWorkflowPort",
     "FakeWorkflowPort",
+    "stub_message_port",
 ]

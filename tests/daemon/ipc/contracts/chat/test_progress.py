@@ -1,7 +1,6 @@
 """Progress query declarations keep the daemon's non-consuming authority."""
 
 from importlib import import_module
-from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -11,6 +10,7 @@ from mobe.kernel import (
     DaemonRequestError, ipc_errors, project_http_params_schema,
     validate_method_example_set,
 )
+from tests.support.application_port import stub_message_port
 
 
 def test_progress_list_preserves_consumer_scope_and_result_shape() -> None:
@@ -24,7 +24,7 @@ def test_progress_list_preserves_consumer_scope_and_result_shape() -> None:
         calls.append((method, raw, trusted))
         return result
 
-    app = SimpleNamespace(_ipc_progress_list=lambda method, raw, _trusted_message_origin=None:
+    app = stub_message_port(list_message_progress=lambda method, raw, _trusted_message_origin=None:
                           progress(method, raw, _trusted_message_origin))
     assert registry.invoke(app, "progress.list", params, trusted_message_origin="ipc") == result
     assert calls == [("progress.list", params, "ipc")]
@@ -41,8 +41,8 @@ def test_progress_list_handler_owns_legacy_cursor_validation_and_http_is_strict(
     registry = MethodRegistry.from_bindings(module.CHAT_PROGRESS_BINDINGS)
     params = {"actor": "user:alice", "sinceSeq": -1}
     calls: list[dict[str, object]] = []
-    app = SimpleNamespace(
-        _ipc_progress_list=lambda _method, raw, _trusted_message_origin=None:
+    app = stub_message_port(
+        list_message_progress=lambda _method, raw, _trusted_message_origin=None:
         calls.append(raw) or {"ok": True, "events": [], "daemonEpoch": "epoch-1"}
     )
     assert registry.invoke(app, "progress.list", params) == {
@@ -63,7 +63,7 @@ def test_progress_list_preserves_declared_sender_error_data() -> None:
     def unresolved(*_args: object, **_kwargs: object) -> None:
         raise DaemonRequestError(ipc_errors.SENDER_UNRESOLVED, "unknown sender", {"sender": "missing"})
 
-    app = SimpleNamespace(_ipc_progress_list=unresolved)
+    app = stub_message_port(list_message_progress=unresolved)
     with pytest.raises(DaemonRequestError) as caught:
         registry.invoke(app, "progress.list", {"actor": "missing"})
     assert caught.value.code == ipc_errors.SENDER_UNRESOLVED

@@ -44,7 +44,7 @@ def test_outbox_list_omits_hold_reason_on_external_entries(
     app._inbox = _Inbox()  # type: ignore[assignment]
 
     try:
-        entries = {e["messageId"]: e for e in app._ipc_outbox_list()["entries"]}
+        entries = {e["messageId"]: e for e in app.list_outbox_entries()["entries"]}
     finally:
         app._close()
         app._close_home_lease()
