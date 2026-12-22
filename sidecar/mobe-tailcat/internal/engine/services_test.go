@@ -1,3 +1,8 @@
+// TestDownClosesIdleOrdinaryConnections checks that established exposed
+// streams receive EOF when Down shuts off the server.
+// TestDownSharesDrainDeadline keeps an inbound stream on a live relay and
+// cuts the shared relay of four established outbound streams before Down.
+// It checks the whole stop duration and EOF on the reachable stream.
 package engine
 
 import (
@@ -777,8 +782,6 @@ type deviceIDSample struct {
 	Label string `json:"label"`
 }
 
-// TestDownClosesIdleOrdinaryConnections verifies that Down flushes FINs for
-// several established ordinary exposed-port connections before closing Tailcat.
 func TestDownClosesIdleOrdinaryConnections(t *testing.T) {
 	const connectionCount = 128
 	relay := labrelay.Start(t)
@@ -832,6 +835,103 @@ func TestDownClosesIdleOrdinaryConnections(t *testing.T) {
 		if n, err := conn.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
 			t.Fatalf("connection %d did not reach EOF within 3s of Down: n=%d err=%v", index, n, err)
 		}
+	}
+}
+
+func TestDownSharesDrainDeadline(t *testing.T) {
+	const port = 7447
+	const drainLimit = 3 * time.Second
+	inboundRelay := labrelay.Start(t)
+	outboundRelay := labrelay.Start(t)
+	dir := t.TempDir()
+	engineKey, engineMaterial := writeKeyFile(t, dir, "engine.key")
+	_, inboundMaterial := writeKeyFile(t, dir, "inbound.key")
+	inboundKey := derivedClientPrivateForTest(t, inboundMaterial, engineMaterial)
+	addressFile := filepath.Join(dir, "engine.addr")
+	target := "tcp:" + echoServer(t)
+	eng := &Engine{}
+	if _, _, err := eng.Up(t.Context(), upConfig(
+		engineKey, addressFile, inboundRelay, []string{inboundKey.Public().String()}, false, target,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Down()
+
+	inboundClient := &tailcat.Client{
+		Key: inboundKey, Server: tailcat.Addr(readAddress(t, addressFile)),
+		Logf: func(string, ...any) {},
+	}
+	defer inboundClient.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	inbound, err := inboundClient.DialTCPPort(ctx, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbound.Close()
+	if err := echoOnce(inbound, "inbound", 5*time.Second); err != nil {
+		t.Fatalf("establish inbound stream: %v", err)
+	}
+
+	var peers []*Engine
+	defer func() {
+		var cleanup sync.WaitGroup
+		for _, peer := range peers {
+			cleanup.Go(peer.Down)
+		}
+		cleanup.Wait()
+	}()
+	for i := range 4 {
+		name := fmt.Sprintf("peer-%d", i)
+		peerKey, peerMaterial := writeKeyFile(t, dir, name+".key")
+		peerAddress := filepath.Join(dir, name+".addr")
+		peer := &Engine{}
+		if _, _, err := peer.Up(t.Context(), upConfig(
+			peerKey, peerAddress, outboundRelay,
+			[]string{derivedClientPublic(t, engineMaterial, peerMaterial)}, false, target,
+		)); err != nil {
+			t.Fatal(err)
+		}
+		peers = append(peers, peer)
+		address := readAddress(t, peerAddress)
+		var localPort int
+		if i < 2 {
+			_, localPort = growPeerSlot(t, eng, name, address, port)
+		} else {
+			service, err := eng.MapService(ServiceRequest{
+				Name: name, DeviceID: name, Address: address,
+				ServerPublic: peerMaterial.ServerPublic().String(), RemotePort: port,
+				RecordGeneration: 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			localPort = service.LocalPort
+		}
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", itoa(localPort)), 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := echoOnce(conn, name, 5*time.Second); err != nil {
+			t.Fatalf("establish outbound stream %d: %v", i, err)
+		}
+	}
+
+	outboundRelay.Close()
+	if err := inbound.SetReadDeadline(time.Now().Add(drainLimit)); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	eng.Down()
+	elapsed := time.Since(started)
+	t.Logf("Down duration: %v", elapsed)
+	if elapsed >= drainLimit {
+		t.Fatalf("Down took %v, want under %v", elapsed, drainLimit)
+	}
+	var one [1]byte
+	if n, err := inbound.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("reachable inbound peer did not receive EOF: n=%d err=%v", n, err)
 	}
 }
 

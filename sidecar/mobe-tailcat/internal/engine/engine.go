@@ -7,8 +7,10 @@
 // and Tailcat addresses (which embed the PSK) never enter argv, stdout
 // events, or logs. The address is written only to the 0600 addressFile;
 // peer addresses arrive via map-peer and are kept in memory only.
-// Down drains closed Tailcat TCP endpoints before Server.Close so queued FINs
-// can leave the in-process netstack; the drain has a finite peer-gone bound.
+//
+// Down drains Tailcat clients and the server concurrently under one deadline
+// so queued FINs can leave the in-process netstacks. Wait for Down to return
+// before calling Up again on the same Engine.
 package engine
 
 import (
@@ -636,6 +638,8 @@ func (e *Engine) Down() {
 		return
 	}
 	e.up = false
+	clients := e.clients
+	e.clients = nil
 	e.cancel()
 	if e.control != nil {
 		_ = e.control.Close()
@@ -669,14 +673,27 @@ func (e *Engine) Down() {
 		delete(e.mobileExposed, port)
 		exposed.close()
 	}
+	for _, client := range clients {
+		for lease := range client.leases {
+			e.releaseClientLocked(lease)
+		}
+	}
 	e.peerPort = 0
 	e.controlPort = 0
 	server := e.server
 	e.server = nil
 	e.mu.Unlock()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), tcpDrainTimeout)
+	var drains sync.WaitGroup
+	for _, client := range clients {
+		drains.Go(func() { client.drainTCP(drainCtx) })
+	}
 	_ = server.DrainTCP(drainCtx)
+	drains.Wait()
 	drainCancel()
+	for _, client := range clients {
+		_ = client.close()
+	}
 	_ = server.Close()
 	e.wg.Wait()
 	if member != nil {
