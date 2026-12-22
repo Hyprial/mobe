@@ -141,9 +141,9 @@ class _MessageHistoryMixin:
         return handle(self, params, trusted_origin)
 
     def handle_reception(self, params: JsonObject, trusted_origin: str | None) -> JsonObject:
-        from ..groups.remote.reception.application.request import handle
+        from ..groups.remote.reception.application.request import handle_reception_request
 
-        return handle(self, params, trusted_origin)
+        return handle_reception_request(self, params, trusted_origin)
 
     def _history_caller(
         self, method: str, params: JsonObject, trusted_origin: str | None
