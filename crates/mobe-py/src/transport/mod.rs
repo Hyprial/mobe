@@ -7,7 +7,9 @@ use mobe_transport::{
     TransportError, TransportEvent, TransportSample,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
+use pyo3::exceptions::{
+    PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError,
+};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
 
@@ -104,7 +106,14 @@ pub(crate) struct Transport {
 #[pymethods]
 impl Transport {
     #[new]
-    #[pyo3(signature = (*, listen, connect, mode, lease_ms, keep_alive, connect_retry_initial_ms, connect_retry_max_ms, connect_retry_multiplier, multicast_enabled, gossip_enabled, shared_memory))]
+    #[pyo3(signature = (
+        *, listen, connect, mode, lease_ms, keep_alive, connect_retry_initial_ms,
+        connect_retry_max_ms, connect_retry_multiplier, multicast_enabled, gossip_enabled,
+        shared_memory, lock_wait_seconds=TransportConfig::DEFAULT_LOCK_WAIT_SECONDS,
+        put_slow_seconds=TransportConfig::DEFAULT_PUT_SLOW_SECONDS,
+        callback_queue_capacity=TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY,
+        query_queue_capacity=TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY
+    ))]
     fn new(
         listen: Vec<String>,
         connect: Vec<String>,
@@ -117,6 +126,10 @@ impl Transport {
         multicast_enabled: bool,
         gossip_enabled: bool,
         shared_memory: bool,
+        lock_wait_seconds: f64,
+        put_slow_seconds: f64,
+        callback_queue_capacity: usize,
+        query_queue_capacity: usize,
     ) -> PyResult<Self> {
         let config = TransportConfig {
             listen,
@@ -130,6 +143,10 @@ impl Transport {
             multicast_enabled,
             gossip_enabled,
             shared_memory,
+            lock_wait_seconds,
+            put_slow_seconds,
+            callback_queue_capacity,
+            query_queue_capacity,
         };
         let inner = RustTransport::with_factory(
             config,
@@ -454,10 +471,21 @@ impl Transport {
         validate_callable(py, &sink)?;
         let sink = Python::attach(|py| sink.clone_ref(py));
         let event_sink: EventSink = Arc::new(move |event| {
-            Python::attach(|py| {
+            let _ = Python::attach(|py| -> PyResult<()> {
                 let name = event_name(&event);
                 let fields = PyDict::new(py);
-                let _ = sink.bind(py).call1((name, fields));
+                if let TransportEvent::PutSlow {
+                    key,
+                    elapsed_seconds,
+                    threshold_seconds,
+                } = event
+                {
+                    fields.set_item("key", key)?;
+                    fields.set_item("elapsedSeconds", elapsed_seconds)?;
+                    fields.set_item("thresholdSeconds", threshold_seconds)?;
+                }
+                sink.bind(py).call1((name, fields))?;
+                Ok(())
             });
         });
         self.inner.set_event_sink(event_sink);
@@ -523,7 +551,7 @@ fn event_name(event: &TransportEvent) -> &'static str {
         TransportEvent::QueryableDropFailed => "zenoh.queryable.drop_failed",
         TransportEvent::QueryableRetireFailed => "zenoh.queryable.retire_failed",
         TransportEvent::LockWaitExceeded => "zenoh.lock.wait_exceeded",
-        TransportEvent::PutSlow => "zenoh.put.slow",
+        TransportEvent::PutSlow { .. } => "zenoh.put.slow",
     }
 }
 

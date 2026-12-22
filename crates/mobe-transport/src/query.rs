@@ -12,7 +12,6 @@ use crate::{
 };
 
 const QUERY_WORKER_COUNT: usize = 4;
-const QUERY_QUEUE_CAPACITY: usize = 512;
 const QUERY_HANDLER_CAPACITY: usize = 256;
 
 type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
@@ -65,13 +64,14 @@ impl QueryTask {
 }
 
 pub(crate) struct QueryPool {
+    capacity: usize,
     sender: Mutex<Option<SyncSender<QueryTask>>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl QueryPool {
-    pub(crate) fn new() -> TransportResult<Self> {
-        let (sender, receiver) = sync_channel::<QueryTask>(QUERY_QUEUE_CAPACITY);
+    pub(crate) fn new(capacity: usize) -> TransportResult<Self> {
+        let (sender, receiver) = sync_channel::<QueryTask>(capacity);
         let receiver = Arc::new(Mutex::new(receiver));
         let mut workers = Vec::with_capacity(QUERY_WORKER_COUNT);
         for worker in 0..QUERY_WORKER_COUNT {
@@ -83,6 +83,7 @@ impl QueryPool {
             workers.push(handle);
         }
         Ok(Self {
+            capacity,
             sender: Mutex::new(Some(sender)),
             workers: Mutex::new(workers),
         })
@@ -103,7 +104,7 @@ impl QueryPool {
             .lock()
             .map(|workers| workers.len())
             .unwrap_or(0);
-        vec![(workers, QUERY_QUEUE_CAPACITY)]
+        vec![(workers, self.capacity)]
     }
 
     pub(crate) fn shutdown(&self, deadline: Duration) -> bool {

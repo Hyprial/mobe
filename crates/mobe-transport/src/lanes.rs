@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -8,7 +8,6 @@ use crate::session::{Registration, ZenohSession};
 use crate::{SampleKind, Sink, TransportError, TransportResult, TransportSample};
 
 const CALLBACK_LANE_COUNT: usize = 4;
-const CALLBACK_QUEUE_CAPACITY: usize = 4096;
 
 struct CallbackMessage {
     sink: Arc<dyn Sink>,
@@ -17,18 +16,41 @@ struct CallbackMessage {
     events: crate::events::EventRecorder,
 }
 
+#[derive(Clone)]
+enum CallbackSender {
+    Bounded(SyncSender<CallbackMessage>),
+    Unbounded(Sender<CallbackMessage>),
+}
+
+impl CallbackSender {
+    fn try_send(&self, message: CallbackMessage) -> Result<(), TrySendError<CallbackMessage>> {
+        match self {
+            Self::Bounded(sender) => sender.try_send(message),
+            Self::Unbounded(sender) => sender
+                .send(message)
+                .map_err(|error| TrySendError::Disconnected(error.0)),
+        }
+    }
+}
+
 pub(crate) struct CallbackLanes {
-    senders: Mutex<Vec<SyncSender<CallbackMessage>>>,
+    senders: Mutex<Vec<CallbackSender>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
     next_lane: AtomicUsize,
 }
 
 impl CallbackLanes {
-    pub(crate) fn new() -> TransportResult<Self> {
+    pub(crate) fn new(capacity: usize) -> TransportResult<Self> {
         let mut senders = Vec::with_capacity(CALLBACK_LANE_COUNT);
         let mut workers = Vec::with_capacity(CALLBACK_LANE_COUNT);
         for lane in 0..CALLBACK_LANE_COUNT {
-            let (sender, receiver) = sync_channel::<CallbackMessage>(CALLBACK_QUEUE_CAPACITY);
+            let (sender, receiver) = if capacity == 0 {
+                let (sender, receiver) = channel();
+                (CallbackSender::Unbounded(sender), receiver)
+            } else {
+                let (sender, receiver) = sync_channel(capacity);
+                (CallbackSender::Bounded(sender), receiver)
+            };
             let thread_name = format!("mobe-transport-callback-{lane}");
             let worker = thread::Builder::new()
                 .name(thread_name)
@@ -56,7 +78,7 @@ impl CallbackLanes {
         })
     }
 
-    fn sender(&self) -> TransportResult<SyncSender<CallbackMessage>> {
+    fn sender(&self) -> TransportResult<CallbackSender> {
         let senders = self
             .senders
             .lock()
@@ -107,7 +129,8 @@ mod tests {
 
     #[test]
     fn callback_lane_shutdown_joins_workers() {
-        let lanes = CallbackLanes::new().unwrap();
+        let lanes =
+            CallbackLanes::new(crate::TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY).unwrap();
         assert!(lanes.shutdown(Duration::from_secs(1)));
         assert!(lanes.shutdown(Duration::from_secs(1)));
     }

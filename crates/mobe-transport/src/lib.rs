@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub mod config;
 mod deadline;
@@ -40,12 +40,23 @@ pub struct TransportConfig {
     pub multicast_enabled: bool,
     pub gossip_enabled: bool,
     pub shared_memory: bool,
+    pub lock_wait_seconds: f64,
+    pub put_slow_seconds: f64,
+    pub callback_queue_capacity: usize,
+    pub query_queue_capacity: usize,
 }
 
 impl PartialEq<&TransportConfig> for TransportConfig {
     fn eq(&self, other: &&TransportConfig) -> bool {
         self == *other
     }
+}
+
+impl TransportConfig {
+    pub const DEFAULT_LOCK_WAIT_SECONDS: f64 = 30.0;
+    pub const DEFAULT_PUT_SLOW_SECONDS: f64 = 5.0;
+    pub const DEFAULT_CALLBACK_QUEUE_CAPACITY: usize = 4096;
+    pub const DEFAULT_QUERY_QUEUE_CAPACITY: usize = 512;
 }
 
 impl Default for TransportConfig {
@@ -62,6 +73,10 @@ impl Default for TransportConfig {
             multicast_enabled: false,
             gossip_enabled: false,
             shared_memory: false,
+            lock_wait_seconds: Self::DEFAULT_LOCK_WAIT_SECONDS,
+            put_slow_seconds: Self::DEFAULT_PUT_SLOW_SECONDS,
+            callback_queue_capacity: Self::DEFAULT_CALLBACK_QUEUE_CAPACITY,
+            query_queue_capacity: Self::DEFAULT_QUERY_QUEUE_CAPACITY,
         }
     }
 }
@@ -80,7 +95,7 @@ pub struct TransportSample {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TransportEvent {
     SessionOpened,
     SessionClosed,
@@ -98,7 +113,11 @@ pub enum TransportEvent {
     QueryableDropFailed,
     QueryableRetireFailed,
     LockWaitExceeded,
-    PutSlow,
+    PutSlow {
+        key: String,
+        elapsed_seconds: f64,
+        threshold_seconds: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,7 +229,22 @@ impl Transport {
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        self.owner.put(key_expr, payload)
+        let threshold_seconds = self
+            .config
+            .lock()
+            .map(|config| config.put_slow_seconds)
+            .unwrap_or(TransportConfig::DEFAULT_PUT_SLOW_SECONDS);
+        let started = Instant::now();
+        self.owner.put(key_expr, payload)?;
+        let elapsed_seconds = started.elapsed().as_secs_f64();
+        if elapsed_seconds > threshold_seconds {
+            self.owner.emit(TransportEvent::PutSlow {
+                key: key_expr.to_owned(),
+                elapsed_seconds,
+                threshold_seconds,
+            });
+        }
+        Ok(())
     }
 
     pub fn get(

@@ -192,8 +192,10 @@ impl SessionFactory for ZenohSessionFactory {
             .map_err(|error| TransportError::Native(error.to_string()))?;
         let overflow_count = Arc::new(AtomicU64::new(0));
         let events = crate::events::EventRecorder::default();
-        let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new()?);
-        let query_pool = Arc::new(crate::query::QueryPool::new()?);
+        let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new(
+            config.callback_queue_capacity,
+        )?);
+        let query_pool = Arc::new(crate::query::QueryPool::new(config.query_queue_capacity)?);
         Ok(Arc::new(ZenohSession {
             session,
             overflow_count,

@@ -377,6 +377,33 @@ fn background_reopen_retries_missing_declarations_before_its_completion_hook() {
     owner.close(Some(Duration::from_secs(1))).unwrap();
 }
 
+#[test]
+fn foreground_reopen_completes_hooks_from_a_partial_replay_once() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Success,
+        OpenOutcome::Success,
+    ]);
+    let clock = Arc::new(RecoveryClockProbe::new(true));
+    let owner = factory.owner_with_clock(clock.clone());
+    prepare_partial_replay(&factory, &owner);
+    let (completed, completion) = mpsc::channel();
+    let _hook = owner.on_rebuild_complete(Arc::new(move || completed.send(()).unwrap()));
+
+    owner.reconfigure(TransportConfig::default()).unwrap();
+    clock.wait_for_calls(1);
+    assert!(owner.last_recovery_error().is_some());
+    assert!(completion.try_recv().is_err());
+
+    owner.put("mobe/v1/test", b"payload").unwrap();
+    assert_eq!(owner.health().generation, 2);
+    assert_eq!(owner.last_recovery_error(), None);
+    let result = completion.recv_timeout(Duration::from_secs(1));
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(completion.try_recv().is_err());
+}
+
 fn prepare_partial_replay(factory: &ScriptedFactory, owner: &SessionOwner) {
     owner.declare("first", 7).unwrap();
     owner.declare("later", 7).unwrap();

@@ -13,6 +13,7 @@ import json
 import math
 import os
 from dataclasses import dataclass
+from threading import TIMEOUT_MAX
 from typing import Self
 
 import zenoh
@@ -46,7 +47,7 @@ CALLBACK_LANES = 4
 
 # Queries waiting for one of the shared query workers.  The count is global to
 # one transport, not one thread (or queue) per queryable declaration.
-DEFAULT_QUERY_QUEUE_CAPACITY = 256
+DEFAULT_QUERY_QUEUE_CAPACITY = 512
 
 QUERY_WORKERS = 4
 
@@ -122,6 +123,31 @@ def locator_port(endpoint: str) -> int | None:
     return int(port)
 
 @dataclass(frozen=True, slots=True)
+class TransportTuning:
+    lock_wait_seconds: float
+    put_slow_seconds: float
+    callback_queue_capacity: int
+    query_queue_capacity: int
+
+    @classmethod
+    def from_environment(cls) -> Self:
+        lock_wait = _environment_float("MOBE_ZENOH_LOCK_WAIT_SECONDS", DEFAULT_LOCK_WAIT_SECONDS)
+        if not 0 <= lock_wait <= TIMEOUT_MAX:
+            raise ValueError("MOBE_ZENOH_LOCK_WAIT_SECONDS must be a finite, nonnegative timeout")
+        query_capacity = _environment_integer("MOBE_ZENOH_QUERY_QUEUE_CAPACITY", DEFAULT_QUERY_QUEUE_CAPACITY)
+        if query_capacity < 1:
+            raise ValueError("MOBE_ZENOH_QUERY_QUEUE_CAPACITY must be a positive integer")
+        return cls(
+            lock_wait_seconds=lock_wait,
+            put_slow_seconds=_environment_float("MOBE_ZENOH_PUT_SLOW_SECONDS", DEFAULT_PUT_SLOW_SECONDS),
+            callback_queue_capacity=max(0, _environment_integer(
+                "MOBE_ZENOH_CALLBACK_QUEUE_CAPACITY", DEFAULT_CALLBACK_QUEUE_CAPACITY
+            )),
+            query_queue_capacity=query_capacity,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ZenohConfig:
     listen: tuple[str, ...] = ()
     connect: tuple[str, ...] = ()
@@ -137,6 +163,10 @@ class ZenohConfig:
     connect_retry_initial_ms: int = DEFAULT_CONNECT_RETRY_INITIAL_MS
     connect_retry_max_ms: int = DEFAULT_CONNECT_RETRY_MAX_MS
     connect_retry_multiplier: float = DEFAULT_CONNECT_RETRY_MULTIPLIER
+    tuning: TransportTuning | None = None
+
+    def runtime_tuning(self) -> TransportTuning:
+        return self.tuning if self.tuning is not None else TransportTuning.from_environment()
 
     def __post_init__(self) -> None:
         if not isinstance(self.lease_ms, int) or self.lease_ms <= 0:
@@ -196,6 +226,7 @@ class ZenohConfig:
                 "MOBE_ZENOH_CONNECT_RETRY_MULTIPLIER",
                 DEFAULT_CONNECT_RETRY_MULTIPLIER,
             ),
+            tuning=TransportTuning.from_environment(),
         )
 
     def to_json(self) -> str:

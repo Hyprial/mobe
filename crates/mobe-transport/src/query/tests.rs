@@ -22,8 +22,13 @@ fn open_session() -> ZenohSession {
         session: zenoh::open(config).wait().unwrap(),
         overflow_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         events: crate::events::EventRecorder::default(),
-        callback_lanes: Arc::new(crate::lanes::CallbackLanes::new().unwrap()),
-        query_pool: Arc::new(QueryPool::new().unwrap()),
+        callback_lanes: Arc::new(
+            crate::lanes::CallbackLanes::new(TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY)
+                .unwrap(),
+        ),
+        query_pool: Arc::new(
+            QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap(),
+        ),
         link_counters: Mutex::new(crate::LinkCounters::default()),
         native_close: Mutex::new(crate::session::NativeClose::Ready),
     }
@@ -102,7 +107,7 @@ fn hold_workers(session: &ZenohSession, count: usize) -> HeldQueries {
 
 #[test]
 fn query_pool_shutdown_joins_workers() {
-    let pool = QueryPool::new().unwrap();
+    let pool = QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap();
     assert!(pool.shutdown(Duration::from_secs(1)));
     assert!(pool.shutdown(Duration::from_secs(1)));
 }

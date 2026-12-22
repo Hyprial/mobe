@@ -18,13 +18,7 @@ import zenoh
 from mobe.core.edge.adapters.transport.transport.api  import TransportSample
 from mobe.core.edge.adapters.transport.transport.query_actor  import QueryIoOwner
 from mobe.core.edge.adapters.transport.transport.zenoh.config import (
-    DEFAULT_CALLBACK_QUEUE_CAPACITY,
-    DEFAULT_LOCK_WAIT_SECONDS,
-    DEFAULT_PUT_SLOW_SECONDS,
-    DEFAULT_QUERY_QUEUE_CAPACITY,
     ZenohConfig,
-    _environment_float,
-    _environment_integer,
     _validate_endpoints,
 )
 from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import (
@@ -140,22 +134,11 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         self._config = config or ZenohConfig()
         self._event_sink = event_sink
         self._actor_host = actor_host
-        self._lock_wait = _environment_float("MOBE_ZENOH_LOCK_WAIT_SECONDS", DEFAULT_LOCK_WAIT_SECONDS)
-        self._put_slow = _environment_float(
-            "MOBE_ZENOH_PUT_SLOW_SECONDS", DEFAULT_PUT_SLOW_SECONDS
-        )
-        self._dispatcher = _CallbackDispatcher(
-            _environment_integer(
-                "MOBE_ZENOH_CALLBACK_QUEUE_CAPACITY",
-                DEFAULT_CALLBACK_QUEUE_CAPACITY,
-            )
-        )
-        self._query_dispatcher = _QueryDispatcher(
-            _environment_integer(
-                "MOBE_ZENOH_QUERY_QUEUE_CAPACITY",
-                DEFAULT_QUERY_QUEUE_CAPACITY,
-            )
-        )
+        tuning = self._config.runtime_tuning()
+        self._lock_wait = tuning.lock_wait_seconds
+        self._put_slow = tuning.put_slow_seconds
+        self._dispatcher = _CallbackDispatcher(tuning.callback_queue_capacity)
+        self._query_dispatcher = _QueryDispatcher(tuning.query_queue_capacity)
         self._session = zenoh.open(self._config.build())
         self._closed = False
         # Guards the session reference, the registration list and the rebuild
@@ -648,6 +631,9 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         **fields: object,
     ) -> None:
         logger.info(message, *args, extra={"event": event, **fields})
+        self._send_diagnostic(event, fields)
+
+    def _send_diagnostic(self, event: str, fields: dict[str, object]) -> None:
         if self._event_sink is not None:
             try:
                 self._event_sink(event, dict(fields))
@@ -692,13 +678,16 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         )
         elapsed = time.monotonic() - started
         if elapsed > self._put_slow:
+            event = "zenoh.put.slow"
+            fields = {"key": key, "elapsedSeconds": elapsed, "thresholdSeconds": self._put_slow}
             logger.warning(
                 "zenoh.put.slow %s took %.1fs (threshold %.1fs)",
                 key,
                 elapsed,
                 self._put_slow,
-                extra={"event": "zenoh.put.slow"},
+                extra={"event": event, **fields},
             )
+            self._send_diagnostic(event, fields)
 
     def get(
         self,

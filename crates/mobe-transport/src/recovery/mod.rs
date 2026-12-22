@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ mod close;
 mod data;
 mod replay;
 
-use data::{ForegroundRebuild, DEFAULT_LOCK_WAIT};
+use data::ForegroundRebuild;
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -128,7 +128,6 @@ struct Inner {
     before_install_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
     after_install_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
     replay_completion_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
-    event_sink: Option<EventSink>,
     endpoint_peers: Vec<(String, String)>,
     link_counters: crate::LinkCounters,
     next_declaration_id: u64,
@@ -136,6 +135,8 @@ struct Inner {
 
 struct Shared {
     inner: Mutex<Inner>,
+    lock_wait_seconds: AtomicU64,
+    event_sink: Mutex<Option<EventSink>>,
     closing: Mutex<()>,
     query_changed: Condvar,
     recovery: Arc<RecoveryControl>,
@@ -169,9 +170,12 @@ impl SessionOwner {
         factory: Arc<dyn SessionFactory>,
         clock: Arc<dyn RecoveryClock>,
     ) -> TransportResult<Self> {
+        config.lock_wait_duration()?;
         let session = factory.open(&config)?;
         Ok(Self {
             shared: Arc::new(Shared {
+                lock_wait_seconds: AtomicU64::new(config.lock_wait_seconds.to_bits()),
+                event_sink: Mutex::new(None),
                 inner: Mutex::new(Inner {
                     config,
                     factory,
@@ -189,7 +193,6 @@ impl SessionOwner {
                     before_install_hooks: Vec::new(),
                     after_install_hooks: Vec::new(),
                     replay_completion_hooks: Vec::new(),
-                    event_sink: None,
                     endpoint_peers: Vec::new(),
                     link_counters: crate::LinkCounters::default(),
                     next_declaration_id: 1,
@@ -281,7 +284,7 @@ impl SessionOwner {
     }
 
     fn register_declaration(&self, replay: ReplayDeclaration) -> TransportResult<u64> {
-        let mut inner = self.lock_open_session(Instant::now() + DEFAULT_LOCK_WAIT)?;
+        let mut inner = self.lock_open_session(self.lock_wait_deadline()?)?;
         let session = inner.session.as_deref().ok_or(TransportError::Closed)?;
         let registration = replay(session)?;
         let id = inner.next_declaration_id;
@@ -473,8 +476,9 @@ impl SessionOwner {
     }
 
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
+        config.lock_wait_duration()?;
         let (factory, old_config, old_session, generation) = {
-            let mut inner = self.lock_open_session(Instant::now() + DEFAULT_LOCK_WAIT)?;
+            let mut inner = self.lock_open_session(self.lock_wait_deadline()?)?;
             inner.begin_foreground_rebuild();
             (
                 Arc::clone(&inner.factory),
@@ -484,7 +488,8 @@ impl SessionOwner {
             )
         };
 
-        if let Err(error) = self.finish_retiring_session(factory.as_ref(), old_session, generation) {
+        if let Err(error) = self.finish_retiring_session(factory.as_ref(), old_session, generation)
+        {
             self.fail_foreground_rebuild(generation, error.clone())?;
             return Err(error);
         }
@@ -601,10 +606,17 @@ impl SessionOwner {
     }
 
     pub fn set_event_sink(&self, sink: EventSink) {
-        let mut inner = lock_poison(&self.shared.inner);
-        inner.event_sink = Some(Arc::clone(&sink));
-        if let Some(session) = inner.session.as_mut() {
+        let inner = lock_poison(&self.shared.inner);
+        *lock_poison(&self.shared.event_sink) = Some(Arc::clone(&sink));
+        if let Some(session) = inner.session.as_ref() {
             session.set_event_sink(sink);
+        }
+    }
+
+    pub(crate) fn emit(&self, event: TransportEvent) {
+        let sink = lock_poison(&self.shared.event_sink).clone();
+        if let Some(sink) = sink {
+            sink(event);
         }
     }
 
@@ -681,19 +693,38 @@ impl SessionOwner {
             }
             return Err(error);
         }
+        self.shared
+            .lock_wait_seconds
+            .store(config.lock_wait_seconds.to_bits(), Ordering::Relaxed);
         inner.config = config;
-        inner.install_open_session(session, event);
-        if inner.recovery_last_error.is_some() {
-            inner.replay_completion_hooks = after_hooks;
-            drop(inner);
-            self.start_recovery_worker();
-        } else {
-            drop(inner);
-            for hook in after_hooks {
-                hook();
-            }
-        }
+        after_hooks.retain(|hook| {
+            inner
+                .after_install_hooks
+                .iter()
+                .any(|current| Arc::ptr_eq(current, hook))
+        });
+        inner.replay_completion_hooks = after_hooks;
+        self.finish_install(inner, session, event);
         Ok(())
+    }
+
+    fn finish_install(
+        &self,
+        mut inner: MutexGuard<'_, Inner>,
+        session: Arc<dyn Session>,
+        event: TransportEvent,
+    ) {
+        let sink = lock_poison(&self.shared.event_sink).clone();
+        inner.install_open_session(session, event, sink);
+        let needs_retry = inner.recovery_last_error.is_some();
+        let hooks = inner.take_completed_replay_hooks();
+        drop(inner);
+        if needs_retry {
+            self.start_recovery_worker();
+        }
+        for hook in hooks {
+            hook();
+        }
     }
 }
 
