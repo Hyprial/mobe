@@ -210,7 +210,7 @@ Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(a
 | 起点 | 事件 | 动作 | 终点 |
 |---|---|---|---|
 | Open | 操作返回 `session closed` | 持重开锁比较失败的会话是否仍是当前会话；是则按当前 connect 集重拨一次，否则直接用新会话重试 | Open(gen+1) 或 Degraded |
-| Open | `reconfigure_connect(new)` | 校验端点并标记 Rebuilding。确认旧监听器退役后才开新配置。已确认退役时保留关闭错误并继续。退役未确认则返回错误并进入恢复 | Rebuilding 或 Degraded |
+| Open | `reconfigure_connect(new)` | 校验端点，暂停查询并排空（5 秒）。超时则恢复准入并保留旧会话。排空后标记 Rebuilding 并关闭旧会话，确认旧监听器退役后才打开新配置。已确认退役时保留关闭错误并继续。退役未确认则返回错误并进入恢复 | Open（排空超时）或 Rebuilding 或 Degraded |
 | Rebuilding | 新配置打开成功 | 装诊断监听，安装会话，gen+1，重放声明与 hook，发 opened、rebuilt | Open |
 | Rebuilding | 新配置失败 | 开旧配置。成功则安装、gen+1、重放，调用方得到新配置的错误。两次打开都失败时，错误包含两次打开和已确认退役时的关闭错误 | Open（旧端点）或 Degraded |
 | Rebuilding | 重放失败 | 会话保留，发 `zenoh.session.replay_failed`，清除 Rebuilding | Open |

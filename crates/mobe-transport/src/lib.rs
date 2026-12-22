@@ -1,6 +1,6 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod config;
@@ -124,6 +124,8 @@ pub enum TransportEvent {
 pub enum TransportError {
     Closed,
     Timeout,
+    RebuildQueryDrainTimeout,
+    CloseQueryDrainTimeout,
     Overloaded,
     KeyRejected,
     ConfigInvalid(String),
@@ -135,6 +137,12 @@ impl fmt::Display for TransportError {
         match self {
             Self::Closed => formatter.write_str("session closed"),
             Self::Timeout => formatter.write_str("transport timeout"),
+            Self::RebuildQueryDrainTimeout => {
+                formatter.write_str("native query effects did not drain before rebuild")
+            }
+            Self::CloseQueryDrainTimeout => {
+                formatter.write_str("native query effects did not drain")
+            }
             Self::Overloaded => formatter.write_str("transport overloaded"),
             Self::KeyRejected => formatter.write_str("transport key rejected"),
             Self::ConfigInvalid(message) => {
@@ -182,7 +190,7 @@ pub trait Sink: Send + Sync {
 }
 
 pub struct Transport {
-    config: Mutex<TransportConfig>,
+    initial_config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
     owner: recovery::SessionOwner,
     closed: AtomicBool,
@@ -201,7 +209,7 @@ impl Transport {
         config.validate()?;
         let owner = recovery::SessionOwner::with_factory(config.clone(), Arc::clone(&factory))?;
         Ok(Self {
-            config: Mutex::new(config),
+            initial_config: config,
             factory,
             owner,
             closed: AtomicBool::new(false),
@@ -209,10 +217,7 @@ impl Transport {
     }
 
     pub fn config(&self) -> TransportConfig {
-        self.config
-            .lock()
-            .map(|config| config.clone())
-            .unwrap_or_default()
+        self.owner.config()
     }
 
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
@@ -229,11 +234,7 @@ impl Transport {
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        let threshold_seconds = self
-            .config
-            .lock()
-            .map(|config| config.put_slow_seconds)
-            .unwrap_or(TransportConfig::DEFAULT_PUT_SLOW_SECONDS);
+        let threshold_seconds = self.initial_config.put_slow_seconds;
         let started = Instant::now();
         self.owner.put(key_expr, payload)?;
         let elapsed_seconds = started.elapsed().as_secs_f64();
@@ -357,16 +358,12 @@ impl Transport {
 
     pub fn reconfigure_connect(&self, endpoints: Vec<String>) -> TransportResult<()> {
         self.ensure_open()?;
-        let mut config = self.config();
-        config.connect = endpoints;
+        let config = TransportConfig {
+            connect: endpoints,
+            ..self.initial_config.clone()
+        };
         config.validate()?;
-        let result = self.owner.reconfigure(config.clone());
-        if result.is_ok() {
-            if let Ok(mut current) = self.config.lock() {
-                *current = config;
-            }
-        }
-        result
+        self.owner.reconfigure(config)
     }
 
     pub fn on_rebuild(&self, hook: Arc<dyn Fn() + Send + Sync>) -> Registration {

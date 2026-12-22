@@ -606,7 +606,9 @@ fn event_name(event: &TransportEvent) -> &'static str {
 fn to_py_err(error: TransportError) -> PyErr {
     match error {
         TransportError::Closed => TransportClosed::new_err("session closed"),
-        TransportError::Timeout => TransportTimeout::new_err("transport timeout"),
+        TransportError::Timeout
+        | TransportError::RebuildQueryDrainTimeout
+        | TransportError::CloseQueryDrainTimeout => TransportTimeout::new_err(error.to_string()),
         TransportError::Overloaded => TransportOverloaded::new_err("transport overloaded"),
         TransportError::KeyRejected => TransportKeyRejected::new_err("transport key rejected"),
         TransportError::ConfigInvalid(message) => TransportConfigInvalid::new_err(message),

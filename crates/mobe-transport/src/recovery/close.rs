@@ -1,10 +1,12 @@
 // A rebuild retains the usual 5-second close attempt, then waits within an
 // 11-second total budget. Zenoh 1.9.0 allows 10 seconds for native close. The
 // extra second covers worker scheduling and shutdown of local callback workers.
-use std::sync::{Arc, PoisonError};
+// Reconfigure reserves the current session while draining it. The owner lock
+// remains available to data operations and to close, which cancels the drain.
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{lock_poison, validate_rebuild, Inner, SessionOwner};
+use super::{ensure_accepting, lock_poison, validate_rebuild, Inner, SessionOwner};
 use crate::deadline::{lock_before, remaining};
 use crate::{
     Session, SessionFactory, SessionState, TransportError, TransportEvent, TransportResult,
@@ -12,6 +14,7 @@ use crate::{
 
 pub(super) const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
+const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
 impl Inner {
     pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
@@ -32,6 +35,10 @@ impl SessionOwner {
                 return Ok(());
             }
             inner.state = SessionState::Closing;
+            if let Some(session) = inner.session.as_ref().or(inner.retiring_session.as_ref()) {
+                session.stop_query_admission();
+            }
+            self.shared.query_changed.notify_all();
             inner.finish_foreground_rebuild(Err(TransportError::Closed));
         }
         self.shared.recovery.cancel_and_join(end)?;
@@ -60,6 +67,49 @@ impl SessionOwner {
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
         Ok(())
+    }
+
+    pub(super) fn wait_for_reconfigure_drain<'a>(
+        &self,
+        inner: MutexGuard<'a, Inner>,
+        deadline: Instant,
+    ) -> TransportResult<MutexGuard<'a, Inner>> {
+        let (inner, _) = self
+            .shared
+            .query_changed
+            .wait_timeout_while(inner, remaining(deadline)?, |inner| {
+                inner.draining_for_reconfigure && inner.state == SessionState::Open
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        remaining(deadline)?;
+        Ok(inner)
+    }
+
+    pub(super) fn lock_drained_for_reconfigure(&self) -> TransportResult<MutexGuard<'_, Inner>> {
+        let end = self.lock_wait_deadline()?;
+        let mut inner = self.lock_open_session(end)?;
+        while inner.draining_for_reconfigure {
+            drop(self.wait_for_reconfigure_drain(inner, end)?);
+            inner = self.lock_open_session(end)?;
+        }
+        let session = inner.session.clone().ok_or(TransportError::Closed)?;
+        if session.is_closed() {
+            return Ok(inner);
+        }
+        inner.draining_for_reconfigure = true;
+        session.pause_query_admission();
+        drop(inner);
+
+        let drained = session.wait_for_rebuild_queries(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET);
+        let mut inner = lock_poison(&self.shared.inner);
+        inner.draining_for_reconfigure = false;
+        self.shared.query_changed.notify_all();
+        ensure_accepting(&inner)?;
+        if let Err(error) = drained {
+            session.resume_query_admission();
+            return Err(error);
+        }
+        Ok(inner)
     }
 
     pub(super) fn finish_retiring_session(

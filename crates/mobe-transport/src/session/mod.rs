@@ -18,6 +18,16 @@ pub trait Session: Send + Sync {
         false
     }
 
+    fn pause_query_admission(&self) {}
+
+    fn resume_query_admission(&self) {}
+
+    fn stop_query_admission(&self) {}
+
+    fn wait_for_rebuild_queries(&self, _deadline: Instant) -> TransportResult<()> {
+        Ok(())
+    }
+
     fn callback_overflow_count(&self) -> u64 {
         0
     }

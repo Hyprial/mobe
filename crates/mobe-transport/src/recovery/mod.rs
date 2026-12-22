@@ -122,6 +122,7 @@ struct Inner {
     recovery_attempts: u32,
     recovery_last_error: Option<String>,
     foreground_rebuild: Option<Arc<ForegroundRebuild>>,
+    draining_for_reconfigure: bool,
     reopen_error: Option<TransportError>,
     active_queries: usize,
     declarations: Vec<Declaration>,
@@ -200,6 +201,7 @@ impl SessionOwner {
                     recovery_attempts: 0,
                     recovery_last_error: None,
                     foreground_rebuild: None,
+                    draining_for_reconfigure: false,
                     reopen_error: None,
                     active_queries: 0,
                     declarations: Vec::new(),
@@ -484,7 +486,7 @@ impl SessionOwner {
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         config.lock_wait_duration()?;
         let (factory, old_config, old_session, generation) = {
-            let mut inner = self.lock_open_session(self.lock_wait_deadline()?)?;
+            let mut inner = self.lock_drained_for_reconfigure()?;
             inner.begin_foreground_rebuild();
             (
                 Arc::clone(&inner.factory),
@@ -562,7 +564,9 @@ impl SessionOwner {
             if background && inner.state != SessionState::Degraded {
                 return Ok(());
             }
-            if inner.state == SessionState::Rebuilding && inner.retiring_session.is_some() {
+            if inner.draining_for_reconfigure
+                || (inner.state == SessionState::Rebuilding && inner.retiring_session.is_some())
+            {
                 return Err(unavailable());
             }
             inner.enter_rebuilding();

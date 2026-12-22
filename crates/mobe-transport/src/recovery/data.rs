@@ -143,6 +143,9 @@ impl SessionOwner {
         spawn: impl FnOnce(Self, Reopen) -> io::Result<()>,
     ) -> TransportResult<()> {
         let mut inner = lock_before(&self.shared.inner, end)?;
+        if inner.draining_for_reconfigure {
+            inner = self.wait_for_reconfigure_drain(inner, end)?;
+        }
         if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
             return Err(TransportError::Closed);
         }
