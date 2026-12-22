@@ -315,6 +315,7 @@
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
 | KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
+| KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5446,3 +5447,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
 - 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
 - 负责人。Tailnet 凭据维护者（#1759）。
+
+## KP-487 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError`
+
+- 决定：已修复（只改测试与 CI 检查，unreleased (dev)）
+
+- 现象与影响。2026-12-22，#1859 的 gate 中 pytest (4) 两次失败（已核对运行 `50902934544` 的日志）。失败用例 `tests/tooling/ci/windows/registries/test_markers.py::test_the_suite_uses_the_marker_widely_enough_to_make_the_gate_meaningful` 在读取 `tests/windows-suite-probe-*/conftest.py` 时报 `FileNotFoundError`。只影响测试，产品不受影响。
+- 机理。三个自测在 `tests/` 下直接建临时 probe 目录，结束时删除：`test_windows_suite_harness.py`（`windows-suite-probe-`）、`test_fd_hygiene_collection.py`（`fd-guard-probe-`）、`test_daemon_application_test_cleanup.py`（`appclose-probe-`）。probe 必须加载真实的根 `conftest.py`，所以不能移到 `tmp_path`。另有七处扫描会读到这些目录：Windows 标记检查与标记计数（`rglob`），改名契约的 `_live_python_files` 与代码路径检查（`rglob`，原先只跳过 `windows-suite-probe-`），旧名检查 `scripts/verify/check_mobe_merge_residuals.py` 与两项签名策略扫描（`git ls-files --others` 列出未跟踪文件），以及异常处理绑定检查（`rglob`）。另一个 worker 同时删掉 probe 时，已列出的文件就读不到了。
+- 修复。新增 `scripts/ci/probe_dirs.py`：`PROBE_DIR_PREFIXES` 列出三个前缀，`is_probe_path` 判断仓库路径是否在 `tests/` 下一层的 probe 目录里，`files_under` 用 `os.walk` 遍历并在进入 probe 目录之前把它去掉。七处扫描都改用它。更深层的同名目录与同名文件照常扫描。
+- 复现与验证（macOS arm64）。新的标记检查用例修复前失败、修复后通过；旧名检查的新用例用 dev 上的脚本失败、修复后通过。压力复现：另一线程不停地建、删 probe 目录，20 秒内旧遍历 58 次中 52 次报 `FileNotFoundError`，新遍历 51 次中 0 次。三个建 probe 的自测与全部读取方并行跑：修复前改名契约三项因读不到 `fd-guard-probe-*`、`appclose-probe-*` 下的文件而失败，修复后通过。
+- 今后。新增在 `tests/` 下建临时目录的自测，须把前缀加入 `PROBE_DIR_PREFIXES`。
