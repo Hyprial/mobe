@@ -46,6 +46,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.ci.probe_dirs import is_probe_path
 from tests.tooling.release.shell.support import ROOT
 
 SUBCOMMANDS = (
@@ -99,7 +100,7 @@ EXEMPT = {
 
 def _tracked() -> list[str]:
     listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True)
-    return listed.stdout.splitlines()
+    return [name for name in listed.stdout.splitlines() if not is_probe_path(name)]
 
 
 def uses_in(text: str, suffix: str) -> list[str]:
