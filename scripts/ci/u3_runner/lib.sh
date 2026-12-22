@@ -58,8 +58,13 @@
 #   file did not appear in time while the application ran) or none. The return
 #   value is 0 for consumed and one distinct value per other end, so a case
 #   never waits longer than the end of its application.
-# - This file is sourced by the case scripts and defines functions only. It
-#   uses only the bash 3.2 and system tools of macOS.
+# - The staging and log paths come from the built bundles' CFBundleIdentifier,
+#   which must match the checked-out desktop configuration before use. Validate
+#   both copies before installing, staging, or opening either one. Appending
+#   and removing a dot preserves trailing newlines for rejection; command
+#   substitution alone would make those strings look like a valid ID.
+# - This file is sourced by the case scripts. It uses only the bash 3.2 and
+#   system tools of macOS.
 
 U3_ROOT="${RUNNER_TEMP:?}/u3"
 U3_EVIDENCE="${U3_ROOT}/evidence"
@@ -67,13 +72,9 @@ U3_HOME="${HOME:?}"
 U3_APPS="${U3_HOME}/Applications"
 U3_TARGET="${U3_APPS}/mobe.app"
 U3_SUPPORT="${U3_HOME}/Library/Application Support"
-U3_STAGING_PARENT="${U3_SUPPORT}/com.hyprial.mobe"
-U3_STAGING="${U3_STAGING_PARENT}/app-update"
 U3_RECEIPT_DIR="${U3_HOME}/.config/mobe"
 U3_RECEIPT="${U3_RECEIPT_DIR}/install.json"
 U3_APP_HOME="${U3_HOME}/.mobe"
-U3_LOG_DIR="${U3_HOME}/Library/Logs/com.hyprial.mobe"
-U3_LOG="${U3_LOG_DIR}/launcher.log"
 U3_LOCK_NAME=".mobe.app.install-lock"
 U3_NEW_PREFIX=".mobe.app.new."
 U3_OLD_PREFIX=".mobe.app.old."
@@ -121,6 +122,44 @@ u3_receipt_matches() {
 
 u3_plist_key() {
     /usr/bin/plutil -extract "$2" raw -expect string -n -- "$1/Contents/Info.plist" 2>/dev/null
+}
+
+u3_read_bundle_id() {
+    local id
+    id=$(/usr/bin/plutil -extract "$2" raw -expect string -n -- "$1" 2>/dev/null && printf '.') || return 1
+    id=${id%.}
+    case "$id" in
+        '' | *[!A-Za-z0-9.-]* | .* | *. | *..*) return 1 ;;
+    esac
+    printf '%s' "$id"
+}
+
+u3_config_bundle_id() {
+    u3_read_bundle_id "${BASH_SOURCE[0]%/*}/../../../clients/native/src-tauri/tauri.conf.json" identifier
+}
+
+u3_bundle_paths() {
+    local label=$1 expected actual app
+    shift
+    local problem='bundle ID missing, invalid, or different from desktop configuration'
+    if [ "$#" -eq 0 ] || ! expected=$(u3_config_bundle_id); then
+        u3_unknown "$label" "$problem"
+        return 1
+    fi
+    for app in "$@"; do
+        if ! actual=$(u3_read_bundle_id "$app/Contents/Info.plist" CFBundleIdentifier) || [ "$actual" != "$expected" ]; then
+            u3_unknown "$label" "$problem"
+            return 1
+        fi
+    done
+    U3_STAGING_PARENT="$U3_SUPPORT/$actual"
+    U3_STAGING="$U3_STAGING_PARENT/app-update"
+    U3_LOG_DIR="$U3_HOME/Library/Logs/$actual"
+    U3_LOG="$U3_LOG_DIR/launcher.log"
+}
+
+u3_fixture_paths() {
+    u3_bundle_paths "$1" "$U3_ROOT/app-old/mobe.app" "$U3_ROOT/app-new/mobe.app"
 }
 
 u3_set_keys() {

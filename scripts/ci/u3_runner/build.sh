@@ -44,7 +44,8 @@ cd "$GITHUB_WORKSPACE" || fail "no checkout"
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || fail "source tree is not clean"
 [ ! -e "$U3_HOME/.mobe" ] || fail "an application home already exists"
 [ ! -e "$U3_APPS" ] || fail "an Applications folder already exists"
-[ ! -e "$U3_STAGING_PARENT" ] || fail "application support already exists"
+expected_id=$(u3_config_bundle_id) || { u3_unknown build "desktop bundle ID missing or invalid"; exit 1; }
+[ ! -e "$U3_SUPPORT/$expected_id" ] || fail "application support already exists"
 [ ! -e "$U3_RECEIPT" ] || fail "an install receipt already exists"
 
 /bin/mkdir -p "$U3_ROOT" "$U3_EVIDENCE"
@@ -86,6 +87,7 @@ version_config="$(uv run --no-project --python 3.12 python \
         --config ../../../packaging/clients/tauri.macos.bundle.json \
         --config "$version_config" -- --locked
 )
+u3_bundle_paths build "$app" || exit 1
 /usr/bin/codesign --verify --deep --strict "$app"
 [ -x "$app/Contents/MacOS/mobe-desktop" ] || fail "bundle has no main binary"
 [ -d "$app/Contents/Resources/offline-seed" ] || fail "bundle has no offline seed"

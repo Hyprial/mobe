@@ -35,6 +35,7 @@ staged="${2:-intact}"
 fail() { printf 'U3_DRIVE_REFUSED %s\n' "$*" >&2; exit 2; }
 
 u3_hosted_only || fail "hosted runner only"
+u3_fixture_paths drive || exit 1
 [ -x "${U3_PROBE_BIN:?}" ] || fail "no driver binary"
 case "$pause" in
     none | COPY | VERIFY | BEFORE_SWAP | AFTER_SWAP) ;;

@@ -32,7 +32,7 @@ image_mib="${1:-}"
 fail() { printf 'U3_SETUP_REFUSED %s\n' "$*" >&2; exit 2; }
 
 u3_hosted_only || fail "hosted runner only"
-[ -d "${U3_ROOT:?}/app-old/mobe.app" ] && [ -d "$U3_ROOT/app-new/mobe.app" ] || fail "no built application"
+u3_fixture_paths setup || exit 1
 [ -f "$U3_ROOT/build.env" ] || fail "no build record"
 . "$U3_ROOT/build.env"
 [ ! -e "$U3_HOME/.mobe" ] || fail "an application home already exists"

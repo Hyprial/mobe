@@ -78,7 +78,7 @@ u3_refuse() {
 }
 
 u3_hosted_only || u3_refuse "hosted runner only"
-[ -d "${U3_ROOT:?}/app-old/mobe.app" ] || u3_refuse "no built application"
+u3_fixture_paths "$case_name" || exit 1
 [ -f "$U3_ROOT/build.env" ] || u3_refuse "no build record"
 . "$U3_ROOT/build.env"
 [ -x "${U3_PROBE_BIN:?}" ] || u3_refuse "no driver binary"

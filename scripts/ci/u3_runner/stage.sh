@@ -27,7 +27,7 @@ staged="${1:-intact}"
 fail() { printf 'U3_STAGE_REFUSED %s\n' "$*" >&2; exit 2; }
 
 u3_hosted_only || fail "hosted runner only"
-[ -d "${U3_ROOT:?}/app-new/mobe.app" ] || fail "no built application"
+u3_fixture_paths stage || exit 1
 [ -f "$U3_ROOT/build.env" ] || fail "no build record"
 case "$staged" in
     intact | damaged) ;;
