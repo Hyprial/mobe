@@ -64,6 +64,12 @@ SUMMARY = (
 )
 
 
+def _early_stale() -> DaemonRequestError:
+    return DaemonRequestError(
+        ipc_errors.PREVIEW_STALE,
+        "the Agent or what this reset removes changed since the preview; preview again")
+
+
 def _late_stale() -> DaemonRequestError:
     return DaemonRequestError(
         ipc_errors.PREVIEW_STALE,
@@ -163,10 +169,8 @@ class _AgentResetMixin:
             current = self.agents.current(record.params["name"])
             removed = None if current is None else _removed(current, self._reset_cell(current))
             if removed is None or _previewed_version(current, removed) != record.resource_version:
-                raise DaemonRequestError(
-                    ipc_errors.PREVIEW_STALE,
-                    "the Agent or what this reset removes changed since the preview; preview again")
-            self._refuse_unready_reset(current)
+                raise _early_stale()
+            self._refuse_unready_reset(current, removed)
             receipt = registry.claim(spec, params, caller=caller, session=session,
                                      resource_version=record.resource_version,
                                      expected_digest=record.params_digest)
@@ -189,7 +193,7 @@ class _AgentResetMixin:
                 })
             raise
 
-    def _refuse_unready_reset(self, agent: Any) -> None:
+    def _refuse_unready_reset(self, agent: Any, removed: dict[str, list[str]]) -> None:
         """Raise the reason a later step would fail, before any setting changes."""
 
         def check(cell: dict[str, Any] | None) -> None:
@@ -198,7 +202,7 @@ class _AgentResetMixin:
                 check_agent_cell_update(self, update)
 
         try:
-            self._on_current_cell(agent, check)
+            self._on_current_cell(agent, removed, check, _early_stale)
         except DaemonRequestError as error:
             if error.code == ipc_errors.PREVIEW_STALE:
                 raise
@@ -231,25 +235,29 @@ class _AgentResetMixin:
 
     def _reset_agent_cell(self, agent: Any, removed: dict[str, list[str]]) -> None:
         def write(cell: dict[str, Any] | None) -> None:
-            if _removed(agent, cell) != removed:
-                raise _late_stale()
             update = self._cell_reset(agent, cell)
             self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
             if update is not None:
                 self.agent_cell_update(update, trusted_message_origin="ipc")
 
-        self._on_current_cell(agent, write)
+        self._on_current_cell(agent, removed, write, _late_stale)
 
-    def _on_current_cell(self, agent: Any, step: Callable[[dict[str, Any] | None], None]) -> None:
-        """Run *step* on a fresh read of the cell, again when the cell changed under it."""
+    def _on_current_cell(
+        self, agent: Any, removed: dict[str, list[str]],
+        step: Callable[[dict[str, Any] | None], None], stale: Callable[[], DaemonRequestError],
+    ) -> None:
+        """Run *step* on a cell that loses only *removed*, again when the cell changed under it."""
 
         for _ in range(CELL_ATTEMPTS):
+            cell = self._reset_cell(agent)
+            if _removed(agent, cell) != removed:
+                raise stale()
             try:
-                return step(self._reset_cell(agent))
+                return step(cell)
             except DaemonRequestError as error:
                 if not _revision_conflict(error):
                     raise
-        raise _late_stale()
+        raise stale()
 
     def _kept(self, agent: Any) -> list[str]:
         absent = set() if agent.is_main else {"main"}

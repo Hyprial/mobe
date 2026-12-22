@@ -1,4 +1,8 @@
-"""A cell that changes between the last check and the write of ``agent.reset`` (#1741)."""
+"""A cell that changes between the last check and the write of ``agent.reset`` (#1741).
+
+The member starts with the default rules in reverse order: they are not custom, and the
+daemon's own seeding thread leaves a member with rules alone, so only the test edits the cell.
+"""
 
 from __future__ import annotations
 
@@ -41,7 +45,7 @@ def edit_responsibility(app, write, text="Reviews notes."):
 @pytest.mark.parametrize("step", ["check", "write"])
 def test_an_edit_that_removes_nothing_new_does_not_refuse_the_reset(app, monkeypatch, edit, step):
     call(app, "agent.create", {"name": "worker"})
-    arrange(app, {"allow": ALLOW, "deny": DENY} if edit is edit_responsibility else {})
+    arrange(app, {"allow": list(reversed(ALLOW)), "deny": list(reversed(DENY))})
     write, check, edits = app.agent_cell_update, reset_module.check_agent_cell_update, []
 
     def edit_once():
@@ -67,6 +71,25 @@ def test_an_edit_that_removes_nothing_new_does_not_refuse_the_reset(app, monkeyp
     cell = cell_of(app)
     assert cell["members"] == [{"ref": preview["actor"], "role": "harness"}]
     assert cell["params"] == ({"responsibility": "Reviews notes."} if edit is edit_responsibility else {})
+
+
+def test_a_member_added_during_the_early_check_is_refused_before_the_agent_stops(app, monkeypatch):
+    call(app, "agent.create", {"name": "worker"})
+    rules = {"allow": ALLOW, "deny": DENY}
+    arrange(app, rules)
+    check, stops = reset_module.check_agent_cell_update, []
+
+    def edit_then_check(owner, update):
+        arrange(app, rules, extra=("worker-codex",))
+        return check(owner, update)
+
+    monkeypatch.setattr(reset_module, "check_agent_cell_update", edit_then_check)
+    monkeypatch.setattr(app, "_stop_agent_runtime", lambda actor, *, keep: stops.append(actor))
+    with pytest.raises(DaemonRequestError) as caught:
+        reset(app, "worker")
+    assert caught.value.code == "PREVIEW_STALE"
+    assert "may have been stopped" not in str(caught.value) and stops == []
+    assert {"ref": "worker-codex", "role": "harness"} in cell_of(app)["members"]
 
 
 def test_a_cell_that_keeps_changing_needs_a_new_preview(app, monkeypatch):
