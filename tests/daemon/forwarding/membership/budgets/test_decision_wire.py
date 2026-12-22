@@ -51,7 +51,10 @@ def test_decision_exchange_uses_existing_correlation_and_deadline(monkeypatch, o
         assert match(event)
         return event
 
-    client._await_response = reply
+    client._next = lambda _waiter, *, deadline: reply(
+        lambda candidate: candidate.get("requestId") == sent[-1]["requestId"],
+        deadline=deadline,
+    )
     assert client.membership_request(op, params, timeout=limit) == {}
 
 
@@ -65,7 +68,13 @@ def test_decision_hello_requires_control_v2(monkeypatch, control):
         capabilities.append("tailnet-control-v2")
     hello = {"v": 8, "event": "hello", "sidecar": "test", "capabilities": capabilities}
     sent = []
-    client = SimpleNamespace(_timeout=1, _next=lambda **kwargs: hello, _up={"v": 8, "op": "up"})
+    waiter = object()
+    client = SimpleNamespace(
+        _timeout=1,
+        _next=lambda *args, **kwargs: hello,
+        _up={"v": 8, "op": "up"},
+        _unregister_reply=lambda _waiter: None,
+    )
 
     class UpSent(Exception):
         pass
@@ -77,10 +86,10 @@ def test_decision_hello_requires_control_v2(monkeypatch, control):
     client._send = send
     if control == "tailnet-control-v2":
         with pytest.raises(UpSent):
-            controller.ForwardingSidecarController._start(client)
+            controller.ForwardingSidecarController._start(client, waiter)
         assert sent == [client._up]
     else:
         with pytest.raises(policy.ForwardingSidecarError) as caught:
-            controller.ForwardingSidecarController._start(client)
+            controller.ForwardingSidecarController._start(client, waiter)
         assert caught.value.code == "SIDECAR_PROTOCOL_MISMATCH"
         assert sent == []

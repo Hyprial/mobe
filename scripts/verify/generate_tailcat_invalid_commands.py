@@ -7,6 +7,7 @@ example uses raw JSON because a dictionary would collapse the two fields.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import sys
 from collections.abc import Iterator
@@ -20,6 +21,8 @@ ZERO_KEY = f"nodekey:{'0' * 64}"
 SAMPLE_HEX = "0123456789abcdef" * 4
 SAMPLE_KEY = f"nodekey:{SAMPLE_HEX}"
 ALT_KEY = f"nodekey:{'fedcba9876543210' * 4}"
+SAMPLE_DEVICE_UID = "0123456789abcdef" * 2
+SAMPLE_SIGNING_KEY = base64.b64encode(b"\x02" * 32).decode("ascii")
 EXPIRES_AT_MS = 1793076000000
 
 TARGET_REL = Path("contract") / "sidecar-tailcat" / "golden" / "invalid-commands.jsonl"
@@ -219,6 +222,18 @@ def iter_lines() -> Iterator[str]:
             "expiresAtMs": EXPIRES_AT_MS,
             "existingMember": True,
         },
+    )
+
+    signing = {"deviceUid": SAMPLE_DEVICE_UID, "publicKey": SAMPLE_SIGNING_KEY}
+    for params in (
+        {**signing, "deviceUid": SAMPLE_DEVICE_UID.upper()},
+        {**signing, "publicKey": SAMPLE_SIGNING_KEY.rstrip("=")},
+        {**signing, "tailnetId": "root"},
+    ):
+        yield command("signing-key-set", requestId="k1", params=params)
+    yield command("member-signing-key", requestId="k1", params={"tailnetId": "root", **signing})
+    yield command(
+        "dm-roster", requestId="k1", params={"tailnetId": "root", "spaceId": "root", "signingKeys": False}
     )
 
 

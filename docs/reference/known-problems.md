@@ -334,7 +334,7 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
-| KP-365 | 已有成员在第二台设备上用邀请加入时收到 `MEMBER_CONFLICT` | 核验邀请可登记新设备。历史 v3 首次入组缺少账号证明时仍拒绝，保留原席位。 |
+| KP-365 | 已有成员在第二台设备上用邀请加入时收到 `MEMBER_CONFLICT` | 核验邀请可登记新设备。#1773 已定新编号忽略同名墓碑，原机凭所有者新邀请可重新加入，待实现。原席位缺证仍受保护。 |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定；核实 2026-12-14 |
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份；核实 2026-12-14 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后；核实 2026-12-14 |
@@ -4372,7 +4372,8 @@
 
 ## KP-365 已有成员的第二台设备不能用一次性链接加入
 
-- 决定。核验邀请可登记新设备。历史 v3 首次入组缺少账号证明时仍拒绝，保留原席位。
+- 决定。核验邀请可登记新设备。已有席位须核验同一账号主体和同代席位。历史 v3 缺少账号证明或主体不符时仍拒绝，保留原席位、角色和加入时间。
+- 2026-12-22 补充决定（#1773，待实现）。新编号不受同名墓碑影响。主动退出或被移除后，原账号凭所有者新发的核验邀请可以在原机重新加入，允许沿用原编号。旧号须证明原设备身份，旧邀请和旧回执不能恢复已撤销资格。原席位已删则新建，不沿用原角色。见[设备准入](decisions.md#d-org-device-admission)和[原机重新加入](decisions.md#d-org-rejoin)。下列测试记录仅对应各自版本。
 - 2026-12-17 核验邀请。#1153 集成线在隔离环境验证。首次通过地址申请或核验邀请加入的成员，可在关闭公开申请时用新签发的 v4 邀请加入第二台设备。原成员、角色和加入时间保持不变，链接不可重复使用。网页默认核验账号，命令行使用 `mobe org invite <org> --verify-account`。#1136 跟踪[浏览器和命令行复验](../notes/org-invite-2026-12-17/verified.md)。线上签发方、跨物理机与发布包尚未复验。
 - 2026-12-17 补测。#865 在 2026-12-14 通过的 E2E-034 staging S1 使用 `org.request`。在 dev `359498bca` 上，已有成员用另一台设备提交全新的普通邀请，仍被拒绝，刷新后组织为空。首次由地址申请加入的成员可在组织开放申请后用当前地址再次申请。首次用普通 v3 邀请加入，缺少已核验账号的成员无法据此认领原席位。保留原设备和成员资格，联系组织所有者核实。由组织与 GUI 维护线跟进[两种入组方式的对照](../design/gui-org-invite-2026-12-17.md)。
 - 原核实依据（2026-12-14）。修复前，`sidecar/mobe-tailcat/internal/membership/store.go:349-352` 与 `src/mobe/core/domain/cells/kinds/org/network/request/issuer.py:309-313` 对已有成员的第二台设备兑换一次性链接返回 `MEMBER_CONFLICT`，E2E-034 N1a（#633）记录 `FAIL(KP-365)`。
@@ -4960,15 +4961,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-436 OrgFS join 错误排序用例偶发返回 `supplier-not-online`
 
-- 决定：已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败；核实 2026-12-14
-- 核实依据：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py:19-34` 在创建和邀请后直接加入。原延迟实验可触发 `supplier-not-online`，此用例仍未等待 owner 就绪。
+- 决定：已修（2026-12-22）。测试在加入前调用 `owner.sync(space_id)` 等待 owner mesh 就绪，保留 `supplier-not-member` 断言；真实触发时序仍按原记录标为推断。
+- 核实依据：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py` 在创建和邀请后调用 `owner.sync(space_id)`，再断开 `node-z` 并加入。`_mesh` 对进行中的 `_create_mesh_sync` 等待完成后才返回，因此该调用建立了 owner mesh 的测试屏障。
 
-- 用例：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py::test_a_node_gate_refusal_outranks_a_later_offline_holder`。用例要求较早的在线 `node-a` 成员资格拒绝优先于较晚的离线 `node-z`。错误码为 `not-a-member`，第 32 行预期 `reason=supplier-not-member`，CI 实际返回 `reason=supplier-not-online`。
-- CI 记录：2026-12-12 #728，gate `48982614821`，提交 `6f27c45eaf37a403d5d8caf99ce164cc7b9b9ce7`。第 1 次的 shard 1 为 9,582 通过、13 跳过、1 失败。只重跑失败作业的第 2 次在同一提交上通过，shard 1 为 9,583 通过、13 跳过、0 失败。
+- 用例：`tests/daemon/orgfs/runtime_state/join_crash/test_join_errors.py::test_a_node_gate_refusal_outranks_a_later_offline_holder`。用例要求较早的在线 `node-a` 成员资格拒绝优先于较晚的离线 `node-z`。错误码为 `not-a-member`，第 33 行预期 `reason=supplier-not-member`，CI 实际返回 `reason=supplier-not-online`。
+- CI 记录：2026-12-12 #728，gate `48982614821`，提交 `6f27c45eaf37a403d5d8caf99ce164cc7b9b9ce7`。第 1 次的 shard 1 为 9,582 通过、13 跳过、1 失败。只重跑失败作业的第 2 次在同一提交上通过，shard 1 为 9,583 通过、13 跳过、0 失败。该原始 CI 运行没有延迟探针，具体触发时序仍未被原始运行直接证明。
 - 原样对照：该用例与 `src/mobe/core/edge/adapters/storage/replicated_spaces/` 在 dev 基线 `cb8845ae9d625e04500624922214105cc24b6a40` 和 #728 候选提交上逐字节一致。隔离的 macOS 测试环境中，两边分别把该文件的两个用例跑了五遍，各 10 通过、0 失败。两边用四个 worker 跑 `tests/daemon/orgfs/runtime_state/`，各 121 通过、0 失败。
 - 时序探针：在仓库外用 pytest 插件把 `node-a` 的 `_create_mesh_sync` 挂起至用例结束，最多等待 2 秒，并记录原有分类函数的返回值。基线和候选提交各 3/3 复现同一断言失败。六次中 `node-a` 都返回 `no-holder-online`，无 `reason`。随后 `node-z` 被分类为 `not-a-member`，带 `reason=supplier-not-online`。`_fill_joined_space` 选中排序更高的后者。
-- 结论：两棵源码树均可在 owner mesh 尚未就绪时产生这条失败。原始 CI 运行未打探针，具体触发时序待确认。与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。
-- 原决定：随 B6d 登记，保留现有断言。
+- 修复验证：在本地基线 `244ca20b25d46395ccabfd37daf7f443d0b53905` 的工作树中，同一延迟探针在加入 `owner.sync(space_id)` 前 3/3 为 RED，均得到 `supplier-not-online`；加入屏障后 3/3 为 GREEN，均得到 `supplier-not-member`。这证明测试等待了延迟的 owner mesh 创建完成，不能据此宣称已证明原始 CI 的具体调度时序。
+- 结论：问题是该测试缺少 owner mesh 就绪屏障，与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。产品代码未修改。
+- 原决定：随 B6d 登记，现已改为测试修复并保留原有断言。
 
 ## KP-437 首次登录测试可能先于驱动首次轮询检查记录
 

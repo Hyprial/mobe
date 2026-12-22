@@ -3,12 +3,12 @@
  * - The page is a `ShellPage` titled 通讯录; the back control is the shell's. `data-page="contacts"` sits on the
  *   body's root and each group carries `data-contacts-group` for the browser helpers.
  * - 创建 Agent is the header action, shown only where the create page exists.
- * - A row is a `ListRow` button that opens the object panel; 发消息 sits beside it, never inside it, so pressing it
- *   does not open the panel.
+ * - A row opens the object panel or, for a remote Agent, a read-only identity dialog. If the local directory
+ *   subsequently confirms the selected Agent, the same selection moves to the object panel. 发消息 is separate.
  * - Each group draws its own loading, failure (with 重新读取) and empty state. With no organisation the member group
  *   says what it will show and offers 加入 / 创建组织 when the organisation dialog has a mode.
  */
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, Dialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import { MemberChatRecovery } from '../../../org';
@@ -31,12 +31,10 @@ export const NO_ORG_MEMBERS = '加入组织后，这里会显示 OrgFS 空间中
 function Rows({ rows, avatars, onOpen, onMessage }: {
   readonly rows: readonly ContactRow[];
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
-  readonly onOpen: ContactsController['onOpen'];
+  readonly onOpen: (row: ContactRow) => void;
   readonly onMessage?: ContactsController['onMessage'];
 }) {
-  const [remoteId, setRemoteId] = useState<string | null>(null);
-  const selected = rows.find((row) => row.id === remoteId && row.remote);
-  return <>
+  return (
     <ul className="contacts__list">
       {rows.map((row) => {
         const avatar = avatars.get(row.avatarKey);
@@ -47,7 +45,7 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               leading={<Avatar subject={{ kind: row.kind, name: row.name, look: avatar?.look ?? null, image: avatar?.image ?? null }} size={32} decorative />}
               title={row.name}
               subtitle={row.subtitle}
-              onClick={() => row.remote ? setRemoteId(row.id) : onOpen(row.panel)}
+              onClick={() => onOpen(row)}
             />
             {target === undefined && row.kind === 'person' && onMessage && <span>成员身份尚未核验，暂时无法私聊</span>}
             {target && onMessage ? (
@@ -66,34 +64,26 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
         );
       })}
     </ul>
-    {selected?.remote && (
-      <Dialog open title={selected.name} onClose={() => setRemoteId(null)}>
-        <p>所属账号 · {selected.remote.owner}</p>
-        <p>设备 · {selected.remote.device}</p>
-      </Dialog>
-    )}
-  </>;
+  );
 }
 
-function GroupBody({ group, loading, failed, empty, onRetry, children }: {
+function GroupBody({ group, loading, failed, empty, onRetry, retrying, children }: {
   readonly group: ContactsGroup;
   readonly loading: string;
   readonly failed: string;
   readonly empty: string;
   readonly onRetry: () => void;
+  readonly retrying?: boolean;
   readonly children: ReactNode;
 }) {
-  switch (group.status) {
-    case 'loading':
-      return <LoadingState title={loading} />;
-    case 'error':
-      return <>
-        <ErrorState title={failed} message={group.error ?? ''} retryable retryLabel="重新读取" onRetry={onRetry} />
-        {group.rows.length > 0 ? children : null}
-      </>;
-    default:
-      return group.rows.length === 0 ? <EmptyState title={empty} /> : <>{children}</>;
-  }
+  const hasRows = group.rows.length > 0;
+  return <>
+    {group.status === 'loading' ? <LoadingState title={loading} />
+      : group.status === 'error' ? <ErrorState title={failed} message={retrying ? loading : group.error ?? ''}
+        retryable retryLabel="重新读取" onRetry={() => { if (!retrying) onRetry(); }} />
+        : !hasRows ? <EmptyState title={empty} /> : null}
+    {hasRows ? children : null}
+  </>;
 }
 
 function LocalUsers({ state, onReload }: {
@@ -123,9 +113,22 @@ function LocalUsers({ state, onReload }: {
 }
 
 export function ContactsView({ controller }: { readonly controller: ContactsController }) {
-  const { model, avatars, addLocalUser } = controller;
+  const { model, avatars, addLocalUser, onOpen } = controller;
   const [openedFor, setOpenedFor] = useState<AddLocalUser | null>(null);
+  const [remoteId, setRemoteId] = useState<string | null>(null);
   const { agents, members } = model;
+  const selectedAgent = agents.rows.find(row => row.id === remoteId);
+  useLayoutEffect(() => {
+    if (remoteId === null || selectedAgent?.remote) return;
+    setRemoteId(null);
+    if (selectedAgent) onOpen(selectedAgent.panel);
+  }, [remoteId, selectedAgent, onOpen]);
+
+  function openContact(row: ContactRow) {
+    if (row.remote) setRemoteId(row.id);
+    else onOpen(row.panel);
+  }
+
   return (
     <ShellPage
       title="通讯录"
@@ -141,8 +144,9 @@ export function ContactsView({ controller }: { readonly controller: ContactsCont
             <h2 id="contacts-agents" className="contacts__heading">Agent</h2>
             {controller.orgDirectoryPartial && <Notice tone="warning">部分组织的 Agent 列表尚未确认。</Notice>}
             <GroupBody group={agents} loading="正在读取 Agent" failed="Agent 读取失败"
-              empty={controller.orgDirectoryPartial ? '没有已确认的 Agent' : '还没有 Agent'} onRetry={controller.onRetryAgents}>
-              <Rows rows={agents.rows} avatars={avatars} onOpen={controller.onOpen} onMessage={controller.onMessage} />
+              empty={controller.orgDirectoryPartial ? '没有已确认的 Agent' : '还没有 Agent'}
+              onRetry={controller.onRetryAgents} retrying={controller.retryingAgents}>
+              <Rows rows={agents.rows} avatars={avatars} onOpen={openContact} onMessage={controller.onMessage} />
             </GroupBody>
           </section>
         ) : null}
@@ -166,13 +170,19 @@ export function ContactsView({ controller }: { readonly controller: ContactsCont
                     onRetry={controller.onRetryMembers}
                   />
                 )}
-                <Rows rows={members.rows} avatars={avatars} onOpen={controller.onOpen} onMessage={controller.onMessage} />
+                <Rows rows={members.rows} avatars={avatars} onOpen={openContact} onMessage={controller.onMessage} />
               </GroupBody>
             )}
           </section>
         ) : null}
         <LocalUsers state={controller.localUsers} onReload={controller.onReloadUsers} />
       </div>
+      {selectedAgent?.remote && (
+        <Dialog open title={selectedAgent.name} onClose={() => setRemoteId(null)}>
+          <p>所属账号 · {selectedAgent.remote.owner}</p>
+          <p>设备 · {selectedAgent.remote.device}</p>
+        </Dialog>
+      )}
       {openedFor && addLocalUser === openedFor && (
         <LocalUserDialog add={openedFor} onClose={() => setOpenedFor(null)} onRefresh={controller.onReloadUsers} />
       )}

@@ -195,6 +195,7 @@ import threading
 from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
@@ -427,6 +428,8 @@ class StateLifecycle:
             return _SpaceResourceHandle(space_id, self._directory_generation)
         if space_id not in {info.space_id for info in self.facade.spaces()}:
             return None
+        if not self._may_bind(space_id):
+            return None
         sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
         with self._resource_lock:
             if self._closing or self._session is not session:
@@ -447,7 +450,8 @@ class StateLifecycle:
             )
         self.facade.attach_sync(space_id, sync)
         self.facade.request_broadcast_drain(space_id)
-        self._announce_all()
+        self._note_bound(space_id)
+        self._request_announce()
         return _SpaceResourceHandle(space_id, self._directory_generation)
 
     def anti_entropy_tick(self, now: float) -> int:
@@ -488,11 +492,7 @@ class StateLifecycle:
         for info in self.facade.spaces():
             if info.space_id in skipped:
                 continue
-            try:
-                self._mesh(info.space_id)
-            except Exception as exc:
-                self._log("warn", "orgfs.sync.maintain-failed", spaceId=info.space_id,
-                          detail=_failure_detail(exc))
+            self._bound_sync(info.space_id)
 
     def _maintain_spaces(self, now: float) -> None:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
@@ -693,6 +693,7 @@ class StateLifecycle:
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
         created = not (self._spaces_root / space_id).exists()
         begun = False
+        self.reserve_space_room(space_id)
         try:
             if self._is_off_turn_lifecycle():
                 self.facade.begin_join(space_id, abandon_wait_timeout=JOIN_DISCARD_WAIT_SECONDS)
@@ -702,6 +703,7 @@ class StateLifecycle:
             self._write_join_marker(space_id)
             info, holder = self._fill_joined_space(space_id, holders)
         except BaseException as exc:
+            self.release_space_room(space_id)
             refused = isinstance(exc, OrgFsError) or not isinstance(exc, Exception)
             if begun:
                 self._discard_temporary(space_id, None if refused else "orgfs.join.rolled-back")
@@ -711,6 +713,8 @@ class StateLifecycle:
                     self._discard_unbegun(space_id)
             if refused:
                 raise
+            if transport_full(exc):
+                raise spaces_full(space_id) from exc
             raise _join_incomplete(
                 space_id, f"the join could not finish and nothing was joined: {_failure_detail(exc)}"
             ) from exc
@@ -818,6 +822,9 @@ class StateLifecycle:
         except OrgFsError:
             raise
         except Exception as exc:
+            if transport_full(exc):
+                self._note_unbound(space_id, REGISTRATIONS_FULL, exc)
+                raise spaces_full(space_id) from exc
             raise OrgFsError(
                 "unavailable",
                 {"spaceId": space_id, "reason": "join-incomplete",
@@ -833,6 +840,8 @@ class StateLifecycle:
                     {"spaceId": space_id, "reason": "orgfs-closing",
                      "message": "orgfs is closing; the space is joined and syncs after the next start"},
                 )
+            if bound and self._sync_blocked(space_id) == REGISTRATIONS_FULL:
+                raise spaces_full(space_id)
             if bound:
                 raise OrgFsError(
                     "unavailable",
@@ -840,7 +849,7 @@ class StateLifecycle:
                      "message": "the space is joined but its sync did not start; join again to finish"},
                 )
             return info
-        self._announce_all()
+        self._request_announce()
         return info
 
     def _discard_temporary(self, space_id: str, event: str | None) -> None:
