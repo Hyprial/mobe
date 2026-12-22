@@ -34,6 +34,7 @@ All notable changes to mobe are documented here.
 
 ### Changed
 
+- 共享本机服务时，界面和 `mobe org service grant` 帮助写明授权只对某个成员的一台设备有效，对方换设备需要重新授权（#1330）。
 - 主 Agent 可以运行全部 `mobe` 命令，包括删除 Agent 以及 `mobe daemon`、`mobe init`、`mobe org fs`：受管 Claude 不再拒绝它们，受管 Codex 会话不再加沙箱。主 Agent 在 Codex 下运行的命令因此不受沙箱限制，能访问外网和工作区外的文件；在启动参数里指定 `--sandbox` 可以改回。普通成员 Agent 的限制不变。已在运行的主 Agent 下次启动后生效（#1652）。
 - 网页界面空闲时不再每秒查询登录会话状态，只在实时连接断开或页面回到前台时查询一次；被拒绝的实时连接在会话仍有效时按退避重连（#1542）。
 - 网页界面的 Agent 列表改为在有变化时更新，不再每两秒查询一次；页面可见时仍每 60 秒核对一次，实时连接不可用时回到定时查询（#1544）。
