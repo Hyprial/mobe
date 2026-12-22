@@ -27,7 +27,7 @@ from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
 from mobe.core.domain.cells.kinds.org.membership import OrgMembershipStore
 from mobe.core.domain.cells.kinds.org.network.member_agents import (
     MemberAgentDirectory,
-    chat_targets_for_app,
+    chat_directory_for_app,
     publish_for_app,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo
@@ -245,7 +245,7 @@ def test_org_cell_actor_maintains_exclusions_and_republishes_member_agents(
         member_agents,
         "OrgFsDirectoryStore",
         lambda _fs, **_kwargs: SimpleNamespace(
-            list_devices=lambda _org: (SimpleNamespace(device_id=NODE_ID),)
+            list_devices=lambda _org: (SimpleNamespace(owner=OWNER, device_id=NODE_ID),)
         ),
     )
 
@@ -273,7 +273,7 @@ def test_org_cell_actor_maintains_exclusions_and_republishes_member_agents(
         listed_other = MemberAgentDirectory(facade).list("group-other")
         assert [row["agentId"] for row in listed_other["agents"]] == [AGENT_A, AGENT_B]
 
-        targets = {row["agentId"]: row for row in chat_targets_for_app(app)}
+        targets = {row["agentId"]: row for row in chat_directory_for_app(app)["targets"]}
         assert targets[AGENT_A]["orgs"] == ["group-other"]
         assert targets[AGENT_B]["orgs"] == ["group-other", "group-team"]
 
@@ -310,7 +310,7 @@ def test_a2_excluded_agent_still_appears_deliverable_in_targets_without_org_labe
         member_agents,
         "OrgFsDirectoryStore",
         lambda _fs, **_kwargs: SimpleNamespace(
-            list_devices=lambda _org: (SimpleNamespace(device_id=NODE_ID),)
+            list_devices=lambda _org: (SimpleNamespace(owner=OWNER, device_id=NODE_ID),)
         ),
     )
     publish_for_app(app, ["group-team"])
