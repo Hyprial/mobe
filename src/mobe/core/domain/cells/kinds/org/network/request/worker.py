@@ -50,6 +50,7 @@ from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
 from .invitations.upkeep import forget_closed_mailbox, maintain_public_address, mailbox_is_gone, mailbox_upkeep
 from ..authorities.polling import PollHistory
+from ..lifecycle.registry import registry_lifecycle
 from .ports import (
     InvitationProof,
     MailboxReplyTerminal,
@@ -922,6 +923,17 @@ def start_org_request_mailbox_worker_for_app(
     def poll_one(space_id: str) -> bool | None:
         return _poll_space_for_app(app, space_id, cancel_event=worker.stop_event, polls=worker.polls)
 
+    sweep = mailbox_upkeep(
+        Path(app.mobe_home), ports, app._log,
+        running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
+    )
+
+    def upkeep() -> None:
+        sweep()
+        lifecycle = registry_lifecycle(app)
+        if lifecycle is not None and not worker.stop_event.is_set():
+            lifecycle.reregistration.check()
+
     worker = OrgRequestMailboxWorker(
         poll_org=poll_one,
         poll_interval_seconds=poll_interval_seconds,
@@ -929,10 +941,7 @@ def start_org_request_mailbox_worker_for_app(
         can_recover_generation=_same_account_relogin,
         refresh_spaces=lambda: _discover_active_spaces(app),
         logger=getattr(app, "_log", None),
-        upkeep=mailbox_upkeep(
-            Path(app.mobe_home), ports, app._log,
-            running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
-        ),
+        upkeep=upkeep,
     )
     for space_id in _discover_active_spaces(app):
         worker.resume_org(space_id)

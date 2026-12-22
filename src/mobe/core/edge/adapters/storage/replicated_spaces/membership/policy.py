@@ -33,11 +33,6 @@
 # - OrgFS admission section roots (2026-12-07): the declarable section roots
 #   come from the kernel's ``DECLARABLE_SECTION_ROOTS``, their only
 #   definition, so this adapter reaches no domain module for them.
-# - #1747: documents under ``cells/org`` accept local writes from the space
-#   owner only.  The rule reads the path and asks for no derived node id,
-#   because existing org cell documents have ordinary ids.  It is not applied
-#   to arriving updates: a release without the rule may still send such a row,
-#   and refusing it would hold back every later tree change that builds on it.
 """Member table helpers, protected-path policy and the local write check."""
 
 from __future__ import annotations
@@ -51,7 +46,7 @@ from pycrdt import Doc, Map
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import AdmissionView
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import DocKind
-from mobe.core.runtime.ports import SpaceProtectedDocument, SpaceProtectedSection
+from mobe.core.runtime.ports import PathRules, SpaceProtectedDocument, SpaceProtectedSection
 from mobe.kernel import DECLARABLE_SECTION_ROOTS as _DECLARABLE_SECTION_ROOTS
 from mobe.identity import (
     org_from_space_name,
@@ -64,7 +59,6 @@ from mobe.identity import (
 )
 
 MEMBER_MODES = frozenset({"ro", "rw"})
-OWNER_CELL_DIR = "cells/org"
 _MEMBER_KEYS = frozenset({"mode", "addedBy", "addedAt"})
 _MEMBER_OPTIONAL_KEYS = frozenset({"sig", "removedAt"})
 SPACE_ROOT = "space"
@@ -257,6 +251,7 @@ class ProtectionPolicy:
         self, *, space_id: str, space_name: str | None, owner: str,
         documents: tuple[SpaceProtectedDocument, ...] = (),
         sections: tuple[SpaceProtectedSection, ...] = (),
+        path_rules: PathRules | None = None,
     ) -> None:
         self._declared_authors = {
             key: document.authors for document in documents for key in (document.path, document.doc_id)
@@ -268,6 +263,7 @@ class ProtectionPolicy:
         self.space_id = space_id
         self.space_name = space_name
         self.owner = owner
+        self.path_rules = path_rules
         self.enabled = (
             isinstance(space_name, str) and org_from_space_name(space_name) is not None
         )
@@ -277,6 +273,7 @@ class ProtectionPolicy:
         cls, view: AdmissionView, *, owner: str | None = None,
         documents: tuple[SpaceProtectedDocument, ...] = (),
         sections: tuple[SpaceProtectedSection, ...] = (),
+        path_rules: PathRules | None = None,
     ) -> "ProtectionPolicy":
         """The policy of the space described by ``view``."""
 
@@ -286,6 +283,7 @@ class ProtectionPolicy:
             owner=view.owner if owner is None else owner,
             documents=documents,
             sections=sections,
+            path_rules=path_rules,
         )
 
     def _invalid(self, where: str) -> ProtectedRule:
@@ -454,21 +452,15 @@ def local_write_error(
                 "protected-path",
                 {"message": f"protected path: {rule.where}", "path": rule.where},
             )
-    if policy.enabled and caller != view.owner:
+    if policy.enabled and policy.path_rules is not None:
         for path in write.paths:
-            if path.startswith(f"{OWNER_CELL_DIR}/"):
+            if policy.path_rules.writer(path, view.owner) not in (None, caller):
                 return OrgFsError(
                     "protected-path", {"message": f"protected path: {path}", "path": path}
                 )
     if write.permanent and caller != view.owner and caller != write.node_author:
         return OrgFsError("not-owner", {"user": caller})
     return None
-
-
-def holds_owner_cells(path: str | None) -> bool:
-    """Whether ``path`` is the org cell directory or one of its parents."""
-
-    return bool(path) and f"{OWNER_CELL_DIR}/".startswith(f"{path}/")
 
 
 def check_local_write(

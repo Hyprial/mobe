@@ -60,7 +60,12 @@ async function checkWithdrawal(t, width) {
       const card = await openFeed(page);
       const withdrawn = await clickFor(page, gui, 'feed.blocks.publish', card.getByRole('button', { name: '下架', exact: true }));
       assert.equal(withdrawn.result.published, false);
-      await page.getByText('还没有动态。', { exact: true }).waitFor();
+      await card.waitFor({ state: 'hidden' });
+      const feed = page.locator('[data-page="feed"]');
+      await feed.getByText('当前仅显示本机动态。要找回其他设备上的动态，请先完成本人设备配对。', { exact: true }).waitFor();
+      assert.equal(await feed.locator('[data-block-key]').count(), 0);
+      assert.equal(await feed.getByText('暂无动态', { exact: true }).count(), 0);
+      assert.equal(await feed.getByText('还没有动态。', { exact: true }).count(), 0);
       assert.equal((await history()).entries.find(entry => entry.messageId === messageId).published, false);
       if (width === 390) await page.getByRole('button', { name: '返回', exact: true }).click();
       await group.click();

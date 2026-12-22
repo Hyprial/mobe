@@ -128,7 +128,6 @@ import {
   OrgResultShapeError,
   createOrgRequestApi,
   type OrgCreateOutcome,
-  type OrgJoinOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
 import {
@@ -417,6 +416,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const detailLoadGeneration = new Map<string, symbol>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
       let listReadGeneration: symbol | undefined;
+      let joinInFlight = false;
       type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined };
 
       function beginDetailRead(orgId: string): symbol {
@@ -816,17 +816,24 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async joinByLink(link, onStep) {
-          invalidateMembershipCheck();
-          let outcome: OrgJoinOutcome;
+          if (joinInFlight) return { kind: 'failed', message: '上一条加入请求仍在处理。请先核对组织列表。' };
+          joinInFlight = true;
           try {
-            outcome = await api.join(link);
+            invalidateMembershipCheck();
+            const outcome = await api.join(link);
+            for (const step of outcome.steps) onStep(step);
+            await refresh(null);
+            return { kind: 'ok', value: listedOrg(outcome.org) };
           } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.joinUnknown);
+            const code = errorCode(error);
+            if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {
+              await refresh(null);
+              return unknownFailure(error, ORG_COPY.joinUnknown);
+            }
             return failed(error);
+          } finally {
+            joinInFlight = false;
           }
-          for (const step of outcome.steps) onStep(step);
-          await refresh(null);
-          return { kind: 'ok', value: listedOrg(outcome.org) };
         },
         async previewLeave(orgId) {
           try {

@@ -186,6 +186,7 @@ class _TextSnapshot:
     revision: str
     state: bytes
     size: int
+    atomic_json: bool
 
 
 class StateTreeOps:
@@ -377,6 +378,7 @@ class StateTreeOps:
             node=self._node_info(space, item.node_id),
             content_revision=vector_digest(document.doc.get_state()),
             recorded_authors=document_authors(document.doc) if include_recorded_authors else (),
+            atomic_json=document.is_atomic_json,
         )
 
     def _content_doc(
@@ -554,6 +556,7 @@ class StateTreeOps:
         item = self._one(space, node)
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
+        self._check_shared_directory_removal(space, item)
         registry = self._registry(space_id)
         old_path = self._path(space, item.node_id)
         affected = [item.node_id]
@@ -576,6 +579,7 @@ class StateTreeOps:
         item = self._one(space, node, include_deleted=True)
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
+        self._check_shared_directory_removal(space, item)
         space_id = space.info.space_id
         registry = self._registry(space_id)
         targets = [item.node_id] + [
@@ -724,7 +728,7 @@ class StateTreeOps:
             if entry is not None:
                 return TextReadSnapshot(
                     content=entry.content, version=entry.version, node=entry.info,
-                    content_revision=entry.revision,
+                    content_revision=entry.revision, atomic_json=entry.atomic_json,
                 )
         if self._in_space_command():
             return self._locked_text_snapshot(
@@ -912,7 +916,7 @@ class StateTreeOps:
         state = document.doc.get_state()
         return _TextSnapshot(
             node.node_id, doc_id, node.version, self._node_info(space, node.node_id),
-            content, vector_digest(state), state, size,
+            content, vector_digest(state), state, size, document.is_atomic_json,
         )
 
     def _nodes_naming(self, space: _Space, doc_id: str) -> list[_Node]:

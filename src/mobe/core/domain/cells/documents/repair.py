@@ -1,0 +1,250 @@
+# Decision notes (#1747, #1689):
+# - The org cell document belongs to the space owner and an agent cell document to
+#   the owner its path names.  Other members' local writes are refused by the
+#   OrgFS path rule; a release without that rule can still change or remove the
+#   document, so the path owner's runtime puts it back.
+# - Only a document another member wrote is removed.  One that only the path owner
+#   wrote stays, even when this release cannot decode it: a newer release on
+#   another of the owner's devices may have written it.
+# - Authors cannot be taken out of a document, so it is emptied, removed and
+#   created again.  Two devices of one owner may do that at the same time and
+#   leave two documents under one name: every device keeps the same one
+#   (``copy_rank``) and removes the others.
+# - Until #1687 records the holding device, every device of the owner that holds
+#   the cell does this for an agent cell.
+# - The one authority device of an org keeps its org cell: a differing copy, even
+#   one the owner wrote, is written over at a higher revision, with the same
+#   growing delay as a repair.  With several authority devices, or none, another
+#   of the owner's devices may have made the change, so the copy is adopted.
+# - An authority status that cannot be read is asked for again after
+#   ``UNREAD_DELAY_S``, because each question may wait for the sidecar.
+# - An older release on another of the owner's devices may write the older layout
+#   again after it was removed; the removal then waits longer each time.
+# - Directories can double in the same way.  Each owner moves its own documents
+#   into the directory every device puts first and removes its own empty spares;
+#   the space owner removes empty spares of the shared directories.  Documents
+#   under other names are left alone, so a spare holding one stays, which does
+#   not stop reads or writes.
+# - A copy marked retired counts only with evidence from the owner that the org
+#   was deleted: ``directory/org.json``, written by the owner alone, says
+#   ``deleted``.  Deletion writes that marker before it retires the cell, but
+#   each document and the directory tree arrive separately, so for a while the
+#   retired cell can stand next to an older marker.  A marker with another state
+#   therefore disproves the retirement only after both stayed as they are for
+#   ``DISPROOF_AFTER_S``; a marker that cannot be read decides nothing.
+# - Document authors name the owner, not one of the owner's devices, and nothing
+#   here proves who sent an update; that is #1748.
+"""What a path owner does about its org and agent cell documents."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from mobe.core.domain.cells.codec import decode
+from mobe.core.domain.cells.model import CellError
+from mobe.core.domain.cells.ports import CellDocumentState
+from mobe.core.domain.cells.runtime.layout import CELLS_ROOT, owner_directory
+from mobe.core.domain.cells.runtime.mirror import copy_rank
+from mobe.core.domain.cells.runtime.places import (
+    ROOT,
+    cell_documents,
+    children,
+    kind_directories,
+    named_directories,
+    writer_directories,
+)
+from mobe.core.runtime.ports import StorageError
+from mobe.identity import ORG_META_DOC
+
+FIRST_DELAY_S = 5.0
+MAX_DELAY_S = 600.0
+DISPROOF_AFTER_S = 600.0
+UNREAD_DELAY_S = 15.0
+
+
+class CellDocuments:
+    """Checks and clears the documents at a cell's path, for the path's owner."""
+
+    def __init__(
+        self, fs: Any, writer: str, sole_authority: Callable[[str], bool | None] = lambda _tailnet: False,
+        *, monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._sole_authority = sole_authority
+        self._fs = fs
+        self._writer = writer
+        self._monotonic = monotonic
+        self._settled: dict[tuple[str, str], tuple[Any, ...]] = {}
+        self._delays: dict[tuple[str, str], tuple[float, float]] = {}
+        self._doubts: dict[str, tuple[str, float]] = {}
+        self._unread: dict[str, float] = {}
+
+    def deleted(self, space_id: str) -> bool | None:
+        """Whether the owner recorded the org's deletion; None when that is unknown."""
+
+        try:
+            state = json.loads(self._fs.read_text(space_id, ORG_META_DOC)[0])["state"]
+            authors = tuple(self._fs.document_authors(space_id, ORG_META_DOC))
+        except (StorageError, ValueError, KeyError, TypeError):
+            return None
+        if authors != (self._writer,) or not isinstance(state, str):
+            return None
+        return state == "deleted"
+
+    def retirement(self, space_id: str, version: str) -> bool | None:
+        """Whether the retired copy at *version* follows the org's deletion; None to wait."""
+
+        deleted = self.deleted(space_id)
+        if deleted is not False:
+            self._doubts.pop(space_id, None)
+            return deleted
+        now = self._monotonic()
+        seen, since = self._doubts.get(space_id, ("", now))
+        if seen != version:
+            self._doubts[space_id] = (version, now)
+            return None
+        return False if now - since >= DISPROOF_AFTER_S else None
+
+    def tend(
+        self, space_id: str, kind: str, cell_ids: Sequence[str]
+    ) -> Mapping[str, CellDocumentState]:
+        """Clear what other members wrote at the cells' paths and say what is left there."""
+
+        unknown: dict[str, CellDocumentState] = {cell_id: "unknown" for cell_id in cell_ids}
+        owner = next(
+            (space.owner for space in self._fs.spaces() if space.space_id == space_id), None
+        )
+        if owner is None or (kind == "org" and owner != self._writer):
+            return unknown
+        try:
+            directories = writer_directories(self._fs, space_id, kind, owner, self._writer)
+            rows = cell_documents(self._fs, space_id, directories)
+            kept = {
+                str(row.node_id) for row in children(self._fs, space_id, directories[0])
+            } if len(directories) > 1 else set()
+        except StorageError:
+            return unknown
+        states = {
+            cell_id: self._settle(space_id, cell_id, rows.get(cell_id, []), directories, kept)
+            for cell_id in cell_ids
+        }
+        try:
+            self._tidy(space_id, kind, owner)
+        except StorageError:
+            pass
+        return states
+
+    def keeps(self, space_id: str, cell_id: str, tailnet_id: str) -> bool | None:
+        """Whether this device's org cell stands against a differing copy; None to wait."""
+
+        now = self._monotonic()
+        if now < self._unread.get(tailnet_id, now):
+            return None
+        sole = self._sole_authority(tailnet_id)
+        if sole is None:
+            self._unread[tailnet_id] = now + UNREAD_DELAY_S
+        if not sole:
+            return sole
+        return True if self._due((space_id, cell_id)) else None
+
+    def drop_old(self, space_id: str, cell_id: str, node_id: str) -> bool | None:
+        """Remove this owner's document in the older layout; None when it is too soon."""
+
+        if not self._due((space_id, f"old:{cell_id}")):
+            return None
+        try:
+            self._fs.remove(space_id, f"id:{node_id}")
+        except StorageError:
+            return False
+        return True
+
+    def _settle(
+        self, space_id: str, cell_id: str, rows: list[Any], directories: list[str], kept: set[str]
+    ) -> CellDocumentState:
+        key = (space_id, cell_id)
+        shape = (*directories, *sorted((str(row.node_id), str(row.version)) for row in rows))
+        if rows and self._settled.get(key) == shape:
+            return "present"
+        self._settled.pop(key, None)
+        try:
+            foreign = [row for row in rows if self._foreign(space_id, row)]
+            own = [row for row in rows if row not in foreign]
+            if not foreign and len(own) == 1:
+                if len(directories) > 1 and str(own[0].node_id) not in kept:
+                    self._fs.move(space_id, f"id:{own[0].node_id}", directories[0])
+                self._settled[key] = shape
+                return "present"
+            if not self._due(key):
+                return "unknown"
+            for row in foreign:
+                self._clear(space_id, row)
+            if len(own) > 1:
+                self._keep_one(space_id, own)
+        except (StorageError, CellError):
+            return "unknown"
+        return "present" if own else "missing"
+
+    def _tidy(self, space_id: str, kind: str, owner: str) -> None:
+        """Bring doubled directories back to one, by those who may write them."""
+
+        fs, writer = self._fs, self._writer
+        roots = named_directories(fs, space_id, [ROOT], CELLS_ROOT, owner)
+        spares: list[str] = []
+        if kind == "agent":
+            kinds = kind_directories(fs, space_id, kind, owner)
+            name = owner_directory(writer)
+            mine = named_directories(fs, space_id, kinds, name, writer)
+            if len(kinds) > 1 and mine and not named_directories(fs, space_id, kinds[:1], name, writer):
+                fs.move(space_id, mine[0], kinds[0])
+            spares += mine[1:]
+        if owner == writer:
+            for shared in ("agent", "org"):
+                if len(roots) > 1 and not named_directories(fs, space_id, roots[:1], shared, owner):
+                    fs.mkdir(space_id, f"{roots[0]}/{shared}")
+                spares += kind_directories(fs, space_id, shared, owner)[1:]
+            spares += roots[1:]
+        for spare in spares:
+            if not children(fs, space_id, spare):
+                fs.remove(space_id, spare)
+
+    def _foreign(self, space_id: str, row: Any) -> bool:
+        if row.kind != "doc":
+            return row.modified_by != self._writer
+        authors = self._fs.document_authors(space_id, f"id:{row.node_id}")
+        return any(author != self._writer for author in authors)
+
+    def _clear(self, space_id: str, row: Any) -> None:
+        node = f"id:{row.node_id}"
+        if row.kind == "doc":
+            try:
+                self._fs.write_text(space_id, node, "{}", expect_version=str(row.version))
+            except StorageError as error:
+                if error.code != "invalid-argument":
+                    raise
+        self._fs.remove(space_id, node)
+
+    def _keep_one(self, space_id: str, rows: list[Any]) -> None:
+        ranked = []
+        for row in rows:
+            node = f"id:{row.node_id}"
+            cell = decode(self._fs.read_text(space_id, node)[0])
+            ranked.append((copy_rank(cell, str(row.node_id)), node))
+        for _rank, node in sorted(ranked)[:-1]:
+            self._fs.remove(space_id, node)
+
+    def _due(self, key: tuple[str, str]) -> bool:
+        """Repairs of one document wait twice as long each time they repeat."""
+
+        now = self._monotonic()
+        last, delay = self._delays.get(key, (now, 0.0))
+        if now - last < delay:
+            return False
+        if now - last > 2 * MAX_DELAY_S:
+            delay = 0.0
+        self._delays[key] = (now, min(max(FIRST_DELAY_S, 2 * delay), MAX_DELAY_S))
+        return True
+
+
+__all__ = ["CellDocuments", "DISPROOF_AFTER_S", "FIRST_DELAY_S", "MAX_DELAY_S", "UNREAD_DELAY_S"]

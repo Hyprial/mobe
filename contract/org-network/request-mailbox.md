@@ -6,7 +6,8 @@ PR 41 there. This file records what the daemon relies on.
 
 ## Create
 
-`POST /api/auth/mobe/org-request/v1/mailbox` takes exactly one field:
+The daemon sends exactly one field to
+`POST /api/auth/mobe/org-request/v1/mailbox`:
 
 ```json
 { "purpose": "invite" }
@@ -17,8 +18,9 @@ PR 41 there. This file records what the daemon relies on.
 | `invite` | account-verified invitations of one organization | after 7 days without activity |
 | `public` | the shareable address of an organization that accepts requests | never |
 
-The field is required and has no default. A missing or unknown value, or any
-other field, is `400 invalid_request`. The 201 response is unchanged.
+The client must send `purpose`. For older clients the issuer treats an empty
+body, or a body without the field, as `public`. An unknown value or any other
+field is `400 invalid_request`. The 201 response is unchanged.
 
 Activity is a posted request or an authenticated list or reply; the issuer
 records it at most hourly.
@@ -52,7 +54,9 @@ it again answers 200. The daemon therefore:
 
 ## Compatibility
 
-The daemon always sends `purpose`. The issuer treats a request without it as
-`public`, so older clients keep working. An issuer that does not know the field
-answers 400. Production has accepted it since 2026-12-22; it does not store the
-purpose until its migration, which closes every existing mailbox once.
+The daemon always sends `purpose`. The default for older clients applies both in
+production and in the issuer version that follows its migration; no version is
+planned that refuses a request without the field. An issuer from before the
+field existed answers 400 to any purpose. Production has accepted it since
+2026-12-22; it does not store the purpose until its migration, which closes
+every existing mailbox once.

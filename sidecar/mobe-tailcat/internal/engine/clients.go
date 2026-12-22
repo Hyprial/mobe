@@ -254,6 +254,9 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	if err != nil {
 		return err
 	}
+	if err := member.SigningKeyFileError(); err != nil && e.Logf != nil {
+		e.Logf("%v; every device submits its key again", err)
+	}
 	e.mu.Lock()
 	e.membership = member
 	e.controlPairs = map[net.Conn]struct{}{}

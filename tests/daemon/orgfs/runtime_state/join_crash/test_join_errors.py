@@ -28,6 +28,7 @@ def test_a_node_gate_refusal_outranks_a_later_offline_holder(peers: Peers) -> No
     del peers.device_owners[owner.node_id]
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, member.author, "rw")
+    owner.sync(space_id)
     peers.disconnect(offline)
 
     with pytest.raises(OrgFsError) as raised:
