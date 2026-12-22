@@ -112,7 +112,7 @@ class InboxReadProjection:
         with self._connect() as db:
             rows = db.execute(
                 """SELECT a.arrival_id, a.message_id, q.message_id AS original, s.payload,
-                          s.body_dropped_at_ms, s.body_payload_sha256
+                          s.body_dropped_at_ms, s.body_payload_sha256, a.created_at_ms
                    FROM inbox a JOIN sender_copies s ON s.message_id=a.message_id
                    JOIN inbox q ON q.message_id=substr(a.idempotency_key, 7)
                    WHERE a.arrival_id>? AND a.created_at_ms>=? AND a.origin_node=? AND q.origin_node=?
@@ -129,7 +129,9 @@ class InboxReadProjection:
                    ORDER BY a.arrival_id LIMIT 16""",
                 (after, since, local, peer, user),
             ).fetchall()
-        return tuple((r[0], r[1], r[2], hashlib.sha256(r[3]).hexdigest() if r[4] is None else r[5]) for r in rows)
+        return tuple(
+            (r[0], r[1], r[2], hashlib.sha256(r[3]).hexdigest() if r[4] is None else r[5], r[6]) for r in rows
+        )
 
     def correlated_request(self, **selectors: str) -> CorrelatedRequest | None:
         with self._connect() as connection:
