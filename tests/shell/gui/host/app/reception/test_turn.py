@@ -13,6 +13,7 @@ PATH = "/daemon/request/" + METHOD
 SECRET = "e" * 32
 RECIPIENT = "agent:alice:node:worker"
 DOC = "c." + "a" * 26
+DIRECT = "dc." + "b" * 26
 TARGET = {"recipient": RECIPIENT, "org": "support"}
 OFFER = dict(action="send", operation="1" * 32, text="请拉我进release", **TARGET)
 TURN = dict(document=DOC, replyId="2" * 32, **TARGET)
@@ -27,15 +28,20 @@ def drive(steps, *, expiry=2**52, fault=None):
         params = json.loads(body)
         calls.append(params)
         action = params["action"]
-        if action == "displayed":
+        if action == "result":
+            result = dict(ok=True, phase="consumed", groupId="g." + "a" * 26)
+        elif action == "displayed":
             result = dict(ok=True, phase="displayed", receipt=SECRET)
         elif action == "forget":
             result = dict(ok=True, phase="forgotten")
         elif params.get("operation") == OFFER["operation"]:
             result = dict(ok=True, phase="offered", messageId=params["operation"], replyId=TURN["replyId"],
                           conversationId="dc." + "b" * 26, document=DOC, expiresAt=expiry)
+        elif params.get("replyId"):
+            result = dict(ok=True, phase="pending", conversationId=DIRECT, document=DOC, replyId=params["replyId"],
+                          messageId=params["operation"])
         else:
-            result = dict(ok=True, phase="pending")
+            result = dict(ok=True, phase="ordinary")
         if fault:
             fault(params, result)
         payload = method_success(METHOD)
@@ -126,7 +132,8 @@ def test_a_bad_result_never_grants_one_more_turn(fault):
             if fault == "wrong-reply":
                 result["replyId"] = "broken"
         if fault == "unexpected-phase" and params == DISPLAY:
-            result.update(phase="pending")
+            result.clear()
+            result.update(ok=True, phase="pending")
         if fault == "malformed-receipt" and params == DISPLAY:
             result["receipt"] = "untrusted"
 
@@ -157,7 +164,7 @@ def test_reordered_turn_and_late_display_must_not_replace_the_current_one():
     view = ReceptionView()
     _, first = view.begin(OFFER, 0)
     _, second = view.begin({**OFFER, "operation": "9" * 32}, 1)
-    expected = dict(phase="offered", replyId=TURN["replyId"], document=DOC, expiresAt=20)
+    expected = dict(phase="offered", conversationId=DIRECT, replyId=TURN["replyId"], document=DOC, expiresAt=20)
     view.finish(second, result(**expected, messageId="9" * 32), 2)
     with pytest.raises(HostFailure):
         view.finish(first, result(**expected, messageId=OFFER["operation"]), 3)
@@ -183,7 +190,7 @@ def test_host_consumes_before_an_unconfirmed_request_and_rejects_expiry():
     view = ReceptionView()
     for end in (100, 99):
         _, slot = view.begin(OFFER, 0)
-        view.finish(slot, result(phase="offered", replyId=TURN["replyId"], document=DOC, expiresAt=100,
+        view.finish(slot, result(phase="offered", conversationId=DIRECT, replyId=TURN["replyId"], document=DOC, expiresAt=100,
                                  messageId=OFFER["operation"]), 1)
         _, showing = view.begin(DISPLAY, 2)
         view.finish(showing, result(phase="displayed", receipt=SECRET), 3)
@@ -192,3 +199,133 @@ def test_host_consumes_before_an_unconfirmed_request_and_rejects_expiry():
             assert json.loads(body)["receipt"] == SECRET
         with pytest.raises(HostFailure):
             view.begin(CONFIRM, end)
+
+
+@pytest.mark.parametrize("on", ["question", "display", "confirm", "read"])
+def test_revoking_a_view_during_relay_never_claims_not_dispatched(on):
+    invalidate = None
+
+    def change(params, result):
+        if invalidate:
+            invalidate()
+
+    async def steps(post, calls, gateway, opened):
+        nonlocal invalidate
+        if on in ("display", "confirm"):
+            assert (await post(OFFER)).status == 200
+        if on == "confirm":
+            assert (await post(DISPLAY)).status == 200
+        invalidate = gateway.app.store.invalidate_business_sessions
+        request = {"question": OFFER, "display": DISPLAY, "confirm": CONFIRM,
+                   "read": dict(**TARGET, action="result")}[on]
+        response = await post(request)
+        assert response.status == 409 and response.json["code"] == "GUI_SESSION_CHANGED"
+        assert response.json["dispatch"] == "unknown" and SECRET not in response.raw
+        assert calls[-1]["action"] == request["action"]
+        assert "result" not in response.json
+
+    drive(steps, fault=change)
+
+
+@pytest.mark.parametrize("word", ["确认", "确认加入"])
+def test_unlinked_text_is_classified_by_the_daemon_without_associating_a_receipt(word):
+    async def steps(post, calls, gateway, opened):
+        assert (await post(OFFER)).status == 200
+        assert (await post(DISPLAY)).status == 200
+        params = dict(**TARGET, action="send", operation="9" * 32, text=word)
+        assert (await post(params)).json["result"] == {"ok": True, "phase": "ordinary"}
+        assert calls[-1] == params
+        assert (await post(CONFIRM)).status == 400
+
+    drive(steps)
+
+
+def test_checking_the_result_does_not_disclose_or_consume_a_pending_turn():
+    async def steps(post, calls, gateway, opened):
+        assert (await post(OFFER)).status == 200
+        assert (await post(DISPLAY)).status == 200
+        value = await post(dict(**TARGET, action="result"))
+        assert value.status == 200 and value.json["result"]["phase"] == "consumed"
+        assert "receipt" not in calls[-1] and SECRET not in value.raw
+        assert (await post(CONFIRM)).status == 200
+        assert calls[-1]["receipt"] == SECRET
+
+    drive(steps)
+
+
+@pytest.mark.parametrize("bad", ["negative", "extra", "bad-conversation", "reused-document", "reused-reply",
+                                 "read-target", "missing-key", "unexpected-ordinary", "display-extra"])
+def test_invalid_result_shapes_cannot_authorize_a_second_turn(bad):
+    def corrupt(params, value):
+        if bad == "negative":
+            value["ok"] = False
+        elif bad == "extra":
+            value["target"] = SECRET
+        elif bad == "bad-conversation":
+            value["conversationId"] = "not-a-direct-chat"
+        elif bad == "read-target":
+            value["groupId"] = DOC
+        elif bad == "missing-key":
+            value.pop("conversationId")
+        elif params == DISPLAY and bad == "display-extra":
+            value["token"] = SECRET
+        elif params.get("operation") == CONFIRM["operation"]:
+            if bad == "reused-document":
+                value["document"] = "c." + "x" * 26
+            if bad == "reused-reply":
+                value["replyId"] = "f" * 32
+            if bad == "unexpected-ordinary":
+                value.clear()
+                value.update(ok=True, phase="ordinary")
+
+    async def steps(post, calls, gateway, opened):
+        if bad == "read-target":
+            value = await post(dict(**TARGET, action="result"))
+        else:
+            value = await post(OFFER)
+            if bad in ("reused-document", "reused-reply", "display-extra", "unexpected-ordinary"):
+                assert value.status == 200
+                value = await post(DISPLAY)
+                if bad != "display-extra":
+                    assert value.status == 200
+                    value = await post(CONFIRM)
+        assert value.status == 502 and value.json["dispatch"] == "unknown" and SECRET not in value.raw
+        assert (await post(DISPLAY)).status == 400
+        assert (await post(CONFIRM)).status == 400
+
+    drive(steps, fault=corrupt)
+
+
+@pytest.mark.parametrize("payload", [b"[]", b"{", b'{"ok":true}', b'{"ok":false,"result":{}}'])
+def test_an_unusable_relay_result_never_keeps_the_turn(payload):
+    from mobe.gui.host.envelope import HostFailure
+    from mobe.gui.host.upstream import RelayResult
+    from mobe.gui.host.web.reception import ReceptionView
+
+    view = ReceptionView()
+    _, call = view.begin(OFFER, 0)
+    with pytest.raises(HostFailure) as exc:
+        view.finish(call, RelayResult(200, {}, payload), 1)
+    assert (exc.value.status, exc.value.dispatch) == (502, "unknown")
+    assert view.current is None
+
+
+@pytest.mark.parametrize("phase", ["offered", "unavailable", "canceled"])
+def test_a_prompt_can_continue_in_the_same_document_without_transferring_its_receipt(phase):
+    def answer(params, value):
+        if params == OFFER:
+            value["phase"] = "prompt"
+        elif params["action"] == "send":
+            value.update(phase=phase, replyId="7" * 32, expiresAt=2**52)
+
+    async def steps(post, calls, gateway, opened):
+        assert (await post(OFFER)).status == 200
+        assert (await post(DISPLAY)).status == 200
+        follow = {**CONFIRM, "text": "取消" if phase == "canceled" else "release"}
+        reply = await post(follow)
+        assert reply.status == 200 and reply.json["result"]["phase"] == phase
+        assert calls[-1] == {**follow, "receipt": SECRET}
+        assert (await post(DISPLAY)).status == 400
+        assert (await post({**DISPLAY, "replyId": "7" * 32})).status == (200 if phase == "offered" else 400)
+
+    drive(steps, fault=answer)

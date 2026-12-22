@@ -252,7 +252,10 @@ For `conversations.reception` the host holds one private turn in the authenticat
 view. A prompt or offer must answer this view's original send. Keep the selected
 organization and recipient, the source operation, document, reply and deadline.
 Only this view may register display of that reply once, before expiry. Recheck the
-session after relay. The daemon's display receipt stays in host memory. A matching
+session after relay. If it changed in flight, return 409 `GUI_SESSION_CHANGED`
+with `unknown` and withhold the upstream reply. Sending an unlinked confirmation
+word as ordinary text cannot consume a receipt or start an application.
+The daemon's display receipt stays in host memory. A matching
 follow-up consumes it before relay, even if delivery later becomes uncertain.
 Reject browser-supplied receipts and mismatched or expired continuations with
 400 `INVALID_ARGUMENT` and `not-dispatched`. A new question supersedes the old
