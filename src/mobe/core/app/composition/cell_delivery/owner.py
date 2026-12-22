@@ -22,7 +22,7 @@ from mobe.core.edge.adapters.transport.network.interface import (
     selected_route_snapshot,
 )
 from mobe.core.runtime.ports.interface import FencedBeforeAdmission, HandoffError
-from mobe.identity import read_device_record, read_login_generation
+from mobe.identity import UserKey, read_device_record, read_login_generation
 from mobe.kernel import ipc_errors, subject_cell_id
 
 
@@ -243,7 +243,10 @@ class OwnerDeviceDelivery:
         except HandoffError:
             return None
         device = read_device_record(self.app.mobe_home)
-        store = signer_for(self.app).store
+        try:
+            store = signer_for(self.app).store
+        except UserKey.Error:
+            return None
         if (device is None or not device.device_uid or device.owner != self.app.owner
                 or "d." + device.device_uid != self.device or store.device_uid != device.device_uid
                 or store.subject != self.app.user_id or store.owner != self.app.owner):

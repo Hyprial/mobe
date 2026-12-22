@@ -90,20 +90,89 @@ the first 32 lowercase hex characters of SHA-256(public key bytes).
 States: `unbound`, `bound`, `quarantined`, `retired`. A bound flag on disk is **not**
 a trust anchor. U1's production signer always remains disabled.
 
+<a id="unknown-local-identity"></a>
+When the local subject or device UID is unknown, IPC status is `unavailable` and
+signing key access is refused without writing key or lock files. These refusals
+are never written to the audit log. When no valid signer is cached, the next use
+retries identity resolution even when the machine fingerprint is unchanged.
+
 A fingerprint mismatch under a `KNOWN` reading quarantines the record, unless the
-stored value is this host's current fallback fingerprint; this comparison does not
-need the account. A deviceUid or sub mismatch quarantines it too, or only refuses it
-while the reading is `UNREADABLE`, but only against a complete identity that is still
-current: before it decides, the daemon's signer reads the local account and device
-record again. While that identity cannot be established, or names another device
-than the one the signer was built for, a valid record is not quarantined because of
-its deviceUid or sub, and the next call uses a signer built from the records as they
-are by then; the fingerprint rules above still apply. An absent, damaged or already quarantined key
-keeps its own error. Login scrubs its
-private field before archiving the public record under `quarantine/<keyId>.json`
-and generating a new key. A crash after scrubbing cannot leave an archived private
-key; rerunning login resumes from the public quarantined record. Owner-slug
-collisions are refused, never adopted. Neither teleport nor agent destruction does not touch this root.
+stored value is this host's current fallback fingerprint. A deviceUid or sub mismatch
+quarantines it too, or only refuses it while the reading is `UNREADABLE`, but only
+against a complete identity that is still current: before it decides, the daemon's
+signer reads the local account and device record again. If they can no longer be
+read, or name another account or device than the one the signer was built for, a
+valid record is not quarantined because of its deviceUid or sub, and the next call
+uses a signer built from the records as they are by then. The fingerprint rules
+above still apply to such a signer, and an absent, damaged or already quarantined
+key keeps its own error. An identity that was never known follows
+[unknown local identity](#unknown-local-identity) instead. When the
+fingerprint, deviceUid and sub match under a `KNOWN` reading, `ensure` can restore
+an intact quarantined signing key as `unbound`. An eligible current key takes
+precedence over a recovery copy. For an already registered device, startup
+recovers offline under the identity transaction and key-directory locks. It can
+restore a current or saved key, retire a revoked current record in any state,
+and clean up recovery copies. If neither a current record nor a usable recovery
+copy exists, it reports `USER_KEY_ABSENT`. An unrecoverable current record stays
+quarantined or retired. Offline startup recovery and its retries neither
+generate nor bind a signing key. Offline recovery creates a recovery copy or
+public archive only when it switches away from a current record to restore a
+saved key. Startup uses the login key step, including binding when available,
+when it provisions the device. A delayed startup attempt also uses that step
+if it provisions the device itself or is retrying a key step after provisioning.
+A successful signing-key step, `USER_KEY_ABSENT`, or `USER_KEY_UNBOUND` ends the
+offline signing retry. `USER_KEY_QUARANTINED` or an exception is retried up to
+three times, including when no matching recovery copy is available. Relogin
+starts with a fresh retry budget and initial delay after it reads the device and
+operation journal. If either read fails, it leaves the pending retry intact. A
+successful synchronous key step cancels the pending retry once the encryption
+step is also ready.
+
+When login or startup replaces a current record, `ensure` saves a recovery copy
+of a non-revoked quarantined key with a private field before scrubbing that
+field. It then writes a public archive and installs the replacement. The
+recovery copy uses the same fields and privacy checks as `key.json`, under
+`quarantine/recovery/<YYYYMMDD>-<keyId>.json`. New archive and recovery filenames
+encode the colon in the key ID as a hyphen. A copy is eligible from its filename
+date through 30 UTC days afterward, both inclusive. The store keeps the earliest
+eligible date for a repeated copy of the same key. If only expired or
+future-dated copies exist, it writes a copy dated today and removes the stale
+ones during cleanup.
+
+Cleanup prunes confirmed invalid, revoked, duplicate, current-key and expired
+copies. A complete scan keeps up to three eligible copies. A copy written by the
+current call survives its own cleanup. If an interrupted switch left the current
+record quarantined and its private field scrubbed, its eligible recovery copy
+also reserves a slot during offline startup or login. Installing that same key
+consumes its recovery copy. The remaining copies are ordered by UTC filename
+date, key creation time, and filename, with the oldest evicted first. If the
+interrupted switch was going to restore a different key, that target's copy
+competes for the remaining slots and may be evicted.
+A temporary read failure leaves that copy untouched and skips count-based
+pruning for the entire call. If login needs a replacement and an incomplete scan
+finds no usable recovery copy, it preserves the current record, subject to
+known revocations, and returns `USER_KEY_QUARANTINED` for retry. An `ABSENT`
+reading allows login to back up and replace an already quarantined signing key.
+Restoration requires `KNOWN`.
+
+Signing and recovery preserve revocations after an interrupted login. Recovery
+consults the caller's cached issuer revocation snapshot. An unreadable or corrupt snapshot
+prevents recovery, backup and cleanup without retiring a usable key. A missing
+snapshot supplies no known revocations. A revoked current key is retired and
+scrubbed in any state before replacement, cannot be backed up, and has any
+matching recovery copies scrubbed or removed. Retired keys and revoked copies
+cannot be used for recovery. After verifying an issuer revocation document
+for the current subject during login, the daemon retires and scrubs any matching
+current key before saving the issuer snapshot. For each matching recovery copy,
+it tries to scrub the private field and then to unlink and sync the directory,
+even when scrubbing fails. Either successful operation makes that copy
+ineligible for recovery. If both fail, the copy may retain private material.
+Login returns `unbound` and leaves the previous snapshot in place. Processing
+waits for the next login to retry. A temporarily unreadable copy whose filename
+matches a revoked key also defers the snapshot write until it can be processed.
+
+Owner-slug collisions are refused. Teleport and agent destruction leave this
+root untouched.
 
 ## IPC and CLI
 
@@ -137,8 +206,9 @@ option applies only to revoke). CLI calls IPC only; it never reads key files.
 Worker shells are refused before contacting the daemon. Standard centralized CLI
 output applies: one JSON object, `ok:false` exits 1. U2 registers `renew` as an
 explicit unavailable operator-only operation; workers cannot invoke it.
-Status is safe to retry. Signing and lifecycle methods prohibit automatic retry;
-their audit records are durable even when the requested operation is refused.
+Status is safe to retry. Signing and lifecycle methods prohibit automatic retry.
+Their audit records are durable even when an operation is refused, subject to the
+[unknown local identity exception](#unknown-local-identity).
 
 Accepted same-uid limitation: an unidentified process using the operator socket
 can look like the operator. This is not isolation from hostile same-uid code.
@@ -186,11 +256,13 @@ operator 30/minute, revocation-ledger append 60/hour. Internal commit-as-user is
 unlimited but counted. Squire is denied in U1, so no squire rate bucket is active.
 
 Audit is append-only `audit.jsonl`, 0600, at most 16 MiB per file with four retained
-rotations. Exact fields are in `contract/fixtures/user-key/audit.json`. It records success
-and refusal, no raw payload or session reference; unknown purpose and invalid
-payload metadata are null. Audit failure prevents signature delivery. Only
-validated metadata is logged. Rate and audit decisions are serialized per signer;
-a file lock protects audit rotation and append across local processes.
+rotations. Exact fields are in `contract/fixtures/user-key/audit.json`. It records
+success and refusal, subject to the
+[unknown local identity exception](#unknown-local-identity). It omits raw payloads
+and session references. Unknown purpose and invalid payload metadata are null.
+Audit failure prevents signature delivery. Only validated metadata is logged.
+Each signer serializes its rate and audit decisions. A file lock protects audit
+rotation and append across local processes.
 
 New public codes: `USER_KEY_ABSENT`, `USER_KEY_UNBOUND`,
 `USER_KEY_BINDING_EXPIRED`, `USER_KEY_QUARANTINED`, `PURPOSE_UNKNOWN`,
@@ -324,9 +396,11 @@ Once the identity is readable, a step that keeps failing is retried at most thre
 times; the next daemon start or login tries again.
 `ABSENT` keeps an existing key and warns once when the fallback fingerprint differs.
 A `KNOWN` mismatch with any value other than this host's current fallback fingerprint
-durably quarantines a local record. Neither `ensure` nor exchange can use it or
-implicitly replace it. Quarantine retains the private bytes for explicit
-recovery; automatic scrubbing/rekeying could destroy encrypted data.
+durably quarantines a local record. For a user encryption key, `ensure` may restore
+it to `local` when a `KNOWN` reading matches the recorded fingerprint, deviceUid
+and subject, and the existing storage and key-pair checks pass. Exchange requires
+a `local` record. Quarantine preserves the existing private bytes and does not
+implicitly replace or scrub the key.
 
 Exchange returns raw X25519 shared bytes only to its in-process caller; it does
 not export private-key bytes, derive a DEK, select HKDF parameters, or wrap a

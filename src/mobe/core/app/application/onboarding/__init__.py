@@ -147,6 +147,13 @@ class _OnboardingAssemblyMixin:
         port = self._onboarding_port
         hook = getattr(port, "on_daemon_ready", None) if port is not None else None
         if callable(hook):
+            launch_identity = getattr(self, "_startup_identity_transaction", None)
+            if launch_identity is not None:
+                from .account_lifecycle import ServingOnboardingGateway
+
+                if isinstance(port, ServingOnboardingGateway):
+                    port.on_daemon_ready(borrow_identity=launch_identity.borrow)
+                    return
             hook()
 
     def _assemble_onboarding(self) -> None:

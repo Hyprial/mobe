@@ -198,6 +198,10 @@ _STARTUP_BOUNDARIES: dict[str, str] = {
 # past it) or a teardown symptom, and listing it would dilute the one event
 # that names the failing step.
 _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
+    "identity.signing_store_unavailable": (
+        "the signing key store could not be prepared; signing stays refused, "
+        "startup continues and the next use prepares the store again"
+    ),
     "agent.main.ensure_failed": (
         "creating the main Agent is additive (#1518): a failure is logged, "
         "startup continues and the next agent.list retries; it names no "

@@ -126,6 +126,14 @@ class Store:
                 record = Record(self.kind, self.subject, self.device_uid, self.fingerprint,
                                 kid, public, private, datetime.now(UTC).isoformat())
                 self._write(record)
+            if (self.kind == "user" and self.identity_status == "known"
+                and record.state == "quarantined" and record.fingerprint == self.fingerprint
+                and record.private_key is not None):
+                record = replace(record, state="local")
+                try:
+                    self._write(record)
+                except OSError:
+                    raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
             self._require_local(record)
             return record.public()
 
