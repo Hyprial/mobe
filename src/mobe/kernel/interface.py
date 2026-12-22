@@ -377,6 +377,8 @@ from mobe.kernel.impl.primitives.outbound import (
     with_user_agent,
 )
 from mobe.kernel.impl.primitives.uri import (
+    ACCOUNT_INVITATION_PREFIXES,
+    account_invitation_payload,
     ADAPTER_URI_PREFIX,
     agent_uri_actor,
     AGENT_URI_PREFIX,
@@ -423,6 +425,8 @@ from mobe.kernel.impl.primitives.uri import (
 
 
 __all__ = [
+    "ACCOUNT_INVITATION_PREFIXES",
+    "account_invitation_payload",
     "DECLARABLE_SECTION_ROOTS",
     "SERVICE_GRANTS_ROOT",
     "StdinStopWatcher",

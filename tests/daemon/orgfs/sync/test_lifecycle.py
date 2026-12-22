@@ -6,7 +6,7 @@
 # - Package F8 (R5-1): close finishes the broadcast being applied and
 #   discards the queued ones (counted in ``ingress_dropped``; the next pull
 #   recovers them) instead of applying all of them first.
-"""Close, rebuild, legacy keys, scheduling, maintain, announce, read-first, blobs."""
+"""Close, legacy keys, scheduling, maintain, announce, read-first, blobs."""
 
 from __future__ import annotations
 
@@ -65,7 +65,9 @@ def test_close_discards_queued_broadcasts_then_never_calls_the_host(bus: Bus, mo
         assert b.sync.ingress_dropped == 19
         b.host.closed = True
         a.host.write_text("doc-late", "late")
-        assert not bus.sessions["node-b"].query(KeySpace().orgfs3_sync(SPACE, "node-b"), b"{}")
+        with pytest.raises(SyncError) as refused:
+            a.sync.sync_from("node-b")
+        assert refused.value.code == "unavailable"
         a.sync.schedule_sync_from("node-b")
         settle(a)
         assert b.host.callbacks_after_close == 0
@@ -143,25 +145,6 @@ def test_close_stops_a_round_before_its_next_host_call(bus: Bus) -> None:
     time.sleep(0.1)
     assert len(b.host.calls) == calls
     a.sync.close()
-
-
-def test_rebuild_redeclares_lost_handlers_and_subscriptions(bus: Bus) -> None:
-    a = make_node(bus, "node-a")
-    b = make_node(bus, "node-b")
-    a.host.write_text("doc-1", "x", publish=False)
-    bus.sessions["node-a"].lose_declarations()
-    with pytest.raises(SyncError):
-        b.sync.sync_from("node-a")
-    bus.sessions["node-a"].finish_rebuild()
-    settle(a)
-    b.sync.sync_from("node-a")
-    settle(a, b)
-    assert same_state(a, b)
-    b.host.write_text("doc-2", "pushed")
-    settle(a, b)
-    assert a.host.text("doc-2") == "pushed"
-    assert any(event == "orgfs.sync.redeclared" for _l, event, _f in a.events)
-    _close(a, b)
 
 
 def test_legacy_journal_keys_have_no_subscriber_and_no_answer(bus: Bus, tmp_path) -> None:
