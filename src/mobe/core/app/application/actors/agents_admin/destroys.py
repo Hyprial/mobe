@@ -100,7 +100,7 @@ class _AgentDestroyMixin:
 
     def _destroy_snapshot(self, agent: Agent) -> JsonObject:
         receipt = self._agent_registry.home_receipt(agent.actor, require_ready=False, validate_mirror=False)
-        routines = self.routines_bound_to(agent.actor)
+        routines = self.routines_bound_to_agent(agent)
         counts, digest = self._model_binding_cleanup_summary(agent)
         return {
             "name": agent.actor,
@@ -122,12 +122,10 @@ class _AgentDestroyMixin:
         agent = self.agents.require(name)
         snapshot = self._destroy_snapshot(agent)
         workspace = self._destroy_preview_workspace(agent.actor)
-        spellings = (
-            agent.uri,
-            canonical_agent_uri(agent.owner, agent.machine, agent.actor),
-            agent.actor,
+        pending = sum(
+            len(self._inbox.pending_messages(key))
+            for key in self.agent_pending_recipient_addresses(agent)
         )
-        pending = sum(len(self._inbox.pending_messages(key)) for key in dict.fromkeys(spellings))
         summary = (
             "Stop this Agent, remove its home, bindings and routines, and discard its pending messages. "
             "This cannot be undone."
@@ -585,7 +583,7 @@ class _AgentDestroyMixin:
 
 
     def _remove_agent_routines(self, agent: Agent) -> list[str]:
-        routines = self.routines_bound_to(agent.uri)
+        routines = self.routines_bound_to_agent(agent)
         if not routines:
             return []
         coordinator = self._routine_coordinator
@@ -615,6 +613,21 @@ class _AgentDestroyMixin:
             removed.append(name)
         return removed
 
+    def agent_pending_recipient_addresses(self, agent: Agent) -> tuple[str, ...]:
+        spellings = [
+            agent.uri,
+            canonical_agent_uri(agent.owner, agent.machine, agent.actor),
+            agent.actor,
+        ]
+        for recipient in self._pending_recipient_stats():
+            address = parse_agent_uri(recipient)
+            if address is None or address[:2] != (agent.owner, agent.machine):
+                continue
+            member = member_actor_parts(address[2])
+            if member is not None and member[0] == agent.actor:
+                spellings.append(recipient)
+        return tuple(dict.fromkeys(spellings))
+
     def _destroy_agent_messages(self, agent: Agent) -> int:
         """Discard this agent's undelivered messages through the inbox's own API.
 
@@ -642,19 +655,7 @@ class _AgentDestroyMixin:
         if self._inbox is None:
             return 0
         discarded = 0
-        spellings = [
-            agent.uri,
-            canonical_agent_uri(agent.owner, agent.machine, agent.actor),
-            agent.actor,
-        ]
-        for recipient in self._pending_recipient_stats():
-            address = parse_agent_uri(recipient)
-            if address is None or address[:2] != (agent.owner, agent.machine):
-                continue
-            member = member_actor_parts(address[2])
-            if member is not None and member[0] == agent.actor:
-                spellings.append(recipient)
-        for spelling in dict.fromkeys(spellings):
+        for spelling in self.agent_pending_recipient_addresses(agent):
             for message in self._inbox.pending_messages(spelling):
                 if self._inbox.ack(spelling, message.message_id).acknowledged:
                     discarded += 1
