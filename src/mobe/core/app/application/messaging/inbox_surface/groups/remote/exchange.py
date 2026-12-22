@@ -12,6 +12,9 @@
 #   It also sets which groups are shared: a listed group takes the record it
 #   verified, an unlisted one stops without a withdraw, as the old share did.
 #   A difference is a miss only when no notice since the last wake names it.
+#   A notice for everything, or homes that changed while the check ran (a join
+#   confirmed during it), make every difference concurrent: the full read then
+#   saw other homes than the view, and the next wake reads the new ones.
 # - A short read failure keeps the resend of the record in hand.  A group the
 #   check cannot read is not sent from that wake on, so the peer's view lapses
 #   as with the old share; only a whole read that succeeds lets it out again.
@@ -298,6 +301,8 @@ class GroupExchange:
                 record = view.read(cid)
                 read = self.local().read_status(cid)
                 if view.is_current(cid, record) and (read if has_seat(read) else None) != record.read:
+                    if self._homes_changed(view):
+                        continue
                     record = view.rebuild(cid)
                     missed.add(cid)
                 current = self.shared.get(cid)
@@ -313,11 +318,19 @@ class GroupExchange:
                               errorType=type(error).__name__,
                               sinceGoodCheckSeconds=int(time.monotonic() - self.good.get(cid, self.started)))
         _mark, racing = view.changed(self.mark)
-        if racing is not None:
-            missed |= unsure - racing
+        if racing is None or self._homes_changed(view):
+            missed = set()
+        else:
+            missed = (missed | unsure) - racing
         for cid in sorted(missed):
             self.app._log("warn", "conversations", "group.share_missed_change", groupId=cid)
         return True
+
+    def _homes_changed(self, view):
+        try:
+            return self.local().indexed().spaces != view.spaces
+        except FAILURES:
+            return True
 
     def _sync_group(self, route, pin, identity, cid, read):
         key = (cid, pin)

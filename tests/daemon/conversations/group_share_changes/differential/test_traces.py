@@ -24,6 +24,7 @@ from typing import Any, Iterator
 import pytest
 
 from mobe.core.app.composition.cells import CellSpaces
+from mobe.core.domain.messaging.conversations.groups.index import GroupView
 from mobe.core.domain.messaging.conversations.record.blocks import append_blocks, block_path, update_blocks
 from mobe.core.runtime.ports import DocumentChanges
 from mobe.kernel import mint_group_id
@@ -343,21 +344,38 @@ class Reopened(DocumentChanges):
         return self.inner.read_blocks_since(space_id, path, cursor)
 
 
-@pytest.fixture
-def device(pair: Pair) -> Iterator[Any]:
-    """A home of the same owner on another device, holding its own seated group."""
+def _joining(pair: Pair, cid: str, extra: Any = None) -> Iterator[Any]:
+    """A home of the same owner on another device, holding group *cid*, replicated but not joined yet."""
 
     fs = pair.fs
     other = Node(fs.author, "node-z")
     home = CellSpaces(other.fs).private_space(fs.author).space_id
     other.fs.mkdir(home, "conversations")
-    cid = mint_group_id()
-    rows = pair.share.log.read_status(pair.share.cid).entries
+    rows = [*pair.share.log.read_status(pair.share.cid).entries, *([extra] if extra else [])]
     append_blocks(other.fs, home, cid, {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows})
     fs.begin_join(home)
     Cluster(home, [other, SimpleNamespace(fs=fs, node_id="node-y")]).settle()
-    yield SimpleNamespace(home=home, cid=cid)
+    yield SimpleNamespace(home=home, cid=cid, extra=extra)
     other.close()
+
+
+@pytest.fixture
+def device(pair: Pair) -> Iterator[Any]:
+    """A home of the same owner on another device, holding its own seated group."""
+
+    yield from _joining(pair, mint_group_id())
+
+
+@pytest.fixture
+def copy_device(pair: Pair) -> Iterator[Any]:
+    """A home of the same owner on another device, holding the shared group with one more message."""
+
+    pair.share.say("before the join")
+    pair.wake(5)
+    rows = pair.share.log.read_status(pair.share.cid).entries
+    spoken = next(row for row in rows if not row.system)
+    extra = replace(spoken, entry_id="only-in-the-joined-home", created_at_ms=rows[-1].created_at_ms + 1)
+    yield from _joining(pair, pair.share.cid, extra)
 
 
 def test_a_joined_and_a_detached_home_reach_the_peer_like_before(pair: Pair, device: Any) -> None:
@@ -385,4 +403,26 @@ def test_a_reopened_store_starts_a_new_index_and_sends_the_same(pair: Pair) -> N
     pair.fs.remove(space, block_path(other))
     pair.run(VIEW_SECONDS + 300)
     assert pair.share.index._feed.fs is pair.share.placement._fs
+    assert pair.share.count(MISSED) == 0
+
+
+def test_a_home_that_joins_during_the_check_is_not_a_miss(pair: Pair, copy_device: Any) -> None:
+    listed, joined = GroupView.groups, []
+
+    def groups(view: Any) -> Any:
+        found = listed(view)
+        if not joined:
+            joined.append(True)
+            pair.share.elsewhere(lambda: pair.fs.complete_join(copy_device.home))
+        return found
+
+    checked = pair.share.first.checked
+    while pair.share.clock[0] + 5 < checked + 300:
+        pair.wake(5, compare="none")
+    pair.share.patch.setattr(GroupView, "groups", groups)
+    pair.wake(5, compare="none")
+    pair.share.patch.setattr(GroupView, "groups", listed)
+    assert joined and pair.share.first.checked > checked
+    pair.wake(5, compare="none")
+    assert copy_device.extra.entry_id in "".join(pair.got[pair.share.cid])
     assert pair.share.count(MISSED) == 0
