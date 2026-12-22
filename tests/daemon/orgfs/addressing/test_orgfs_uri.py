@@ -258,7 +258,13 @@ _RELAYS = {
     ("sync/pull.py", "SyncError", "reply.code"),
 }
 
-_UPPER_CODES = {"ORGFS_LAYOUT_UNSUPPORTED", "ORGFS_INVALID_SPACE_DIRECTORY", "SUBMIT_OUTCOME_UNKNOWN", "ORGFS_SPACES_FULL"}
+_UPPER_CODES = {
+    "ORGFS_LAYOUT_UNSUPPORTED",
+    "ORGFS_INVALID_SPACE_DIRECTORY",
+    "SUBMIT_OUTCOME_UNKNOWN",
+    "ORGFS_SPACES_FULL",
+    "ORG_ALREADY_DELETED",
+}
 
 _NEW_PACKAGES = ("state", "membership", "sync", "document/coordinator", "composition/state")
 

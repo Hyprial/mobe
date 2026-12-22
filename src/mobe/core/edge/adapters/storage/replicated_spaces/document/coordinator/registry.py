@@ -66,6 +66,9 @@ from typing import Any, Callable, Mapping
 
 from pycrdt import Array, Doc, Map, Text
 
+from mobe.kernel import ORGFS_CONTENT_PENDING
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
+
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import TreeDocument, _ContentDocument
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     CommitStamp,
@@ -73,9 +76,12 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     StagedDoc,
     break_cycles as break_cycles,
     materialize_tree,
+    read_space,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import load_snapshot
-from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore, apply_stored_update
+from mobe.core.edge.adapters.storage.replicated_spaces.state import (
+    Batch, FileStateStore, MemoryBacking, MemoryStateStore, StateStore, apply_stored_update,
+)
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 CONTENT_CAPACITY = 256
@@ -111,6 +117,49 @@ def parse_row(raw: object) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return value if isinstance(value, dict) else None
+
+
+class MemoryStores:
+    """Default store factory: one ``MemoryStateStore`` backing per space."""
+
+    def __init__(self) -> None:
+        self.backings: dict[str, MemoryBacking] = {}
+
+    def __call__(self, space_id: str, create: bool) -> StateStore:
+        backing = self.backings.get(space_id)
+        if backing is None:
+            if not create:
+                raise OrgFsError("unknown-space", {"spaceId": space_id})
+            backing = self.backings[space_id] = MemoryBacking(space_id)
+        return MemoryStateStore(space_id, backing=backing)
+
+    def discard(self, space_id: str) -> None:
+        self.backings.pop(space_id, None)
+
+
+def _creation_doc(store: StateStore, doc_id: str) -> Doc | None:
+    update = store.load(doc_id, repair_tail=False) if isinstance(store, FileStateStore) else store.load(doc_id)
+    if update is None:
+        return None
+    doc = Doc()
+    apply_stored_update(doc, update)
+    return doc
+
+
+def probe_creation_state(store: StateStore) -> tuple[bool, SpaceInfo | None]:
+    """Read a stored creation's identity, or refuse preserved data without an owner."""
+    meta = _creation_doc(store, "meta")
+    raw = read_space(meta) if meta is not None else {}
+    owner = raw.get("owner")
+    if isinstance(owner, str) and owner:
+        return True, SpaceInfo(store.space_id, str(raw.get("name", store.space_id)), owner, str(raw.get("createdAt", "")))
+    has_payload = (
+        store.has_tree_payload() or store.has_document_payload() or store.load("tree", repair_tail=False) is not None
+        if isinstance(store, FileStateStore) else store.load("tree") is not None
+    )
+    if has_payload:
+        raise OrgFsError(ORGFS_CONTENT_PENDING, {"spaceId": store.space_id, "reason": "owner-metadata-missing"})
+    return meta is not None, None
 
 
 class StateTree(TreeDocument):
@@ -229,18 +278,26 @@ class DocRegistry:
         self.on_meta: Callable[[Doc], None] | None = None
         self.snapshots: dict[str, Any] = {}
         self.touched: set[str] = set()
+        self.kept_join_meta: tuple[bytes, bytes] | None = None
 
-    def load_directory(self) -> None:
+    def load_directory(self, *, kept_join: bool = False, repair_tail: bool = True) -> None:
         """(Re)load meta and tree from the store and rebuild both staged copies."""
 
         self.doc_index = None
         self.admission_snapshot = load_snapshot(self.store, self.space_id)
         meta = Doc(client_id=self.client_id)
-        meta_state = self.store.load("meta")
+        if isinstance(self.store, FileStateStore):
+            meta_state = self.store.load("meta", repair_tail=repair_tail and not kept_join)
+            tree_state = self.store.load("tree", repair_tail=repair_tail and not kept_join)
+        else:
+            meta_state = self.store.load("meta")
+            tree_state = self.store.load("tree")
         if meta_state:
             apply_stored_update(meta, meta_state)
+        if kept_join:
+            base = meta.get_state()
+            self.kept_join_meta = (base, meta.get_update(base))
         tree = Doc(client_id=self.client_id)
-        tree_state = self.store.load("tree")
         if tree_state:
             apply_stored_update(tree, tree_state)
         self.tree.rebind(tree)
@@ -252,6 +309,17 @@ class DocRegistry:
         self.vectors = VectorTable({"meta": meta.get_state(), "tree": self.tree.doc.get_state()})
         self.snapshots = {}
         self.touched = {"meta", "tree"}
+
+    def commit_kept_join_meta(self) -> None:
+        """Save metadata only after the kept replica passes join confirmation."""
+        if self.kept_join_meta is not None:
+            if isinstance(self.store, FileStateStore):
+                self.store.finish_kept_join()
+            base, original = self.kept_join_meta
+            update = self.meta.get_update(base)
+            if update != original:
+                self.store.commit(Batch(appends=(("meta", update),)))
+                self.kept_join_meta = (self.meta.get_state(), self.meta.get_update(self.meta.get_state()))
 
     def _install_meta(self, doc: Doc) -> None:
         self.meta = doc

@@ -27,7 +27,7 @@ from pathlib import Path
 import threading
 from typing import Any, Literal
 
-from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_acl_space
+from mobe.core.domain.cells.kinds.org.network.binding import OrgFsError, resolve_org_acl_space
 from mobe.core.domain.cells.kinds.org.network.create.metadata import (
     ACCOUNT_DEFAULT,
     read_account_default,
@@ -380,6 +380,12 @@ def _prepare_verified_default_org(
     )
 
 
+def _refuse_inactive_create(service: Any, org: str) -> None:
+    refuse_resurrected_org(service, org)
+    if org in read_left_orgs(service._home):
+        raise OrgFsError("unknown-space", {"org": org, "space": org_space_name(org)})
+
+
 def prepare_create_claim(
     service: Any,
     org: str,
@@ -433,7 +439,7 @@ def prepare_create_claim(
                 "ORG_ACTION_NOT_AUTHORIZED",
                 "requested UUID belongs to an unrelated local space",
             )
-    refuse_resurrected_org(service, org)
+    _refuse_inactive_create(service, org)
     candidate = service._find_space(name)
     existing = (
         candidate
@@ -722,7 +728,7 @@ def run_org_create(
                 "ORG_ACTION_NOT_AUTHORIZED",
                 "claimed UUID belongs to an unrelated local space",
             )
-    refuse_resurrected_org(service, org)
+    _refuse_inactive_create(service, org)
     candidate = service._find_space(name)
     existing = (
         candidate
@@ -795,6 +801,7 @@ def run_org_create(
                     "unavailable",
                     f"storage did not preserve claimed spaceId for org {org!r}",
                 )
+            _refuse_inactive_create(service, org)
         else:
             info = service._fs.create_space(name)
         intent = update_create(service._home, org, directory_space_id=info.space_id)
