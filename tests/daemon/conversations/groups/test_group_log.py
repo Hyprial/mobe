@@ -19,6 +19,7 @@ from mobe.core.app.composition.conversations.placement import (
 from mobe.core.domain.messaging.conversations import ConversationDocuments, RecordUnavailable
 from mobe.core.domain.messaging.conversations.groups import GroupLog, fold_group
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.daemon.conversations.conversation_support import FlakyOrgFs, home_space
 from tests.daemon.conversations.groups.group_support import (
     GROUP,
@@ -82,7 +83,7 @@ def _homes(fs, count: int) -> list[str]:
 
 
 def test_append_and_read_round_trip() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     entries = [created(1), added(WORKER, at=2), message("m1", OWNER, at=3)]
     stored = log.append(GROUP, entries)
@@ -96,7 +97,7 @@ def test_append_and_read_round_trip() -> None:
 
 
 def test_appending_the_same_entry_id_twice_is_a_no_op() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     log.append(GROUP, [created(1)])
     space = home_space(fs)
@@ -109,7 +110,7 @@ def test_appending_the_same_entry_id_twice_is_a_no_op() -> None:
 
 
 def test_large_blocks_stay_in_one_file_and_replays_do_not_append() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     big = "x" * (150 * 1024)
     first = message("m1", OWNER, at=1, text=big)
@@ -128,7 +129,7 @@ def test_large_blocks_stay_in_one_file_and_replays_do_not_append() -> None:
 
 
 def test_two_writers_share_one_document() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     first, second = _log(fs), _log(fs)
     first.append(GROUP, [created(1), added(WORKER, at=2)])
     second.append(GROUP, [added(REVIEWER, at=3, writer="node-b"),
@@ -144,7 +145,7 @@ def test_two_writers_share_one_document() -> None:
 
 
 def test_two_home_spaces_read_as_one_union() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     homes = _homes(fs, 2)
     placement = _FixedPlacement(fs, homes)
     log = GroupLog(placement=placement)
@@ -158,7 +159,7 @@ def test_two_home_spaces_read_as_one_union() -> None:
 
 
 def test_an_entry_that_would_not_read_back_is_refused_before_any_write() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     broken = dataclasses.replace(message("m1", OWNER, at=1), intent=None)
     with pytest.raises(ValueError):
@@ -167,7 +168,7 @@ def test_an_entry_that_would_not_read_back_is_refused_before_any_write() -> None
 
 
 def test_the_owner_home_placement_reads_every_home() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     homes = _homes(fs, 2)
     seeded = GroupLog(placement=_FixedPlacement(fs, [max(homes)]))
     seeded.append(GROUP, [created(1)])
@@ -179,7 +180,7 @@ def test_the_owner_home_placement_reads_every_home() -> None:
 
 
 def test_a_read_never_creates_a_space() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     assert log.read(GROUP) == ()
     assert list(fs.spaces()) == []
@@ -187,14 +188,14 @@ def test_a_read_never_creates_a_space() -> None:
 
 
 def test_a_read_of_an_unknown_group_is_empty() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     log.append(GROUP, [created(1)])
     assert log.read("g." + "b" * 26) == ()
 
 
 def test_entries_naming_another_group_are_ignored() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     log = _log(fs)
     log.append(GROUP, [created(1)])
     other = "g." + "c" * 26
@@ -205,7 +206,7 @@ def test_entries_naming_another_group_are_ignored() -> None:
 
 
 def test_an_unavailable_orgfs_is_record_unavailable() -> None:
-    flaky = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    flaky = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     log = _log(flaky)
     log.append(GROUP, [created(1)])
     flaky.down = True
@@ -216,7 +217,7 @@ def test_an_unavailable_orgfs_is_record_unavailable() -> None:
 
 
 def test_a_group_id_is_required() -> None:
-    log = _log(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    log = _log(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     with pytest.raises(ValueError):
         log.append("c." + "a" * 26, [created(1)])
     with pytest.raises(ValueError):
@@ -224,7 +225,7 @@ def test_a_group_id_is_required() -> None:
 
 
 def test_direct_reader_ignores_group_files() -> None:
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     _log(fs).append(GROUP, [created(1), added(WORKER, at=2), message("m1", OWNER, at=3)])
     placement = OwnerHomePlacement(SimpleNamespace(), fs=fs)
     documents = ConversationDocuments(
@@ -238,7 +239,7 @@ def test_direct_reader_ignores_group_files() -> None:
 def test_groups_lists_files_in_every_home() -> None:
     """Slice GC2: the list enumeration; no space is created and stray names are skipped."""
 
-    fs = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    fs = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     homes = _homes(fs.inner, 2)
     placement = _FixedPlacement(fs, homes)
     log = GroupLog(placement=placement)
@@ -249,7 +250,7 @@ def test_groups_lists_files_in_every_home() -> None:
     log.append(other, [dataclasses.replace(created(1), conversation_id=other)])
     fs.inner.mkdir(homes[1], "conversations/not-a-group")
     assert log.groups() == tuple(sorted((GROUP, other)))
-    assert _log(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))).groups() == ()
+    assert _log(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))).groups() == ()
     homes_log = _log(fs)
     assert homes_log.groups() == tuple(sorted((GROUP, other)))
     fs.down = True
@@ -283,7 +284,7 @@ class _InterleavingOrgFs:
 def test_concurrent_appends_of_one_daemon_both_land() -> None:
     """E2E-031 GC-11: two members replying at once must not fail the second as stale."""
 
-    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     _log(fs).append(GROUP, [created(1), added(WORKER, at=2), added(REVIEWER, at=3)])
     racing = _InterleavingOrgFs(fs)
     failures: list[BaseException] = []

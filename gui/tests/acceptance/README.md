@@ -67,9 +67,4 @@ For a polling control copy only `gui/tests/acceptance/latency/` into the same lo
 - `samples` contains individual durations in milliseconds. `groups` reports the median, nearest-rank p95 and actual count for each metric. `refetch` requires an observed `_fetch` inside that request's `refresh`. A timing hook loads only from the temporary fixture directory in isolated Python processes. Host matching allows 5 ms of clock skew at each browser boundary and preserves signed differences. Missing, ambiguous or reused host spans fail the measurement. To check attribution independently run `npm --prefix gui run test:unit -- tests/acceptance/latency/report.test.mjs`. A missing Resource Timing entry has no body duration and increments `missingBody`.
 - `total` ends at DOM insertion of the real receipt ID. The starting point is the captured click for posts and the IPC send for inbound messages. `clickToPending` tracks the provisional row separately. `receiptToEvent` can be negative because the independent stream may win the race. The browser observes the reader resolving and matches the useful history response by ID. Wall-clock alignment across processes has millisecond uncertainty. DOM insertion does not measure screen paint. The 60-second visible idle check requires zero history requests on the subscription build and positive reads on the control.
 
-## Actor Backend (`MOBE_ACCEPTANCE_ACTOR_BACKEND`)
-
-- `native` (default): the engine the daemon ships with. Without a compiled `mobe._core.actors` the daemon refuses to start.
-- `reference-abi`: only for telling a native defect from an existing failure, by repeating the failed file on both backends. It is removed together with that backend (#1679).
-
 No workflow runs this suite; run it by hand before a change to the daemon or the GUI that needs it.

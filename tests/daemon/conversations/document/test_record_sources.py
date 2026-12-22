@@ -28,7 +28,8 @@ read can only answer from the record on disk.
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import shutil
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
@@ -83,7 +84,7 @@ def test_the_placement_reads_only_an_orgfs_that_is_already_up() -> None:
     placement = OwnerHomePlacement(app)
     with pytest.raises(RecordUnavailable):
         placement.read_fs()
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     app._orgfs_runtime = SimpleNamespace(facade=fs)
     assert placement.read_fs() is fs
     assert placement.read_spaces(fs, OWNER_PRINCIPAL) == ()
@@ -96,7 +97,7 @@ def test_the_placement_reads_only_an_orgfs_that_is_already_up() -> None:
 def test_a_daemon_reads_the_record_through_its_composed_orgfs(golden_daemon, monkeypatch) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     runtime = SimpleNamespace(facade=fs, close=lambda: None)
     monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: runtime, raising=False)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
@@ -254,7 +255,7 @@ def _split_record(fs: LocalOrgFs) -> tuple[list[str], list[RecordEntry]]:
 
 @pytest.mark.parametrize("held_home", [0, 1])
 def test_a_record_split_across_two_homes_reads_as_one_document(held_home: int) -> None:
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     homes, entries = _split_record(fs)
     pending = _Pending(fs, {homes[held_home]})
     now = [0.0]

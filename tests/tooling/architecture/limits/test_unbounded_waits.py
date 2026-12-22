@@ -16,27 +16,9 @@ SPEC = importlib.util.spec_from_file_location("unbounded_waits", SCRIPT)
 GATE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GATE)
 
-ENGINE = "src/mobe/core/engine/backends/_reference_engine.py"
-POOLS = "src/mobe/core/engine/backends/_reference_pools.py"
 EFFECTS = "src/mobe/core/engine/effects.py"
 OWN_MEMBER_EFFECTS = "src/mobe/core/app/composition/cells/own_member/effects.py"
 
-ENGINE_SURFACE = [
-    ("ask", "reply.done.wait(max(0.0, float(timeout)))"),
-    ("stop", "record.confirmed.wait(max(0.0, float(timeout)))"),
-    ("drain", "target.confirmed.wait(max(0.0, deadline - time.monotonic()))"),
-    ("shutdown", "r.confirmed.wait(max(0.0, deadline - time.monotonic()))"),
-    ("shutdown", "r.confirmed.wait(max(0.0, deadline - time.monotonic()))"),
-    ("shutdown", "thread.join(max(0.0, deadline - time.monotonic()))"),
-    ("_next_action", "cell.cv.wait(wait)"),
-    ("_next_action", "cell.cv.wait()"),
-    ("_next_timer", "self._timer_cv.wait(self._heap[0][0] - now if self._heap else None)"),
-]
-POOLS_SURFACE = [
-    ("reap_started", "thread.join(max(0.0, deadline - time.monotonic()))"),
-    ("_work", "self.work_cv.wait()"),
-    ("_due_or_wait", "self.courier_cv.wait(None if wake is None else max(0.0, wake - now))"),
-]
 EFFECTS_SURFACE = [
     ("__init__", "thread.join(max(0.0, deadline - time.monotonic()))"),
     ("_take_request", "self._condition.wait()"),
@@ -44,8 +26,6 @@ EFFECTS_SURFACE = [
     ("close", "thread.join(max(0.0, deadline - time.monotonic()))"),
 ]
 IDLE_WAITS = {
-    ENGINE: [("_next_action", "cell.cv.wait()")],
-    POOLS: [("_work", "self.work_cv.wait()")],
     EFFECTS: [("_take_request", "self._condition.wait()")],
 }
 
@@ -599,7 +579,7 @@ def read(server):
         self.assertEqual(GATE.scan(root)["status"], "PASS")
 
     def test_declared_idle_wait_files_pin_their_exact_wait_and_join_surface(self) -> None:
-        expected = {ENGINE: ENGINE_SURFACE, POOLS: POOLS_SURFACE, EFFECTS: EFFECTS_SURFACE}
+        expected = {EFFECTS: EFFECTS_SURFACE}
         for relative, surface in expected.items():
             with self.subTest(file=relative):
                 text = (SCRIPT.parents[2] / relative).read_text(encoding="utf-8")
@@ -609,18 +589,18 @@ def read(server):
                 self.assertEqual(unbounded, IDLE_WAITS[relative])
 
     def test_file_wide_header_alone_would_hide_a_new_wait_the_surface_test_rejects(self) -> None:
-        text = (SCRIPT.parents[2] / ENGINE).read_text(encoding="utf-8")
+        text = (SCRIPT.parents[2] / EFFECTS).read_text(encoding="utf-8")
         self.assertIn("# mobe-unbounded-wait-allow: wait - ", text)
         mutated = text.replace(
-            "            cell.cv.wait()\n",
-            "            cell.cv.wait()\n            cell.cv.wait()\n",
+            "                self._condition.wait()\n",
+            "                self._condition.wait()\n                self._condition.wait()\n",
             1,
         )
         self.assertNotEqual(mutated, text)
-        self.assertNotEqual(_wait_join_surface(mutated), ENGINE_SURFACE)
+        self.assertNotEqual(_wait_join_surface(mutated), EFFECTS_SURFACE)
 
         root = self.tree()
-        path = root / ENGINE
+        path = root / EFFECTS
         path.parent.mkdir(parents=True)
         path.write_text(mutated, encoding="utf-8")
         report = GATE.scan(root, baseline=False)
@@ -637,12 +617,10 @@ def read(server):
         self.assertEqual(report["staleBaseline"], [])
         self.assertEqual(len(report["grandfathered"]), 56)
         headers = {(row["path"], row["method"]): row["matches"] for row in report["headerAllowed"]}
-        self.assertEqual(headers[(ENGINE, "wait")], 1)
-        self.assertEqual(headers[(POOLS, "wait")], 1)
         self.assertEqual(headers[(EFFECTS, "wait")], 1)
         self.assertNotIn((OWN_MEMBER_EFFECTS, "get"), headers)
-        self.assertEqual(len(headers), 14)
-        self.assertEqual(sum(headers.values()), 19)
+        self.assertEqual(len(headers), 12)
+        self.assertEqual(sum(headers.values()), 17)
 
 
 if __name__ == "__main__":

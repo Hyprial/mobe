@@ -26,6 +26,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     FileOps,
     FileStateStore,
     StateStore,
+    CommitNotWritten,
     StateStoreBroken,
 )
 
@@ -41,12 +42,13 @@ class SimulatedCrash(BaseException):
 
 
 class Steps(FileOps):
-    """Counts steps while armed; crashes before step ``crash_at`` (or tears its write)."""
+    """Counts steps while armed; dies before step ``crash_at`` (or tears its write) and stays dead."""
 
     def __init__(self, crash_at: int | None = None, *, torn: bool = False) -> None:
         self.crash_at = crash_at
         self.torn = torn
         self.armed = False
+        self.dead = False
         self.seen: list[str] = []
 
     def _due(self) -> bool:
@@ -55,13 +57,15 @@ class Steps(FileOps):
     def before(self, step: str) -> None:
         if not self.armed:
             return
-        if self._due() and not self.torn:
+        if self.dead or (self._due() and not self.torn):
+            self.dead = True
             raise SimulatedCrash(step)
         self.seen.append(step)
 
     def write(self, fd: int, data: bytes, step: str) -> None:
         if self._due() and self.torn:
             self.seen.append(step)
+            self.dead = True
             os.write(fd, data[: max(1, len(data) // 2)])
             raise SimulatedCrash(step)
         super().write(fd, data, step)
@@ -349,8 +353,9 @@ def test_a_failed_single_append_is_rolled_back_and_the_store_stays_usable(tmp_pa
     delta = space_dir / "meta.delta"
     size = delta.stat().st_size
     ops.failing = {step}
-    with pytest.raises(OSError):
+    with pytest.raises(CommitNotWritten) as caught:
         _commit(store, ("meta", w["meta"].put("acl", "lost")))
+    assert isinstance(caught.value.__cause__, OSError)
     ops.failing = set()
     assert delta.stat().st_size == size
     assert materialize(store.load("meta")) == {"m": {"owner": "alice"}, "t": ""}
@@ -364,8 +369,9 @@ def test_a_failed_append_that_creates_a_document_leaves_no_file(tmp_path: Path) 
     ops = Failing()
     store = FileStateStore.open(space_dir, create=True, ops=ops)
     ops.failing = {"delta.fsync"}
-    with pytest.raises(OSError):
+    with pytest.raises(CommitNotWritten) as caught:
         _commit(store, (DOC_A, Writer(1).put("a", 1)))
+    assert isinstance(caught.value.__cause__, OSError)
     assert list((space_dir / "docs").iterdir()) == []
     assert store.load(DOC_A) is None
 
@@ -397,8 +403,9 @@ def test_a_batch_that_fails_before_it_is_durable_applies_nothing(tmp_path: Path,
     store, w = _base(space_dir, ops)
     before = {doc_id: materialize(store.load(doc_id)) for doc_id in DOCS}
     ops.failing = {step}
-    with pytest.raises(OSError):
+    with pytest.raises(CommitNotWritten) as caught:
         _commit(store, (DOC_A, w[DOC_A].replace_text("x")), ("tree", w["tree"].drop(DOC_B)), deletes=(DOC_B,))
+    assert isinstance(caught.value.__cause__, OSError)
     ops.failing = set()
     assert not (space_dir / "batch.pending").exists()
     assert not (space_dir / "batch.pending.tmp").exists()

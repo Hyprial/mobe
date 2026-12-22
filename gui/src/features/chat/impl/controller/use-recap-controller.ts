@@ -4,6 +4,7 @@
  *   (`feed.blocks.publish`) over live typed recap blocks read from `conversations.history`.
  * - Connection-local overlays keep immediate accepted state and per-block busy/notice feedback until history
  *   refreshes.
+ * - An answered `SUBMIT_OUTCOME_UNKNOWN` (#1550) is an unknown edit, not a refusal: history is read again.
  */
 import { useMemo, useSyncExternalStore } from 'react';
 import { DomainError, methodRefusal } from '../../../../client';
@@ -99,7 +100,7 @@ class RecapSession {
         report('编辑小结', refusal);
         return false;
       }
-      if (error instanceof DomainError) {
+      if (error instanceof DomainError && error.code !== 'SUBMIT_OUTCOME_UNKNOWN') {
         this.patch(blockId, { notice: EDIT_REFUSALS[error.code] ?? '编辑未完成，请稍后重试。' });
         return false;
       }

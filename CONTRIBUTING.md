@@ -14,7 +14,7 @@ uv run --with libcst==1.9.0 pytest tests/
 uv run ruff check .
 ```
 
-daemon 默认且即将唯一的 actor 后端是 native。启动 daemon、运行 daemon 相关测试或 GUI 验收之前，必须先编译
+daemon 只有 native 一个 actor 后端。启动 daemon、运行 daemon 相关测试或 GUI 验收之前，必须先编译
 `mobe._core.actors`；缺少它时 daemon 拒绝启动，不会自动改用别的后端。改动 `crates/` 后重跑第二条命令。
 若已删除扩展而 `uv sync` 不重建，运行 `MOBE_BUILD_NATIVE=1 uv sync --reinstall-package mobe`。
 只改文档或前端展示代码时可以不编译。

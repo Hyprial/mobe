@@ -1,0 +1,251 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "841f0aa314d9f94a469576c70589b322f073998d",
+  "rules": [
+    {
+      "rule_id": "port-agent.member-rename.agent_request",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 64,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/registry_ops.py",
+      "class_name": "_AgentRegistryOpsMixin",
+      "old_name": "_handle_agent",
+      "new_name": "agent_request",
+      "paths": [
+        "src/mobe/core/app/application/actors/agent_start/orchestrator.py",
+        "src/mobe/core/app/application/actors/agents_admin/main_agent/__init__.py",
+        "src/mobe/core/app/application/actors/agents_admin/provider_credential.py",
+        "src/mobe/core/app/application/actors/agents_admin/registry_ops.py",
+        "src/mobe/core/edge/api/request_catalog/agent/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py",
+        "tests/daemon/harnesses/collision/test_admission.py",
+        "tests/daemon/ipc/contracts/agent/admin/support.py",
+        "tests/daemon/ipc/contracts/agent/migration/support.py",
+        "tests/daemon/ipc/contracts/agent/migration/test_migration_specs.py",
+        "tests/daemon/ipc/contracts/agent/naming/test_rename_spec.py",
+        "tests/daemon/ipc/contracts/agent/test_producer_shapes.py",
+        "tests/daemon/ipc/contracts/agent/test_read_specs.py",
+        "tests/daemon/ipc/contracts/agent/test_relations_specs.py",
+        "tests/daemon/ipc/contracts/agent/test_semantic_validation_boundary.py",
+        "tests/daemon/ipc/contracts/setup/test_internal_secret_fence.py",
+        "tests/daemon/ipc/router_only/router_branches.py",
+        "tests/daemon/ipc/router_only/test_router_admission_guard.py",
+        "tests/daemon/organizations/org/test_hosts_org_batch_liveness.py",
+        "tests/daemon/provider_keys/legacy/test_legacy_secret_hook.py",
+        "tests/daemon/squire/retirement/test_no_squire_special_cases.py",
+        "tests/integration/provider_keys/flows.py",
+        "tests/integration/provider_keys/test_legacy_adapter.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.create_agent_with_default",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/provider_credential.py",
+      "class_name": "_AgentProviderMixin",
+      "old_name": "_handle_agent_create_with_default",
+      "new_name": "create_agent_with_default",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/provider_credential.py",
+        "src/mobe/core/edge/api/request_catalog/agent/lifecycle.py",
+        "tests/daemon/ipc/contracts/agent/inventory/test_stop_create_inventory.py",
+        "tests/daemon/ipc/contracts/agent/test_lifecycle_specs.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.agent_credential_request",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/provider_credential.py",
+      "class_name": "_AgentProviderMixin",
+      "old_name": "_handle_agent_provider_request",
+      "new_name": "agent_credential_request",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/provider_credential.py",
+        "src/mobe/core/edge/api/request_catalog/agent/provider.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.agent_migration_request",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 10,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/migration.py",
+      "class_name": "_AgentMigrationMixin",
+      "old_name": "_handle_agent_migration",
+      "new_name": "agent_migration_request",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/migration.py",
+        "src/mobe/core/app/application/actors/agents_admin/registry_ops.py",
+        "src/mobe/core/edge/api/request_catalog/agent/migration/bindings.py",
+        "tests/daemon/ipc/contracts/agent/migration/support.py",
+        "tests/daemon/ipc/contracts/agent/migration/test_migration_specs.py",
+        "tests/daemon/ipc/router_only/router_branches.py",
+        "tests/daemon/ipc/router_only/test_router_admission_guard.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.attach_agent",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_attach_agent",
+      "new_name": "attach_agent",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/agent/attach/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.detach_agent",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_detach_agent",
+      "new_name": "detach_agent",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/agent/attach/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.agent_cell_get",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_agent_cell_get",
+      "new_name": "agent_cell_get",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/main_agent/reset.py",
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/agent/cell/__init__.py",
+        "tests/daemon/application/cell_admin/test_service.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.agent_cell_update",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_agent_cell_update",
+      "new_name": "agent_cell_update",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/main_agent/reset.py",
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/agent/cell/__init__.py",
+        "tests/daemon/application/cell_admin/test_service.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.start_agent",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agent_start/__init__.py",
+      "class_name": "_AgentStartMixin",
+      "old_name": "_ipc_agent_start",
+      "new_name": "start_agent",
+      "paths": [
+        "src/mobe/core/app/application/actors/agent_start/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/agent/start.py",
+        "tests/daemon/application/actors/model_binding/test_admission.py",
+        "tests/daemon/application/actors/model_binding/test_launch.py",
+        "tests/daemon/ipc/contracts/agent/inventory/enumeration.py",
+        "tests/daemon/ipc/contracts/agent/test_agent_start_walk.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.agent_tui_attach",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 15,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agent_start/__init__.py",
+      "class_name": "_AgentStartMixin",
+      "old_name": "_ipc_agent_tui_attach",
+      "new_name": "agent_tui_attach",
+      "paths": [
+        "src/mobe/core/app/application/actors/agent_start/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/agent/tui/__init__.py",
+        "tests/daemon/harnesses/interactive/member_channel/test_attach_catalog.py",
+        "tests/daemon/harnesses/interactive/recovery/test_codex_pair.py",
+        "tests/daemon/harnesses/interactive/recovery/test_daemon_members.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.lifecycle_down",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 16,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/lifecycle_ops.py",
+      "class_name": "_LifecycleOpsMixin",
+      "old_name": "_ipc_down",
+      "new_name": "lifecycle_down",
+      "paths": [
+        "src/mobe/core/app/application/actors/lifecycle_ops.py",
+        "src/mobe/core/app/composition/cells/own_member/effects.py",
+        "src/mobe/core/edge/api/request_catalog/agent/lifecycle.py",
+        "src/mobe/core/edge/api/request_catalog/maintenance/controls.py",
+        "tests/daemon/harnesses/collision/test_recovery.py",
+        "tests/daemon/ipc/contracts/agent/inventory/enumeration.py",
+        "tests/daemon/ipc/contracts/agent/inventory/test_stop_create_inventory.py",
+        "tests/daemon/ipc/contracts/agent/test_lifecycle_specs.py",
+        "tests/daemon/ipc/contracts/maintenance/maintenance_controls/support.py",
+        "tests/daemon/ipc/contracts/maintenance/maintenance_controls/test_down_call_paths.py",
+        "tests/daemon/ipc/contracts/maintenance/maintenance_controls/test_down_selectors.py"
+      ]
+    },
+    {
+      "rule_id": "port-agent.member-rename.agent_status_json",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 12,
+      "reason": "Rename DaemonApplication agent-domain members to public AgentPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_registry.py",
+      "class_name": "_AgentsRegistryMixin",
+      "old_name": "_agent_status_json",
+      "new_name": "agent_status_json",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/registry_ops.py",
+        "src/mobe/core/app/application/actors/agents_registry.py",
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/agent/rename.py",
+        "tests/daemon/cells/observability/publication/test_publication.py",
+        "tests/daemon/ipc/contracts/agent/test_producer_shapes.py"
+      ]
+    }
+  ]
+}

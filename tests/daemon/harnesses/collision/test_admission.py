@@ -98,7 +98,7 @@ def test_agent_create_start_refuse_configured_stopped_adapter(tmp_path, method):
     )
     params = {"name": "sprite", "provider": "pi", "owner": "visitor", "headless": True}
     handler = (_LifecycleOpsMixin._ipc_lifecycle_start if method == "lifecycle.start"
-               else _AgentRegistryOpsMixin._handle_agent)
+               else _AgentRegistryOpsMixin.agent_request)
     with pytest.raises(DaemonRequestError, match="sprite-feishu") as error:
         handler(app, method, params)
     assert error.value.code == "INVALID_ARGUMENT"

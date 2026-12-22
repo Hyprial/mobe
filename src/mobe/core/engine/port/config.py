@@ -5,10 +5,11 @@
 #   for the native backend without changing this public shape.
 # - A missing event_sink keeps the structural log sink the ABI adapter owns.
 # - Backend selection is read from MOBE_ACTOR_BACKEND at each engine
-#   construction, never cached. An absent variable means the shipped default
-#   (native); an empty or unknown value is a configuration error, not a reason
-#   to fall back. The native loader reports a missing or foreign extension with
-#   ActorBackendUnavailableError, which also must never fall back.
+#   construction, never cached. native is the only backend: an absent variable
+#   or ``native`` selects it, and every other value, including the empty string
+#   and the names of removed backends, is a configuration error. The native
+#   loader reports a missing or foreign extension with
+#   ActorBackendUnavailableError. Neither error falls back (#1676).
 from __future__ import annotations
 
 import os
@@ -23,8 +24,7 @@ from mobe.kernel.impl.facts.cost_counters import (
 )
 
 ACTOR_BACKEND_ENV = "MOBE_ACTOR_BACKEND"
-DEFAULT_ACTOR_BACKEND = "native"
-ACTOR_BACKENDS = ("reference-abi", "native")
+NATIVE_BACKEND = "native"
 
 
 class UnknownActorBackendError(ValueError):
@@ -38,18 +38,16 @@ class ActorBackendUnavailableError(RuntimeError):
 def selected_actor_backend(
     environ: Mapping[str, str] | None = None,
 ) -> str:
-    """Return the configured backend name, defaulting only when unset."""
+    """Return ``native``; refuse any other configured value."""
 
     source = os.environ if environ is None else environ
     raw = source.get(ACTOR_BACKEND_ENV)
-    if raw is None:
-        return DEFAULT_ACTOR_BACKEND
-    if raw not in ACTOR_BACKENDS:
-        choices = ", ".join(ACTOR_BACKENDS)
-        raise UnknownActorBackendError(
-            f"{ACTOR_BACKEND_ENV}={raw!r} is not one of {choices}"
-        )
-    return raw
+    if raw is None or raw == NATIVE_BACKEND:
+        return NATIVE_BACKEND
+    raise UnknownActorBackendError(
+        f"{ACTOR_BACKEND_ENV}={raw!r} is not supported: native is the only actor "
+        f"backend; unset {ACTOR_BACKEND_ENV}"
+    )
 
 
 @dataclass(frozen=True, slots=True)

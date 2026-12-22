@@ -55,13 +55,13 @@ Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
   modules; a new code literal on the forward launch walk fails the guard
   until declared or excluded with a recorded reason.
 - B2-3: the ``agent.start`` binding applies the single legacy ``agent.*``
-  translation (``call_with_legacy_agent_errors``) around ``_ipc_agent_start``
+  translation (``call_with_legacy_agent_errors``) around ``start_agent``
   so a direct agent-domain call (``native_actor``, ``agents.get/require``,
   workspace resolution) surfaces as ``DaemonRequestError`` with the domain
   code instead of leaking a raw ``InvalidAgentNameError`` — the same boundary
   fix revBc round 2 (Bc-2) applied to ``agent.create``.  Codes outside the
   declared set still surface as the registry's ``DAEMON_ERROR`` replacement.
-- B2-2 belongs to ``DaemonApplication._ipc_agent_start`` (see the decision
+- B2-2 belongs to ``DaemonApplication.start_agent`` (see the decision
   record there): every start — fresh and existing — routes through the
   registered ``agent.create`` authority before the lifecycle attempt.
 """
@@ -72,6 +72,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.identity import AgentAlreadyRunning, AgentError
 from mobe.kernel import (
     HttpBinding,
@@ -465,14 +466,14 @@ AGENT_START_SPEC = MethodSpec(
 
 
 def agent_start(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
     from .entity import call_with_legacy_agent_errors
 
-    return call_with_legacy_agent_errors(lambda: app._ipc_agent_start(dict(params)))
+    return call_with_legacy_agent_errors(lambda: app.start_agent(dict(params)))
 
 
 def _start_param_error(error: Any, params: Mapping[str, Any]) -> str:

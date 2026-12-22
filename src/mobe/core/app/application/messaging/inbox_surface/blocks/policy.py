@@ -35,7 +35,7 @@ from mobe.kernel import (
 )
 
 from ...subscription import notify_history
-from ..groups import member_id_of, owner_member_id, read_group_for_blocks
+from ..groups import member_id_of, owner_member_id, read_group_for_blocks, write_refused
 from ..history import conversation_authority, conversation_subject, direct_block_sources
 
 _B32 = frozenset("abcdefghijklmnopqrstuvwxyz234567")
@@ -162,8 +162,8 @@ def mutate_overlay(
         ]
         other_overlays = merge_overlays(other_sets) if other_sets else EMPTY_OVERLAYS
         update_blocks(fs, space, conversation_id, make_change(other_overlays))
-    except (RecordUnavailable, StorageError):
-        raise _block_unavailable() from None
+    except (RecordUnavailable, StorageError) as error:
+        raise write_refused(error, _block_unavailable()) from None
     notify_history(app, conversation_id, reset=True)
 
 

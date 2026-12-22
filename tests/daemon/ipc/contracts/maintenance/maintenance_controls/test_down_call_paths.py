@@ -177,7 +177,7 @@ def test_membership_effect_own_down_stop_and_restart_keep_intent_paths(
         member=agent.uri,
     )
     events: list[tuple[str, Any]] = []
-    real_down = app._ipc_down
+    real_down = app.lifecycle_down
 
     def recorded_down(params: dict[str, Any], *, keep_intent: bool = False) -> Any:
         events.append(("down", dict(params), keep_intent))
@@ -189,7 +189,7 @@ def test_membership_effect_own_down_stop_and_restart_keep_intent_paths(
         seed_headless_agent(app, "claude", "foo")
         return {"ok": True}
 
-    monkeypatch.setattr(app, "_ipc_down", recorded_down)
+    monkeypatch.setattr(app, "lifecycle_down", recorded_down)
     monkeypatch.setattr(app, "_ipc_lifecycle_start", fake_start)
 
     try:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import json
 from types import SimpleNamespace
 
@@ -87,7 +88,7 @@ class FakeFeedApp(_FeedMixin):
 
 def build_demo_app():
     app = FakeFeedApp()
-    fs = LocalOrgFs(author=OWNER_ID, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER_ID, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     app._conversation_placement = OwnerHomePlacement(app, fs=fs)
     space = app._conversation_placement.write_space(OWNER_ID)
     fs.create_space(ORG_EMPTY)

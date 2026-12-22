@@ -71,7 +71,8 @@ class TitleEdit {
       this.set({ phase: 'unknown' });
     } catch (error) {
       const unavailable = methodRefusal(error);
-      if (!unavailable && error instanceof ClientError && (error.dispatch === 'unknown' || error.code === 'DAEMON_UNAVAILABLE')) {
+      if (!unavailable && error instanceof ClientError && (error.dispatch === 'unknown'
+        || error.code === 'DAEMON_UNAVAILABLE' || error.code === 'SUBMIT_OUTCOME_UNKNOWN')) {
         this.set({ phase: 'unknown' });
       } else if (unavailable || (error instanceof ClientError && error.dispatch === 'not-dispatched')) {
         this.set(reconfirm ? { phase: 'unknown' } : { phase: 'idle', intent: null });

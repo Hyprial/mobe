@@ -18,7 +18,7 @@ that mention them supersede the older "no display name" notes.
 
 | CLI | Method | Read/write | Retry | HTTP | Legal empty/unconfigured | Handler path |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mobe agent list` | `agent.list` | read | `safe` | projected | yes: `agents: []` with a reason | existing agent handler (`app._handle_agent`) |
+| `mobe agent list` | `agent.list` | read | `safe` | projected | yes: `agents: []` with a reason | existing agent handler (`app.agent_request`) |
 | `mobe agent secret ls` | `agent.secret.list` | read | `safe` | projected | yes: `grants: []` with a reason | existing agent handler |
 | `mobe agent provider default` | `agent.provider.default` | mixed read/write (`--clear`) | `never` | projected | yes: `provider: null` (unconfigured) | existing provider handler |
 | `mobe agent provider login` | `agent.provider.login` | write | `never` | projected | no: the write returns receipts or fails; must state the reason | existing provider handler |

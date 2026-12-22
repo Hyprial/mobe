@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -97,7 +98,7 @@ class _OrgApp:
         })
         self.node_id = node_id
         self._runtime = runtime or SimpleNamespace(
-            facade=LocalOrgFs(author=f"user:{owner}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+            facade=LocalOrgFs(author=f"user:{owner}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         )
         self._owns_orgfs = runtime is None
         self._forwarding_supervisor = sidecar or FakeMembershipSidecar(
@@ -110,7 +111,7 @@ class _OrgApp:
         )
         self._forwarding_supervisor.endpoints = lambda: None
         self._actor_hosts = ActorHostRegistry()
-        self.agents = SimpleNamespace(list=lambda: ())
+        self.agents = SimpleNamespace(list=lambda: (), agent_set_revision=lambda: 0)
         self.events: list[tuple[str, str, dict[str, Any]]] = []
         write_device_record(
             self.mobe_home,
@@ -292,7 +293,7 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
     )
     discarded: list[str] = []
     bob_runtime = SimpleNamespace(
-        facade=LocalOrgFs(author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)),
+        facade=LocalOrgFs(author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)),
         discard_member_replicas=lambda org, *args, **kwargs: discarded.append(org),
     )
     bob_app = _OrgApp(
@@ -380,7 +381,7 @@ def joined_org(tmp_path: Path):
         tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID, node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
-    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     bob_app = _OrgApp(
         tmp_path, owner=BOB_OWNER, user_id=BOB_UID, node_id="node-b",
         device_uid=BOB_DEVICE_UID, runtime=runtime,
@@ -556,7 +557,7 @@ def test_roster_uses_active_directory_members(joined_org, monkeypatch: pytest.Mo
 
 
 def test_roster_reads_bound_space_when_another_space_has_the_same_name() -> None:
-    fs = LocalOrgFs(author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     org = org_key("acme")
     other = fs.create_space(org)
     fs.invite(other.space_id, f"user:{BOB_OWNER}")

@@ -24,7 +24,7 @@ import time
 from pycrdt import Doc, Map
 
 from ..conftest import space_path, StoreFactory, assert_same_cost, build_space
-from ..fsprobe import FsProbe, fsync_disabled
+from ..fsprobe import FsProbe, fsync_disabled, syncs_only_the_space
 from ..reference_store import Batch, document_stem
 from ..synthetic import content_update, content_updates, edit_tree_row, synthetic_meta_doc, synthetic_tree_doc
 
@@ -112,7 +112,7 @@ def test_open_commit_batch_and_compaction_at_25k_documents(
     open_cost = probe.summary()
     assert probe.bytes_read <= record["tree_state_bytes"] + (space_dir / "meta.state").stat().st_size + 64 * 1024
     assert not any(path.startswith("docs") for path in probe.files_opened)
-    assert probe.bytes_written == 0 and probe.fsyncs == 0
+    assert probe.bytes_written == 0 and syncs_only_the_space(probe)
     record["open_cost_counts"] = open_cost
 
     with _Timer(record, "apply_tree_update_to_a_document"):

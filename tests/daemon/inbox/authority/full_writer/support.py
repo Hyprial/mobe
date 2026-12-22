@@ -10,10 +10,8 @@ import pytest
 
 from mobe.kernel import (
     ActorCell,
-    ActorEngineConfig,
     ActorHost,
     ActorSpec,
-    create_actor_host,
 )
 from mobe.core.engine import (
     STATE_AUTHORITY,
@@ -36,7 +34,7 @@ from mobe.core.domain.messaging.inbox.actor import (
 from mobe.core.domain.messaging.inbox.contracts.ports import (
     BoolMutationCompleted,
 )
-from tests.support.actor_hosts import InterceptingHost
+from tests.support.actor_hosts import InterceptingHost, new_actor_host
 
 
 class _Events:
@@ -187,19 +185,17 @@ def _wait_until(predicate: object, timeout: float | None = None) -> None:
 
 
 def _build_host(*, max_restarts: int = 3) -> ActorHost:
-    return create_actor_host(
-        ActorEngineConfig(
-            policies={
-                STATE_AUTHORITY: SupervisionPolicy(
-                    max_restarts=max_restarts,
-                    restart_window=10.0,
-                    base_backoff=0.0,
-                    max_backoff=0.0,
-                    jitter_ratio=0.0,
-                )
-            },
-            random_source=lambda: 0.5,
-        )
+    return new_actor_host(
+        policies={
+            STATE_AUTHORITY: SupervisionPolicy(
+                max_restarts=max_restarts,
+                restart_window=10.0,
+                base_backoff=0.0,
+                max_backoff=0.0,
+                jitter_ratio=0.0,
+            )
+        },
+        random_source=lambda: 0.5,
     )
 
 
