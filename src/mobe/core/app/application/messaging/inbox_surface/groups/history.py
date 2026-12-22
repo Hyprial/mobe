@@ -53,6 +53,7 @@ from mobe.core.domain.messaging.interface import (
     RecordUnavailable,
     ViewerState,
     apply_block_overlay,
+    after_save,
     recap_fields,
 )
 
@@ -271,11 +272,14 @@ def group_read_state(app: Any, method: str, params: dict[str, Any], trusted_orig
                                      {"conversationId": cid, "messageId": mid})
 
         personal.mark_read(viewer, eligible)
-        result = _unread_item(app, cid, personal.read(viewer))
-        del result["preview"]
+        with after_save():
+            result = _unread_item(app, cid, personal.read(viewer))
+            del result["preview"]
         return result
     except (StorageError, RecordUnavailable, OSError) as error:
-        raise write_refused(error, _unavailable()) from None
+        if method == "conversations.read.mark":
+            raise write_refused(error, _unavailable()) from None
+        raise _unavailable() from error
 
 
 __all__ = ["group_history", "group_read_state"]

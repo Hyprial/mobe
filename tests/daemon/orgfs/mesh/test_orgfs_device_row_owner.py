@@ -2,7 +2,7 @@
 # - Phase D T1: rewritten onto the state host.  The replicas are the in-memory
 #   org of ``device_rows/support`` (owner, Alice, Bob); honest writes go
 #   through the directory store or the shared daemon endpoint
-#   (``DaemonApplication._handle_orgfs``), updates no honest node produces are
+#   (``DaemonApplication.dispatch_orgfs``), updates no honest node produces are
 #   C2 forgeries delivered through ``SyncHost.apply_remote`` on every receiver.
 # - Design §3.4: a member's local write to a path it does not own is
 #   ``protected-path`` (was ``not-a-member``); §3.6: receivers reject the same
@@ -85,13 +85,13 @@ def _daemon(org: Org, user: str) -> DaemonApplication:
 
 def _request_code(org: Org, user: str, method: str, params: dict[str, Any]) -> str:
     with pytest.raises(DaemonRequestError) as refused:
-        _daemon(org, user)._handle_orgfs(method, params)
+        _daemon(org, user).dispatch_orgfs(method, params)
     return refused.value.code
 
 
 def _read(org: Org, user: str, path: str) -> str:
     return str(
-        _daemon(org, user)._handle_orgfs(
+        _daemon(org, user).dispatch_orgfs(
             "orgfs.read", {"spaceId": org.space_id, "node": path}
         )["text"]
     )
@@ -389,7 +389,7 @@ def test_deterministic_device_admission_converges_in_both_arrival_orders(org: Or
     expected = record_text(row)
     frames = org.capture(
         ALICE,
-        lambda: _daemon(org, ALICE)._handle_orgfs(
+        lambda: _daemon(org, ALICE).dispatch_orgfs(
             "orgfs.write", {"spaceId": space_id, "path": path, "text": expected}
         ),
     )
@@ -459,7 +459,7 @@ def test_org_meta_is_owner_only_on_every_replica(org: Org) -> None:
     member_write = {"spaceId": space_id, "path": path, "text": '{"state":"deleted"}'}
 
     assert _request_code(org, BOB, "orgfs.write", member_write) == "protected-path"
-    _daemon(org, OWNER)._handle_orgfs(
+    _daemon(org, OWNER).dispatch_orgfs(
         "orgfs.write", {"spaceId": space_id, "path": path, "text": owner_text}
     )
     org.deliver()

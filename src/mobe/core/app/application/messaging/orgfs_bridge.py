@@ -346,6 +346,7 @@ class _OrgFsBridgeMixin:
                 ),
                 actor_host=self._actor_hosts.host_for("orgfs"),
                 on_remote_document=self._notify_replicated_history,
+                scheduler=getattr(self, "_maintenance_scheduler", None),
                 path_rules=CELL_PATH_RULES,
             )
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
@@ -353,6 +354,17 @@ class _OrgFsBridgeMixin:
                 log=self._orgfs_runtime.logger,
             ))
         return self._orgfs_runtime
+
+    def _bind_orgfs_transport(self, transport: Any, **presence: Any) -> None:
+        from mobe.core.app.application.messaging.orgfs_binding import registration_room, spaces_bound_first
+
+        runtime = self._require_orgfs_runtime()
+        runtime.bind_transport(
+            transport,
+            registration_room=registration_room(transport),
+            bind_first=lambda: spaces_bound_first(runtime.facade),
+            **presence,
+        )
 
     def resolve_cell_runtime(self) -> Any:
         from mobe.core.app.composition.cells import cell_runtime
@@ -439,7 +451,7 @@ class _OrgFsBridgeMixin:
             )
         return self._org_context_bridge
 
-    def _handle_orgfs(
+    def dispatch_orgfs(
         self, method: str, params: JsonObject, *, trusted_origin: str | None = None
     ) -> Any:
         from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -850,6 +862,6 @@ class _OrgFsBridgeMixin:
     def _ipc_orgfs(
         self, method, params, _trusted_message_origin: str | None = None
     ) -> Any:
-        return self._handle_orgfs(
+        return self.dispatch_orgfs(
             method, params, trusted_origin=_trusted_message_origin
         )

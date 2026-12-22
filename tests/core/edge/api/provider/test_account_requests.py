@@ -198,7 +198,7 @@ def test_provider_catalog_spec_migration_and_examples():
     assert spec.http_exposed is True
     assert spec.http_binding == HttpBinding(IdentityBinding("none"))
     assert spec.params_schema["additionalProperties"] is False
-    assert set(spec.params_schema["properties"]) == {"includeDirectory"}
+    assert set(spec.params_schema["properties"]) == {"includeDirectory", "connectOnly"}
     assert not spec.params_schema["required"]
     assert "directory" in spec.result_schema["properties"]
     assert spec.result_schema["additionalProperties"] is False
@@ -210,7 +210,7 @@ def test_provider_catalog_spec_migration_and_examples():
     callback_props = METHOD_REGISTRY.get("user.provider.login.callback").spec.params_schema["properties"]
     assert callback_props["callbackUrl"]["writeOnly"] is True
     list_spec = METHOD_REGISTRY.get("user.provider.list").spec
-    assert set(list_spec.params_schema["properties"]) == {"provider"}
+    assert set(list_spec.params_schema["properties"]) == {"provider", "connectOnly"}
     assert set(list_spec.result_schema["properties"]) == {"providers"}
     provider = list_spec.result_schema["properties"]["providers"]["items"]
     assert "icon" not in provider["required"]

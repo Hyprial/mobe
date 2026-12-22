@@ -12,14 +12,13 @@ archived), so this is the single seam every caller goes through instead of an
 (``scripts/ci/check_windows_portability.py`` rule W007 keeps new pairs out).
 
 The capability test is the open itself: when the directory cannot be opened
-for reading, there is nothing to flush and the call is a no-op.  A failure of
-the flush itself is a real I/O error and propagates; so does a missing
-directory.
-
-Known trade-off: on POSIX a directory the caller may write but not read (mode
-``0o300``) also raises ``PermissionError`` here, so its entries are not flushed
-and the call returns False instead of failing.  Callers that must know whether
-the rename reached the disk check the return value.
+for reading, there is nothing to flush and the default call is a no-op.  A
+failure of the flush itself is a real I/O error and propagates; so does a
+missing directory.  Callers that require directory flushing can pass
+``require_directory_capability=True``.  On systems exposing ``O_DIRECTORY``, a
+permission refusal then propagates as an I/O error.  Systems without
+``O_DIRECTORY`` retain the no-op result because directory-open capability is
+absent.
 """
 
 from __future__ import annotations
@@ -31,18 +30,23 @@ import sys
 from pathlib import Path
 
 
-def fsync_directory(path: str | os.PathLike[str]) -> bool:
+def fsync_directory(
+    path: str | os.PathLike[str], *, require_directory_capability: bool = False
+) -> bool:
     """Flush ``path``'s directory entries where the OS supports it.
 
     Returns True when a flush was performed and False when the platform cannot
-    open a directory for reading (the capability is absent).  Never branches on
-    the platform name.
+    open a directory for reading (the capability is absent).  Callers that
+    require this capability get the original permission error on systems that
+    expose ``O_DIRECTORY``.  Never branches on the platform name.
     """
 
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     try:
         descriptor = os.open(Path(path), flags)
     except PermissionError:
+        if require_directory_capability and hasattr(os, "O_DIRECTORY"):
+            raise
         return False
     try:
         os.fsync(descriptor)

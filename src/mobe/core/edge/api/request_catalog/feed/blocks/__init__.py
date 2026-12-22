@@ -44,10 +44,15 @@ from ...daemon.declared import (
     STRING,
     UNAVAILABLE_ERROR,
     domain_error,
+    outcome_unknown_error,
     nullable,
     obj,
     page,
     text,
+)
+
+FEED_OUTCOME_UNKNOWN_ERROR = outcome_unknown_error(
+    "the feed write may or may not be saved; read the block state before writing again"
 )
 
 OWNER = "daemon.feed"
@@ -138,7 +143,7 @@ def _live_spec(
         owner=OWNER,
         params_schema=params,
         result_schema=result,
-        errors=(*_COMMON, *errors),
+        errors=(*_COMMON, *errors, *((FEED_OUTCOME_UNKNOWN_ERROR,) if mutates else ())),
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
@@ -183,6 +188,7 @@ PUBLISH_SPEC = MethodSpec(
         BLOCK_NOT_FOUND_ERROR,
         NOT_AUTHORIZED,
         BLOCK_NOT_PUBLISHABLE_ERROR,
+        FEED_OUTCOME_UNKNOWN_ERROR,
         UNAVAILABLE_ERROR,
     ),
     mode="unary",

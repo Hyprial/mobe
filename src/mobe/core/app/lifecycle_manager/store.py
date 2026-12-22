@@ -8,9 +8,11 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from mobe.kernel import StateDatabase
 from mobe.kernel  import (
     MutationProvenance,
@@ -40,6 +42,53 @@ class _LifecycleReservation:
     operation: LifecycleOperation
     state: LifecycleState
     request_digest: str
+
+
+class _ReservationRowMissing(KeyError):
+    """The query succeeded and found no committed reservation row."""
+
+
+class _ReservationTiming:
+    """Per-submit timestamps. Each stage is recorded by the thread that enters it."""
+
+    def __init__(self) -> None:
+        self.admission_ms = 0
+        self._stages: dict[str, int] = {}
+
+    def mark(self, stage: str) -> None:
+        self._stages[stage] = time.monotonic_ns()
+
+    def log_fields(self) -> dict[str, object]:
+        """Report completed durations and elapsed time in the current stage."""
+
+        stages = list(self._stages.copy().items())
+        ends = [started for _, started in stages[1:]] + [time.monotonic_ns()]
+        elapsed = {
+            stage: (end - started) // 1_000_000
+            for (stage, started), end in zip(stages, ends, strict=True)
+        }
+        return {
+            "reservationStage": stages[-1][0],
+            "reservationTimingsMs": {"admission": self.admission_ms, **elapsed},
+        }
+
+
+_reservation_timing: ContextVar[_ReservationTiming | None] = ContextVar(
+    "lifecycle_reservation_timing", default=None,
+)
+
+
+def _current_reservation_timing() -> _ReservationTiming | None:
+    return _reservation_timing.get()
+
+
+@contextmanager
+def _track_reservation(timing: _ReservationTiming | None) -> Iterator[None]:
+    token = _reservation_timing.set(timing)
+    try:
+        yield
+    finally:
+        _reservation_timing.reset(token)
 
 
 def _reservation_digest(payload: str) -> str:
@@ -225,7 +274,12 @@ class _LifecycleStore:
     def reserve(self, operation: LifecycleOperation) -> tuple[bool, LifecycleState]:
         payload = _operation_json(operation)
         digest = _reservation_digest(payload)
-        with self._state_db.transaction() as db:
+        timing = _current_reservation_timing()
+        transaction = (
+            self._state_db.transaction(mark_stage=timing.mark)
+            if timing is not None else self._state_db.transaction()
+        )
+        with transaction as db:
             row = db.execute(
                 "SELECT request_digest, state FROM lifecycle_operations WHERE operation_id = ?",
                 (operation.operation_id,),
@@ -342,7 +396,7 @@ class _LifecycleStore:
                 (operation_id,),
             ).fetchone()
         if row is None:
-            raise KeyError(operation_id)
+            raise _ReservationRowMissing(operation_id)
         return _LifecycleReservation(
             _operation_from_json(str(row[0])), LifecycleState(str(row[1])), str(row[2]),
         )

@@ -9,6 +9,12 @@ from typing import Any
 from mobe.core.edge.api.ports import IdentityPort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...daemon.declared import outcome_unknown_error
+
+DEVICE_OUTCOME_UNKNOWN_ERROR = outcome_unknown_error(
+    "the device write may or may not be saved; read device state before writing again"
+)
+
 
 def _object(properties, *, optional=()):
     return {"type": "object", "properties": properties, "required": sorted(properties.keys() - optional), "additionalProperties": False}
@@ -34,12 +40,15 @@ def _spec(name, mutates, parameters, result=_STATE, *, optional=()):
         idempotency=IdempotencySpec(mode=retry, scope="owner-home-device"),
         params_schema=_object(parameters, optional=optional),
         result_schema=_object(result),
-        errors=tuple(MethodError(code=code, description=message) for code, message in (
-            (ipc_errors.CALLER_NOT_AUTHORIZED, "A current bound owner login is required."),
-            (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The request did not arrive over this home's local IPC socket."),
-            (ipc_errors.INVALID_ARGUMENT, "The signed device event or its subject is invalid."),
-            (ipc_errors.DAEMON_UNAVAILABLE, "The owner-home device history could not be confirmed."),
-        )),
+        errors=(
+            *(MethodError(code=code, description=message) for code, message in (
+                (ipc_errors.CALLER_NOT_AUTHORIZED, "A current bound owner login is required."),
+                (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The request did not arrive over this home's local IPC socket."),
+                (ipc_errors.INVALID_ARGUMENT, "The signed device event or its subject is invalid."),
+                (ipc_errors.DAEMON_UNAVAILABLE, "The owner-home device history could not be confirmed."),
+            )),
+            *((DEVICE_OUTCOME_UNKNOWN_ERROR,) if mutates and name in {"user.device.approve", "user.device.registerLocal"} else ()),
+        ),
     )
 
 

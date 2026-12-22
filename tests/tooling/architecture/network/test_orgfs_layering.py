@@ -1,0 +1,124 @@
+from pathlib import Path
+import subprocess
+import sys
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+PY = 'src/mobe/core/app/client.py'
+GO = 'sidecar/mobe-tailcat/internal/membership/runtime.go'
+WIRE = 'src/mobe/core/edge/services/forwarding/membership/wire.py'
+CALL = 'def read(port):\n    port.fetch_dm_roster(target)\n'
+GO_CALL = 'package p\nfunc issue() { m.publishDMRoster(ctx, r, peer) }\n'
+
+def snapshot(root):
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+    git('init', '-q')
+    git('add', '-A')
+    return git('-c', 'user.email=test@example.invalid', '-c', 'user.name=fixture', 'commit-tree', git('write-tree'), '-m', 'base')
+
+def check(root, base, code=0):
+    result = subprocess.run([sys.executable, ROOT / 'scripts/ci/check_orgfs_layering.py', '--root', root,
+                             '--base-ref', base, '--list'], text=True, capture_output=True)
+    output = result.stdout + result.stderr
+    assert result.returncode == code and ('added=0', 'added ', 'scan failed')[code] in output, output
+    return output
+
+@pytest.fixture
+def tree(tmp_path):
+    for name in (PY, WIRE, 'src/mobe/core/edge/services/tailnet/lifecycle/service.py', GO,
+                 *(f'sidecar/mobe-tailcat/internal/{p}.go' for p in ['membership/operations', 'serve/serve', 'engine/clients'])):
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text({PY: CALL, GO: GO_CALL}.get(name, 'package p\n' if name.endswith('.go') else 'pass\n'))
+    return tmp_path, snapshot(tmp_path)
+
+def test_live():
+    out = check(ROOT, subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip())
+    assert all(name in out for name in ['fetch_dm_roster', 'ServeControl', 'dm-roster-read'])
+
+def test_network(tree):
+    root, base = tree
+    (root / PY).write_text('\n' + CALL + '''def network(sidecar: SidecarRpc, http):
+    sidecar.request('status', {})
+    sidecar.membership_request('map-peer', {})
+    sidecar.request('dm-seal', {})
+    other = http.read
+    other(target)
+    http.request(config(), {})
+''')
+    (root / WIRE).write_text('self._send({"op": "status"})')
+    worker = root / 'src/mobe/core/edge/adapters/platform/worker/daemon_link.py'
+    worker.parent.mkdir(parents=True)
+    worker.write_text('self._send(build_control_frame(payload))\nframe = build_control_frame(payload)\nself._send(frame)')
+    (root / GO).write_text(GO_CALL + 'func net() { r.Op = "status"; map[string]func(){"map-peer":run}[r.Op](); '
+                           'm.exchange(ctx, pin, Request{Op: "roster-fetch"}, self) }')
+    check(root, base)
+
+@pytest.mark.parametrize('path,code', [
+    (PY, CALL.replace('port.fetch', 'for target in targets: port.fetch')),
+    (PY, 'def f(sidecar: SidecarRpc): sidecar.request(config(), {})'),
+    (PY, 'client = SidecarRpc(); client.request(action, {})'),
+    (PY, 'op = "status"\nif flag: op = config()\nrpc.request(op, {})'),
+    (PY, 'port.membership_request("new-business", {})'),
+    (WIRE, 'port._send({"op": "new-business"})'), (WIRE, 'port._send(config())'), (WIRE, 'self._send(frame)'),
+    (PY, 'def f(port): reader = port.fetch_dm_roster; reader(target)'),
+    (PY, CALL.replace('read(', 'moved(')), (PY, CALL.replace('target', 'other')),
+    (PY, CALL.replace('port.fetch', 'if ok: port.fetch')),
+    (PY, 'def read(port):\n    if port.fetch_dm_roster(target): pass'),
+    (GO, 'package p\nfunc issue() { if m.publishDMRoster(ctx, r, peer) { run() } }'),
+    (GO, GO_CALL.replace('m.publish', 'if ok { m.publish').replace(' }', ' } }')),
+    (GO, 'package p\nfunc x(){ r.Op = "new-business" }'),
+    (GO, 'package p\nfunc x(){ map[string]func(){"new-business": run}[r.Op]() }'),
+    (GO, 'package p\nfunc x(){ handlers[r.Op]() }'),
+    (GO, GO_CALL.replace('m.publish', 'for { m.publish').replace(' }', ' } }')),
+    (GO, 'package p\nfunc x(){ op := "status"; if flag { op = config() }; m.exchange(ctx,pin,Request{Op:op},s) }'),
+    (GO, 'package p\nfunc x(){ switch r.Op { case "new-business": run() } }'),
+    (GO, 'package p\nfunc x(){ client.DialTCPPort(ctx, port) }'),
+])
+def test_new_site(tree, path, code):
+    root, base = tree
+    (root / path).write_text(code)
+    output = check(root, base, 1)
+    if 'config()' in code:
+        assert '<dynamic>' in output
+
+def test_prune(tree):
+    root, _ = tree
+    file = root / WIRE
+    header = 'def _reply_to_admission_read(self):\n'
+    roster = 'description = self._dm_roster_source(query)\n'
+    before = header + '    if roster: ' + roster + '    else: description = self._admission_source(params)\n'
+    file.write_text(before)
+    base = snapshot(root)
+    after = header + '    ' + roster
+    file.write_text(after)
+    check(root, base)
+    reduced = snapshot(root)
+    file.write_text(after.replace('_reply_to_admission_read', 'renamed'))
+    check(root, base, 1)
+    file.write_text(after + '    port.fetch_dm_roster(target)\n')
+    assert any(s.startswith('added ') and ' dm-roster ' in s for s in check(root, base, 1).splitlines())
+    file.write_text(before)
+    check(root, reduced, 1)
+
+@pytest.mark.parametrize('path', ['src', 'src/mobe', 'sidecar', 'sidecar/mobe-tailcat'])
+def test_links(tree, path):
+    root, base = tree
+    folder = root / path
+    folder.symlink_to(folder.rename(root / 'real'), target_is_directory=True)
+    check(root, base, 2)
+
+def test_fail_closed(tree):
+    root, base = tree
+    for ref in (base[:10], '0' * 40, 'z' * 40):
+        check(root, ref, 2)
+    (root / GO).write_text('invalid !!!')
+    check(root, base, 2)
+    broken = snapshot(root)
+    (root / GO).write_text(GO_CALL)
+    check(root, broken, 2)
+    (root / PY).write_text('invalid !!!')
+    check(root, base, 2)
+    (root / PY).unlink()
+    check(root, base, 2)

@@ -14,8 +14,14 @@ from mobe.kernel import TIERS
 from datetime import UTC
 from mobe.core.domain.cells.kinds.user.users.runtime_capabilities import RuntimeCapabilityStore
 from mobe.core.edge.adapters.provider.provider_auth.classification import classify_provider_failure
+from mobe.core.edge.adapters.provider.provider_auth.coordinator._restore import run_restore_scan
+from mobe.core.edge.adapters.provider.provider_auth.coordinator._marks import (
+    _MarkWish,
+    _ProviderAuthMarkState,
+)
 from datetime import datetime
 import json
+import math
 from mobe.kernel import redact
 import threading
 import time
@@ -38,7 +44,7 @@ from ._base import (
     _utc_now,
 )
 
-class ProviderAuthCoordinator():
+class ProviderAuthCoordinator(_ProviderAuthMarkState):
     """Owns the per-provider state machine.  All public methods never raise."""
     def __init__(
         self,
@@ -66,6 +72,12 @@ class ProviderAuthCoordinator():
         self._log = logger or (lambda *a, **k: None)
         self._runtime_helper_factory = runtime_helper_factory
         self._runtime_context_validator = runtime_context_validator
+        self._restore_failed: set[str] = set()
+        self._restore_errors: dict[str, str] = {}
+        self._restore_error_attempts: dict[str, int] = {}
+        self._restore_retry_delay: float | None = None
+        self._mark_errors: dict[str, str] = {}
+        self._mark_wishes: dict[str, _MarkWish] = {}
         self._lock = threading.RLock()
         self._episodes: dict[str, _Episode] = {}
         self._pending_notices: set[str] = set()
@@ -100,76 +112,9 @@ class ProviderAuthCoordinator():
     def resume_after_restore(
         self, *, after_provider: str | None = None
     ) -> tuple[bool, str | None]:
-        """Daemon restore hook: re-open episodes for providers still broken.
+        """Daemon restore hook: re-open episodes for providers still broken."""
 
-        追加 1 ①: the dispatch mark blocks the failures that would re-trigger
-        the flow, so restore is the bounded re-trigger point.  A credential
-        that came back while the daemon was down is honored first — no flow,
-        just the recovery.
-        """
-
-        last_provider = after_provider
-        try:
-            providers = sorted(
-                self._providers_marked(REASON_PROVIDER_AUTH_INVALID)
-            )
-            for provider in providers:
-                if after_provider is not None and provider <= after_provider:
-                    continue
-                if self._credential_live(provider):
-                    if not self._restore_child_available(provider, "external"):
-                        return False, last_provider
-                    self._recover(provider)
-                    last_provider = provider
-                    continue
-                with self._lock:
-                    episode = self._episodes.get(provider)
-                    if episode is not None and episode.inflight:
-                        last_provider = provider
-                        continue
-                    if episode is not None and (
-                        episode.closing_pending
-                        or episode.failure_alert_pending
-                    ):
-                        last_provider = provider
-                        continue
-                    if episode is not None and (
-                        episode.closing_sent or episode.round >= MAX_ROUNDS
-                    ):
-                        episode = None  # exhausted record; restore restarts fresh
-                    episode_id = None if episode is None else episode.episode_id
-                    if not self._restore_child_available(provider, episode_id):
-                        return False, last_provider
-                    if episode is None:
-                        episode = self._new_episode(
-                            provider,
-                            ProviderFailureClass.RELOGINABLE,
-                            key=provider,
-                            auth_path=self._auth_path,
-                            runner=self._runner,
-                            mark_capabilities=True,
-                        )
-                    # Mark + claim the round under the SAME lock that created
-                    # the episode.  The old gap between "episode created" and
-                    # "inflight set" (in _start_round) let a concurrent worker
-                    # failure see inflight=False and start a second helper for
-                    # the same provider (S1).  Re-marking is defensively
-                    # idempotent: restore found this provider via the mark, but
-                    # a manual probe may have cleared it while the credential
-                    # was still dead.
-                    self._mark_unavailable(
-                        episode.provider, REASON_PROVIDER_AUTH_INVALID
-                    )
-                    episode.inflight = True
-                    episode.round += 1
-                self._spawn_round(episode)
-                last_provider = provider
-        except Exception as error:  # noqa: BLE001 -- never-raises contract
-            self._log(
-                "provider.auth.coordinator.error",
-                errorType=type(error).__name__,
-            )
-        return True, last_provider
+        return run_restore_scan(self, after_provider=after_provider)
     def _restore_child_available(
         self, episode_key: str, episode_id: str | None
     ) -> bool:
@@ -334,7 +279,9 @@ class ProviderAuthCoordinator():
             if episode.inflight:
                 return
             if episode.mark_capabilities:
-                self._mark_unavailable(provider, REASON_PROVIDER_AUTH_INVALID)
+                self._mark_unavailable_safely(
+                    provider, REASON_PROVIDER_AUTH_INVALID
+                )
             episode.inflight = True
             episode.round += 1
         self._spawn_round(episode)
@@ -365,7 +312,7 @@ class ProviderAuthCoordinator():
             )
             episode.workers.add(worker)
             if model is not None and mark_capabilities:
-                self._mark_combo_unavailable(
+                self._mark_combo_unavailable_safely(
                     harness, provider, model, REASON_PROVIDER_AUTH_INVALID
                 )
         self._emit_notice(
@@ -434,7 +381,7 @@ class ProviderAuthCoordinator():
             )
             self._episodes[key] = episode
             if model is not None and mark_capabilities:
-                self._mark_combo_unavailable(
+                self._mark_combo_unavailable_safely(
                     harness, provider, model, REASON_PROVIDER_AUTH_ACCOUNT
                 )
         summary = (
@@ -698,6 +645,45 @@ class ProviderAuthCoordinator():
                     if combo not in combos:
                         combos.append(combo)
         return combos
+    def _restore_failure(self, provider: str, error: Exception) -> None:
+        """Keep a failed provider eligible even after the scan cursor passes it."""
+        message = self._safe_error_text(error)
+        attempt = self._restore_error_attempts.get(provider, 0)
+        self._restore_error_attempts[provider] = attempt + 1
+        delay = self._retry_backoff(attempt)
+        if self._restore_errors.get(provider) != message:
+            self._log(
+                "provider.auth.restore.failed",
+                provider=provider,
+                errorType=type(error).__name__,
+                error=message,
+                retryInSeconds=delay,
+            )
+        self._restore_errors[provider] = message
+        self._restore_failed.add(provider)
+        self._request_restore_retry(delay)
+    def _restore_succeeded(self, provider: str) -> None:
+        self._restore_failed.discard(provider)
+        self._restore_errors.pop(provider, None)
+        self._restore_error_attempts.pop(provider, None)
+    def _retry_backoff(self, attempt: int) -> float:
+        """Use the same capped exponential delay for restore and mark retries."""
+        try:
+            return min(math.ldexp(getattr(self, "_restore_retry_seconds", 1.0), attempt), 60.0)
+        except OverflowError:
+            return 60.0
+    def _request_restore_retry(self, delay: float) -> None:
+        """Keep the shortest delay requested by one restore scan."""
+        if self._restore_retry_delay is None:
+            self._restore_retry_delay = delay
+        else:
+            self._restore_retry_delay = min(self._restore_retry_delay, delay)
+    def _restore_has_credit(self, episode: _Episode) -> bool:
+        """The synchronous coordinator has no actor custody to preserve."""
+        return False
+    def _undo_unadmitted_restore(self, episode: _Episode, *, had_credit: bool) -> bool:
+        """Allow policy rollback when no asynchronous owner took the round."""
+        return True
     def _mark_unavailable(self, provider: str, reason: str) -> None:
         for harness, prov, model in self._combos_for_provider(provider):
             self._mark_combo_unavailable(harness, prov, model, reason)
@@ -795,27 +781,29 @@ class ProviderAuthCoordinator():
             return False
         return expires / 1000 > self._clock() + _CREDENTIAL_LIVE_FLOOR_SECONDS
     def _recover(self, episode_key: str) -> None:
+        """Skip stray successes, but reconcile even a mark not yet written."""
         with self._lock:
             episode = self._episodes.pop(episode_key, None)
-        provider = episode.provider if episode is not None else episode_key
-        marked = (
-            provider in self._providers_marked(REASON_PROVIDER_AUTH_INVALID)
-            if episode is None or episode.mark_capabilities
-            else False
-        )
-        if episode is None and not marked:
-            # Nothing was broken on record: a stray success signal must not
-            # announce a recovery nobody was waiting for (the reconcile path
-            # and a late helper outcome can both arrive after recovery).
-            return
-        if episode is None or episode.mark_capabilities:
-            self._clear_marks(provider)
+            provider = episode.provider if episode is not None else episode_key
+            if episode is None and provider not in self._mark_wishes and (
+                provider not in self._providers_marked(REASON_PROVIDER_AUTH_INVALID)
+            ):
+                return
+            marks_pending = (
+                (episode is None or episode.mark_capabilities)
+                and not self._replace_mark_wish(provider, None)
+            )
         workers = sorted(episode.workers) if episode is not None else []
-        recovery_line = (
-            "该 provider 的诊断标记已清除(标记从不影响派发)。"
-            if episode is None or episode.mark_capabilities
-            else "该 agent 的认证路由已恢复;未改写 owner-global 能力标记。"
-        )
+        if marks_pending:
+            recovery_line = (
+                "该 provider 的诊断标记清除失败,后台将重试(标记从不影响派发)。"
+            )
+        elif episode is None or episode.mark_capabilities:
+            recovery_line = "该 provider 的诊断标记已清除(标记从不影响派发)。"
+        else:
+            recovery_line = (
+                "该 agent 的认证路由已恢复;未改写 owner-global 能力标记。"
+            )
         recovery_episode_id = (
             episode.episode_id if episode is not None else "external"
         )

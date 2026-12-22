@@ -35,30 +35,30 @@ def test_daemon_orgfs_surface_and_local_ro_gate(tmp_path, monkeypatch):
         owner="owner@example.com",
     **_deep_module_daemon_dependencies())
     try:
-        created = application._handle_orgfs("orgfs.create", {"name": "team"})
+        created = application.dispatch_orgfs("orgfs.create", {"name": "team"})
         space_id = created["space_id"]
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.write", {"spaceId": space_id, "path": "readme.md", "text": "hello"}
         )
-        read = application._handle_orgfs(
+        read = application.dispatch_orgfs(
             "orgfs.read", {"spaceId": space_id, "path": "readme.md"}
         )
         assert read["text"] == "hello"
-        events = application._handle_orgfs(
+        events = application.dispatch_orgfs(
             "orgfs.watch", {"spaceId": space_id, "glob": "*.md"}
         )
         assert [event["kind"] for event in events["events"]] == ["created"]
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.invite", {"spaceId": space_id, "user": "user:reader", "mode": "ro"}
         )
         application._orgfs_runtime.facade.author = "user:reader"
         with pytest.raises(DaemonRequestError) as rejected:
-            application._handle_orgfs(
+            application.dispatch_orgfs(
                 "orgfs.write", {"spaceId": space_id, "path": "blocked.md", "text": "no"}
             )
         assert rejected.value.code == "not-a-member"
         assert isinstance(application._orgfs_runtime, OrgFsRuntime)
-        listed = application._handle_orgfs("orgfs.ls", {"spaceId": space_id, "path": ""})
+        listed = application.dispatch_orgfs("orgfs.ls", {"spaceId": space_id, "path": ""})
         assert [entry["path"] for entry in listed["nodes"]] == ["readme.md"]
     finally:
         application._orgfs_runtime.close()

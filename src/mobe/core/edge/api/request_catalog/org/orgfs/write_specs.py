@@ -6,7 +6,7 @@
 # Package F5 (2026-11-25): ``orgfs.space_purge`` declares the same refusal.
 """Write ``orgfs.*`` MethodSpecs (batch 4).
 
-Handlers forward to ``DaemonApplication._handle_orgfs``.  Export/import are
+Handlers forward to ``OrgPort.dispatch_orgfs``.  Export/import are
 local-owner-selector methods because their path policy needs the trusted
 local operator; the HTTP entry injects ``from`` and validates it against the
 configured principal.
@@ -27,6 +27,7 @@ from mobe.kernel import (
 )
 
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR
+from ....ports import OrgPort
 from .wire import (
     MEMBER,
     NODE,
@@ -37,6 +38,7 @@ from .wire import (
     SESSION_ERRORS,
     SESSION_PROPERTIES,
     SPACE,
+    SPACES_FULL_ERROR,
     String,
     WRITE_ERRORS,
 )
@@ -225,14 +227,14 @@ _CHECKOUT_RESULT = _object(
 
 def _forward(
     method: str,
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     trusted_message_origin: str | None,
 ) -> JsonObject:
     from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 
     try:
-        return app._handle_orgfs(
+        return app.dispatch_orgfs(
             method, dict(params), trusted_origin=trusted_message_origin
         )
     except (DaemonRequestError, OrgFsError) as error:
@@ -250,7 +252,7 @@ def _forward(
 
 def _handler(method: str):  # noqa: ANN202 - small generated-style wrapper
     def call(
-        app: Any,
+        app: OrgPort,
         params: Mapping[str, Any],
         *,
         trusted_message_origin: str | None = None,
@@ -288,7 +290,7 @@ def _write_spec(
 
 _SPACE_WRITE_ERRORS = WRITE_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
 
-ORGFS_CREATE_SPEC = _write_spec("orgfs.create", _CREATE_PARAMS, SPACE)
+ORGFS_CREATE_SPEC = _write_spec("orgfs.create", _CREATE_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR,))
 ORGFS_WRITE_SPEC = _write_spec("orgfs.write", _WRITE_PARAMS, NODE, errors=_SPACE_WRITE_ERRORS)
 ORGFS_EXPORT_SPEC = _write_spec(
     "orgfs.export",
@@ -327,7 +329,7 @@ ORGFS_REMOVE_MEMBER_SPEC = _write_spec(
     _OK,
     errors=_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS,
 )
-ORGFS_JOIN_SPEC = _write_spec("orgfs.join", _JOIN_PARAMS, SPACE)
+ORGFS_JOIN_SPEC = _write_spec("orgfs.join", _JOIN_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR,))
 
 BATCH4_ORGFS_BINDINGS = (
     (ORGFS_CREATE_SPEC, _handler("orgfs.create")),

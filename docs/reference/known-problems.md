@@ -274,7 +274,7 @@
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过；核实 2026-12-14 |
 | KP-439 | 开发工具浮动球遮挡「设备」和私聊「发送」按钮 | 已修复（unreleased (dev)，#1105） |
 | KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈；核实 2026-12-14 |
-| KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待核实 |
+| KP-441 | 回复提交超时后的回执读取报 SQLite 锁错误；重启重试测试的线程偶发未按时结束 | 锁错误已修复（unreleased (dev)）；线程超时原因待查，再次出现时采集线程栈 |
 | KP-443 | Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列 | 待查（2026-12-13）。两个版本均可通过延迟状态回复复现，首次 CI 触发原因未明；核实 2026-12-14 |
 | KP-444 | E2E-001 本地诊断用 `orgfs.invite` 向组织空间添加成员，准备阶段即被拒绝 | 待修夹具（2026-12-13）。保留组织成员管理边界；核实 2026-12-14 |
 | KP-446 | 转发监督器关闭时，重启定时器可能向已关闭的状态单元提交请求 | 保留线程警告，待排查关闭竞态；核实 2026-12-14 |
@@ -314,10 +314,14 @@
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
-| KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
+| KP-484 | Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败 | 已修复（只改测试，#2071，unreleased (dev)），2026-12-22 |
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
+| KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
+| KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
+| KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
+| KP-493 | 清理一个空间或退出组织时，另一个空间仍在用的相同文件可能被删除；本机是最后一份时内容丢失 | 修复中（#2103）；规避：修好前不要清理与其他空间有相同文件的空间；核实 2026-12-23 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -1345,6 +1349,7 @@
   - 后续复测：同一隔离 runner 使用当前 daemon，不设置 Go binary override 时为 31.548–31.580 秒；设置从当前 base 构建的 `MOBE_TAILCAT_BINARY` 与 `MOBE_TAILCAT_LABRELAY` 时为 31.555–31.565 秒，均四项 PASS。该 runner 使用 Python fixture sidecar；worker 隔离环境清除继承的 `MOBE_*` 并只设置 `MOBE_BIN`，因此 Go overrides 与此 E2E 无关。
   - 归因边界：更早归档的 39.37–39.47 秒结果虽记录 Go sidecar binaries，但 runner 日志显示 `MOBE_BIN` 指向旧 daemon checkout，sidecar 构建 revision 为 `e7ff932804af6f4abd31b4d616f5fd1eb11f768b`，不能将差异归因于 Go binaries。匹配对照显示约 8 秒差异发生在旧会话删除之前；具体根因与修复提交均 UNKNOWN，不据此断言某项代码改动为唯一修复。
   - 其他历史项：E2E-004 按原记录单独 PASS 16/16；E2E-010 由 KP-428 另行跟踪；E2E-006 与历史 macOS lane 未在本次对照重跑。具体 correcting commit 与 macOS timing 仍为 UNKNOWN。
+- 2026-12-23 补充 macOS arm64 观测（#2087）。旧连接重学的 38 秒断言在同一版上有时通过、有时失败。基线 `749cda882d` 四种模式首次均为 31.741–32.125 秒，复测均为 39.751–39.959 秒。候选 `aa94d9b47d` 也出现这两档时间。两版消息都双向送达并确认。此项使用 Python 转发夹具，未运行候选的 Go 名册调度。保留超时失败，单独记录在[复测](../notes/verified-join-roster-1281-2026-12-23/README.md)，不调整时限或此前的关闭决定。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
@@ -5018,15 +5023,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。用例在启动前后对整个进程的线程取差集。基线 `ca1f8f7eb1` 与头 `a398dff616` 的测试和服务启动实现相同，原生后端分别单跑该文件均为 7/7。隔离实验在两次快照之间由另一线程启动无关计时器，复现了第 89 行的失败。原 CI 日志没有计时器的创建栈，来源尚未确认。与 KP-341 检查关闭后残留调度线程的情形不同。
 - 原规避与决定。待测。保留断言，同一提交单跑该文件并重跑失败作业。若再次出现，采集新增计时器的创建栈和前序用例，核实归属。由 Service Connect 测试维护者跟进。
 
-## KP-441 回复超时与重启重试测试收到 SQLite 锁错误
+## KP-441 回复提交超时后的 SQLite 回执读取错误
 
-- 决定：待核实
-- 核实依据：仅在 CI 分片出现过一次 `OperationalError('database is locked')` 且干净 dev 单文件 14/14 通过。`tests/daemon/delivery/custody/coordinator/completion/test_completion.py:616-636` 仍未变动（断言失败跳过第 621/636 行清理会连带遗留 3 个 SQLite fd），但数据库锁竞争的主因与产品影响均未确认。缺少并发分片下的 SQLite 持锁方与超时现场，需在复现时采集锁持有线程与提交时序核实。
+- 决定：锁错误已修复（unreleased (dev)）；线程超时原因待查
+- 核实依据：新增错误注入测试和真实 `message.reply` handler 测试均先在旧实现上失败，修复后通过。回执读取中的 `sqlite3.Error` 和 `OSError` 在原有约 0.5 秒 handoff grace 内按“尚未有答案”处理，最终仍抛出原始 `InboxAuthorityTimeout`，异常链不变。最后一次读取仍失败时，超时上会附注这个错误，`message.reply` 把它记入日志 `harness.reply.receipt_read_failed`。
 
-- 现象与影响。#790 `893e95a10e223763f01c2c46b0ec69b6b9b3cbb9` 的 CI 运行 `49049197237` 首次执行 pytest (4) 作业 `150873886377` 时，`tests/daemon/delivery/custody/coordinator/completion/test_completion.py::test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io` 第 616 行期望 `InboxAuthorityTimeout`，实际收到 `OperationalError('database is locked')`，导致分片失败。
-- 清理现场。断言中断后未执行第 621 行的 `client.release.set()` 和第 636 行的 `_close`。`tests/conftest.py:621` 随后报告 `inbox.sqlite3`、`inbox.sqlite3-wal` 和 `inbox.sqlite3-shm` 各有一个文件描述符仍打开。尚未确定锁竞争的触发条件、是否存在独立的资源泄漏或实际产品影响。
-- 对照。2026-12-13 在干净 dev `e3f1b6f9b2657133123ba34b47cfbbe0206b5c3d` 上使用隔离的 Linux home 和临时目录，以 `umask 0022` 运行 `uv run pytest tests/daemon/delivery/custody/coordinator/completion/test_completion.py`，14 项全部通过，JUnit 包含上述用例。该文件和 `tests/conftest.py` 与 #790 一致。单文件运行未复现 CI 分片的并发环境。
-- 原规避与决定。保留原超时、断言和文件描述符检查。出现相同失败时保存首次作业日志，单跑上述文件核对，再重跑失败作业一次。由消息投递托管模块负责人跟进重启时的数据库访问和异常路径清理，本次仅登记。
+- 现象与影响。#790 的运行 `49049197237`、作业 `150873886377` 中，回复超时路径把 `OperationalError` 直接交给调用方，未返回预期的 `InboxAuthorityTimeout`。#1956 的运行 `50985525514`、作业 `157417944868` 中，`test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io` 在第 614/615 行的 `join(1.0)` 后线程仍在运行，断言失败后的清理报告 `inbox.sqlite3`、WAL 和 SHM 共 4 个文件描述符仍打开，其中 `inbox.sqlite3` 有两个。第一项症状已修复并有回归测试。第二项只改了测试：放宽与被测行为无关的等待，并保证失败时也完成清理，线程为何没有按时结束仍未查明。
+- 原因边界。#790 的直接原因已知，是回执只读抛出的 `sqlite3.OperationalError` 未被回复 handoff 循环捕获。#1956 的测试线程为何在该次 CI 运行中超过 `join(1.0)` 仍 UNKNOWN，未找到具体持锁方或调度时序。重启重试测试现在用 finalizer 释放 reply、等待 caller 退出并关闭 coordinator，即使断言失败也完成清理。
+- 已证明。一次读取失败后读到回执、持续读取失败直到 grace 结束，以及真实 `message.reply` handler 的锁错误路径均通过。handler 首次返回 `REPLY_SETTLEMENT_PENDING` 且 `retryable=true`，问题保持 pending，重试加入同一回执，native client 恰好发送一次。未修改：原消息已被后台确认后再次重试时，`message.reply` 会先读一次回执；这次读取遇到数据库错误，仍直接报错。它发生在提交之前，不会重复发送。
+- SQLite 现场。手工实验中，真实第二连接持有 `BEGIN EXCLUSIVE` 时，当前数据库为 WAL 模式，只读连接继续读取，没有产生锁错误。因此这个实验无法复现锁阻塞读，原 CI 的持锁方和具体竞争时序仍 UNKNOWN。
 
 ## KP-443 Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列
 
@@ -5445,14 +5450,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。2026-12-21 的 [#1281 双端复查](../notes/invite-mailbox-limit-1281-2026-12-21/integration.md) 使用 `e5457d09a` 与 Chrome 159。管理端一次手动重读恢复，双方重开后可核对原会话。账号观察见 `gui/src/features/account/impl/connected-account-actions.ts`，组织入口的账号条件见 `gui/src/app/shell/Shell.tsx`。
 - 负责人。jjkysy。
 
-## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
+## KP-484 Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败
 
 - 现象。2026-12-21，#1727 的 PR gate `50790492179`、pytest (1) 作业 `156741336446` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_discard_refusal_keeps_original_operation_recoverable[success]` 在 `w.enroll(h)` 处报 `TransportClientError: AUTHORITY_UNAVAILABLE`，抛出点是客户端 TLS 握手（`user/device/client/http.py:350`）。该分片 1 项失败、10,640 项通过。#1727 不改 Python 文件。与 KP-459 同文件，但用例和错误都不同。
-- 影响。偶发使 pytest 分片和 `gate` 失败。产品影响：未发现，超时在测试的服务端。
+- 影响。偶发使 pytest 分片和 `gate` 失败，未发现产品影响。
 - 规避。确认是同一用例、同一错误后，只重跑失败的分片。
-- 决定。已登记为偶发 CI 失败；保留原断言。
-- 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
-- 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
+- 决定。已修复（只改测试，#2071，unreleased (dev)）。服务端相关用例的首次连接和握手放宽到 2 秒，后续连接默认等 2 秒；客户端连接和握手放宽到 5 秒，读写仍为 1 秒。保留原断言。
+- 依据。首次 TCP 连接后延迟 0.7 秒再握手，旧服务端握手超时；第二次 TCP 连接前延迟 0.7 秒，旧服务端等不到连接；服务端建 TLS 上下文前延迟 1.2 秒，旧客户端握手超时。放宽对应等待后均通过。原 CI 慢在哪一步、实际等了多久仍未知。
 - 负责人。Tailnet 凭据维护者（#1759）。
 
 ## KP-485 旧组织升级脚本无法读回目录或完成 Agent 消息往返
@@ -5474,6 +5478,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 复现与验证（macOS arm64）。新的标记检查用例修复前失败、修复后通过；旧名检查的新用例用 dev 上的脚本失败、修复后通过。压力复现：另一线程不停地建、删 probe 目录，20 秒内旧遍历 58 次中 52 次报 `FileNotFoundError`，新遍历 51 次中 0 次。三个建 probe 的自测与全部读取方并行跑：修复前改名契约三项因读不到 `fd-guard-probe-*`、`appclose-probe-*` 下的文件而失败，修复后通过。
 - 今后。新增在 `tests/` 下建临时目录的自测，须把前缀加入 `PROBE_DIR_PREFIXES`。
 
+## KP-488 主 Agent 的 Codex 无人值守时，危险命令的审批请求一律被拒绝
+
+- 现象。主 Agent 的 Codex 会话没有沙箱（#1652），但仍以 `on-request` 审批策略运行。Codex 判为危险的命令（如 `rm -f`、`rm -rf`）和命中 `prompt` 执行规则的命令会先请求审批。headless 会话由 mobe 应答，一律回 `decline`：命令不执行，回合仍以 `is_error=false` 结束，mobe 不另作提示。普通 `rm` 与 `printf` 不请求审批，直接执行。
+- 影响。用户在对话里已同意，主 Agent 在无人值守时仍可能做不成这类操作。反过来，这个拒绝也不是可靠的保护：不带 `-f` 的 `rm` 照常删除。交互会话由 Codex 自己的界面询问，不走这条路径。
+- 规避。需要执行这类命令时，由用户在自己的终端运行，或在交互会话里批准。
+- 决定。暂不修，也不加提示（负责人裁定，协调者 2026-12-22 转达）。授权相关的操作以后统一设计，不只适配 Codex，等产品用户流程，见 [ROADMAP G8](../../ROADMAP.md)。
+- 依据。2026-12-22 在 dev `33f86940d81da0ed64ec7857588f8faf212a067a`、macOS 上，用真实 codex-cli 0.178.0、本地假模型和隔离 home 实测 headless app-server：三次运行共 4 个审批请求，全部是 `item/commandExecution/requestApproval`，全部被拒绝，`rm -f` 的目标文件都还在。应答代码在 `src/mobe/core/edge/adapters/harness/codex/native_env.py` 的 `_server_request_response`。真实模型、交互界面、额外权限与 MCP 的各分支、其他平台和其他 Codex 版本未测（UNKNOWN）。
+- 负责人。main-agent 线；统一设计归 ROADMAP G8。
+
 ## KP-489 耗时长的入网操作可能被 daemon 自己中断
 
 - 现象。`forwarding-sidecar-io` 一次只处理一条命令，边车也逐条处理（`dm-roster` 除外）。兑换邀请等远程操作进行时，`status` 在 12 秒后超时。连续 3 次后 supervisor 以 `status-unreachable` 关闭并重启边车，正在进行的操作随之失败。替身边车下，期限 65 秒的兑换在约 50 秒时失败。
@@ -5482,3 +5495,67 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。先用真实边车和慢速授权设备复现，再单独设计长操作并行（#1887）。
 - 依据。#1754 的[实测记录](../notes/sidecar-reply-dispatch-2026-12-22/README.md)与[设计](../design/sidecar-reply-dispatch-2026-12-22.md)第 2 节。
 - 负责人。待定。
+
+## KP-490 pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发
+
+- 现象。`Map.observe` 返回的 `Subscription` 只能由创建它的线程处理。持有它的是 `Map` 包装对象（`_subscriptions`），所以只丢掉返回值不会取消订阅，在同一线程上也一样。包装对象在创建线程上释放时，订阅正常结束；在另一个线程上释放时，订阅泄漏，回调继续触发，Python 报告一条无法抛出的 `RuntimeError: ... is unsendable, but is being dropped on another thread`。在另一个线程上调用 `unobserve` 会在 Rust 侧 panic。在另一个线程上写文档没有问题，回调照常执行。
+- 影响。订阅若跟随 `Doc` 实例保存，就会泄漏：读线程装入文档，space 线程淘汰或更换实例。测试仍会通过，只多出 `PytestUnraisableExceptionWarning`。
+- 规避。只在一次修改的前后订阅，并在同一线程、同一次调用内用 `unobserve` 取消。`BlockJournal.recording` 是产品代码中唯一的订阅处；它必须放在事务之外，因为事件在事务结束时才发出。
+- 决定。不修，属于上游限制。升级 pycrdt 时用下面的脚本重新核对。
+- 依据。2026-12-22 在 pycrdt 0.14.9、Python 3.12、macOS arm64 上实测，只对这个版本成立。最小复现：
+
+  ```python
+  import sys, threading
+  from pycrdt import Doc, Map
+
+  sys.unraisablehook = lambda args: print("unraisable:", args.exc_value)
+
+  def elsewhere(work):
+      thread = threading.Thread(target=work)
+      thread.start()
+      thread.join()
+
+  doc, hits = Doc(), []
+  held = [doc.get("blocks", type=Map)]
+  held[0].observe(lambda event: hits.append(list(event.keys)))
+  elsewhere(held.clear)
+  doc.get("blocks", type=Map)["a"] = "1"
+  print("fires after the release:", hits)
+
+  blocks = doc.get("blocks", type=Map)
+  subscription = blocks.observe(lambda event: None)
+  elsewhere(lambda: blocks.unobserve(subscription))
+  ```
+
+  第一段打印 `unraisable: ...` 和 `[['a']]`；把 `elsewhere(held.clear)` 换成 `held.clear()`，两者都不出现。第二段在线程里抛出 `PanicException`。守卫测试是 `tests/daemon/orgfs/block_journal/test_threads.py`。
+- 负责人。OrgFS 存储维护者（#1667）。
+
+## KP-491 机器标识缺失时，复制的 home 发现不了，或误换一次身份
+
+- 现象。机器标识指 Linux 的 machine-id、macOS 的 IOPlatformUUID、Windows 的 MachineGuid。没有标识时用主机名和网卡算出的备用值。
+  1. 漏检：home 从有标识的机器复制到没有标识的机器（例如容器），只记一条警告，不更换设备和用户密钥。
+  2. 误换：机器原来没有标识，后来有了，同时又改过主机名或网卡。存储的备用值与本机现在算出的不同，按另一台机器处理，更换一次设备密钥。用户签名密钥下次登录时换新，原私钥无法找回；加密密钥会停在隔离状态。
+- 影响。第 1 项影响把 home 复制进容器或精简系统的用户。第 2 项需要两种变化同时发生，预计少见，没有统计。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。第 2 项可在改主机名或网卡之前，先让 daemon 在有标识的状态下启动一次。
+- 决定。已接受。第 1 项不能简单收紧：同一台 Linux 机器的标识文件也可能一时为空，误换会丢失签名私钥。等 #1938 让被隔离的密钥可以恢复后，再考虑收紧。
+- 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
+- 依据。#1937 的协调者裁定，见[决策](decisions.md#d-machine-identity-unknown)。读代码与单元测试得出，没有在真实容器中复现。
+- 负责人。#1937、#1938 的负责线。
+
+## KP-492 隔离契约检查缺少状态刷新器所需的 actor_host
+
+- 运行 `./contract/run-all.sh --isolated-only` 时，`exercise_status_projection` 在创建 `CoalescedRefreshAuthority` 时抛出 `TypeError`，缺少必填的 `actor_host`。生命周期场景提前退出，整套检查失败。
+- 2026-12-23 在 macOS arm64 分别对照 `749cda882d` 与 `aa94d9b47d`、`e2f181eb66` 与 `9e97c88ed9`，四次均在 `contract/daemon-lifecycle/run.py` 第 145 行失败。此处未传入状态刷新器所需的参数。KP-057 另有早期同名参数缺失的记录，本次只跟踪这个构造调用。
+- 可单独运行后续的 HTTP 请求、MCP 工具和 Python worker 契约检查，遗漏的状态刷新步骤仍无法验证。
+- #2087 仅处理核验加入后的名册读取，保留本条失败。修复时需在状态刷新场景独立创建并收尾运行环境，再复跑整套隔离检查。
+- 由 jjkysy 跟踪复测。
+
+## KP-493 清理一个空间时，另一个空间仍在用的相同文件可能被删除
+
+- 现象。同一台设备上的两个空间有内容完全相同的二进制文件。清理其中一个后，另一个仍列出这个文件，但显示内容未到，读取失败，重新启动后不恢复。
+- 条件。留下的空间里，这个文件从别的设备同步而来，内容当时已因另一个空间存在于本机。之后运行 `mobe org fs purge run`，或退出组织时清理本机副本。大块更新的临时内容到期也走同样的删除，要求内容恰好相同，很少见。文本文档不受影响。
+- 影响。别的在线设备还有这份内容时，下次读取会重新取回；本机是最后一份时，内容丢失。
+- 规避。修好前不要清理与其他空间有相同文件的空间，或先确认另一台设备还有副本。
+- 决定。修复中，见 #2103：删除内容之前，确认本机没有其他空间还在用它。
+- 依据。2026-12-23 在隔离环境用两个真实的 OrgFS 实例实测 28 例；最近一次发布的版本只核对了代码，没有运行。
+- 负责人。由 agent t3b8@hq 跟踪。

@@ -198,5 +198,6 @@ def test_the_unrevoked_code_is_a_closed_set_of_daemon_error_codes() -> None:
         ipc_errors.SERVICE_NOT_AUTHORIZED,
         ipc_errors.SERVICE_NOT_REGISTERED,
         ipc_errors.SERVICE_UNAVAILABLE,
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
     }
     assert network_catalog._UNREVOKED["properties"]["code"] == {"enum": sorted(UNREVOKED_CODES)}

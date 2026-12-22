@@ -387,6 +387,16 @@ class _MessageReplyMixin:
                 "CORRELATION_IN_FLIGHT" not in str(error)
             ):
                 raise
+            read_notes = getattr(error, "__notes__", ())
+            if read_notes:
+                self._log(
+                    "warn",
+                    "daemon",
+                    "harness.reply.receipt_read_failed",
+                    messageId=message_id,
+                    replyMessageId=reply.message_id,
+                    failure=read_notes[-1],
+                )
             # Ambiguous external completion is not failure and must not
             # ACK the inbound question.  The deterministic reply message
             # id/correlation lets the caller retry and join the same

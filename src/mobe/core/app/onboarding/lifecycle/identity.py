@@ -54,11 +54,11 @@ from ..operations import OperationService
 from .admission import BootstrapAdmission
 
 
-def prepare_permit_binding(home: Path) -> tuple[HomeBinding | None, bool]:
+def prepare_permit_binding(home: Path, state_dir: Path) -> tuple[HomeBinding | None, bool]:
     """Read home binding and stat-only legacy state before writing any auth receipt."""
 
     resolved_home = Path(home)
-    return read_home_binding(resolved_home), legacy_business_data_present(resolved_home)
+    return read_home_binding(resolved_home), legacy_business_data_present(resolved_home, state_dir)
 
 
 AUTH_FAILURE_MESSAGES = MappingProxyType(

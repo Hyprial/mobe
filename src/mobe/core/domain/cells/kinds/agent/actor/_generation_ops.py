@@ -315,6 +315,7 @@ class _GenerationOpsMixin:
                 capabilities=command.capabilities_payload(),
                 harness_args=dict(command.harness_args),
                 preferred_harness=(command.preferred_harness or command.launch_harness),
+                entity_token=command.entity_token,
             )
             changed = True
         version = self.version.bump() if changed else self.version.read()

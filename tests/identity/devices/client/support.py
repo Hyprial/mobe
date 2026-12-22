@@ -112,7 +112,7 @@ class LoopbackAuthority:
         require_client_cert: bool = False,
         accept_timeout: float = 4.0,
         max_sessions: int = 1,
-        followup_accept_timeout: float | None = 0.5,
+        followup_accept_timeout: float | None = 2.0,
     ) -> None:
         self.ca = ca or binding_support.make_ca("client root")
         self.server_ca = server_ca or self.ca

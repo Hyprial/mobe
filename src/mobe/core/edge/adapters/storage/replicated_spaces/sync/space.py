@@ -71,6 +71,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Condition, Event, Lock
 import time
+from collections.abc import Iterable, Mapping
 from typing import Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.network.supplier_health import (
@@ -109,6 +110,21 @@ _KNOWN_PEER_LIMIT = 256
 @dataclass(frozen=True, slots=True)
 class _SpaceRef:
     space_id: str
+
+
+def announce_payload(node_id: str, spaces: Iterable[Mapping[str, object]]) -> bytes:
+    """The announce frame; only the space ids when the full one is too large."""
+
+    listed = [dict(space) for space in spaces]
+    header = {"schemaVersion": 1, "type": "orgfs-announce", "protocol": SYNC_PROTOCOL,
+              "node": node_id, "durable": True}
+    payload = json_bytes({**header, "spaces": listed})
+    if len(payload) <= SYNC_ENVELOPE_BYTES:
+        return payload
+    return json_bytes({**header, "spaces": [
+        {"spaceId": str(space["spaceId"])} for space in listed
+        if isinstance(space.get("spaceId"), str)
+    ]})
 
 
 class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
@@ -326,15 +342,9 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
             if self._announcement_source is not None
             else [{"spaceId": self.space_id, "roles": ["member"], "mode": "rw"}]
         )
-        header = {"schemaVersion": 1, "type": "orgfs-announce", "protocol": SYNC_PROTOCOL,
-                  "node": self.node_id, "durable": True}
-        payload = json_bytes({**header, "spaces": spaces})
-        if len(payload) > SYNC_ENVELOPE_BYTES:
-            payload = json_bytes({**header, "spaces": [
-                {"spaceId": str(space["spaceId"])} for space in spaces
-                if isinstance(space.get("spaceId"), str)
-            ]})
-        self.session.put(self._keys.orgfs_announce(self.node_id), payload)
+        self.session.put(
+            self._keys.orgfs_announce(self.node_id), announce_payload(self.node_id, spaces)
+        )
 
     def publish(self, doc_id: str, update: bytes, vector: bytes) -> None:
         if self._closed:

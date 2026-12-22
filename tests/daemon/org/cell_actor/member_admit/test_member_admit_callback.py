@@ -1,4 +1,4 @@
-"""Application-owned admission writes and independent OrgFS description reads."""
+"""Application-owned admission writes and roster callback wiring."""
 
 from __future__ import annotations
 
@@ -8,17 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
-import sys
 import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 
 from mobe.core.app.application.netendpoints import org_admission as org_admission_mod
-from mobe.core.app.application.netendpoints.org_admission import (
-    admit_org_member as reconcile_member,
-    serve_org_admission,
-)
+from mobe.core.app.application.netendpoints.org_admission import admit_org_member as reconcile_member
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.core.domain.cells.kinds.org.cell_actor import (
     ensure_owner_org_cell,
@@ -30,11 +25,7 @@ from mobe.core.domain.cells.model import CellMember
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.state.files import FileStateStore
-from mobe.core.edge.services.forwarding import (
-    FORWARD_PROTOCOL_VERSION,
-    ForwardingSidecarController,
-    ForwardingSidecarSupervisor,
-)
+from mobe.core.edge.services.forwarding import ForwardingSidecarSupervisor
 from mobe.core.domain.cells.kinds.org.network.state import left_orgs_path
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.identity import ORG_META_DOC
@@ -76,12 +67,7 @@ def _make_app(
         actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     else:
         fs = LocalOrgFs(author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
-    runtime = SimpleNamespace(
-        facade=fs,
-        admission_description=lambda space_id, requester: json.dumps(
-            {"spaceId": space_id, "requester": requester, "preserved": True}
-        ).encode(),
-    )
+    runtime = SimpleNamespace(facade=fs)
     app = _OrgApp(
         tmp_path,
         owner=ALICE_OWNER,
@@ -93,7 +79,6 @@ def _make_app(
     )
     app.network_isolated = True
     app._orgfs_runtime = runtime
-    app._serve_org_admission = lambda t, s, r: serve_org_admission(app, t, s, r)
     return app
 
 
@@ -142,118 +127,15 @@ def _row(fs: LocalOrgFs, space_id: str, principal: str):
     return next((row for row in fs.read_space_members(space_id).rows if row.principal == principal), None)
 
 
-def _sidecar_script(tmp_path: Path) -> Path:
-    script = tmp_path / "admission_sidecar.py"
-    script.write_text(
-        "import json, sys\n"
-        "from pathlib import Path\n"
-        "receipt, scenario = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text('utf-8'))\n"
-        "emit = lambda obj: print(json.dumps(obj, separators=(',', ':')), flush=True)\n"
-        "emit({'v':8,'event':'hello','sidecar':'cb','capabilities':['tailnet-membership-v1','tailnet-control-v2','unix-inbound-v1','forwarding-request-id-v1']})\n"
-        "for raw in sys.stdin:\n"
-        "    msg = json.loads(raw)\n"
-        "    with receipt.open('a', encoding='utf-8') as fh: fh.write(json.dumps(msg, separators=(',', ':')) + '\\n')\n"
-        "    op = msg.get('op')\n"
-        "    if op == 'up':\n"
-        "        emit({'v':8,'event':'state','state':'Running','requestId':msg['requestId'],'serverPublic':'nodekey:'+'1'*64,'clientPublic':'nodekey:'+'2'*64,'peers':[],'slots':[],'readiness':{'sidecar':True,'control':True,'member':True}})\n"
-        "        for ev in scenario.get('events', []): emit(ev)\n"
-        "    elif op == 'status':\n"
-        "        emit({'v':8,'event':'state','state':'Running','requestId':msg.get('requestId'),'serverPublic':'nodekey:'+'1'*64,'clientPublic':'nodekey:'+'2'*64,'peers':[],'slots':[]})\n"
-        "    elif op == 'down':\n"
-        "        emit({'v':8,'event':'exited'}); break\n",
-        encoding="utf-8",
-    )
-    return script
-
-
-def _up_payload(tmp_path: Path) -> dict[str, object]:
-    return {
-        "v": FORWARD_PROTOCOL_VERSION,
-        "requestId": "up-cb",
-        "op": "up",
-        "keyFile": str(tmp_path / "device-key.json"),
-        "membershipStore": str(tmp_path / "membership.json"),
-        "owner": ALICE_OWNER,
-        "deviceId": "node-a",
-        "controlPort": 7448,
-        "addressFile": str(tmp_path / "address"),
-        "inboundTarget": "unix:" + str(tmp_path / "zenoh.sock"),
-        "peerPort": 7447,
-        "slots": [],
-    }
-
-
-def _wait_replies(receipt: Path, count: int, timeout: float = 5.0) -> list[dict[str, Any]]:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if receipt.exists():
-            lines = [json.loads(line) for line in receipt.read_text("utf-8").splitlines() if line.strip()]
-            replies = [line for line in lines if line.get("op") in {"org-member-admitted", "org-admission-description"}]
-            if len(replies) >= count:
-                return replies
-        time.sleep(0.02)
-    raise AssertionError(f"timed out waiting for {count} admission description replies")
-
-
-def test_description_read_does_not_grant_membership(tmp_path: Path) -> None:
-    app = _make_app(tmp_path)
-    try:
-        fs = app._orgfs_runtime.facade
-        dir_id, acl_id = _create_bound_org(app, "group-wire")
-        script, receipt, scenario = _sidecar_script(tmp_path), tmp_path / "r.jsonl", tmp_path / "s.json"
-        scenario.write_text(
-            json.dumps(
-                {
-                    "events": [
-                        {
-                            "v": 8,
-                            "event": "org-admission-read",
-                            "requestId": "req-desc",
-                            "data": {"tailnetId": dir_id, "spaceId": dir_id, "requester": BOB_UID},
-                        },
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        ctrl = ForwardingSidecarController(
-            (sys.executable, str(script), str(receipt), str(scenario)),
-            _up_payload(tmp_path),
-            admission_source=app._serve_org_admission,
-        )
-        try:
-            replies = _wait_replies(receipt, 1)
-            assert ctrl.status() == ((), {})
-        finally:
-            ctrl.close()
-        by_id = {reply["requestId"]: reply for reply in replies}
-        assert by_id["req-desc"] == {
-            "v": 8,
-            "op": "org-admission-description",
-            "requestId": "req-desc",
-            "description": {"spaceId": dir_id, "requester": f"user:{BOB_UID}", "preserved": True},
-        }
-        assert len(replies) == 1
-        assert f"user:{BOB_UID}" not in _active_modes(fs, dir_id)
-        assert f"user:{BOB_UID}" not in _active_modes(fs, acl_id)
-        assert serve_org_admission(app, dir_id, dir_id, BOB_UID) == {
-            "spaceId": dir_id,
-            "requester": f"user:{BOB_UID}",
-            "preserved": True,
-        }
-    finally:
-        _close_app(app)
-
-
-def test_supervisor_reinstalls_description_source(tmp_path: Path) -> None:
+def test_supervisor_reinstalls_dm_roster_source(tmp_path: Path) -> None:
     installed, exits, timers = [], [], []
 
     class _Stub:
         def __init__(self, on_exit: Any) -> None:
             exits.append(on_exit)
 
-        def set_admission_description_source(self, admitter: Any) -> None:
-            installed.append((self, admitter))
+        def set_dm_roster_source(self, source: Any) -> None:
+            installed.append((self, source))
 
         def status(self) -> tuple[tuple[str, ...], dict[str, str]]:
             return (), {}
@@ -276,7 +158,7 @@ def test_supervisor_reinstalls_description_source(tmp_path: Path) -> None:
         def fire(self) -> None:
             self._fn(*self._args)
 
-    def description(t: str, s: str, requester: str) -> None:
+    def roster(t: str, s: str, requester: str, query: dict) -> None:
         return None
 
     sup = ForwardingSidecarSupervisor(
@@ -284,16 +166,18 @@ def test_supervisor_reinstalls_description_source(tmp_path: Path) -> None:
         event_log=lambda *_a, **_k: None,
         controller_factory=lambda _env, on_exit: _Stub(on_exit),
         scheduler=GenerationScheduler(timer_factory=_Timer),
-        admission_source=description,
-    endpoints_factory=ForwardingEndpoints)
+        dm_roster_source=roster,
+        endpoints_factory=ForwardingEndpoints,
+    )
     try:
         sup.ensure_started()
         exits[0](1)
         timers[0].fire()
         assert len(installed) == 2 and installed[0][0] is not installed[1][0]
-        assert all(item[1] is description for item in installed)
+        assert all(item[1] is roster for item in installed)
     finally:
         sup.close()
+
 
 def test_target_already_present_in_directory_acl_owner_or_org_cell_returns_member_conflict(tmp_path: Path) -> None:
     app = _make_app(tmp_path)

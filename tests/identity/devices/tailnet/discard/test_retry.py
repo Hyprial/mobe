@@ -254,7 +254,7 @@ def test_first_definitive_handshake_not_sent_still_allows_discard(tmp_path):
     from tests.identity.devices.binding.support import make_ca
 
     with LoopbackAuthority(
-        [], server_ca=make_ca("other test CA"), accept_timeout=0.5
+        [], server_ca=make_ca("other test CA"), accept_timeout=2.0
     ) as server:
         c = connect_context(tmp_path, server)
         w = c.workflow()

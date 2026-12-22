@@ -27,10 +27,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Any
 from collections.abc import Callable
 from uuid import uuid4
 from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator import (
@@ -42,11 +43,13 @@ from mobe.identity import (
     RUNTIME_INTERACTIVE,
     Agent,
     AgentAlreadyRunning,
+    AgentError,
     AgentHomeError,
 )
 from mobe.kernel import (
     LIFECYCLE_WAIT_MARGIN_SECONDS,
     DaemonRequestError,
+    MethodSpec,
     PortAdmission,
     canonical_agent_uri,
     ipc_errors,
@@ -56,8 +59,7 @@ from mobe.kernel import (
 from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
 )
-if TYPE_CHECKING:
-    pass
+from mobe.error.codes import MODEL_CONFIGURATION_INCOMPLETE
 
 from mobe.core.app.application.actors.agents_admin.registry_ops import (
     _AGENT_OPERATION_NAMESPACE,
@@ -71,8 +73,113 @@ from mobe.core.edge.api.ipc.params import (
 )
 
 
+class _Completed(Exception):
+    def __init__(self, record: Any) -> None:
+        self.record = record
+
+
+def _replay(record: Any) -> JsonObject:
+    result = record.result
+    if result is None:
+        raise DaemonRequestError(ipc_errors.OPERATION_IN_PROGRESS, "deletion is in progress")
+    if result.get("ok") is False:
+        raise DaemonRequestError(result["code"], result["message"], data=result.get("data"))
+    return dict(result)
+
+
+def _destroy_failure(spec: MethodSpec, error: BaseException) -> DaemonRequestError:
+    code = AgentError.code if isinstance(error, AgentHomeError) else getattr(error, "code", ipc_errors.DAEMON_ERROR)
+    if code not in tuple(declared.code for declared in spec.errors):
+        code = ipc_errors.DAEMON_ERROR
+    data = getattr(error, "data", None) if code == MODEL_CONFIGURATION_INCOMPLETE else None
+    return DaemonRequestError(code, "Agent deletion did not complete; inspect the Agent before a new preview", data=data)
+
+
 class _AgentDestroyMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _destroy_snapshot(self, agent: Agent) -> JsonObject:
+        receipt = self._agent_registry.home_receipt(agent.actor, require_ready=False, validate_mirror=False)
+        routines = self.routines_bound_to_agent(agent)
+        counts, digest = self._model_binding_cleanup_summary(agent)
+        return {
+            "name": agent.actor,
+            "homeToken": receipt.resource_token if receipt is not None else None,
+            "adapterBindings": sorted(self.agent_adapter_bindings(agent)),
+            "routines": sorted((str(row.get("name", "")), str(row.get("registrationId", ""))) for row in routines),
+            "modelBindingCleanup": counts,
+            "modelBindingDigest": digest,
+        }
+
+    def _destroy_preview_workspace(self, actor: str) -> JsonObject:
+        workspace = self._read_workspace_summary_for_destroy(actor)
+        if workspace is not None:
+            return workspace.to_json()
+        return {"path": str(Path(self.mobe_home) / "agents" / actor), "exists": False,
+                "files": 0, "bytes": 0, "unreadableEntries": 0}
+
+    def agent_destroy_preview(self, spec: MethodSpec, name: str, *, caller: str, session: str) -> JsonObject:
+        agent = self.agents.require(name)
+        snapshot = self._destroy_snapshot(agent)
+        workspace = self._destroy_preview_workspace(agent.actor)
+        pending = sum(
+            len(self._inbox.pending_messages(key))
+            for key in self.agent_pending_recipient_addresses(agent)
+        )
+        summary = (
+            "Stop this Agent, remove its home, bindings and routines, and discard its pending messages. "
+            "This cannot be undone."
+        )
+        record = self._agent_destroy_previews.issue(
+            spec, snapshot, caller=caller, session=session, summary=summary,
+            resource_version=agent.entity_token,
+        )
+        return {"ok": True, "actor": agent.uri, "agent": agent.actor,
+                "operationId": record.operation_id, "expiresAt": record.expires_at_ms,
+                "summary": summary, "workspace": workspace,
+                "adapterBindings": snapshot["adapterBindings"],
+                "modelBindingCleanup": snapshot["modelBindingCleanup"],
+                "routines": [row[0] for row in snapshot["routines"]],
+                "pendingMessages": pending, "irreversible": True}
+
+    def agent_destroy(self, spec: MethodSpec, params: JsonObject, *, caller: str, session: str) -> JsonObject:
+        registry = self._agent_destroy_previews
+        record = registry.lookup(spec, params, caller=caller, session=session)
+        if record.claimed:
+            return _replay(record)
+        claimed = False
+
+        def confirm(agent: Agent) -> None:
+            nonlocal claimed
+            snapshot = self._destroy_snapshot(agent)
+            if json.dumps(snapshot, sort_keys=True) != json.dumps(record.params, sort_keys=True):
+                raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent bindings changed; preview again")
+            receipt = registry.claim(spec, params, caller=caller, session=session,
+                                     resource_version=agent.entity_token, expected_digest=record.params_digest)
+            if receipt.completed:
+                raise _Completed(receipt)
+            claimed = True
+
+        try:
+            current = self.agents.current(record.params["name"])
+            if current is None or current.entity_token != record.resource_version:
+                raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent incarnation changed; preview again")
+            result = self._destroy_agent(record.params["name"], expected_entity_token=record.resource_version,
+                                         before_effect=confirm)
+            if not claimed or result.get("destroyed") is not True:
+                raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent incarnation changed; preview again")
+            registry.complete(record.operation_id, result)
+            return result
+        except _Completed as completed:
+            return _replay(completed.record)
+        except BaseException as error:
+            failure = _destroy_failure(spec, error)
+            if claimed:
+                registry.complete(record.operation_id, {"ok": False, "code": failure.code,
+                                  "message": str(failure), "data": failure.data})
+            if not isinstance(error, Exception):
+                raise
+            raise failure from error
 
     def _cleanup_destroyed_agent_home(self, requested: str) -> JsonObject:
         """Resume a previously revoked home internally; never a public name execute."""
@@ -476,7 +583,7 @@ class _AgentDestroyMixin:
 
 
     def _remove_agent_routines(self, agent: Agent) -> list[str]:
-        routines = self.routines_bound_to(agent.uri)
+        routines = self.routines_bound_to_agent(agent)
         if not routines:
             return []
         coordinator = self._routine_coordinator
@@ -506,6 +613,21 @@ class _AgentDestroyMixin:
             removed.append(name)
         return removed
 
+    def agent_pending_recipient_addresses(self, agent: Agent) -> tuple[str, ...]:
+        spellings = [
+            agent.uri,
+            canonical_agent_uri(agent.owner, agent.machine, agent.actor),
+            agent.actor,
+        ]
+        for recipient in self._pending_recipient_stats():
+            address = parse_agent_uri(recipient)
+            if address is None or address[:2] != (agent.owner, agent.machine):
+                continue
+            member = member_actor_parts(address[2])
+            if member is not None and member[0] == agent.actor:
+                spellings.append(recipient)
+        return tuple(dict.fromkeys(spellings))
+
     def _destroy_agent_messages(self, agent: Agent) -> int:
         """Discard this agent's undelivered messages through the inbox's own API.
 
@@ -533,19 +655,7 @@ class _AgentDestroyMixin:
         if self._inbox is None:
             return 0
         discarded = 0
-        spellings = [
-            agent.uri,
-            canonical_agent_uri(agent.owner, agent.machine, agent.actor),
-            agent.actor,
-        ]
-        for recipient in self._pending_recipient_stats():
-            address = parse_agent_uri(recipient)
-            if address is None or address[:2] != (agent.owner, agent.machine):
-                continue
-            member = member_actor_parts(address[2])
-            if member is not None and member[0] == agent.actor:
-                spellings.append(recipient)
-        for spelling in dict.fromkeys(spellings):
+        for spelling in self.agent_pending_recipient_addresses(agent):
             for message in self._inbox.pending_messages(spelling):
                 if self._inbox.ack(spelling, message.message_id).acknowledged:
                     discarded += 1
