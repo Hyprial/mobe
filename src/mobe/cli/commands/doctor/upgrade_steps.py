@@ -9,10 +9,57 @@ daemon's error code and message, because they say which of the two it is.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from mobe.cli.commands.common.support import request_upgrade_steps as request_steps
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 from mobe.error import codes
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+
+_AUTO_UPGRADE_REASONS = {
+    "UPGRADE_CHECK_FAILED": "could not check or download the update",
+    "UPGRADE_FAILED": "could not install the update",
+    "UPGRADE_INTERRUPTED": "the upgrade was interrupted",
+    "UPGRADE_REPORT_FAILED": "could not publish or verify the installation",
+    "UPGRADE_VERSION_MISMATCH": "the installed build did not match the offered version",
+    "UPGRADE_UV_NOT_FOUND": "uv was unavailable",
+    "UPGRADE_TOOL_DIR_MISMATCH": "uv targets a different installation",
+}
+
+
+def _upgrade_time(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo is not None:
+            moment = moment.astimezone()
+    except (ValueError, OverflowError):
+        return None
+    return moment.strftime("%Y-%m-%d %H:%M")
+
+
+def auto_upgrade_doctor_check(services) -> JsonObject | None:
+    """Render the daemon's latest run using fixed reason text."""
+    try:
+        status = services.runtime.request("autoupdate.status", {}, timeout=1.0, restore_wait=0.0)
+    except (services.CliError, DaemonRequestError, ipc_errors.TransientDaemonError):
+        return None
+    last = status.get("lastRun") if isinstance(status, dict) else None
+    if not isinstance(last, dict) or last.get("ok") is not False:
+        return None
+    code = last.get("code")
+    reason = _AUTO_UPGRADE_REASONS.get(code, "the upgrade failed") if isinstance(code, str) else "the upgrade failed"
+    when = _upgrade_time(last.get("at"))
+    retry_at = _upgrade_time(status.get("retryAt"))
+    detail = f"Last automatic upgrade at {when}: {reason}." if when else f"Last automatic upgrade: {reason}."
+    detail += f" Next retry at {retry_at}." if retry_at else " No retry scheduled."
+    return {
+        "name": "auto-upgrade", "status": "warn", "detail": detail,
+        "action": {"command": "mobe daemon upgrade", "description": "Run the upgrade manually."},
+    }
 
 
 def _unavailable_row(status: JsonObject) -> JsonObject:

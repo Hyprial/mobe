@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.cli.commands.common import support
 from mobe.cli.commands.common.support import CliError
 from mobe.cli.commands.doctor import model_catalog, route_session, upgrade_steps, zenoh
 from mobe.cli.commands.doctor.checks import names
@@ -45,6 +46,58 @@ def _needs_action(check: dict[str, object] | None) -> dict[str, object]:
 def _action(check: dict[str, object] | None) -> tuple[str, str]:
     checked = _needs_action(check)
     return checked["action"]["command"], checked["action"]["description"]
+
+
+@pytest.mark.parametrize(("code", "reason"), [
+    ("UPGRADE_CHECK_FAILED", "could not check or download the update"),
+    ("UPGRADE_FAILED", "could not install the update"),
+    ("UPGRADE_INTERRUPTED", "the upgrade was interrupted"),
+    ("unknown-raw-marker", "the upgrade failed"),
+])
+def test_doctor_renders_a_sanitized_auto_upgrade_warning(monkeypatch, tmp_path, code, reason):
+    from mobe.cli.commands.doctor.commands import _doctor_result
+
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path))
+    running = True
+    status = {
+        "running": True,
+        "retryAt": "2026-12-22T03:32:00",
+        "lastRun": {
+            "ok": False, "code": code, "at": "2026-12-22T03:17:00",
+            "error": "https://fixture:raw-marker@dl.hyprial.com/", "data": {"path": "/raw-marker"},
+        },
+    }
+    autoupdate_queries = []
+
+    def request(method, *_args, **_kwargs):
+        if method == "autoupdate.status":
+            autoupdate_queries.append(method)
+            return status
+        if method == "ps":
+            return {"daemon": {"running": running}}
+        return {"agents": [], "adapters": [], "steps": [], "pending": []}
+
+    monkeypatch.setattr(support, "_daemon_request", request)
+
+    def check():
+        return next((row for row in _doctor_result()["checks"] if row["name"] == "auto-upgrade"), None)
+
+    row = _needs_action(check())
+    assert row["status"] == "warn"
+    assert row["action"]["command"] == "mobe daemon upgrade"
+    assert all(text in row["detail"] for text in (reason, "03:17", "03:32"))
+    assert "raw-marker" not in json.dumps(row)
+
+    status["lastRun"]["at"] = status["retryAt"] = "/raw-marker"
+    assert "raw-marker" not in json.dumps(check())
+
+    status["lastRun"] = {"ok": True}
+    assert check() is None
+    assert len(autoupdate_queries) == 3
+
+    running = False
+    assert check() is None
+    assert len(autoupdate_queries) == 3
 
 
 def test_maintenance_tick_stall_names_the_log_event_and_the_restart() -> None:

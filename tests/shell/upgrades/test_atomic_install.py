@@ -292,3 +292,123 @@ def test_active_entry_failure_rolls_back_before_writing_receipt(
     assert observed == ["0.5.6.1", "0.5.6.2"]
     assert _version(_public(tools)) == "0.5.6.1"
     assert updates.receipt_path().read_bytes() == old
+
+
+@pytest.mark.parametrize("exchange", [
+    False,
+    pytest.param(True, marks=pytest.mark.skipif(os.name == "nt", reason="POSIX directory exchange")),
+])
+def test_abandoned_stage_pruning_preserves_the_only_old_tool(tmp_path, monkeypatch, exchange):
+    staging = updates.staging
+    monkeypatch.setattr(staging, "file_modes_are_significant", lambda: exchange)
+    live = tmp_path / "mobe"
+    live.mkdir()
+    (live / "version").write_text("old")
+    if exchange:
+        switch = staging.manysys.exchange_directories
+
+        def fail_restore(source, target):
+            if (source / "version").read_text() == "new":
+                raise OSError("cannot restore old tool")
+            switch(source, target)
+
+        monkeypatch.setattr(staging.manysys, "exchange_directories", fail_restore)
+    else:
+        rename = Path.rename
+
+        def fail_backup_rename(source, target):
+            if source.name == "previous":
+                raise OSError("cannot restore old tool")
+            return rename(source, target)
+
+        monkeypatch.setattr(Path, "rename", fail_backup_rename)
+
+    with pytest.raises(staging.RollbackError):
+        with staging.staging_directory(tmp_path) as stage:
+            candidate = stage / "mobe"
+            candidate.mkdir()
+            (candidate / "version").write_text("new")
+            with staging._switched(live, candidate):
+                raise OSError("cannot publish install receipt")
+
+    backup = stage / ("mobe" if exchange else "previous") / "version"
+    assert backup.read_text() == "old"
+    assert (stage / ".preserve").is_file()
+    staging.prune_staging(tmp_path)
+    assert backup.read_text() == "old"
+
+
+def test_noop_upgrade_prunes_abandoned_staging_and_keeps_an_active_stage(tools, tmp_path, monkeypatch):
+    staging = updates.staging
+    _offer(monkeypatch, _wheel(tmp_path, "0.5.6.1"))
+    with monkeypatch.context() as patch:
+        patch.setattr(staging.shutil, "rmtree", lambda *_args, **_kwargs: None)
+        with staging.staging_directory(tools) as abandoned:
+            (abandoned / "partial.whl").touch()
+    unmarked = tools / ".mobe-upgrade-legacy"
+    unmarked.mkdir()
+    with staging.staging_directory(tools) as active:
+        result = get_services()._perform_upgrade(force=False, restart=False)
+        assert result["upgraded"] is False
+        assert not abandoned.exists()
+        assert unmarked.is_dir()
+        assert active.is_dir()
+
+
+def test_pruning_leaves_link_to_marked_stage_alone(tmp_path, monkeypatch):
+    staging = updates.staging
+    target_root = tmp_path / "other-root"
+    target_root.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(staging.shutil, "rmtree", lambda *_args, **_kwargs: None)
+        with staging.staging_directory(target_root) as abandoned:
+            (abandoned / "wheel.whl").touch()
+    link = tmp_path / ".mobe-upgrade-linked"
+    try:
+        link.symlink_to(abandoned, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links unavailable in this test environment")
+    staging.prune_staging(tmp_path)
+    assert link.is_symlink() and (abandoned / "wheel.whl").is_file()
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_path, monkeypatch, recovers):
+    wheel = _wheel(tmp_path, "0.5.6.2")
+    _offer(monkeypatch, wheel)
+    download = updates.channel.download_wheel
+    attempts = 0
+
+    class StalledResponse(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            raise TimeoutError("stalled wheel")
+
+    def opener(_url, timeout):
+        nonlocal attempts
+        assert timeout == 30
+        attempts += 1
+        return io.BytesIO(wheel.read_bytes()) if recovers and attempts == 2 else StalledResponse()
+
+    def download_in_stage(target, directory):
+        assert directory.parent == tools and directory.name.startswith(".mobe-upgrade-")
+        return download(target, directory, opener=opener)
+
+    monkeypatch.setattr(updates, "download_wheel", download_in_stage)
+    old_receipt = updates.receipt_path().read_bytes()
+    with pytest.raises(get_services().CliError) as failure:
+        get_services()._perform_upgrade(force=False, restart=False)
+    assert failure.value.code == "UPGRADE_CHECK_FAILED"
+    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert _version(_public(tools)) == "0.5.6.1"
+    assert updates.receipt_path().read_bytes() == old_receipt
+    if recovers:
+        assert get_services()._perform_upgrade(force=False, restart=False)["upgraded"] is True
+        assert _version(_public(tools)) == "0.5.6.2"
+    else:
+        with pytest.raises(get_services().CliError) as failure:
+            get_services()._perform_upgrade(force=False, restart=False)
+        assert failure.value.code == "UPGRADE_CHECK_FAILED"
+        assert _version(_public(tools)) == "0.5.6.1"
+        assert updates.receipt_path().read_bytes() == old_receipt
+    assert attempts == 2
+    assert not list(tools.glob(".mobe-upgrade-*"))

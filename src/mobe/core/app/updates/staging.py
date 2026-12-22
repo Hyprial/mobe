@@ -6,30 +6,78 @@ import importlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mobe.kernel import file_modes_are_significant, is_directory_link, manysys
+from mobe.kernel import ProcessFileLock, file_modes_are_significant, is_directory_link, manysys, path_is_reparse
+
+
+_STAGE_PREFIX = ".mobe-upgrade-"
+_OWNER = ".mobe-stage-owned"
+_LOCK = ".mobe-stage.lock"
+_PRESERVE = ".preserve"
 
 
 class RollbackError(OSError):
     """Keep the original installation available for recovery if rollback fails."""
 
 
+def _regular_file(path: Path) -> bool:
+    info = path.lstat()
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not path_is_reparse(info)
+
+
+def _preserved(stage: Path) -> bool:
+    try:
+        (stage / _PRESERVE).lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _eligible(stage: Path) -> bool:
+    return (
+        not is_directory_link(stage)
+        and stat.S_ISDIR(stage.lstat().st_mode)
+        and _regular_file(stage / _OWNER)
+        and _regular_file(stage / _LOCK)
+        and not _preserved(stage)
+    )
+
+
+def prune_staging(root: Path) -> None:
+    """Remove only abandoned stages. Each owner creates a fresh directory.
+
+    Release the directory's lock before removal so Windows can unlink the
+    lock file. Once the owner releases it, only cleanup can acquire it again.
+    """
+    for stage in root.glob(f"{_STAGE_PREFIX}*"):
+        try:
+            if not _eligible(stage):
+                continue
+            with ProcessFileLock(stage / _LOCK) as lock:
+                lock.acquire(0)
+                removable = _eligible(stage)
+            if removable:
+                shutil.rmtree(stage, ignore_errors=True)
+        except OSError:
+            continue
+
+
 @contextmanager
 def staging_directory(root: Path) -> Iterator[Path]:
-    stage = Path(tempfile.mkdtemp(prefix=".mobe-upgrade-", dir=root))
-    preserve = False
+    stage = Path(tempfile.mkdtemp(prefix=_STAGE_PREFIX, dir=root))
     try:
-        yield stage
-    except RollbackError:
-        preserve = True
-        raise
+        with ProcessFileLock(stage / _LOCK) as lock:
+            lock.acquire(0)
+            (stage / _OWNER).touch(exist_ok=False)
+            yield stage
     finally:
-        if not preserve:
+        if not _preserved(stage):
             shutil.rmtree(stage, ignore_errors=True)
 
 
@@ -85,30 +133,43 @@ def _relocate(staged: Path, live: Path) -> None:
 
 @contextmanager
 def _switched(live: Path, staged: Path) -> Iterator[None]:
-    if file_modes_are_significant():
-        manysys.exchange_directories(live, staged)
-        backup = staged
-    else:
-        backup = staged.parent / "previous"
-        live.rename(backup)
+    preserve = staged.parent / _PRESERVE
+    preserve.touch(exist_ok=False)
+    safe_to_remove = False
     try:
-        if backup != staged:
-            staged.rename(live)
-        yield
-    except BaseException:
+        if file_modes_are_significant():
+            manysys.exchange_directories(live, staged)
+            backup = staged
+        else:
+            backup = staged.parent / "previous"
+            live.rename(backup)
         try:
-            if backup == staged:
-                manysys.exchange_directories(live, staged)
-            else:
-                if live.exists():
-                    live.rename(staged)
-                backup.rename(live)
-        except OSError as error:
-            raise RollbackError(
-                f"restore failed, original tool retained at {backup}"
-            ) from error
-        importlib.invalidate_caches()
-        raise
+            if backup != staged:
+                staged.rename(live)
+            yield
+        except BaseException:
+            try:
+                if backup == staged:
+                    manysys.exchange_directories(live, staged)
+                else:
+                    if live.exists():
+                        live.rename(staged)
+                    backup.rename(live)
+            except OSError as error:
+                raise RollbackError(
+                    f"restore failed, original tool retained at {backup}"
+                ) from error
+            safe_to_remove = True
+            importlib.invalidate_caches()
+            raise
+        else:
+            safe_to_remove = True
+    finally:
+        if safe_to_remove:
+            try:
+                preserve.unlink()
+            except OSError:
+                pass
 
 
 @contextmanager

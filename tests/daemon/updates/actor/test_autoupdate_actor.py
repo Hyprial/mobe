@@ -1,20 +1,23 @@
 import json
+import shutil
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority
 from mobe.kernel import secure_private_directory
-from tests.support.upgrade_channel import pin_install_kind
+from tests.support.upgrade_channel import pin_install_kind, script_installation, script_receipt
 
 
 @pytest.fixture(autouse=True)
 def _script_install(monkeypatch):
     pin_install_kind(monkeypatch)
+    monkeypatch.setattr(updates, "read_installation", lambda: script_installation("2.0"))
+    monkeypatch.setattr(updates, "read_install_receipt", lambda: script_receipt("2.0"))
 
 
 @pytest.fixture
@@ -156,6 +159,10 @@ def test_stalled_upgrade_does_not_block_status_or_admit_duplicate_run(
         assert entered.wait(1)
         assert actor.status()["active"]
         assert not actor.trigger("duplicate")
+        assert actor._auto_upgrade_enabled(timeout=0.5) is True
+        saved = actor.settings.configure({"enabled": False})
+        assert saved["autoUpgradeEnabled"] is False
+        assert actor._auto_upgrade_enabled(timeout=0.5) is False
         assert not actor.stop(timeout=0.01)
     finally:
         release.set()
@@ -189,5 +196,221 @@ def test_calendar_catches_clock_jump_without_repeated_runs(
             )
         )
         assert len(calls) == 1
+    finally:
+        assert actor.stop(timeout=2)
+
+
+class _Calendar:
+    def __init__(self):
+        self.callback = None
+
+    def schedule(self, key, generation, delay, callback):
+        self.callback = lambda: callback(generation)
+
+    def cancel(self, key):
+        self.callback = None
+
+    def fire(self):
+        assert self.callback is not None
+        self.callback()
+
+
+class _ObservedUpdate(AutoUpdateAuthority):
+    def __init__(self, **options):
+        self.observed = threading.Condition()
+        super().__init__(**options)
+
+    def _receive(self, command):
+        try:
+            super()._receive(command)
+        finally:
+            with self.observed:
+                self.observed.notify_all()
+
+    def expect(self, predicate):
+        with self.observed:
+            assert self.observed.wait_for(lambda: predicate(self.status()), timeout=2), self.status()
+
+
+def _runner(state, clock, outcomes, calls):
+    from mobe.core.app.autoupdate import write_last_run
+
+    def run(argv, *, env, **_kwargs):
+        calls.append(env["MOBE_AUTOUPDATE_TRIGGER"])
+        code = next(outcomes)
+        record = {"ok": code is None, "at": clock[0].isoformat()}
+        if code:
+            record["code"] = code
+        if run_id := env.get("MOBE_AUTOUPDATE_RUN_ID"):
+            record["runId"] = run_id
+        write_last_run(state, record)
+        return subprocess.CompletedProcess(argv, int(code is not None))
+
+    return run
+
+
+def _start_update(actor_host, home, state, clock, runner):
+    calendar = _Calendar()
+    actor = _ObservedUpdate(
+        actor_host=actor_host, scheduler=calendar, mobe_home=home,
+        state_dir=state, now=lambda: clock[0], runner=runner,
+    )
+    actor.start()
+    actor.expect(lambda status: status["autoUpgradeEnabled"] is not None)
+    return actor, calendar
+
+
+@pytest.mark.parametrize("disable", [False, True])
+def test_schedule_retries_are_counted_across_daemon_restart(
+    tmp_path, private_home, actor_host, disable,
+):
+    first = datetime(2026, 12, 22, 3, 17)
+    clock = [first - timedelta(seconds=1)]
+    state = tmp_path / "state"
+    calls = []
+    outcomes = iter(["UPGRADE_CHECK_FAILED", "UPGRADE_FAILED", "UPGRADE_FAILED"])
+    runner = _runner(state, clock, outcomes, calls)
+    actor, calendar = _start_update(actor_host, private_home, state, clock, runner)
+    try:
+        clock[0] = first
+        calendar.fire()
+        retry1 = first + timedelta(minutes=15)
+        actor.expect(lambda status: status["retryAt"] == retry1.isoformat())
+        assert actor.status()["nextRunAt"] == retry1.isoformat()
+        if disable:
+            actor.settings.configure({"enabled": False})
+            assert actor._auto_upgrade_enabled() is False
+            assert actor.status()["retryAt"] is None
+            actor.settings.configure({"enabled": True})
+    finally:
+        assert actor.stop(timeout=2)
+
+    actor, calendar = _start_update(actor_host, private_home, state, clock, runner)
+    try:
+        if disable:
+            assert actor.status()["retryAt"] is None
+            clock[0] = retry1
+            calendar.fire()
+            assert actor._auto_upgrade_enabled() is True
+            assert not actor.status()["active"]
+            assert calls == ["schedule"]
+            return
+        assert actor.status()["retryAt"] == retry1.isoformat()
+        clock[0] = retry1
+        calendar.fire()
+        retry2 = first + timedelta(hours=1)
+        actor.expect(lambda status: status["retryAt"] == retry2.isoformat())
+        assert actor.stop(timeout=2)
+        actor, calendar = _start_update(actor_host, private_home, state, clock, runner)
+        assert actor.status()["retryAt"] == retry2.isoformat()
+        clock[0] = retry2
+        calendar.fire()
+        actor.expect(lambda status: status["lastTriggeredAt"] == retry2.isoformat() and not status["active"])
+        assert actor.status()["retryAt"] is None
+        assert actor.status()["nextRunAt"] == first.replace(hour=15).isoformat()
+        assert calls == ["schedule", "retry", "retry"]
+    finally:
+        assert actor.stop(timeout=2)
+
+
+@pytest.mark.parametrize("trigger,code", [("manual", "UPGRADE_FAILED"), ("schedule", "UPGRADE_REPORT_FAILED")])
+def test_other_triggers_and_codes_do_not_schedule_a_retry(tmp_path, private_home, actor_host, trigger, code):
+    when = datetime(2026, 12, 22, 3, 17)
+    clock = [when - timedelta(seconds=1)]
+    state = tmp_path / "state"
+    runner = _runner(state, clock, iter([code]), [])
+    actor, calendar = _start_update(actor_host, private_home, state, clock, runner)
+    try:
+        clock[0] = when
+        if trigger == "schedule":
+            calendar.fire()
+        else:
+            assert actor.trigger(trigger)
+        actor.expect(lambda status: status["lastExitCode"] == 1)
+        assert actor.status()["retryAt"] is None
+    finally:
+        assert actor.stop(timeout=2)
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_new_daemon_recovers_a_run_at_the_result_write_boundary(tmp_path, private_home, actor_host, monkeypatch, recorded):
+    from mobe.core.app.autoupdate import write_last_run
+    first = datetime(2026, 12, 22, 3, 17)
+    clock = [first - timedelta(seconds=1)]
+    state = tmp_path / "state"
+    entered, release = threading.Event(), threading.Event()
+    run_id = None
+
+    def stall(command, *, env, **kwargs):
+        nonlocal run_id
+        run_id = env["MOBE_AUTOUPDATE_RUN_ID"]
+        if recorded:
+            write_last_run(state, {"ok": True, "at": first.isoformat(), "runId": run_id})
+        entered.set()
+        assert release.wait(3)
+        return subprocess.CompletedProcess(command, 0 if recorded else 1)
+
+    actor, calendar = _start_update(actor_host, private_home, state, clock, stall)
+    crash_snapshot = tmp_path / "restarted-state"
+    try:
+        clock[0] = first
+        calendar.fire()
+        assert entered.wait(1)
+        shutil.copytree(state, crash_snapshot)
+    finally:
+        release.set()
+        assert actor.stop(timeout=2)
+
+    calls = []
+    retry_at = first + timedelta(minutes=15)
+    runner = _runner(crash_snapshot, clock, iter([None]), calls)
+    actor, calendar = _start_update(actor_host, private_home, crash_snapshot, clock, runner)
+    try:
+        if recorded:
+            assert actor.status()["lastRun"]["ok"] is True
+            assert actor.status()["retryAt"] is None
+            return
+        assert actor.status()["lastRun"]["code"] == "UPGRADE_INTERRUPTED"
+        assert actor.status()["retryAt"] == retry_at.isoformat()
+        assert run_id is not None
+        with monkeypatch.context() as patch:
+            patch.setenv("MOBE_AUTOUPDATE_IN_PROCESS_CHILD", "1")
+            patch.setenv("MOBE_AUTOUPDATE_RUN_ID", run_id)
+            with pytest.raises(RuntimeError, match="finished run"):
+                write_last_run(crash_snapshot, {"ok": True, "at": first.isoformat()})
+        clock[0] = retry_at
+        calendar.fire()
+        actor.expect(lambda status: status["lastExitCode"] == 0)
+        assert actor.status()["lastRun"]["ok"] is True
+        assert actor.status()["retryAt"] is None
+        assert calls == ["retry"]
+    finally:
+        assert actor.stop(timeout=2)
+
+
+def test_earlier_daily_slot_supersedes_retry(tmp_path, private_home, actor_host):
+    morning = datetime(2026, 12, 22, 3, 17)
+    afternoon = morning.replace(hour=15)
+    clock = [morning - timedelta(seconds=1)]
+    state = tmp_path / "state"
+    calls = []
+    run = _runner(state, clock, iter(["UPGRADE_FAILED", None]), calls)
+
+    def finish_near_afternoon(*args, **kwargs):
+        if not calls:
+            clock[0] = afternoon - timedelta(minutes=7)
+        return run(*args, **kwargs)
+
+    actor, calendar = _start_update(actor_host, private_home, state, clock, finish_near_afternoon)
+    try:
+        clock[0] = morning
+        calendar.fire()
+        actor.expect(lambda status: status["lastExitCode"] == 1)
+        assert actor.status()["retryAt"] is None
+        assert actor.status()["nextRunAt"] == afternoon.isoformat()
+        clock[0] = afternoon
+        calendar.fire()
+        actor.expect(lambda status: status["lastExitCode"] == 0)
+        assert calls == ["schedule", "schedule"]
     finally:
         assert actor.stop(timeout=2)

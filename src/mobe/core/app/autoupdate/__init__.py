@@ -27,9 +27,12 @@ from mobe.core.app.configuration.launchd_jobs import (
 )
 from mobe.core.app.updates.environment import (
     AUTOUPDATE_CHILD_ENV as AUTOUPDATE_CHILD_ENV,
+    AUTOUPDATE_RUN_ID_ENV,
     AUTOUPDATE_TRIGGER_ENV as AUTOUPDATE_TRIGGER_ENV,
 )
-from mobe.kernel import configured_mobe_home
+from mobe.kernel import atomic_json_write, configured_mobe_home
+
+from .retry import RetryJournal
 
 AUTOUPDATE_LABEL = "com.hyprial.mobe.autoupdate"
 SYSTEMD_SERVICE_UNIT = "mobe-autoupdate.service"
@@ -277,8 +280,10 @@ class InProcessAutoUpdateScheduler:
         environment[AUTOUPDATE_TRIGGER_ENV] = reason
         return environment
 
-    def _execute(self, reason: str) -> subprocess.CompletedProcess[str]:
+    def _execute(self, reason: str, *, run_id: str | None = None) -> subprocess.CompletedProcess[str]:
         environment = self._child_environment(reason)
+        if run_id is not None:
+            environment[AUTOUPDATE_RUN_ID_ENV] = run_id
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         log_path = self.state_dir / LOG_FILENAME
         with log_path.open("a", encoding="utf-8") as stream:
@@ -551,6 +556,22 @@ def reconcile_serving_restart(state_dir: Path, running: Json) -> None:
 
 
 def write_last_run(state_dir: Path, record: Json) -> Path:
+    """Fence managed child results against the daemon's recorded run."""
+    run_id = os.environ.get(AUTOUPDATE_RUN_ID_ENV)
+    if not run_id or os.environ.get(AUTOUPDATE_CHILD_ENV) != "1":
+        return _merge_last_run(state_dir, record)
+    with RetryJournal(state_dir).locked() as state:
+        attempt = state.get("attempt") or {}
+        if attempt.get("runId") != run_id:
+            raise RuntimeError("auto-update result belongs to an expired run")
+        if attempt.get("finishedAt") is not None:
+            current = read_last_run(state_dir) or {}
+            if "autoRestart" not in record or current.get("runId") != run_id or current.get("ok") is not True:
+                raise RuntimeError("auto-update result belongs to a finished run")
+        return _merge_last_run(state_dir, {**record, "runId": run_id})
+
+
+def _merge_last_run(state_dir: Path, record: Json) -> Path:
     """Do not let a late scheduler launch report overwrite restart confirmation."""
     if "autoRestart" in record and record.get("restartRequired") is True:
         with updates.pending.restart_state_lock(state_dir):
@@ -563,22 +584,10 @@ def write_last_run(state_dir: Path, record: Json) -> Path:
 
 
 def _write_last_run(state_dir: Path, record: Json) -> Path:
-    directory = Path(state_dir)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = directory / LAST_RUN_FILENAME
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    path = Path(state_dir) / LAST_RUN_FILENAME
     try:
-        temporary.write_text(
-            json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n",
-            encoding="utf-8",
-        )
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        atomic_json_write(path, record)
     except OSError as error:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise RuntimeError(f"cannot write last run {path}: {error}") from error
     return path
 
