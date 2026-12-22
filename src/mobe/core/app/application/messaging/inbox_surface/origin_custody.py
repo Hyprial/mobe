@@ -27,7 +27,7 @@ from mobe.core.domain.messaging.inbox.contracts.origin import (
     OriginClaimant,
     OriginOwnerKind,
 )
-from mobe.kernel import parse_agent_uri
+from mobe.kernel import DaemonRequestError, member_actor_parts, parse_agent_uri
 
 
 def _accepts_kwarg(fn: Any, name: str) -> bool:
@@ -72,9 +72,27 @@ class _OriginCustodyMixin:
         ):
             worker_ref_fn = getattr(self, "_worker_session_ref", None)
             if callable(worker_ref_fn) and worker_ref_fn(caller.subject) == session_ref:
-                return OriginClaimant.worker_ref(caller.subject), False
+                return OriginClaimant.worker_ref(self._worker_origin_owner(caller.subject)), False
             return OriginClaimant.session(caller.subject, session_ref), True
         return OriginClaimant.principal(), False
+
+    def _worker_origin_owner(self, actor: str) -> str:
+        """Match the supervisor's claim only for its verified current entry.
+
+        A named worker still reads only rows addressed to itself. The runtime
+        holds those rows under the stable registered Agent while dispatching.
+        Only the owner comparison follows that binding. The caller's address,
+        read keys and settlement permissions remain unchanged.
+        """
+        parsed = parse_agent_uri(actor)
+        if parsed and member_actor_parts(parsed[2]):
+            try:
+                scope = self._entry_reply_scope(actor)
+            except DaemonRequestError:
+                return actor
+            if scope:
+                return scope[0]
+        return actor
 
     def _admit_interactive_acquisition(
         self, actor: str, *, is_interactive: bool

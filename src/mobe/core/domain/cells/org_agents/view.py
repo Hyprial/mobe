@@ -26,8 +26,11 @@ from mobe.core.domain.cells.ports import SpaceRef
 from mobe.core.domain.cells.runtime.layout import cell_id_from_filename
 from mobe.core.domain.cells.runtime.mirror import copy_rank
 from mobe.core.domain.cells.runtime.places import children, kind_directories
+from mobe.core.domain.cells.structure import parse_structure
 from mobe.core.runtime.ports import StorageError
-from mobe.kernel import canonical_user_uri, is_agent_id_segment
+from mobe.kernel import (
+    canonical_user_uri, is_agent_id_segment, is_identity_id_segment, member_actor_parts, member_actor_uri, parse_agent_uri,
+)
 
 _WITHDRAWN = "{}"
 
@@ -40,6 +43,20 @@ class AgentCell:
     writer: str
     cell: Cell
     atomic_json: bool
+
+    def named_harness_entry(self) -> str | None:
+        """Recognize only the one declared entry alongside any canonical URI members."""
+        structure = parse_structure(self.cell)
+        name = structure.entry
+        if (not name or structure.problems or not name.isprintable() or name.strip() != name
+                or ":" in name or "@" in name or is_identity_id_segment(name)):
+            return None
+        if "cell.entry" not in self.cell.params and name not in self.cell.param("cell.members", {}):
+            return None
+        names = [member.name for member in structure.harness_members if parse_agent_uri(member.name) is None]
+        if names != [name] or member_actor_parts(member_actor_uri(self.agent_id, name)) != (self.agent_id, name):
+            return None
+        return name
 
 
 @dataclass(frozen=True, slots=True)

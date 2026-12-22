@@ -1,4 +1,9 @@
-"""Organization agent directory and its legacy per-device inventories."""
+"""Organization agent directory and its legacy per-device inventories.
+
+A named entry identifies a worker inside one Agent. Its name supplies no
+address. The Agent must still have an independently verified device and
+all URI members must agree with its registered identity.
+"""
 
 from __future__ import annotations
 
@@ -234,8 +239,14 @@ def _unique_rows(rows: Iterable[dict[str, str]]) -> tuple[list[dict[str, str]], 
     return [by_id[key] for key in sorted(by_id.keys() - ambiguous)], ambiguous
 
 
-def _cell_device(entry: AgentCell, owner: str, legacy_devices: set[str]) -> str | None:
+def _cell_device(entry: AgentCell, owner: str, legacy_devices: set[str], snapshot: SpaceAgents) -> str | None:
     harnesses = [parse_agent_uri(member.ref) for member in entry.cell.members if member.role == "harness"]
+    if None in harnesses:
+        if (snapshot.binding.state != "verified" or snapshot.binding.writer_of(entry.cell.authority) != entry.writer
+                or snapshot.incomplete_for({entry.writer}) or entry.agent_id in snapshot.ambiguous
+                or entry.named_harness_entry() is None):
+            return None
+        harnesses = [address for address in harnesses if address is not None]
     device = entry.cell.param("agent.device")
     if "agent.device" not in entry.cell.params:
         if harnesses:
@@ -275,7 +286,7 @@ def _rows_from_cells(
         if entry.cell.retired:
             retired.add((owner, agent_id))
         listed_on = legacy_devices.get((owner, agent_id), set())
-        device = _cell_device(entry, owner, listed_on)
+        device = _cell_device(entry, owner, listed_on, snapshot)
         if device is None or (owner, device) not in devices:
             partial |= not entry.cell.retired
             continue

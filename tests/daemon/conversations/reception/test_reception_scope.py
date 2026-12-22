@@ -365,3 +365,47 @@ def test_configuring_reception_still_requires_a_single_verified_publisher(
         r.configure()
     assert r.scope.current(r.log.read_status(r.s.root)) == ("off", None)
     assert not r.s.review() and not r.s.delivered
+
+
+@pytest.mark.parametrize("case", [
+    "ok", "declared", "wrong-device", "different-entry", "other-harness", "bad-ref", "authority",
+])
+def test_named_reception_preserves_the_registered_agent_binding(scoped_directory, monkeypatch, case):
+    from mobe.core.domain.cells.model import CellMember
+    from tests.daemon.cells.org_agents.test_agent_view import agent
+
+    s = scoped_directory
+    r = s.r
+    params = {"cell.entry": "greeter", "cell.members": {"greeter": {}}}
+    if case in ("declared", "wrong-device"):
+        params["agent.device"] = r.app.node_id if case == "declared" else "another"
+    members = [CellMember("greeter", "harness")]
+    if case == "other-harness":
+        members.append(CellMember("someone-else", "harness"))
+    if case == "bad-ref":
+        members.append(CellMember(r.address.replace(r.app.node_id, "another"), "harness"))
+    current = agent(s.aid, s.owner, authority=s.uid, members=tuple(members), params=params)
+    s.current[0] = replace(s.view, cells=(replace(s.entry, cell=current),))
+    entry = "other" if case == "different-entry" else "greeter"
+    monkeypatch.setattr(r.app, "_harness_entry_member", lambda registered: entry)
+    if case == "authority":
+        s.current[0] = replace(s.current[0], binding=replace(s.view.binding, state="carried"))
+    if case in ("ok", "declared"):
+        r.configure()
+        assert r.resolve().root == r.s.root
+        monkeypatch.setattr(r.app, "_harness_entry_member", lambda registered: "replaced")
+        with pytest.raises(PermissionError):
+            r.resolve()
+    else:
+        with pytest.raises(PermissionError):
+            r.configure()
+    assert not r.s.review() and not r.s.delivered
+
+
+def test_a_complete_directory_cannot_replace_a_missing_scan(scoped_directory):
+    s = scoped_directory
+    s.r.directory["orgDirectoryStatus"][s.r.route.org] = "ok"
+    s.current[0] = None
+    with pytest.raises(PermissionError):
+        s.r.configure()
+    assert not s.r.s.review()

@@ -89,8 +89,8 @@ def _owner(app, read, manager):
         raise PermissionError
 
 
-def _publisher(view, device, address):
-    """Only the authority's own verified Agent document can fill a partial directory."""
+def _publisher(app, view, device, address, *, incoming):
+    """Verify the unique Agent document and bind any named entry to its owner."""
     if not view or view.failed or view.binding.state != "verified":
         return False
     writer = canonical_user_uri(device["owner"])
@@ -105,6 +105,15 @@ def _publisher(view, device, address):
     if row.writer != writer or row.cell.authority != uid:
         return False
     harnesses = {member.ref for member in row.cell.members if member.role == "harness"}
+    if harnesses - {address}:
+        if any(parse_agent_uri(ref) and ref != address for ref in harnesses):
+            return False
+        name = row.named_harness_entry()
+        if not name or harnesses - {address} != {name}:
+            return False
+        if not incoming and app._harness_entry_member(app.agents.get(address)) != name:
+            return False
+        return row.cell.params.get("agent.device", device["deviceId"]) == device["deviceId"]
     if "agent.device" in row.cell.params:
         return row.cell.params["agent.device"] == device["deviceId"] and harnesses <= {address}
     return harnesses == {address}
@@ -130,12 +139,12 @@ def published(app, route, address, *, incoming):
     if not peer._published(app, route, address, incoming=incoming, targets=directory["targets"]):
         return False
     status = directory["orgDirectoryStatus"].get(route.org)
-    if status == "ok":
+    if status == "ok" and cells is None:
         return True
     device = route.peer if incoming else route.local
-    if status != "partial" or not _publisher(view, device, address):
+    if status not in ("ok", "partial") or not _publisher(app, view, device, address, incoming=incoming):
         return False
-    return route.peer["deviceId"] in _online_holders(app, space) and cells.org_agents(space) == view
+    return (status == "ok" or route.peer["deviceId"] in _online_holders(app, space)) and cells.org_agents(space) == view
 
 
 def _verify(app, route, address):
