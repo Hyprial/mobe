@@ -134,7 +134,7 @@ class Runtime(Owner):
 
 
 class Harnesses(Owner):
-    def __init__(self, events: list[str], drain_results: tuple[bool, ...]) -> None:
+    def __init__(self, events: list[str], drain_results: tuple[bool | None, ...]) -> None:
         super().__init__("harnesses", events)
         self.drain_results = list(drain_results)
         self.drain_complete = True
@@ -192,7 +192,7 @@ class Scenario:
         source: str,
         *,
         runtime_stop: tuple[object, ...] = (None,),
-        harness_drains: tuple[bool, ...] = (True,),
+        harness_drains: tuple[bool | None, ...] = (True,),
         wake_closes: tuple[bool, ...] = (True,),
     ) -> None:
         self.source = source
@@ -350,6 +350,21 @@ def test_runtime_false_and_exception_retain_all_owners_for_retry() -> None:
         assert scenario.events.count("directory.close") == 1
         assert scenario.events.count("inbox.shutdown") == 1
         assert scenario.events.count("transport.close") == 1
+
+
+def test_close_accepts_optional_drain_results_and_closes_later_owners() -> None:
+    scenario = Scenario(_candidate_source(), runtime_stop=(None,), harness_drains=(None,))
+    with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
+        scenario.exercise()
+    scenario.prepare_close()
+
+    scenario.close()
+
+    assert scenario.app._runtime is None
+    assert scenario.app._harnesses is None
+    assert "wakes.close.1" in scenario.events
+    assert "complete.close" in scenario.events
+    assert "transport.close" in scenario.events
 
 
 def test_harness_incomplete_retains_wake_and_transport_until_retry() -> None:

@@ -127,7 +127,11 @@ def close_harnesses_before_agent_domains(
     final: bool,
     close_steps: ShutdownCloseSteps | None,
 ) -> None:
-    """Retire launch users, with diagnostics supplied by the enclosing close."""
+    """Retire launch users, with diagnostics supplied by the enclosing close.
+
+    Harness stop may report no drain status. Only an explicit False signals
+    an incomplete drain, as on the embedded close path before these steps.
+    """
 
     local_steps = close_steps is None
     steps = close_steps or ShutdownCloseSteps(lambda *_args, **_fields: None, final=final)
@@ -153,7 +157,7 @@ def close_harnesses_before_agent_domains(
         if stop_succeeded:
             drain_complete = close_result(
                 steps,
-                lambda: getattr(harnesses, "drain_complete", True),
+                lambda: getattr(harnesses, "drain_complete", None) is not False,
                 "harnesses",
                 "harness domain did not drain before deadline",
                 preserve_dependencies=True,

@@ -312,6 +312,9 @@ class _ShutdownMixin:
         can retry without dismantling resources that the dependency may still
         need. In final mode, the same failure is recorded and later independent
         steps continue, allowing the exit path to reach its final cleanup.
+
+        The dispatch runtime reports an incomplete drain by raising. Its
+        successful stop returns None, and an explicit False also fails close.
         """
 
         close_steps = ShutdownCloseSteps(
