@@ -3,6 +3,8 @@
 The native adapter keeps #891's lock/RX emergency mechanics. This owner fences
 its generations, orders registration/rebuild/close against accepted operations,
 and keeps native calls off its mailbox. Caller deadlines never cancel custody.
+Once the mailbox accepts a registration, the authority settles its reservation.
+An exception from mailbox admission is not proof of refusal.
 """
 
 from __future__ import annotations
@@ -512,18 +514,46 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             self._schedule_recovery()
         return projection
 
-    def _admit(self, command, *, close_retry=False):
+    def _reserve_registration(self, payload, callback):
+        declaring = isinstance(payload, Declare)
+        if not (declaring or isinstance(payload, ChangeRebuildHook) and payload.add):
+            return
+        if declaring and self._closing:
+            raise RuntimeError("transport authority closed")
+        retired = self._callback_pool.snapshot().retired
+        if self._closing or len(self._callbacks) + retired >= self._declaration_capacity:
+            self._rejected += 1
+            if declaring:
+                raise RuntimeError("transport declaration capacity exhausted")
+            raise RuntimeError("transport hook capacity exhausted or closed")
+        if declaring and payload.kind in {"subscribe", "liveliness"}:
+            if self._callback_pool.register(payload.token) is not AdmissionResult.ACCEPTED:
+                self._rejected += 1
+                raise RuntimeError("transport callback registration capacity exhausted")
+        self._callbacks[payload.token] = callback
+
+    def _discard_failed_registration(self, payload):
+        if isinstance(payload, Declare):
+            self._callbacks.pop(payload.token, None)
+            self._callback_pool.retire(payload.token)
+        elif isinstance(payload, ChangeRebuildHook) and payload.add:
+            self._callbacks.pop(payload.token, None)
+
+    def _admit(self, command, *, close_retry=False, callback=None):
         reply = _Reply()
         with self._guard:
+            self._reserve_registration(command.payload, callback)
             if (self._closing and not close_retry) or len(
                 self._pending
             ) >= self._capacity:
+                self._discard_failed_registration(command.payload)
                 self._rejected += 1
                 raise RuntimeError("transport authority closed or overloaded")
             self._pending[command.operation_id] = reply
             result = self._cell.tell(command)
             if result is not AdmissionResult.ACCEPTED:
                 self._pending.pop(command.operation_id)
+                self._discard_failed_registration(command.payload)
                 self._rejected += 1
                 raise RuntimeError(f"transport admission {result.value}")
             if isinstance(command.payload, CloseSession):
@@ -588,6 +618,8 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                     with self._guard:
                         self._rejected += 1
             with self._guard:
+                if event.error is not None:
+                    self._discard_failed_registration(payload)
                 self._config = self._native.config
                 self._registration_count = len(self._declarations)
                 reply = self._pending.pop(event.operation_id)
@@ -639,6 +671,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 # Total front-door custody bounds both queued and active work;
                 # this is an invariant failure, not silently discarded work.
                 with self._guard:
+                    self._discard_failed_registration(command.payload)
                     reply = self._pending.pop(command.operation_id)
                     reply.error = RuntimeError(f"transport effect {admitted.value}")
                     reply.ready.set()
@@ -857,32 +890,10 @@ class TransportSessionAuthority(SessionRecoveryMixin):
 
     def _declare(self, kind, key, callback=None, history=True):
         token = uuid4().hex
-        needs_callback_slot = kind in {"subscribe", "liveliness"}
-        with self._guard:
-            if self._closing:
-                raise RuntimeError("transport authority closed")
-            retired = self._callback_pool.snapshot().retired
-            if len(self._callbacks) + retired >= self._declaration_capacity:
-                self._rejected += 1
-                raise RuntimeError("transport declaration capacity exhausted")
-            if needs_callback_slot:
-                admitted = self._callback_pool.register(token)
-                if admitted is not AdmissionResult.ACCEPTED:
-                    self._rejected += 1
-                    raise RuntimeError("transport callback registration capacity exhausted")
-            self._callbacks[token] = callback
-        try:
-            self._call(Declare(token, kind, str(key), history))
-        except TimeoutError:
-            # An accepted declaration can still finish after caller timeout.
-            # Keep its native and callback credits for close/retry custody.
-            raise
-        except BaseException:
-            with self._guard:
-                self._callbacks.pop(token, None)
-            if needs_callback_slot:
-                self._callback_pool.retire(token)
-            raise
+        declaration = Declare(token, kind, str(key), history)
+        command = SessionCommand(uuid4().hex, declaration)
+        reply = self._admit(command, callback=callback)
+        self._wait(command, reply, self._timeout)
         return _RegistrationPort(self, token)
 
     def subscribe(self, key_expr, callback):
@@ -902,23 +913,10 @@ class TransportSessionAuthority(SessionRecoveryMixin):
 
     def _register_rebuild_hook(self, hook, *, complete):
         token = uuid4().hex
-        with self._guard:
-            if (
-                self._closing
-                or len(self._callbacks) + self._callback_pool.snapshot().retired
-                >= self._declaration_capacity
-            ):
-                self._rejected += 1
-                raise RuntimeError("transport hook capacity exhausted or closed")
-            self._callbacks[token] = hook
-        try:
-            self._call(ChangeRebuildHook(token, True, complete))
-        except TimeoutError:
-            raise
-        except BaseException:
-            with self._guard:
-                self._callbacks.pop(token, None)
-            raise
+        change = ChangeRebuildHook(token, True, complete)
+        command = SessionCommand(uuid4().hex, change)
+        reply = self._admit(command, callback=hook)
+        self._wait(command, reply, self._timeout)
         return lambda: self._call(ChangeRebuildHook(token, False, complete))
 
     def on_rebuild(self, hook):

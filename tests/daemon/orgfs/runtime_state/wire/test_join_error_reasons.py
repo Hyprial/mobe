@@ -158,7 +158,7 @@ def test_an_orgfs_join_names_the_reason(failing_join, request) -> None:
         return failing_join()
 
     with pytest.raises((DaemonRequestError, OrgFsError)) as refused:
-        binding.handler(SimpleNamespace(_handle_orgfs=handle), {}, trusted_message_origin=None)
+        binding.handler(SimpleNamespace(dispatch_orgfs=handle), {}, trusted_message_origin=None)
     details = getattr(refused.value, "details", None) or getattr(refused.value, "data", None)
     error = DaemonRequestError(refused.value.code, str(refused.value), details)
     METHOD_REGISTRY._check_declared_error(binding, error)  # noqa: SLF001 - as invoke does

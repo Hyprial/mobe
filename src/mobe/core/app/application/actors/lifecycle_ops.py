@@ -343,6 +343,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 kind=kind,
                 elapsedMs=int((time.monotonic() - started) * 1000),
                 budgetMs=budget_ms,
+                **error.log_fields,
             )
             raise DaemonRequestError(
                 ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
