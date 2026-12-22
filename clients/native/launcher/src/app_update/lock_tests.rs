@@ -850,7 +850,16 @@ fn a_new_installer_lock_is_never_renamed_after_the_old_owner_exits() {
             udata: std::ptr::null_mut(),
         };
         assert_eq!(
-            unsafe { libc::kevent(queue_fd, &watch, 1, std::ptr::null_mut(), 0, std::ptr::null()) },
+            unsafe {
+                libc::kevent(
+                    queue_fd,
+                    &watch,
+                    1,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null(),
+                )
+            },
             0
         );
         opened.set(dir).unwrap();
@@ -864,10 +873,22 @@ fn a_new_installer_lock_is_never_renamed_after_the_old_owner_exits() {
     assert!(!path.join("owner").exists());
     assert_eq!(fixture.entries(), [LOCK, "mobe.app"]);
 
-    let timeout = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let timeout = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     let mut event = std::mem::MaybeUninit::uninit();
     assert_eq!(
-        unsafe { libc::kevent(queue_fd, std::ptr::null(), 0, event.as_mut_ptr(), 1, &timeout) },
+        unsafe {
+            libc::kevent(
+                queue_fd,
+                std::ptr::null(),
+                0,
+                event.as_mut_ptr(),
+                1,
+                &timeout,
+            )
+        },
         0,
         "the replacement lock was renamed even though it ended up back in place"
     );
