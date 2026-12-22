@@ -716,4 +716,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
     "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/node_queries/__init__.py": ("resident", ("new-module: one node-level OrgFS sync and blob query handler pair for all spaces (#1833)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/state/holders.py": ("resident", ("new-module: OrgFS join rounds over the space's holders and the callers' deadline (#1833)",)),
 }
