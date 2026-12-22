@@ -22,16 +22,15 @@ It
 travels on the test report because xdist drops what a worker prints.
 
 Decision (2026-12-22, #1936, #1923): the limit passed to ``shutdown`` is only a
-request; a host that waits for a lock first never reads it.  A watcher thread
-therefore writes every thread's Python stack after ``SLOW_SECONDS`` and again
-after ``SECOND_LOOK_SECONDS``: equal stacks in both mean stuck, not slow.
-``threads.py`` says why this is not left to ``faulthandler``.  Its C timer only
-ends the process after ``TOTAL_SECONDS``, also when a native call keeps the
-interpreter lock and the watcher cannot run; it then writes up to 100 threads.
-All of it goes to a copy of the original stderr, which pytest does not capture
-and an xdist worker shares with the job log.  The guard runs after the Windows
-suite's watchdog has released the one such timer of the process.  A close that
-returns ``LATE_SECONDS`` after its limit fails the module even if it succeeded.
+request; a host that waits for a lock first never reads it. A daemon watcher
+writes bounded, anonymous Python thread reports after ``SLOW_SECONDS`` and
+``SECOND_LOOK_SECONDS``. The C timer writes up to 100 threads and exits after
+``TOTAL_SECONDS`` even if a native call keeps the interpreter lock. Both use a
+copy of original stderr, outside pytest capture. A blocked Python write can
+outlive the guard. As on dev, the C timer writes before exiting and can still
+block on an already full stderr pipe. The guard takes the process-wide timer
+after the Windows suite watchdog releases it. A close that returns
+``LATE_SECONDS`` after its limit fails the module even if it succeeded.
 
 Decision (2026-12-22, #1761): a shutdown that a product finalizer runs
 (``release_off_turn``) is not a close by the owner.  It happens only if the
@@ -66,6 +65,7 @@ instead of failing, to measure before a row is changed.
 
 from __future__ import annotations
 
+import errno
 import faulthandler
 import json
 import os
@@ -110,36 +110,70 @@ def own_for_module(host: Any) -> Any:
 
 
 class _StallWatch:
-    """Show every thread when a close is slow, and end the process when it never returns."""
+    """Sample a slow close without waiting indefinitely for its output.
+
+    The watcher owns its output descriptor once it starts sampling. It can
+    finish a blocked write after pytest has closed or reused the guard's fd.
+    """
 
     def __init__(self, stderr: int, module: str) -> None:
         self._stderr, self._module = stderr, module
-        self._closing = threading.get_ident()
         self._closed = threading.Event()
+        self._descriptor_lock = threading.Lock()
         self._watcher = threading.Thread(target=self._watch, name="engine-guard-watch", daemon=True)
 
     def __enter__(self) -> None:
+        self._closing = threading.get_ident()
+        self._started = time.monotonic()
         faulthandler.dump_traceback_later(TOTAL_SECONDS, exit=True, file=self._stderr)
-        self._watcher.start()
+        try:
+            self._watcher.start()
+        except BaseException:
+            self._stop()
+            raise
 
     def __exit__(self, *_exc: object) -> None:
-        self._closed.set()
-        self._watcher.join()
+        self._stop()
+        self._watcher.join(timeout=0.1)
+
+    def _stop(self) -> None:
+        with self._descriptor_lock:
+            self._closed.set()
         faulthandler.cancel_dump_traceback_later()
 
+    def _wait_for(self, look: float) -> bool:
+        return self._closed.wait(max(0.0, self._started + look - time.monotonic()))
+
     def _watch(self) -> None:
-        started = time.monotonic()
-        for look in (SLOW_SECONDS, SECOND_LOOK_SECONDS):
-            if self._closed.wait(max(0.0, started + look - time.monotonic())):
-                return
-            text = (
-                f"engine guard: {self._module} is still closing its engines after"
-                f" {time.monotonic() - started:.1f} s; this process exits"
-                f" {TOTAL_SECONDS:g} s after the close began; {describe_threads(self._closing)}"
-            )
-            data = text.encode(errors="replace")
-            while data:
-                data = data[os.write(self._stderr, data) :]
+        if self._wait_for(SLOW_SECONDS):
+            return
+        try:
+            with self._descriptor_lock:
+                if self._closed.is_set():
+                    return
+                stderr = os.dup(self._stderr)
+            try:
+                self._report(stderr)
+                if not self._wait_for(SECOND_LOOK_SECONDS):
+                    self._report(stderr)
+            finally:
+                os.close(stderr)
+        except OSError as error:
+            if error.errno not in {errno.EPIPE, errno.EBADF}:
+                raise
+
+    def _report(self, stderr: int) -> None:
+        header = (
+            f"engine guard: {self._module} is still closing its engines after"
+            f" {time.monotonic() - self._started:.1f} s; this process exits"
+            f" {TOTAL_SECONDS:g} s after the close began; "
+        )
+        try:
+            data = describe_threads(self._closing, header)
+        except Exception as error:
+            data = f"engine guard: thread report failed ({type(error).__name__})\n".encode(errors="replace")
+        while data and not self._closed.is_set():
+            data = data[os.write(stderr, data) :]
 
 
 def _close_module_hosts() -> dict[str, Any] | None:

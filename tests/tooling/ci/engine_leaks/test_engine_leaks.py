@@ -6,15 +6,20 @@ process, so a guard that never counted anything could not pass them.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from scripts.ci import check_engine_leaks as gate
+from tests.support import engine_guard
+from tests.support.engine_guard import threads as engine_threads
 
 ROOT = Path(__file__).resolve().parents[4]
 HEAD = "import pytest\nfrom mobe.kernel import create_actor_host\n"
@@ -162,16 +167,68 @@ def test_lends_a_host():
     from mobe.kernel import create_actor_host
     engine_guard.own_for_module(Held(create_actor_host()))
 """
-MANY_IDLE_WORKERS = HELD_HOST + """
+MANY_IDLE_WORKERS = """
+import os
+import sys
+import threading
+import time
+
+from mobe.core.engine.effects import EffectLane
+from tests.support import engine_guard
+
+engine_guard.SLOW_SECONDS = 0.2
 engine_guard.SECOND_LOOK_SECONDS = 0.6
+private_name = "synthetic-private-name"
+reported = threading.Event()
+release = threading.Event()
+write = os.write
+reports = 0
+
+
+def observe_write(fd, data):
+    global reports
+    written = write(fd, data)
+    if data.startswith(b"engine guard: test_many.py is still closing its engines"):
+        reports += 1
+        if reports == 2:
+            reported.set()
+    return written
+
 
 def busy_elsewhere():
-    time.sleep(30)
+    release.wait(20)
+
+
+class Held:
+    def shutdown(self, timeout):
+        try:
+            assert reported.wait(15), f"expected two reports, saw {reports}"
+        finally:
+            release.set()
+            lane._condition.release()
+        assert lane.close(timeout)
+        return True
+
 
 def test_starts_more_idle_workers_than_faulthandler_shows():
-    from mobe.core.engine.effects import EffectLane
-    threading.Thread(target=busy_elsewhere, name="busy-one", daemon=True).start()
-    EffectLane(name="probe", execute=print, complete=print, workers=120)
+    global lane
+    os.write = observe_write
+    threading.Thread(target=busy_elsewhere, name=private_name, daemon=True).start()
+    lane = EffectLane(name=private_name, execute=print, complete=print, workers=120)
+    deadline = time.monotonic() + 15
+    while True:
+        frames = sys._current_frames()
+        if all(frames[worker.ident].f_code is threading.Condition.wait.__code__ for worker in lane._threads):
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+    lane._condition.acquire()
+    blocked = threading.Thread(target=lane._take_request, name=private_name, daemon=True)
+    blocked.start()
+    while sys._current_frames()[blocked.ident].f_code is not threading.Condition.__enter__.__code__:
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+    engine_guard.own_for_module(Held())
 """
 
 
@@ -232,6 +289,7 @@ def test_a_quick_close_reports_its_time_and_no_stacks(tmp_path: Path, workers: t
     assert result.returncode == 0, result.stdout
     assert "engine guard: closed the hosts of 1 module(s); slowest close 0." in result.stdout
     assert "Timeout" not in result.stderr
+    assert "is still closing its engines" not in result.stderr
 
 
 @pytest.mark.parametrize("workers", [(), ("-n", "1")])
@@ -244,18 +302,154 @@ def test_a_slow_close_passes_and_shows_the_threads(tmp_path: Path, workers: tupl
 
 
 def test_the_closing_thread_is_shown_twice_however_many_workers_are_idle(tmp_path: Path) -> None:
-    text = MANY_IDLE_WORKERS.format(limit=20.0, needs=1.5)
-    result = _session(tmp_path, {"test_many.py": text})
+    result = _session(tmp_path, {"test_many.py": MANY_IDLE_WORKERS})
     assert result.returncode == 0, result.stdout
     reports = result.stderr.split("engine guard: test_many.py is still closing its engines")[1:]
     assert len(reports) == 2, result.stderr
+    private_name_printed = "synthetic-private-name" in result.stdout + result.stderr
+    idle_counts_sound = all("120 of them idle" in report for report in reports)
+    assert (private_name_printed, idle_counts_sound) == (False, True)
     for report in reports:
         threads = report.split("\nThread ")
-        assert threads[1].startswith("closing thread MainThread ")
-        assert "in hold_the_close" in threads[1]
-        assert "in busy_elsewhere" in next(text for text in threads if text.startswith("busy-one "))
-        assert "Idle: 120 x probe-# in core/engine/effects.py:_take_request" in report
-        assert report.count("in _take_request") == 0
+        assert threads[1].startswith("closing (1 thread)")
+        assert "in shutdown" in threads[1]
+        assert "in busy_elsewhere" in report
+        assert report.count("in _take_request") == 1
+        assert "in __enter__" in next(stack for stack in threads if "in _take_request" in stack)
+
+
+def test_a_large_report_is_capped_and_keeps_both_priority_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    def frames(depth):
+        return frames(depth - 1) if depth else sys._getframe()
+
+    namespace = {"frames": frames}
+    exec(compile("def deep():\n    return frames(300)", "界" * 300 + ".py", "exec"), namespace)
+    deep = namespace["deep"]()
+    monkeypatch.setattr(engine_threads, "sys", SimpleNamespace(_current_frames=lambda: {1: deep, 2: deep, 3: deep, 4: deep}))
+    monkeypatch.setattr(engine_threads, "threading", SimpleNamespace(
+        get_ident=lambda: 5, main_thread=lambda: SimpleNamespace(ident=2),
+        enumerate=list, Condition=threading.Condition,
+    ))
+    report = engine_threads.describe_threads(1)
+    data = report.encode() if isinstance(report, str) else report
+    assert len(data) <= 32 * 1024
+    text = data.decode()
+    assert text.index("0 of them idle") < text.index("Thread closing") < text.index("Thread main")
+    assert text.split("Thread main (1 thread)\n", 1)[1].startswith('  File "')
+    assert text.endswith("[thread report truncated]\n")
+
+
+def _record_timers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    calls: list[str] = []
+    monkeypatch.setattr(engine_guard, "faulthandler", SimpleNamespace(
+        dump_traceback_later=lambda *args, **kwargs: calls.append("armed"),
+        cancel_dump_traceback_later=lambda: calls.append("canceled"),
+    ))
+    return calls
+
+
+def test_a_start_failure_cancels_the_armed_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _record_timers(monkeypatch)
+    watch = engine_guard._StallWatch(2, "probe.py")
+
+    def fail():
+        raise RuntimeError("start failed")
+
+    monkeypatch.setattr(watch._watcher, "start", fail)
+    with pytest.raises(RuntimeError, match="start failed"), watch:
+        pytest.fail("the guard body ran")
+    assert not calls or calls == ["armed", "canceled"]
+
+
+def test_an_interrupted_join_cancels_the_armed_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _record_timers(monkeypatch)
+    watch = engine_guard._StallWatch(2, "probe.py")
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), watch:
+        monkeypatch.setattr(watch._watcher, "join", interrupted)
+    assert calls == ["armed", "canceled"]
+
+
+def test_a_blocked_report_does_not_hold_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _record_timers(monkeypatch)
+    writing, release, finished = threading.Event(), threading.Event(), threading.Event()
+    watch = engine_guard._StallWatch(2, "probe.py")
+
+    def block(fd, data):
+        writing.set()
+        assert release.wait(10)
+        return len(data)
+
+    monkeypatch.setattr(engine_guard, "SLOW_SECONDS", 0)
+    monkeypatch.setattr(engine_guard, "os", SimpleNamespace(dup=os.dup, close=os.close, write=block))
+
+    def close():
+        with watch:
+            assert writing.wait(5)
+        finished.set()
+
+    closer = threading.Thread(target=close)
+    closer.start()
+    try:
+        assert finished.wait(2), "teardown is waiting for the diagnostic write"
+        assert calls == ["armed", "canceled"]
+    finally:
+        release.set()
+        closer.join(5)
+        watch._watcher.join(5)
+
+
+@pytest.mark.parametrize("error", [errno.EPIPE, errno.EBADF])
+def test_a_closed_stderr_ends_the_watcher_quietly(monkeypatch: pytest.MonkeyPatch, error: int) -> None:
+    _record_timers(monkeypatch)
+    attempted, exceptions = [], []
+
+    def fail(fd, data):
+        attempted.append(error)
+        raise OSError(error, "closed stderr")
+
+    monkeypatch.setattr(engine_guard, "SLOW_SECONDS", 0)
+    monkeypatch.setattr(engine_guard, "SECOND_LOOK_SECONDS", 0)
+    monkeypatch.setattr(engine_guard, "os", SimpleNamespace(dup=os.dup, close=os.close, write=fail))
+    monkeypatch.setattr(threading, "excepthook", lambda args: exceptions.append(args.exc_value))
+    watch = engine_guard._StallWatch(2, "probe.py")
+    with watch:
+        watch._watcher.join(5)
+    assert attempted == [error]
+    assert exceptions == []
+
+
+def test_a_formatter_error_only_reports_its_type_and_allows_the_second_look(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _record_timers(monkeypatch)
+    output, exceptions = [], []
+    attempts = 0
+
+    def format_threads(*args):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ValueError("synthetic-private-message")
+        return b"second look\n"
+
+    def write(fd, data):
+        output.append(data)
+        return len(data)
+
+    monkeypatch.setattr(engine_guard, "SLOW_SECONDS", 0)
+    monkeypatch.setattr(engine_guard, "SECOND_LOOK_SECONDS", 0)
+    monkeypatch.setattr(engine_guard, "describe_threads", format_threads)
+    monkeypatch.setattr(engine_guard, "os", SimpleNamespace(dup=os.dup, close=os.close, write=write))
+    monkeypatch.setattr(threading, "excepthook", lambda args: exceptions.append(args.exc_value))
+    watch = engine_guard._StallWatch(2, "probe.py")
+    with watch:
+        watch._watcher.join(5)
+    assert output == [b"engine guard: thread report failed (ValueError)\n", b"second look\n"]
+    assert exceptions == []
 
 
 def test_a_stuck_close_still_fails_and_shows_the_threads(tmp_path: Path) -> None:

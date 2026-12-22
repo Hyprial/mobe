@@ -1,30 +1,23 @@
-"""Every thread's Python stack, with the ones that matter first (#1923).
+"""Bounded, anonymous Python thread reports for slow engine closes (#1923).
 
-Decision (2026-12-22, #1923): ``faulthandler`` writes at most 100 threads, newest
-first.  When a close used up its 30 seconds, 99 of the 100 were idle effect
-workers, and neither the closing thread nor the main thread was shown.
-``sys._current_frames`` has no such limit.  The closing thread comes first, then
-the main thread, then every other busy one; equal stacks are written once.  A
-worker that waits for its next request is only counted, under its name without
-the digits.
+The closing and main threads get separate space before any other stacks. An
+idle effect worker is parked in Condition.wait directly under _take_request.
+Other workers can be stuck in native calls with no additional Python frames.
 """
 
 from __future__ import annotations
 
-import re
 import sys
 import threading
 from collections import Counter
 from types import FrameType
 
-IDLE = {
-    ("core/engine/effects.py", "_take_request"),
-    ("concurrent/futures/thread.py", "_worker"),
-}
-WAITING = ("/threading.py", "/queue.py")
+REPORT_BYTES = 32 * 1024
+TRUNCATED = b"[thread report truncated]\n"
+Stack = tuple[tuple[str, int | None, str], ...]
 
 
-def _stack(frame: FrameType | None) -> tuple[tuple[str, int | None, str], ...]:
+def _stack(frame: FrameType | None) -> Stack:
     found = []
     while frame is not None:
         found.append((frame.f_code.co_filename.replace("\\", "/"), frame.f_lineno, frame.f_code.co_name))
@@ -32,36 +25,65 @@ def _stack(frame: FrameType | None) -> tuple[tuple[str, int | None, str], ...]:
     return tuple(found)
 
 
-def _idle_at(stack: tuple[tuple[str, int | None, str], ...]) -> str | None:
-    """Where a worker waits for work, or None for a thread that does something."""
+def _idle(frame: FrameType) -> bool:
+    if frame.f_code is not threading.Condition.wait.__code__:
+        return False
+    caller = frame.f_back
+    return (
+        caller is not None
+        and caller.f_code.co_name == "_take_request"
+        and caller.f_code.co_filename.replace("\\", "/").endswith("/core/engine/effects.py")
+    )
 
-    for path, _line, name in stack:
-        if path.endswith(WAITING):
-            continue
-        return next((f"{end}:{at}" for end, at in IDLE if path.endswith("/" + end) and name == at), None)
-    return None
+
+def _append_stack(report: bytearray, stack: Stack, role: str, count: int, limit: int) -> bool:
+    """Append complete lines within this stack's budget and flag any omission."""
+
+    label = "thread" if count == 1 else "threads"
+    heading = f"Thread {role} ({count} {label})\n".encode()
+    if len(report) + len(heading) > limit:
+        return True
+    report.extend(heading)
+    for path, line, name in stack:
+        entry = f'  File "{path}", line {line} in {name}\n'.encode(errors="replace")
+        if len(report) + len(entry) > limit:
+            return True
+        report.extend(entry)
+    return False
 
 
-def describe_threads(closing: int | None) -> str:
-    """Name and show all threads but the caller's; ``closing`` is the ident of the closing one."""
+def describe_threads(closing: int | None, header: str = "") -> bytes:
+    """Print closure priorities and aggregate other threads by equal stacks."""
 
-    names = {thread.ident: thread.name for thread in threading.enumerate()}
-    main, own = threading.main_thread().ident, threading.get_ident()
-    stacks = {ident: _stack(frame) for ident, frame in sys._current_frames().items() if ident != own}
-    first = [ident for ident in dict.fromkeys((closing, main)) if ident in stacks]
-    idle: Counter[str] = Counter()
-    groups: dict[tuple, list[str]] = {}
-    for ident in first + sorted(stacks.keys() - set(first)):
-        name, stack = names.get(ident, "unnamed"), stacks[ident]
-        place = None if ident in first else _idle_at(stack)
-        if place is not None:
-            idle[f"{re.sub(r'[0-9]+', '#', name)} in {place}"] += 1
-            continue
-        role = "closing thread " if ident == closing else "main thread " if ident == main else ""
-        groups.setdefault((ident if role else None, stack), []).append(f"{role}{name}")
-    lines = [f"{len(stacks)} threads, {sum(idle.values())} of them idle"]
-    for (_ident, stack), members in groups.items():
-        lines.append(f"Thread {', '.join(members)} (most recent call first):")
-        lines += [f'  File "{path}", line {line} in {name}' for path, line, name in stack]
-    lines += [f"Idle: {count} x {what}" for what, count in idle.most_common()]
-    return "\n".join(lines) + "\n"
+    frames = sys._current_frames()
+    frames.pop(threading.get_ident(), None)
+    total = len(frames)
+    priority = []
+    for role, ident in (("closing", closing), ("main", threading.main_thread().ident)):
+        if ident in frames:
+            priority.append((role, _stack(frames.pop(ident))))
+    idle = 0
+    others: Counter[Stack] = Counter()
+    for frame in frames.values():
+        if _idle(frame):
+            idle += 1
+        else:
+            others[_stack(frame)] += 1
+
+    prefix = header.encode(errors="replace")
+    truncated = len(prefix) > 1024
+    if truncated:
+        prefix = prefix[:1024].decode(errors="ignore").encode() + b"\n"
+    report = bytearray(prefix)
+    report.extend(f"{total} threads, {idle} of them idle\n".encode())
+    limit = REPORT_BYTES - len(TRUNCATED)
+    for index, (role, stack) in enumerate(priority):
+        share = (limit - len(report)) // (len(priority) - index)
+        truncated |= _append_stack(report, stack, role, 1, len(report) + share)
+    for stack, count in others.items():
+        if _append_stack(report, stack, "other", count, limit):
+            truncated = True
+            break
+    if truncated:
+        report.extend(TRUNCATED)
+    return bytes(report)
