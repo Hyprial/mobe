@@ -433,13 +433,16 @@ def test_a_reopened_store_starts_a_new_index_and_sends_the_same(pair: Pair) -> N
     assert pair.share.count(MISSED) == 0
 
 
-def test_a_home_that_joins_during_the_check_is_not_a_miss(pair: Pair, copy_device: Any) -> None:
-    listed, joined = GroupView.groups, []
+@pytest.mark.parametrize("notice", ["told", "not yet told"])
+def test_a_home_that_joins_during_the_check_is_not_a_miss(pair: Pair, copy_device: Any, notice: str) -> None:
+    listed, joined, deliver = GroupView.groups, [], pair.fs._deliver_all
 
     def groups(view: Any) -> Any:
         found = listed(view)
         if not joined:
             joined.append(True)
+            if notice != "told":
+                pair.share.patch.setattr(pair.fs, "_deliver_all", lambda *_args: None)
             pair.share.elsewhere(lambda: pair.fs.complete_join(copy_device.home))
         return found
 
@@ -449,6 +452,7 @@ def test_a_home_that_joins_during_the_check_is_not_a_miss(pair: Pair, copy_devic
     pair.share.patch.setattr(GroupView, "groups", groups)
     pair.wake(5, compare="none")
     pair.share.patch.setattr(GroupView, "groups", listed)
+    pair.share.patch.setattr(pair.fs, "_deliver_all", deliver)
     assert joined and pair.share.first.checked > checked
     pair.wake(5, compare="none")
     assert copy_device.extra.entry_id in "".join(pair.got[pair.share.cid])
