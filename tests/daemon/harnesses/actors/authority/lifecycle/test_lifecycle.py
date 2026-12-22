@@ -609,7 +609,8 @@ def test_transient_closed_completion_handoff_reassociates_without_repeating_io()
     assert attempts == 3
     assert len(supervisor._actor._calls) == 0
     io._emit = real_emit
-    supervisor.stop(timeout=0.01)
+    supervisor.stop()
+    assert supervisor.drain_complete is True
 
 
 def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
@@ -630,6 +631,7 @@ def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
     supervisor.stop(timeout=0.05)
     elapsed = time.monotonic() - started_at
     release.set()
+    assert supervisor._actor.close_runtime(2.0)
 
     assert elapsed < 0.5
 

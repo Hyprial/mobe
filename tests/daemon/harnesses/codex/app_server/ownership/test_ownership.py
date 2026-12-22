@@ -532,6 +532,7 @@ def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup() -> None:
     finally:
         release.set()
         process._thread.join(2.0)
+        assert process._turn_runtime.drain(2.0)
 
 
 def test_thread_start_timeout_still_fails_closed_with_the_method_named(

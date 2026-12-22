@@ -97,7 +97,7 @@ def _cleanup_failed_stop(process: StreamingTurnProcess, release: threading.Event
             except queue.Full:
                 pass
         observer.join(timeout=2.0)
-    process._turn_runtime.drain(2.0)
+    assert process._turn_runtime.drain(2.0)
 
 
 def _owned_auxiliary_threads(
@@ -352,6 +352,7 @@ def test_stop_without_force_hook_raises_instead_of_silently_leaving_thread() -> 
     finally:
         release.set()
         process._thread.join(timeout=2.0)
+        assert process._turn_runtime.drain(2.0)
 
 
 def test_pi_stop_force_terminates_an_unresponsive_child() -> None:

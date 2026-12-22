@@ -73,9 +73,7 @@ def _cleanup(process: StreamingTurnProcess, release: threading.Event) -> None:
     except queue.Full:
         pass
     release.set()
-    relay = process._turn_runtime._relay._thread
-    if relay.is_alive():
-        process._turn_runtime.drain(2.0)
+    assert process._turn_runtime.drain(2.0)
     process._thread.join(timeout=2.0)
     observer = process._observer_thread
     if observer is not None and observer.is_alive():

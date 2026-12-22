@@ -460,6 +460,14 @@ def test_completion_relay_full_and_closed_paths_have_hard_deadlines() -> None:
     assert closed.close(0.2) is True
 
 
+def test_completion_relay_can_be_closed_again_after_its_thread_ended() -> None:
+    relay = _CompletionRelay(lambda completion: AdmissionResult.ACCEPTED)
+    assert relay.close(2.0) is True
+    assert not relay._thread.is_alive()
+
+    assert [relay.close(0.05) for _attempt in range(3)] == [True, True, True]
+
+
 def test_query_hang_abort_has_deadline_and_forces_reconnect() -> None:
     query_entered = threading.Event()
     release = threading.Event()
@@ -510,6 +518,7 @@ def test_query_hang_abort_has_deadline_and_forces_reconnect() -> None:
         assert force_calls == [True]
     finally:
         release.set()
+        process._stop_timeout_seconds = 2.0
         process.stop()
 
 
@@ -553,6 +562,7 @@ def test_turn_failure_decision_wait_has_hard_timeout() -> None:
         assert time.monotonic() - started < 0.5
     finally:
         process._turn_runtime.fail_io = original  # type: ignore[method-assign]
+        process._stop_timeout_seconds = 2.0
         process.stop()
 
 
