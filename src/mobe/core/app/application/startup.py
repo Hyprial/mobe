@@ -23,6 +23,7 @@ from mobe.core.app.application.start_backoff import (
 )
 from mobe.core.app.bootstrap.exit_independence import (
     exit_guards_wanted,
+    process_exit_owned,
     release_exit_guards_for_logout,
 )
 import sys
@@ -185,6 +186,7 @@ class _StartupMixin:
         identity_transaction_stream: Any | None = None,
         launch_id: str | None = None,
     ) -> None:
+        """A stop after the logout promotion check can leave without the final pass (tracked in #1948)."""
         self._launch_id = launch_id
         if ownership_stream is not None:
             if self._lock_stream is not None:
@@ -347,6 +349,8 @@ class _StartupMixin:
             if identity_transaction_stream is not None:
                 identity_transaction_stream.close()
                 identity_transaction_stream = None
+            close_final = process_exit_owned(self)
+            close_errors: tuple[BaseException, ...] = ()
             try:
                 trace = getattr(self, "_stop_request_trace", None)
                 observed = trace.last if trace is not None else None
@@ -367,7 +371,24 @@ class _StartupMixin:
                 # A blocked close must not prevent the exit guarantee from
                 # being armed. Embedded daemons still never own process exit.
                 self._arm_exit_backstop(TEARDOWN_BUDGETED_SECONDS)
-                self._close()
+                close_final = process_exit_owned(self)
+                self._shutdown_completed_steps = set() if not close_final and exit_guards_wanted(self) else None
+                try:
+                    while True:
+                        try:
+                            close_errors += self._close(final=close_final)
+                        except BaseException as error:
+                            self._log_trace(
+                                "warn", "daemon.close.failed", resource="shutdown",
+                                errorType=type(error).__name__, error=str(error)[:500],
+                            )
+                            close_errors += (error,)
+                        if close_final or not process_exit_owned(self):
+                            break
+                        close_final = True
+                finally:
+                    self._shutdown_completed_steps = None
+                run_failed = run_failed or bool(close_errors)
                 if run_failed:
                     self._wait_before_relaunch()
             finally:
@@ -376,10 +397,11 @@ class _StartupMixin:
                 self._arm_exit_backstop()
                 try:
                     shutdown_errors = self._finish_shutdown_and_leave(
-                        previous_handlers, failed=run_failed
+                        previous_handlers, owned=close_final, failed=run_failed
                     )
+                    shutdown_errors = close_errors + shutdown_errors
                 finally:
-                    release_exit_guards_for_logout(self)
+                    release_exit_guards_for_logout(self, owned=close_final)
                 # Reached only when this daemon does not own the process; in
                 # production `_finish_shutdown_and_leave` does not return.
                 # ⚠️ Raised rather than swallowed so a failed teardown step is

@@ -77,6 +77,8 @@ from mobe.kernel.impl.manysys.interface import (
     process_birth_identity as process_birth_identity,
     process_cpu_sample as process_cpu_sample,
     process_exited_unreaped as process_exited_unreaped,
+    kill_leaderless_process_group as kill_leaderless_process_group,
+    leads_own_process_group as leads_own_process_group,
     process_parent_pid as process_parent_pid,
     read_private_file as read_private_file,
     scoped_process_birth_marker as scoped_process_birth_marker,

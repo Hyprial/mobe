@@ -11,7 +11,6 @@ import os
 import signal
 import sys
 import threading
-import time
 from collections.abc import Callable
 from contextlib import suppress
 from types import FrameType, SimpleNamespace
@@ -20,7 +19,6 @@ from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
 )
 from mobe.core.app.bootstrap.exit_independence import (
-    LOGOUT_STOP_REASON,
     do_not_exit,
     exit_guards_wanted,
     finish_shutdown,
@@ -39,6 +37,14 @@ from mobe.kernel import (
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
 from mobe.core.app.application.messaging.subscription import close_agent_directory
+from mobe.core.app.shutdown.close_budget import _CLOSE_UNBUDGETED_STEPS
+from mobe.core.app.shutdown.steps import (
+    ShutdownCloseSteps,
+    close_harnesses_before_agent_domains,
+    close_result,
+    close_shutdown_tail,
+)
+from mobe.core.app.application.onboarding.lifecycle.stop_reason import STOP_LOGOUT
 from mobe.core.app.configuration.identity import (
     classify_target_identity,
 )
@@ -55,78 +61,7 @@ _EXIT_BACKSTOP_SECONDS = DAEMON_EXIT_BACKSTOP_SECONDS
 
 _TURN_HOOK_CLOSE_TIMEOUT = TURN_HOOK_CLOSE_TIMEOUT_SECONDS
 
-_CLOSE_UNBUDGETED_STEPS = (
-    ("ipc-server", "closes a listening socket"),
-    ("mobile-admission", "closes the mobile admission listener, joins worker threads (2s), and unlinks mobile.sock"),
-    ("reserve-fd", "a single os.close"),
-    ("owner-device-endpoint", "query registration drains for up to 5s, then undeclares the native listener without a shared deadline"),
-    ("ipc-clients", "closes accepted sockets already marked closing"),
-    ("socket-file", "one unlink"),
-    ("daemon-json", "one unlink"),
-    ("recipient-wake-observer", "clears the committed-presence observer under an in-memory lock; no I/O or worker join"),
-    (
-        "directory",
-        "UNBOUNDED as a whole: rebuild-hook removal and native registration "
-        "undeclare have no shared end-to-end deadline; the subsequent presence "
-        "authority drain has its own separate 1s budget",
-    ),
-    ("routine-service", "joins a queue the step before it drained"),
-    ("workflow-service", "same shape as routine-service"),
-    (
-        "pac-held-reminder",
-        "cancels one scheduler key and flips a closed flag; no I/O, no thread join",
-    ),
-    ("conversation-recorder", "close_conversation_recorder marks the app closed and joins the "
-     "conversation-recorder thread, which may be inside one OrgFS append; "
-     "the join has its own 5s deadline, same shape as cell-runtime"),
-    ("cell-runtime", "close_cell_runtime marks the app closed (no late composition) and stops the "
-     "cell-runtime thread, which may be inside one OrgFS flush/refresh pass; the close has its "
-     "own 5s deadline but is not registered in the kernel aggregate, same shape as conversation-recorder"),
-    (
-        "degraded-workflow-component",
-        "retries close() on workflow/remote/PAC-actor handles that already failed "
-        "to drain at a degraded startup; same shapes as the steps above, and the "
-        "list is empty unless startup degraded",
-    ),
-    ("remote-workflow-registrations", "Zenoh subscriber undeclare; no Python worker join, native transport has no deadline"),
-    ("route-registrations", "in-memory unregister; observed 16ms"),
-    ("adapters", "signals workers; observed 24ms"),
-    ("adapter-operations", "at most eight bounded owned effects; receipt/config fsync has no filesystem deadline"),
-    (
-        "agent-activity",
-        "drains an in-memory queue, then at most one conditional UPDATE per actor "
-        "seen since the last 1s maintenance tick; each write is bounded only by "
-        "the registry's 5s sqlite busy_timeout",
-    ),
-    ("inbox", "flushes a sqlite handle"),
-    ("inbox-store", "closes that handle"),
-    ("usage-cache", "stops a daemon thread"),
-    (
-        "org-peer-access",
-        "closes its OrgFS watches and drains the peer-access actor (2s default); "
-        "an in-flight rebuild is one directory read plus one sidecar allow call",
-    ),
-    (
-        "orgfs-runtime",
-        "drains only finite blob recoveries; each network query has a 3s timeout, "
-        "but total time scales with finite blob size, so there is no honest fixed budget",
-    ),
-    (
-        "teleport-target",
-        "closed FIRST, before any domain it uses: undeclares one query handler, "
-        "refuses new work, then waits at most the service's own 5s for a receive "
-        "already in flight; not registered in the kernel aggregate",
-    ),
-    ("actor-runtime", "actor engine stop; its actors are daemon threads"),
-    ("zenoh-transport", "one admitted close, 15s for logout and 5s for shutdown, outside the aggregate"),
-    (
-        "forwarding-sidecar",
-        "UNBOUNDED after protocol/terminate deadlines: final killed-process wait has no timeout",
-    ),
-    ("home-lock", "closes the lock stream"),
-    ("onboarding-port", "ServingOnboardingGateway.close joins relogin driver threads (5s each) "
-     "and recovery (2s) with no kernel aggregate budget; _relogin_lock may wait on OIDC begin"),
-)
+__all__ = ["_CLOSE_UNBUDGETED_STEPS"]
 
 _EXIT_CODE_STUCK = 75
 
@@ -169,7 +104,7 @@ class _ShutdownMixin:
         return self.stop_policy.reason
 
     def _finish_shutdown_and_leave(
-        self, previous_handlers: Any, *, failed: bool = False
+        self, previous_handlers: Any, *, owned: bool | None = None, failed: bool = False
     ) -> tuple[BaseException, ...]:
         """Discharge the last obligations, record who is still here, then go.
 
@@ -207,12 +142,15 @@ class _ShutdownMixin:
         daemon owes the same teardown, and only the departure is withheld.
         """
 
+        if owned is None:
+            owned = process_exit_owned(self)
+
         def record_departure() -> None:
             self._log_trace(
                 "info",
                 "daemon.exiting",
                 nodeId=self.node_id,
-                owned=process_exit_owned(self),
+                owned=owned,
                 threads=list(live_thread_summary()),
             )
 
@@ -246,9 +184,7 @@ class _ShutdownMixin:
                 record_departure,
                 flush_records,
             ),
-            exit_process=(
-                self._exit_process if process_exit_owned(self) else do_not_exit
-            ),
+            exit_process=self._exit_process if owned else do_not_exit,
             failed=failed,
         )
 
@@ -355,7 +291,7 @@ class _ShutdownMixin:
             daemon=True,
         ).start()
 
-    def _close(self) -> None:
+    def _close(self, *, final: bool = False) -> tuple[BaseException, ...]:
         """Shut down, saying which resource is being closed and what failed.
 
         The previous version collected exceptions into a list and surfaced
@@ -371,11 +307,17 @@ class _ShutdownMixin:
         So each step announces itself before running and confirms after.
         A hang is then visible as a `begin` with no matching `end`, which is
         the only way a blocking close can be seen from outside.
+
+        In retry mode, a failed dependency raises at its boundary so callers
+        can retry without dismantling resources that the dependency may still
+        need. In final mode, the same failure is recorded and later independent
+        steps continue, allowing the exit path to reach its final cleanup.
         """
 
-        if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
-            subscriptions.seal()
-        errors: list[BaseException] = []
+        close_steps = ShutdownCloseSteps(
+            self._log_trace, final=final,
+            completed=getattr(self, "_shutdown_completed_steps", None),
+        )
         # Armed before the first step, because the backstop covers *this*
         # function hanging, and anything armed later would sit behind the very
         # hang it exists to explain.  It complements the per-resource trace
@@ -384,28 +326,17 @@ class _ShutdownMixin:
         #
         self._arm_shutdown_stall_dump_if_owned()
 
-        def attempt(operation: Callable[[], Any], resource: str) -> None:
-            self._log_trace("info", "daemon.close.begin", resource=resource)
-            started = time.monotonic()
-            try:
-                operation()
-            except BaseException as error:
-                errors.append(error)
-                self._log_trace(
-                    "warn",
-                    "daemon.close.failed",
-                    resource=resource,
-                    errorType=type(error).__name__,
-                    error=str(error)[:500],
-                    elapsedMs=int((time.monotonic() - started) * 1000),
-                )
-            else:
-                self._log_trace(
-                    "info",
-                    "daemon.close.end",
-                    resource=resource,
-                    elapsedMs=int((time.monotonic() - started) * 1000),
-                )
+        def attempt(
+            operation: Callable[[], Any], resource: str, *, preserve_dependencies: bool = False
+        ) -> bool:
+            return close_steps.run(
+                operation,
+                resource,
+                preserve_dependencies=preserve_dependencies,
+            )
+
+        if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
+            attempt(subscriptions.seal, "subscriptions", preserve_dependencies=True)
 
         # From here on a missing user transport is teardown, not configuration:
         # workflow alerts drained during shutdown retry after restart.
@@ -434,8 +365,11 @@ class _ShutdownMixin:
         # A new epoch may acquire home immediately after lock release. Drain
         # this epoch's metadata writer before any domain or ownership teardown.
         if self._database_health is not None:
-            if not self._database_health.close(timeout=5.0):
-                raise RuntimeError("database health watchdog still owns metadata writer")
+            close_result(
+                close_steps, lambda: self._database_health.close(timeout=5.0),
+                "database-health", "database health watchdog still owns metadata writer",
+                preserve_dependencies=True,
+            )
 
         if self._server is not None:
             server = self._server
@@ -457,47 +391,52 @@ class _ShutdownMixin:
         # A socket close cannot interrupt a handler already inside a domain
         # wait. If any worker remains, keep every domain it may still touch
         # alive and let a later close retry after the worker settles.
-        try:
-            self._close_ipc_clients()
-        except BaseException as error:
-            self._log_trace(
-                "warn", "daemon.close.failed", resource="ipc-clients",
-                errorType=type(error).__name__, error=str(error)[:500],
-            )
-            raise
+        attempt(self._close_ipc_clients, "ipc-clients", preserve_dependencies=True)
         if self._ipc_request_owner is not None:
             request_owner = self._ipc_request_owner
-            if not request_owner.close(5.0):
-                raise RuntimeError(
-                    "IPC requests did not settle before domain teardown"
-                )
-            self._ipc_request_owner = None
-        self._stop_grant_recheck()
+            if close_result(
+                close_steps, lambda: request_owner.close(5.0), "ipc-request-owner",
+                "IPC requests did not settle before domain teardown",
+                preserve_dependencies=True,
+            ):
+                self._ipc_request_owner = None
+        attempt(self._stop_grant_recheck, "grant-recheck", preserve_dependencies=True)
         if self._service_manager is not None:
             service_timeout = dict(_CLOSE_STEP_BUDGETS)["service-connect"]
-            if not self._close_service_connect(service_timeout):
-                raise RuntimeError(
-                    "service-connect authority did not drain before shared dependencies"
-                )
+            close_result(
+                close_steps, lambda: self._close_service_connect(service_timeout),
+                "service-connect", "service-connect authority did not drain before shared dependencies",
+                preserve_dependencies=True,
+            )
         # GC may be inside route/routine/Agent destruction. Drain it before
         # any of those dependencies, including a collector retained by startup
         # degradation. Other degraded component close semantics are unchanged.
         if self._pac_gc is not None:
             pac_gc = self._pac_gc
-            if not pac_gc.close(5.0):
-                raise RuntimeError("PAC GC service did not stop before deadline")
-            self._pac_gc = None
+            if close_result(
+                close_steps, lambda: pac_gc.close(5.0), "pac-gc",
+                "PAC GC service did not stop before deadline",
+                preserve_dependencies=True,
+            ):
+                self._pac_gc = None
         from mobe.core.domain.pac.actors.gc  import PacGc
         for collector in tuple(self._degraded_workflow_handles):
             if isinstance(collector, PacGc):
-                if not collector.close(5.0):
-                    raise RuntimeError("degraded PAC GC service did not stop before deadline")
-                self._degraded_workflow_handles.remove(collector)
+                if close_result(
+                    close_steps, lambda: collector.close(5.0), "degraded-pac-gc",
+                    "degraded PAC GC service did not stop before deadline",
+                    preserve_dependencies=True,
+                    completion_key=("degraded-pac-gc", id(collector)),
+                ):
+                    self._degraded_workflow_handles.remove(collector)
         if self._dispatch_diagnostics is not None:
             diagnostics = self._dispatch_diagnostics
-            if not diagnostics.close(5.0):
-                raise RuntimeError("dispatch diagnostics did not drain")
-            self._dispatch_diagnostics = None
+            if close_result(
+                close_steps, lambda: diagnostics.close(5.0), "dispatch-diagnostics",
+                "dispatch diagnostics did not drain",
+                preserve_dependencies=True,
+            ):
+                self._dispatch_diagnostics = None
         attempt(lambda: self.socket_path.unlink(missing_ok=True), "socket-file")
         attempt(lambda: (self.state_dir / "daemon.json").unlink(missing_ok=True), "daemon-json")
         self._maintenance_generation += 1
@@ -508,71 +447,96 @@ class _ShutdownMixin:
             lambda: stop_org_request_mailbox_worker_for_app(self, timeout=mailbox_timeout),
             "org-request-mailbox-worker",
         )
-        if not self._maintenance_scheduler.shutdown(5.0):
-            raise RuntimeError(
-                "maintenance callback did not stop; refusing unsafe domain teardown"
-            )
+        close_result(
+            close_steps, lambda: self._maintenance_scheduler.shutdown(5.0),
+            "maintenance-scheduler",
+            "maintenance callback did not stop; refusing unsafe domain teardown",
+            preserve_dependencies=True,
+        )
         if getattr(self, "_stop_recipient_wake_observer", None) is not None:
             stop_recipient_wake_observer = self._stop_recipient_wake_observer
             self._stop_recipient_wake_observer = None
             attempt(stop_recipient_wake_observer, "recipient-wake-observer")
         if self._member_turn_cadence is not None:
-            if not self._member_turn_cadence.close(5.0):
-                raise RuntimeError("member turn recovery did not drain before inbox teardown")
-            self._member_turn_cadence = None
+            member_turn_cadence = self._member_turn_cadence
+            if close_result(
+                close_steps, lambda: member_turn_cadence.close(5.0),
+                "member-turn-cadence",
+                "member turn recovery did not drain before inbox teardown",
+                preserve_dependencies=True,
+            ):
+                self._member_turn_cadence = None
         attempt(lambda: close_agent_directory(self, timeout=dict(_CLOSE_STEP_BUDGETS)["agent-directory-revision"]), "agent-directory-revision")
         if self._dispatch_cadence is not None:
             cadence = self._dispatch_cadence
-            if not cadence.close(5.0):
-                raise RuntimeError("dispatch runtime did not drain; refusing unsafe domain teardown")
-            self._dispatch_cadence = None
+            if close_result(
+                close_steps, lambda: cadence.close(5.0), "dispatch-cadence",
+                "dispatch runtime did not drain; refusing unsafe domain teardown",
+                preserve_dependencies=True,
+            ):
+                self._dispatch_cadence = None
         org_maintenance = getattr(self, "_org_maintenance_cadence", None)
         if org_maintenance is not None:
-            if not org_maintenance.close(5.0):
-                raise RuntimeError("org maintenance did not drain; refusing unsafe sidecar teardown")
-            self._org_maintenance_cadence = None
+            if close_result(
+                close_steps, lambda: org_maintenance.close(5.0),
+                "org-maintenance-cadence",
+                "org maintenance did not drain; refusing unsafe sidecar teardown",
+                preserve_dependencies=True,
+            ):
+                self._org_maintenance_cadence = None
         if self._forwarding_cadence is not None:
-            if not self._forwarding_cadence.close(5.0):
-                raise RuntimeError("forwarding effects did not drain; refusing unsafe sidecar teardown")
-            self._forwarding_cadence = None
+            if close_result(
+                close_steps, lambda: self._forwarding_cadence.close(5.0),
+                "forwarding-cadence",
+                "forwarding effects did not drain; refusing unsafe sidecar teardown",
+                preserve_dependencies=True,
+            ):
+                self._forwarding_cadence = None
         admission_cadence = getattr(self, "_service_admission_cadence", None)
         if admission_cadence is not None:
-            if not admission_cadence.close(5.0):
-                raise RuntimeError(
-                    "admission effects did not drain; refusing unsafe sidecar teardown"
-                )
-            self._service_admission_cadence = None
+            if close_result(
+                close_steps, lambda: admission_cadence.close(5.0),
+                "service-admission-cadence",
+                "admission effects did not drain; refusing unsafe sidecar teardown",
+                preserve_dependencies=True,
+            ):
+                self._service_admission_cadence = None
         self._service_admission_enforcer = None
         if self._restore_wake_cadence is not None:
             cadence = self._restore_wake_cadence
-            if not cadence.close(5.0):
-                raise RuntimeError("restore wake effects did not drain")
-            self._restore_wake_cadence = None
+            if close_result(
+                close_steps, lambda: cadence.close(5.0), "restore-wake-cadence",
+                "restore wake effects did not drain",
+                preserve_dependencies=True,
+            ):
+                self._restore_wake_cadence = None
         if self._session_route_coordinator is not None:
             coordinator = self._session_route_coordinator
-            if not coordinator.close(5.0):
-                raise RuntimeError(
-                    "session route effects did not drain; refusing unsafe route teardown"
-                )
-            self._session_route_coordinator = None
+            if close_result(
+                close_steps, lambda: coordinator.close(5.0),
+                "session-route-coordinator",
+                "session route effects did not drain; refusing unsafe route teardown",
+                preserve_dependencies=True,
+            ):
+                self._session_route_coordinator = None
         if self._runtime is not None:
             runtime = self._runtime
-            try:
-                if runtime.stop() is False:
-                    raise RuntimeError("dispatch runtime did not drain")
-            except BaseException as error:
-                raise RuntimeError(
-                    "dispatch runtime did not drain; refusing unsafe domain teardown"
-                ) from error
-            self._runtime = None
+            if close_result(
+                close_steps, lambda: runtime.stop() is not False,
+                "dispatch-runtime",
+                "dispatch runtime did not drain; refusing unsafe domain teardown",
+                preserve_dependencies=True,
+            ):
+                self._runtime = None
         for attribute in ("_quota_watchdog", "_inbox_watchdog"):
             watchdog = getattr(self, attribute)
             if watchdog is not None:
-                if not watchdog.close(5.0):
-                    raise RuntimeError(
-                        f"{attribute[1:]} did not drain before delivery teardown"
-                    )
-                setattr(self, attribute, None)
+                if close_result(
+                    close_steps, lambda: watchdog.close(5.0), attribute[1:],
+                    f"{attribute[1:]} did not drain before delivery teardown",
+                    preserve_dependencies=True,
+                ):
+                    setattr(self, attribute, None)
         if self._operator_alarm_delivery is not None:
             operator_alarms = self._operator_alarm_delivery
             self._operator_alarm_delivery = None
@@ -588,81 +552,129 @@ class _ShutdownMixin:
         if self._routine_service is not None:
             if self._routine_coordinator is not None:
                 coordinator = self._routine_coordinator
-                if not coordinator.close(5.0):
-                    raise RuntimeError("routine coordinator did not drain")
-                self._routine_coordinator = None
+                if close_result(
+                    close_steps, lambda: coordinator.close(5.0),
+                    "routine-coordinator", "routine coordinator did not drain",
+                    preserve_dependencies=True,
+                ):
+                    self._routine_coordinator = None
             routine_service = self._routine_service
             self._routine_service = None
             attempt(routine_service.close, "routine-service")
         if self._remote_workflow is not None:
             remote_workflow = self._remote_workflow
-            remote_workflow.close_registrations()
-            if not remote_workflow.shutdown(5.0):
-                raise RuntimeError("remote workflow handlers did not drain before deadline")
-            self._remote_workflow = None
+            attempt(
+                remote_workflow.close_registrations,
+                "remote-workflow-registrations",
+                preserve_dependencies=True,
+            )
+            if close_result(
+                close_steps, lambda: remote_workflow.shutdown(5.0),
+                "remote-workflow-registrations",
+                "remote workflow handlers did not drain before deadline",
+                preserve_dependencies=True,
+                completion_key="remote-workflow-drain",
+            ):
+                self._remote_workflow = None
         if self._held_reminder is not None:
             held_reminder = self._held_reminder
             self._held_reminder = None
             attempt(held_reminder.close, "pac-held-reminder")
         if self._workflow_service is not None:
             workflow_service = self._workflow_service
-            workflow_service.close()
-            self._workflow_service = None
+            if attempt(
+                workflow_service.close,
+                "workflow-service",
+                preserve_dependencies=True,
+            ):
+                self._workflow_service = None
         for handle in self._degraded_workflow_handles:
-            attempt(handle.close, "degraded-workflow-component")
+            close_steps.run(
+                handle.close, "degraded-workflow-component",
+                completion_key=("degraded-workflow-component", id(handle)),
+            )
         self._degraded_workflow_handles.clear()
         if self._pac_actor_service is not None:
             pac_actor_service = self._pac_actor_service
-            if not pac_actor_service.close(5.0):
-                raise RuntimeError("PAC actor service did not drain before deadline")
-            self._pac_actor_service = None
+            if close_result(
+                close_steps, lambda: pac_actor_service.close(5.0),
+                "pac-actor-service", "PAC actor service did not drain before deadline",
+                preserve_dependencies=True,
+            ):
+                self._pac_actor_service = None
         if self._pac_graph_authority is not None:
             graph_authority = self._pac_graph_authority
-            if not graph_authority.close(5.0):
-                raise RuntimeError(
-                    "PAC graph authority did not drain before sender teardown"
-                )
-            self._pac_graph_authority = None
+            if close_result(
+                close_steps, lambda: graph_authority.close(5.0),
+                "pac-graph-authority",
+                "PAC graph authority did not drain before sender teardown",
+                preserve_dependencies=True,
+            ):
+                self._pac_graph_authority = None
         from mobe.core.app.composition.conversations import close_conversation_recorder
         attempt(lambda: close_conversation_recorder(self), "conversation-recorder")
         from mobe.core.app.composition.cells import close_cell_runtime
         attempt(lambda: close_cell_runtime(self), "cell-runtime")
         if self._lifecycle_manager is not None:
             lifecycle_manager = self._lifecycle_manager
-            if not lifecycle_manager.drain(5.0):
-                raise RuntimeError("lifecycle manager did not drain before deadline")
-            self._lifecycle_manager = None
+            if close_result(
+                close_steps, lambda: lifecycle_manager.drain(5.0),
+                "lifecycle-manager", "lifecycle manager did not drain before deadline",
+                preserve_dependencies=True,
+            ):
+                self._lifecycle_manager = None
         for lifecycle_port in self._lifecycle_domain_ports:
-            if not lifecycle_port.drain(5.0):
-                errors.append(
-                    RuntimeError(
-                        f"{lifecycle_port.domain} lifecycle port did not drain"
-                    )
-                )
+            close_result(
+                close_steps, lambda: lifecycle_port.drain(5.0),
+                f"lifecycle-port:{lifecycle_port.domain}",
+                f"{lifecycle_port.domain} lifecycle port did not drain",
+                completion_key=("lifecycle-port", id(lifecycle_port)),
+            )
         self._lifecycle_domain_ports = ()
         if self._route_registration is not None:
             route_registration = self._route_registration
-            route_registration.close_registrations()
-            if not route_registration.drain(5.0):
-                raise RuntimeError("route registration did not drain before deadline")
-            self._route_registration = None
-            self._routes = None
+            attempt(
+                route_registration.close_registrations,
+                "route-registration-registrations",
+                preserve_dependencies=True,
+            )
+            if close_result(
+                close_steps, lambda: route_registration.drain(5.0),
+                "route-registration", "route registration did not drain before deadline",
+                preserve_dependencies=True,
+            ):
+                self._route_registration = None
+                self._routes = None
         if self._lifecycle_router is not None:
             lifecycle_router = self._lifecycle_router
-            self._lifecycle_router = None
-            lifecycle_router.close()
-        if not self._restore_policy.close(5.0):
-            raise RuntimeError("restore policy authority did not drain")
-        self._restore_policy_finalizer.detach()
-        if not self._blocking_failures.close(5.0):
-            raise RuntimeError("blocking failure authority did not drain")
-        self._blocking_failures_finalizer.detach()
-        self._close_harnesses_before_agent_domains()
+            if attempt(
+                lifecycle_router.close,
+                "lifecycle-router",
+                preserve_dependencies=True,
+            ):
+                self._lifecycle_router = None
+        if close_result(
+            close_steps, lambda: self._restore_policy.close(5.0),
+            "restore-policy", "restore policy authority did not drain",
+            preserve_dependencies=True,
+        ):
+            self._restore_policy_finalizer.detach()
+        if close_result(
+            close_steps, lambda: self._blocking_failures.close(5.0),
+            "blocking-failures", "blocking failure authority did not drain",
+            preserve_dependencies=True,
+        ):
+            self._blocking_failures_finalizer.detach()
+        self._close_harnesses_before_agent_domains(final=final, close_steps=close_steps)
         with self._registry_management_lock:
             management = self._registry_management
             self._registry_management = None
-        if management is not None and not management.close(5.0):
-            raise RuntimeError("management authority did not drain")
+        if management is not None:
+            close_result(
+                close_steps, lambda: management.close(5.0),
+                "registry-management", "management authority did not drain",
+                preserve_dependencies=True,
+            )
         if self._delivery_hooks is not None:
             delivery_hooks = self._delivery_hooks
             self._delivery_hooks = None
@@ -706,15 +718,21 @@ class _ShutdownMixin:
             attempt(adapters.stop, "adapters")
         self._lark_client = None
         if self._lark_events is not None:
-            self._lark_events.close()
-            self._lark_events = None
+            lark_events = self._lark_events
+            if attempt(
+                lark_events.close,
+                "lark-events",
+                preserve_dependencies=True,
+            ):
+                self._lark_events = None
         if getattr(self, "_recipient_wakes", None) is not None:
             recipient_wakes = self._recipient_wakes
-            if not recipient_wakes.close(5.0):
-                raise RuntimeError(
-                    "recipient wakes did not settle before inbox teardown"
-                )
-            self._recipient_wakes = None
+            if close_result(
+                close_steps, lambda: recipient_wakes.close(5.0),
+                "recipient-wakes", "recipient wakes did not settle before inbox teardown",
+                preserve_dependencies=True,
+            ):
+                self._recipient_wakes = None
         if self._inbox is not None:
             inbox = self._inbox
             self._inbox = None
@@ -733,9 +751,11 @@ class _ShutdownMixin:
         self._inbox_coordinator = None
         if self._usage_cache is not None:
             usage_cache = self._usage_cache
-            self._usage_cache = None
-            if usage_cache.stop(timeout=2.0) is False:
-                errors.append(RuntimeError("usage authority did not drain"))
+            if close_result(
+                close_steps, lambda: usage_cache.stop(timeout=2.0),
+                "usage-cache", "usage authority did not drain",
+            ):
+                self._usage_cache = None
         if self._orgfs_runtime is not None:
             orgfs_runtime = self._orgfs_runtime
             self._orgfs_runtime = None
@@ -752,110 +772,53 @@ class _ShutdownMixin:
         ):
             resource = getattr(self, resource_name)
             if resource is not None:
-                if resource_name == "_directory":
-                    attempt(resource.close, "directory")
-                else:
-                    resource.close()
-                setattr(self, resource_name, None)
-        if not self._route_gateway_cache.close(5.0):
-            raise RuntimeError("outbound route gateways did not drain")
+                if attempt(
+                    resource.close,
+                    resource_name[1:],
+                    preserve_dependencies=resource_name != "_directory",
+                ):
+                    setattr(self, resource_name, None)
+        close_result(
+            close_steps, lambda: self._route_gateway_cache.close(5.0),
+            "route-gateway-cache", "outbound route gateways did not drain",
+            preserve_dependencies=True,
+        )
         for gateway_owner in tuple(self._outbound_gateway_owners):
-            if not gateway_owner.close(5.0):
-                raise RuntimeError("outbound Lark gateway did not drain")
+            close_result(
+                close_steps, lambda: gateway_owner.close(5.0),
+                "outbound-gateway", "outbound Lark gateway did not drain",
+                preserve_dependencies=True,
+                completion_key=("outbound-gateway", id(gateway_owner)),
+            )
         self._outbound_gateway_owners.clear()
         status_refresh = getattr(self, "_status_refresh", None)
         if status_refresh is not None:
-            status_refresh.close(timeout=1.0)
+            attempt(lambda: status_refresh.close(timeout=1.0), "status-refresh")
         self._presence = None
         self._user_delivery = None
-        if self._fetch_receipt_publisher is not None:
-            publisher = self._fetch_receipt_publisher
-            if not publisher.close(5.0):
-                raise RuntimeError(
-                    "fetch receipt hints did not drain before transport teardown"
-                )
-            self._fetch_receipt_publisher = None
-        if self._transport is not None:
-            transport = self._transport
-            if self.stop_reason == LOGOUT_STOP_REASON:
-                transport.close(timeout=_LOGOUT_TRANSPORT_TIMEOUT)
-            else:
-                transport.close()
-            self._transport = None
-        if self._forwarding_supervisor is not None:
-            supervisor = self._forwarding_supervisor
-            supervisor.close()
-            self._forwarding_supervisor = None
-        if self._forwarding_discovery is not None:
-            forwarding_discovery = self._forwarding_discovery
-            self._forwarding_discovery = None
-            attempt(forwarding_discovery.close, "forwarding-sidecar")
-        if self._lock_stream is not None:
-            lock_stream = self._lock_stream
-            self._lock_stream = None
-            attempt(lock_stream.close, "home-lock")
-        if not self._state_persistence.close(5.0):
-            errors.append(RuntimeError("state persistence authority did not drain"))
-        if not self._maintenance_watchdog.close(timeout=5.0):
-            raise RuntimeError("maintenance watchdog still owns reporting work")
-        if not self._gateway_logger.close(timeout=5.0):
-            errors.append(RuntimeError("gateway log writer did not drain"))
-        if not self._logger.close(timeout=5.0):
-            errors.append(RuntimeError("daemon log writer did not drain"))
-        # The lease releases while its actor host is still alive. Releasing it
-        # later (the final exit steps) would find the host already stopped and
-        # leave the ownership marker behind. The final step stays as an
-        # idempotent confirmation.
-        attempt(self._close_home_lease, "home-lease")
-        # Actor hosts are the last shared resource: every consumer that borrows
-        # one (usage, hooks, log writers and the later B4 owners) has closed by
-        # now, so stopping the hosts here cannot pull a lane out from under a
-        # close that still needs it.  A partial/synthetic application without a
-        # registry owns no hosts, so there is nothing to stop.
-        actor_hosts = getattr(self, "_actor_hosts", None)
-        if actor_hosts is not None:
-            try:
-                hosts_stopped = actor_hosts.shutdown(5.0)
-            except BaseException as error:
-                errors.append(error)
-            else:
-                if not hosts_stopped:
-                    errors.append(RuntimeError("actor hosts did not shut down"))
-        if len(errors) == 1:
-            raise errors[0]
-        if errors:
-            raise BaseExceptionGroup("daemon shutdown failed", errors)
+        close_shutdown_tail(
+            self,
+            close_steps,
+            logout_reason=STOP_LOGOUT,
+            logout_timeout=_LOGOUT_TRANSPORT_TIMEOUT,
+        )
+        if not final and len(close_steps.errors) == 1:
+            raise close_steps.errors[0]
+        if not final and close_steps.errors:
+            raise BaseExceptionGroup("daemon shutdown failed", close_steps.errors)
+        return tuple(close_steps.errors)
 
-    def _close_harnesses_before_agent_domains(self) -> None:
-        """Retire launch users before their Agent settlement dependency."""
-
-        if self._harnesses is not None:
-            harnesses = self._harnesses
-            stop_harnesses = getattr(harnesses, "stop", None)
-            if callable(stop_harnesses):
-                stop_harnesses()
-            if getattr(harnesses, "drain_complete", True) is False:
-                raise RuntimeError("harness domain did not drain before deadline")
-            self._harnesses = None
-        supervisor = getattr(self, "_member_terminal_supervisor", None)
-        if supervisor is not None:
-            supervisor.close_for_daemon_shutdown()
-        connector = getattr(self, "_member_terminal_connector", None)
-        if connector is not None:
-            connector.close()
-            self._member_terminal_connector = None
-        provider_auth = getattr(self, "_provider_auth", None)
-        if provider_auth is not None:
-            if not provider_auth.close(5.0):
-                raise RuntimeError("provider auth authority did not drain")
-            self._provider_auth = None
-        if self._agent_session_domains is not None:
-            agent_session_domains = self._agent_session_domains
-            if not agent_session_domains.close(shutdown_hosts=False):
-                raise RuntimeError(
-                    "session/agent domains did not drain before deadline"
-                )
-            self._agent_domains_finalizer.detach()
+    def _close_harnesses_before_agent_domains(
+        self,
+        *,
+        final: bool = False,
+        close_steps: ShutdownCloseSteps | None = None,
+    ) -> None:
+        close_harnesses_before_agent_domains(
+            self,
+            final=final,
+            close_steps=close_steps,
+        )
 
     def _trace_presence_announcement(self) -> None:
         if not getattr(self, "_trace_presence_enabled", False):

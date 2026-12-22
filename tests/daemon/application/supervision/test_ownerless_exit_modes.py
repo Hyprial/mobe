@@ -35,7 +35,11 @@ from mobe.core.app.bootstrap.exit_independence import (
 _EXIT_CODE_STUCK = 75
 
 
-def _program(*, source: str, wedge: bool, close: str, tail: str) -> str:
+def _program(
+    *, source: str, wedge: bool, close: str, tail: str,
+    owns: bool = False, unless: bool = True,
+) -> str:
+    close = close.replace("\n", "\n" + " " * 16)
     return textwrap.dedent(
         f"""
         import os, queue, sys, threading, time
@@ -51,8 +55,8 @@ def _program(*, source: str, wedge: bool, close: str, tail: str) -> str:
             threading.Thread(target=queue.Queue().get, name="unjoinable").start()
 
         class Stub(_StartupMixin, _ShutdownMixin):
-            _owns_process_exit = False
-            _exit_unless_logout = True
+            _owns_process_exit = {owns!r}
+            _exit_unless_logout = {unless!r}
             _lock_stream = None
             _home_guard = SimpleNamespace(claim=lambda: None, close=lambda _t: True)
             node_id = "exit-modes"
@@ -64,8 +68,9 @@ def _program(*, source: str, wedge: bool, close: str, tail: str) -> str:
                 raise RuntimeError("synthetic")
             def _log(self, *a, **k): pass
             def _log_trace(self, *a, **k): pass
-            def _close(self):
+            def _close(self, *, final=False):
                 {close}
+                return ()
 
         stub = Stub()
         stub.stop_policy.note({source!r})
@@ -128,6 +133,55 @@ def test_a_pure_logout_returns_to_the_caller_and_releases_the_guards() -> None:
         "the exit backstop stayed armed after a logout returned to the loop"
     )
     assert "Thread 0x" not in result.stderr, "the stall dump fired after a logout"
+
+
+@pytest.mark.parametrize(
+    ("owns", "unless", "source", "expected_final", "returns"),
+    [
+        (True, False, "auth-logout", True, False),
+        (False, False, "signal", False, True),
+        (False, True, "auth-logout", False, True),
+        (False, True, "signal", True, False),
+    ],
+)
+def test_run_selects_close_mode_from_process_exit_ownership(
+    owns: bool,
+    unless: bool,
+    source: str,
+    expected_final: bool,
+    returns: bool,
+) -> None:
+    result = _run(
+        _program(
+            source=source,
+            wedge=False,
+            close="print(f'FINAL={final}', flush=True)",
+            tail="pass",
+            owns=owns,
+            unless=unless,
+        ),
+        timeout=20,
+    )
+
+    assert result is not None
+    assert f"FINAL={expected_final}" in result.stdout
+    assert ("RETURNED" in result.stdout) is returns
+
+
+@pytest.mark.parametrize("retry_raises", [False, True])
+def test_run_finishes_an_overridden_logout_in_final_mode(retry_raises: bool) -> None:
+    close = (
+        "print(f'FINAL={final}', flush=True)\n"
+        "if not final:\n"
+        "    self.stop_policy.note('signal')\n"
+        f"    if {retry_raises}:\n"
+        "        raise RuntimeError('retry stopped early')"
+    )
+    result = _run(_program(source="auth-logout", wedge=False, close=close, tail="pass"), timeout=20)
+
+    assert result is not None
+    assert result.stdout.splitlines() == ["FINAL=False", "FINAL=True"]
+    assert result.returncode == 1
 
 
 def test_a_logout_whose_teardown_hangs_is_forced_out_like_a_final_stop() -> None:
