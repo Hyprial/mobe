@@ -12,7 +12,7 @@ def run(mode, environ):
     if mode not in {"check", "sync", "review"}:
         raise sync.Failure("FEEDBACK_MODE_INVALID")
     if mode != "check" and (
-        environ.get("SYNC_ENABLED") != "true" or environ.get("GITHUB_REF") != "refs/heads/main"
+        environ.get("SYNC_ENABLED") != "true" or environ.get("GITHUB_REF") != "refs/heads/dev"
     ):
         raise sync.Failure("FEEDBACK_WRITES_DISABLED")
     cloud = sync.Cloud(check=mode != "sync")

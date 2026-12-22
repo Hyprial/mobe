@@ -101,13 +101,13 @@ class Safety(unittest.TestCase):
                 getattr(api, method).assert_not_called()
             p.reconcile(api, check=True)
 
-    def test_limits_are_strict_and_only_explicit_manual_main_can_confirm(self):
+    def test_limits_are_strict_and_only_explicit_manual_dev_can_confirm(self):
         for count, clear in ((15, False), (10, True)):
             p.reconcile(many(count, clear=clear))
-        env = {'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/main',
-               'MODE': 'phase3-sync', 'CONFIRM_LARGE_PM': 'true'}
+        env = {'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/dev',
+               'MODE': 'sync', 'CONFIRM_LARGE_PM': 'true'}
         for override in ({'GITHUB_EVENT_NAME': 'schedule'}, {'CONFIRM_LARGE_PM': 'false'},
-                         {'GITHUB_REF': 'refs/heads/feat/x'}, {'MODE': 'check'}):
+                         {'GITHUB_REF': 'refs/heads/main'}, {'GITHUB_REF': 'refs/heads/feat/x'}, {'MODE': 'check'}):
             with patch.dict(os.environ, {**env, **override}), self.assertRaises(s.Failure):
                 p.reconcile(many(16))
         with patch.dict(os.environ, env):

@@ -46,10 +46,16 @@ def parse_issue_refs(body):
     return refs
 
 
+def trusted_issue_refs(pull):
+    if pull.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
+        return set()
+    return parse_issue_refs(pull.get("body"))
+
+
 def index_prs(pulls):
     out = defaultdict(list)
     for pull in pulls:
-        for number in parse_issue_refs(pull.get("body")):
+        for number in trusted_issue_refs(pull):
             out[number].append(pull)
     return dict(out)
 
@@ -390,17 +396,26 @@ def guard_volume(plan, *, extra_writes=0, check=False):
     if check or (writes <= 30 and clears <= 10):
         return
     if not (os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch' and
-            os.getenv('GITHUB_REF') == 'refs/heads/main' and os.getenv('MODE') in ('sync', 'phase3-sync') and
+            os.getenv('GITHUB_REF') == 'refs/heads/dev' and os.getenv('MODE') == 'sync' and
             os.getenv('CONFIRM_LARGE_PM') == 'true'):
-        raise s.Failure(f'PM volume blocked: {writes} writes, {clears} clears. Review phase3-check, then '
-                        'manually dispatch on main with confirm_large_pm=true if approved.')
+        raise s.Failure(f'PM volume blocked: {writes} writes, {clears} clears. Review check mode, then '
+                        'manually dispatch sync on dev with confirm_large_pm=true if approved.')
 
 
-def preflight(state, *, jobs=(), seeds=None, check=False):
+def new_feedback_pm_writes(state, row):
+    values = pm_values(row)
+    for name in PM:
+        options = state.schema.get(name)
+        if values[name] and options is not None and values[name] not in options:
+            raise s.Failure("Reviewed feedback contains a value outside Feishu PM options")
+    return 2 * sum(bool(value) for value in values.values())
+
+
+def preflight(state, *, jobs=(), seeds=None, new_feedback=None, check=False):
     """Model links and new rows before even metadata repairs or publication can write."""
     state, _ = repair_feedback_links(None, state, check=True, numbers=None)
     records = dict(state.records)
-    extra = 0
+    extra = new_feedback_pm_writes(state, new_feedback) if new_feedback is not None else 0
     for job in jobs:
         row = records[job.rid]
         if job.existing:
@@ -495,16 +510,25 @@ def process_approvals(api, state, *, check, allow_creates, record_id=None):
     return state, summary, published
 
 
-def reviewed_decisions(api, decisions, *, check):
-    """Apply a reviewed batch independently of the standing auto-create toggle."""
-    if not isinstance(decisions, dict) or not decisions:
-        raise s.Failure("Expected reviewed decisions keyed by Feishu record ID")
+def reviewed_snapshot(api):
     state = snapshot(api)
     schema_gaps(state)
     if not state.table:
         raise s.Failure("Missing development progress table")
+    return state
+
+
+def reviewed_decisions(api, decisions, *, check, expected_link=None):
+    """Apply a reviewed batch independently of the standing auto-create toggle."""
+    if not isinstance(decisions, dict) or not decisions:
+        raise s.Failure("Expected reviewed decisions keyed by Feishu record ID")
+    state = reviewed_snapshot(api)
     records = dict(state.records)
     issues = {issue["number"]: issue for issue in state.issues}
+    if expected_link is not None:
+        rid, _, number, issue_id = expected_link
+        if decisions != {rid: number} or issues.get(number, {}).get("id") != issue_id:
+            raise s.Failure("Reviewed target changed")
     batch = approval.plan(state.records, state.issues)
     candidates = {job.rid: job for job in batch.jobs}
     links, creates, already_created, blocked_creates = [], [], {}, {}
@@ -523,16 +547,9 @@ def reviewed_decisions(api, decisions, *, check):
             if (url == issue["html_url"] and issue_id == issue["id"] and item
                     and s.cell(row.get(s.ITEM)) == item and s.cell(row.get(s.STATUS)) == "已加入看板"):
                 continue
-            same_target = (url == issue["html_url"] and (issue_id == issue["id"] or not s.cell(row.get(s.NUM)))
-                           and (not s.cell(row.get(s.ITEM)) or s.cell(row.get(s.ITEM)) == item))
-            if not same_target and (url or s.cell(row.get(s.NUM)) or s.cell(row.get(s.ITEM))):
-                ref = s.issue_ref(url)
-                current = f"#{ref[1]}" if ref and ref[0] == "mobe" else "incomplete or external link"
-                raise s.Failure(f"Reviewed feedback {rid} already has {current} with conflicting link metadata; expected #{decision}")
-            key = s.cell(row.get(s.KEY)) or s.generated_feedback_key(rid)
-            if (not re.fullmatch(r"FB-[a-zA-Z0-9-]{1,40}", key)
-                    or s.cell(row.get(s.ERROR)).startswith(s.AUTO_REPORT_CLAIM)):
-                raise s.Failure("Reviewed feedback link has an invalid key or live publication reservation: " + rid)
+            pending = s.validate_pending(state.records, s.cell(row.get(s.KEY)))
+            if pending[0] != rid or (expected_link is not None and row != expected_link[1]):
+                raise s.Failure("Feedback changed after review preflight")
             links.append((rid, row, issue))
             prospective[rid] = {**row, s.URL: issue["html_url"], s.NUM: issue["id"]}
         elif isinstance(decision, str) and re.fullmatch(r"(?:create|retry-denied):[0-9a-f]{64}", decision):
@@ -571,10 +588,13 @@ def reviewed_decisions(api, decisions, *, check):
         "already_created": len(already_created),
         "blocked_creates": len(blocked_creates),
     }), flush=True)
+    if not links and not creates:
+        return report({}, {}, [], [], check)
+    numbers = {issue["number"] for _, _, issue in links}
     planned = replace(state, records=list(prospective.items()))
     preflight(planned, jobs=creates, check=check)
     if check:
-        return run(api, planned, check=True)
+        return run(api, planned, check=True, numbers=numbers or None)
     for rid, row, issue in links:
         api.link_reviewed_feedback(rid, row, issue)
         print(f"Reviewed feedback linked: #{issue['number']}", flush=True)
@@ -582,7 +602,7 @@ def reviewed_decisions(api, decisions, *, check):
     fresh = snapshot(api)
     if not published <= {issue["number"] for issue in fresh.issues}:
         raise s.Failure("Reviewed creations are not yet visible in the reconciliation snapshot")
-    return run(api, fresh, check=False)
+    return run(api, fresh, check=False, numbers=numbers | published)
 
 
 def reconcile(api, *, check=False, allow_creates=False):

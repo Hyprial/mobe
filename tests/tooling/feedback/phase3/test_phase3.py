@@ -22,8 +22,9 @@ def issue(number, state="open", assignees=()):
             "assignees": [{"login": name} for name in assignees]}
 
 
-def pull(number, body, state="open", merged_at=None):
+def pull(number, body, state="open", merged_at=None, association: str | None = "MEMBER"):
     return {"number": number, "body": body, "state": state, "merged_at": merged_at,
+            "author_association": association,
             "draft": True, "html_url": f"https://github.com/Hyprial/mobe/pull/{number}"}
 
 
@@ -77,6 +78,29 @@ class PureFacts(unittest.TestCase):
         self.assertEqual(dev_status(issue(10, "closed"), []), "Done")
         self.assertEqual(dev_status(issue(10, "closed"), [abandoned]), "Done")
         self.assertEqual(set(phase3().index_prs([draft, pull(28, None)])), {10})
+
+    def test_only_trusted_pr_bodies_affect_project_and_progress_writes(self):
+        for association in ("NONE", "CONTRIBUTOR", None, "OWNER", "MEMBER", "COLLABORATOR"):
+            with self.subTest(association=association):
+                api = sample_cloud()
+                api.feedback_records.return_value = []
+                pr = pull(25, "No issue selected yet", association=association)
+                api.pulls.return_value = [pr]
+                p.reconcile(api)
+                _, rows, _ = api.write_progress.call_args.args
+                api.progress_records.return_value = [("recProgress", rows[0])]
+                api.write_project.reset_mock()
+                api.write_progress.reset_mock()
+                pr["body"] = "Issue: #10"
+                p.reconcile(api)
+                if association in ("OWNER", "MEMBER", "COLLABORATOR"):
+                    api.write_project.assert_called_once_with([("itemA", p.STATUS, "In progress")], api.project_fields.return_value)
+                    _, created, updated = api.write_progress.call_args.args
+                    self.assertEqual(created, [])
+                    self.assertEqual(updated["recProgress"][p.DEV_STATUS], p.DEV["In progress"])
+                else:
+                    api.write_project.assert_not_called()
+                    api.write_progress.assert_not_called()
 
     def test_merged_design_does_not_complete_even_an_auto_closed_issue(self):
         merged = pull(25, "Issue: #10", "closed", "2026-01-01T00:00:00Z")
@@ -177,8 +201,8 @@ class Handlers(unittest.TestCase):
         api = sample_cloud()
         issue_fields = api.feedback_records.return_value[0][1]
         same_pm = {field: issue_fields[field] for field in (*p.PM, p.OWNER)}
-        rows = [("recA", {**same_pm, s.KEY: "FB-a", s.PUBLIC[0]: "First report.", s.URL: issue_fields[s.URL]}),
-                ("recB", {**same_pm, s.KEY: "FB-b", s.PUBLIC[0]: "Second report."})]
+        rows = [(rid, {**same_pm, s.KEY: s.generated_feedback_key(rid), s.PUBLIC[0]: f"Fixture {rid}",
+                       s.STATUS: "需人工检查", s.ERROR: s.REVIEW}) for rid in ("recA", "recB")]
         api.feedback_records.return_value += rows
         rows[1][1][p.PRIORITY] = ["P1"]
         result = p.reviewed_decisions(api, {"recA": 10, "recB": 10}, check=True)

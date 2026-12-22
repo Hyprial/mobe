@@ -20,7 +20,7 @@ class CloudTests(unittest.TestCase):
         return {"number": number, "node_id": f"PR_{number}", "title": "docs: explain streaming",
                 "head": {"ref": "docs/streaming"}, "body": "Issue: #10", "state": "closed",
                 "merged_at": "2026-01-01", "html_url": f"https://github.com/Hyprial/mobe/pull/{number}",
-                **fields}
+                "author_association": "MEMBER", **fields}
 
     @staticmethod
     def files(number, paths, cursor=None, total=None):

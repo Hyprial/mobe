@@ -12,7 +12,7 @@ from scripts.feedback.phase3_cloud import PhaseCloud
 class Workflow(unittest.TestCase):
     def test_trusted_checkout_single_queue_and_pinned_actions(self):
         workflow = Path('.github/workflows/feedback-sync.yml').read_text(encoding='utf-8')
-        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("github.ref == 'refs/heads/dev'", workflow)
         self.assertIn('ref: ${{ github.sha }}', workflow)
         self.assertIn('persist-credentials: false', workflow)
         self.assertIn('cancel-in-progress: false', workflow)
@@ -42,11 +42,23 @@ class Workflow(unittest.TestCase):
 
     def test_write_gate_rejects_disabled_or_non_default_ref(self):
         for mode in ('sync', 'review'):
-            for env in ({'GITHUB_REF': 'refs/heads/main'},
-                        {'GITHUB_REF': 'refs/heads/dev', 'SYNC_ENABLED': 'true'}):
+            for env in ({'GITHUB_REF': 'refs/heads/dev'},
+                        {'GITHUB_REF': 'refs/heads/main', 'SYNC_ENABLED': 'true'},
+                        {'GITHUB_REF': 'refs/pull/42/merge', 'SYNC_ENABLED': 'true'}):
                 with patch.object(sync, 'Cloud') as cloud, self.assertRaises(sync.Failure):
                     runner.run(mode, env)
                 cloud.assert_not_called()
+
+    def test_scheduled_sync_accepts_dev_without_an_event_payload(self):
+        env = {'GITHUB_EVENT_NAME': 'schedule', 'GITHUB_REF': 'refs/heads/dev', 'SYNC_ENABLED': 'true'}
+        with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
+                patch.object(sync, 'main') as github_plan, patch.object(runner.phase3, 'reconcile') as phase_plan, \
+                patch.object(runner.check_consistency, 'audit') as audit:
+            runner.run('sync', env)
+        cloud.assert_called_once_with(check=False)
+        github_plan.assert_called_once_with(cloud.return_value, check=False, phase3=True)
+        phase_plan.assert_called_once_with(phase_cloud.return_value, check=False, allow_creates=False)
+        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True)
 
     def test_check_runs_both_read_only_plans_without_writes_enabled(self):
         with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
@@ -67,11 +79,17 @@ class PrivateReview(unittest.TestCase):
         private = 'Fixture private description'
         candidate = {'record_id': 'recFixture', 'title': private, 'body_lines': [private], 'matches': []}
         field_value = json.dumps({key: value for key, value in candidate.items() if key != 'record_id'})
-        before = [('recFixture', {}), ('recStale', {'待审核反馈': 'old'})]
-        after = [('recFixture', {'待审核反馈': field_value}), ('recStale', {})]
+        main_value = 'Fixture private primary field'
+        fields = [sync.PUBLIC[0], '待审核反馈']
+        page = {'fields': fields, 'record_id_list': ['recFixture', 'recStale'], 'has_more': False}
+        before = {**page, 'data': [[main_value, None], [main_value, 'old']]}
+        after = {**page, 'data': [[main_value, field_value], [main_value, None]]}
+        cloud.feishu.side_effect = [before, after]
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch.object(api, '_records', side_effect=[before, after]), redirect_stdout(stdout), redirect_stderr(stderr):
+        with redirect_stdout(stdout), redirect_stderr(stderr):
             self.assertEqual(api.save_candidate_reviews([candidate]), 2)
+        self.assertEqual(cloud.feishu.call_count, 2)
+        self.assertNotIn(main_value, stdout.getvalue() + stderr.getvalue())
         cloud.save_all.assert_called_once_with({
             'recFixture': {'待审核反馈': field_value}, 'recStale': {'待审核反馈': None},
         })

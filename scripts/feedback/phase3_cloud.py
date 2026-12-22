@@ -205,7 +205,8 @@ class PhaseCloud:
         if field_type(self.source_fields.get(field) or {}) != "text":
             raise s.Failure("FEEDBACK_REVIEW_FIELD_INVALID")
         path = self.feedback + "/records"
-        current = dict(self._records(path, (field,)))
+        wanted = (s.PUBLIC[0], field)
+        current = dict(self._records(path, wanted))
         desired = {
             candidate["record_id"]: json.dumps(
                 {key: value for key, value in candidate.items() if key != "record_id"},
@@ -226,7 +227,7 @@ class PhaseCloud:
             for delay in (0, 1, 2, 4):
                 if delay:
                     time.sleep(delay)
-                actual = dict(self._records(path, (field,)))
+                actual = dict(self._records(path, wanted))
                 if all(rid in actual and s.cell(actual[rid].get(field)) == (value[field] or "")
                        for rid, value in updates):
                     break
@@ -323,6 +324,8 @@ class PhaseCloud:
         self._save_issue_link(job.rid, job.key, issue, item)
 
     def link_reviewed_feedback(self, rid, row, issue):
+        if self._publication_row(rid) != row:
+            raise s.Failure("Feedback changed before reviewed link: " + rid)
         item = self._verified_project_item(issue)
         if self._publication_row(rid) != row:
             raise s.Failure("Feedback changed before reviewed link: " + rid)
@@ -379,7 +382,7 @@ class PhaseCloud:
 
     def _classify_merges(self, pulls):
         candidates = [pr for pr in pulls if pr["merged_at"] and not p.design_marker(pr)
-                      and p.parse_issue_refs(pr.get("body"))]
+                      and p.trusted_issue_refs(pr)]
         for start in range(0, len(candidates), 25):
             batch = candidates[start:start + 25]
             nodes = self._file_pages([pr["node_id"] for pr in batch])

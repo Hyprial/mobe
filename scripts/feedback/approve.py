@@ -74,32 +74,38 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch("FB-[a-f0-9]{20}", args.key):
         parser.error("Use the generated feedback key")
-    from .phase3 import reviewed_decisions
+    from .phase3 import preflight, reviewed_decisions, reviewed_snapshot
     from .phase3_cloud import PhaseCloud
-    from .sync import Cloud, validate_pending
 
-    cloud = Cloud() if args.approve else None
+    pending = None
     if args.reviewed:
         copy = json.loads(args.reviewed.read_text())
         title, body = copy["title"], copy["body"]
         payload(args.key, title, body)
-        if cloud is None:
+        if not args.approve:
             return
-        validate_pending(list(cloud.records()), args.key)
+        api = PhaseCloud(sync.Cloud())
+        state = reviewed_snapshot(api)
+        pending = sync.validate_pending(state.records, args.key)
+        preflight(state, new_feedback=pending[1])
         issue = publish(args.key, title, body)
     else:
         issue = gh(TARGET + "/" + str(args.existing))
-    if "pull_request" in issue or issue[
-        "html_url"
-    ] != "https://github.com/Hyprial/mobe/issues/" + str(issue["number"]):
+        api = PhaseCloud(sync.Cloud()) if args.approve else None
+        if api is not None:
+            matches = [(rid, row) for rid, row in api.feedback_records() if sync.cell(row.get(sync.KEY)) == args.key]
+            if len(matches) != 1:
+                raise sync.Failure("Missing or ambiguous review")
+            pending = matches[0]
+    number, issue_id = issue.get("number"), issue.get("id")
+    if (type(number) is not int or number < 1 or type(issue_id) is not int or issue_id < 1
+            or "pull_request" in issue or issue.get("html_url") != sync.DEST + str(number)
+            or (args.existing is not None and number != args.existing)):
         parser.error("Expected a mobe issue")
-    print("Reviewed issue:", issue["number"])
-    if cloud is not None:
-        api = PhaseCloud(cloud)
-        matches = [rid for rid, row in api.feedback_records() if sync.cell(row.get(sync.KEY)) == args.key]
-        if len(matches) != 1:
-            parser.error("Expected one matching feedback row")
-        reviewed_decisions(api, {matches[0]: issue["number"]}, check=False)
+    print("Reviewed issue:", number)
+    if api is not None and pending is not None:
+        rid, row = pending
+        reviewed_decisions(api, {rid: number}, check=False, expected_link=(rid, row, number, issue_id))
 
 
 if __name__ == "__main__":

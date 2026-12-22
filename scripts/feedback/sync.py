@@ -166,6 +166,7 @@ def validate_pending(records, key):
         or cell(row.get(STATUS)) != "需人工检查"
     ):
         raise Failure("Feedback is not waiting for review")
+    return rid, row
 
 
 def route(api, records, plan, check):
