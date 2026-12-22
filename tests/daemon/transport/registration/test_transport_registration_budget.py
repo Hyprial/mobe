@@ -325,6 +325,55 @@ def test_unaccepted_registration_releases_credit(single_registration_owner, monk
     owner.subscribe("sample/recovered", lambda _sample: None).close()
 
 
+@pytest.mark.parametrize("failure", ["native", "admission", "lane"])
+@pytest.mark.parametrize("kind", ["token", "queryable", "query_handler"])
+def test_failed_declaration_without_callback_slot_releases_credit(
+    single_registration_owner, monkeypatch, kind, failure,
+):
+    _native, owner = single_registration_owner
+    cell_type = type(owner._cell)
+    original_tell = cell_type.tell
+    original_operate = owner._operate
+    original_submit = owner._control.submit
+
+    def declares(command):
+        return isinstance(getattr(command, "payload", None), Declare)
+
+    def tell(cell, command):
+        if cell is owner._cell and declares(command):
+            return AdmissionResult.OVERLOADED
+        return original_tell(cell, command)
+
+    def operate(effect):
+        if declares(effect.command):
+            raise OSError("native declaration failed")
+        return original_operate(effect)
+
+    def submit(request):
+        if declares(request.payload.command):
+            return AdmissionResult.OVERLOADED
+        return original_submit(request)
+
+    with monkeypatch.context() as patch:
+        if failure == "native":
+            patch.setattr(owner, "_operate", operate)
+            expected = pytest.raises(OSError, match="native declaration failed")
+        elif failure == "admission":
+            patch.setattr(cell_type, "tell", tell)
+            expected = pytest.raises(RuntimeError, match="transport admission overloaded")
+        else:
+            patch.setattr(owner._control, "submit", submit)
+            expected = pytest.raises(RuntimeError, match="transport effect overloaded")
+        with expected:
+            owner._declare(kind, "sample/fail", None if kind == "token" else lambda *_args: None)
+
+    pool = owner.callback_pool_snapshot()
+    assert (pool.registrations, pool.retired, pool.outstanding) == (0, 0, 0)
+    assert owner._callbacks == {}
+    assert owner.projection().pending == 0
+    owner.subscribe("sample/recovered", lambda _sample: None).close()
+
+
 def test_failed_retire_preserves_registration_for_retry(single_registration_owner, monkeypatch):
     native, owner = single_registration_owner
     registration = owner.subscribe("sample/first", lambda _sample: None)
