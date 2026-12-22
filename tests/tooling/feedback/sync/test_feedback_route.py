@@ -19,7 +19,7 @@ class Route(unittest.TestCase):
         self.api.target.return_value = {
             "id": 456,
             "number": 12,
-            "html_url": "https://github.com/Hyprial/mobe/issues/12",
+            "html_url": s.DEST + "12",
             "node_id": "I_new",
         }
         self.plan = {self.key: [1, 35, 12, 456]}

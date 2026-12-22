@@ -33,7 +33,7 @@ permissions:
 jobs:
   reconcile-feedback:
     if: >-
-      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' &&
+      github.repository_id == '1362119863' && github.ref == 'refs/heads/dev' &&
       (github.event_name != 'issue_comment' || github.event.issue.pull_request == null) &&
       (github.event_name == 'workflow_dispatch' || vars.SYNC_ENABLED == 'true')
     runs-on: ubuntu-latest

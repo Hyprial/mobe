@@ -1,4 +1,4 @@
-"""Read-only consistency report between Hyprial/mobe and the feedback table."""
+"""Read-only consistency report between the public mobe repository and the feedback table."""
 
 import json
 import os

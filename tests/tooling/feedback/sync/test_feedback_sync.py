@@ -127,6 +127,22 @@ class TestAccess(unittest.TestCase):
             self.assertNotIn("wiki:node:read", str(raised.exception))
             self.assertNotIn("private", str(raised.exception))
 
+    def test_project_preflight_rejects_another_repository(self):
+        from unittest.mock import patch
+
+        api = s.Cloud.__new__(s.Cloud)
+        api.check = False
+        result = {"organization": {"projectV2": {"id": "fixture", "viewerCanUpdate": True}},
+                  "repository": {"databaseId": 1}}
+        with patch.object(api, "gql", return_value=result) as gql:
+            with self.assertRaisesRegex(s.Failure, r"^GITHUB_REPOSITORY_ACCESS_MISSING$"):
+                api.check_board()
+            self.assertFalse(hasattr(api, "board"))
+            result["repository"] = {"databaseId": s.REPOSITORY_ID}
+            api.check_board()
+        self.assertEqual(api.board, "fixture")
+        self.assertIn("{databaseId}", gql.call_args.args[0])
+
     def test_board_diagnostic(self):
         from unittest.mock import patch
 

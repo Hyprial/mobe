@@ -12,10 +12,11 @@ from pathlib import Path
 from . import sync
 from .sync import RISK
 
-TARGET = "repos/Hyprial/mobe/issues"
+TARGET = f"repos/{sync.PUBLIC_REPO}/issues"
 
 
 def gh(path, body=None):
+    sync.require_public_repository()
     args = ["gh", "api", "--hostname", "github.com", path]
     if body is not None:
         args += ["--input", "-"]

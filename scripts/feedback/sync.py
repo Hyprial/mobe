@@ -10,8 +10,14 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-REPO = "Hyprial/mobe-feedback"
-LINK = "https://github.com/" + REPO + "/issues/"
+REPOSITORY_ID = 1362119863
+PUBLIC_REPO = os.environ.get("GITHUB_REPOSITORY", "")
+OWNER = PUBLIC_REPO.partition("/")[0]
+REPO = f"{OWNER}/mobe-feedback"
+LINK = f"https://github.com/{REPO}/issues/"
+DEST = f"https://github.com/{PUBLIC_REPO}/issues/"
+PROJECT_QUERY = f'organization(login:"{OWNER}"){{projectV2(number:1)'
+ISSUE_URL_PATTERN = rf"https://github\.com/{re.escape(OWNER)}/(mobe(?:-feedback)?)/issues/"
 PUBLIC = [
     "遇到了什么问题？",
     "问题出现在哪一步？",
@@ -31,7 +37,6 @@ KEY, STATUS, URL, NUM, ITEM, ERROR = [
 ]
 GH_STATE = "GitHub 状态"
 FIELDS = PUBLIC + [GH_STATE, KEY, STATUS, URL, NUM, ITEM, ERROR, "问题类别", "优先级"]
-PUBLIC_REPO = "Hyprial/mobe"
 GH_PREFIX = "GH-"
 COMMENTS, LATEST = "GitHub 评论数", "GitHub 最新评论"
 OPTIONAL = [COMMENTS, LATEST]
@@ -56,11 +61,13 @@ class HttpFailure(Failure):
         self.code = code
 
 
+def require_public_repository():
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/mobe", PUBLIC_REPO):
+        raise Failure("GITHUB_REPOSITORY_ACCESS_MISSING")
+
+
 def issue_ref(url):
-    match = re.fullmatch(
-        r"https://github\.com/Hyprial/(mobe(?:-feedback)?)/issues/([1-9][0-9]*)",
-        str(url or "").strip(),
-    )
+    match = re.fullmatch(ISSUE_URL_PATTERN + r"([1-9][0-9]*)", str(url or "").strip())
     return (match[1], int(match[2])) if match else None
 
 
@@ -130,7 +137,7 @@ def cell(value):
         )
     text = str(value or "").strip()
     match = re.fullmatch(
-        r"\[[^\[\]\n]*\]\((https://github\.com/Hyprial/mobe(?:-feedback)?/issues/[0-9]+)\)",
+        rf"\[[^\[\]\n]*\]\(({ISSUE_URL_PATTERN}[0-9]+)\)",
         text,
     )
     return match[1] if match else text
@@ -143,7 +150,6 @@ RISK = re.compile(
     r"微信|手机号|邮箱|身份证|/Users/|/home/|\b(?:\d{1,3}\.){3}\d{1,3}\b",
     re.IGNORECASE,
 )
-DEST = "https://github.com/Hyprial/mobe/issues/"
 REVIEW = "请查重并审核脱敏摘要，再关联 mobe 主仓库"
 AUTO_REPORT_CLAIM = "自动发布已预约: "
 AUTO_REPORT_RISK = "自动发布风险检查未通过，请审核脱敏摘要"
@@ -310,6 +316,7 @@ class Cloud:
         self.check = check
         self.access = None
         wiki, feedback, self.members_table = feedback_config()
+        require_public_repository()
         app_id, app_secret = feishu_credentials()
         auth = self.feishu("auth/v3/tenant_access_token/internal", {
             "app_id": app_id, "app_secret": app_secret,
@@ -323,14 +330,14 @@ class Cloud:
 
     def check_board(self):
         project = self.gql(
-            'query { organization(login:"Hyprial"){ projectV2(number:1){id viewerCanUpdate} }'
-            ' repository(owner:"Hyprial",name:"mobe"){id} }'
+            "query { " + PROJECT_QUERY + "{id viewerCanUpdate}} "
+            f'repository(owner:"{OWNER}",name:"mobe"){{databaseId}} }}'
         )
-        board = project["organization"]["projectV2"]
+        if (project.get("repository") or {}).get("databaseId") != REPOSITORY_ID:
+            raise Failure("GITHUB_REPOSITORY_ACCESS_MISSING")
+        board = (project.get("organization") or {}).get("projectV2")
         if not board or (not self.check and not board["viewerCanUpdate"]):
             raise Failure("GITHUB_PROJECT_ACCESS_MISSING")
-        if not project["repository"]:
-            raise Failure("GITHUB_REPOSITORY_ACCESS_MISSING")
         self.board = board["id"]
 
     def comment_fields(self):
@@ -371,7 +378,7 @@ class Cloud:
     def target(self, number):
         return request(
             "Target issue",
-            "https://api.github.com/repos/Hyprial/mobe/issues/" + str(number),
+            f"https://api.github.com/repos/{PUBLIC_REPO}/issues/{number}",
             self.gh,
         )
 
@@ -443,7 +450,10 @@ class Cloud:
 
     def board_items(self):
         items, cursor = {}, None
-        query = 'query($c:String){organization(login:"Hyprial"){projectV2(number:1){items(first:100,after:$c){nodes{id content{... on Issue{url}}}pageInfo{hasNextPage endCursor}}}}}'
+        query = 'query($c:String){' + PROJECT_QUERY + (
+            '{items(first:100,after:$c){nodes{id content{... on Issue{url}}}'
+            'pageInfo{hasNextPage endCursor}}}}}'
+        )
         for _ in range(100):
             data = self.gql(query, c=cursor)
             node = data["organization"]["projectV2"]["items"]

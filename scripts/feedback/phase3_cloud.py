@@ -14,7 +14,7 @@ from . import phase3 as p
 from . import priority_approval as approval
 from . import sync as s
 
-PROJECT = 'organization(login:"Hyprial"){projectV2(number:1)'
+PROJECT = s.PROJECT_QUERY
 GITHUB = "https://api.github.com/"
 PROGRESS = "开发进度"
 TIMESTAMP = "最后更新时间"

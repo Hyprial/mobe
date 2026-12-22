@@ -25,7 +25,7 @@ def issue(number, state="open", assignees=()):
 def pull(number, body, state="open", merged_at=None, association: str | None = "MEMBER"):
     return {"number": number, "body": body, "state": state, "merged_at": merged_at,
             "author_association": association,
-            "draft": True, "html_url": f"https://github.com/Hyprial/mobe/pull/{number}"}
+            "draft": True, "html_url": f"https://github.com/{s.PUBLIC_REPO}/pull/{number}"}
 
 
 def feedback(one, **pm):
@@ -337,7 +337,7 @@ class Handlers(unittest.TestCase):
         first.update({s.NUM: 10916, s.URL: s.DEST + "916", s.KEY: "GH-916"})
         api.feedback_records.return_value += [("recConflict", {**first, "优先级": ["P0"]})]
         api.project_items.return_value[one["html_url"]] = api.project_items.return_value.pop(
-            "https://github.com/Hyprial/mobe/issues/10")
+            s.DEST + "10")
         api.feedback_record.return_value = (rid, first)
         api.pulls.return_value = [pull(25, "Issue: #916")]
         findings = phase3().audit(api)

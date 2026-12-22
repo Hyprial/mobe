@@ -12,6 +12,7 @@ from scripts.feedback.phase3_cloud import PhaseCloud
 class Workflow(unittest.TestCase):
     def test_trusted_checkout_single_queue_and_pinned_actions(self):
         workflow = Path('.github/workflows/feedback-sync.yml').read_text(encoding='utf-8')
+        self.assertIn(f"github.repository_id == '{sync.REPOSITORY_ID}'", workflow)
         self.assertIn("github.ref == 'refs/heads/dev'", workflow)
         self.assertIn('ref: ${{ github.sha }}', workflow)
         self.assertIn('persist-credentials: false', workflow)
