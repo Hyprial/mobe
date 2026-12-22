@@ -2,6 +2,8 @@
 
 The setting is an ordered root entry. Its id fences edits and pending offers.
 The generation of the entry worker is a separate constraint on each exchange.
+Configuration can choose a live peer of the same creator seat. Each request
+must independently verify its own sender.
 """
 
 from dataclasses import dataclass
@@ -176,8 +178,6 @@ def configure(app, log, root, manager, *, version, org, recipient):
         routes = [route for route in seats.routes_for(app) if route.org == org]
         if not recipient or not org or len({_authority(route) for route in routes}) != 1:
             raise PermissionError
-        # The setting belongs to the creator's seat. Only configuration can choose
-        # a live peer. Each subsequent request must verify its own actual sender.
         route = routes[0]
         if len(routes) > 1:
             online = _online_holders(app, route.view["spaceId"])
