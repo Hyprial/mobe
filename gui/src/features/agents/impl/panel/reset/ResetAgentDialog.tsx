@@ -18,8 +18,8 @@
  * - 会保留 shows 名字、头像、地址、记忆、对话历史、所在的群, and 平台接入 when the preview lists `adapters` (only an
  *   Agent with a connected platform, 2026-12-21); 「主 Agent 标记」 is added only when the preview says the
  *   Agent is the main one.
- * - The stop sentence follows the panel's confirmed state: 「它正在运行，重置会先停止它。」 only when the panel knows it
- *   is running; 「如果它正在运行，重置会先停止它。」 when the state is unknown or disagrees with the preview; nothing
+ * - The stop sentence follows the panel's confirmed state: 「它正在运行，重置会先停止它。」 only when the panel and
+ *   the preview both say it is running; 「如果它正在运行，重置会先停止它。」 when the state is unknown or disagrees with the preview; nothing
  *   when both say it is stopped.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -97,7 +97,7 @@ export function keepsLabels(keeps: readonly string[], main: boolean): readonly s
 }
 
 function stopText(running: boolean | null, previewRunning: boolean): string | null {
-  if (running === true) return RESET_RUNNING_TEXT;
+  if (running === true && previewRunning) return RESET_RUNNING_TEXT;
   if (running === false && !previewRunning) return null;
   return RESET_MAYBE_RUNNING_TEXT;
 }

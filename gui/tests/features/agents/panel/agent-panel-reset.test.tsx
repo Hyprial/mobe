@@ -192,6 +192,25 @@ describe('main Agent and reset in the Agent panel', () => {
     expect(onReset).not.toHaveBeenCalled();
   });
 
+  it('does not say the Agent is running when the preview after PREVIEW_STALE reports it stopped', async () => {
+    const load = vi.fn<() => Promise<AgentResetPreviewResult>>()
+      .mockResolvedValueOnce(preview())
+      .mockResolvedValueOnce(preview({ running: false, operationId: 'op-2' }));
+    const confirm = vi.fn().mockRejectedValueOnce(new DomainError('PREVIEW_STALE', 'changed', undefined, {
+      method: 'agent.reset', requestId: null, status: 409, catalogDigest: null, dispatch: 'dispatched',
+      attempts: 1, startedAt: 0, durationMs: 0,
+    }));
+    render(<ResetAgentDialog name="worker" running={true} load={load} confirm={confirm} onReset={vi.fn()}
+      onCancel={vi.fn()} />);
+    const box = within(await screen.findByRole('dialog', { name: '重置 worker' }));
+    await box.findByRole('list', { name: '会清除' });
+    expect(box.getByText('它正在运行，重置会先停止它。')).toBeTruthy();
+    fireEvent.click(box.getByRole('button', { name: '重置' }));
+    await box.findByText(/它可能已经停止运行。已重新列出/);
+    expect(box.queryByText('它正在运行，重置会先停止它。')).toBeNull();
+    expect(box.getByText('如果它正在运行，重置会先停止它。')).toBeTruthy();
+  });
+
   it('says why when the daemon refuses to delete the main Agent', async () => {
     const { connection } = await connectContractMock({ scenario: 'success', cases: { 'agent.destroy.preview': 'main-agent' } });
     const failure = await connection.client.agent.destroy.preview({ name: 'mobe' }).catch((error: unknown) => error);
