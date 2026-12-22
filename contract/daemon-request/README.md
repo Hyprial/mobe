@@ -1320,6 +1320,45 @@ devices, users and nonce. A missing or revoked route cannot yield a receipt.
   original member join and current root writer. It grants no membership and
   does not appear in chat history or in remote group projections. An unknown
   version confers no authority. Ordinary group applications remain available.
+* For a private conversation, the local operator uses
+  `conversations.reception` with the exact `org` and full Agent URI in
+  `recipient`. This is a mutating method with no automatic retry. Only the
+  original operator is eligible. Impersonation and managed sessions cannot
+  supply the operator's confirmation. The [GUI session host](../gui-session/README.md)
+  owns the one-use display receipt.
+  * Start with `action=send`, the whole `text` and a fresh 32-character
+    lowercase hexadecimal `operation`. For example, send “我想进群” and
+    supply the exact group name after the prompt, or send “请拉我进青禾服务群”
+    in one message. A private query never lists possible matches.
+    An unassociated message may return
+    `ordinary`. Only this result permits a normal send of that text.
+    For a handled turn, `messageId` identifies the original operation.
+    The operator reads the response using `replyId`, the private
+    `conversationId` and the local `document`. The reply is a normal
+    history entry. A `prompt` asks for the full title. An `offered` reply
+    identifies the organization, exact root, creator and Agent. Both expire
+    at `expiresAt` (Unix milliseconds), five minutes after issuance.
+    Neither creates an application. A `canceled` or `unavailable` reply
+    ends the turn.
+  * After showing the exact current original, call `action=displayed` with
+    `replyId` and `document`. The host keeps the returned `receipt` out of
+    the browser. To continue, send the same two references with new text and
+    a new operation. The host supplies the matching receipt once. Use
+    `action=forget` with both references when leaving the view.
+    An `invalid` response requires a fresh check.
+  * Only a new explicit confirmation (“确认” or “确认加入”) of an active offer
+    can request admission. Send “取消” to cancel before submitting.
+    The authority must acknowledge the recorded confirmation
+    before the applicant device sends the bound application. The return
+    phase is `pending` or `unknown`. After a missing receipt, timeout or
+    `SUBMIT_OUTCOME_UNKNOWN`, check the original request. Never replay
+    the submission, change its operation ID or use the form as a fallback.
+  * Query `action=result` with both references, or omit both to check the
+    latest application on this device in the current login and organization.
+    The query cannot authorize admission. It returns `none`, `unknown`,
+    `pending`, `approved`, `revoked`, `expired` or `consumed`. Only the last
+    carries a `groupId`, after the root log records the addition. Verify
+    local membership and history separately after synchronization.
 * The operator calls `conversations.admission` with `action=apply`, the
   exact root ID, title, organization, receptionist Agent URI, a fresh
   32-character lowercase hexadecimal request ID and explicit confirmation.
@@ -1335,6 +1374,11 @@ devices, users and nonce. A missing or revoked route cannot yield a receipt.
   seat or a mismatched binding still yields `CALLER_NOT_AUTHORIZED`.
 * The creator-manager uses `list` and selects one request to `approve`
   or `revoke`. Approval releases a private request to the named Agent.
+  When the applicant confirmed in the private conversation, the daemon
+  addresses the preapproval to the verified live entry's own inbox. The
+  registered Agent remains the group member and the recipient in the proof.
+  The worker does not gain read access to other inboxes. Execution rechecks
+  the entry, the session and the exact fetched copy before adding the member.
   An acknowledgement confirms recording of the application only. If the
   outcome is uncertain, read the list before any further action.
 * Only that Agent's bound session may submit `application:<request>` as

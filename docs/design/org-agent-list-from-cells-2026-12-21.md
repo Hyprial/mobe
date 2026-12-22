@@ -1,6 +1,6 @@
 # 组织的 Agent 清单以 agent cell 文档为准
 
-当前状态：未实现
+当前状态：部分实现（#1723 补齐具名入口的读取规则。设备写入与清单迁移仍按 #1684 分层推进）
 
 2026-12-21 · #1685（父议题 #1684）· 实现：S1 #1686、S2 #1687、S3 #1688、S4 #1689、S5 #1690 · 决策：[组织的 Agent 清单](../reference/decisions.md#d-org-agent-cells)
 
@@ -56,10 +56,16 @@ agent cell 新增参数 `agent.device`，值是持有该 Agent 的设备 id。�
 | `agentId` | `binding` 的 subject 值 | 解码时重新派生 `c.id`，与文件名一致 |
 | owner | 路径中的 `<owner>` | 与文档写者、§3 的绑定一致，并且是该空间的当前成员 |
 | 设备 | `agent.device`；旧版写的 cell 没有它，取 `harness` 成员 URI 或旧清单的行 | `directory/devices/<owner>/<设备>.json` 存在，并且是有效的设备记录（与今天相同）。混用版本时依赖 #1733 |
-| URI | 由 owner、设备和 `agentId` 拼出 | 有 `harness` 成员时，其 URI 必须相同 |
+| URI | 由 owner、设备和 `agentId` 拼出 | `harness` 成员中出现的所有 URI 都必须与它相同。具名入口按下文核验 |
 | 名称 | `name` | 只作显示 |
 
 清单只向外给出这几个字段。用户 Agent 和主 Agent 与今天一样列出，不增不减。
+
+具名入口沿用[接待私聊](reception-dm-admission-2026-12-21.md#仅核对允许接待的目标)的身份规则。
+只有写者绑定已核验、原件完整且无歧义的 Agent 才能使用具名入口。非 URI 的 `harness` 成员只能有一个，
+须与合法的 `cell.entry` 一致，或是 `cell.members` 中声明的唯一默认入口。成员名不能提供设备或替代注册地址。
+没有 `agent.device` 和本体 URI 时，旧清单必须能为该 owner 和 `agentId` 确定唯一设备。
+文本格式仍须核对旧清单，已退役的原子文档仍阻止旧清单回填。此规则不改变写入归属和迁移顺序。
 
 ### 2.2 只有持有设备能写
 
