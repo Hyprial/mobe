@@ -105,15 +105,17 @@ def _run_uv_install(
     try:
         child_env = updates.uv_install_environment()
         child_env.update(UV_TOOL_DIR=str(stage), UV_TOOL_BIN_DIR=str(stage / "entrypoints"))
-        completed = subprocess.run(
-            [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
-             sys.executable, str(path)],
-            text=True,
-            capture_output=True,
-            check=False,
-            env=child_env,
-            timeout=updates.UV_INSTALL_TIMEOUT,
-        )
+        with updates.staging.install_guard(stage) as spawn_kwargs:
+            completed = subprocess.run(
+                [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
+                 sys.executable, str(path)],
+                text=True,
+                capture_output=True,
+                check=False,
+                env=child_env,
+                timeout=updates.UV_INSTALL_TIMEOUT,
+                **spawn_kwargs,
+            )
     except updates.UpdateProbeError as error:
         detail = str(error)
     except subprocess.TimeoutExpired:

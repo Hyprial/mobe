@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import tempfile
+import threading
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,6 +21,9 @@ _STAGE_PREFIX = ".mobe-upgrade-"
 _OWNER = ".mobe-stage-owned"
 _LOCK = ".mobe-stage.lock"
 _PRESERVE = ".preserve"
+_INSTALLING = ".mobe-stage-installing"
+_ACTIVE_LOCKS: dict[Path, ProcessFileLock] = {}
+_ACTIVE_LOCKS_GUARD = threading.Lock()
 
 
 class RollbackError(OSError):
@@ -39,6 +43,14 @@ def _preserved(stage: Path) -> bool:
     return True
 
 
+def _installing(stage: Path) -> bool:
+    try:
+        (stage / _INSTALLING).lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _eligible(stage: Path) -> bool:
     return (
         not is_directory_link(stage)
@@ -46,6 +58,7 @@ def _eligible(stage: Path) -> bool:
         and _regular_file(stage / _OWNER)
         and _regular_file(stage / _LOCK)
         and not _preserved(stage)
+        and not _installing(stage)
     )
 
 
@@ -75,10 +88,36 @@ def staging_directory(root: Path) -> Iterator[Path]:
         with ProcessFileLock(stage / _LOCK) as lock:
             lock.acquire(timeout=0)
             (stage / _OWNER).touch(exist_ok=False)
-            yield stage
+            with _ACTIVE_LOCKS_GUARD:
+                _ACTIVE_LOCKS[stage] = lock
+            try:
+                yield stage
+            finally:
+                with _ACTIVE_LOCKS_GUARD:
+                    _ACTIVE_LOCKS.pop(stage, None)
     finally:
-        if not _preserved(stage):
+        if not _preserved(stage) and not _installing(stage):
             shutil.rmtree(stage, ignore_errors=True)
+
+
+@contextmanager
+def install_guard(stage: Path) -> Iterator[dict[str, tuple[int, ...]]]:
+    """Keep ``stage`` protected while ``uv`` runs: inherited POSIX lock, or marker on Windows."""
+    with _ACTIVE_LOCKS_GUARD:
+        lock = _ACTIVE_LOCKS.get(stage)
+    kwargs = lock.inherit_kwargs() if file_modes_are_significant() and lock is not None else {}
+    if kwargs:
+        yield kwargs
+        return
+    marker = stage / _INSTALLING
+    marker.touch(exist_ok=False)
+    try:
+        yield {}
+    finally:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
 
 
 def _check(prefix: Path, version: str) -> None:
