@@ -335,6 +335,7 @@ class AutoUpdateAuthority:
                 "active": self._active,
                 "pending": self._reserved and not self._active,
                 "nextRunAt": self._next_run.isoformat() if self._next_run else None,
+                "retryAt": None,
                 "lastTriggeredAt": self._last_triggered.isoformat()
                 if self._last_triggered
                 else None,

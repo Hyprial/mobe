@@ -166,6 +166,7 @@ class InProcessAutoUpdateScheduler:
                 "nextRunAt": (
                     self._next_run.isoformat() if self._next_run is not None else None
                 ),
+                "retryAt": None,
                 "lastTriggeredAt": (
                     self._last_triggered.isoformat()
                     if self._last_triggered is not None
