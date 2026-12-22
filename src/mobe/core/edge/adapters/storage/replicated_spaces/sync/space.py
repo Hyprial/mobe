@@ -72,6 +72,10 @@
 #   when the join asks it (``asks_by_itself=False``).  It schedules no round
 #   of its own, so nothing is asked after the join stopped; the joined space's
 #   own sync fetches what one round left.
+# - Lead ruling r3 item 5: such a sync may get a ``stop`` predicate.  A pull
+#   checks it where it checks its deadline, directly before the query is
+#   submitted; no lock is held across the network.  A query submitted in the
+#   same instant as a close is allowed and ends with its deadline.
 # - #1833 O2a, lead ruling r2 item 5: an announce that lists the space ends a
 #   peer's pause only while its cause is still "this peer lacks the space".
 #   Lead ruling r3 item 4: the cause is the latest failure reason in the
@@ -166,6 +170,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         announcement_source: AnnouncementSource | None = None,
         holder_discovery: HolderDiscovery | None = None,
         asks_by_itself: bool = True,
+        stop: Callable[[], bool] | None = None,
     ) -> None:
         if not node_id:
             raise ValueError("node_id must not be empty")
@@ -182,6 +187,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._announcement_source = announcement_source
         self._holder_discovery = holder_discovery
         self._asks_by_itself = asks_by_itself
+        self._asking_stopped = stop
         self._blob_waiters: dict[str, list[Event]] = {}
         self._closed = False
         self._close_done = False

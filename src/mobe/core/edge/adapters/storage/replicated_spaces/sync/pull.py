@@ -119,6 +119,7 @@ class SyncPullMixin:
     author: str
     _serving: Callable[[], AbstractContextManager[None]]
     _query_place: Callable[[], AbstractContextManager[None]]
+    _asking_stopped: Callable[[], bool] | None
 
     def sync_from(
         self,
@@ -241,6 +242,8 @@ class SyncPullMixin:
         )
         payload = encode_request(request)
         query_timeout = timeout
+        if self._asking_stopped is not None and self._asking_stopped():
+            raise SyncError("no-holder-online", "the sync stopped before the query", reason="stopped")
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

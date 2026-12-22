@@ -411,6 +411,7 @@ class StateLifecycle:
             announcement_source=self._announcement_spaces if node_level else None,
             holder_discovery=self._holder_discovery(space_id),
             asks_by_itself=node_level,
+            stop=None if node_level else self._closed_event.is_set,
         )
 
     def _create_mesh_sync(self, space_id: str) -> _SpaceResourceHandle | None:

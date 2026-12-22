@@ -579,6 +579,41 @@ def test_a_question_cut_short_by_the_first_caller_is_asked_again_for_the_next(
     assert first[1] == space, first
 
 
+
+def test_a_join_that_reads_its_vectors_while_the_node_closes_asks_nobody(
+    joining: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = joining({"node-b": refuse("busy")})
+    runtime = node.serving.runtime
+    new_sync = runtime._new_sync  # noqa: SLF001
+    reading, go = threading.Event(), threading.Event()
+
+    def blocked(*args: Any, **kwargs: Any) -> Any:
+        sync = new_sync(*args, **kwargs)
+        read = sync.host.read_vectors
+
+        def held(ids: Any) -> Any:
+            reading.set()
+            assert go.wait(WAIT_SECONDS)
+            return read(ids)
+
+        sync.host.read_vectors = held
+        return sync
+
+    monkeypatch.setattr(runtime, "_new_sync", blocked)
+    try:
+        with background(lambda: _joined(runtime, ABSENT, 3.0)):
+            assert reading.wait(WAIT_SECONDS)
+            with background(runtime.close) as closed:
+                assert runtime._closed_event.wait(WAIT_SECONDS)  # noqa: SLF001
+                time.sleep(0.05)
+                go.set()
+            assert closed == [None], closed
+    finally:
+        go.set()
+    assert node.asked == []
+
+
 RELEASED_ORG_JOIN_CODES = frozenset({
     "INVALID_ARGUMENT", "invalid-argument", "INVITE_MALFORMED", "INVITE_VERSION_UNSUPPORTED", "INVITE_DIGEST_MISMATCH",
     "INVITE_EXPIRED", "INVITE_INVALID", "MEMBER_CONFLICT", "INVITE_CONSUMED", "MEMBERSHIP_NOT_INITIALIZED",
