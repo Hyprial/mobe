@@ -13,7 +13,10 @@ Decision record (file header; no inline comments by repository rule):
   it on both implementations and the test would block itself.
 - ``release`` is set in a ``finally`` by every user of a gate, so a failed
   assertion cannot leave a handler waiting: the authority closes a session only
-  after its handlers returned.
+  after its handlers returned. That ``finally`` waits for the parked calls but
+  raises nothing (``Result.settle``): on the unfixed Rust transport the second
+  of four parked queries never reaches its handler, and a wait that asserted
+  in the ``finally`` reported its own time-out instead of that.
 - A duration is compared with the query's own timeout, never with a fixed
   number of seconds: the claim under test is that an operation does not wait
   for the blocked query, and the query timeout is the time it would take if it
@@ -127,6 +130,19 @@ class Result:
         if self.error is not None:
             raise self.error
 
+    def settle(self) -> bool:
+        """Wait for the call to return and say whether it did; raise nothing.
+
+        For a ``finally`` that releases a parked query. An assertion there
+        would replace the exception already on its way out with its own, and a
+        reader of the failure would see the clean-up's message instead of the
+        test's. Nothing is lost by not raising here: every test asserts on the
+        call's value after its ``finally``, and a call that never returned has
+        none.
+        """
+
+        return self._done.wait(BLOCKED_TIMEOUT + 5.0)
+
 
 class Blocked:
     """One key whose handler on ``peer`` blocks, asked from ``owner``.
@@ -174,11 +190,15 @@ class Blocked:
         return result
 
     def release_and_join(self) -> None:
-        """Let every held query finish and wait for each call to return."""
+        """Let every held query finish and wait for each call to return; raise nothing.
+
+        It is meant for a ``finally``: the failure that led there must be the
+        one reported (``Result.settle``).
+        """
 
         self.gate.release.set()
         for result in self.results:
-            result.wait()
+            result.settle()
 
 
 class Subscription:

@@ -175,7 +175,7 @@ def test_a_declaration_during_a_blocked_query_does_not_wait_for_it(native) -> No
         assert not parked.result.done, "the declaration ended the blocked query"
     finally:
         parked.release.set()
-        parked.result.wait()
+        parked.result.settle()
 
     assert [(s.key, s.payload) for s in parked.result.value] == [(parked.key, b"late")], (
         "the declaration must leave the blocked query alive to receive its answer"
@@ -192,7 +192,7 @@ def test_close_during_a_blocked_query_returns_at_once_and_ends_the_query(native)
         seconds = time.monotonic() - began
     finally:
         parked.release.set()
-        parked.result.wait()
+        parked.result.settle()
 
     assert_well_before_query_timeout(seconds, "close")
     assert parked.result.value == []
@@ -208,7 +208,7 @@ def test_close_during_a_blocked_query_respects_the_deadline_it_is_given(native) 
         seconds = time.monotonic() - began
     finally:
         parked.release.set()
-        parked.result.wait()
+        parked.result.settle()
 
     assert seconds < 2.0, f"close(1.0) took {seconds:.2f} s, more than its own deadline"
     assert parked.result.value == []
@@ -224,7 +224,7 @@ def test_reconfigure_during_a_blocked_query_does_not_wait_and_ends_the_query(nat
         seconds = time.monotonic() - began
     finally:
         parked.release.set()
-        parked.result.wait()
+        parked.result.settle()
 
     assert_well_before_query_timeout(seconds, "a reconfiguration")
     assert parked.result.value == []
@@ -251,7 +251,7 @@ def test_a_put_is_delivered_while_four_queries_are_blocked_at_once(native) -> No
         for one in parked:
             one.release.set()
         for one in parked:
-            one.result.wait()
+            one.result.settle()
 
     assert_well_before_query_timeout(seconds, "a put")
     assert delivered, "the put was not delivered while four queries were blocked"
