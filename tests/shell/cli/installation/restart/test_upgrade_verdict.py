@@ -230,8 +230,11 @@ def _run_supervised_failure(
     observed: list[float] = []
     before = _supervised_status(tmp_path, pid=4101, serving_pid=4101)
 
-    def restart(_serving_pid: Any, *, timeout_seconds: float) -> SimpleNamespace:
+    def restart(
+        _serving_pid: Any, *, timeout_seconds: float, upgrade_restart: bool
+    ) -> SimpleNamespace:
         nonlocal restarted
+        assert upgrade_restart is True
         observed.append(timeout_seconds)
         restarted = True
         return after

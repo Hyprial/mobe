@@ -504,9 +504,10 @@ class Manager:
     def inspect(self, serving_pid=None):
         del serving_pid
         return before
-    def restart(self, serving_pid, *, timeout_seconds=None):
+    def restart(self, serving_pid, *, timeout_seconds=None, upgrade_restart=False):
         del serving_pid
         assert timeout_seconds == _support.DAEMON_START_HARD_CAP_SECONDS
+        assert upgrade_restart is True
         return exited if scenario == "child-exited" else after
 service._service_manager = lambda: Manager()
 

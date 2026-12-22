@@ -104,6 +104,7 @@ from mobe.kernel.impl.manysys.signals import (
     STDIN_SHUTDOWN_LINE,
     StdinStopWatcher,
     deliver_main_termination,
+    supported_main_termination_signals,
 )
 from mobe.kernel.impl.manysys.system_proxy import system_proxy_settings
 
@@ -138,6 +139,7 @@ __all__ = [
     "darwin_group_has_live_members",
     "darwin_process_start_time",
     "deliver_main_termination",
+    "supported_main_termination_signals",
     "executable_filename",
     "file_modes_are_significant",
     "native_app_uses_applications_folder",

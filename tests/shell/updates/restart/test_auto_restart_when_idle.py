@@ -223,6 +223,10 @@ def test_the_apply_runs_detached_without_the_child_markers(
     monkeypatch.setattr(_cli_get_services(), "_state_dir", lambda: state)
     monkeypatch.setenv(AUTOUPDATE_CHILD_ENV, "1")
     monkeypatch.setenv(AUTOUPDATE_TRIGGER_ENV, "schedule")
+    monkeypatch.setenv("MOBE_SERVICE_MANAGED", "1")
+    monkeypatch.setenv("MOBE_SERVICE_MANAGER", "launchd")
+    monkeypatch.setenv("MOBE_SERVICE_UNIT", "com.hyprial.mobe.daemon")
+    monkeypatch.setenv("MOBE_OWNER", "configured-owner")
     seen: dict[str, Any] = {}
 
     class FakePopen:
@@ -245,5 +249,10 @@ def test_the_apply_runs_detached_without_the_child_markers(
     assert kwargs["stderr"] is subprocess.STDOUT
     assert AUTOUPDATE_CHILD_ENV not in kwargs["env"]
     assert AUTOUPDATE_TRIGGER_ENV not in kwargs["env"]
+    assert not any(
+        key in kwargs["env"]
+        for key in ("MOBE_SERVICE_MANAGED", "MOBE_SERVICE_MANAGER", "MOBE_SERVICE_UNIT")
+    )
+    assert kwargs["env"]["MOBE_OWNER"] == "configured-owner"
     log = state / installation.APPLY_LOG_FILENAME
     assert stat.S_IMODE(log.stat().st_mode) == 0o600

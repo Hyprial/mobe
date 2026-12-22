@@ -367,6 +367,7 @@ def restart_supervised_daemon(
     before_pid: int | None,
     *,
     timeout_seconds: float | None = None,
+    upgrade_restart: bool = False,
 ):
     """Restart through an attributable supervisor, or return None when unmanaged.
 
@@ -447,11 +448,15 @@ def restart_supervised_daemon(
     )
     try:
         after = (
-            manager.restart(_serving_daemon_pid)
+            manager.restart(
+                _serving_daemon_pid,
+                upgrade_restart=upgrade_restart,
+            )
             if timeout_seconds is None
             else manager.restart(
                 _serving_daemon_pid,
                 timeout_seconds=timeout_seconds,
+                upgrade_restart=upgrade_restart,
             )
         )
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:

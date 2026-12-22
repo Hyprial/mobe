@@ -7,6 +7,7 @@ import secrets
 import socket
 import subprocess
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -189,6 +190,7 @@ class AdapterWorkerProcess:
         return self._link.request("invoke", payload, timeout)
 
     def _await_ready(self) -> None:
+        started = time.monotonic()
         try:
             frame = recv_worker_frame(
                 self._ready_fd, self._token, timeout=self._startup_timeout
@@ -222,6 +224,13 @@ class AdapterWorkerProcess:
                 self._link = link
                 self._state = ONLINE
         except BaseException as error:
+            if isinstance(error, WorkerWireError) and error.code == "ADAPTER_WORKER_TIMEOUT":
+                elapsed = time.monotonic() - started
+                error = WorkerWireError(
+                    error.code,
+                    f"worker loading timed out after {elapsed:.3f}s "
+                    f"(limit {self._startup_timeout:g}s)",
+                )
             with self._guard:
                 if self._state == STARTING:
                     self._state = ERROR

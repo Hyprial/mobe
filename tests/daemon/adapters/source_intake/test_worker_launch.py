@@ -88,6 +88,8 @@ def test_ready_timeout_releases_unclaimed_control_socket_and_preserves_cause(act
             state = worker.wait_ready(5.0)
             assert ready.fileno() == control.fileno() == -1
             assert state == ERROR
-            assert worker.error == "WorkerWireError: worker frame read timed out"
+            assert worker.error is not None
+            assert "worker loading timed out after" in worker.error
+            assert "(limit 0s)" in worker.error
         finally:
             worker.close()

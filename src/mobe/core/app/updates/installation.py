@@ -321,6 +321,7 @@ def uv_tool_dir_guard(
 
 
 APPLY_LOG_FILENAME = "autoupdate-apply.log"
+_SERVICE_MARKERS = ("MOBE_SERVICE_MANAGED", "MOBE_SERVICE_MANAGER", "MOBE_SERVICE_UNIT")
 
 
 def spawn_pending_restart(state_dir: Path) -> int:
@@ -329,6 +330,8 @@ def spawn_pending_restart(state_dir: Path) -> int:
 
     environment = dict(os.environ)
     clear_update_environment(environment)
+    for key in _SERVICE_MARKERS:
+        environment.pop(key, None)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     log_path = state_dir / APPLY_LOG_FILENAME
     with log_path.open("a", encoding="utf-8") as stream:

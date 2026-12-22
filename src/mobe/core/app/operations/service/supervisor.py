@@ -128,7 +128,7 @@ class SupervisorCommands:
             return True
         return not fields.get("FragmentPath")
 
-    def _load(self) -> None:
+    def _load(self, *, deadline: float | None = None) -> None:
         if self.platform == "launchd":
             command = (
                 "launchctl",
@@ -137,7 +137,7 @@ class SupervisorCommands:
                 str(self.unit_path),
             )
             for attempt in range(5):
-                result = self._invoke(command)
+                result = self._invoke(command, deadline=deadline)
                 if result.returncode == 0:
                     return
                 transient = (
@@ -145,27 +145,48 @@ class SupervisorCommands:
                 )
                 if not transient or attempt == 4:
                     self._raise_command(command, result)
-                self.sleep(0.25 * (attempt + 1))
+                delay = 0.25 * (attempt + 1)
+                if deadline is not None:
+                    delay = min(delay, max(0.0, deadline - time.monotonic()))
+                    if delay <= 0:
+                        raise ServiceCommandError(
+                            f"service command exceeded restart deadline: {' '.join(command)}",
+                            reason="supervisor-start-hard-cap",
+                        )
+                self.sleep(delay)
             return
-        self._require(("systemctl", "--user", "daemon-reload"))
+        self._require(("systemctl", "--user", "daemon-reload"), deadline=deadline)
         self._require(
-            ("systemctl", "--user", "enable", "--now", identity.systemd_unit(self.config))
+            ("systemctl", "--user", "enable", "--now", identity.systemd_unit(self.config)),
+            deadline=deadline,
         )
 
-    def _unload(self) -> None:
+    def _unload(self, *, deadline: float | None = None) -> None:
         if self.platform == "launchd":
             label = identity.launchd_label(self.config)
-            self._require(("launchctl", "bootout", f"gui/{self.uid}/{label}"))
+            self._require(
+                ("launchctl", "bootout", f"gui/{self.uid}/{label}"),
+                deadline=deadline,
+            )
             for _attempt in range(180):
-                if not self.status().loaded:
+                if not self.status(deadline=deadline).loaded:
                     return
-                self.sleep(0.25)
+                delay = 0.25
+                if deadline is not None:
+                    delay = min(delay, max(0.0, deadline - time.monotonic()))
+                    if delay <= 0:
+                        raise ServiceCommandError(
+                            f"service command exceeded restart deadline: launchctl bootout {label}",
+                            reason="supervisor-start-hard-cap",
+                        )
+                self.sleep(delay)
             raise ServiceCommandError(
                 f"timed out waiting for launchd to unload {label}",
                 reason="manager-command-timeout",
             )
         self._require(
-            ("systemctl", "--user", "disable", "--now", identity.systemd_unit(self.config))
+            ("systemctl", "--user", "disable", "--now", identity.systemd_unit(self.config)),
+            deadline=deadline,
         )
 
     def _invoke(

@@ -9,10 +9,14 @@ from mobe.kernel.impl.manysys.signals.stdin_stop import (
     STDIN_SHUTDOWN_LINE,
     StdinStopWatcher,
 )
-from mobe.kernel.impl.manysys.signals.termination import deliver_main_termination
+from mobe.kernel.impl.manysys.signals.termination import (
+    deliver_main_termination,
+    supported_main_termination_signals,
+)
 
 __all__ = [
     "STDIN_SHUTDOWN_LINE",
     "StdinStopWatcher",
     "deliver_main_termination",
+    "supported_main_termination_signals",
 ]

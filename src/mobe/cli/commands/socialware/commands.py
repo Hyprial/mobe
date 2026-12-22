@@ -91,8 +91,13 @@ def _prime_post_install_restart_imports() -> frozenset[str]:
     from mobe.cli.commands.daemon.service import (
         restart_supervised_daemon,
     )
+    from mobe.daemon import ServiceManager as _ServiceManager
 
-    _ = (_record_autoupdate_restart_confirmation, restart_supervised_daemon)
+    _ = (
+        _record_autoupdate_restart_confirmation,
+        restart_supervised_daemon,
+        _ServiceManager,
+    )
     primed = set(prime_post_install_imports())
     primed.update(
         name for name in sys.modules if name == "mobe" or name.startswith("mobe.")

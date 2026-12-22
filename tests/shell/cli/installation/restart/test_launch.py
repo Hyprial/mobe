@@ -205,8 +205,11 @@ def test_upgrade_reports_lost_when_supervisor_ownership_is_refused(
 
     events = _fake_upgrade(monkeypatch, tmp_path)
 
-    def refuse(_before_pid: int | None, *, timeout_seconds: float) -> None:
+    def refuse(
+        _before_pid: int | None, *, timeout_seconds: float, upgrade_restart: bool
+    ) -> None:
         assert timeout_seconds == _cli_owner_1.DAEMON_START_HARD_CAP_SECONDS
+        assert upgrade_restart is True
         raise _cli_get_services().CliError(
             "SERVICE_OWNERSHIP_REFUSED",
             "the installed supervisor file is foreign",
@@ -266,9 +269,10 @@ def test_upgrade_maps_every_manager_command_failure_to_lost_supervision(
         )
 
     def restart(  # type: ignore[no-untyped-def]
-        _serving_pid, *, timeout_seconds: float
+        _serving_pid, *, timeout_seconds: float, upgrade_restart: bool
     ):
         assert timeout_seconds == _cli_owner_1.DAEMON_START_HARD_CAP_SECONDS
+        assert upgrade_restart is True
         raise manager_error
 
     manager = SimpleNamespace(unit_path=unit, inspect=inspect, restart=restart)

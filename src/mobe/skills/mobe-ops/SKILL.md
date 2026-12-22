@@ -46,8 +46,11 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe daemon service install|uninstall|status` — 管理当前用户的 launchd/systemd daemon 服务。
   install/uninstall 需交互确认或 `--yes`；Windows 返回 `SERVICE_PLATFORM_UNSUPPORTED`。
   wheel/`uv tool install` 没有 post-install hook，首次安装用 `mobe init --service`，或 init 后
-  显式 install。已接管的 `daemon restart`/upgrade 只经 supervisor 重启；socket pid 必须等于
-  supervisor 报告的新 job pid。`restart.supervision` 为 `supervised|unsupervised|lost`，`lost`
+  显式 install。已接管的 `daemon restart` 只经 supervisor 重启；upgrade 遇到已归属且安全的
+  launchd `Background` plist 会用 bootout/bootstrap 迁移为 `Interactive`，其他情况仍按现有
+  supervisor 重启；若升级由 daemon 进程树内的 agent 发起，则保留旧 plist，留待后续升级迁移。
+  socket pid 必须等于 supervisor 报告的新 job pid。`restart.supervision` 为
+  `supervised|unsupervised|lost`，`lost`
   是失败。plist/unit 及其目录必须属于当前 uid，且不能由 group/world 写入。label 已加载但文件
   缺失时不得回退为非托管重启；先按 doctor 提示人工卸载旧 label。`doctor --fix` 可修复可归属的
   游离 daemon 和模板漂移并保留旧文件备份；外国 plist/unit 一律不改。

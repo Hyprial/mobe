@@ -209,6 +209,7 @@ def restart_daemon(
     before_epoch: str | None = None,
     installed_version: str | None = None,
     stop: bool = True,
+    upgrade_restart: bool = False,
 ) -> DaemonLaunchResult:
     """Shared restart skeleton: graceful stop, survivor bookkeeping, launch, verdicts.
 
@@ -244,6 +245,7 @@ def restart_daemon(
         supervised = restart_supervised_daemon(
             before_pid,
             timeout_seconds=DAEMON_START_HARD_CAP_SECONDS,
+            upgrade_restart=upgrade_restart,
         )
     except services.CliError as error:
         if error.code in {"SERVICE_SUPERVISION_LOST", "SERVICE_OWNERSHIP_REFUSED"}:
@@ -378,6 +380,7 @@ def _restart_daemon_onto_install(
             before_pid=before["pid"],
             before_epoch=before["epoch"],
             installed_version=installed_version,
+            upgrade_restart=True,
         )
         after_pid = launched.pid
     except (services.CliError, ipc_errors.TransientDaemonError, OSError) as error:

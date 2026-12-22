@@ -31,6 +31,7 @@ from mobe.kernel.impl.manysys.interface import (
     darwin_group_has_live_members as darwin_group_has_live_members,
     darwin_process_start_time as darwin_process_start_time,
     deliver_main_termination as deliver_main_termination,
+    supported_main_termination_signals as supported_main_termination_signals,
     executable_filename as executable_filename,
     file_modes_are_significant as file_modes_are_significant,
     native_app_uses_applications_folder as native_app_uses_applications_folder,

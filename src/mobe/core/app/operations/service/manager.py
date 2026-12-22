@@ -91,6 +91,7 @@ from mobe.kernel import (
 )
 
 from . import identity
+from .launchd_priority import migrate as _migrate_launchd_priority
 from .supervisor import SupervisorCommands
 from .templates import ServiceTemplates
 from .types import (
@@ -353,6 +354,7 @@ class ServiceManager(SupervisorCommands):
         *,
         attempts: int = 40,
         timeout_seconds: float | None = None,
+        upgrade_restart: bool = False,
     ) -> ServiceStatus:
         """Restart an owned service through its supervisor and verify custody.
 
@@ -379,15 +381,19 @@ class ServiceManager(SupervisorCommands):
         if not before.installed or not before.attributed:
             return before
         if self.platform == "launchd":
-            self._require(
-                (
-                    "launchctl",
-                    "kickstart",
-                    "-k",
-                    f"gui/{self.uid}/{before.unit}",
-                ),
-                deadline=deadline,
+            migrated = upgrade_restart and _migrate_launchd_priority(
+                self, before, deadline=deadline
             )
+            if not migrated:
+                self._require(
+                    (
+                        "launchctl",
+                        "kickstart",
+                        "-k",
+                        f"gui/{self.uid}/{before.unit}",
+                    ),
+                    deadline=deadline,
+                )
         else:
             self._require(
                 ("systemctl", "--user", "restart", identity.systemd_unit(self.config)),

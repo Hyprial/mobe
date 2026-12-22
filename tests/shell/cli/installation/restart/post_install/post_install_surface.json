@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 509,
+  "primedModuleCount": 510,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -336,6 +336,7 @@
     "mobe.core.app.operations",
     "mobe.core.app.operations.service",
     "mobe.core.app.operations.service.identity",
+    "mobe.core.app.operations.service.launchd_priority",
     "mobe.core.app.operations.service.manager",
     "mobe.core.app.operations.service.supervisor",
     "mobe.core.app.operations.service.templates",

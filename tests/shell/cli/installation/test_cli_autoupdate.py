@@ -338,6 +338,37 @@ def test_autoupdate_run_records_success(
     assert upgrade_kwargs == {"restart": False, "awaiting_confirmation": True}
 
 
+def test_explicit_upgrade_does_not_apply_the_idle_agent_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mobe.cli.commands.upgrade import commands
+
+    before = {"pid": 4101, "epoch": "old", "version": "0.4.0.dev1"}
+    monkeypatch.setattr(_cli_get_services(), "_running_daemon_before_upgrade", lambda _version: before)
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        commands,
+        "_install_channel_wheel",
+        lambda **_kwargs: (
+            subprocess.CompletedProcess([], 0, "installed", ""),
+            updates.Installation(url=None, version="0.4.0.dev2"),
+        ),
+    )
+    monkeypatch.setattr(
+        commands,
+        "_restart_daemon_onto_install",
+        lambda result, **kwargs: calls.append(kwargs) or {
+            **result,
+            "restartRequired": False,
+            "restart": {"attempted": True, "restarted": True},
+        },
+    )
+    result = _cli_get_services()._perform_upgrade(force=False)
+
+    assert result["restart"]["restarted"] is True
+    assert calls and calls[0]["before"] == before
+
+
 def test_autoupdate_run_restarts_onto_the_install_when_idle(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

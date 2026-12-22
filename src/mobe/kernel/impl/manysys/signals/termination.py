@@ -15,6 +15,14 @@ import signal
 import threading
 
 
+def supported_main_termination_signals() -> tuple[signal.Signals, ...]:
+    signals = [signal.SIGINT, signal.SIGTERM]
+    sighup = getattr(signal, "SIGHUP", None)
+    if sighup is not None:
+        signals.append(sighup)
+    return tuple(signals)
+
+
 def deliver_main_termination(signum: int | None = None) -> None:
     """Deliver ``signum`` (default ``SIGTERM``) to the Python main thread."""
 
