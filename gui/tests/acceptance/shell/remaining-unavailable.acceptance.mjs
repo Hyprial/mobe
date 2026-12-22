@@ -113,7 +113,7 @@ test('ACC-6 remaining 12 methods are unavailable on the real GUI surfaces', {
   timeout: 240000, skip: !driverEnabled('daemon') && 'requires the daemon driver',
 }, async () => {
   await withRoot('mobe-gui-acc6-', async root => {
-    const daemon = await startRealDaemon(root);
+    const daemon = await startRealDaemon(root, { env: { MOBE_SENDER_AUTH_MODE: 'observe' } });
     let gui;
     let browser;
     try {
