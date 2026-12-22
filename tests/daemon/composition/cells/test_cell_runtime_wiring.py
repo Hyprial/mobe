@@ -152,9 +152,12 @@ def test_concurrent_first_calls_compose_one_runtime(tmp_path: Path) -> None:
 
 def test_a_composed_runtime_persists_to_the_app_orgfs(tmp_path: Path) -> None:
     app = _app(tmp_path)
+    app.agents = _Agents()
     try:
         cells = cell_runtime(app)
-        cell = cells.ensure(CellSpec(kind="agent", binding=CellBinding.keyed("eng")))
+        worker = _agent("eng")
+        app.agents.items.append(worker)
+        cell = cells.ensure(CellSpec(kind="agent", binding=CellBinding.subject(worker.agent_id)))
         cells.run_once()
         space = next(info.space_id for info in app.fs.spaces())
         content, _ = app.fs.read_text(space, f"cells/agent/alice/{cell.cell_id}.json")

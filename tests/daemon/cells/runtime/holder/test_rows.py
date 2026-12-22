@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.composition.cells.agents import AgentCellRegistrar, DEFERRED, RECORDED
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.documents import CellDocuments
@@ -497,3 +498,24 @@ def test_restart_after_each_commit(world, monkeypatch, scenario, step):
         again.run_once()
     assert not again.dirty()
     assert again.lookup(CID) == w.read() == replace(c, revision=8 if same else 9)
+
+
+def test_f8_registrar_retries_after_transient_registry_unavailable(world):
+    w = world
+    w.held = None
+    rt = w.start()
+    record = SimpleNamespace(agent_id=AID, actor="worker", owner=w.fs.author[5:], machine="prior",
+                             cell_id=CID, uri="member", capabilities={})
+    registry = SimpleNamespace(list=lambda: [record], get=lambda _: record, agent_set_revision=lambda: 1)
+    registrar = AgentCellRegistrar(rt, registry, None)
+    try:
+        assert registrar.settle(record.actor)["state"] == DEFERRED
+        rt.run_once()
+        assert rt.lookup(CID) is None
+        w.held = True
+        assert registrar.reconcile() == 1
+        rt.run_once()
+        assert registrar.settle(record.actor)["state"] == RECORDED
+        assert w.read().param("agent.device") == record.machine
+    finally:
+        registrar.detach()

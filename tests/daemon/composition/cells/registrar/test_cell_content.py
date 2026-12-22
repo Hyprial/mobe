@@ -11,7 +11,8 @@ import pytest
 from mobe.core.app.composition.cells import agents as module
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.core.domain.cells.model import CellMember
-from mobe.core.domain.cells.runtime.mirror import RemoteCopy
+from mobe.core.domain.cells.codec import encode
+from mobe.core.domain.cells.runtime.layout import cell_path
 from tests.daemon.composition.cells.registrar.support import watched
 from tests.daemon.composition.cells.test_agent_cell_registration import _Agents, _app, _events
 from tests.daemon.composition.cells.test_agent_template_params import _agent
@@ -32,32 +33,33 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         close_cell_runtime(app)
 
 
-def _arrive(work: Any, cell: Any) -> bool:
-    """Another device's copy of *cell* reaches the runtime, as a scan would merge it."""
+def _arrive(work: Any, cell: Any) -> None:
+    fs = work.app._require_orgfs_runtime().facade
+    [space] = fs.spaces()
+    path = cell_path("agent", cell.cell_id, fs.author)
+    row = fs.stat(space.space_id, path)
+    fs.write_text(space.space_id, path, encode(cell), expect_version=row.version)
+    work.runtime.run_once()
 
-    copy = work.runtime._cache.copies(cell.cell_id)
-    [(space, (node, _version))] = copy.items()
-    return work.runtime._merge(RemoteCopy(cell, space, node, "remote-" + str(cell.updated_at_ms)))
 
-
-def test_a_same_revision_replica_with_other_members_is_reconciled_once_per_arrival(world):
+def test_differing_replicas_do_not_wake_the_registrar_during_holder_wait(world):
     _app_, agents, work = world
     agent = agents.get("ext")
+    initial = work.runtime.lookup(agent.cell_id)
     for step in (1, 2):
         held = work.runtime.lookup(agent.cell_id)
-        foreign = replace(held, members=(CellMember("agent:alice:mac:stranger", "harness"),),
+        foreign = replace(held, members=(CellMember("other", "harness"),),
                           updated_at_ms=held.updated_at_ms + 10_000 * step)
-        assert _arrive(work, foreign)
-        assert work.take() == (["ext"], 0)
-        back = work.runtime.lookup(agent.cell_id)
-        assert back.has_member(agent.uri) and back.revision == foreign.revision + 1
+        _arrive(work, foreign)
         assert work.take() == ([], 0)
+        back = work.runtime.lookup(agent.cell_id)
+        assert back.has_member(agent.uri) and back.revision == initial.revision + 1
 
 
 def test_a_replica_that_differs_only_in_time_wakes_and_writes_nothing(world):
     _app_, agents, work = world
     held = work.runtime.lookup(agents.get("ext").cell_id)
-    assert _arrive(work, replace(held, updated_at_ms=held.updated_at_ms + 10_000))
+    _arrive(work, replace(held, updated_at_ms=held.updated_at_ms + 10_000))
     assert work.take() == ([], 0)
     assert work.runtime.lookup(held.cell_id).revision == held.revision
 
