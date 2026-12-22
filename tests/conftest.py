@@ -372,28 +372,38 @@ def _warm_zenoh_runtime() -> None:
     """
 
     try:
-        from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
-        from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+        from dataclasses import replace
+        from mobe.core.edge.adapters.transport.transport import KeySpace
+        from mobe.core.edge.adapters.transport.transport.native.selection import (
+            build_native_transport,
+        )
     except Exception:
         return
-    # The connection tier only opens when a session genuinely connects, and
-    # zenoh will not listen on port 0, so hand it a real free port.
     import socket as _socket
 
     with _socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     address = f"tcp/127.0.0.1:{port}"
-    holder: ZenohTransport | None = None
-    guest: ZenohTransport | None = None
+    holder = None
+    guest = None
     try:
-        holder = ZenohTransport(ZenohConfig(listen=(address,)))
-        guest = ZenohTransport(ZenohConfig(connect=(address,)))
-        registration = holder.declare_queryable("mobe-warmup/**", lambda _q: b"{}")
-        guest.get("mobe-warmup/probe", timeout=1.0)
+        with contextlib.closing(
+            build_native_transport(None, implementation="python")
+        ) as template:
+            base = template.config
+        holder = build_native_transport(
+            replace(base, listen=(address,)), implementation="python"
+        )
+        guest = build_native_transport(
+            replace(base, connect=(address,)), implementation="python"
+        )
+        probe_key = KeySpace().user_receipt("warmup", "probe")
+        registration = holder.declare_queryable(probe_key, lambda _q: b"{}")
+        guest.get(probe_key, timeout=1.0)
         registration.close()
     except Exception:
-        pass  # warmup is best-effort; the hygiene check names what remains
+        pass
     finally:
         for transport in (guest, holder):
             if transport is not None:
