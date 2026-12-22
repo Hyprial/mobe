@@ -71052,6 +71052,37 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "enum": [
+                                "discovery",
+                                "token",
+                                "mailbox",
+                                "local-state",
+                                "daemon"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "enum": [
+                                "timeout",
+                                "unreachable",
+                                "refused",
+                                "invalid-response",
+                                "unavailable",
+                                "unexpected"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -79646,6 +79677,37 @@
                       "properties": {
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "enum": [
+                                "discovery",
+                                "token",
+                                "mailbox",
+                                "local-state",
+                                "daemon"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "enum": [
+                                "timeout",
+                                "unreachable",
+                                "refused",
+                                "invalid-response",
+                                "unavailable",
+                                "unexpected"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -175920,8 +175982,38 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": "the mailbox service is unavailable"
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "enum": [
+                  "discovery",
+                  "token",
+                  "mailbox",
+                  "local-state",
+                  "daemon"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "timeout",
+                  "unreachable",
+                  "refused",
+                  "invalid-response",
+                  "unavailable",
+                  "unexpected"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this device's mailbox records, and daemon is an unexpected error; no data means the service is not configured"
         },
         {
           "code": "ORG_REQUEST_AUTHORITY_CHANGED",
@@ -181337,8 +181429,38 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": "the mailbox service is unavailable"
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "enum": [
+                  "discovery",
+                  "token",
+                  "mailbox",
+                  "local-state",
+                  "daemon"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "timeout",
+                  "unreachable",
+                  "refused",
+                  "invalid-response",
+                  "unavailable",
+                  "unexpected"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this device's mailbox records, and daemon is an unexpected error; no data means the service is not configured"
         },
         {
           "code": "RATE_LIMITED",

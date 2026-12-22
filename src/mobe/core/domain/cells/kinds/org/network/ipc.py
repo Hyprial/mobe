@@ -521,6 +521,11 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
                 operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
             )
         settled = _access_changed(app, "org-delete", result, org=org)
+        ports = getattr(app, "_request_mailbox_ports", None)
+        if result.get("phase") == "complete" and ports is not None and not getattr(app, "network_isolated", False):
+            from .request.invitations.upkeep import close_deleted_org
+
+            close_deleted_org(Path(app.mobe_home), ports, app._log, result["spaceId"])
         org_registry_changed(app, "delete", result)
         return settled
     except OrgFsError as error:
