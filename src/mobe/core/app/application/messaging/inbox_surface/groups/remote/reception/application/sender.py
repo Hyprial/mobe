@@ -69,16 +69,17 @@ def confirm(link, text, op, ref):
     value = dict(phase=phase, messageId=op, conversationId=link.bound["conversation"],
                  document=profile["records"][0]["cell"], replyId=row["reply"])
     with client.store(link.app) as db:
-        db.execute("""UPDATE reception_outgoing SET live=0, phase=?, result=?
-                      WHERE op=? AND phase='submitting'""", (phase, authority._plain(value), op))
+        db.execute("""UPDATE reception_outgoing SET live=0,
+                      phase=CASE WHEN phase='submitting' THEN ? ELSE phase END, result=?
+                      WHERE op=? AND result IS NULL""", (phase, authority._plain(value), op))
     return value
 
 
 def result(link, reply):
     require(identifier(reply))
     with client.store(link.app) as db:
-        row = db.execute("""SELECT op,profile FROM reception_outgoing WHERE slot=? AND reply=?
-                         AND phase IN ('submitting','unknown','pending')""", (link.slot, reply)).fetchone()
+        row = db.execute("""SELECT op,profile,phase FROM reception_outgoing WHERE slot=? AND reply=?
+                         AND phase IN ('submitting','unknown','pending','verified')""", (link.slot, reply)).fetchone()
     require(row)
     profile = json.loads(row["profile"])
     require(profile["binding"] == link.bound)
@@ -94,6 +95,10 @@ def result(link, reply):
             require(set(result) == {"phase"} and result["phase"] in (
                 "unknown", "pending", "approved", "revoked", "expired",
             ))
+        if result["phase"] != "unknown" and row["phase"] in ("submitting", "unknown"):
+            with client.store(link.app) as db:
+                db.execute("""UPDATE reception_outgoing SET phase='verified',live=0
+                              WHERE op=? AND phase IN ('submitting','unknown')""", (row["op"],))
         return result
     except (RecordUnavailable, OSError):
         return {"phase": "unknown"}

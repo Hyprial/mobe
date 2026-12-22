@@ -423,6 +423,12 @@ describe('organisation overview page', () => {
     expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(readsOnEntry + 2);
   });
 
+  it('retains the viewed organisation for an Agent shared by several organisations', async () => {
+    const page = await openOrg(backend(), { page: 'org', orgId: 'group-acme' });
+    fireEvent.click(await within(page).findByRole('button', { name: '给 a.research 发消息' }));
+    expect(harnessRoute()).toEqual({ page: 'chat', targetUri: 'agent:me:node-a:a.research', orgId: 'group-acme' });
+  });
+
   it('shows the viewed organisation with stat cards, members and agents, and one back control', async () => {
     const uidRef = 'u.00000000-0000-4000-8000-000000000002';
     const port = backend({ 'orgfs.members': (_, params) => ({

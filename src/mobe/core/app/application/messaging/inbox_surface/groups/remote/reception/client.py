@@ -38,6 +38,15 @@ def _existing(db, op, fingerprint):
     return None
 
 
+def _require_resolved(db, binding):
+    rows = db.execute("""SELECT profile FROM reception_outgoing WHERE slot=?
+                      AND phase IN ('submitting','unknown')""", (dialog.slot(binding),))
+    for row in rows:
+        bound = json.loads(row["profile"])["binding"]
+        if all(bound[key] == binding[key] for key in ("org", "device", "generation")):
+            raise RecordOutcomeUnknown("unknown")
+
+
 def _pending(db, binding, field, identifier):
     require(field in ("reply", "receipt") and dialog.identifier(identifier))
     row = db.execute(f"""SELECT * FROM reception_outgoing WHERE slot=? AND live=1 AND {field}=?
@@ -143,6 +152,7 @@ class Connection:
             existing = _existing(db, op, fingerprint)
             if existing:
                 return existing
+            _require_resolved(db, self.bound)
             prior = None
             if ref is not None:
                 row, prior = _pending(db, self.bound, "receipt", ref)
@@ -167,6 +177,7 @@ class Connection:
             existing = _existing(db, op, fingerprint)
             if existing:
                 return existing
+            _require_resolved(db, self.bound)
             if prior:
                 _pending(db, self.bound, "receipt", ref)
             db.execute("UPDATE reception_outgoing SET live=0, receipt=NULL WHERE slot=?", (self.slot,))
