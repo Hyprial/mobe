@@ -893,7 +893,7 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import ObserverHook as ObserverHook
     from mobe.kernel.impl.hooks import delivery_event_payload as delivery_event_payload
     from mobe.kernel.impl.hooks import graph_closed_event_payload as graph_closed_event_payload
-    from mobe.kernel.impl.hooks import redact_turn_excerpt as redact_turn_excerpt
+    from mobe.kernel.impl.log.excerpts import redact_turn_excerpt as redact_turn_excerpt
     from mobe.kernel.impl.hooks import safe_turn_identifier as safe_turn_identifier
     from mobe.kernel.impl.hooks import safe_turn_tool_names as safe_turn_tool_names
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
@@ -961,7 +961,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'ObserverHook': ('mobe.kernel.impl.hooks', 'ObserverHook'),
     'delivery_event_payload': ('mobe.kernel.impl.hooks', 'delivery_event_payload'),
     'graph_closed_event_payload': ('mobe.kernel.impl.hooks', 'graph_closed_event_payload'),
-    'redact_turn_excerpt': ('mobe.kernel.impl.hooks', 'redact_turn_excerpt'),
+    'redact_turn_excerpt': ('mobe.kernel.impl.log.excerpts', 'redact_turn_excerpt'),
     'safe_turn_identifier': ('mobe.kernel.impl.hooks', 'safe_turn_identifier'),
     'safe_turn_tool_names': ('mobe.kernel.impl.hooks', 'safe_turn_tool_names'),
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),

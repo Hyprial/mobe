@@ -12,12 +12,13 @@ from typing import Any
 from pathlib import Path
 import json
 import os
-from mobe.kernel import parse_orgfs_uri
+from mobe.kernel import ipc_errors, parse_orgfs_uri, redact_turn_excerpt
 import typer
 from mobe.cli.commands.common.groups import group
 
-from mobe.cli.commands.common.support import JsonObject, _local_operator_identity, _message_claim_params
+from mobe.cli.commands.common.support import CliError, JsonObject, _local_operator_identity, _message_claim_params
 from mobe.cli.output import CliResult, confirm as ask, render_generic
+from mobe.error import codes
 fs_app = group(help="Share and synchronize organization folders.")
 space_app = group(help="Organization folders: list, create, join, status, web, checkout.")
 member_app = group(help="Read and change organization folder membership.")
@@ -27,6 +28,67 @@ fs_app.add_typer(space_app, name="space")
 fs_app.add_typer(member_app, name="member")
 fs_app.add_typer(trash_app, name="trash")
 fs_app.add_typer(purge_app, name="purge")
+
+
+_DIRECTORY_CHECK = "ls <space> <directory>"
+_MEMBER_CHECK = "member list <space>"
+_TRASH_CHECK = "trash list <space>"
+_OUTCOME_CHECKS = {
+    "orgfs.create": "space list",
+    "orgfs.write": "read <space> <node>",
+    "orgfs.import": _DIRECTORY_CHECK,
+    "orgfs.mkdir": _DIRECTORY_CHECK,
+    "orgfs.move": _DIRECTORY_CHECK,
+    "orgfs.remove": _TRASH_CHECK,
+    "orgfs.restore": _DIRECTORY_CHECK,
+    "orgfs.invite": _MEMBER_CHECK,
+    "orgfs.remove_member": _MEMBER_CHECK,
+}
+
+
+def _fs_outcome_error(check: str, message: str, data: JsonObject) -> CliError:
+    command = f"mobe org fs {check}"
+    return CliError(
+        codes.SUBMIT_OUTCOME_UNKNOWN,
+        f"{message} Check with `{command}`.",
+        {**data, "nextSteps": [command]},
+    )
+
+
+def _fs_request(method: str, params: JsonObject) -> Any:
+    try:
+        return get_services().runtime.request(method, params)
+    except CliError as error:
+        check = _OUTCOME_CHECKS.get(method)
+        if error.code != codes.SUBMIT_OUTCOME_UNKNOWN or check is None:
+            raise
+        if method == "orgfs.remove" and params.get("permanent") is True:
+            check = _DIRECTORY_CHECK
+        data = error.data if isinstance(error.data, dict) else {}
+        message = (
+            "The OrgFS write was saved but follow-up work failed."
+            if data.get("commitState") == "saved"
+            else "The OrgFS write outcome is unknown."
+        )
+        if method == "orgfs.remove" and params.get("permanent") is True:
+            message += " A node that is no longer listed was removed."
+        raise _fs_outcome_error(check, message, data) from error
+
+
+def _invite_notification_outcome(error: Exception) -> str:
+    if isinstance(error, CliError):
+        if error.code == codes.SUBMIT_OUTCOME_UNKNOWN:
+            if isinstance(error.data, dict) and error.data.get("commitState") == "saved":
+                return "was saved but follow-up work failed"
+            return "outcome is unknown"
+        if error.response_missing:
+            return "outcome is unknown"
+    if isinstance(error, (ipc_errors.DaemonUnavailableError, ipc_errors.IpcTimeoutError)):
+        if not error.before_send:
+            return "outcome is unknown"
+    if isinstance(error, (ipc_errors.DaemonDisconnectedError, OSError)):
+        return "outcome is unknown"
+    return "did not complete"
 
 
 def _fs_run(
@@ -45,7 +107,7 @@ def _fs_run(
 
     def operation() -> CliResult:
         values = params() if callable(params) else params
-        return CliResult(get_services().runtime.request(method, values), render=render)
+        return CliResult(_fs_request(method, values), render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 
@@ -262,13 +324,12 @@ def fs_invite(
     """Add a member and, by default, send the frozen inbox invitation."""
     services = get_services()
 
-    def operation() -> Any:
-        services = get_services()
-        member = services.runtime.request(
-            "orgfs.invite", {"spaceId": space_id, "user": user, "mode": mode}
-        )
-        notified = False
-        if not no_notify:
+    def operation() -> JsonObject:
+        member = _fs_request("orgfs.invite", {"spaceId": space_id, "user": user, "mode": mode})
+        if no_notify:
+            return {"member": member, "notified": False}
+        sending = False
+        try:
             spaces = services.runtime.request("orgfs.spaces", {})
             name = next(
                 (
@@ -291,24 +352,32 @@ def fs_invite(
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
-            # The body is JSON; the reader only needs this line.
             from mobe.daemon import summary_from_text
 
-            services.runtime.request(
-                "message.send",
-                {
-                    **(
-                        _message_claim_params(os.environ["MOBE_WORKER_ACTOR"])
-                        if os.environ.get("MOBE_WORKER_ACTOR")
-                        else {"from": _local_operator_identity()}
-                    ),
-                    "to": [user],
-                    "message": payload,
-                    "summary": summary_from_text(f"orgfs 邀请：{name}"),
-                },
-            )
-            notified = True
-        return {"member": member, "notified": notified}
+            notification = {
+                **(
+                    _message_claim_params(os.environ["MOBE_WORKER_ACTOR"])
+                    if os.environ.get("MOBE_WORKER_ACTOR")
+                    else {"from": _local_operator_identity()}
+                ),
+                "to": [user],
+                "message": payload,
+                "summary": summary_from_text(f"orgfs 邀请：{name}"),
+            }
+            sending = True
+            services.runtime.request("message.send", notification)
+        except AssertionError:
+            raise
+        except Exception as error:
+            code = getattr(error, "code", codes.DAEMON_ERROR)
+            reason = redact_turn_excerpt(str(error))
+            outcome = _invite_notification_outcome(error) if sending else "did not complete"
+            raise _fs_outcome_error(
+                _MEMBER_CHECK,
+                f"The OrgFS membership was saved but invitation notification {outcome}. ({code}) {reason}",
+                {"commitState": "saved", "cause": {"code": code, "message": reason}},
+            ) from error
+        return {"member": member, "notified": True}
 
     services.runtime.execute(operation, json_output=json_output)
 
