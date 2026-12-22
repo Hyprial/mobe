@@ -21,16 +21,16 @@ terminal summary and as the ``engine_close`` property of the module's last test.
 It
 travels on the test report because xdist drops what a worker prints.
 
-Decision (2026-12-22, #1936): the limit passed to ``shutdown`` is only a
-request; a host that waits for a lock first never reads it.  ``faulthandler``
-therefore watches the close from its own C thread: after ``SLOW_SECONDS`` it
-writes every thread's Python stack, and after ``TOTAL_SECONDS`` it writes them
-again and ends the process.  Both go to a copy of the original stderr, which
-pytest does not capture and an xdist worker shares with the job log.  There is
-one such timer per process, so a Python timer sets the second after the first
-has fired; a native call that keeps the interpreter lock prevents that, and
-then only the job's own limit ends the process.  The guard runs after the
-Windows suite's watchdog has released the timer for the test.  A close that
+Decision (2026-12-22, #1936, #1923): the limit passed to ``shutdown`` is only a
+request; a host that waits for a lock first never reads it.  A watcher thread
+therefore writes every thread's Python stack after ``SLOW_SECONDS`` and again
+after ``SECOND_LOOK_SECONDS``: equal stacks in both mean stuck, not slow.
+``threads.py`` says why this is not left to ``faulthandler``.  Its C timer only
+ends the process after ``TOTAL_SECONDS``, also when a native call keeps the
+interpreter lock and the watcher cannot run; it then writes up to 100 threads.
+All of it goes to a copy of the original stderr, which pytest does not capture
+and an xdist worker shares with the job log.  The guard runs after the Windows
+suite's watchdog has released the one such timer of the process.  A close that
 returns ``LATE_SECONDS`` after its limit fails the module even if it succeeded.
 
 Decision (2026-12-22, #1761): a shutdown that a product finalizer runs
@@ -78,13 +78,15 @@ from typing import Any
 
 import pytest
 
+from tests.support.engine_guard.threads import describe_threads
+
 ROOT = Path(__file__).resolve().parents[3]
 KNOWN_LEAKS = ROOT / "scripts" / "ci" / "engine-leaks-baseline.json"
 CLOSE_SECONDS = 30.0
 SLOW_SECONDS = 2.0
 LEFTOVER_SECONDS = 2.0
 LATE_SECONDS = 5.0
-REARM_SECONDS = 0.5
+SECOND_LOOK_SECONDS = 25.0
 TOTAL_SECONDS = 60.0
 CLOSE_PROPERTY = "engine_close"
 DEPTH = int(os.environ.get("MOBE_ENGINE_GUARD_DEPTH", "6"))
@@ -112,27 +114,32 @@ class _StallWatch:
 
     def __init__(self, stderr: int, module: str) -> None:
         self._stderr, self._module = stderr, module
-        self._second = threading.Timer(SLOW_SECONDS + REARM_SECONDS, self._arm_exit)
-        self._second.daemon = True
+        self._closing = threading.get_ident()
+        self._closed = threading.Event()
+        self._watcher = threading.Thread(target=self._watch, name="engine-guard-watch", daemon=True)
 
     def __enter__(self) -> None:
-        faulthandler.dump_traceback_later(SLOW_SECONDS, exit=False, file=self._stderr)
-        self._second.start()
+        faulthandler.dump_traceback_later(TOTAL_SECONDS, exit=True, file=self._stderr)
+        self._watcher.start()
 
     def __exit__(self, *_exc: object) -> None:
-        self._second.cancel()
-        self._second.join()
+        self._closed.set()
+        self._watcher.join()
         faulthandler.cancel_dump_traceback_later()
 
-    def _arm_exit(self) -> None:
-        faulthandler.dump_traceback_later(
-            TOTAL_SECONDS - SLOW_SECONDS - REARM_SECONDS, exit=True, file=self._stderr
-        )
-        os.write(
-            self._stderr,
-            f"engine guard: {self._module} is still closing its engines; threads above;"
-            f" this process exits {TOTAL_SECONDS:g} s after the close began\n".encode(),
-        )
+    def _watch(self) -> None:
+        started = time.monotonic()
+        for look in (SLOW_SECONDS, SECOND_LOOK_SECONDS):
+            if self._closed.wait(max(0.0, started + look - time.monotonic())):
+                return
+            text = (
+                f"engine guard: {self._module} is still closing its engines after"
+                f" {time.monotonic() - started:.1f} s; this process exits"
+                f" {TOTAL_SECONDS:g} s after the close began; {describe_threads(self._closing)}"
+            )
+            data = text.encode(errors="replace")
+            while data:
+                data = data[os.write(self._stderr, data) :]
 
 
 def _close_module_hosts() -> dict[str, Any] | None:
@@ -291,7 +298,7 @@ class EngineGuard:
                 terminalreporter.write_line(
                     f"WARNING: {module} took {close['seconds']:.3f} s to close an actor engine"
                     f" (slow above {SLOW_SECONDS:g} s, failed above {CLOSE_SECONDS:g} s);"
-                    " its threads are on stderr after 'Timeout'"
+                    " its threads are on stderr after 'is still closing its engines'"
                 )
 
     def pytest_deselected(self, items) -> None:

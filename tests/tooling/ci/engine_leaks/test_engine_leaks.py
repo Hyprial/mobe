@@ -111,7 +111,6 @@ from tests.support import engine_guard
 engine_guard.CLOSE_SECONDS = 0.1
 engine_guard.LATE_SECONDS = 0.1
 engine_guard.SLOW_SECONDS = 0.2
-engine_guard.REARM_SECONDS = 0.2
 engine_guard.TOTAL_SECONDS = {total}
 lock = threading.Lock()
 lock.acquire()
@@ -162,6 +161,17 @@ def hold_the_close(host, timeout):
 def test_lends_a_host():
     from mobe.kernel import create_actor_host
     engine_guard.own_for_module(Held(create_actor_host()))
+"""
+MANY_IDLE_WORKERS = HELD_HOST + """
+engine_guard.SECOND_LOOK_SECONDS = 0.6
+
+def busy_elsewhere():
+    time.sleep(30)
+
+def test_starts_more_idle_workers_than_faulthandler_shows():
+    from mobe.core.engine.effects import EffectLane
+    threading.Thread(target=busy_elsewhere, name="busy-one", daemon=True).start()
+    EffectLane(name="probe", execute=print, complete=print, workers=120)
 """
 
 
@@ -231,6 +241,21 @@ def test_a_slow_close_passes_and_shows_the_threads(tmp_path: Path, workers: tupl
     assert result.returncode == 0, result.stdout
     assert "WARNING: test_slow.py took 0." in result.stdout
     assert "in hold_the_close" in result.stderr
+
+
+def test_the_closing_thread_is_shown_twice_however_many_workers_are_idle(tmp_path: Path) -> None:
+    text = MANY_IDLE_WORKERS.format(limit=20.0, needs=1.5)
+    result = _session(tmp_path, {"test_many.py": text})
+    assert result.returncode == 0, result.stdout
+    reports = result.stderr.split("engine guard: test_many.py is still closing its engines")[1:]
+    assert len(reports) == 2, result.stderr
+    for report in reports:
+        threads = report.split("\nThread ")
+        assert threads[1].startswith("closing thread MainThread ")
+        assert "in hold_the_close" in threads[1]
+        assert "in busy_elsewhere" in next(text for text in threads if text.startswith("busy-one "))
+        assert "Idle: 120 x probe-# in core/engine/effects.py:_take_request" in report
+        assert report.count("in _take_request") == 0
 
 
 def test_a_stuck_close_still_fails_and_shows_the_threads(tmp_path: Path) -> None:
