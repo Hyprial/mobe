@@ -80,6 +80,7 @@ _RESULTS = {
         "holders_online": [],
         "content_pending": 0,
         "rejected_updates": 0,
+        "sync_blocked": None,
     },
     "orgfs.trash": {"nodes": []},
     "orgfs.watch": {

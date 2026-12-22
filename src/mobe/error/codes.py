@@ -187,6 +187,12 @@
 # old journal layout, or a damaged v3 directory, is refused per space with this
 # code and a ``reason`` detail; the other spaces keep working.
 #
+# >>> ORGFS_SPACES_FULL
+# OrgFS space cost (design 2026-12-21 §1, #1808 O1): every synced space takes
+# registrations of the one transport session.  Creating or joining a space is
+# refused, before anything is written, while the rest of the daemon would be
+# left without a reserve.
+#
 # >>> ORG_ACL_WRITE_DENIED
 # The owner-node ACL entry gate: a content write whose caller is neither the
 # owner's terminal nor an explicitly granted agent.
@@ -473,6 +479,7 @@ ORG_PATH_SHAPE_INVALID = "ORG_PATH_SHAPE_INVALID"
 ORGFS_CONTENT_PENDING = "content-pending"
 ORGFS_INVALID_SPACE_DIRECTORY = "ORGFS_INVALID_SPACE_DIRECTORY"
 ORGFS_LAYOUT_UNSUPPORTED = "ORGFS_LAYOUT_UNSUPPORTED"
+ORGFS_SPACES_FULL = "ORGFS_SPACES_FULL"
 ORGFS_INVALID_URI = "invalid-uri"
 ORGFS_CROSS_SPACE_URI = "cross-space-uri"
 ORGFS_ACL_SPACE_EXTERNAL_MUTATION = "ORGFS_ACL_SPACE_EXTERNAL_MUTATION"
