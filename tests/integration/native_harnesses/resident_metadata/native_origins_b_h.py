@@ -723,6 +723,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
     "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
+    "core/app/application/messaging/orgfs_binding.py": ("resident", ("new-module: space order and transport limits the daemon hands to the OrgFS binding (#1808)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/binding.py": ("resident", ("new-module: bind stored spaces within the transport room and announce them once (#1808)",)),
     "core/domain/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),

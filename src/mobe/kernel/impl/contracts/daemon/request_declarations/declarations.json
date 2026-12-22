@@ -12484,6 +12484,7 @@
      "holders_online": [],
      "rejected_updates": 0,
      "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+     "sync_blocked": null,
      "synced": null
     }
    },
@@ -60261,6 +60262,22 @@
      "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
     },
     {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
      "code": "invalid-argument",
      "dataSchema": {
       "additionalProperties": false,
@@ -61741,6 +61758,22 @@
       "type": "object"
      },
      "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
     },
     {
      "code": "no-holder-online",
@@ -64631,6 +64664,22 @@
      "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
     },
     {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
      "code": "invalid-argument",
      "dataSchema": {
       "additionalProperties": false,
@@ -65173,6 +65222,22 @@
       "type": "object"
      },
      "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
     },
     {
      "code": "no-holder-online",
@@ -67004,6 +67069,22 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
     }
    ],
    "httpBinding": {
@@ -69599,6 +69680,22 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
     }
    ],
    "httpBinding": {
@@ -77192,6 +77289,13 @@
      "space_id": {
       "type": "string"
      },
+     "sync_blocked": {
+      "enum": [
+       "registrations-full",
+       "bind-failed",
+       null
+      ]
+     },
      "synced": {
       "type": [
        "boolean",
@@ -77204,7 +77308,8 @@
      "synced",
      "holders_online",
      "content_pending",
-     "rejected_updates"
+     "rejected_updates",
+     "sync_blocked"
     ],
     "type": "object"
    },

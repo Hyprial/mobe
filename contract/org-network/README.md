@@ -12,6 +12,34 @@ active, bound directory and returns the committed `{spaceId, name}` only after
 metadata readback. Creation, selection, invitations, membership, and deletion
 continue to use the stable UUID identity after a rename.
 
+## Registry rebuild
+
+The replicated directory metadata field `accountDefault` is `true` for the
+owner account's default organization and `false` for every other organization.
+Creation writes it; older organizations get it from the registry. A missing
+value means it was never recorded. It selects the registry type (`personal` or
+`group`) and changes nothing else.
+
+The registry is an index of the organization replicas. When the registry has no
+row for an active organization, a device of the directory and ACL owner
+registers it again with its original UUID. Devices of other members only
+restore their own member row. This is checked at sign-in, once after the daemon
+starts, and before a join address is published. Unfinished work is retried
+after one hour, doubling to at most one day; a finished check runs again after
+one day. Every check compares the active local seats with a fresh registry
+listing, so a row lost again is restored without a daemon restart.
+
+- A registered type wins over the field.
+- Without the field, the default organization is inferred only when exactly one
+  root organization uses the `same-account-auto` authority policy or still has
+  the name the daemon gave it. Otherwise unmarked organizations are not
+  registered and no new default organization is created; sign-in still succeeds.
+  An owned organization whose replica cannot be read yet has the same effect.
+- If another default organization is already registered, the original one stays
+  unregistered until the other is deleted.
+- A join that is committed locally succeeds when only the registry row is
+  missing. Other registry failures are still reported.
+
 ## Root authority policy
 
 New root organizations store `policy/authorities.json` in their bound ACL

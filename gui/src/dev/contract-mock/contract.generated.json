@@ -19988,6 +19988,7 @@
             "holders_online": [],
             "rejected_updates": 0,
             "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+            "sync_blocked": null,
             "synced": null
           }
         },
