@@ -595,6 +595,27 @@ fn recovery_generation_counts_session_replacements() {
 }
 
 #[test]
+fn degraded_health_reports_the_failed_recovery_attempt_without_a_rebuild_timestamp() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Failure("new failed"),
+        OpenOutcome::Failure("old failed"),
+        OpenOutcome::Failure("retry failed"),
+    ]);
+    let owner = factory.owner_with_clock(Arc::new(RecoveryClockProbe::new(true)));
+    owner.reconfigure(TransportConfig::default()).unwrap_err();
+    assert_eq!(owner.health().recovery_attempts, 0);
+
+    let error = owner.recover().unwrap_err();
+    let health = owner.health();
+    assert_eq!(health.state, SessionState::Degraded);
+    assert_eq!(health.rebuilding_since_ms, None);
+    assert_eq!(health.recovery_attempts, 1);
+    assert_eq!(health.recovery_last_error, Some(error.to_string()));
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+}
+
+#[test]
 fn degraded_recovery_uses_capped_exponential_backoff_and_resets_health_on_success() {
     let factory = ScriptedFactory::new([
         OpenOutcome::Success,
