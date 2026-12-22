@@ -247,3 +247,86 @@ def test_directory_status_controls_peer_admission(directory, monkeypatch, proble
     expected = ({agent_id: "old name"}, "partial") if permitted else ({}, "unavailable")
     assert directory.result() == expected
     assert directory.peer_admits(agent_id) is permitted
+
+
+def _named_entry(directory, key, *, refs=("greeter",), entry="greeter", device=None):
+    from mobe.core.domain.cells.model import CellMember
+
+    params = {"cell.entry": entry, "cell.members": {ref: {} for ref in refs}}
+    if device is not None:
+        params["agent.device"] = device
+    row = cell_row(key, members=tuple(CellMember(ref, "harness") for ref in refs), params=params)
+    binding = SpaceBinding({"owner": OWNER, row.cell.authority: BOB}, "verified")
+    directory.snapshot = replace(directory.snapshot, binding=binding, cells=(row,))
+
+
+@pytest.mark.parametrize("anchor", ["registered", "named-first", "address-first"])
+def test_named_entry_is_reached_only_through_the_registered_agent(directory, anchor):
+    key = mint_agent_id()
+    uri = f"agent:{BOB_NAME}:mac:{key}"
+    refs = {"registered": ("greeter",), "named-first": ("greeter", uri), "address-first": (uri, "greeter")}
+    _named_entry(directory, key, refs=refs[anchor])
+    directory.publish([key])
+    targets = directory.read()["targets"]
+    assert [row["targetUri"] for row in targets] == [uri]
+    assert directory.peer_admits(key)
+
+
+@pytest.mark.parametrize("case", [
+    "none", "device", "multiple", "other-uri", "other-id", "broken-uri", "member-address", "wrong-entry",
+    "unbound", "stale", "incomplete", "wrong-writer", "no-device", "no-member", "ambiguous",
+])
+def test_named_entry_does_not_establish_identity(directory, case):
+    key = mint_agent_id()
+    extra = {
+        "other-uri": f"agent:{BOB_NAME}:second:{key}",
+        "other-id": f"agent:{BOB_NAME}:mac:{mint_agent_id()}",
+        "broken-uri": "agent:invalid",
+        "member-address": f"agent:{BOB_NAME}:mac:{key}@greeter",
+    }
+    refs = ("greeter", extra[case]) if case in extra else ("greeter",)
+    _named_entry(directory, key, refs=refs, entry="missing" if case == "wrong-entry" else "greeter",
+                 device="other" if case == "device" else None)
+    if case != "none":
+        directory.publish([key])
+    if case == "multiple":
+        directory.devices.append(SimpleNamespace(owner=BOB_NAME, device_id="second"))
+        directory.publish([key], device="second")
+    if case in ("unbound", "stale", "wrong-writer"):
+        binding = directory.snapshot.binding
+        if case == "wrong-writer":
+            binding = SpaceBinding({key: OWNER for key in binding.writers}, "verified")
+        else:
+            binding = replace(binding, state="none" if case == "unbound" else "carried")
+        directory.snapshot = replace(directory.snapshot, binding=binding)
+    if case == "incomplete":
+        directory.snapshot = replace(directory.snapshot, incomplete_writers=frozenset({BOB}))
+    if case == "no-device":
+        directory.devices.clear()
+    if case == "no-member":
+        directory.publish([])
+    if case == "ambiguous":
+        directory.snapshot = replace(directory.snapshot, ambiguous=frozenset({key}))
+    assert not directory.read()["targets"]
+    assert not directory.peer_admits(key)
+
+
+@pytest.mark.parametrize("case", ["atomic", "implicit", "not-declared", "retired", "extra", "invalid", "worker", "reserved"])
+def test_named_entry_has_no_device_fallback_of_its_own(directory, case):
+    key = mint_agent_id()
+    name = {"reserved": key, "invalid": "bad:agent", "worker": "greet@greeter"}.get(case, "greeter")
+    refs = (name, "unexpected") if case == "extra" else (name,)
+    _named_entry(directory, key, refs=refs, entry=name, device="mac")
+    row, = directory.snapshot.cells
+    params = dict(row.cell.params)
+    if case in ("implicit", "not-declared"):
+        params.pop("cell.entry")
+    if case == "not-declared":
+        params.pop("cell.members")
+    cell = replace(row.cell, params=params, retired=case == "retired")
+    directory.snapshot = replace(directory.snapshot, cells=(replace(row, cell=cell, atomic_json=True),))
+    if case == "retired":
+        directory.publish([key, mint_agent_id()])
+    expected = [f"agent:{BOB_NAME}:mac:{key}"] if case in ("atomic", "implicit") else []
+    assert [row["targetUri"] for row in directory.read()["targets"]] == expected
+    assert directory.peer_admits(key) == bool(expected)
