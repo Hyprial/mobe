@@ -110,7 +110,12 @@ SPCTL_ASSESS = {
 }
 
 SPCTL_ASSESS_CALL = re.compile(
-    r'^(?P<indent>[ \t]*)"/usr/sbin/spctl",\n(?P=indent)&\[arg\("--assess"\),',
+    r'^(?P<base>[ \t]*)checked\(\n'
+    r'(?P=base)(?P<indent>[ \t]+)(?P<tool>"/usr/sbin/spctl",)\n'
+    r'(?P=base)(?P=indent)&\[arg\("--assess"\), arg\("--type"\), arg\("execute"\), path\],\n'
+    r'(?P=base)(?P=indent)deadline,\n'
+    r'(?P=base)(?P=indent)Reason::Gatekeeper,\n'
+    r'(?P=base)\)\?;$',
     re.MULTILINE,
 )
 WITHOUT_TOOL = '"/usr/bin/true",'
@@ -119,7 +124,7 @@ WITHOUT_TOOL = '"/usr/bin/true",'
 def without_spctl_assess(name: str, text: str) -> str:
     """``text`` without its one allowed ``spctl --assess`` call, when ``name`` is listed.
 
-    The tool path on the call's first line is replaced; the rest of the call stays
+    Only the tool path is replaced; the rest of the call stays
     and is scanned. When the file is not listed, or the call is not there exactly
     once, ``text`` is returned unchanged and every use in it counts: an allowance
     that cannot be placed with certainty allows nothing."""
@@ -129,10 +134,8 @@ def without_spctl_assess(name: str, text: str) -> str:
     found = list(SPCTL_ASSESS_CALL.finditer(text))
     if len(found) != 1:
         return text
-    call = found[0]
-    line = call.group(0).splitlines()[0]
-    replaced = line.replace('"/usr/sbin/spctl",', WITHOUT_TOOL)
-    return text[: call.start()] + replaced + text[call.start() + len(line) :]
+    start, end = found[0].span("tool")
+    return text[:start] + WITHOUT_TOOL + text[end:]
 
 
 def dead_spctl_assess(texts: dict[str, str]) -> list[str]:
@@ -240,7 +243,7 @@ def test_the_allowance_changes_one_line_and_the_rest_of_the_call_is_still_scanne
     assert '&[arg("--assess"), arg("--type"), arg("execute"), path],' in after, "the arguments of the call stay in the scanned text"
     tampered = text.replace('arg("--type"), arg("execute")', 'arg("--type"), arg("notarytool")')
     assert tampered != text
-    assert _uses_of(SPCTL_FILE, tampered) == ["notarytool"], "a signing tool named in the arguments of the allowed call is caught"
+    assert _uses_of(SPCTL_FILE, tampered) == ["spctl", "notarytool"], "changing the allowed call exposes both tools to the scan"
 
 
 def test_the_allowance_is_by_call_not_by_file() -> None:
@@ -252,7 +255,8 @@ def test_the_allowance_is_by_call_not_by_file() -> None:
 def test_a_second_spctl_use_in_the_same_file_fails() -> None:
     text = _spctl_text()
     for label, extra, expected in [
-        ("a second call laid out the same way", '\n    "/usr/sbin/spctl",\n    &[arg("--assess"), arg("--type"), arg("execute"), path],\n', ["spctl", "spctl"]),
+        ("a second identical call", "\n" + _call(text) + "\n", ["spctl", "spctl"]),
+        ("an isolated path and argument slice", '\n    "/usr/sbin/spctl",\n    &[arg("--assess"), arg("--type"), arg("execute"), path],\n', ["spctl"]),
         ("a second call with the tool path inside the line", '\n    checked("/usr/sbin/spctl", &[arg("--assess"), path], deadline, Reason::Gatekeeper)?;\n', ["spctl"]),
         ("a comment that names the tool", "\n// a note that names spctl\n", ["spctl"]),
         ("the tool path in a string", '\nconst TOOL: &str = "/usr/sbin/spctl";\n', ["spctl"]),
@@ -265,6 +269,22 @@ def test_spctl_with_another_first_argument_fails() -> None:
         text = _spctl_text().replace('&[arg("--assess"),', f'&[arg("{arguments}"),', 1)
         assert text != _spctl_text()
         assert _uses_of(SPCTL_FILE, text) == ["spctl"], arguments
+
+
+def test_the_assessment_does_not_allow_additional_arguments() -> None:
+    text = _spctl_text()
+    modified = text.replace('arg("execute"), path],', 'arg("execute"), arg("--unexpected"), path],', 1)
+    assert modified != text
+    assert _uses_of(SPCTL_FILE, modified) == ["spctl"]
+    assert dead_spctl_assess({SPCTL_FILE: modified}) == [SPCTL_FILE]
+
+
+def test_the_assessment_must_be_passed_to_checked() -> None:
+    text = _spctl_text()
+    modified = text.replace('checked(\n            "/usr/sbin/spctl",', 'unapproved_helper(\n            "/usr/sbin/spctl",', 1)
+    assert modified != text
+    assert _uses_of(SPCTL_FILE, modified) == ["spctl"]
+    assert dead_spctl_assess({SPCTL_FILE: modified}) == [SPCTL_FILE]
 
 
 def test_another_signing_tool_in_the_same_file_fails() -> None:
@@ -289,7 +309,7 @@ def test_the_entry_is_dead_when_the_call_is_gone_or_no_longer_unique() -> None:
         ("tool path changed", text.replace(call, call.replace('"/usr/sbin/spctl",', WITHOUT_TOOL))),
         ("first argument changed", text.replace(call, call.replace('&[arg("--assess"),', '&[arg("--status"),'))),
         ("call written on one line", text.replace(call, call.replace('",\n', '", &[').replace('&[&[', '&['))),
-        ("a second identical call", text + call),
+        ("a second identical call", text + "\n" + call + "\n"),
         ("file gone", ""),
     ]:
         assert changed != text or label == "a second identical call", label
@@ -302,7 +322,7 @@ def test_the_entry_is_dead_when_the_call_is_gone_or_no_longer_unique() -> None:
 
 
 def test_another_file_with_the_same_call_still_fails(tmp_path: Path) -> None:
-    body = 'fn f() {\n    ' + _call(_spctl_text()) + ' arg("--type"), path], deadline, Reason::Gatekeeper)?;\n}\n'
+    body = 'fn f() {\n' + _call(_spctl_text()) + '\n}\n'
     other = tmp_path / "other.rs"
     other.write_text(body, encoding="utf-8")
     assert file_uses(other, OTHER_FILE) == ["spctl"]
