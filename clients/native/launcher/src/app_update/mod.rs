@@ -9,6 +9,8 @@ mod lock_tests;
 mod state;
 mod system;
 #[cfg(test)]
+mod runner_probe;
+#[cfg(test)]
 mod tests;
 
 use lock::Lock;

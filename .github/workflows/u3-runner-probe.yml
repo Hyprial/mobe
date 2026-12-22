@@ -1,0 +1,135 @@
+name: U3 hosted-runner probe
+
+on:
+  push:
+    branches:
+      - test/u3-runner-probe
+
+permissions:
+  contents: read
+
+concurrency:
+  group: u3-runner-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_PYTHON: '3.12'
+  RUSTUP_TOOLCHAIN: '1.93.1'
+  MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+  CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: 'true'
+
+jobs:
+  build:
+    name: Build the application and the driver
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build the application, the driver and the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/u3_runner/build.sh
+          bash scripts/ci/u3_runner/probe_build.sh
+          bash scripts/ci/u3_runner/pack.sh
+      - name: Keep the archive for the case jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: u3-built-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/u3/u3-built.tar
+          retention-days: 3
+          if-no-files-found: error
+
+  case:
+    name: 'Case: ${{ matrix.case }}'
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - case: normal
+          - case: killed
+          - case: disk-full
+            image-extra-mib: '64'
+          - case: wrong-signature
+          - case: nothing-staged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: u3-built-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/u3
+      - name: Unpack the build and install the old application
+        shell: bash
+        env:
+          U3_IMAGE_EXTRA_MIB: ${{ matrix.image-extra-mib }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/u3_runner/unpack.sh
+          image=''
+          if [ -n "$U3_IMAGE_EXTRA_MIB" ]; then
+            . "$RUNNER_TEMP/u3/build.env"
+            extra=$(( U3_IMAGE_EXTRA_MIB + 0 ))
+            [ "$extra" -gt 0 ] && [ "$extra" -lt $(( APP_KIB / 1024 )) ] || {
+              printf 'RESULT disk-full UNKNOWN the image margin %s MiB is not smaller than the application %s KiB\n' "$extra" "$APP_KIB"
+              exit 1
+            }
+            image=$(( APP_KIB / 1024 + extra ))
+          fi
+          bash scripts/ci/u3_runner/setup.sh $image
+      - name: Run the case
+        shell: bash
+        env:
+          U3_PROBE_BIN: ${{ runner.temp }}/u3/probe-driver
+        run: |
+          set -euo pipefail
+          bash scripts/ci/u3_runner/cases.sh "${{ matrix.case }}"
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: u3-evidence-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/u3/evidence/*/*.png
+          retention-days: 3
+          if-no-files-found: ignore
+
+  part-b:
+    name: 'Part B: real signature (UNKNOWN until two internal builds exist)'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Say whether Part B can run
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/u3_runner/part_b.sh

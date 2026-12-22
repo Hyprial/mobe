@@ -159,30 +159,8 @@ impl Operations for System {
     }
 
     fn verified_build(&self, copy: &Path, deadline: Instant) -> Result<Build, Reason> {
-        let path = copy.as_os_str();
-        let reason = Reason::Signature;
-        checked(
-            "/usr/bin/codesign",
-            &[arg("--verify"), arg("--deep"), arg("--strict"), path],
-            deadline,
-            reason,
-        )?;
-        let display = checked(
-            "/usr/bin/codesign",
-            &[arg("--display"), arg("--verbose=4"), path],
-            deadline,
-            Reason::Team,
-        )?;
-        let info = std::str::from_utf8(&display.stderr).map_err(|_| Reason::Team)?;
-        if !signed_identity(info) {
-            return Err(Reason::Team);
-        }
-        checked(
-            "/usr/sbin/spctl",
-            &[arg("--assess"), arg("--type"), arg("execute"), path],
-            deadline,
-            Reason::Gatekeeper,
-        )?;
+        self.signature_valid(copy, deadline)?;
+        self.identity_accepted(copy, deadline)?;
         self.metadata(copy, deadline)
     }
 
@@ -207,6 +185,53 @@ impl Operations for System {
             deadline,
             Reason::Open,
         )?;
+        Ok(())
+    }
+}
+
+impl System {
+    pub(super) fn signature_valid(&self, copy: &Path, deadline: Instant) -> Result<(), Reason> {
+        checked(
+            "/usr/bin/codesign",
+            &[
+                arg("--verify"),
+                arg("--deep"),
+                arg("--strict"),
+                copy.as_os_str(),
+            ],
+            deadline,
+            Reason::Signature,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn identity_accepted(&self, copy: &Path, deadline: Instant) -> Result<(), Reason> {
+        self.identity_display(copy, deadline)?;
+        checked(
+            "/usr/sbin/spctl",
+            &[
+                arg("--assess"),
+                arg("--type"),
+                arg("execute"),
+                copy.as_os_str(),
+            ],
+            deadline,
+            Reason::Gatekeeper,
+        )?;
+        Ok(())
+    }
+
+    fn identity_display(&self, copy: &Path, deadline: Instant) -> Result<(), Reason> {
+        let display = checked(
+            "/usr/bin/codesign",
+            &[arg("--display"), arg("--verbose=4"), copy.as_os_str()],
+            deadline,
+            Reason::Team,
+        )?;
+        let info = std::str::from_utf8(&display.stderr).map_err(|_| Reason::Team)?;
+        if !signed_identity(info) {
+            return Err(Reason::Team);
+        }
         Ok(())
     }
 }
