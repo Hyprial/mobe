@@ -541,35 +541,39 @@ class StateSpaces:
                 {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
             )
         store = self._store_factory(space_id, False)
-        registry = DocRegistry(space_id, store, capacity=self._content_capacity)
         try:
+            registry = DocRegistry(space_id, store, capacity=self._content_capacity)
             registry.load_directory()
-        except Exception:
+            raw = read_space(registry.meta)
+            owner = raw.get("owner")
+            if not isinstance(owner, str) or not owner:
+                raise OrgFsError("unknown-space", {"spaceId": space_id})
+            info = SpaceInfo(
+                space_id,
+                str(raw.get("name", space_id)),
+                owner,
+                str(raw.get("createdAt", "")),
+            )
+            space = self._new_space(info, registry)
+            with self._lock:
+                self._registries[space_id] = registry
+            self._rematerialize(space)
+            for node in space.nodes.values():
+                if node.kind == "doc" and node.doc_id:
+                    registry.mark(node.doc_id, None)
+            with self._lock:
+                self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
+                self._spaces[space_id] = space
+                self._refused_spaces.pop(space_id, None)
+            return info
+        except BaseException:
+            with self._lock:
+                self._spaces.pop(space_id, None)
+                self._registries.pop(space_id, None)
+            if self._unbind_failed_load is not None:
+                self._unbind_failed_load(space_id)
             store.close()
             raise
-        raw = read_space(registry.meta)
-        owner = raw.get("owner")
-        if not isinstance(owner, str) or not owner:
-            store.close()
-            raise OrgFsError("unknown-space", {"spaceId": space_id})
-        info = SpaceInfo(
-            space_id,
-            str(raw.get("name", space_id)),
-            owner,
-            str(raw.get("createdAt", "")),
-        )
-        space = self._new_space(info, registry)
-        with self._lock:
-            self._registries[space_id] = registry
-            self._spaces[space_id] = space
-            self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
-        self._rematerialize(space)
-        for node in space.nodes.values():
-            if node.kind == "doc" and node.doc_id:
-                registry.mark(node.doc_id, None)
-        with self._lock:
-            self._refused_spaces.pop(space_id, None)
-        return info
 
     def _refresh_members(self, space: _Space) -> None:
         rows = read_member_rows(space.meta)

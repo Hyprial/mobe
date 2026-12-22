@@ -99,12 +99,7 @@ class RuntimeSpacePurge:
     def _fsync_directory(path: Path) -> None:
         fsync_directory(path)
 
-    def _write_space_purge_intent(
-        self,
-        space_id: str,
-        state: str,
-        cleanup_digests: tuple[str, ...] = (),
-    ) -> None:
+    def _write_space_purge_intent(self, space_id: str, state: str) -> None:
         directory = self._intent_directory()
         directory.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
@@ -116,7 +111,7 @@ class RuntimeSpacePurge:
                 "schemaVersion": 2,
                 "spaceId": space_id,
                 "state": state,
-                "cleanupDigests": list(cleanup_digests),
+                "cleanupDigests": [],
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -300,12 +295,22 @@ class RuntimeSpacePurge:
             creation = self._mesh_creations.get(space_id)
         if creation is not None and not creation.done.wait(5.0):
             raise TimeoutError("orgfs mesh creation did not detach")
+
         def save_node_digests() -> None:
+            with self.facade._lock:
+                if space_id not in self.facade._spaces:
+                    return
+                registry = self.facade._registries.get(space_id)
+                unreadable = (
+                    space_id in self.facade._refused_spaces
+                    or registry is None or registry.broken or registry.suspect
+                )
+            if unreadable:
+                self._log_unreadable_purge_projection(space_id, "unreadable-projection")
+                return
             digests = self.facade.retained_blob_digests(space_id)
             if digests:
-                intent = self._read_space_purge_intent(space_id)
-                previous = () if intent is None else intent.cleanup_digests
-                self._write_space_purge_intent(space_id, "prepared", tuple(sorted(set(previous) | set(digests))))
+                self.blobs.queue_reclaims(None, digests)
 
         if not self.facade.detach_space(space_id, timeout=5.0, before_drop=save_node_digests):
             raise TimeoutError("orgfs facade did not detach")
@@ -472,6 +477,24 @@ class RuntimeSpacePurge:
         ):
             raise RuntimeError("orgfs space purge readback found local residue")
 
+    def _log_unreadable_purge_projection(self, space_id: str, reason: str) -> None:
+        self._log("warn", "orgfs.space-purge.projection-unreadable", spaceId=space_id, reason=reason)
+
+    def _load_purge_projection(self, space_id: str) -> None:
+        """Recover node candidates on prepared replay when the target is readable."""
+        try:
+            self.facade._load_space(space_id)
+        except OrgFsError as error:
+            with self.facade._lock:
+                refused = space_id in self.facade._refused_spaces
+            if error.code not in {"unknown-space", ipc_errors.ORGFS_LAYOUT_UNSUPPORTED} and not (
+                error.code == "unavailable" and refused
+            ):
+                raise
+            self._log_unreadable_purge_projection(space_id, error.code)
+        except (OSError, RuntimeError, ValueError) as error:
+            self._log_unreadable_purge_projection(space_id, getattr(error, "code", type(error).__name__))
+
     def _finish_space_purge(
         self, space_id: str, intent_state: _SpacePurgeIntent
     ) -> None:
@@ -486,17 +509,14 @@ class RuntimeSpacePurge:
                         and space_id not in self.facade._detached_spaces
                     )
                 if needs_load and self._verified_deletion_target(fences[0], space_id):
-                    self.facade._load_space(space_id)
+                    self._load_purge_projection(space_id)
                 self._detach_space(space_id)
-                intent_state = self._read_space_purge_intent(space_id) or intent_state
-            current_digests = {
-                digest
-                for _space, digest, _reason in self.blobs.references(space_id)
-            }
-            digests = tuple(
-                sorted(current_digests | set(intent_state.cleanup_digests))
-            )
-            self._write_space_purge_intent(space_id, "detached", digests)
+            if intent_state.cleanup_digests:
+                self.blobs.queue_reclaims(None, intent_state.cleanup_digests)
+            digests = tuple(sorted({
+                digest for _space, digest, _reason in self.blobs.references(space_id)
+            }))
+            self._write_space_purge_intent(space_id, "detached")
             self._delete_space_storage(space_id, fences, digests)
         finally:
             for fence in reversed(fences):

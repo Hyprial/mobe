@@ -146,6 +146,7 @@ class OrgFsRuntime(
         )
         self.facade.mesh = self
         self.facade.space_room = self
+        self.facade._unbind_failed_load = self.stores.detach
         self._resource_lock = RLock()
         self._init_binding(scheduler)
         self._closing = False
@@ -205,6 +206,8 @@ class OrgFsRuntime(
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
         self._member_departure_lock = Lock()
         self._blob_reclaim_lock = Lock()
+        self._blob_reclaim_cursor = ""
+        self._blob_reclaim_page = None
         self._resume_space_purges()
         self._resume_member_departures()
         self._retry_blob_reclaims()

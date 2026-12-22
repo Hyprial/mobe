@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import sqlite3
-from threading import Event
+from threading import Event, get_ident
+import time
 from uuid import uuid4
 
 import pytest
@@ -21,6 +23,22 @@ def peers(tmp_path):
         yield fleet
     finally:
         fleet.close()
+
+
+@pytest.fixture
+def offline_runtime(tmp_path):
+    from mobe.core.app.actor_custody import ActorHostCustody
+    from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
+    from tests.daemon.orgfs.runtime_state.support import module_actor_host_registry
+
+    runtime = OrgFsRuntime(
+        tmp_path / "local", node_id="local", author=OWNER,
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+    )
+    try:
+        yield runtime
+    finally:
+        runtime.close()
 
 
 def _join(source, target, space):
@@ -359,13 +377,15 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
 
     with monkeypatch.context() as patch:
         if stop == "release-transaction":
+            row_only = runtime.blobs.put(space, b"ledger-only candidate", reason="test")
             with sqlite3.connect(ledger) as db:
                 db.execute("CREATE TRIGGER interrupted BEFORE DELETE ON blob_refs BEGIN SELECT RAISE(ABORT, 'stop'); END")
             with pytest.raises(OrgFsError, match="space-purge-incomplete"):
                 runtime.purge_space(space)
             assert runtime._intent_path(space).exists()
             assert runtime.blobs.references(space, digest)
-            assert runtime.blobs.reclaim_candidates() == ()
+            assert runtime.blobs.references(space, row_only)
+            assert runtime.blobs.reclaim_candidates() == (digest,)
             with sqlite3.connect(ledger) as db:
                 db.execute("DROP TRIGGER interrupted")
         else:
@@ -395,17 +415,19 @@ def test_purge_recovers_after_detach_before_saving_the_detached_intent(peers, mo
     runtime.blobs.release(space, digest)
     write_intent = runtime._write_space_purge_intent
 
-    def stop_after_detach(space_id, state, digests=()):
+    def stop_after_detach(space_id, state, *args):
         if state == "detached":
             raise OSError("interrupted after detaching the projection")
-        write_intent(space_id, state, digests)
+        write_intent(space_id, state, *args)
 
     with monkeypatch.context() as patch:
         patch.setattr(runtime, "_write_space_purge_intent", stop_after_detach)
         with pytest.raises(OrgFsError, match="space-purge-incomplete"):
             runtime.purge_space(space)
     assert not local.fs.spaces()
-    assert runtime._read_space_purge_intent(space).cleanup_digests == (digest,)
+    assert runtime._read_space_purge_intent(space).cleanup_digests == ()
+    runtime._retry_blob_reclaims()
+    assert runtime.blobs.reclaim_candidates() == (digest,)
     assert runtime.blobs.contains(digest)
     if reopen:
         runtime = local.reopen()
@@ -515,3 +537,391 @@ def test_reclaim_keeps_bytes_when_disk_inventory_cannot_stat_an_entry(peers, mon
     unreadable.rmdir()
     runtime._retry_blob_reclaims()
     assert not runtime.blobs.contains(digest)
+
+
+@pytest.mark.parametrize("cutpoint", ["accepted", "waiting", "unlink"])
+def test_interrupted_reclamation_keeps_its_unlink_fence(offline_runtime, monkeypatch, cutpoint):
+    from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import reclaims
+    from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import _ReclaimBlobs
+    from mobe.kernel import AdmissionResult
+
+    runtime = offline_runtime
+    space = runtime.facade.create_space("cleanup").space_id
+    authority = runtime.blobs
+    digest = authority.put(space, PAYLOAD, reason="test")
+    authority.queue_reclaims(space, (digest,))
+    path = authority._path(digest)
+    execute = authority._execute_reclaim
+    cell_type = type(authority._cell)
+    tell = cell_type.tell
+    entered, release, exiting = Event(), Event(), Event()
+    caller = None
+
+    def pause_worker(operation):
+        if cutpoint != "unlink":
+            entered.set()
+            assert release.wait(5)
+        return execute(operation)
+
+    unlink = Path.unlink
+
+    def pause_unlink(item, *args, **kwargs):
+        if cutpoint == "unlink" and item == path:
+            entered.set()
+            assert release.wait(5)
+        return unlink(item, *args, **kwargs)
+
+    class InterruptWait:
+        def __init__(self, event):
+            self.event = event
+
+        def wait(self, timeout):
+            assert entered.wait(5)
+            raise KeyboardInterrupt
+
+        def set(self):
+            self.event.set()
+
+    class ObserveFence:
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            if get_ident() == caller:
+                exiting.set()
+            return self.lock.__enter__()
+
+        def __exit__(self, *args):
+            return self.lock.__exit__(*args)
+
+    def interrupt_delivery(cell, command):
+        nonlocal caller
+        operation = getattr(command, "operation", None)
+        if cell is not authority._cell or not isinstance(operation, _ReclaimBlobs):
+            return tell(cell, command)
+        caller = get_ident()
+        if cutpoint != "accepted":
+            operation.unlinked = InterruptWait(operation.unlinked)
+        operation.fence = ObserveFence(operation.fence)
+        result = tell(cell, command)
+        assert result is AdmissionResult.ACCEPTED
+        if cutpoint == "accepted":
+            assert entered.wait(5)
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 5)
+    monkeypatch.setattr(authority, "_execute_reclaim", pause_worker)
+    monkeypatch.setattr(Path, "unlink", pause_unlink)
+    monkeypatch.setattr(cell_type, "tell", interrupt_delivery)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        attempt = pool.submit(runtime._retry_blob_reclaims)
+        attempt.add_done_callback(lambda _: exiting.set())
+        try:
+            assert exiting.wait(5)
+            if cutpoint == "unlink":
+                lock = runtime.facade._space_locks[space]
+                acquired = lock.acquire(blocking=False)
+                if acquired:
+                    lock.release()
+                assert not acquired
+                assert path.exists()
+            else:
+                with pytest.raises(KeyboardInterrupt):
+                    attempt.result(timeout=2)
+                assert path.exists()
+        finally:
+            release.set()
+        with pytest.raises(KeyboardInterrupt):
+            attempt.result(timeout=5)
+        assert authority.contains(digest) is (cutpoint != "unlink")
+
+
+@pytest.mark.parametrize("projection_step", ["_rematerialize", "_refresh_versions"])
+def test_failed_projection_load_is_retried_and_keeps_shared_bytes(peers, monkeypatch, projection_step):
+    local = peers.add("local", OWNER)
+    source = peers.add("source", OWNER)
+    target = local.fs.create_space("cleanup").space_id
+    digest = local.fs.write_bytes(target, "local.bin", PAYLOAD).blob_hash
+    other = source.fs.create_space("shared").space_id
+    source.fs.write_bytes(other, "shared.bin", PAYLOAD)
+    _join(source, local, other)
+    assert not local.runtime.blobs.references(other, digest)
+    source.close()
+    path = local.spaces_root / other
+    hidden = path.parent.parent / "hidden-space"
+    local.close()
+    path.rename(hidden)
+    runtime = local.reopen()
+    hidden.rename(path)
+    assert runtime.purge_space(target)["purged"]
+
+    def fail_projection(*args):
+        raise OSError("projection did not finish")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(local.fs, projection_step, fail_projection)
+        with pytest.raises(OSError, match="projection did not finish"):
+            local.fs.load_space(other)
+    runtime._retry_blob_reclaims()
+    assert runtime.blobs.contains(digest)
+    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert other not in local.fs._spaces
+    assert other not in local.fs._registries
+    assert other not in runtime.stores
+    local.fs.load_space(other)
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+    assert not runtime.blobs.reclaim_candidates()
+    local.reopen()
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+
+
+@pytest.mark.parametrize("action", ["purge", "leave"])
+@pytest.mark.parametrize("damage", ["legacy", "invalid", "missing-meta", "unavailable"])
+def test_prepared_cleanup_finishes_when_target_cannot_be_loaded(peers, monkeypatch, action, damage):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import document_paths
+
+    local = peers.add("local", OWNER)
+    if action == "purge":
+        space = local.fs.create_space("cleanup").space_id
+
+        def cleanup():
+            local.runtime.purge_space(space)
+    else:
+        source = peers.add("source", "user:source")
+        space = str(uuid4())
+        org = "group-" + space
+        source.fs.create_space(org, space_id=space)
+        acl = source.fs.create_space(org + "-acl").space_id
+        source.fs.update_space_meta(space, {"aclSpaceId": acl})
+        _join(source, local, space)
+        _join(source, local, acl)
+        source.close()
+
+        def cleanup():
+            local.runtime.discard_member_replicas(org, space, acl, expected_owner=source.author, operation_id="prepared")
+
+    def interrupt(*args):
+        raise OSError("stopped after prepared intent")
+
+    runtime = local.runtime
+    digest = local.fs.write_bytes(space, "local.bin", PAYLOAD).blob_hash
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime, "_finish_space_purge", interrupt)
+        with pytest.raises((OrgFsError, OSError)):
+            cleanup()
+    intent = runtime._intent_path(space)
+    assert json.loads(intent.read_text())["state"] == "prepared"
+    local.close()
+    path = local.spaces_root / space
+    if damage == "legacy":
+        (path / "space.json").unlink()
+        (path / "journal.sqlite3").write_bytes(b"SQLite format 3\x00")
+    elif damage == "invalid":
+        (path / "space.json").write_bytes(b"{")
+    elif damage == "missing-meta":
+        for file in document_paths(path, "meta"):
+            file.unlink(missing_ok=True)
+    else:
+        facade_type = type(runtime.facade)
+        from functools import wraps
+
+        load = facade_type._load_space
+
+        @wraps(load)
+        def refuse(facade, space_id):
+            if space_id == space:
+                facade.refuse_space(space, "unavailable", {"reason": "unreadable"})
+                raise OrgFsError("unavailable", {"reason": "unreadable"})
+            return load(facade, space_id)
+
+        monkeypatch.setattr(facade_type, "_load_space", refuse)
+    for _ in range(2):
+        runtime = local.reopen()
+        assert not path.exists()
+        assert not intent.exists()
+        assert not runtime.blobs.references(space, digest)
+        assert not runtime.blobs.contains(digest)
+        if action == "leave":
+            assert json.loads(runtime._member_departure_path(space).read_text())["complete"]
+    assert [fields["spaceId"] for name, fields in local.events.seen if name == "orgfs.space-purge.projection-unreadable"] == [space]
+
+
+def test_slow_directory_checks_leave_time_to_reclaim(offline_runtime, monkeypatch):
+    from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import reclaims
+    from mobe.core.edge.adapters.storage.replicated_spaces.storage import blob_authority
+
+    runtime = offline_runtime
+    space = runtime.facade.create_space("cleanup").space_id
+    digest = runtime.blobs.put(space, PAYLOAD, reason="test")
+    runtime.blobs.queue_reclaims(space, (digest,))
+    elapsed = 0
+    check = runtime._check_blob_space_directories
+
+    def slow_directory():
+        nonlocal elapsed
+        check()
+        elapsed += 1
+
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed)
+    monkeypatch.setattr(reclaims, "time", clock)
+    monkeypatch.setattr(blob_authority, "time", clock)
+    monkeypatch.setattr(runtime, "_check_blob_space_directories", slow_directory)
+    runtime._retry_blob_reclaims()
+    assert not runtime.blobs.contains(digest)
+
+
+def test_reclaim_continues_after_one_failed_unlink(offline_runtime, monkeypatch):
+    from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import reclaims
+
+    runtime = offline_runtime
+    space = runtime.facade.create_space("cleanup").space_id
+    first, *others = sorted(runtime.blobs.put(space, data, reason="test") for data in (b"one", b"two", b"three", b"four", b"five"))
+    runtime.blobs.queue_reclaims(space, (first, *others))
+    unlink = Path.unlink
+    read_page = runtime.blobs._store.reclaim_candidates
+    pages = []
+
+    def fail_one(path, *args, **kwargs):
+        if path == runtime.blobs._path(first):
+            raise PermissionError("first candidate cannot be removed")
+        return unlink(path, *args, **kwargs)
+
+    def record_page(after, limit):
+        pages.append((after, limit))
+        return read_page(after, limit)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reclaims, "_RECLAIM_BATCH", 2)
+        patch.setattr(reclaims, "_RECLAIM_WINDOW", 1)
+        patch.setattr(runtime.blobs._store, "reclaim_candidates", record_page)
+        patch.setattr(Path, "unlink", fail_one)
+        runtime._retry_blob_reclaims()
+    assert pages == [("", 2), (others[0], 2), (others[2], 1)]
+    assert runtime.blobs.contains(first)
+    assert not any(runtime.blobs.contains(digest) for digest in others)
+    assert runtime.blobs.reclaim_candidates() == (first,)
+    runtime._retry_blob_reclaims()
+    assert not runtime.blobs.contains(first)
+
+
+def test_blob_reclaim_uses_a_page_that_arrived_after_the_wait_budget(offline_runtime, monkeypatch):
+    runtime = offline_runtime
+    authority = runtime.blobs
+    space = runtime.facade.create_space("cleanup").space_id
+    digest = authority.put(space, PAYLOAD, reason="test")
+    authority.queue_reclaims(space, (digest,))
+    read_page = authority._store.reclaim_candidates
+    entered, release = Event(), Event()
+    reads = []
+
+    def late_page(*args):
+        reads.append(args)
+        entered.set()
+        assert release.wait(5)
+        return read_page(*args)
+
+    monkeypatch.setattr(authority._store, "reclaim_candidates", late_page)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        attempt = pool.submit(runtime._retry_blob_reclaims)
+        try:
+            assert entered.wait(5)
+            attempt.result(timeout=2)
+            assert authority._path(digest).exists()
+        finally:
+            release.set()
+    assert authority.contains(digest)
+    runtime._retry_blob_reclaims()
+    assert not authority.contains(digest)
+    assert len(reads) == 1
+
+
+def test_refused_space_defers_before_reading_the_candidates(peers, monkeypatch):
+    local = peers.add("local", OWNER)
+    runtime = local.runtime
+    space = local.fs.create_space("cleanup").space_id
+    digest = runtime.blobs.put(space, PAYLOAD, reason="test")
+    runtime.blobs.queue_reclaims(space, (digest,))
+    refused = str(uuid4())
+    (local.spaces_root / refused).mkdir()
+    local.fs.refuse_space(refused, "unavailable", {})
+
+    reads = []
+    read_page = runtime.blobs._store.reclaim_candidates
+
+    def record_list(*args):
+        reads.append(args)
+        return read_page(*args)
+
+    monkeypatch.setattr(runtime.blobs._store, "reclaim_candidates", record_list)
+    runtime._retry_blob_reclaims()
+    assert runtime.blobs.contains(digest)
+    assert reads == []
+
+
+def test_detached_intent_is_empty_after_releasing_ledger_rows(peers, monkeypatch):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+
+    local = peers.add("local", OWNER)
+    runtime = local.runtime
+    space = local.fs.create_space("cleanup").space_id
+    digest = local.fs.write_bytes(space, "local.bin", PAYLOAD).blob_hash
+
+    def stop_after_release(*args):
+        raise OSError("interrupted after releasing the ledger")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime, "_space_purge_readback", stop_after_release)
+        with pytest.raises(OrgFsError, match="space-purge-incomplete"):
+            runtime.purge_space(space)
+    intent = json.loads(runtime._intent_path(space).read_text())
+    assert intent["state"] == "detached"
+    assert intent["cleanupDigests"] == []
+    assert not runtime.blobs.references(space, digest)
+    assert runtime.blobs.reclaim_candidates() == (digest,)
+    runtime = local.reopen()
+    assert not runtime.blobs.contains(digest)
+    assert not runtime._intent_path(space).exists()
+
+
+def test_purge_candidates_are_kept_while_target_is_still_published(peers, monkeypatch):
+    local = peers.add("local", OWNER)
+    runtime = local.runtime
+    space = local.fs.create_space("cleanup").space_id
+    digest = local.fs.write_bytes(space, "local.bin", PAYLOAD).blob_hash
+    authority = runtime.blobs
+    authority.release(space, digest)
+    queue = authority.queue_reclaims
+    checked = []
+
+    def check_before_drop(space_id, candidates):
+        queue(space_id, candidates)
+        if space_id is None and candidates:
+            assert space in local.fs._spaces
+            runtime._retry_blob_reclaims()
+            assert authority.reclaim_candidates() == (digest,)
+            assert authority.contains(digest)
+            checked.append(digest)
+
+    monkeypatch.setattr(authority, "queue_reclaims", check_before_drop)
+    assert runtime.purge_space(space)["purged"]
+    assert checked == [digest]
+    assert not authority.contains(digest)
+
+
+def test_reopen_reads_digests_from_an_old_detached_intent(peers):
+    local = peers.add("local", OWNER)
+    runtime = local.runtime
+    space = str(uuid4())
+    digest = runtime.blobs.put(space, PAYLOAD, reason="test")
+    runtime.blobs.release(space, digest)
+    intent = runtime._intent_path(space)
+    intent.parent.mkdir(parents=True, exist_ok=True)
+    intent.write_text(json.dumps({"schemaVersion": 2, "spaceId": space, "state": "detached", "cleanupDigests": [digest]}))
+    runtime = local.reopen()
+    assert not intent.exists()
+    assert not runtime.blobs.contains(digest)
+    assert runtime.blobs.reclaim_candidates() == ()

@@ -549,41 +549,55 @@ class BlobStore:
             finally:
                 self._db.execute("PRAGMA synchronous=NORMAL")
 
-    def reclaim_candidates(self) -> tuple[str, ...]:
+    def reclaim_candidates(self, after: str, limit: int) -> tuple[str, ...]:
         with self._db_lock:
-            return tuple(row[0] for row in self._db.execute("SELECT sha FROM blob_reclaims ORDER BY sha"))
+            return tuple(row[0] for row in self._db.execute(
+                "SELECT sha FROM blob_reclaims WHERE sha > ? ORDER BY sha LIMIT ?",
+                (after, limit),
+            ))
 
     def _unlink_reclaims(
         self, unused: tuple[str, ...], deadline: float,
-    ) -> tuple[tuple[str, ...], set[Path]]:
+    ) -> tuple[tuple[str, ...], dict[Path, set[str]]]:
         """Process candidate bytes while the caller fences their projections."""
         processed = []
-        directories = set()
+        directories: dict[Path, set[str]] = {}
         with self._db_lock:
-            for digest in unused:
-                if time.monotonic() >= deadline:
+            for index, digest in enumerate(unused):
+                if index and time.monotonic() >= deadline:
                     break
-                if not self._db.execute(
-                    "SELECT 1 FROM blob_refs WHERE sha = ? LIMIT 1", (digest,)
-                ).fetchone():
-                    path = self._path(digest)
-                    path.unlink(missing_ok=True)
-                    directories.add(path.parent)
+                try:
+                    if not self._db.execute(
+                        "SELECT 1 FROM blob_refs WHERE sha = ? LIMIT 1", (digest,)
+                    ).fetchone():
+                        path = self._path(digest)
+                        path.unlink(missing_ok=True)
+                        directories.setdefault(path.parent, set()).add(digest)
+                except (OSError, sqlite3.Error):
+                    continue
                 processed.append(digest)
         return tuple(processed), directories
 
-    def _finish_reclaims(self, digests: tuple[str, ...], directories: set[Path]) -> None:
-        for directory in directories:
+    def _finish_reclaims(self, digests: tuple[str, ...], directories: dict[Path, set[str]]) -> None:
+        failed = set()
+        error = None
+        for directory, unlinked in directories.items():
             try:
                 fsync_directory(directory, require_directory_capability=True)
             except FileNotFoundError:
                 continue
+            except OSError as exc:
+                failed.update(unlinked)
+                error = exc
         with self._db_lock:
             with self._db:
                 removed = self._db.executemany(
-                    "DELETE FROM blob_reclaims WHERE sha = ?", ((digest,) for digest in digests),
+                    "DELETE FROM blob_reclaims WHERE sha = ?",
+                    ((digest,) for digest in digests if digest not in failed),
                 ).rowcount
             self._pending_reclaim_count -= removed
+        if error is not None:
+            raise error
 
     def get_chunk(
         self,

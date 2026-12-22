@@ -23,22 +23,58 @@ class RuntimeBlobReclaims:
         if not remaining or not self._blob_reclaim_lock.acquire(blocking=False):
             return
         try:
-            candidates = self.blobs.reclaim_candidates()
-            if candidates is None:
-                raise _ReclaimDeferred("blob-lane-busy")
-            remaining = len(candidates)
-            for offset in range(0, len(candidates), _RECLAIM_BATCH):
-                batch = candidates[offset:offset + _RECLAIM_BATCH]
+            self._check_before_reclaim_listing()
+            budget = remaining
+            wrapped = False
+            incomplete = False
+            while budget and self.blobs.pending_reclaim_count():
+                batch = self._next_reclaim_page(min(budget, _RECLAIM_BATCH))
+                if not batch:
+                    if wrapped or not self._blob_reclaim_cursor:
+                        break
+                    self._blob_reclaim_cursor = ""
+                    wrapped = True
+                    continue
+                self._blob_reclaim_cursor = batch[-1]
                 processed = self._reclaim_blob_batch(batch)
-                remaining -= processed
-                if processed != len(batch):
-                    raise _ReclaimDeferred("batch-deadline")
+                incomplete |= processed != len(batch)
+                budget -= min(budget, len(batch))
+            if not self.blobs.pending_reclaim_count():
+                self._blob_reclaim_cursor = ""
+            elif incomplete:
+                raise _ReclaimDeferred("batch-incomplete")
         except _ReclaimDeferred as exc:
-            self._log("debug", "orgfs.blob.reclaim-deferred", count=remaining, reason=str(exc))
+            self._log("debug", "orgfs.blob.reclaim-deferred", count=self.blobs.pending_reclaim_count(), reason=str(exc))
         except Exception as exc:
-            self._log("warn", "orgfs.blob.reclaim-deferred", count=remaining, reason=type(exc).__name__)
+            self._log("warn", "orgfs.blob.reclaim-deferred", count=self.blobs.pending_reclaim_count(), reason=type(exc).__name__)
         finally:
             self._blob_reclaim_lock.release()
+
+    def _check_before_reclaim_listing(self) -> None:
+        facade = self.facade
+        if not facade._lock.acquire(blocking=False):
+            raise _ReclaimDeferred("facade-busy")
+        try:
+            self._require_settled_blob_projections()
+            if facade._refused_spaces:
+                self._check_blob_space_directories()
+        finally:
+            facade._lock.release()
+
+    def _next_reclaim_page(self, limit: int) -> tuple[str, ...]:
+        if self._blob_reclaim_page is None:
+            self._blob_reclaim_page = self.blobs.request_reclaim_page(self._blob_reclaim_cursor, limit)
+        if self._blob_reclaim_page is None:
+            raise _ReclaimDeferred("blob-lane-busy")
+        try:
+            page = self.blobs.read_reclaim_page(self._blob_reclaim_page)
+        except Exception:
+            self._blob_reclaim_page = None
+            raise
+        if page is None:
+            raise _ReclaimDeferred("blob-list-busy")
+        self._blob_reclaim_page = None
+        return page
 
     def _reclaim_blob_indexes(self):
         facade = self.facade
@@ -105,7 +141,6 @@ class RuntimeBlobReclaims:
     def _reclaim_blob_batch(self, batch: tuple[str, ...]) -> int:
         projections, indexes = self._reclaim_blob_indexes()
         facade = self.facade
-        deadline = time.monotonic() + _RECLAIM_WINDOW
         with ExitStack() as locks:
             if not facade._lock.acquire(blocking=False):
                 raise _ReclaimDeferred("facade-busy")
@@ -127,9 +162,10 @@ class RuntimeBlobReclaims:
                 ):
                     raise _ReclaimDeferred("projection-changed")
             self._check_blob_space_directories()
+            deadline = time.monotonic() + _RECLAIM_WINDOW
             retained, unused = [], []
-            for digest in batch:
-                if time.monotonic() >= deadline:
+            for index, digest in enumerate(batch):
+                if index and time.monotonic() >= deadline:
                     break
                 bucket = retained if any(index.has_blob(digest) for index in indexes.values()) else unused
                 bucket.append(digest)

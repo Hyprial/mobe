@@ -379,7 +379,8 @@ def test_space_purge_resume_deletes_blob_after_release_interruption(
     assert intent.is_file()
     intent_payload = intent.read_text("utf-8")
     assert '"state":"detached"' in intent_payload
-    assert f'"cleanupDigests":["{digest}"]' in intent_payload
+    assert '"cleanupDigests":[]' in intent_payload
+    assert runtime.blobs.reclaim_candidates() == (digest,)
     runtime.close()
 
     resumed = _runtime(tmp_path)

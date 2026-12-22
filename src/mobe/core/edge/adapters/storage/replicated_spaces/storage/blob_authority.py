@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 import weakref
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping, cast
 
 from mobe.kernel import (
     ActorEvent,
@@ -105,7 +105,8 @@ class _QueueReclaims:
 
 @dataclass(frozen=True, slots=True)
 class _ListReclaims:
-    pass
+    after: str
+    limit: int
 
 
 @dataclass(slots=True)
@@ -367,7 +368,7 @@ class BlobAuthority:
             elif isinstance(operation, _QueueReclaims):
                 value = self._store.queue_reclaims(operation.space_id, operation.digests, operation.reason)
             elif isinstance(operation, _ListReclaims):
-                value = self._store.reclaim_candidates()
+                value = self._store.reclaim_candidates(operation.after, operation.limit)
             elif isinstance(operation, _ReclaimBlobs):
                 value = self._execute_reclaim(operation)
             elif isinstance(operation, _ReadBlobChunk):
@@ -502,15 +503,8 @@ class BlobAuthority:
             if admitted is AdmissionResult.OVERLOADED:
                 raise BlobError("blob authority mailbox is full")
             raise BlobError("blob authority is closed")
-        if isinstance(operation, _ReclaimBlobs):
-            try:
-                operation.unlinked.wait(max(0.0, operation.deadline - time.monotonic()))
-            finally:
-                with operation.fence:
-                    operation.cancelled = True
-            return operation.processed, waiter
-        if isinstance(operation, _ListReclaims) and not waiter.done.wait(_RECLAIM_LIST_TIMEOUT):
-            return None
+        if isinstance(operation, (_ReclaimBlobs, _ListReclaims)):
+            return waiter
         if not waiter.done.wait(_BLOB_CALL_TIMEOUT):
             # Timeout reports only that this caller stopped waiting. The
             # accepted operation remains in custody until its completion.
@@ -563,14 +557,39 @@ class BlobAuthority:
     def pending_reclaim_count(self) -> int:
         return self._store.pending_reclaim_count()
 
-    def reclaim_candidates(self) -> tuple[str, ...] | None:
-        return self._call(_ListReclaims())
+    def request_reclaim_page(self, after: str, limit: int) -> _Waiter | None:
+        return self._call(_ListReclaims(after, limit))
+
+    def read_reclaim_page(self, receipt: _Waiter) -> tuple[str, ...] | None:
+        if not self.reclaim_finished(receipt, _RECLAIM_LIST_TIMEOUT):
+            return None
+        return cast(tuple[str, ...], receipt.result)
+
+    def reclaim_candidates(self, after: str = "", limit: int = 32) -> tuple[str, ...] | None:
+        receipt = self.request_reclaim_page(after, limit)
+        return None if receipt is None else self.read_reclaim_page(receipt)
 
     def try_reclaim(
         self, unused: tuple[str, ...], retained: tuple[str, ...], deadline: float,
     ) -> tuple[int, _Waiter] | None:
-        """Wait only for unlink or cancellation, then return the durability receipt."""
-        return self._call(_ReclaimBlobs(unused, retained, deadline))
+        """Fence cancellation from before admission until unlink can no longer start."""
+        operation = _ReclaimBlobs(unused, retained, deadline)
+        try:
+            receipt = self._call(operation)
+            if receipt is not None:
+                operation.unlinked.wait(max(0.0, deadline - time.monotonic()))
+        finally:
+            interruption = None
+            while True:
+                try:
+                    with operation.fence:
+                        operation.cancelled = True
+                    break
+                except BaseException as error:
+                    interruption = error
+            if interruption is not None:
+                raise interruption
+        return None if receipt is None else (operation.processed, receipt)
 
     def reclaim_finished(self, receipt: _Waiter, timeout: float) -> bool:
         if not receipt.done.wait(timeout):
