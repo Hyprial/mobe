@@ -448,6 +448,7 @@ def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
             _item("req-corrupt-issuing"),
             _item("req-corrupt-issued"),
             _item("req-issuer-conflict"),
+            _item("req-issuer-operation-conflict"),
             _item("req-issuer-invalid"),
         ]
     )
@@ -456,6 +457,8 @@ def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
         def issue_and_encrypt(self, **kwargs: Any) -> IssuedCredentialReply:
             self.calls.append(dict(kwargs))
             if kwargs["request_id"] == "req-issuer-conflict":
+                raise OrgNetworkError("MEMBER_CONFLICT", "membership changed after precheck")
+            if kwargs["request_id"] == "req-issuer-operation-conflict":
                 raise OrgNetworkError("OPERATION_CONFLICT", "binding drift")
             raise OrgNetworkError("INVITE_INVALID", "invalid binding")
 
@@ -467,6 +470,7 @@ def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
                 "req-corrupt-issuing": _verified("req-corrupt-issuing"),
                 "req-corrupt-issued": _verified("req-corrupt-issued"),
                 "req-issuer-conflict": _verified("req-issuer-conflict"),
+                "req-issuer-operation-conflict": _verified("req-issuer-operation-conflict"),
                 "req-issuer-invalid": _verified("req-issuer-invalid"),
             }
         ),
@@ -483,10 +487,11 @@ def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
         ports=ports,
         now_ms=NOW_MS,
     )
-    assert summary == {"approved": 0, "rejected": 4, "deferred": 0, "skipped": 0}
-    assert len(issuer.calls) == 2
+    assert summary == {"approved": 0, "rejected": 5, "deferred": 0, "skipped": 0}
+    assert len(issuer.calls) == 3
     by_req = {row["requestId"]: row for row in mailbox.replies}
     assert by_req["req-corrupt-issuing"]["errorCode"] == "operation_conflict"
     assert by_req["req-corrupt-issued"]["errorCode"] == "invalid_request"
-    assert by_req["req-issuer-conflict"]["errorCode"] == "operation_conflict"
+    assert by_req["req-issuer-conflict"]["errorCode"] == "member_conflict"
+    assert by_req["req-issuer-operation-conflict"]["errorCode"] == "operation_conflict"
     assert by_req["req-issuer-invalid"]["errorCode"] == "invite_invalid"

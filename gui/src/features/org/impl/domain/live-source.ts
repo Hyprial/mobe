@@ -806,7 +806,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'failed', unknown: true, message: ORG_COPY.joinUnknown };
           } catch (error) {
             if (errorCode(error) === 'INVITE_INVALID' && !unknownOutcome(error)) {
-              return { kind: 'failed', code: 'INVITE_INVALID', message: '邀请已失效，请重新核对。' };
+              return failed(error);
             }
             const read = await refresh(null);
             const found = read.kind === 'ok' && store.get().orgs?.some((org) => org.spaceId === preview.spaceId);
