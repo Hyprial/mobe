@@ -274,7 +274,7 @@
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过；核实 2026-12-14 |
 | KP-439 | 开发工具浮动球遮挡「设备」和私聊「发送」按钮 | 已修复（unreleased (dev)，#1105） |
 | KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈；核实 2026-12-14 |
-| KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待核实 |
+| KP-441 | 回复提交超时后的回执读取报 SQLite 锁错误；重启重试测试的线程偶发未按时结束 | 锁错误已修复（unreleased (dev)）；线程超时原因待查，再次出现时采集线程栈 |
 | KP-443 | Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列 | 待查（2026-12-13）。两个版本均可通过延迟状态回复复现，首次 CI 触发原因未明；核实 2026-12-14 |
 | KP-444 | E2E-001 本地诊断用 `orgfs.invite` 向组织空间添加成员，准备阶段即被拒绝 | 待修夹具（2026-12-13）。保留组织成员管理边界；核实 2026-12-14 |
 | KP-446 | 转发监督器关闭时，重启定时器可能向已关闭的状态单元提交请求 | 保留线程警告，待排查关闭竞态；核实 2026-12-14 |
@@ -5017,15 +5017,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。用例在启动前后对整个进程的线程取差集。基线 `ca1f8f7eb1` 与头 `a398dff616` 的测试和服务启动实现相同，原生后端分别单跑该文件均为 7/7。隔离实验在两次快照之间由另一线程启动无关计时器，复现了第 89 行的失败。原 CI 日志没有计时器的创建栈，来源尚未确认。与 KP-341 检查关闭后残留调度线程的情形不同。
 - 原规避与决定。待测。保留断言，同一提交单跑该文件并重跑失败作业。若再次出现，采集新增计时器的创建栈和前序用例，核实归属。由 Service Connect 测试维护者跟进。
 
-## KP-441 回复超时与重启重试测试收到 SQLite 锁错误
+## KP-441 回复提交超时后的 SQLite 回执读取错误
 
-- 决定：待核实
-- 核实依据：仅在 CI 分片出现过一次 `OperationalError('database is locked')` 且干净 dev 单文件 14/14 通过。`tests/daemon/delivery/custody/coordinator/completion/test_completion.py:616-636` 仍未变动（断言失败跳过第 621/636 行清理会连带遗留 3 个 SQLite fd），但数据库锁竞争的主因与产品影响均未确认。缺少并发分片下的 SQLite 持锁方与超时现场，需在复现时采集锁持有线程与提交时序核实。
+- 决定：锁错误已修复（unreleased (dev)）；线程超时原因待查
+- 核实依据：新增错误注入测试和真实 `message.reply` handler 测试均先在旧实现上失败，修复后通过。回执读取中的 `sqlite3.Error` 和 `OSError` 在原有约 0.5 秒 handoff grace 内按“尚未有答案”处理，最终仍抛出原始 `InboxAuthorityTimeout`，异常链不变。最后一次读取仍失败时，超时上会附注这个错误，`message.reply` 把它记入日志 `harness.reply.receipt_read_failed`。
 
-- 现象与影响。#790 `893e95a10e223763f01c2c46b0ec69b6b9b3cbb9` 的 CI 运行 `49049197237` 首次执行 pytest (4) 作业 `150873886377` 时，`tests/daemon/delivery/custody/coordinator/completion/test_completion.py::test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io` 第 616 行期望 `InboxAuthorityTimeout`，实际收到 `OperationalError('database is locked')`，导致分片失败。
-- 清理现场。断言中断后未执行第 621 行的 `client.release.set()` 和第 636 行的 `_close`。`tests/conftest.py:621` 随后报告 `inbox.sqlite3`、`inbox.sqlite3-wal` 和 `inbox.sqlite3-shm` 各有一个文件描述符仍打开。尚未确定锁竞争的触发条件、是否存在独立的资源泄漏或实际产品影响。
-- 对照。2026-12-13 在干净 dev `e3f1b6f9b2657133123ba34b47cfbbe0206b5c3d` 上使用隔离的 Linux home 和临时目录，以 `umask 0022` 运行 `uv run pytest tests/daemon/delivery/custody/coordinator/completion/test_completion.py`，14 项全部通过，JUnit 包含上述用例。该文件和 `tests/conftest.py` 与 #790 一致。单文件运行未复现 CI 分片的并发环境。
-- 原规避与决定。保留原超时、断言和文件描述符检查。出现相同失败时保存首次作业日志，单跑上述文件核对，再重跑失败作业一次。由消息投递托管模块负责人跟进重启时的数据库访问和异常路径清理，本次仅登记。
+- 现象与影响。#790 的运行 `49049197237`、作业 `150873886377` 中，回复超时路径把 `OperationalError` 直接交给调用方，未返回预期的 `InboxAuthorityTimeout`。#1956 的运行 `50985525514`、作业 `157417944868` 中，`test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io` 在第 614/615 行的 `join(1.0)` 后线程仍在运行，断言失败后的清理报告 `inbox.sqlite3`、WAL 和 SHM 共 4 个文件描述符仍打开，其中 `inbox.sqlite3` 有两个。第一项症状已修复并有回归测试。第二项只改了测试：放宽与被测行为无关的等待，并保证失败时也完成清理，线程为何没有按时结束仍未查明。
+- 原因边界。#790 的直接原因已知，是回执只读抛出的 `sqlite3.OperationalError` 未被回复 handoff 循环捕获。#1956 的测试线程为何在该次 CI 运行中超过 `join(1.0)` 仍 UNKNOWN，未找到具体持锁方或调度时序。重启重试测试现在用 finalizer 释放 reply、等待 caller 退出并关闭 coordinator，即使断言失败也完成清理。
+- 已证明。一次读取失败后读到回执、持续读取失败直到 grace 结束，以及真实 `message.reply` handler 的锁错误路径均通过。handler 首次返回 `REPLY_SETTLEMENT_PENDING` 且 `retryable=true`，问题保持 pending，重试加入同一回执，native client 恰好发送一次。未修改：原消息已被后台确认后再次重试时，`message.reply` 会先读一次回执；这次读取遇到数据库错误，仍直接报错。它发生在提交之前，不会重复发送。
+- SQLite 现场。手工实验中，真实第二连接持有 `BEGIN EXCLUSIVE` 时，当前数据库为 WAL 模式，只读连接继续读取，没有产生锁错误。因此这个实验无法复现锁阻塞读，原 CI 的持锁方和具体竞争时序仍 UNKNOWN。
 
 ## KP-443 Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列
 
