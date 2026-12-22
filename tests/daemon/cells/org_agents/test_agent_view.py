@@ -75,7 +75,7 @@ def view(tmp_path: Path) -> Iterator[View]:
     space = Space(tmp_path / "cells.sqlite3")
     space.store(space.cell(OWNER, BOB, EVE))
     yield View(space)
-    space.cache.close()
+    space.close()
 
 
 def test_nothing_is_known_before_the_first_scan(view: View) -> None:

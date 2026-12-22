@@ -88,3 +88,4 @@ def test_cell_runtime_pass_isolates_the_org_agent_view(tmp_path, monkeypatch, fa
             assert member_agents.chat_directory_for_app(app)["targets"][0]["displayName"] == "helper"
     finally:
         runtime.close()
+        space.close()

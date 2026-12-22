@@ -52,6 +52,11 @@ class Space:
     def fresh(self) -> OrgBindings:
         return OrgBindings(self.bob.fs, identity_for(BOB, ISSUER), self.cache)
 
+    def close(self) -> None:
+        self.cache.close()
+        for node in (self.owner, self.bob):
+            node.close()
+
     def restart(self) -> None:
         self.cache.close()
         self.cache = CellCache(self.database)
@@ -97,7 +102,7 @@ class Space:
 def space(tmp_path: Path) -> Iterator[Space]:
     made = Space(tmp_path / "cells.sqlite3")
     yield made
-    made.cache.close()
+    made.close()
 
 
 def test_the_owners_org_cell_names_each_writer(space: Space) -> None:
