@@ -12,6 +12,7 @@ from mobe.kernel import canonical_user_uri
 from tests.daemon.conversations.group_sharing.test_admission_authority import service as service
 from tests.daemon.conversations.reception.test_reception_dialog import dialog as dialog
 from tests.daemon.conversations.reception.test_reception_scope import reception as reception
+from tests.daemon.conversations.reception.test_reception_scope import scoped_directory as scoped_directory
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 
@@ -185,4 +186,16 @@ def test_two_views_cannot_both_claim_the_same_rendered_reply(applicant):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert len(list(filter(bool, pool.map(attempt, range(2))))) == 1
+    assert not a.d.s.review() and not a.d.s.delivered
+
+
+def test_a_missing_applicant_listing_does_not_hide_a_verified_receptionist(applicant, scoped_directory):
+    a = applicant
+    s = scoped_directory
+    s.install(a.app, a.d.route)
+    result = a.say("请拉我进release")
+    assert result["phase"] == "offered"
+    s.current[0] = None
+    with pytest.raises(PermissionError):
+        a.displayed(result)
     assert not a.d.s.review() and not a.d.s.delivered

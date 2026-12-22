@@ -32,7 +32,9 @@ export function selectedOrg(
   const target = targets[0];
   const orgs = target.orgs ?? [];
   const org = selected ?? (orgs.length === 1 ? orgs[0] : undefined);
-  if (!org || !orgs.includes(org) || directory.orgAgentDirectoryStatus?.[org] !== 'ok'
+  if (!org) return;
+  const status = directory.orgAgentDirectoryStatus?.[org];
+  if (!orgs.includes(org) || (status !== 'ok' && status !== 'partial')
     || !directory.orgs?.some(row => row.id === org && row.lifecycle === 'active')) return;
   const rows = directory.orgAgentDirectory?.[org]?.filter(row => row.chatTargetId === peer);
   const [, owner, device, id] = peer.split(':');

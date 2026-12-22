@@ -234,3 +234,90 @@ def test_only_the_bound_running_entry_counts_as_the_registered_agent(service, na
     data["actor"] = name
     snapshot.source_stale = True
     assert not scope.online(app, address)
+
+
+@pytest.fixture
+def scoped_directory(reception, monkeypatch):
+    from mobe.core.domain.cells.org_agents import AgentCell, SpaceAgents, SpaceBinding
+
+    r = reception
+    owner = canonical_user_uri(r.route.local["owner"])
+    uid = canonical_user_uri(r.route.local["uid"])
+    peer = canonical_user_uri(r.route.peer["owner"])
+    aid = r.targets[0]["agentId"]
+    space = r.route.view["spaceId"]
+    cell = SimpleNamespace(authority=uid, retired=False, params={},
+                           members=[SimpleNamespace(role="harness", ref=r.address)])
+    entry = AgentCell(aid, owner, cell, False)
+    view = SpaceAgents(SpaceBinding({uid: owner}, "verified"), (entry,), unverified=1,
+                       incomplete_writers=frozenset({peer}))
+    current = [view]
+    r.directory["orgDirectoryStatus"][r.route.org] = "partial"
+
+    def install(app, route):
+        runtime = SimpleNamespace(org_agents=lambda value: current[0] if value == space else None)
+        monkeypatch.setattr(app, "current_cell_runtime", lambda: runtime, raising=False)
+        orgfs = app._require_orgfs_runtime()
+        active = SimpleNamespace(holders_online=(route.peer["deviceId"],))
+        proxy = SimpleNamespace(facade=orgfs.facade, status=lambda value: active if value == space else None)
+        monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: proxy)
+        return active
+
+    online = install(r.app, r.route)
+    return SimpleNamespace(**locals())
+
+
+def test_a_partial_directory_requires_the_exact_publisher(scoped_directory):
+    s = scoped_directory
+    s.r.configure()
+    assert s.r.resolve().root == s.r.s.root
+    s.current[0] = replace(s.view, incomplete_writers=frozenset({s.owner}))
+    with pytest.raises(PermissionError):
+        s.r.resolve()
+    assert not s.r.s.review()
+
+
+@pytest.mark.parametrize("case", [
+    "unavailable", "missing", "failed", "carried", "owner-incomplete", "unknown-writer", "unrelated-cell",
+    "no-cell", "other-writer", "other-uid", "retired", "collision", "unbound", "device", "inventory-only", "not-online", "changed",
+])
+def test_partial_listing_alone_never_establishes_the_target(scoped_directory, case, monkeypatch):
+    s = scoped_directory
+    if case == "unavailable":
+        s.r.directory["orgDirectoryStatus"][s.r.route.org] = "unavailable"
+    if case == "missing":
+        s.current[0] = None
+    if case == "failed":
+        s.current[0] = replace(s.view, failed=True)
+    if case == "carried":
+        s.current[0] = replace(s.view, binding=replace(s.view.binding, state="carried"))
+    if case in {"owner-incomplete", "unknown-writer"}:
+        s.current[0] = replace(s.view, incomplete_writers=frozenset({None if case == "unknown-writer" else s.owner}))
+    if case == "unrelated-cell":
+        s.current[0] = replace(s.view, cells=(replace(s.entry, agent_id="a." + "f" * 26),))
+    if case == "no-cell":
+        s.current[0] = replace(s.view, cells=())
+    if case == "other-writer":
+        s.current[0] = replace(s.view, cells=(replace(s.entry, writer=s.peer),))
+    if case == "other-uid":
+        s.cell.authority = "user:u.ou_" + "9" * 32
+    if case == "retired":
+        s.cell.retired = True
+    if case == "collision":
+        s.current[0] = replace(s.view, ambiguous=frozenset({s.aid}))
+    if case == "unbound":
+        s.current[0] = replace(s.view, binding=replace(s.view.binding, writers={}))
+    if case == "device":
+        s.cell.members[0].ref = s.r.address.replace(s.r.app.node_id, "unrelated")
+    if case == "inventory-only":
+        s.cell.members.clear()
+    if case == "not-online":
+        s.online.holders_online = ()
+    if case == "changed":
+        def read():
+            s.current[0] = replace(s.view, cells=())
+            return s.r.directory
+        monkeypatch.setattr(s.r.app, "_published_chat_directory", read)
+    with pytest.raises(PermissionError):
+        s.r.configure()
+    assert not s.r.s.review() and not s.r.s.delivered
