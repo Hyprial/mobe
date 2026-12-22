@@ -280,7 +280,7 @@
 | KP-446 | 转发监督器关闭时，重启定时器可能向已关闭的状态单元提交请求 | 保留线程警告，待排查关闭竞态；核实 2026-12-14 |
 | KP-447 | GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用 | 待测（2026-12-13）。新旧版本各单跑 5 次均通过，保留断言并记录调用时序；核实 2026-12-14 |
 | KP-448 | OrgFS 创建空间的通告丢失后，读者加入未能恢复 | 已修复（本地焦点验证 2026-12-19；待 CI 与新组织实机复验） |
-| KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 待修（2026-12-13）。由卡片 `af23508b` 跟踪；核实 2026-12-14 |
+| KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 修复中（2026-12-22）。由卡片 `af23508b` 跟踪 |
 | KP-450 | Tailnet 快速合入后，架构评审可能没有对应 PR 头的结论 | 按提交核对分片与评审，缺失结论保留 UNKNOWN；核实 2026-12-14 |
 | KP-451 | 归档的 v8 演练 #826 有 21 个 pytest 用例失败 | 已修复（unreleased (dev)，#846、#851） |
 | KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待核实 |
@@ -5078,8 +5078,8 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-449 PAC 旧投递扫描可能漏掉排在共享表积压之后的有效投递
 
-- 决定：待修（2026-12-13）。由卡片 `af23508b` 跟踪；核实 2026-12-14
-- 核实依据：`src/mobe/core/domain/pac/graphs/authority/__init__.py:894-915` 先取 128 行再按通道过滤。若前 128 行均属其他通道，本轮看不到后续匹配项。
+- 决定：修复中（2026-12-22）。由卡片 `af23508b` 跟踪
+- 核实依据：`src/mobe/core/domain/pac/graphs/authority/__init__.py` 中的 `_scan_deliveries` 已将 workflow 图排除、已关闭图仅保留 `actor_alert`、缺失图排除以及 `flag_events` / `plan_json($.graphId)` 解析下推到 SQL 并在 `LIMIT 128` 前过滤；`tests/daemon/scaling/test_pac_process_cost_contracts.py::test_legacy_delivery_scan_returns_row_after_dead_prefix` 已移除严格 XFAIL，并移除 `tests/tooling/architecture/performance/test_whole_store_work.py` 中的 `_scan_deliveries` R3 例外。
 
 - 现象与影响。`src/mobe/core/domain/pac/graphs/authority/__init__.py:894–920` 中的 `_scan_deliveries` 先按顺序截取 128 行，再排除由工作流处理的记录。若前面排满无效记录，多次扫描仍可能取不到后面的有效投递。
 - 依据。`tests/daemon/scaling/test_pac_process_cost_contracts.py::test_legacy_delivery_scan_returns_row_after_dead_prefix` 比较前置 40 行和 160 行的场景。#823 运行 `49110301683`、#830 运行 `49112503677` 的 pytest (4) 均记录原有严格 XFAIL。
