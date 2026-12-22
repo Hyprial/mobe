@@ -442,12 +442,13 @@ describe('AgentEditView', () => {
 
   it.each([
     ['gateway-timeout', '模型网关未及时响应'],
-    ['authorization-rejected', 'Magpie 拒绝了 mobe 的管理密钥'],
+    ['authorization-rejected', 'Magpie 拒绝了访问请求，请核对本机网关的访问权限'],
+    ['management-unavailable', '无法核对 Magpie 管理密钥，请检查本机的管理授权'],
     ['gateway-offline', '模型网关没有运行'],
     ['directory-invalid', '模型网关返回的目录格式无法识别'],
     ['unknown', '模型服务返回了未登记的错误'],
   ])('names the daemon reason %s and retries the same read', async (reason, text) => {
-    const refusal = new DomainError('SERVICE_UNAVAILABLE', 'unavailable', { reason }, diagnostics);
+    const refusal = new DomainError('SERVICE_UNAVAILABLE', 'private diagnostic', { reason }, diagnostics);
     const readModelChoices = vi.fn().mockRejectedValueOnce(refusal)
       .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }], partial: true });
     inShell(<AgentEditView model={model({
@@ -456,7 +457,11 @@ describe('AgentEditView', () => {
     })} actions={actions({ onSetModel: vi.fn(), readModelChoices })} />);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent(`模型目录读取失败：${text}（${reason}）。`);
+    const alert = await dialog.findByRole('alert');
+    expect(alert).toHaveTextContent(`模型目录读取失败：${text}（${reason}）。`);
+    expect(alert).not.toHaveTextContent('private diagnostic');
+    if (reason === 'authorization-rejected') expect(alert).not.toHaveTextContent('管理密钥');
+    expect(readModelChoices).toHaveBeenCalledTimes(1);
     fireEvent.click(dialog.getByRole('button', { name: '重试' }));
     expect(await dialog.findByText('group/new')).toBeVisible();
     expect(dialog.getByText('部分服务商或模型的数据格式不符，已跳过。')).toBeVisible();
