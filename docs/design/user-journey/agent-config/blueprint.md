@@ -231,11 +231,11 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 | AC-G7 | 换入口只能写 cell JSON | `mobe agent entry set <Agent> <harness 名>` |
 | AC-G8 | 删除前没有预览 | `mobe agent destroy --dry-run` |
 | AC-G9 | 没有按账号检查状态的命令 | `mobe provider check [<服务商>]` |
-| AC-G10 | 没有启用与停用账号的命令 | `mobe provider enable\|disable` |
+| AC-G10 | 没有启用与停用账号的命令 | `mobe provider enable\|disable`，见[设计](../../provider-account-impact-2026-12-22.md) |
 | AC-G11 | 没有按主 Agent 标记找到 mobe 的写法 | 本线做 `mobe agent list --main`（`agent.list` 行的 `main`）。**仍是缺口**：`main` 作为 Agent 选择符不做（会改变名为 main 的已有 Agent），作为后续可选项 |
 | AC-G12 | 没有重置命令；`destroy` 不识别主 Agent | `mobe agent reset <名字>`（经 `agent.reset.preview` / `agent.reset`，任何普通 Agent 可用）；`destroy` 对主 Agent 返回 `MAIN_AGENT_UNDELETABLE` |
 | AC-G14 | mobe 完成操作后不能让 GUI 打开指定对象或页面 | 新增，供 AC-5、AC-16 使用 |
-| AC-G15 | 删除或停用账号前不能列出受影响的 Agent | daemon 提供预览，GUI 与 CLI 共用 |
+| AC-G15 | 删除或停用账号前不能列出受影响的 Agent | daemon 提供预览，GUI 与 CLI 共用，见[设计](../../provider-account-impact-2026-12-22.md) |
 | AC-N1 | CLI 用 `--member`，GUI 用「附加 harness」 | 帮助文本写「附加 harness 的名字」，新命令用 `harness` |
 | AC-N2 | `agent start` 的参数叫 `harness_kind`，`agent create` 叫 `--preferred-harness` | 帮助文本统一说「harness」 |
 | AC-N3 | `agent create --provider/--model` 只是偏好 | 帮助文本说明模型以 `agent model configure` 为准 |
