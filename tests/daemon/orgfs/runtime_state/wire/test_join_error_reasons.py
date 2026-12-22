@@ -1,8 +1,9 @@
 """A join that fails tells the client why, through every request that joins.
 
 ``fs.join`` is real, over the fake network; only the holder's answer or the
-join lock is prepared.  The error then takes the way of the request: the org
-handler, for ``org.request`` and account invitations the mailbox port, and
+join lock is prepared for OrgFS failures.  Network failures are injected at
+the join step.  The error then takes the way of the request: the org handler,
+for ``org.request`` and account invitations the mailbox port, and
 ``METHOD_REGISTRY.invoke``, which folds an error that does not match its
 declaration into ``DAEMON_ERROR``.
 """
@@ -20,6 +21,7 @@ import pytest
 from mobe.core.app.daemon_wiring.onboarding import org_mailbox
 from mobe.core.domain.cells.kinds.org.network import ipc
 from mobe.core.domain.cells.kinds.org.network.request import invitations
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import sync
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode_error
@@ -122,6 +124,28 @@ def test_an_org_join_names_the_reason(app, monkeypatch, failing_join, route: str
     assert refused.value.code == REASONS[reason]
     if reason == "lock-timeout":
         assert refused.value.data["budgetSeconds"] == 0.05
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        pytest.param("org.join", {"link": "link"}, id="ordinary-link"),
+        pytest.param("org.join", {"link": "account"}, id="account-invitation"),
+        pytest.param("org.request", {"address": "mobe-org:v2:address"}, id="membership-request"),
+    ],
+)
+def test_join_preserves_authority_unreachable_without_data(app, monkeypatch, method, params) -> None:
+    def fail_join(_app, _link):
+        raise OrgNetworkError(
+            "AUTHORITY_UNREACHABLE", "authority did not respond", details={"phase": "redeem"},
+        )
+
+    monkeypatch.setattr(ipc, "_join_and_settle", fail_join)
+    monkeypatch.setattr(invitations, "is_account_invitation", lambda link: link == "account")
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, method, params)
+    assert refused.value.code == "AUTHORITY_UNREACHABLE"
+    assert refused.value.data is None
 
 
 @pytest.mark.parametrize("failing_join", REASONS, indirect=True)
