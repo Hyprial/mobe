@@ -23,12 +23,12 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.domain.cells.runtime import CellCache, CellRuntime
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
 from mobe.identity import org_space_name
 
 ORG = "group-acme"
@@ -109,7 +109,11 @@ MALLORY = authority_for("user:mallory")
 
 
 def org_fs(author: str = "user:alice") -> tuple[LocalOrgFs, str]:
-    fs = LocalOrgFs(author=author, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
+    fs = LocalOrgFs(
+        author=author,
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+        path_rules=CELL_PATH_RULES,
+    )
     space = fs.create_space(org_space_name(ORG))
     return fs, space.space_id
 
@@ -120,7 +124,7 @@ def write_as_older_release(
     """Write as *author* from a release without the write rules for ``cells/``."""
 
     fs.author, previous = author, fs.author
-    rules, policy.CELLS_DIR = policy.CELLS_DIR, "none"
+    rules, fs._path_rules = fs._path_rules, None
     try:
         parent = path.rpartition("/")[0]
         for depth in range(1, parent.count("/") + 2):
@@ -132,7 +136,7 @@ def write_as_older_release(
         fs.write_text(space, path, text, **options)
     finally:
         fs.author = previous
-        policy.CELLS_DIR = rules
+        fs._path_rules = rules
 
 
 def runtime(

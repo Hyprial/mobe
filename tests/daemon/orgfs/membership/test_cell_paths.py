@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mobe.core.domain.cells.runtime.layout import CELLS_ROOT, cell_id_from_filename, kind_directory
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
+from mobe.core.domain.cells.runtime.layout import cell_id_from_filename
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
 from mobe.kernel import mint_cell_id
 
 from tests.daemon.orgfs.coordinator.support import OWNER, Cluster, Node, clone_node
@@ -24,17 +25,17 @@ class Space:
     """An org directory space with cell documents of its owner and of bob."""
 
     def __init__(self) -> None:
-        self.owner = Node(OWNER, "owner")
+        self.owner = Node(OWNER, "owner", path_rules=CELL_PATH_RULES)
         self.id = self.owner.fs.create_space("group-acme").space_id
         for member in (BOB, EVE):
             self.owner.fs.invite(self.id, member, "rw")
         for directory in ("cells", "cells/org", "cells/agent"):
             self.owner.fs.mkdir(self.id, directory)
         self.owner.fs.write_text(self.id, ORG_DOCUMENT, "{}", create_only=True)
-        self.bob = clone_node(self.owner, self.id, BOB, "bob")
+        self.bob = clone_node(self.owner, self.id, BOB, "bob", path_rules=CELL_PATH_RULES)
         self.bob.fs.mkdir(self.id, "cells/agent/bob")
         self.bob.fs.write_text(self.id, AGENT_DOCUMENT, "{}", create_only=True)
-        self.eve = clone_node(self.bob, self.id, EVE, "eve")
+        self.eve = clone_node(self.bob, self.id, EVE, "eve", path_rules=CELL_PATH_RULES)
         self.eve.fs.write_text(self.id, "note.json", "{}", create_only=True)
         self.cluster = Cluster(self.id, [self.owner, self.bob, self.eve])
         self.cluster.settle()
@@ -142,13 +143,13 @@ def test_the_shared_directories_stay(space: Space, path: str, who: str, change: 
 
 @pytest.mark.parametrize("path", ["cells", "cells/agent", "cells/org"])
 def test_only_the_space_owner_removes_an_empty_double(keep: Callable[[Node], Node], path: str) -> None:
-    owner = keep(Node(OWNER, "owner"))
+    owner = keep(Node(OWNER, "owner", path_rules=CELL_PATH_RULES))
     space = owner.fs.create_space("group-acme").space_id
     owner.fs.invite(space, EVE, "rw")
     parent, _, name = path.rpartition("/")
     if parent:
         owner.fs.mkdir(space, parent)
-    eve = keep(clone_node(owner, space, EVE, "eve"))
+    eve = keep(clone_node(owner, space, EVE, "eve", path_rules=CELL_PATH_RULES))
     cluster = Cluster(space, [owner, eve])
     for node in (owner, eve):
         node.fs.mkdir(space, path)
@@ -172,13 +173,20 @@ def test_only_the_space_owner_removes_an_empty_double(keep: Callable[[Node], Nod
 
 
 def test_other_spaces_have_no_cell_rules(keep: Callable[[Node], Node]) -> None:
-    owner = keep(Node(OWNER, "owner"))
+    owner = keep(Node(OWNER, "owner", path_rules=CELL_PATH_RULES))
     space = owner.fs.create_space("notes").space_id
     owner.fs.mkdir(space, "cells")
     owner.fs.move(space, "cells", "elsewhere")
 
 
-def test_the_rule_and_the_layout_name_the_same_directories() -> None:
-    assert policy.CELLS_DIR == CELLS_ROOT
-    assert policy.shared_cell_directory(kind_directory("agent"))
-    assert policy.shared_cell_directory(kind_directory("org"))
+def test_storage_adapter_holds_no_cell_paths() -> None:
+    storage_root = Path(__file__).resolve().parents[4] / "src/mobe/core/edge/adapters/storage"
+    files = sorted(storage_root.rglob("*.py"))
+    assert files
+    hits = [
+        f"{path.relative_to(storage_root)}:{number}"
+        for path in files
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "cells/agent" in line or "cells/org" in line
+    ]
+    assert hits == [], hits

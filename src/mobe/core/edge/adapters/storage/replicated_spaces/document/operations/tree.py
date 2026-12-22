@@ -6,10 +6,10 @@
 #   id encodes (node, then old parent, then new parent).  It was a bare
 #   ``not-a-member``.  The refusal itself stays: protected ids are derived
 #   from the path, so a renamed or moved row would no longer match its id.
-# - #1747, #1689: nobody moves, renames or removes ``cells``, ``cells/agent`` or
-#   ``cells/org`` in an org directory space, because the write rules for the
-#   documents below read their path.  Two devices can create the same directory
-#   before they sync; the space owner may then remove the empty one.
+# - #1747, #1689: nobody moves, renames or removes a shared directory named by
+#   ``path_rules.shared`` in an org directory space, because path-based write
+#   rules depend on its path.  Two devices can create the same directory before
+#   they sync; the space owner may then remove the empty one.
 from __future__ import annotations
 
 
@@ -29,7 +29,6 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node, _Space, _facade_locked
-from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import shared_cell_directory
 
 class FacadeTreeHistory:
     """Responsibility methods on the sole LocalOrgFs state host.
@@ -74,7 +73,7 @@ class FacadeTreeHistory:
             )
         old_parent = node.parent
         if org_from_space_name(space.info.name) is not None:
-            if shared_cell_directory(old_path):
+            if self._path_rules is not None and self._path_rules.shared(old_path):
                 raise OrgFsError(
                     "protected-path", {"message": f"protected path: {old_path}", "path": old_path}
                 )
@@ -123,10 +122,14 @@ class FacadeTreeHistory:
 
 
     def _check_shared_directory_removal(self, space: _Space, node: _Node) -> None:
-        """Only the space owner removes ``cells`` or a kind's directory, and only an empty double."""
+        """Only the space owner removes a shared directory, and only an empty double."""
 
         path = self._path(space, node.node_id)
-        if org_from_space_name(space.info.name) is None or not shared_cell_directory(path):
+        if (
+            org_from_space_name(space.info.name) is None
+            or self._path_rules is None
+            or not self._path_rules.shared(path)
+        ):
             return
         rows = [row for row in space.nodes.values() if not row.deleted and row.node_id != node.node_id]
         double = any(self._path(space, row.node_id) == path for row in rows if row.name == node.name)

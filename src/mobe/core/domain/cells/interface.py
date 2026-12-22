@@ -19,6 +19,7 @@ from .runtime.agents import (
     is_user_agent_cell, owned_harness_members, refuse_external_launch,
     refuse_foreign_owner_launch, require_agent_cell,
 )
+from .runtime.layout import CELL_PATH_RULES
 from .user_agent.admin import refuse_user_agent_method
 from .user_agent.local_target import canonical_user_end
 from .user_agent.naming import (
@@ -34,6 +35,7 @@ __all__ = [
     "CELL_MEMBER_ENSURE",
     "CELL_MEMBER_POLICY_APPLY",
     "CELL_MEMBER_STOP",
+    "CELL_PATH_RULES",
     "CellDispatchEnvelope",
     "CellDocuments",
     "CellRuntimeUnavailable",

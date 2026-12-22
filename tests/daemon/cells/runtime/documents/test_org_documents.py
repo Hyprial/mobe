@@ -19,11 +19,11 @@ import pytest
 
 from mobe.core.app.composition.cells.documents import sole_authority
 from mobe.core.domain.cells.documents import CellDocuments
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
 from mobe.core.runtime.ports import TailnetError
 from mobe.kernel import mint_cell_id
 
@@ -38,7 +38,7 @@ class Org:
     """An owner node with a cell runtime, plus one other member's node."""
 
     def __init__(self, tmp_path: Path, *, second_device: bool = False) -> None:
-        self.owner = Node(OWNER, "owner-a")
+        self.owner = Node(OWNER, "owner-a", path_rules=CELL_PATH_RULES)
         self.space = self.owner.fs.create_space(f"{ORG}").space_id
         self.owner.fs.invite(self.space, MEMBER, "rw")
         self.owner.fs.mkdir(self.space, "directory")
@@ -49,11 +49,11 @@ class Org:
         self.cell = self.cells.ensure(self.spec())
         self.cells.run_once()
         self.path = f"cells/org/{self.cell.cell_id}.json"
-        self.member = clone_node(self.owner, self.space, MEMBER, "member")
+        self.member = clone_node(self.owner, self.space, MEMBER, "member", path_rules=CELL_PATH_RULES)
         nodes = [self.owner, self.member]
         self.second: Node | None = None
         if second_device:
-            self.second = clone_node(self.owner, self.space, OWNER, "owner-b")
+            self.second = clone_node(self.owner, self.space, OWNER, "owner-b", path_rules=CELL_PATH_RULES)
             self.other_cells, self.other_log = self.start(self.second, tmp_path / "b.sqlite3")
             self.other_cells.run_once()
             nodes.append(self.second)
@@ -119,7 +119,8 @@ class Org:
         """Run *change* as a release that has no rules for ``cells/``."""
 
         with monkeypatch.context() as patch:
-            patch.setattr(policy, "CELLS_DIR", "none")
+            for node in self.cluster.nodes.values():
+                patch.setattr(node.fs, "_path_rules", None)
             change()
         self.cluster.settle()
 

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.documents import CellDocuments
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding
 from mobe.core.domain.cells.ports import CellSpec
@@ -32,7 +33,7 @@ class Team:
     def __init__(self, tmp_path: Path) -> None:
         self.tmp_path = tmp_path
         self.now = 0.0
-        self.owner = Node(OWNER, "owner")
+        self.owner = Node(OWNER, "owner", path_rules=CELL_PATH_RULES)
         self.space = self.owner.fs.create_space(ORG).space_id
         for member in (BOB, EVE):
             self.owner.fs.invite(self.space, member, "rw")
@@ -49,7 +50,7 @@ class Team:
             node.close()
 
     def join(self, author: str, name: str) -> Node:
-        node = clone_node(self.owner, self.space, author, name)
+        node = clone_node(self.owner, self.space, author, name, path_rules=CELL_PATH_RULES)
         self.nodes.append(node)
         self.cluster = Cluster(self.space, self.nodes)
         return node
@@ -254,12 +255,10 @@ def test_a_repair_that_stopped_halfway_is_finished(
 def test_the_owner_writes_a_removed_document_again(
     team: Team, monkeypatch: pytest.MonkeyPatch, removed: str
 ) -> None:
-    from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
-
     cell = team.cells.ensure(SPEC)
     team.settle()
     with monkeypatch.context() as patch:
-        patch.setattr(policy, "CELLS_DIR", "none")
+        patch.setattr(team.eve.fs, "_path_rules", None)
         team.eve.fs.remove(team.space, current(cell) if removed == "document" else removed)
     team.cluster.settle()
     assert team.places() == []

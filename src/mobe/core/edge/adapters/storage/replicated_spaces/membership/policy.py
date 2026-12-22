@@ -33,17 +33,6 @@
 # - OrgFS admission section roots (2026-12-07): the declarable section roots
 #   come from the kernel's ``DECLARABLE_SECTION_ROOTS``, their only
 #   definition, so this adapter reaches no domain module for them.
-# - #1747, #1689: below ``cells/org`` only the space owner writes, and at and
-#   below ``cells/agent/<owner>`` only that owner.  A third segment that is a
-#   cell file name is the layout older releases write; it names no owner and
-#   stays open.  ``cells``, ``cells/agent`` and ``cells/org`` belong to nobody:
-#   any member may create them, nobody moves or removes them, except that the
-#   space owner removes an empty one while another has the same path.
-# - These rules read the path and ask for no derived node id: existing org cell
-#   documents have ordinary ids, and v0.5.6.2 refuses derived ids there.  They
-#   are not applied to arriving updates: a release without them may still send
-#   such a row, and refusing it would hold back every later tree change that
-#   builds on it.
 """Member table helpers, protected-path policy and the local write check."""
 
 from __future__ import annotations
@@ -57,9 +46,8 @@ from pycrdt import Doc, Map
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import AdmissionView
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import DocKind
-from mobe.core.runtime.ports import SpaceProtectedDocument, SpaceProtectedSection
+from mobe.core.runtime.ports import PathRules, SpaceProtectedDocument, SpaceProtectedSection
 from mobe.kernel import DECLARABLE_SECTION_ROOTS as _DECLARABLE_SECTION_ROOTS
-from mobe.kernel import canonical_user_uri, is_cell_id_segment
 from mobe.identity import (
     org_from_space_name,
     parse_protected_directory_doc_id,
@@ -71,8 +59,6 @@ from mobe.identity import (
 )
 
 MEMBER_MODES = frozenset({"ro", "rw"})
-CELLS_DIR = "cells"
-_CELL_FILE_SUFFIX = ".json"
 _MEMBER_KEYS = frozenset({"mode", "addedBy", "addedAt"})
 _MEMBER_OPTIONAL_KEYS = frozenset({"sig", "removedAt"})
 SPACE_ROOT = "space"
@@ -265,6 +251,7 @@ class ProtectionPolicy:
         self, *, space_id: str, space_name: str | None, owner: str,
         documents: tuple[SpaceProtectedDocument, ...] = (),
         sections: tuple[SpaceProtectedSection, ...] = (),
+        path_rules: PathRules | None = None,
     ) -> None:
         self._declared_authors = {
             key: document.authors for document in documents for key in (document.path, document.doc_id)
@@ -276,6 +263,7 @@ class ProtectionPolicy:
         self.space_id = space_id
         self.space_name = space_name
         self.owner = owner
+        self.path_rules = path_rules
         self.enabled = (
             isinstance(space_name, str) and org_from_space_name(space_name) is not None
         )
@@ -285,6 +273,7 @@ class ProtectionPolicy:
         cls, view: AdmissionView, *, owner: str | None = None,
         documents: tuple[SpaceProtectedDocument, ...] = (),
         sections: tuple[SpaceProtectedSection, ...] = (),
+        path_rules: PathRules | None = None,
     ) -> "ProtectionPolicy":
         """The policy of the space described by ``view``."""
 
@@ -294,6 +283,7 @@ class ProtectionPolicy:
             owner=view.owner if owner is None else owner,
             documents=documents,
             sections=sections,
+            path_rules=path_rules,
         )
 
     def _invalid(self, where: str) -> ProtectedRule:
@@ -462,41 +452,15 @@ def local_write_error(
                 "protected-path",
                 {"message": f"protected path: {rule.where}", "path": rule.where},
             )
-    if policy.enabled:
+    if policy.enabled and policy.path_rules is not None:
         for path in write.paths:
-            if cell_path_writer(path, view.owner) not in (None, caller):
+            if policy.path_rules.writer(path, view.owner) not in (None, caller):
                 return OrgFsError(
                     "protected-path", {"message": f"protected path: {path}", "path": path}
                 )
     if write.permanent and caller != view.owner and caller != write.node_author:
         return OrgFsError("not-owner", {"user": caller})
     return None
-
-
-def cell_path_writer(path: str, space_owner: str) -> str | None:
-    """Who may write at *path* below ``cells/``; None where no rule names a writer."""
-
-    root, _, rest = path.partition("/")
-    kind, _, below = rest.partition("/")
-    owner = below.partition("/")[0]
-    if root != CELLS_DIR or not owner:
-        return None
-    if kind == "org":
-        return space_owner
-    if kind != "agent" or (
-        owner.endswith(_CELL_FILE_SUFFIX) and is_cell_id_segment(owner.removesuffix(_CELL_FILE_SUFFIX))
-    ):
-        return None
-    try:
-        return canonical_user_uri(owner)
-    except ValueError:
-        return ""
-
-
-def shared_cell_directory(path: str | None) -> bool:
-    """Whether *path* is a directory every member's cells depend on."""
-
-    return path in (CELLS_DIR, f"{CELLS_DIR}/agent", f"{CELLS_DIR}/org")
 
 
 def check_local_write(
