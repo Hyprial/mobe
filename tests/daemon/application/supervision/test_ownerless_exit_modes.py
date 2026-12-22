@@ -14,10 +14,12 @@ test is what happens to the process.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import textwrap
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +33,9 @@ from mobe.core.app.bootstrap.exit_independence import (
     process_exit_owned,
     release_exit_guards_for_logout,
 )
+
+from mobe.core.app.application.shutdown import _ShutdownMixin
+from mobe.kernel import Logger
 
 _EXIT_CODE_STUCK = 75
 
@@ -248,6 +253,29 @@ def test_a_tail_failure_is_also_reported_for_a_deliberate_stop() -> None:
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert "daemon.close.failed home-lease" in result.stdout
     assert "daemon.close.incomplete" in result.stdout
+
+
+def test_shutdown_tail_records_failures_after_the_async_logger_closes(tmp_path, actor_host) -> None:
+    logger = Logger.daemon(tmp_path, name="closed-writer", asynchronous=True, actor_host=actor_host)
+    logger.info("test.before_close")
+    assert logger.close(timeout=5)
+
+    def fail_home_lease() -> None:
+        raise RuntimeError("home lease still held")
+
+    app = SimpleNamespace(
+        node_id="closed-writer", _logger=logger,
+        _log_trace=logger.log, _close_home_lease=fail_home_lease,
+        _restore_signal_handlers=lambda _handlers: None,
+    )
+    errors = _ShutdownMixin._finish_shutdown_and_leave(app, None, owned=False)
+
+    assert len(errors) == 1
+    records = [json.loads(line) for line in logger.path.read_text().splitlines()]
+    by_event = {record["event"]: record for record in records}
+    assert by_event["daemon.close.failed"]["resource"] == "home-lease"
+    assert by_event["daemon.close.incomplete"]["detail"] == "close incomplete"
+    assert by_event["daemon.exiting"]["owned"] is False
 
 
 @pytest.mark.parametrize(("source", "failure"), [("home-ownership-lost", ""), ("signal", "serve"), ("ipc-shutdown", "startup")])

@@ -43,6 +43,7 @@ from mobe.core.app.shutdown.steps import (
     close_harnesses_before_agent_domains,
     close_result,
     close_shutdown_tail,
+    shutdown_tail_trace,
 )
 from mobe.core.app.application.onboarding.lifecycle.stop_reason import STOP_LOGOUT
 from mobe.core.app.configuration.identity import (
@@ -147,8 +148,10 @@ class _ShutdownMixin:
         if owned is None:
             owned = process_exit_owned(self)
 
+        log_trace = shutdown_tail_trace(self)
+
         def record_departure() -> None:
-            self._log_trace(
+            log_trace(
                 "info",
                 "daemon.exiting",
                 nodeId=self.node_id,
@@ -187,7 +190,7 @@ class _ShutdownMixin:
                 operation()
             except BaseException as error:
                 tail_incomplete = True
-                self._log_trace(
+                log_trace(
                     "warn", "daemon.close.failed", resource=resource,
                     errorType=type(error).__name__, error=str(error)[:500],
                 )
@@ -195,7 +198,7 @@ class _ShutdownMixin:
 
         def report_incomplete() -> None:
             if close_incomplete or tail_incomplete:
-                self._log_trace("warn", "daemon.close.incomplete", detail="close incomplete")
+                log_trace("warn", "daemon.close.incomplete", detail="close incomplete")
 
         def leave(code: int) -> None:
             if code != EXIT_CLEAN and not failed and exit_guards_wanted(self) and self.stop_policy.deliberate:

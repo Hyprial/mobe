@@ -260,10 +260,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "name the startup step that failed (daemon.start.failed carries the "
         "phase), not the cleanup noise after it"
     ),
-    "daemon.close.incomplete": (
-        "summarizes incomplete teardown after its per-step diagnostic events; "
-        "it is not the cause of a startup failure"
-    ),
     "daemon.exit.forced": (
         "the exit backstop fired because the process would not leave after "
         "teardown; it names a stall and points at a stack dump, not a startup "

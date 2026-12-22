@@ -10,9 +10,24 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
-from mobe.kernel import DAEMON_CLOSE_STEP_BUDGETS
+from mobe.kernel import DAEMON_CLOSE_STEP_BUDGETS, Logger
+
+
+def shutdown_tail_trace(application: Any) -> Callable[..., None]:
+    """Write final diagnostics to the daemon log after its async writer closes."""
+    logger = getattr(application, "_logger", None)
+    if not isinstance(logger, Logger):
+        return application._log_trace
+    tail_logger = Logger.daemon(logger.state_dir, name=logger.name, rotation_hook=logger.rotation_hook)
+
+    def trace(level: str, event: str, **fields: Any) -> None:
+        with suppress(OSError):
+            tail_logger.log(level, event, **fields)
+
+    return trace
 
 
 class ShutdownCloseSteps:
@@ -25,7 +40,7 @@ class ShutdownCloseSteps:
         final: bool,
         completed: set[str | tuple[str, int]] | None = None,
     ) -> None:
-        self._log_trace = log_trace
+        self.log_trace = log_trace
         self._final = final
         self._completed = completed
         self.errors: list[BaseException] = []
@@ -44,7 +59,7 @@ class ShutdownCloseSteps:
         key = resource if completion_key is None else completion_key
         if completed is not None and key in completed:
             return True
-        self._log_trace("info", "daemon.close.begin", resource=resource)
+        self.log_trace("info", "daemon.close.begin", resource=resource)
         started = time.monotonic()
         try:
             operation()
@@ -64,11 +79,11 @@ class ShutdownCloseSteps:
                     originalErrorType=type(original).__name__,
                     originalError=str(original)[:500],
                 )
-            self._log_trace("warn", "daemon.close.failed", **fields)
+            self.log_trace("warn", "daemon.close.failed", **fields)
             if preserve_dependencies and not self._final:
                 raise
             return False
-        self._log_trace(
+        self.log_trace(
             "info",
             "daemon.close.end",
             resource=resource,
@@ -79,7 +94,7 @@ class ShutdownCloseSteps:
         return True
 
     def retained(self, resource: str, message: str) -> None:
-        self._log_trace(
+        self.log_trace(
             "warn",
             "daemon.close.retained",
             resource=resource,
@@ -289,6 +304,7 @@ def close_shutdown_tail(
         "gateway-logger",
         "gateway log writer did not drain",
     )
+    steps.log_trace = shutdown_tail_trace(application)
     close_result(
         steps,
         lambda: application._logger.close(timeout=5.0),
