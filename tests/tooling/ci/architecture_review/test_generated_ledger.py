@@ -119,7 +119,7 @@ def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, v
     pull = {'base': {'ref': 'dev', 'sha': BASE}, 'head': {'sha': HEAD}, 'number': 1, 'title': 'Prune', 'body': ''}
     seen = []
 
-    def ask(_policy, content):
+    def ask(_policy, content, **_):
         payload = json.loads(content)
         if 'changes' in payload:
             seen.append((None, [json.loads(change)[1] for change in payload['changes']]))
