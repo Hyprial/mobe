@@ -89,7 +89,7 @@ mobe provider logout  PROVIDER (--key-id ID | --account-id ID) (--dry-run | [--i
 
 ## GUI
 
-停用和删除前显示同一份清单，数据只来自 `user.provider.impact`，写入时带回显示过的版本。这部分等 #1872 的启动许可规则定案后再接，复用那条线的组件。
+停用和删除前显示同一份清单，数据只来自 `user.provider.impact`，写入时带回显示过的版本。GUI 接入时沿用 [#1872 的启动许可规则](magpie-service-consent.md)。影响预览仍只使用已有的管理授权。
 
 ## 不在范围内
 

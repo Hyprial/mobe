@@ -1,6 +1,6 @@
 # Agent 配置：产品旅程
 
-当前状态：部分实现（#1702 对应主 Agent 首次接入与首答，其他场景见 #1468）。[12 月 21 日的裁定](../../../reference/decisions.md#d-main-agent-first-input)仅取代 AC-1 和 AC-4 中接入前先写问题的描述。AC-2、AC-3、AC-15 中[注册或启动 Magpie 前的确认](../../../reference/decisions.md#d-magpie-service-consent)已由负责人确认，尚未实现。
+当前状态：部分实现（#1702 对应主 Agent 首次接入与首答，其他场景见 #1468）。[12 月 21 日的裁定](../../../reference/decisions.md#d-main-agent-first-input)仅取代 AC-1 和 AC-4 中接入前先写问题的描述。AC-2、AC-3、AC-15 中[注册或启动 Magpie 前的确认](../../../reference/decisions.md#d-magpie-service-consent)由 #1865 实现，独立 macOS 签名版验收见 #1870。
 
 > **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，服务蓝图见 [blueprint.md](blueprint.md)。内容沿用 #1469 已定的事项，只改写法：主路径改为「告诉 mobe」。负责人核对后，其余旅程照此改写。
 
