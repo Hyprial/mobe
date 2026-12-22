@@ -186,6 +186,7 @@ type Engine struct {
 	Logf                 func(string, ...any)
 
 	serviceDialStartedForTest func(string)
+	slotOpenedForTest         func()
 }
 
 func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
