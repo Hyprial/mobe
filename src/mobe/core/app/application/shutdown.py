@@ -9,13 +9,13 @@
 from __future__ import annotations
 import os
 import signal
-from types import SimpleNamespace
 import sys
 import threading
 import time
 from collections.abc import Callable
-from types import FrameType
-from typing import Any, TYPE_CHECKING
+from contextlib import suppress
+from types import FrameType, SimpleNamespace
+from typing import Any
 from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
 )
@@ -28,6 +28,7 @@ from mobe.core.app.bootstrap.exit_independence import (
 )
 from mobe.core.app.processes.shutdown_stall  import (
     dump_live_threads,
+    guarantee_exit,
     live_thread_summary,
     stall_dump_path,
 )
@@ -44,8 +45,6 @@ from mobe.core.app.configuration.identity import (
 from mobe.kernel import (
     TARGET_KIND_HOST,
 )
-if TYPE_CHECKING:
-    pass
 
 _LOGOUT_TRANSPORT_TIMEOUT = 15.0
 _CLOSE_BUDGET_SECONDS = DAEMON_CLOSE_BUDGET_SECONDS
@@ -315,10 +314,10 @@ class _ShutdownMixin:
             # forced exit produces the same line, saying that the process did
             # not leave and never which thread kept it: a year of those logs
             # would not narrow the search by one thread.
-            try:
+            guarantee_exit(_EXIT_CODE_STUCK)
+            threads: list[str] = []
+            with suppress(BaseException):
                 threads = list(live_thread_summary())
-            except BaseException:  # noqa: BLE001 - a diagnostic must not block the exit
-                threads = []
             # Named in the record on purpose. A dump nobody can locate is the
             # same as no dump, and this one used to land in the daemon's
             # per-launch stderr capture -- which the restart that follows the
@@ -331,23 +330,23 @@ class _ShutdownMixin:
             # one more reason to stay. That is not theoretical; an earlier
             # revision resolved this eagerly and a caller without `state_dir`
             # left the backstop silently never firing.
-            try:
+            dump_path = None
+            with suppress(BaseException):
                 dump_path = stall_dump_path(self.state_dir)
-            except BaseException:  # noqa: BLE001 - see above
-                dump_path = None
-            self._log_trace(
-                "warn",
-                "daemon.exit.forced",
-                afterSeconds=budget,
-                threads=threads,
-                stackDump=str(dump_path) if dump_path is not None else None,
-                detail=(
-                    "shutdown deadline expired but the process did not exit; forcing "
-                    "so the connector fleet is not orphaned"
-                ),
-            )
+            with suppress(BaseException):
+                self._log_trace(
+                    "warn", "daemon.exit.forced",
+                    afterSeconds=budget,
+                    threads=threads,
+                    stackDump=str(dump_path) if dump_path is not None else None,
+                    detail=(
+                        "shutdown deadline expired but the process did not exit; forcing "
+                        "so the connector fleet is not orphaned"
+                    ),
+                )
             dump_live_threads(path=dump_path)
-            sys.stderr.flush()
+            with suppress(BaseException):
+                sys.stderr.flush()
             os._exit(_EXIT_CODE_STUCK)
 
         threading.Thread(
