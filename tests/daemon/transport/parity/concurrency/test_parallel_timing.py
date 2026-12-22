@@ -105,4 +105,3 @@ def test_four_queries_at_once_take_the_rust_transport_no_longer_than_the_python_
         f"{best['python']:.2f} s on the Python one (best of {ROUNDS}, bound "
         f"{BOUND:g} x); all rounds: {report}"
     )
-
