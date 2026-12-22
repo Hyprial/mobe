@@ -69,7 +69,9 @@ def test_a_release_dispatches_three_parts_and_records_a_complete_manifest(hub) -
     document = manifest(tmp_path)
     assert document["status"] == "complete" and document["failed"] == []
     assert document["version"] == f"0.5.6+g{sha[:7]}"
-    assert [row["platform"] for row in document["parts"]["clients"]["files"]] == ["macos", "windows", "linux", "android"]
+    assert [row["platform"] for row in document["parts"]["clients"]["files"]] == [
+        "macos", "windows", "linux", "linux", "android",
+    ]
     assert document["parts"]["ios"]["buildNumber"] == f"{document['parts']['ios']['runNumber']}.1"
     assert document["parts"]["wheels"]["sha256sums"] == hashlib.sha256(wheel_sums(sha)).hexdigest()
     found = outputs(tmp_path)
