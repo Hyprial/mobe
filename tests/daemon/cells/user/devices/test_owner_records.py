@@ -1,6 +1,6 @@
 """Owner device records over real isolated owner-home OrgFS spaces."""
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,6 +15,7 @@ from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsDeviceRecordStore
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.daemon.orgfs.mesh.replication.state_support import open_state_peers
 
 OWNER = CellIdentity("user:u.12345678-1234-4321-8123-123456789abc", "https://id.example", "user:alice", True)
@@ -69,7 +70,7 @@ class OwnerOperations:
 
 
 def test_reads_union_and_writes_only_the_lowest_private_space():
-    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     operations = OwnerOperations()
     records = operations.store(fs)
     assert records.registry().members() == ()
@@ -95,7 +96,7 @@ def test_reads_union_and_writes_only_the_lowest_private_space():
 
 
 def test_old_orgfs_device_file_reopens_and_new_writes_keep_its_bytes():
-    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     home = CellSpaces(fs).private_space(OWNER.writer)
     fs.write_text(home.space_id, LEGACY_NAME, LEGACY_EVENT, create_only=True)
     record = DeviceEvent.read(OWNER, json.loads(LEGACY_EVENT))
@@ -104,7 +105,7 @@ def test_old_orgfs_device_file_reopens_and_new_writes_keep_its_bytes():
     assert operations.store(fs).registry().signing_key(record.device, record.key_id) == record.public_key
     assert operations.store(fs).append(record.wire()) is False
 
-    new_fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    new_fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     assert operations.store(new_fs).append(record.wire())
     first, = CellSpaces(new_fs).home_spaces(OWNER.writer)
     node, = new_fs.listdir(first.space_id, "")
@@ -140,7 +141,7 @@ def test_domain_rechecks_home_membership_before_approving_a_projection():
 
 
 def test_concurrent_retry_and_stale_replay_do_not_revive_revoked_key():
-    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     operations = OwnerOperations()
     records = operations.store(fs)
     keys = crypto.generate()
@@ -165,7 +166,7 @@ def test_concurrent_retry_and_stale_replay_do_not_revive_revoked_key():
 
 @pytest.mark.parametrize("state", ["active", "revoked"])
 def test_signed_other_device_operation_needs_target_owner_approval_on_write_and_replica(state):
-    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     operations = OwnerOperations()
     records = operations.store(fs)
     other_keys = crypto.generate()
@@ -180,7 +181,7 @@ def test_signed_other_device_operation_needs_target_owner_approval_on_write_and_
         records.append(laptop.wire())
     assert fs.spaces() == ()
     operations.identity = OWNER
-    remote = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    remote = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     remote_operations = OwnerOperations()
     remote_operations.authorized.add(stolen_target)
     assert remote_operations.store(remote).append(stolen_target.wire())
@@ -193,7 +194,7 @@ def test_signed_other_device_operation_needs_target_owner_approval_on_write_and_
 
 
 def test_retries_and_replica_reads_check_snapshot_authors_path_and_content(monkeypatch):
-    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author=OWNER.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     operations = OwnerOperations()
     records = operations.store(fs)
     phone = event()

@@ -448,7 +448,7 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     }
     producers = {method: f"{WORKFLOW_PRODUCERS}.{name}" for method, name in producers.items()}
     producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + ".autoupdate_trigger"
-    producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin._ipc_down"
+    producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin.lifecycle_down"
     producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin.ps"
     producers["ping"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_ping"
     producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_shutdown"

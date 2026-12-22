@@ -128,12 +128,12 @@ _BOUNDARY_FUNCTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ),
     (
         "core/app/application/actors/agent_start/__init__.py",
-        "_ipc_agent_start",
+        "start_agent",
         frozenset({"DaemonRequestError"}),
     ),
     (
         "core/app/application/actors/lifecycle_ops.py",
-        "_ipc_down",
+        "lifecycle_down",
         frozenset({"DaemonRequestError"}),
     ),
     (
@@ -345,7 +345,7 @@ class _CodeFact:
 #: boundary.  Domain-step rejections keep only code and detail, so they carry
 #: no data; only the boundary-minted reservation-unknown error has data.
 _INVENTORY: tuple[_CodeFact, ...] = (
-    _CodeFact("INVALID_ARGUMENT", "lifecycle_ops._ipc_down/_lifecycle_spec; domain tails; S8 custody guards (cells.runtime.agents refuse_external_launch/refuse_reserved_capabilities)", "none"),
+    _CodeFact("INVALID_ARGUMENT", "lifecycle_ops.lifecycle_down/_lifecycle_spec; domain tails; S8 custody guards (cells.runtime.agents refuse_external_launch/refuse_reserved_capabilities)", "none"),
     _CodeFact("LIFECYCLE_MANAGER_UNAVAILABLE", "lifecycle_ops._run_lifecycle_operation", "none"),
     _CodeFact("SUBMIT_OUTCOME_UNKNOWN", "lifecycle_ops._run_lifecycle_operation", "{operationId}"),
     _CodeFact("DAEMON_START_FAILED", "lifecycle_ops._run_lifecycle_operation (admission refusal; code-less terminal result; code-less step failure)", "none"),
@@ -391,7 +391,7 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("ACTOR_STOPPED_UNDELIVERED", "guardian undelivered sink via agent actor _undelivered", "none"),
     _CodeFact("ACTOR_RESTARTED_UNDELIVERED", "guardian undelivered sink via agent actor _undelivered", "none"),
     _CodeFact("ACTOR_QUARANTINED_UNDELIVERED", "guardian undelivered sink via agent actor _undelivered", "none"),
-    _CodeFact("USE_ADAPTER_COMMAND", "agent_start._ipc_agent_start/lifecycle_ops._ipc_lifecycle_start adapter-harness refusal", "none"),
+    _CodeFact("USE_ADAPTER_COMMAND", "agent_start.start_agent/lifecycle_ops._ipc_lifecycle_start adapter-harness refusal", "none"),
     _CodeFact("INTERACTIVE_KEY_CONNECTION_UNSUPPORTED", "unified member start admission and recovery", "launch"),
     _CodeFact("TERMINAL_STILL_FINISHING", "unified member start admission and recovery", "launch"),
     _CodeFact("TERMINAL_HOST_UNAVAILABLE", "unified member start admission and recovery", "launch"),
@@ -399,7 +399,7 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("RESUME_AGENT_RESTORE_FAILED", "unified member start admission and recovery", "launch"),
     _CodeFact("RESUME_SESSION_NOT_FOUND", "unified member start admission and recovery", "launch"),
     _CodeFact("STRICT_RESUME_FAILED", "unified member start admission and recovery", "launch"),
-    _CodeFact("HARNESS_BINARY_MISSING", "agent_start._ipc_agent_start executable preflight before Agent mutation", "none"),
+    _CodeFact("HARNESS_BINARY_MISSING", "agent_start.start_agent executable preflight before Agent mutation", "none"),
     _CodeFact("HARNESS_ARGS_INVALID", "application harness-args merge/validation and actor IO preflight", "launch"),
     _CodeFact("HARNESS_CWD_MISSING", "harnesses/actor/io_port launch-cwd validation (forward ensure)", "launch"),
     _CodeFact("HARNESS_CREDENTIAL_MISSING", "Claude and Codex credential preflights", "launch"),

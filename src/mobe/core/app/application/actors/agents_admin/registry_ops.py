@@ -56,7 +56,7 @@ def _canonical_holder_name(name: str) -> str:
 class _AgentRegistryOpsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _handle_agent(self, method: str, params: JsonObject, *, expected_secret_agent=None, resume_token: str | None = None) -> Any:
+    def agent_request(self, method: str, params: JsonObject, *, expected_secret_agent=None, resume_token: str | None = None) -> Any:
         target = expected_secret_target(self, method, params, expected_secret_agent)
         if method == "agent.create":
             from mobe.core.app.bootstrap.names import require_agent_name_available
@@ -71,7 +71,7 @@ class _AgentRegistryOpsMixin:
             "agent.migrate.execute",
             "agent.migrate.rollback",
         }:
-            return self._handle_agent_migration(method, params)
+            return self.agent_migration_request(method, params)
         if method in ("agent.grant", "agent.revoke", "agent.grants"):
             # L0: the local host operator records these facts. This ledger is
             # not a caller-authentication or runtime enforcement boundary.
@@ -380,7 +380,7 @@ class _AgentRegistryOpsMixin:
             return {
                 "ok": True,
                 "created": existing is None,
-                "agent": self._agent_status_json(agent),
+                "agent": self.agent_status_json(agent),
                 **(
                     {
                         "resumePreviousSnapshot": (
@@ -525,7 +525,7 @@ class _AgentRegistryOpsMixin:
             with self._worker_status_snapshot():
                 return {
                     "ok": True,
-                    "agent": self._agent_status_json(self.agents.require(name)),
+                    "agent": self.agent_status_json(self.agents.require(name)),
                 }
         if method == "agent.resolve":
             # Read-only view of the message.send targeting pipeline, so the
@@ -583,7 +583,7 @@ class _AgentRegistryOpsMixin:
                     threshold_ms=inactivity_filter[1],
                 ):
                     continue
-                agents.append(self._agent_status_json(agent, activity_hints=hints))
+                agents.append(self.agent_status_json(agent, activity_hints=hints))
                 routine_candidates.append(agent.uri)
             return {
                 "ok": True,
@@ -624,7 +624,7 @@ class _AgentRegistryOpsMixin:
             for agent in listed:
                 if actors is None or agent.actor in actors or agent.uri in actors:
                     hints = self._agent_session_domains.agent.read_activity_hints(agent.actor).to_payload()
-                    rows[agent.actor] = self._agent_status_json(agent, activity_hints=hints)
+                    rows[agent.actor] = self.agent_status_json(agent, activity_hints=hints)
             routine = sorted(self._agents_without_routine([agent.uri for agent in listed]))
             rows[""] = {"agentsWithoutRoutine": routine}
             deadlines = self._agent_session_domains.cells.row_deadlines

@@ -11,14 +11,15 @@
 from __future__ import annotations
 
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs, OrgFsError, TreeDocument
 
 
 def test_ambiguous_paths_require_stable_id() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("shared")
     fs.mkdir(space.space_id, "a")
     first = fs.write_text(space.space_id, "a/same.txt", "one")
@@ -35,7 +36,7 @@ def test_ambiguous_paths_require_stable_id() -> None:
 
 
 def test_id_anchored_child_ref_bypasses_ambiguous_parent_paths() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("shared")
     folder = fs.mkdir(space.space_id, "records")
 
@@ -51,7 +52,7 @@ def test_id_anchored_child_ref_bypasses_ambiguous_parent_paths() -> None:
 
 
 def test_path_constraints_and_stale_write() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("shared")
     with pytest.raises(OrgFsError, match="invalid-argument"):
         fs.mkdir(space.space_id, "../escape")
@@ -81,7 +82,7 @@ def test_move_log_replay_skips_cycle() -> None:
 
 
 def test_restore_recovers_deleted_parent_chain() -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space("shared")
     parent = fs.mkdir(space.space_id, "parent")
     child = fs.write_text(space.space_id, "parent/child.txt", "content")
@@ -94,7 +95,7 @@ def test_restore_recovers_deleted_parent_chain() -> None:
 def test_path_negatives_reject_empty_segments_unknown_ids_and_cross_space_move() -> None:
     """Review item 15l: path and same-space fences fail before mutation."""
 
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     left = fs.create_space("left")
     right = fs.create_space("right")
     source = fs.write_text(left.space_id, "source.txt", "left")

@@ -15,7 +15,7 @@ is deleted with it.
 
 from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from tests.support.actor_hosts import module_actor_host_registry
 
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 
@@ -336,7 +336,7 @@ def _pi_process(
         command=(sys.executable, str(FAKE_PI)),
         env=_with_system_root(env),
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
 
 
 def _argv_logs(path: Path) -> list[list[str]]:
@@ -586,7 +586,7 @@ def _codex_process(
         command=(sys.executable, str(FAKE_CODEX)),
         env=_with_system_root({"FAKE_CODEX_MODE": mode, "FAKE_CODEX_LOG": str(log_path)}),
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
+    actor_host_fallback=module_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
 
 
 def _wire_methods(log_path: Path) -> list[str]:
@@ -856,7 +856,7 @@ def test_claude_process_holder_selects_session_id_then_resume(
     fresh = ClaudeAgentSdkProcess(
         HarnessLaunchSpec(harness="claude", name="cc", headless=True, cwd="/w"),
         client_factory=lambda: _IdleClient(),
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
     try:
         assert fresh.session_ref  # minted before the first connect
         fresh._build_client()
@@ -877,7 +877,7 @@ def test_claude_process_holder_selects_session_id_then_resume(
             session_ref="persisted-id",
         ),
         client_factory=lambda: _IdleClient(),
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=module_actor_host_registry)
     try:
         assert resumed.session_ref == "persisted-id"
         resumed._build_client()
