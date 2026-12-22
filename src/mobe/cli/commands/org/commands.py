@@ -19,7 +19,7 @@ import typer
 
 from mobe.error import codes
 from mobe.identity import ORG_SPACE_PREFIX
-from mobe.kernel import ipc_errors
+from mobe.kernel import MOBEHomeNotInitialized, account_invitation_payload, ipc_errors
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
@@ -329,6 +329,18 @@ org_app.command("leave")(member_commands.org_leave)
 org_app.command("remove")(member_commands.org_remove)
 group_app.command("invite")(member_commands.org_invite)
 org_app.add_typer(group_app, name="group")
+
+
+def _is_account_invitation(invitation: str) -> bool:
+    return account_invitation_payload(invitation) is not None
+
+
+def _home_is_initialized() -> bool:
+    try:
+        get_services().require_initialized_mobe_home()
+    except MOBEHomeNotInitialized:
+        return False
+    return True
 
 
 def _read_link_argument(link: str) -> str:

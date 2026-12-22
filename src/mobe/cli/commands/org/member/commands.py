@@ -22,7 +22,6 @@ from mobe.cli.commands.org.member.render import (
 )
 from mobe.cli.output import CliResult, notice
 from mobe.error import codes
-from mobe.kernel import MOBEHomeNotInitialized, account_invitation_payload
 
 
 def _validated_org(value: str) -> str:
@@ -35,6 +34,18 @@ def _read_link_argument(link: str) -> str:
     from mobe.cli.commands.org import commands as org_commands
 
     return org_commands._read_link_argument(link)
+
+
+def _is_account_invitation(invitation: str) -> bool:
+    from mobe.cli.commands.org import commands as org_commands
+
+    return org_commands._is_account_invitation(invitation)
+
+
+def _home_is_initialized() -> bool:
+    from mobe.cli.commands.org import commands as org_commands
+
+    return org_commands._home_is_initialized()
 
 
 def _read_address_argument(address: str) -> str:
@@ -159,17 +170,12 @@ def _ready_owner(status: JsonObject) -> str:
 def _invitation_params(link: str, *, json_output: bool) -> JsonObject:
     services = get_services()
     invitation = _read_link_argument(link)
-    if account_invitation_payload(invitation) is None:
+    if not _is_account_invitation(invitation):
         services.require_initialized_mobe_home()
         return {'link': invitation}
 
     interactive = not json_output and services._stdin_isatty() and sys.stderr.isatty()
-    try:
-        services.require_initialized_mobe_home()
-    except MOBEHomeNotInitialized:
-        status: JsonObject = {'authenticated': False}
-    else:
-        status = _invitation_status()
+    status = _invitation_status() if _home_is_initialized() else {'authenticated': False}
     needs_login = not status['authenticated']
     if needs_login and interactive:
         from mobe.cli.commands.login.commands import run_login
