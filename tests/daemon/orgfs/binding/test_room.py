@@ -320,7 +320,6 @@ def test_two_reserved_spaces_that_bind_at_once_both_bind_when_there_is_room(
     wire = _BlobHandlerRefused()
     node = Node(tmp_path.resolve(), declarations=71, native=wire)
     try:
-        node.bind()
         first, second = _created_while_the_handlers_are_missing(node, wire, 2)
         assert node.runtime._open_node_queries()  # noqa: SLF001
         checked, go = _paused_bind(node, monkeypatch, first)
