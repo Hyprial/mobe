@@ -147,6 +147,7 @@ def test_root_conftest_configure_registers_the_tripwire_on_windows(
     monkeypatch.delenv("MOBE_CI_PROFILE", raising=False)
     ambient_profile = os.environ["USERPROFILE"]
     root_conftest.pytest_configure(types.SimpleNamespace(pluginmanager=manager))
+    registered["actor-engine-guard"].pytest_unconfigure()
     assert isinstance(registered[collection.PLUGIN_NAME], collection.PosixOnlyPlugin)
     assert isinstance(registered["service-unit-tripwire"], environment.ServiceUnitTripwire)
     assert windows.dlls == {}
