@@ -30,13 +30,16 @@ def parse(text, *, prompted=False):
     return "title", title
 
 
-def restatement(org, agent, title, root, owner):
+def restatement(org, agent, title, root, owner, org_name):
     def isolate(value):
         if not value or not value.isprintable():
             raise PermissionError
         return "\u2068" + value + "\u2069"
 
-    return (f"你想加入组织 {isolate(org)} 的「{isolate(title)}」，创建者是 {isolate('@' + owner)}。\n"
+    label = isolate(org)
+    if org_name and org_name != org:
+        label = f"{isolate(org_name)}（{label}）"
+    return (f"你想加入组织 {label} 的「{isolate(title)}」，创建者是 {isolate('@' + owner)}。\n"
             f"群编号 {isolate(root)}\n接待 Agent {isolate(agent)}\n"
             "回复“确认”或“确认加入”，我会把你的账号和本次申请交给创建者审批。"
             "5 分钟内有效，你也可以回复“取消”。")

@@ -177,7 +177,7 @@ def test_identical_delivery_replays_are_read_only_and_foreign_binding_is_rejecte
 
 
 @pytest.mark.parametrize("when", ["review", "execute"])
-@pytest.mark.parametrize("case", ["version", "session", "unpublished", "revoked", "seat", "stale"])
+@pytest.mark.parametrize("case", ["version", "session", "unpublished", "revoked", "seat", "stale", "org-name"])
 def test_authority_rechecks_the_named_session_and_opt_in(submission, when, case):
     p = submission
     assert p.submit()["phase"] == "pending"
@@ -189,6 +189,8 @@ def test_authority_rechecks_the_named_session_and_opt_in(submission, when, case)
         r.configure(r.scope.current(r.log.read_status(p.s.root))[0])
     if case == "session":
         r.live[p.agent] = "new-session"
+    if case == "org-name":
+        p.s.boot.fs.update_space_meta(p.d.route.view["spaceId"], {"orgName": "另一组织名"})
     if case == "unpublished":
         r.targets.clear()
     if case == "revoked":

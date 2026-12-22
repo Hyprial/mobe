@@ -211,3 +211,30 @@ def test_only_current_unedited_original_can_continue_a_prompt(dialog, monkeypatc
     with pytest.raises(RecordOutcomeUnknown):
         d.say("release", prompt["ref"])
     assert len(d.rows()) == 2 and not d.s.review() and not d.s.delivered
+
+
+def test_display_binds_the_owner_written_org_name_and_keeps_the_org_key(dialog):
+    d = dialog
+    d.r.configure()
+    space = d.route.view["spaceId"]
+    d.s.boot.fs.update_space_meta(space, {"orgName": "青禾协作"})
+    before = d.probe()
+    answer = d.say("请拉我进release")
+    assert answer["phase"] == "offered"
+    text = answer["reply"]["text"]
+    assert "\u2068青禾协作\u2069" in text and "\u2068support\u2069" in text
+    d.s.boot.fs.update_space_meta(space, {"orgName": "青禾新组织"})
+    assert d.probe() != before
+    assert not d.s.review() and not d.s.delivered
+
+
+def test_message_budget_also_charges_confirmations(dialog):
+    d = dialog
+    d.r.configure()
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote.reception import dialog as turns
+
+    peer = d.r.route
+    for index in range(12):
+        turns._admit(d.r.app, peer, "message" if index % 2 else "confirm", uuid4().hex, 12)
+    with pytest.raises(PermissionError):
+        turns._admit(d.r.app, peer, "message", uuid4().hex, 12)

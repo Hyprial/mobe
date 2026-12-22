@@ -7,6 +7,7 @@ The generation of the entry worker is a separate constraint on each exchange.
 from dataclasses import dataclass
 
 from mobe.core.app.application.messaging.direct_users import peer
+from mobe.core.domain.cells.kinds.org.interface import read_org_name
 from mobe.core.domain.messaging.interface import (
     EVENT_RECEPTION, GroupLog, ReceptionSetting, SystemEvent, reception_setting,
 )
@@ -23,6 +24,7 @@ class Target:
     version: str
     join: str
     session: str
+    org_name: str | None
 
 
 def current(read):
@@ -63,6 +65,14 @@ def live_entry(app, address):
 def online(app, address):
     active = live_entry(app, address)
     return active[1] if active else None
+
+
+def _org_name(app, route):
+    fs = app._require_orgfs_runtime().facade
+    name = read_org_name(fs, route.view["spaceId"])
+    if name and (not name.isprintable() or len(name) > 200):
+        raise PermissionError
+    return name or None
 
 
 def _authority(route):
@@ -170,7 +180,7 @@ def publication(app, log, route, address):
         versions.append((version, join))
     if not versions:
         raise PermissionError
-    return seats._digest([route.pin, seats.binding(route), session, address, sorted(versions)])
+    return seats._digest([route.pin, seats.binding(route), session, address, _org_name(app, route), sorted(versions)])
 
 
 def resolve(app, log, route, address, title):
@@ -193,7 +203,7 @@ def resolve(app, log, route, address, title):
                 or choice.authority != _authority(route)):
             raise PermissionError
         _, join = _eligible(read, route, address)
-        match = Target(root, title, version, join, session)
+        match = Target(root, title, version, join, session, _org_name(app, route))
     if not match:
         raise PermissionError
     return match

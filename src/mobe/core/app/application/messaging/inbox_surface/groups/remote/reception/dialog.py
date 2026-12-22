@@ -43,6 +43,8 @@ def store(app):
 
 
 def _admit(app, route, kind, mid, limit):
+    if kind == "confirm":
+        kind = "message"
     peer = seats._digest([route.peer["uid"], route.peer["deviceId"]])
     now = authority._now()
     with store(app) as db:
@@ -101,7 +103,7 @@ def _answer(app, log, route, bound, action, title):
         return "canceled", "已取消本次核对，没有提交申请。", None
     try:
         target = scope.resolve(app, log, route, bound["agent"], title)
-        text = grammar.restatement(route.org, bound["agent"], target.title, target.root, bound["owner"])
+        text = grammar.restatement(route.org, bound["agent"], title, target.root, bound["owner"], target.org_name)
     except PermissionError:
         return "unavailable", grammar.UNAVAILABLE, None
     return "offered", text, asdict(target)
