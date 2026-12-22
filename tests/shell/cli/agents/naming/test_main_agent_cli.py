@@ -252,6 +252,20 @@ def test_reset_interactive_decline_does_not_execute(monkeypatch) -> None:
     assert [method for method, _ in daemon.calls] == ["agent.reset.preview"]
 
 
+@pytest.mark.parametrize("arguments", [(), ("--yes",), ("--yes", "--json")], ids=["asked", "yes", "json"])
+def test_reset_stops_when_the_preview_is_stale(monkeypatch, arguments) -> None:
+    daemon = _install(monkeypatch, {
+        **_reset_answers(), "agent.reset": cli_support.CliError("PREVIEW_STALE", "changed; preview again"),
+    })
+    monkeypatch.setattr(cli_support.get_services(), "_stdin_isatty", lambda: True, raising=False)
+    result = _invoke("reset", "mobe", *arguments, stdin="y\ny\n")
+    assert result.exit_code == 1
+    assert [method for method, _ in daemon.calls] == ["agent.reset.preview", "agent.reset"]
+    assert "预览之后内容有变化，请重新运行命令查看并确认" in result.output
+    if "--json" in arguments:
+        assert json.loads(result.stdout)["code"] == "PREVIEW_STALE"
+
+
 def test_reset_rejects_a_preview_without_operation_id(monkeypatch) -> None:
     answers = _reset_answers()
     del answers["agent.reset.preview"]["operationId"]

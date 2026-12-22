@@ -235,7 +235,14 @@ def agent_reset(
             f"重置 agent {name!r}？", preview=render_reset_preview(preview)
         ):
             raise services.CliError("CANCELLED", "agent reset cancelled")
-        result = services.runtime.request("agent.reset", {"operationId": operation_id})
+        try:
+            result = services.runtime.request("agent.reset", {"operationId": operation_id})
+        except services.CliError as error:
+            if error.code != codes.PREVIEW_STALE:
+                raise
+            raise services.CliError(
+                error.code, "预览之后内容有变化，请重新运行命令查看并确认。没有执行重置。", error.data
+            ) from error
         return CliResult(result, render=render_agent_reset)
 
     services.runtime.execute(operation, json_output=json_output)
