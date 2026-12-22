@@ -8,8 +8,9 @@
 #   bounded sidecar request, so other maintenance is delayed by no more.
 # - A busy key file is retried without a limit. Any other error is retried six
 #   times; then the next sidecar start or login begins again. An answer that a
-#   retry cannot change ends the attempt at once. An identity error caused by a
-#   file error is a file error: the identity reader wraps it.
+#   retry cannot change ends the attempt at once. IDENTITY_SETTINGS_UNREADABLE
+#   caused by an OSError is a file error: the identity reader wraps it. A
+#   symlink (ELOOP) is reported with its own code and ends the attempt.
 # - At least once, not exactly once: a sidecar restarted during a hand-over may
 #   get the same key twice. The sidecar submits only a changed key.
 # - No login credential is read here (rule T11).
@@ -43,6 +44,11 @@ def hand_over(app: Any) -> tuple[str, str] | None:
         return None
     app._tailnet_service.set_signing_key(subject.device_uid, key["publicKey"], deadline=_REQUEST_SECONDS)
     return subject.device_uid, key["publicKey"]
+
+
+def _unreadable(error: IdentityRecordError) -> bool:
+    """A read of settings.json failed; a symlink or wrong content is a final answer."""
+    return error.code == "IDENTITY_SETTINGS_UNREADABLE" and isinstance(error.__cause__, OSError)
 
 
 class SigningKeyHandover:
@@ -80,7 +86,7 @@ class SigningKeyHandover:
         except Exception as failure:
             error = failure
             final = (
-                (isinstance(failure, IdentityRecordError) and not isinstance(failure.__cause__, OSError))
+                (isinstance(failure, IdentityRecordError) and not _unreadable(failure))
                 or (isinstance(failure, UserKey.Error) and not isinstance(failure, UserKey.StorageFault))
                 or getattr(failure, "code", None) == "PEER_UPGRADE_REQUIRED"
             )

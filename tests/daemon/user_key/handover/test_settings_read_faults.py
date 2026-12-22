@@ -13,13 +13,13 @@ from mobe.core.app.application.netendpoints.reconciliation import signing_keys
 @pytest.fixture
 def faults(daemon, monkeypatch):
     """Fail the next opens of this home's settings file; every other open is real."""
-    path, real_open, state = str(daemon.home / "settings.json"), os.open, {"left": 0, "seen": 0}
+    path, real_open, state = str(daemon.home / "settings.json"), os.open, {"left": 0, "seen": 0, "errno": errno.EIO}
 
     def opening(target, *args, **kwargs):
         if str(target) == path and state["left"]:
             state["left"] -= 1
             state["seen"] += 1
-            raise OSError(errno.EIO, "synthetic read fault")
+            raise OSError(state["errno"], "synthetic read fault")
         return real_open(target, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", opening)
@@ -70,3 +70,14 @@ def test_settings_that_are_wrong_and_not_unreadable_end_at_once(daemon, monkeypa
     daemon.app._sidecar_installed()
     _seconds(daemon, 0, 100)
     assert len(attempts) == 1 and daemon.sidecar.calls == []
+
+
+@pytest.mark.parametrize("lasting", [False, True])
+def test_a_symlink_answer_ends_at_once_and_waits_for_a_new_mark(daemon, faults, lasting):
+    faults.update(errno=errno.ELOOP, left=10 ** 6 if lasting else 1)
+    daemon.app._sidecar_installed()
+    _seconds(daemon, 0, 1)
+    assert faults["seen"] == 1
+    faults["left"] = 0
+    _seconds(daemon, 1, 100)
+    assert faults["seen"] == 1 and daemon.sidecar.calls == []
