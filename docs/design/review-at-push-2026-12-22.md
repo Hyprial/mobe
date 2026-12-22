@@ -1,6 +1,6 @@
 # 架构评审在推送时开始，与 gate 并行
 
-当前状态：未实现
+当前状态：由 #1997 实现，合入后生效
 
 2026-12-22 · #1996（父议题 #1995）· 实现：#1997 · [决策](../reference/decisions.md#d-review-at-push) · 前置：[改 gate.yml 的 PR 如何走正常合入路径](gate-review-scope-2026-12-22.md)
 
