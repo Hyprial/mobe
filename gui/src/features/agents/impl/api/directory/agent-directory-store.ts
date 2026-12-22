@@ -13,6 +13,9 @@
  *   comparison is over the rows this page shows, without `homeMtimeMs`, which changes outside the daemon. A difference
  *   is announced only if no notice explains it within two seconds. A retry of a failed notice read counts as that read.
  * - A failed read keeps the last rows; it is an error state only when nothing has been read yet.
+ * - The snapshot marks the first completion (success or failure) until the last subscriber leaves.
+ *   `reload` after a failure keeps the rows and marks the snapshot as retrying until its result arrives. Automatic
+ *   reads leave the failure as it is, so a lasting failure does not blink on every poll.
  */
 import type { AgentDirectoryRow, AgentsApi } from '../index';
 
@@ -21,14 +24,16 @@ export type AgentDirectoryWatch = (notify: (kind: 'changed' | 'lost') => void) =
 export interface AgentDirectorySnapshot {
   readonly status: 'unwired' | 'loading' | 'ready' | 'error';
   readonly rows: readonly AgentDirectoryRow[];
+  readonly hasCompletedRead: boolean;
   readonly error?: string;
+  readonly retrying?: boolean;
 }
 
 const COALESCE_MS = 50;
 const FIRST_NOTICE_MS = 250;
 const SAFETY_MS = 60_000;
 const EXPLAIN_MS = 2000;
-const LOADING: AgentDirectorySnapshot = { status: 'loading', rows: [] };
+const LOADING: AgentDirectorySnapshot = { status: 'loading', rows: [], hasCompletedRead: false };
 
 type Cause = 'notice' | 'safety' | 'other';
 type Timer = ReturnType<typeof setTimeout> | undefined;
@@ -75,7 +80,10 @@ export class AgentDirectoryStore {
 
   /** Reads again even if one is under way, because the caller just changed something. */
   reload = () => {
-    this.set({ status: 'loading', rows: this.snapshot.rows });
+    this.set({
+      status: 'loading', rows: this.snapshot.rows, hasCompletedRead: this.snapshot.hasCompletedRead,
+      retrying: this.failed || undefined,
+    });
     if (this.reading) this.again = true;
     else void this.read('other');
   };
@@ -95,6 +103,7 @@ export class AgentDirectoryStore {
 
   private stop() {
     this.run += 1;
+    this.snapshot = LOADING;
     clearTimeout(this.timer);
     clearTimeout(this.explain);
     document.removeEventListener('visibilitychange', this.schedule);
@@ -128,13 +137,14 @@ export class AgentDirectoryStore {
       if (run !== this.run) return;
       this.failed = this.owed = false;
       this.compare(because, rows);
-      this.set({ status: 'ready', rows });
+      this.set({ status: 'ready', rows, hasCompletedRead: true });
     }, (error: unknown) => {
       if (run !== this.run) return;
       this.failed = true;
       this.owed = because === 'notice';
       this.set({
         status: this.snapshot.status === 'ready' ? 'ready' : 'error', rows: this.snapshot.rows,
+        hasCompletedRead: true, retrying: this.again || undefined,
         error: error instanceof Error ? error.message : String(error),
       });
     }).finally(() => {

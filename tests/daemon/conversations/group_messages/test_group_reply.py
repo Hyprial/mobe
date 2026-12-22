@@ -8,6 +8,10 @@ is acknowledged as for any reply.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from mobe.kernel import reply_message_id
 from tests.daemon.conversations.group_messages.group_message_support import (
     OWNER,
@@ -307,3 +311,54 @@ def test_a_direct_reply_refuses_mentions_and_no_mention(golden_daemon, monkeypat
 
     assert (bad_mentions.code, bad_no_mention.code) == ("INVALID_ARGUMENT", "INVALID_ARGUMENT")
     assert sent["messageId"] in pending_ids(booted, "alpha")
+
+
+@pytest.mark.parametrize("bad_text", ["\ud800", "\udfff", "before \ud800 after"])
+def test_a_group_reply_with_lone_surrogate_text_is_invalid_argument_without_acking(
+    golden_daemon, monkeypatch, bad_text
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    asked = _asked(booted, group)
+    deliver_row(booted, group, asked, "alpha", row_id="row-alpha")
+
+    error = reply_refused(booted, "alpha", "row-alpha", bad_text, summary="valid summary")
+
+    assert error.code == "INVALID_ARGUMENT"
+    assert "row-alpha" in pending_ids(booted, "alpha")
+    assert [entry["messageId"] for entry in messages(booted, group)] == [asked]
+
+
+def test_a_group_reply_with_lone_surrogate_summary_is_summary_required_without_acking(
+    golden_daemon, monkeypatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    asked = _asked(booted, group)
+    deliver_row(booted, group, asked, "alpha", row_id="row-alpha")
+
+    error = reply_refused(booted, "alpha", "row-alpha", "valid text", summary="\ud800")
+
+    assert error.code == "SUMMARY_REQUIRED"
+    assert error.data is not None
+    assert error.data["reason"] == "invalid_utf8"
+    assert "row-alpha" in pending_ids(booted, "alpha")
+    assert [entry["messageId"] for entry in messages(booted, group)] == [asked]
+
+
+def test_a_group_reply_with_valid_surrogate_pair_emoji_succeeds(
+    golden_daemon, monkeypatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    asked = _asked(booted, group)
+    deliver_row(booted, group, asked, "alpha", row_id="row-alpha")
+    emoji = json.loads('"\\ud83d\\ude00"')
+    text = f"done {emoji}"
+
+    answer = reply(booted, "alpha", "row-alpha", text, summary=text)
+
+    assert answer["ok"] is True
+    assert answer["acknowledged"] is True
+    assert "row-alpha" not in pending_ids(booted, "alpha")
+    assert messages(booted, group)[-1]["message"] == text

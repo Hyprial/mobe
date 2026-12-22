@@ -538,7 +538,7 @@ describe('org lifecycle live source', () => {
       unknown: true,
     });
     expect(steps).toEqual([]);
-    expect(port.calls).toHaveLength(1);
+    expect(port.calls.map(({ method }) => method)).toEqual(['org.join', 'org.list']);
   });
 
   it('keeps a malformed create result unknown and only checks the list', async () => {
@@ -596,7 +596,7 @@ describe('org lifecycle live source', () => {
       unknown: true,
     });
     expect(steps).toEqual([]);
-    expect(port.calls).toHaveLength(1);
+    expect(port.calls.map(({ method }) => method)).toEqual(['org.join', 'org.list']);
   });
 
   it('does not define the 13 actions the live source never implements', () => {

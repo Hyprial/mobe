@@ -61,7 +61,7 @@ from mobe.core.domain.cells.model import (
 )
 
 SpaceRole = Literal["org", "owner-home"]
-OrgDocumentState = Literal["present", "missing", "unknown"]
+CellDocumentState = Literal["present", "missing", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,14 +239,20 @@ class SpaceRef:
     org: str | None = None
 
 
-class OrgDocumentsPort(Protocol):
-    """The owner's checks of the org cell document in its directory space."""
+class CellDocumentsPort(Protocol):
+    """The path owner's care for its org and agent cell documents."""
 
     def deleted(self, space_id: str) -> bool | None: ...
 
     def retirement(self, space_id: str, version: str) -> bool | None: ...
 
-    def tend(self, space_id: str, cell_id: str) -> OrgDocumentState: ...
+    def tend(
+        self, space_id: str, kind: str, cell_ids: Sequence[str]
+    ) -> Mapping[str, CellDocumentState]: ...
+
+    def keeps(self, space_id: str, cell_id: str, tailnet_id: str) -> bool | None: ...
+
+    def drop_old(self, space_id: str, cell_id: str, node_id: str) -> bool | None: ...
 
 
 class CellSpacesPort(Protocol):
@@ -259,6 +265,8 @@ class CellSpacesPort(Protocol):
 
 __all__ = [
     "CellActorState",
+    "CellDocumentState",
+    "CellDocumentsPort",
     "CellIdentity",
     "CellIndex",
     "CellMemberPhase",
@@ -270,8 +278,6 @@ __all__ = [
     "HealthHook",
     "CellsChangedHook",
     "IndexHook",
-    "OrgDocumentState",
-    "OrgDocumentsPort",
     "MemberTurnSet",
     "SpaceRef",
     "SpaceRole",

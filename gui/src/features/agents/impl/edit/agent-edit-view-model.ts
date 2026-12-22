@@ -166,6 +166,7 @@ export interface AgentEditPublish {
 }
 
 export interface AgentEditViewModel {
+  readonly firstStart?: { readonly state: 'starting' | 'failed' | 'check' | 'changed'; readonly message: string };
   readonly status: 'loading' | 'ready' | 'error' | 'gone' | 'unavailable';
   readonly error: string | null;
   readonly mode: 'create' | 'edit';
@@ -231,6 +232,9 @@ export interface AgentEditActions {
   readonly onRetryCreate?: () => void;
   readonly onOpenContacts?: () => void;
   readonly onPublish?: () => void;
+  readonly onPublishAndStart?: () => void;
+  readonly onResumeStart?: () => void;
+  readonly onDismissStart?: () => void;
   readonly onBackToEdit: () => void;
   readonly onRefresh: () => void;
   readonly onRetryModel?: () => void;
@@ -447,6 +451,7 @@ function reviewOf(source: AgentEditSource): AgentEditReview {
 }
 
 function diffExtra(source: AgentEditSource): DiffExtra {
+  const selfRef = directoryAgent(source)?.uri ?? null;
   const baseLook = source.baseLook ?? null;
   const create = source.mode.kind === 'create';
   return {
@@ -455,7 +460,7 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     image: source.imageChange,
     cwd: create ? ['', source.cwd.trim()] : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
-      label: `成员 ${ref} 的模型`,
+      label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
       value: `${harnessKindLabel(selection.harness)} · ${selection.mode} · ${selection.model.trim() || '未填写'}`,
     }] : []),
   };

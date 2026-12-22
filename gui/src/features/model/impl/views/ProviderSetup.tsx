@@ -12,7 +12,7 @@ export function ProviderSetup({ api, engine, method, ready, chosen, choose, comp
   const { model, actions } = useProviderKeysController(api);
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
-  const { catalog, dialog, providers } = model;
+  const { catalog, dialog, providers, recovery } = model;
   const key = method === 'api-key';
   const preferred = preferences(engine, method);
   const choices = catalog?.choices.filter(c => c.kind === method && (key || preferred.includes(providerId(c.provider))))
@@ -35,8 +35,9 @@ export function ProviderSetup({ api, engine, method, ready, chosen, choose, comp
   if (dialog?.kind === 'login') return <SubscriptionLoginDialog model={dialog} actions={actions} />;
   if (model.refreshing || model.gateway === 'loading') return <p role="status">正在读取模型服务商…</p>;
   if (locked || !catalog) return <div role="alert">
-    {model.outcomeUnknown ? '授权结果未知，请先核对。' : '未能读取网关目录，请核对服务和访问权限。'}
-    <Button onClick={actions.onRefresh}>重新读取</Button>
+    {model.outcomeUnknown ? '授权结果未知，请先核对。' : recovery
+      ? `${recovery.title}。${recovery.hint}` : '未能读取网关目录，请核对服务和访问权限。'}
+    <Button onClick={actions.onRefresh}>{!model.outcomeUnknown && recovery ? recovery.retry : '重新读取'}</Button>
   </div>;
   if (!choices.length) return <div>网关目录中没有匹配的服务商。请切换授权方式，或刷新目录。<Button onClick={actions.onRefresh}>重新读取</Button></div>;
   const label = (p: (typeof choices)[number]) => key

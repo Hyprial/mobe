@@ -160,7 +160,10 @@ from .wire import (
     AMBIGUOUS_SPACE_DATA as _AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
     EMPTY_PARAMS as _EMPTY_PARAMS,
+    INVITE_REDEMPTION_FIELDS as _INVITE_REDEMPTION_FIELDS,
+    NO_HOLDER_ONLINE_ERROR,
     ORG_ACTOR_TIMEOUT_ERROR,
+    SPACES_FULL_ERROR,
     UNAVAILABLE_DATA as _UNAVAILABLE_DATA,
     UNKNOWN_SPACE_DATA as _UNKNOWN_SPACE_DATA,
 )
@@ -392,26 +395,6 @@ _ORG_JOIN_RESULT = {
         "steps": {"type": "array", "items": _ORG_JOIN_STEP},
     },
     "required": ["org", "spaceId", "steps"],
-    "additionalProperties": False,
-}
-
-_INVITE_REDEMPTION_FIELDS = {
-    "status": {"type": "string"},
-    "missingStep": {"type": "string"},
-    "inviteId": {"type": "string"},
-}
-
-_NO_HOLDER_DATA = {
-    "type": "object",
-    "properties": {
-        "spaceId": {"type": "string"},
-        "reason": {"type": "string"},
-        "pages": {"type": "integer", "minimum": 0},
-        "requestBytes": {"type": "integer", "minimum": 0},
-        "responseBytes": {"type": "integer", "minimum": 0},
-        "elapsedMs": {"type": "integer", "minimum": 0},
-        **_INVITE_REDEMPTION_FIELDS,
-    },
     "additionalProperties": False,
 }
 
@@ -753,11 +736,8 @@ _ORG_JOIN_ERRORS = (
             "without a typed code; the wire data names the reconcile reason"
         ),
     ),
-    MethodError(
-        "no-holder-online",
-        _NO_HOLDER_DATA,
-        description="no other device holding a space answered within the join budget",
-    ),
+    SPACES_FULL_ERROR,
+    NO_HOLDER_ONLINE_ERROR,
     MethodError(
         "not-a-member",
         _NOT_A_MEMBER_DATA,

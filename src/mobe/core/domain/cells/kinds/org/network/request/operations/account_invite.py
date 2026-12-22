@@ -4,17 +4,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mobe.identity import MailboxNotLoggedIn
 from mobe.kernel import DaemonRequestError, ipc_errors
 from ..address import OrgAddressV2, validate_issuer, validate_mailbox_id, validate_org_name
 from ..invitations import AccountInvitation, MAX_AGE_MS, register_invitation
 from ..invitations.polling import accepts_invitations
+from ..invitations.upkeep import INVITE_PREFIX, still_usable
 from ..policy import (
-    RequestPolicyPlan, _live_authority_key, _lookup_recovered, _require_ports,
-    _resolve_deployed_issuer, create_request_mailbox,
-    notify_request_policy_enabled, policy_operation_lock,
+    RequestPolicyPlan, _live_authority_key, _require_ports, _resolve_deployed_issuer, mailbox_failure,
+    notify_request_policy_enabled, obtain_mailbox, policy_operation_lock, replace_mailbox,
 )
-from ..store import mailbox_space_lock
+from ..store import MailboxStoreError, mailbox_space_lock
 from ..worker import _app_account_generation, _is_authenticated_generation
 
 
@@ -27,10 +26,10 @@ def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
     ports = _require_ports(service)
     issuer = _resolve_deployed_issuer(service, ports)
     pin = _live_authority_key(service, plan)
-    local_id = "invite:" + plan.space_id
-    mailbox_id = _lookup_recovered(ports, local_id, issuer)
+    local_id = INVITE_PREFIX + plan.space_id
+    mailbox_id = obtain_mailbox(service, ports, local_id, issuer)
     if mailbox_id is None:
-        created = create_request_mailbox(ports, local_id)
+        created = replace_mailbox(service, ports, local_id)
         if validate_issuer(created.issuer) != issuer:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "Mailbox issuer changed.")
         mailbox_id = validate_mailbox_id(created.mailbox_id)
@@ -39,7 +38,9 @@ def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
     return OrgAddressV2(plan.space_id, issuer, mailbox_id, pin)
 
 
-def _mint(service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[str, str]:
+def _mint(service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[str, str] | None:
+    """Record and return an invitation, or None when the mailbox was released in the meantime."""
+
     if _live_authority_key(service, plan) != address.authority_server_public:
         raise DaemonRequestError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, "Invitation authority changed.")
     acl_id = service._require_acl_space(plan.org).space_id
@@ -47,6 +48,8 @@ def _mint(service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[
     expiry = now + min(MAX_AGE_MS, int(service._invite_ttl_seconds * 1000))
     ticket = AccountInvitation.create(address, expiry)
     with mailbox_space_lock(service._home, plan.space_id):
+        if not still_usable(service._home, _require_ports(service), address.mailbox_id):
+            return None
         register_invitation(service._home, ticket, tailnet_id=plan.tailnet_id, now_ms=now)
     notify_request_policy_enabled(service, plan.org, plan.space_id)
     return {
@@ -71,20 +74,22 @@ def issue_for_account(app: Any, org: str) -> dict[str, str]:
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(True)
             _require_invitable_directory(service, plan)
-            address = _private_address(service, plan)
-            with actors.use_org(org) as actor:
-                current = actor.org_request_policy_prepare(True)
-            if current != plan or generation() != initial:
-                raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "Invitation context changed.")
-            _require_invitable_directory(service, plan)
-            return _mint(service, plan, address)
+            for _ in range(2):
+                address = _private_address(service, plan)
+                with actors.use_org(org) as actor:
+                    current = actor.org_request_policy_prepare(True)
+                if current != plan or generation() != initial:
+                    raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "Invitation context changed.")
+                _require_invitable_directory(service, plan)
+                minted = _mint(service, plan, address)
+                if minted is not None:
+                    return minted
+            raise MailboxStoreError("invitation mailbox released twice")
     except DaemonRequestError:
         raise
-    except MailboxNotLoggedIn:
-        raise DaemonRequestError(ipc_errors.IDENTITY_UNBOUND, "Sign in to create an invitation.") from None
     except (ipc.OrgFsError, ipc.OrgNetworkError, ipc.ForwardingSidecarError) as error:
         raise ipc._translate(error) from error
-    except Exception:
-        raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Invitation service unavailable.") from None
+    except Exception as error:  # noqa: BLE001
+        raise ipc._translate(mailbox_failure(app._log, "invite", error)) from None
     finally:
         actors.prune_if_unowned(org)

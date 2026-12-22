@@ -169,7 +169,7 @@ def test_all_python_forwarding_stdio_stubs_pin_real_v8_capabilities():
             "client-key-derivation-v1",
         },
         "tests/fixtures/network/fake_forwarding_sidecar.py": real
-        - {"service-connect-v1", "derp-map-v1"},
+        - {"service-connect-v1", "derp-map-v1", "member-signing-key-v1"},
     }
     assert discovered == set(expected)
     for relative, wanted in expected.items():

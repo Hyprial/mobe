@@ -21,11 +21,13 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from mobe.kernel import ipc_errors
 
 from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membership_wait_seconds
+from ..replies import ReplyWaiter
 
 PREVIEW_OPERATIONS = frozenset({
     "invite-preview-v1", "invite-confirm-v1", "invite-project-v1", "invite-invalidate-v1",
@@ -38,6 +40,12 @@ OPERATIONS = PREVIEW_OPERATIONS | frozenset({
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
+
+
+@dataclass(frozen=True, slots=True)
+class RosterRead:
+    wait: Callable[[float], dict[str, Any]]
+    release: Callable[[], None]
 
 
 def _diagnostic_node(value: object) -> bool:
@@ -188,30 +196,45 @@ class MembershipWireMixin:
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
-        request_id, wait = self._start_membership(op, params, timeout)
-        return self._membership_response(op, request_id, wait, time.monotonic() + wait)
+        request_id, wait, waiter = self._start_membership(op, params, timeout)
+        try:
+            return self._membership_response(
+                op, request_id, wait, waiter, time.monotonic() + wait
+            )
+        finally:
+            self._unregister_reply(waiter)
 
     def start_roster_read(
         self, params: Mapping[str, Any], *, deadline: float
-    ) -> Callable[[float], dict[str, Any]]:
+    ) -> RosterRead:
         """Write on the wire owner and let the requesting thread await its own read."""
-        request_id, wait = self._start_membership("dm-roster", params, None, deadline=deadline)
+        request_id, wait, waiter = self._start_membership(
+            "dm-roster", params, None, deadline=deadline
+        )
+
+        def release() -> None:
+            self._unregister_reply(waiter)
 
         def receive(timeout: float) -> dict[str, Any]:
             now = time.monotonic()
-            if timeout <= 0 or now >= deadline:
-                raise ForwardingSidecarError(
-                    "Roster request timed out before reading its response.",
-                    code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
-                    details={"operation": "dm-roster", "leg": "dm-roster", "budgetSeconds": wait},
+            try:
+                if timeout <= 0 or now >= deadline:
+                    raise ForwardingSidecarError(
+                        "Roster request timed out before reading its response.",
+                        code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
+                        details={"operation": "dm-roster", "leg": "dm-roster", "budgetSeconds": wait},
+                    )
+                return self._membership_response(
+                    "dm-roster", request_id, wait, waiter, min(deadline, now + timeout)
                 )
-            return self._membership_response("dm-roster", request_id, wait, min(deadline, now + timeout))
+            finally:
+                release()
 
-        return receive
+        return RosterRead(wait=receive, release=release)
 
     def _start_membership(
         self, op: str, params: Mapping[str, Any], timeout: float | None, *, deadline: float | None = None
-    ) -> tuple[str, float]:
+    ) -> tuple[str, float, ReplyWaiter]:
         if op in PREVIEW_OPERATIONS and not self.invite_preview_capable:
             raise ForwardingSidecarError("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
         if op not in OPERATIONS or not isinstance(params, Mapping):
@@ -222,25 +245,27 @@ class MembershipWireMixin:
         if len(json.dumps(request).encode()) > CONTROL_FRAME_MAX_BYTES:
             raise ForwardingSidecarError("Membership frame is too large.", code="MEMBERSHIP_LIMIT_EXCEEDED")
         wait = membership_wait_seconds(op, timeout)
-        with self._write_lock:
-            if deadline is not None:
-                wait = min(wait, deadline - time.monotonic())
-                if wait <= 0:
-                    raise ForwardingSidecarError(
-                        "Roster request timed out before dispatch.",
-                        code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
-                    )
-            self._send(request)
-        return request_id, wait
+        waiter = self._register_reply(request_id)
+        try:
+            with self._write_lock:
+                if deadline is not None:
+                    wait = min(wait, deadline - time.monotonic())
+                    if wait <= 0:
+                        raise ForwardingSidecarError(
+                            "Roster request timed out before dispatch.",
+                            code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
+                        )
+                self._send(request)
+        except BaseException:
+            self._unregister_reply(waiter)
+            raise
+        return request_id, wait, waiter
 
     def _membership_response(
-        self, op: str, request_id: str, wait: float, deadline: float,
+        self, op: str, request_id: str, wait: float, waiter: ReplyWaiter, deadline: float,
     ) -> dict[str, Any]:
         try:
-            event = self._await_response(
-                lambda candidate: candidate.get("requestId") == request_id,
-                deadline=deadline,
-            )
+            event = self._next(waiter, deadline=deadline)
         except ForwardingSidecarError as error:
             if error.code == "FORWARD_PROTOCOL" and time.monotonic() >= deadline:
                 raise ForwardingSidecarError(
