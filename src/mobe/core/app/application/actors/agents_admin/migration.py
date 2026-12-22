@@ -18,7 +18,7 @@ from mobe.core.edge.api.ipc.params import (
 class _AgentMigrationMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _handle_agent_migration(self, method: str, params: JsonObject) -> Any:
+    def agent_migration_request(self, method: str, params: JsonObject) -> Any:
         from mobe.identity import (
             MigrationAuthorizationWindow,
             MigrationPreflightManifest,

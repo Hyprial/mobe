@@ -36,6 +36,7 @@ from mobe.identity import org_space_name
 from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.kernel import ActorState, AdmissionResult
 from mobe.core.domain.cells.kinds.agent import Agent
+from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.cells.actor.actor_support import agent_cell
 from mobe.core.domain.cells.runtime import create_cell_cache
 from mobe.core.app.composition.cells.wiring import local_cell_authority
@@ -70,8 +71,8 @@ def _app(tmp_path: Path) -> Any:
     return app
 
 
-class _Agents:
-    """The agent directory port the wiring reads: ``list`` only."""
+class _Agents(AgentDirectoryReads):
+    """The agent directory port the wiring reads, without ``on_mutation``."""
 
     def __init__(self, *agents: Agent) -> None:
         self.items = list(agents)

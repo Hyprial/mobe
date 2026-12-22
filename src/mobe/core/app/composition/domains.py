@@ -64,13 +64,22 @@ def _directory_actor(event: object) -> tuple[bool, str | None]:
     payload = event.payload if isinstance(event, LifecycleMutationCompleted) else event
     if type(payload).__name__ == "AgentDestroySettled":
         return True, getattr(payload, "actor", None)
-    return getattr(payload, "changed", False) is True, _mutated_actor(event)
+    actors = _mutated_actors(event)
+    return _mutation_changed(event), actors[0] if len(actors) == 1 else None
 
 
-def _mutated_actor(event: object) -> str | None:
+def _mutated_actors(event: object) -> tuple[str, ...]:
+    """Every agent an event affects; the directory notice and the cell registrar share it."""
+
     payload = event.payload if isinstance(event, LifecycleMutationCompleted) else event
+    affected = getattr(payload, "affected", ())
     actor = getattr(getattr(payload, "agent", None), "actor", None)
-    return actor if isinstance(actor, str) and actor else None
+    return affected or ((actor,) if isinstance(actor, str) and actor else ())
+
+
+def _mutation_changed(event: object) -> bool:
+    payload = event.payload if isinstance(event, LifecycleMutationCompleted) else event
+    return getattr(payload, "changed", False) is True
 
 
 class AgentSessionDomains:
@@ -105,7 +114,7 @@ class AgentSessionDomains:
             ActorHostRegistry() if actor_hosts is None else actor_hosts
         )
         self._agent_events = CorrelatedDomainEvents()
-        self._mutation_listeners: tuple[Callable[[], None], ...] = ()
+        self._mutation_listeners: tuple[Callable[[tuple[str, ...], bool], None], ...] = ()
         self._listeners_lock = threading.Lock()
         self.directory_notice: AgentDirectoryNotice = ignore_agent_directory_notice
 
@@ -114,7 +123,7 @@ class AgentSessionDomains:
                 self._report_directory(event)
             self._agent_events.publish(event)
             if _is_agent_mutation(event):
-                self._notify_mutation(_mutated_actor(event))
+                self._notify_mutation(_mutated_actors(event), _mutation_changed(event))
 
         self.agent = AgentActor(
             registry,
@@ -147,14 +156,15 @@ class AgentSessionDomains:
             self.directory_notice(revived)
 
     def on_agent_mutation(
-        self, listener: Callable[[str | None], None]
+        self, listener: Callable[[tuple[str, ...], bool], None]
     ) -> Callable[[], None]:
         """Call *listener* after each completed agent mutation; returns the unregister.
 
         The listener runs on the agent actor thread after the projection
-        moved and receives the mutated agent's actor, or ``None`` when the
-        event names no agent (then it re-reads ``agents.list()``).  It must
-        be quick: its cost is paid by every agent command queued behind the
+        moved and receives the actors the event affects and whether it changed
+        anything.  Unchanged events are delivered too: each subscriber decides
+        what to ignore (#1665).  A changed event that names no agent is a
+        defect.  The listener must be quick: its cost is paid by every agent command queued behind the
         mutation (KP-235).  It is fenced: a raising listener never reaches
         the actor.
         """
@@ -170,10 +180,10 @@ class AgentSessionDomains:
 
         return unregister
 
-    def _notify_mutation(self, actor: str | None) -> None:
+    def _notify_mutation(self, actors: tuple[str, ...], changed: bool) -> None:
         for listener in self._mutation_listeners:
             try:
-                listener(actor)
+                listener(actors, changed)
             except Exception:  # noqa: BLE001 - a listener never breaks the agent actor
                 pass
 

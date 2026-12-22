@@ -668,7 +668,13 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             threshold_ms=threshold_ms,
         )
 
-    def _agent_status_json(
+    def renamed_agent_status(self, agent: Agent) -> dict[str, Any]:
+        """Serialize a just-renamed agent under one shared worker-status snapshot."""
+
+        with self._worker_status_snapshot():
+            return self.agent_status_json(agent)
+
+    def agent_status_json(
         self,
         agent: Agent,
         *,

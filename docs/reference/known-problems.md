@@ -2105,7 +2105,7 @@
 - 核实依据：`src/mobe/core/app/composition/cells/own_member/effects.py:406-460` 在策略或模型重启时仍先以 `keep_intent=True` 停机再启新配置，失败后尝试回滚旧配置。两次启动均失败则停机待下次 daemon 启动、修订或 `mobe agent start`，停止自身失败仍经 `src/mobe/core/app/state_persistence/ports.py:313` 的 `fail_harness_removal` 结算。
 
 - 现象：reconcile 为策略或 `model` 变化重启 agent 自己的成员（或首次接管未确认策略的运行中 harness）时，先停 harness，再以新配置启动；新配置失败后以失败前运行的配置重拉。两次启动都失败（例如同一个原因导致的进程起不来）时，agent 不在运行，成员为 `failed`，cell 为 `degraded`。
-- 影响：该 agent 停到下一次 daemon 启动、下一个改变其配置的文档修订，或操作者执行 `mobe agent start`。重启时 desired-state 行不删除（`keep_intent` 停止，`lifecycle_ops._ipc_down`），所以启动恢复会按该行重新拉起；daemon 在停与启之间被杀同样如此（`tests/daemon/application/actors/harness_args_lifecycle/test_restart_keeps_intent.py`）。例外：重启的停止本身报错、随后两次启动也失败时，停止经 `fail_harness_removal` 结算，行仍被删除（I6-5 critic V4 P2-1）。两次启动失败后到恢复之前，行状态为 `running` 而没有进程，只读行状态会误以为 agent 在运行；成员（`failed`）与 cell（`degraded`）的状态是准确的。
+- 影响：该 agent 停到下一次 daemon 启动、下一个改变其配置的文档修订，或操作者执行 `mobe agent start`。重启时 desired-state 行不删除（`keep_intent` 停止，`lifecycle_ops.lifecycle_down`），所以启动恢复会按该行重新拉起；daemon 在停与启之间被杀同样如此（`tests/daemon/application/actors/harness_args_lifecycle/test_restart_keeps_intent.py`）。例外：重启的停止本身报错、随后两次启动也失败时，停止经 `fail_harness_removal` 结算，行仍被删除（I6-5 critic V4 P2-1）。两次启动失败后到恢复之前，行状态为 `running` 而没有进程，只读行状态会误以为 agent 在运行；成员（`failed`）与 cell（`degraded`）的状态是准确的。
 - 规避：`mobe agent start <agent>`。
 - 原决定：接受。保留启动意图后状态可见、可自愈；同一次重启内不再自动重试。
 - 依据：I6-5 critic V3（P1-1 裁定：保留 desired-state 行后可作为已知问题）。
@@ -3407,7 +3407,7 @@
 - 影响版本：从 v0.5.5.5（以及更早以 `session.register` 登记交互会话的版本）升级到 S9 之前的版本。真实用户路径：升级前有已登记的交互会话，升级后要对该 agent 做 `agent config rebind`（例如改为 daemon 管理的 headless 成员）时被拒，且没有不经退役入口的公开办法解开。
 - 规避：升级前结束交互会话（让载体正常退出，或用旧版自己的 `session.unregister`），或等 S9。E2E-010 的 runner 在升级前用旧版 `session.unregister` 结束 session agent 的会话，这是规避，不是产品行为（见 `contract/e2e/_upgrade_continuity/scenario.py` 文件头）。
 - 原决定：不修（t1rd 2026-12-07 裁定）。S9 删除 `interactive_sessions` 存储后这一行不复存在。S9 必须在发版前合入，且 S9 的验收包含此升级场景不再出现该行（`docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 验收条件）。
-- 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
+- 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`lifecycle_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
 - 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
 - 修复（S9 F 层 F3，2026-12-09）：`interactive_sessions` 与 `pending_session_agent_effects` 两张表、`InteractiveSession` 与会话 effect 写入口一并删除，不写迁移代码。store 打开时对升级前 home 执行 `DROP TABLE IF EXISTS` 丢弃这两张表；`config_rebind_quiescence` 不再产出 `interactive` 与 `pending-session-effect` 两类 `desiredRows`。desired state 文档仍保留 `interactiveSessions` 键（读时须为数组、条目忽略，写出为空数组）。回归测试：`tests/daemon/desired_state/state/process/test_retired_interactive_tables.py`（以旧 DDL 预置一条 interactive 行与一条待办会话 effect，改动前红、改动后绿）。升级场景的 E2E-010 全链复测随其后的 E2E-010 层进行，结果回写本条。
 - E2E-010 复测（E2E-010 层，2026-12-09，Linux 测试主机，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：

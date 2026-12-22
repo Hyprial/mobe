@@ -31,6 +31,7 @@ from mobe.kernel import StateDatabase
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
 from mobe.kernel import HarnessLaunchSpec
+from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 
@@ -76,7 +77,7 @@ class _RecordingLauncher:
         return process
 
 
-class _AgentDirectory:
+class _AgentDirectory(AgentDirectoryReads):
     def __init__(self, *agents: Agent) -> None:
         self.items = list(agents)
 

@@ -46,6 +46,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 AGENT_ATTACH = "agent.attach"
@@ -221,21 +222,21 @@ AGENT_DETACH_SPEC = MethodSpec(
 
 
 def agent_attach(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
-    return app._attach_agent(str(params["name"]))
+    return app.attach_agent(str(params["name"]))
 
 
 def agent_detach(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
-    return app._detach_agent(str(params["name"]))
+    return app.detach_agent(str(params["name"]))
 
 
 def _param_error(method: str, error: Any, params: Mapping[str, Any]) -> str:
