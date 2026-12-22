@@ -5475,6 +5475,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 复现与验证（macOS arm64）。新的标记检查用例修复前失败、修复后通过；旧名检查的新用例用 dev 上的脚本失败、修复后通过。压力复现：另一线程不停地建、删 probe 目录，20 秒内旧遍历 58 次中 52 次报 `FileNotFoundError`，新遍历 51 次中 0 次。三个建 probe 的自测与全部读取方并行跑：修复前改名契约三项因读不到 `fd-guard-probe-*`、`appclose-probe-*` 下的文件而失败，修复后通过。
 - 今后。新增在 `tests/` 下建临时目录的自测，须把前缀加入 `PROBE_DIR_PREFIXES`。
 
+## KP-488 主 Agent 的 Codex 无人值守时，危险命令的审批请求一律被拒绝
+
+- 现象。主 Agent 的 Codex 会话没有沙箱（#1652），但仍以 `on-request` 审批策略运行。Codex 判为危险的命令（如 `rm -f`、`rm -rf`）和命中 `prompt` 执行规则的命令会先请求审批。headless 会话由 mobe 应答，一律回 `decline`：命令不执行，回合仍以 `is_error=false` 结束，mobe 不另作提示。普通 `rm` 与 `printf` 不请求审批，直接执行。
+- 影响。用户在对话里已同意，主 Agent 在无人值守时仍可能做不成这类操作。反过来，这个拒绝也不是可靠的保护：不带 `-f` 的 `rm` 照常删除。交互会话由 Codex 自己的界面询问，不走这条路径。
+- 规避。需要执行这类命令时，由用户在自己的终端运行，或在交互会话里批准。
+- 决定。暂不修，也不加提示（负责人裁定，协调者 2026-12-22 转达）。授权相关的操作以后统一设计，不只适配 Codex，等产品用户流程，见 [ROADMAP G8](../../ROADMAP.md)。
+- 依据。2026-12-22 在 dev `33f86940d81da0ed64ec7857588f8faf212a067a`、macOS 上，用真实 codex-cli 0.178.0、本地假模型和隔离 home 实测 headless app-server：三次运行共 4 个审批请求，全部是 `item/commandExecution/requestApproval`，全部被拒绝，`rm -f` 的目标文件都还在。应答代码在 `src/mobe/core/edge/adapters/harness/codex/native_env.py` 的 `_server_request_response`。真实模型、交互界面、额外权限与 MCP 的各分支、其他平台和其他 Codex 版本未测（UNKNOWN）。
+- 负责人。main-agent 线；统一设计归 ROADMAP G8。
+
 ## KP-489 耗时长的入网操作可能被 daemon 自己中断
 
 - 现象。`forwarding-sidecar-io` 一次只处理一条命令，边车也逐条处理（`dm-roster` 除外）。兑换邀请等远程操作进行时，`status` 在 12 秒后超时。连续 3 次后 supervisor 以 `status-unreachable` 关闭并重启边车，正在进行的操作随之失败。替身边车下，期限 65 秒的兑换在约 50 秒时失败。
