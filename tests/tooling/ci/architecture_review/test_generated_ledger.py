@@ -98,7 +98,10 @@ def test_tailcat_generator_rebuilds_the_missing_corpus(tmp_path):
     generated = (tmp_path / output).read_bytes()
     assert generated == (ROOT / output).read_bytes()
     assert b'org-admission-' not in generated
-    roster, = (json.loads(line) for line in generated.splitlines() if b'"dm-roster"' in line)
+    roster, = (
+        row for row in map(json.loads, generated.splitlines())
+        if row['op'] == 'dm-roster' and row.get('requestId') == 'roster'
+    )
     assert roster['params'] == {'tailnetId': 'org-space'}
     subprocess.run(command, cwd=tmp_path, check=True)
     (tmp_path / output).write_bytes(b'{}\n')

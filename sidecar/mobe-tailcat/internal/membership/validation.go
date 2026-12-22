@@ -783,9 +783,6 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if err := decodeFields(r.Params, p, exact); err != nil {
 		return r, err
 	}
-	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
-		return r, fail("BAD_REQUEST")
-	}
 	if create, ok := p.(*CreateParams); ok && (!ID(create.SpaceID, 1024) ||
 		!validInviteBinding(create.BoundOwner, create.BoundSubject, create.BoundClientPublic, create.ExistingMember)) {
 		return r, fail("BAD_REQUEST")
