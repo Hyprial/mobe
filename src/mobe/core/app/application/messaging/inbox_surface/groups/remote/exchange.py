@@ -245,6 +245,10 @@ class GroupExchange:
 
         if self.stop.is_set():
             return False
+        if action == "reception-apply":
+            from .reception.application import intake
+
+            return intake.accept(self, route, cid, data)
         if action == "application":
             if not seats.owns(self.app, route, self.app.owner):
                 return False
@@ -349,18 +353,19 @@ class SharedLog(GroupLog):
             return remote[2]
         return read
 
-    def append(self, group_id, entries, *, feed_block_id=None):
+    def append(self, group_id, entries, *, feed_block_id=None, expected_entries=None):
         remote = self.exchange.current().get(group_id)
         if remote is None:
             if not super().read_status(group_id).state.created_by and not any(
                 item.system and item.system.event == EVENT_CREATED for item in entries
             ):
                 raise RecordUnavailable("missing-group-root")
-            result = super().append(group_id, entries, feed_block_id=feed_block_id)
+            result = super().append(group_id, entries, feed_block_id=feed_block_id,
+                                    expected_entries=expected_entries)
             self.exchange.changed.set()
             return result
         _, route, read = remote
-        if len(entries) != 1 or entries[0].system or feed_block_id:
+        if len(entries) != 1 or entries[0].system or feed_block_id or expected_entries is not None:
             raise RecordUnavailable("unsupported-remote-group-operation")
         item = entries[0]
         allowed = _admitted(read, route, receiving=True)

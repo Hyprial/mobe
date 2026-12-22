@@ -740,4 +740,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/inbox_surface/groups/remote/reception/grammar.py": ("resident", ("new-module: closed grammar for the restricted reception conversation (#1723)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/reception/originals.py": ("resident", ("new-module: store reception turns as ordinary private history without worker injection (#1723)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/reception/client.py": ("resident", ("new-module: bind an applicant display and outbound turn to the live login and private document (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/application/__init__.py": ("resident", ("new-module: namespace for the explicitly confirmed private request (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/application/intake.py": ("resident", ("new-module: receipt-bound registration at the root approval authority (#1723)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/reception/application/sender.py": ("resident", ("new-module: one local operator confirmation and readback of the same operation (#1723)",)),
 }
