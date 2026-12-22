@@ -67,6 +67,7 @@ def test_a_commit_during_the_check_is_not_a_miss(share: Share) -> None:
     share.patch.setattr(type(share.log), "read_status", between)
     _later(share)
     assert landed and share.count(MISSED) == share.count(FAILED) == 0
+    assert "check" not in share.built()
 
 
 def test_a_failed_check_is_reported_with_its_age(share: Share) -> None:
