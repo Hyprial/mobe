@@ -23,8 +23,16 @@ from functools import partial
 from pathlib import Path
 import threading
 
-from mobe.identity import IdentityRecordError, UserKey, machine_fingerprint, read_onboarding_identity
-from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, canonical_user_uri, ipc_errors
+from mobe.kernel import (
+    canonical_user_uri,
+    IdempotencySpec,
+    ipc_errors,
+    machine_identity,
+    MachineIdentity,
+    MethodError,
+    MethodSpec,
+)
+from mobe.identity import IdentityRecordError, UserKey, read_onboarding_identity
 from .policy import Caller, RateLimiter
 from .service import Signer
 
@@ -52,8 +60,14 @@ def _shared(app) -> tuple[RateLimiter, threading.RLock]:
         return app._user_key_shared
 
 
-def compose(app) -> Signer:
-    """Build this device's signer; keep it on ``app`` only with a complete account."""
+def _forget(app, signer) -> None:
+    with _GUARD:
+        if getattr(app, "_user_key_signer", None) is signer:
+            app._user_key_signer = None
+
+
+def compose(app, *, machine_reading: MachineIdentity | None = None) -> Signer:
+    """Build this device's signer; keep it on ``app`` only with a complete account and when none is kept."""
     found = _identity(app)
     sub, uid = found or ("", "")
     limiter, lock = _shared(app)
@@ -62,13 +76,12 @@ def compose(app) -> Signer:
     def current():
         fresh = _identity(app)
         if fresh != found:
-            with _GUARD:
-                if getattr(app, "_user_key_signer", None) is signer:
-                    app._user_key_signer = None
+            _forget(app, signer)
         return fresh
 
+    reading = machine_reading if machine_reading is not None else machine_identity()
     store = UserKey.Store(state_dir=app.state_dir, owner=app.owner, subject=sub, device_uid=uid,
-                          fingerprint=machine_fingerprint(), current=current)
+                          identity=reading, current=current)
     # Local verification does not activate production. No settings/IPC field
     # can inject an issuer, trust source or signing activation.
     signer = Signer(store, limiter=limiter, lock=lock)
@@ -80,7 +93,15 @@ def compose(app) -> Signer:
 
 
 def signer_for(app) -> Signer:
-    return getattr(app, "_user_key_signer", None) or compose(app)
+    signer = getattr(app, "_user_key_signer", None)
+    current = machine_identity()
+    if signer is None:
+        return compose(app, machine_reading=current)
+    store = getattr(signer, "store", None)
+    if store is not None and current.status != "unreadable" and current.fingerprint != store.fingerprint:
+        _forget(app, signer)
+        return compose(app, machine_reading=current)
+    return signer
 
 
 def preauthorize(method, app, params, *, trusted_message_origin=None):

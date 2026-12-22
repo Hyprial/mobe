@@ -5,7 +5,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import partial
 
-from mobe.cli.output import progress, warn
+from mobe.cli.output import confirm, notice, progress, warn
+
+
+INVITATION_DISCLOSURE = '加入时将向组织提供账号和设备证明。'
+INVITATION_NOT_SUBMITTED = '未提交加入申请。'
+
+
+def confirm_invitation(account: str, *, interactive: bool, disclosed: bool) -> bool:
+    notice(f'当前账号 {account}')
+    if not disclosed:
+        notice(INVITATION_DISCLOSURE)
+    return not interactive or confirm('加入组织？')
 
 
 def explain_org_readiness(*, json_output: bool) -> None:

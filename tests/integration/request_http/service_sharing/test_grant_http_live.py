@@ -104,7 +104,8 @@ def ordinary_service(isolation):
 def test_renew_private_grant(ordinary_service, org_http_server, isolation, transport, action):
     import json
 
-    from mobe.identity import EncryptionKey, machine_fingerprint
+    from mobe.kernel import machine_identity
+    from mobe.identity import EncryptionKey
     from mobe.kernel import daemon_request_once
     from tests.daemon.service_grants.consumer.support import device_uid
 
@@ -124,7 +125,7 @@ def test_renew_private_grant(ordinary_service, org_http_server, isolation, trans
     grant_id = initial["grant"]["grantId"]
     keys = EncryptionKey.Store(
         state_dir=isolation.state, kind="user", subject=UNIT_USER_ID,
-        device_uid=device_uid(OWNER, NODE), fingerprint=machine_fingerprint(),
+        device_uid=device_uid(OWNER, NODE), identity=machine_identity(),
     )
 
     def read_back(expected):

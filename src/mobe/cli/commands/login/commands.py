@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
+
 from mobe.cli.commands.common.services import get_services
 
-from mobe.kernel import MOBEHomeNotInitialized
+from mobe.kernel import DaemonLaunchResult, MOBEHomeNotInitialized
 from mobe.kernel import ipc_errors
 import typer
 
@@ -52,40 +55,31 @@ def login(
     services = get_services()
 
     def operation() -> CliResult:
-        services = get_services()
-        route = _login_route(services)
-        if route in {_FIRST, _LAUNCH}:
-            started = False
-            if route == _LAUNCH:
-                _initialize_missing_home(services)
-                launched = services._launch_daemon_process(
-                    ready_timeout=ready_timeout, autoinstall=False
-                )
-                started = not launched.already_running
-            return CliResult(
-                _first_login(
-                    services,
-                    started=started,
-                    no_open=no_open,
-                    json_output=json_output,
-                )
-            )
-        started = False
-        if route == _LAUNCH_RELOGIN:
-            launched = services._launch_daemon_process(
-                ready_timeout=ready_timeout, autoinstall=False
-            )
-            started = not launched.already_running
-        return CliResult(
-            _serving_relogin(
-                services,
-                started=started,
-                no_open=no_open,
-                json_output=json_output,
-            )
-        )
+        launch = partial(services._launch_daemon_process, ready_timeout=ready_timeout, autoinstall=False)
+        return CliResult(run_login(no_open=no_open, json_output=json_output, launch=launch))
 
     services.runtime.execute(operation, json_output=json_output, allow_missing_home=True, ensure_daemon=False)
+
+
+def run_login(
+    *, no_open: bool = False, json_output: bool = False, launch: Callable[[], DaemonLaunchResult] | None = None,
+) -> JsonObject:
+    """Run the daemon's existing sign-in without emitting a separate command result."""
+    services = get_services()
+    route = _login_route(services)
+    if route == _LAUNCH:
+        _initialize_missing_home(services)
+    started = False
+    if route in {_LAUNCH, _LAUNCH_RELOGIN}:
+        if launch is None:
+            launch = partial(
+                services._launch_daemon_process,
+                ready_timeout=DAEMON_START_IDLE_BUDGET_SECONDS,
+                autoinstall=False,
+            )
+        started = not launch().already_running
+    sign_in = _first_login if route in {_FIRST, _LAUNCH} else _serving_relogin
+    return sign_in(services, started=started, no_open=no_open, json_output=json_output)
 
 
 @app.command()

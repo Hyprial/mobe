@@ -35,14 +35,14 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from mobe.identity import (
-    EncryptionKey,
-    IdentityRecordError,
-    UserKey,
-    machine_fingerprint,
-    read_onboarding_subject,
+from mobe.kernel import (
+    FileLockBusy,
+    ipc_errors,
+    machine_identity,
+    MachineIdentity,
+    ProcessFileLock,
 )
-from mobe.kernel import FileLockBusy, ProcessFileLock, ipc_errors
+from mobe.identity import EncryptionKey, IdentityRecordError, UserKey, read_onboarding_subject
 
 from .cache import EncryptionKeyCache as EncryptionKeyCache
 from .pair import KEY_UNAVAILABLE as KEY_UNAVAILABLE
@@ -67,7 +67,9 @@ _DEFINITELY_NO_KEY_CODES = frozenset(
 )
 
 
-def ensure_encryption_key(home: Path, state_dir: Path) -> dict[str, str] | None:
+def ensure_encryption_key(
+    home: Path, state_dir: Path, identity: MachineIdentity | None = None
+) -> dict[str, str] | None:
     """Read or create this device's key once and answer its public half.
 
     This is the serving-start and relogin step and takes its two paths
@@ -75,7 +77,10 @@ def ensure_encryption_key(home: Path, state_dir: Path) -> dict[str, str] | None:
     missing prerequisite or store refusal alike; neither fails recovery.
     """
 
-    result = _read_uncached(Path(home), Path(state_dir), lock_timeout=None)
+    result = _read_uncached(
+        Path(home), Path(state_dir), lock_timeout=None,
+        identity=identity if identity is not None else machine_identity(),
+    )
     return result if isinstance(result, dict) else None
 
 
@@ -153,23 +158,20 @@ def _ensure_for_subject(
     state_dir: Path,
     *,
     lock_timeout: float | None,
+    identity: MachineIdentity,
 ) -> dict[str, str] | object | None:
     if not state_dir.is_absolute() or not UserKey.Store.supported():
         return None
     user_id, device_uid = subject_key
-    try:
-        fingerprint = machine_fingerprint()
-    except OSError:
+    if identity.status == "unreadable":
         return KEY_UNAVAILABLE
-    except (ValueError, TypeError, AttributeError):
-        return None
     try:
         store = EncryptionKey.Store(
             state_dir=state_dir,
             kind="user",
             subject=user_id,
             device_uid=device_uid,
-            fingerprint=fingerprint,
+            identity=identity,
         )
         if lock_timeout is not None and not _check_store_lock(
             store.root / ".lock", timeout=lock_timeout
@@ -191,12 +193,18 @@ def _ensure_for_subject(
 
 
 def _read_uncached(
-    home: Path, state_dir: Path, *, lock_timeout: float | None
+    home: Path,
+    state_dir: Path,
+    *,
+    lock_timeout: float | None,
+    identity: MachineIdentity,
 ) -> dict[str, str] | object | None:
     subject_key = _read_subject(home)
     if not isinstance(subject_key, tuple):
         return subject_key
-    return _ensure_for_subject(subject_key, state_dir, lock_timeout=lock_timeout)
+    return _ensure_for_subject(
+        subject_key, state_dir, lock_timeout=lock_timeout, identity=identity
+    )
 
 
 def _read_cached(
@@ -215,7 +223,12 @@ def _read_cached(
     cached = cache.get(subject_key)
     if cached is not None:
         return cached
-    result = _ensure_for_subject(subject_key, state_dir, lock_timeout=lock_timeout)
+    result = _ensure_for_subject(
+        subject_key,
+        state_dir,
+        lock_timeout=lock_timeout,
+        identity=machine_identity(),
+    )
     if isinstance(result, dict):
         cache.put(subject_key, result)
     return result

@@ -11,6 +11,7 @@ import pytest
 
 import mobe.identity as identity
 from mobe.core.engine.interface import export_bundle
+from mobe.kernel import MachineIdentity, machine_fallback_fingerprint
 
 
 def api():
@@ -20,8 +21,9 @@ def api():
 
 
 def store(tmp_path, *, kind="user", **overrides):
+    fingerprint = overrides.pop("fingerprint", "machine-a")
     args = dict(state_dir=tmp_path / "state", subject="synthetic-sub" if kind == "user" else None,
-                device_uid="device-a", fingerprint="machine-a", kind=kind)
+                device_uid="device-a", identity=MachineIdentity("known", "test", fingerprint), kind=kind)
     args.update(overrides)
     return api().Store(**args)
 
@@ -40,7 +42,7 @@ def test_independent_x25519_generation_and_idempotency(tmp_path):
     assert len({keys.root, second.root, other_user.root}) == 3
     signing = identity.UserKey.Store(state_dir=tmp_path / "state", owner="alice@test.invalid",
                                     subject="synthetic-sub", device_uid="device-a",
-                                    fingerprint="machine-a")
+                                    identity=MachineIdentity("known", "test", "machine-a"))
     signing.ensure()
     signed = json.loads((signing.root / "key.json").read_text())
     encrypted = json.loads((keys.root / "key.json").read_text())
@@ -109,6 +111,51 @@ def test_secret_excluded_from_public_views_and_transfer(tmp_path, caplog):
     assert private not in str(caught.value)
     assert private not in caplog.text
     assert not list(agent.rglob("key.json"))
+
+
+@pytest.mark.parametrize("status", ["absent", "unreadable"])
+def test_non_known_identity_keeps_existing_encryption_key(tmp_path, status):
+    original = store(tmp_path, fingerprint="old-machine")
+    first = original.ensure()
+    before = (original.root / "key.json").read_bytes()
+    current = store(
+        tmp_path,
+        identity=MachineIdentity(status, "linux-machine-id", None if status == "unreadable" else "new-machine"),
+    )
+
+    assert current.status()["keyId"] == first["keyId"]
+    assert (original.root / "key.json").read_bytes() == before
+
+
+def test_known_fallback_encryption_key_is_upgraded_without_rotation(tmp_path):
+    fallback = machine_fallback_fingerprint()
+    original = store(tmp_path, fingerprint=fallback)
+    first = original.ensure()
+    current = store(
+        tmp_path,
+        identity=MachineIdentity("known", "linux-machine-id", "new-machine"),
+    )
+
+    result = current.status()
+
+    assert result["keyId"] == first["keyId"]
+    assert json.loads((current.root / "key.json").read_text())["machineFingerprint"] == "new-machine"
+
+
+def test_known_other_machine_quarantines_encryption_key_and_logs_sources(tmp_path, caplog):
+    original = store(tmp_path, fingerprint="old-machine")
+    original.ensure()
+    current = store(
+        tmp_path,
+        identity=MachineIdentity("known", "linux-machine-id", "new-machine"),
+    )
+
+    assert current.status()["state"] == "quarantined"
+    assert "machine identity quarantined: unknown -> linux-machine-id" in caplog.text
+    assert "old-machine" not in caplog.text
+    assert "new-machine" not in caplog.text
+    assert "synthetic-sub" not in caplog.text
+    assert "device-a" not in caplog.text
 
 
 @pytest.mark.parametrize("kind", ["user", "host"])

@@ -12,14 +12,17 @@
 #   serialises readers and writers exactly as before.
 #
 # Decision record (signer without an account, 2026-12-22, #1854):
-# - A record is quarantined only when a complete identity differs from it. A
-#   store that was built without a subject, device uid or fingerprint knows
-#   nothing about the record: it refuses with ``AccountUnavailable`` and
-#   writes nothing. Before this, one such read made a valid key unusable.
-# - A store may carry ``current``, which reads the account and device record
-#   again. It is called only before a record would be quarantined, inside the
-#   file lock. When the records now say something else, or nothing complete,
-#   the store's own identity is stale: it refuses and writes nothing.
+# - A device uid or subject mismatch quarantines a record only when the
+#   store's subject and device uid are known and still current. A store may
+#   carry ``current``, which reads the account and device record again; it is
+#   called only before such a decision, inside the file lock. When the store's
+#   own pair is empty, or the records now say something else, the store knows
+#   nothing about the record: it refuses with ``AccountUnavailable`` and writes
+#   nothing. Before this, one such read made a valid key unusable.
+# - The machine comparison keeps the rules of #1937 (KNOWN / ABSENT /
+#   UNREADABLE); it does not need the account. With an UNREADABLE machine a
+#   device or subject mismatch is refused, never written: USER_KEY_QUARANTINED
+#   against a known, current pair, ``AccountUnavailable`` otherwise.
 """Fenced daemon-state key storage; login is the only generation operation."""
 from __future__ import annotations
 
@@ -33,15 +36,19 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
-from mobe.kernel import identity_slug
 from mobe.kernel import (
-    ProcessFileLock,
+    identity_slug,
     inspect_private_file,
     ipc_errors,
+    log_machine_identity_change,
+    machine_fallback_fingerprint,
+    MachineIdentity,
     mkdir_private_directory,
     prepare_private_lock_file,
     private_access_supported,
+    ProcessFileLock,
     read_private_file,
+    warn_changed_fallback,
     write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
@@ -64,13 +71,15 @@ def unique_fields(pairs):
 
 class Store:
     def __init__(self, *, state_dir: Path, owner: str, subject: str,
-                 device_uid: str, fingerprint: str, current=None):
+                 device_uid: str, identity: MachineIdentity, current=None):
         self.state_dir = Path(state_dir)
         self.current = current
         self.owner = owner
         self.subject = subject
         self.device_uid = device_uid
-        self.fingerprint = fingerprint
+        self.identity = identity
+        self.fingerprint = identity.fingerprint
+        self.identity_status = identity.status
         try:
             slug = identity_slug(owner)
             if (not self.state_dir.is_absolute() or slug in {".", ".."}
@@ -178,15 +187,39 @@ class Store:
                             private, value["createdAt"], value["state"])
         except (OSError, ValueError, TypeError, KeyError, UnicodeError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
-        if (record.machine_fingerprint != self.fingerprint
-                or record.device_uid != self.device_uid or record.subject != self.subject):
+        if self.fingerprint is None:
+            if record.device_uid != self.device_uid or record.subject != self.subject:
+                if self._stale():
+                    raise AccountUnavailable
+                raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            return record
+        if record.machine_fingerprint != self.fingerprint:
+            if self.identity_status == "absent":
+                warn_changed_fallback()
+            elif (
+                self.identity_status == "known"
+                and record.state in {"unbound", "bound"}
+                and record.machine_fingerprint == machine_fallback_fingerprint()
+            ):
+                record = replace(record, machine_fingerprint=self.fingerprint)
+                self._write(record)
+                log_machine_identity_change("updated", "unknown", self.identity.source)
+            elif record.state != "quarantined":
+                record = replace(record, state="quarantined")
+                self._write(record)
+                log_machine_identity_change("quarantined", "unknown", self.identity.source)
+        if record.device_uid != self.device_uid or record.subject != self.subject:
             if record.state != "quarantined":
-                if not (self.fingerprint and self.device_uid and self.subject) or (
-                        self.current is not None and self.current() != (self.subject, self.device_uid)):
+                if self._stale():
                     raise AccountUnavailable
                 record = replace(record, state="quarantined")
                 self._write(record)
         return record
+
+    def _stale(self) -> bool:
+        """The subject and device uid this store compares with are unknown, or no longer current."""
+        return not (self.subject and self.device_uid) or (
+            self.current is not None and self.current() != (self.subject, self.device_uid))
 
     def mark_bound(self, expected_key_id: str) -> None:
         """Mark the verified local record bound after its binding was recorded."""
@@ -239,8 +272,10 @@ class Store:
         default is the store's usual wait.
         """
 
-        if any(not isinstance(v, str) or not v or len(v) > 1024
-               for v in (self.owner, self.subject, self.device_uid, self.fingerprint)):
+        if self.fingerprint is None or any(
+            not isinstance(v, str) or not v or len(v) > 1024
+            for v in (self.owner, self.subject, self.device_uid, self.fingerprint)
+        ):
             raise Error(ipc_errors.USER_KEY_ABSENT)
         with self.locked(timeout=lock_timeout):
             try:
