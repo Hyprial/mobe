@@ -149,3 +149,45 @@ def test_a_rebuild_that_fails_once_leaves_every_announced_space_served(tmp_path:
         wait_until(lambda: set(seen.values()) == {1})
     finally:
         serving.close()
+
+
+def _closing_fails_once(serving: Serving) -> list[int]:
+    """The first handler the node declares cannot be retired the first time."""
+
+    failures = [1]
+    declare = serving.wire.declare_query_handler
+
+    def declaring(key: str, handler: object) -> object:
+        row = declare(key, handler)
+        retire = row.close
+
+        def close() -> None:
+            if failures[0]:
+                failures[0] -= 1
+                raise RuntimeError("the handler was not retired")
+            retire()
+
+        row.close = close  # type: ignore[method-assign]
+        return row
+
+    serving.wire.declare_query_handler = declaring  # type: ignore[method-assign]
+    return failures
+
+
+def test_a_handler_that_could_not_be_retired_is_retired_later(tmp_path: Path) -> None:
+    serving = Serving(tmp_path)
+    serving.wire.refuse = lambda key: QUERIES[1] in key
+    failures = _closing_fails_once(serving)
+    serving.bind()
+    try:
+        assert failures == [0], "the rollback did not retire the first handler"
+        base = _registrations(serving) - len(serving.wire.handlers)
+        serving.wire.refuse = lambda _key: False
+        _maintain(serving)
+        assert len(serving.wire.handlers) == 2
+        assert _registrations(serving) - base == 2
+        serving.runtime.close()
+        assert serving.wire.handlers == []
+        assert _registrations(serving) == base - 2
+    finally:
+        serving.close()

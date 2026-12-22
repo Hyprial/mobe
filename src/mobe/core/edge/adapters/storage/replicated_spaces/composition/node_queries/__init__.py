@@ -27,6 +27,9 @@
 # - A declaration that times out can still finish later, and the transport
 #   gives no handle to retire it.  Handlers of a failed attempt therefore
 #   answer nothing, so a request is never served twice.
+# - Lead ruling r2 item 4: a handler of a failed attempt whose retirement
+#   fails is kept.  The next declaration and the close retire it first; a
+#   close that still cannot retire it fails and keeps it for the next close.
 """The two query handlers of one node and the space each request belongs to."""
 
 from __future__ import annotations
@@ -76,6 +79,7 @@ class NodeQueries:
         self._state = Condition(Lock())
         self._attempt: object | None = None
         self._registrations: list[Registration] = []
+        self._unretired: list[Registration] = []
         self._declared = 0
         self._opening = False
         self._ready = False
@@ -103,6 +107,7 @@ class NodeQueries:
                 return self._ready
             self._opening = True
             attempt = self._attempt = object()
+        self._retire([])
         declared: list[Registration] = []
         failure: Exception | None = None
         try:
@@ -143,17 +148,26 @@ class NodeQueries:
             self._ready = False
             if not self._state.wait_for(lambda: not self._opening and not self._running, timeout):
                 return False
-        while self._registrations:
-            self._registrations[-1].close()
-            self._registrations.pop()
+        for held in (self._unretired, self._registrations):
+            while held:
+                held[-1].close()
+                held.pop()
         return True
 
     def _retire(self, declared: list[Registration]) -> None:
-        for registration in reversed(declared):
+        """Retire handlers of a failed attempt and any kept from before; keep those that fail."""
+
+        with self._state:
+            pending, self._unretired = [*self._unretired, *reversed(declared)], []
+        kept = []
+        for registration in pending:
             try:
                 registration.close()
-            except Exception as error:  # noqa: BLE001 - its handler answers nothing any more
+            except Exception as error:  # noqa: BLE001 - its handler answers nothing; retried later
+                kept.append(registration)
                 self._log("warn", "orgfs.queries.not-retired", node=self._node_id, detail=type(error).__name__)
+        with self._state:
+            self._unretired.extend(kept)
 
     def _handler(
         self, attempt: object, answer: Callable[[str, bytes | None, bool], bytes],
