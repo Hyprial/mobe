@@ -60,6 +60,9 @@ It is a two-step, journaled operation:
    record is kept.
 
 If a step fails, re-run the same command: the journal resumes at its phase.
+For a retry after the `deleted` marker is written, use the full organization
+UUID or `group-<UUID>` selector. Name selectors cannot identify a deleted org
+because deleted rows are omitted from `org.list`.
 If the tailnet still moves between the check and the shutdown, the tombstone
 is already written; re-running `mobe org delete <org>` on the authority
 previews and finishes it. The same command also finishes an org whose
