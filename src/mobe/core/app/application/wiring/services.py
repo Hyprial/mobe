@@ -85,28 +85,28 @@ class _WiringServicesMixin:
 
         return cleanup_summary(self, agent)
 
-    def _ipc_conversations_create(
+    def create_conversation(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import create_group
 
         return create_group(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_get(
+    def get_conversation(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import get_group
 
         return get_group(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_members_add(
+    def add_conversation_member(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import add_member
 
         return add_member(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_members_remove(
+    def remove_conversation_member(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import remove_member
