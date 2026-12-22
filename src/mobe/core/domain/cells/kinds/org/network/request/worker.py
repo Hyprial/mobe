@@ -75,7 +75,9 @@ _MAX_FIELD_LEN = 1024
 _REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
 _TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 _STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
-_TERMINAL_ISSUER_CODES = frozenset({"OPERATION_CONFLICT", "INVITE_INVALID", ipc_errors.REQUEST_EXPIRED})
+_TERMINAL_ISSUER_CODES = frozenset({
+    "OPERATION_CONFLICT", "INVITE_INVALID", "MEMBER_CONFLICT", ipc_errors.REQUEST_EXPIRED,
+})
 
 
 def _normalize_refuse_reason(code: str) -> str:

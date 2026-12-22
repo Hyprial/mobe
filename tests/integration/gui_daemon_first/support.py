@@ -298,13 +298,8 @@ def wheel_assets(root: Path) -> Path:
 
 
 def start_gui_command(lifecycle: LifecycleHome, assets: Path, stderr: Any) -> GuiCommand:
-    import socket
-
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = int(probe.getsockname()[1])
     process = subprocess.Popen(
-        [sys.executable, "-c", GUI_CHILD, str(assets), str(port)],
+        [sys.executable, "-c", GUI_CHILD, str(assets), "0"],
         cwd=lifecycle.root, env=lifecycle.env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=stderr, text=True, start_new_session=True,
     )

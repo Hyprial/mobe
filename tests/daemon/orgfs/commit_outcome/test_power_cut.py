@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 
 import pytest
@@ -20,6 +21,10 @@ from pycrdt import Doc, Text
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+
+
+_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="requires POSIX permission bits")
 
 SPACE_ID = "00000000-0000-4000-8000-000000000001"
 
@@ -148,6 +153,23 @@ def test_a_reopen_whose_directory_sync_fails_is_not_usable(tmp_path, monkeypatch
     monkeypatch.setattr(FileOps, "fsync_dir", fsync_dir)
     with pytest.raises(OSError):
         FileStateStore.open(home)
+
+
+@_POSIX_ONLY
+def test_a_directory_fsync_refusal_is_unknown_to_the_write_caller(tmp_path, runtime) -> None:
+    assert os.geteuid() != 0
+    facade = runtime(tmp_path / "home").facade
+    space = facade.create_space("refused").space_id
+    docs = next((tmp_path / "home").rglob("space.json")).parent / "docs"
+    original_mode = docs.stat().st_mode & 0o777
+    docs.chmod(0o300)
+    try:
+        with pytest.raises(OrgFsError) as raised:
+            facade.write_text(space, "new.md", "new")
+        assert raised.value.code == SUBMIT_OUTCOME_UNKNOWN
+        assert raised.value.details["commitState"] == "unknown"
+    finally:
+        docs.chmod(original_mode)
 
 
 def test_an_append_after_an_interrupted_compaction_can_be_read_back(tmp_path, monkeypatch) -> None:

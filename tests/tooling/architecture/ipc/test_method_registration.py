@@ -209,8 +209,8 @@ class MethodRegistrationTests(unittest.TestCase):
     def test_registered_org_methods_are_not_shadowed_by_legacy_dispatch(self):
         source = (ROOT / GATE.ROUTER).read_text(encoding="utf-8")
         self.assertNotIn("return self._ipc_orgfs(", source)
-        self.assertNotIn("return self._ipc_top_snapshot()", source)
-        self.assertNotIn("return self._ipc_hosts(params)", source)
+        self.assertNotIn("return self.read_top_snapshot()", source)
+        self.assertNotIn("return self.list_hosts(params)", source)
         self.assertNotIn('if method.startswith("orgfs.") and method not in METHOD_REGISTRY:', source)
 
     def test_retired_orgfs_prefix_and_unknown_literals_fail_closed(self):
