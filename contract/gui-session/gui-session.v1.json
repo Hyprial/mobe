@@ -266,7 +266,7 @@
     "session.logout": ["method", "content-type", "size", "json", "object", "authenticate", "csrf"],
     "daemon.readyz": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check"],
     "daemon.catalog": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check"],
-    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "relay", "authority re-check", "bind successful org.join.preview"],
+    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "bind or consume the displayed private turn on conversations.reception", "relay", "authority re-check", "bind successful org.join.preview", "recheck reception session and withhold the display receipt"],
     "session.attach": ["flag", "method", "content-type", "size", "json", "object", "empty object", "control valid", "session of that control"],
     "daemon.openapi": ["flag and driver", "method", "authenticate", "upstream read", "projection", "authority re-check"]
   },
@@ -319,13 +319,13 @@
     "hostFailureOptionalKeys": ["method", "data"],
     "requestIdPrefix": "gui-",
     "dispatchValues": ["not-dispatched", "dispatched", "unknown"],
-    "relayedEnvelopes": "opaque bytes, governed by contract/http-request and contract/daemon-request",
+    "relayedEnvelopes": "opaque bytes governed by contract/http-request and contract/daemon-request, except conversations.reception. The host re-encodes its request and successful response, consumes and attaches a display receipt only on the matching follow-up, and removes the receipt before replying to the browser.",
     "relayedMethodEnvelopeChecks": "schemaVersion 1, ok boolean, requestId non-empty, dispatch in dispatchValues, method equals the requested name; else 502 UPSTREAM_INVALID_RESPONSE",
     "methodFieldOnFailure": "every failure on /daemon/request/<x> (non-empty x) carries method x; no other route does",
     "relayedResponseHeaders": ["content-type", "cache-control", "x-content-type-options", "x-mobe-request-id", "x-mobe-catalog-digest", "x-mobe-dispatch", "x-mobe-backend-epoch", "x-mobe-backend-phase"]
   },
   "errors": [
-    { "code": "INVALID_ARGUMENT", "status": [400], "dispatch": ["not-dispatched"], "when": "a stream is missing its digest or event-stream Accept header" },
+    { "code": "INVALID_ARGUMENT", "status": [400], "dispatch": ["not-dispatched"], "when": "a stream lacks its digest or event-stream Accept header, or a private turn lacks a valid session binding" },
     { "code": "HTTP_BUSY", "status": [429], "dispatch": ["not-dispatched"], "when": "one active subscription per view or four per host exceeded" },
     { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body, cookie encoding or request target" },
     { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "missing, revoked or view-mismatched session" },
@@ -352,7 +352,7 @@
     { "code": "INVITE_INVALID", "status": [409], "dispatch": ["not-dispatched"], "when": "the invitation preview expired or confirmation lacks a live unused operation in this session" },
     { "code": "CATALOG_MISMATCH", "status": [409, 502], "dispatch": ["not-dispatched"], "when": "409: the browser digest differs from the pin; 502: upstream digests disagree" },
     { "code": "UPSTREAM_UNAVAILABLE", "status": [502, 503], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream could not be reached or read; unknown for a write that may have been sent" },
-    { "code": "UPSTREAM_INVALID_RESPONSE", "status": [502], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream returned a body that is not a valid envelope" },
+    { "code": "UPSTREAM_INVALID_RESPONSE", "status": [502], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream returned an invalid envelope or a private response that cannot be bound to the current turn" },
     { "code": "UPSTREAM_RESPONSE_TOO_LARGE", "status": [502], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream response exceeded the host limit" },
     { "code": "UPSTREAM_NOT_READY", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the probe with a status other than 401, 403, 503 and no code of its own; an upstream code, when present, replaces this one (any non-empty string, so the 502 class is open) and data.upstreamCode repeats it" },
     { "code": "GUI_AUTHORITY_UNAVAILABLE", "status": [503], "dispatch": ["not-dispatched"], "when": "the host authority source failed or no longer serves" },

@@ -59,17 +59,19 @@ def drive(steps, *, expiry=2**52, fault=None):
 
 def test_displayed_after_real_offer_and_consumed_once(capsys):
     async def steps(post, calls, gateway, opened):
-        assert (await post(DISPLAY)).status == 409
-        assert (await post(CONFIRM)).status == 409
+        denied = await post(DISPLAY)
+        assert denied.status == 400 and denied.json["code"] == "INVALID_ARGUMENT"
+        assert denied.json["dispatch"] == "not-dispatched"
+        assert (await post(CONFIRM)).status == 400
         assert not calls
         assert (await post(OFFER)).status == 200
-        assert (await post(CONFIRM)).status == 409
+        assert (await post(CONFIRM)).status == 400
         shown = await post(DISPLAY)
         assert shown.status == 200 and shown.json["result"] == {"ok": True, "phase": "displayed"}
         assert SECRET not in shown.raw and SECRET not in str(shown.headers)
-        assert (await post(DISPLAY)).status == 409
+        assert (await post(DISPLAY)).status == 400
         assert (await post(CONFIRM)).status == 200
-        assert (await post(CONFIRM)).status == 409
+        assert (await post(CONFIRM)).status == 400
         assert calls == [OFFER, DISPLAY, {**CONFIRM, "receipt": SECRET}]
 
     drive(steps)
@@ -83,9 +85,9 @@ def test_displayed_after_real_offer_and_consumed_once(capsys):
 def test_the_browser_cannot_introduce_a_receipt_or_transfer_it(field, value):
     async def steps(post, calls, gateway, opened):
         assert (await post(OFFER)).status == 200
-        assert (await post({**DISPLAY, field: value})).status in (400, 409)
+        assert (await post({**DISPLAY, field: value})).status == 400
         assert (await post(DISPLAY)).status == 200
-        assert (await post({**CONFIRM, field: value})).status in (400, 409)
+        assert (await post({**CONFIRM, field: value})).status == 400
         assert calls == [OFFER, DISPLAY]
 
     drive(steps)
@@ -107,31 +109,38 @@ def test_leaving_or_rotating_forgets_unconsumed_replies(change):
             assert (await post({**OFFER, "operation": "4" * 32})).status == 200
         else:
             assert (await post(dict(action="forget", **TURN))).status == 200
-        assert (await post(CONFIRM, access=opened)).status == 409
+        assert (await post(CONFIRM, access=opened)).status == 400
         assert not any("receipt" in params for params in calls)
 
     drive(steps)
 
 
-@pytest.mark.parametrize("fault", ["expired", "different-operation", "wrong-reply", "malformed-receipt"])
+@pytest.mark.parametrize("fault", ["expired", "different-operation", "wrong-reply", "exposed", "malformed-receipt", "unexpected-phase"])
 def test_a_bad_result_never_grants_one_more_turn(fault):
     def corrupt(params, result):
         if params == OFFER:
+            if fault == "exposed":
+                result["receipt"] = SECRET
             if fault == "different-operation":
                 result["messageId"] = "6" * 32
             if fault == "wrong-reply":
                 result["replyId"] = "broken"
+        if fault == "unexpected-phase" and params == DISPLAY:
+            result.update(phase="pending")
         if fault == "malformed-receipt" and params == DISPLAY:
             result["receipt"] = "untrusted"
 
     async def steps(post, calls, gateway, opened):
         response = await post(OFFER)
-        if fault == "malformed-receipt":
+        if fault in {"malformed-receipt", "unexpected-phase"}:
             assert response.status == 200
             response = await post(DISPLAY)
             assert "untrusted" not in response.raw
-        assert response.status in (409, 502)
-        assert (await post(CONFIRM)).status == 409
+        assert SECRET not in response.raw
+        assert response.status == 502
+        assert response.json["code"] == "UPSTREAM_INVALID_RESPONSE"
+        assert response.json["dispatch"] == "unknown"
+        assert (await post(CONFIRM)).status == 400
         assert not any("receipt" in params for params in calls)
 
     drive(steps, expiry=1 if fault == "expired" else 2**52, fault=corrupt)

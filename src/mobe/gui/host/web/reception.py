@@ -22,8 +22,10 @@ _SEND = _TARGET | {"operation", "text"}
 
 def _require(condition, *, relayed=False):
     if not condition:
-        raise HostFailure(409, ipc_errors.INVALID_ARGUMENT, "Check the current private reply again.",
-                          method=_METHOD, dispatch="unknown" if relayed else "not-dispatched")
+        if relayed:
+            raise HostFailure(502, "UPSTREAM_INVALID_RESPONSE", "Cannot verify the private reply.",
+                              method=_METHOD, dispatch="unknown")
+        raise HostFailure(400, ipc_errors.INVALID_ARGUMENT, "Check the current private reply again.", method=_METHOD)
 
 
 def _hex(value):
@@ -77,12 +79,22 @@ class ReceptionView:
         return encode_json(params), turn
 
     def finish(self, turn, result, now):
+        try:
+            return self._finish(turn, result, now)
+        except HostFailure:
+            if self.current is turn:
+                self.current = None
+            raise
+
+    def _finish(self, turn, result, now):
         payload = loads_strict(result.body)
         value = payload.get("result")
-        if result.status != 200 or payload.get("ok") is not True or not isinstance(value, dict):
+        if result.status != 200 or payload.get("ok") is not True:
             if turn is self.current:
                 self.current = None
+            _require(value is None, relayed=True)
             return relay_reply(result.status, result.headers, result.body)
+        _require(isinstance(value, dict) and value.get("ok") is True, relayed=True)
         phase = value.get("phase")
         if phase in ("prompt", "offered"):
             _require(turn and self.current is turn and not turn.checking and turn.operation == value.get("messageId")
@@ -92,7 +104,7 @@ class ReceptionView:
             turn.reply, turn.document, turn.expires = value["replyId"], value["document"], value["expiresAt"]
         elif phase == "displayed":
             _require(turn and self.current is turn and turn.checking and turn.expires > now
-                     and _hex(value.get("receipt")), relayed=True)
+                     and set(value) == {"ok", "phase", "receipt"} and _hex(value.get("receipt")), relayed=True)
             turn.receipt = value.pop("receipt")
         elif self.current is turn:
             self.current = None
