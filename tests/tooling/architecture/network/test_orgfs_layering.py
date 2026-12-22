@@ -1,9 +1,6 @@
-"""Real command and Git snapshots; the fixture needs no running sidecar."""
-
 from pathlib import Path
 import subprocess
 import sys
-
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -13,14 +10,12 @@ WIRE = 'src/mobe/core/edge/services/forwarding/membership/wire.py'
 CALL = 'def read(port):\n    port.fetch_dm_roster(target)\n'
 GO_CALL = 'package p\nfunc issue() { m.publishDMRoster(ctx, r, peer) }\n'
 
-
 def snapshot(root):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
     git('init', '-q')
     git('add', '-A')
     return git('-c', 'user.email=test@example.invalid', '-c', 'user.name=fixture', 'commit-tree', git('write-tree'), '-m', 'base')
-
 
 def check(root, base, code=0):
     result = subprocess.run([sys.executable, ROOT / 'scripts/ci/check_orgfs_layering.py', '--root', root,
@@ -29,45 +24,50 @@ def check(root, base, code=0):
     assert result.returncode == code and ('added=0', 'added ', 'scan failed')[code] in output, output
     return output
 
-
 @pytest.fixture
 def tree(tmp_path):
     for name in (PY, WIRE, 'src/mobe/core/edge/services/tailnet/lifecycle/service.py', GO,
                  *(f'sidecar/mobe-tailcat/internal/{p}.go' for p in ['membership/operations', 'serve/serve', 'engine/clients'])):
         file = tmp_path / name
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text('package p\n' if name.endswith('.go') else 'pass\n')
-    (tmp_path / PY).write_text(CALL)
-    (tmp_path / GO).write_text(GO_CALL)
+        file.write_text({PY: CALL, GO: GO_CALL}.get(name, 'package p\n' if name.endswith('.go') else 'pass\n'))
     return tmp_path, snapshot(tmp_path)
-
 
 def test_live():
     out = check(ROOT, subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip())
     assert all(name in out for name in ['fetch_dm_roster', 'ServeControl', 'dm-roster-read'])
 
-
 def test_network(tree):
     root, base = tree
-    (root / PY).write_text('\n' + CALL + '''
-def network(sidecar: SidecarRpc, http):
+    (root / PY).write_text('\n' + CALL + '''def network(sidecar: SidecarRpc, http):
     sidecar.request('status', {})
     sidecar.membership_request('map-peer', {})
     sidecar.request('dm-seal', {})
+    sidecar._send({'op': 'status'})
+    other = http.read
+    other(target)
     http.request(config(), {})
 ''')
-    (root / GO).write_text(GO_CALL + 'func net() { switch r.Op { case "status", "map-peer": run() }; '
+    (root / GO).write_text(GO_CALL + 'func net() { r.Op = "status"; map[string]func(){"map-peer":run}[r.Op](); '
                            'm.exchange(ctx, pin, Request{Op: "roster-fetch"}, self) }')
     check(root, base)
 
-
 @pytest.mark.parametrize('path,code', [
-    (PY, CALL.replace('read(', 'moved(')), (PY, CALL.replace('target', 'other')),
     (PY, CALL.replace('port.fetch', 'for target in targets: port.fetch')),
     (PY, 'def f(sidecar: SidecarRpc): sidecar.request(config(), {})'),
     (PY, 'client = SidecarRpc(); client.request(action, {})'),
     (PY, 'op = "status"\nif flag: op = config()\nrpc.request(op, {})'),
     (PY, 'port.membership_request("new-business", {})'),
+    (PY, 'port._send({"op": "new-business"})'), (PY, 'port._send(config())'),
+    (PY, 'def f(port): reader = port.fetch_dm_roster; reader(target)'),
+    (PY, CALL.replace('read(', 'moved(')), (PY, CALL.replace('target', 'other')),
+    (PY, CALL.replace('port.fetch', 'if ok: port.fetch')),
+    (PY, 'def read(port):\n    if port.fetch_dm_roster(target): pass'),
+    (GO, 'package p\nfunc issue() { if m.publishDMRoster(ctx, r, peer) { run() } }'),
+    (GO, GO_CALL.replace('m.publish', 'if ok { m.publish').replace(' }', ' } }')),
+    (GO, 'package p\nfunc x(){ r.Op = "new-business" }'),
+    (GO, 'package p\nfunc x(){ map[string]func(){"new-business": run}[r.Op]() }'),
+    (GO, 'package p\nfunc x(){ handlers[r.Op]() }'),
     (GO, GO_CALL.replace('m.publish', 'for { m.publish').replace(' }', ' } }')),
     (GO, 'package p\nfunc x(){ op := "status"; if flag { op = config() }; m.exchange(ctx,pin,Request{Op:op},s) }'),
     (GO, 'package p\nfunc x(){ switch r.Op { case "new-business": run() } }'),
@@ -79,7 +79,6 @@ def test_new_site(tree, path, code):
     output = check(root, base, 1)
     if 'config()' in code:
         assert '<dynamic>' in output
-
 
 def test_prune(tree):
     root, _ = tree
@@ -100,14 +99,12 @@ def test_prune(tree):
     file.write_text(before)
     check(root, reduced, 1)
 
-
 @pytest.mark.parametrize('path', ['src', 'src/mobe', 'sidecar', 'sidecar/mobe-tailcat'])
 def test_links(tree, path):
     root, base = tree
     folder = root / path
     folder.symlink_to(folder.rename(root / 'real'), target_is_directory=True)
     check(root, base, 2)
-
 
 def test_fail_closed(tree):
     root, base = tree
