@@ -620,38 +620,6 @@ func (m *Manager) Run(ctx context.Context) {
 		}
 	}
 }
-func (m *Manager) Expire() {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return
-	}
-	changes := map[string]uint64{}
-	for id, link := range m.replicaLinks {
-		if !time.Now().Before(link.until) {
-			delete(m.replicaLinks, id)
-			if tn := m.store.Tailnets[id]; tn != nil {
-				changes[id] = tn.Revision
-			}
-		}
-	}
-	for id, end := range m.leases {
-		if !time.Now().Before(end) {
-			delete(m.leases, id)
-			m.codes[id] = "MEMBERSHIP_LEASE_EXPIRED"
-			if tn := m.store.Tailnets[id]; tn != nil {
-				changes[id] = tn.Revision
-			}
-		}
-	}
-	hook := m.changed
-	m.mu.Unlock()
-	if hook != nil {
-		for id, rev := range changes {
-			hook(id, rev, "MEMBERSHIP_LEASE_EXPIRED")
-		}
-	}
-}
 func (m *Manager) Refresh(ctx context.Context) {
 	m.refresh(ctx, false, nil)
 }
