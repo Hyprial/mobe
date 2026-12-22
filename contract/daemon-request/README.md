@@ -1345,7 +1345,9 @@ devices, users and nonce. A missing or revoked route cannot yield a receipt.
     the browser. To continue, send the same two references with new text and
     a new operation. The host supplies the matching receipt once. Use
     `action=forget` with both references when leaving the view.
-    An `invalid` response requires a fresh check.
+    Any action can return `invalid` when a binding fails verification.
+    This also applies to confirmation and status lookup. Check the original
+    request before starting a new one.
   * Only a new explicit confirmation (“确认” or “确认加入”) of an active offer
     can request admission. Send “取消” to cancel before submitting.
     The authority must acknowledge the recorded confirmation
