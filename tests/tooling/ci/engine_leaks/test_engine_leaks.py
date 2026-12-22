@@ -104,6 +104,42 @@ def test_drops_an_owner_whose_finalizer_overlaps_the_module_close():
     dropper.join()
     assert started.wait(10)
 """
+IGNORES_THE_LIMIT = """
+import threading
+from tests.support import engine_guard
+
+engine_guard.CLOSE_SECONDS = 0.1
+engine_guard.LATE_SECONDS = 0.1
+engine_guard.SLOW_SECONDS = 0.2
+engine_guard.REARM_SECONDS = 0.2
+engine_guard.TOTAL_SECONDS = {total}
+lock = threading.Lock()
+lock.acquire()
+
+class WaitsForALock:
+    def __init__(self, host):
+        self.host = host
+
+    def shutdown(self, timeout):
+        wait_for_the_registry_lock()
+        return self.host.shutdown(5.0)
+
+def wait_for_the_registry_lock():
+    with lock:
+        pass
+
+class ReleasesLater:
+    def shutdown(self, timeout):
+        timer = threading.Timer({held}, lock.release)
+        timer.daemon = True
+        timer.start()
+        return True
+
+def test_lends_a_host():
+    from mobe.kernel import create_actor_host
+    engine_guard.own_for_module(WaitsForALock(create_actor_host()))
+    engine_guard.own_for_module(ReleasesLater())
+"""
 HELD_HOST = """
 import threading
 import time
@@ -185,7 +221,7 @@ def test_a_quick_close_reports_its_time_and_no_stacks(tmp_path: Path, workers: t
     result = _session(tmp_path, {"test_owned.py": MODULE_OWNED}, None, *workers)
     assert result.returncode == 0, result.stdout
     assert "engine guard: closed the hosts of 1 module(s); slowest close 0." in result.stdout
-    assert "threads while it waited" not in result.stdout
+    assert "Timeout" not in result.stderr
 
 
 @pytest.mark.parametrize("workers", [(), ("-n", "1")])
@@ -194,7 +230,7 @@ def test_a_slow_close_passes_and_shows_the_threads(tmp_path: Path, workers: tupl
     result = _session(tmp_path, {"test_slow.py": text}, None, *workers)
     assert result.returncode == 0, result.stdout
     assert "WARNING: test_slow.py took 0." in result.stdout
-    assert "in hold_the_close" in result.stdout
+    assert "in hold_the_close" in result.stderr
 
 
 def test_a_stuck_close_still_fails_and_shows_the_threads(tmp_path: Path) -> None:
@@ -203,7 +239,30 @@ def test_a_stuck_close_still_fails_and_shows_the_threads(tmp_path: Path) -> None
     assert result.returncode == 1, result.stdout
     assert "test_stuck.py left 1 actor engine(s) without a successful shutdown" in result.stdout
     assert "slowest close of a module host: 0.5" in result.stdout
-    assert "in hold_the_close" in result.stdout
+    assert "in hold_the_close" in result.stderr
+
+
+@pytest.mark.parametrize("workers", [(), ("-n", "1")])
+def test_a_close_that_ignores_its_limit_and_returns_late_fails(
+    tmp_path: Path, workers: tuple[str, ...]
+) -> None:
+    text = IGNORES_THE_LIMIT.format(held=1.0, total=20.0)
+    result = _session(tmp_path, {"test_deaf.py": text}, {"test_deaf.py": 5}, *workers)
+    assert result.returncode == 1, result.stdout
+    assert "test_deaf.py: 1 module host(s) returned from shutdown long after the limit" in result.stdout
+    assert "in wait_for_the_registry_lock" in result.stderr
+
+
+@pytest.mark.parametrize("workers", [(), ("-n", "1", "--max-worker-restart=0")])
+def test_a_close_that_never_returns_ends_the_process_and_leaves_the_stack(
+    tmp_path: Path, workers: tuple[str, ...]
+) -> None:
+    text = IGNORES_THE_LIMIT.format(held=300.0, total=1.5)
+    result = _session(tmp_path, {"test_deaf.py": text}, None, *workers)
+    assert result.returncode != 0, result.stdout
+    assert "engine guard: test_deaf.py is still closing its engines" in result.stderr
+    assert result.stderr.count("in wait_for_the_registry_lock") == 2
+    assert not workers or "crashed while running 'test_deaf.py::test_lends_a_host'" in result.stdout
 
 
 def test_a_listed_module_that_is_clean_fails_until_its_row_is_deleted(tmp_path: Path) -> None:
