@@ -12,11 +12,11 @@ struct RecordingSession {
 }
 
 impl Session for RecordingSession {
-    fn close(&mut self, _deadline: Option<Duration>) -> Result<(), TransportError> {
+    fn close(&self, _deadline: Option<Duration>) -> Result<(), TransportError> {
         Ok(())
     }
 
-    fn declare(&mut self, key: &str, generation: u64) -> Result<(), TransportError> {
+    fn declare(&self, key: &str, generation: u64) -> Result<(), TransportError> {
         self.declarations
             .lock()
             .unwrap()
@@ -31,19 +31,19 @@ struct RecordingFactory {
 }
 
 impl SessionFactory for RecordingFactory {
-    fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
+    fn open(&self, _config: &TransportConfig) -> Result<Arc<dyn Session>, TransportError> {
         if self.open_failures.load(Ordering::Acquire) > 0 {
             self.open_failures.fetch_sub(1, Ordering::AcqRel);
             return Err(TransportError::Native("open failed".to_owned()));
         }
-        Ok(Box::new(RecordingSession {
+        Ok(Arc::new(RecordingSession {
             declarations: Arc::clone(&self.declarations),
         }))
     }
 
     fn close(
         &self,
-        mut session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         deadline: Option<Duration>,
     ) -> Result<(), TransportError> {
         session.close(deadline)

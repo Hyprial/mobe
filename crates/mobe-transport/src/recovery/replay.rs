@@ -1,13 +1,13 @@
 use std::mem;
-use std::time::Duration;
+use std::sync::Arc;
 
 use super::{lock_poison, short_error, Inner, SessionOwner};
-use crate::{Session, SessionState, TransportError, TransportEvent, TransportResult};
+use crate::{Session, SessionState, TransportEvent};
 
 impl Inner {
     pub(super) fn install_open_session(
         &mut self,
-        mut session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         event: TransportEvent,
     ) {
         if let Some(sink) = self.event_sink.clone() {
@@ -31,17 +31,19 @@ impl Inner {
             self.events.push(TransportEvent::SessionReplayFailed);
         }
         self.events.push(event);
+        self.reopen_error = None;
+        self.finish_foreground_rebuild(Ok(()));
     }
 
     fn replay_missing(&mut self) {
-        let session = self.session.as_mut().expect("open session for replay");
+        let session = self.session.as_deref().expect("open session for replay");
         let mut first_error = None;
         for declaration in self
             .declarations
             .iter_mut()
             .filter(|d| d.registration.is_none())
         {
-            match (declaration.replay)(session.as_mut()) {
+            match (declaration.replay)(session) {
                 Ok(registration) => declaration.registration = Some(registration),
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -76,22 +78,4 @@ impl SessionOwner {
             hook();
         }
     }
-}
-
-pub(super) fn reopen_locked(inner: &mut Inner) -> TransportResult<()> {
-    let old_session = inner.session.take().ok_or(TransportError::Closed)?;
-    let _ = inner
-        .factory
-        .close(old_session, Some(Duration::from_secs(5)));
-    let session = match inner.factory.open(&inner.config) {
-        Ok(session) => session,
-        Err(error) => {
-            inner.state = SessionState::Degraded;
-            inner.recovery_attempts = 0;
-            inner.recovery_last_error = Some(short_error(&error));
-            return Err(error);
-        }
-    };
-    inner.install_open_session(session, TransportEvent::SessionReopened);
-    Ok(())
 }

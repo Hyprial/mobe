@@ -26,12 +26,12 @@ struct TracedSession {
 }
 
 impl Session for TracedSession {
-    fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()> {
+    fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         self.trace.closes.lock().unwrap().push((self.id, deadline));
         Ok(())
     }
 
-    fn declare(&mut self, key: &str, generation: u64) -> TransportResult<()> {
+    fn declare(&self, key: &str, generation: u64) -> TransportResult<()> {
         self.trace
             .declarations
             .lock()
@@ -50,19 +50,15 @@ struct TracedFactory {
 }
 
 impl SessionFactory for TracedFactory {
-    fn open(&self, _config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
-        Ok(Box::new(TracedSession {
+    fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        Ok(Arc::new(TracedSession {
             id: self.trace.opens.fetch_add(1, Ordering::Relaxed),
             trace: Arc::clone(&self.trace),
             fail_replay: self.fail_replay,
         }))
     }
 
-    fn close(
-        &self,
-        mut session: Box<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
@@ -199,14 +195,18 @@ fn overlapping_rebuild_closes_losing_candidate_without_replaying_declarations() 
     owner.close(Some(DEADLINE)).unwrap();
 
     reconfigured.unwrap();
+    let closes = trace.closes.lock().unwrap();
+    assert_eq!(closes.len(), 3);
     assert_eq!(
-        *trace.closes.lock().unwrap(),
+        closes[..2],
         [
             (0, Some(Duration::from_secs(5))),
             (2, Some(Duration::from_secs(5))),
-            (1, Some(DEADLINE))
         ],
     );
+    let (id, remaining) = closes[2];
+    assert_eq!(id, 1);
+    assert!(remaining.is_some_and(|budget| !budget.is_zero() && budget <= DEADLINE));
     assert_eq!(
         recovered,
         Err(TransportError::Native(

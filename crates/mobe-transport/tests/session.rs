@@ -14,12 +14,12 @@ struct RecordingSession {
 }
 
 impl Session for RecordingSession {
-    fn close(&mut self, deadline: Option<Duration>) -> Result<(), TransportError> {
+    fn close(&self, deadline: Option<Duration>) -> Result<(), TransportError> {
         self.calls.closes.lock().unwrap().push(deadline);
         Ok(())
     }
 
-    fn put(&mut self, key: &str, payload: &[u8]) -> Result<(), TransportError> {
+    fn put(&self, key: &str, payload: &[u8]) -> Result<(), TransportError> {
         self.calls
             .puts
             .lock()
@@ -29,7 +29,7 @@ impl Session for RecordingSession {
     }
 
     fn get(
-        &mut self,
+        &self,
         _key_expr: &str,
         _timeout: Duration,
         _all_replies: bool,
@@ -44,7 +44,7 @@ impl Session for RecordingSession {
     }
 
     fn query(
-        &mut self,
+        &self,
         _key_expr: &str,
         payload: &[u8],
         _timeout: Duration,
@@ -66,15 +66,15 @@ struct RecordingFactory {
 }
 
 impl SessionFactory for RecordingFactory {
-    fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
-        Ok(Box::new(RecordingSession {
+    fn open(&self, _config: &TransportConfig) -> Result<Arc<dyn Session>, TransportError> {
+        Ok(Arc::new(RecordingSession {
             calls: self.calls.clone(),
         }))
     }
 
     fn close(
         &self,
-        mut session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         deadline: Option<Duration>,
     ) -> Result<(), TransportError> {
         session.close(deadline)
@@ -150,14 +150,17 @@ fn query_forwards_the_payload_to_the_open_session() {
 }
 
 #[test]
-fn close_forwards_the_deadline_to_the_session_factory() {
+fn close_forwards_the_remaining_budget_to_the_session() {
     let calls = Calls::default();
     let transport = transport(calls.clone());
-    let deadline = Some(Duration::from_millis(250));
+    let budget = Duration::from_millis(250);
 
-    transport.close(deadline).unwrap();
+    transport.close(Some(budget)).unwrap();
 
-    assert_eq!(*calls.closes.lock().unwrap(), vec![deadline]);
+    let deadlines = calls.closes.lock().unwrap();
+    assert_eq!(deadlines.len(), 1);
+    let remaining = deadlines[0].unwrap();
+    assert!(!remaining.is_zero() && remaining <= budget);
     assert_eq!(
         transport.health().state,
         mobe_transport::SessionState::Closed

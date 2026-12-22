@@ -25,6 +25,7 @@ fn open_session() -> ZenohSession {
         callback_lanes: Arc::new(crate::lanes::CallbackLanes::new().unwrap()),
         query_pool: Arc::new(QueryPool::new().unwrap()),
         link_counters: Mutex::new(crate::LinkCounters::default()),
+        native_close: Mutex::new(crate::session::NativeClose::Ready),
     }
 }
 
@@ -71,7 +72,7 @@ impl HeldQueries {
     }
 }
 
-fn hold_workers(session: &mut ZenohSession, count: usize) -> HeldQueries {
+fn hold_workers(session: &ZenohSession, count: usize) -> HeldQueries {
     let (entered, started) = channel();
     let (release, held) = channel::<()>();
     let held = Mutex::new(held);
@@ -108,8 +109,8 @@ fn query_pool_shutdown_joins_workers() {
 
 #[test]
 fn flooded_handler_has_256_outstanding_and_leaves_room_for_another_handler() {
-    let mut session = open_session();
-    let held = hold_workers(&mut session, 3);
+    let session = open_session();
+    let held = hold_workers(&session, 3);
     let (entered, started) = channel();
     let (release, blocked) = channel::<()>();
     let blocked = Mutex::new(blocked);
@@ -156,8 +157,8 @@ fn flooded_handler_has_256_outstanding_and_leaves_room_for_another_handler() {
 
 #[test]
 fn two_flooded_handlers_fill_exactly_512_queued_queries() {
-    let mut session = open_session();
-    let held = hold_workers(&mut session, 4);
+    let session = open_session();
+    let held = hold_workers(&session, 4);
     let _first = session
         .declare_query_handler(
             "first",
@@ -188,7 +189,7 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
         expect_reply(reply);
     }
 
-    let held = hold_workers(&mut session, 4);
+    let held = hold_workers(&session, 4);
     let retry: Vec<_> = (0..256)
         .map(|_| submit(&session.session, "third"))
         .collect();
@@ -202,8 +203,8 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
 
 #[test]
 fn overflow_reporting_does_not_wait_for_the_event_sink() {
-    let mut session = open_session();
-    let held = hold_workers(&mut session, 4);
+    let session = open_session();
+    let held = hold_workers(&session, 4);
     let _registration = session
         .declare_queryable("flood", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
         .unwrap();
@@ -236,7 +237,7 @@ fn overflow_reporting_does_not_wait_for_the_event_sink() {
 
 #[test]
 fn streaming_handler_replies_before_it_finishes_and_reports_a_later_panic() {
-    let mut session = open_session();
+    let session = open_session();
     let (finish, waiting) = channel::<()>();
     let waiting = Mutex::new(waiting);
     let _registration = session
@@ -263,7 +264,10 @@ fn streaming_handler_replies_before_it_finishes_and_reports_a_later_panic() {
         .recv_timeout(Duration::from_secs(3))
         .unwrap()
         .expect("first reply must arrive while the handler is still running");
-    assert_eq!(first.into_result().unwrap().payload().to_bytes().as_ref(), b"first");
+    assert_eq!(
+        first.into_result().unwrap().payload().to_bytes().as_ref(),
+        b"first"
+    );
     drop(finish);
     expect_handler_failure(replies);
     session.close(Some(WAIT)).unwrap();
@@ -271,7 +275,7 @@ fn streaming_handler_replies_before_it_finishes_and_reports_a_later_panic() {
 
 #[test]
 fn error_and_panic_return_handler_places_and_leave_workers_available() {
-    let mut session = open_session();
+    let session = open_session();
     let _single = session
         .declare_queryable(
             "single/**",

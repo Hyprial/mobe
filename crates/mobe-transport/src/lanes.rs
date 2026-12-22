@@ -114,7 +114,7 @@ mod tests {
 }
 
 pub(crate) fn subscribe(
-    session: &mut ZenohSession,
+    session: &ZenohSession,
     key_expr: &str,
     sink: Arc<dyn Sink>,
     generation: u64,
@@ -150,7 +150,7 @@ pub(crate) fn subscribe(
 }
 
 pub(crate) fn get_liveliness(
-    session: &mut ZenohSession,
+    session: &ZenohSession,
     key_expr: &str,
     timeout: Duration,
 ) -> TransportResult<Vec<TransportSample>> {
@@ -182,7 +182,7 @@ pub(crate) fn get_liveliness(
 }
 
 pub(crate) fn declare_liveliness(
-    session: &mut ZenohSession,
+    session: &ZenohSession,
     key: &str,
 ) -> TransportResult<Registration> {
     use zenoh::Wait;
@@ -201,7 +201,7 @@ pub(crate) fn declare_liveliness(
 }
 
 pub(crate) fn observe_liveliness(
-    session: &mut ZenohSession,
+    session: &ZenohSession,
     key_expr: &str,
     sink: Arc<dyn Sink>,
     history: bool,

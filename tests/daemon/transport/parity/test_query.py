@@ -554,37 +554,98 @@ def test_the_queryable_handler_is_run_again_for_each_get(pair) -> None:
     assert served == answers
 
 
-def _blocked_handler(answer, started: threading.Event, release: threading.Event, state: list[bytes]):
-    """A handler that blocks the first request until the test releases it."""
+BLOCKED_WAIT = 30.0
+"""How long a parked handler waits for the test to release it."""
+
+
+def _blocked_handler(answer, armed: threading.Event, started: threading.Event, release: threading.Event, state: list[bytes]):
+    """A handler that parks the first request after it is armed, until it is released.
+
+    Until ``armed`` is set every request is answered at once and not recorded:
+    that is the readiness probe of ``Responder.served``, which proves the
+    declaration is served. A ``get`` carries no payload a handler could tell a
+    probe by, so arming is the test's doing, after the probe. The first request
+    after that is parked: ``started`` is set inside the handler, which is the
+    event that proves the request is there.
+    """
 
     def handler(*arguments):
+        if not armed.is_set():
+            return answer()
         first = not started.is_set()
         state.append(b"first" if first else b"later")
         if first:
             started.set()
-            assert release.wait(10), "the test never released the blocked handler"
+            assert release.wait(BLOCKED_WAIT), "the test never released the parked handler"
         return answer()
 
     return handler
 
 
+def _park_in_handler(send, started: threading.Event, release: threading.Event):
+    """Send, in a thread, the request that parks the handler; wait until it is there.
+
+    Returns the thread's result box and the thread. The caller releases the
+    handler in a ``finally`` and joins the thread.
+    """
+
+    outcome: list[object] = []
+    worker = threading.Thread(target=lambda: outcome.append(send()))
+    worker.start()
+    try:
+        assert started.wait(10), "the request never reached the handler"
+    except BaseException:
+        release.set()
+        worker.join(30)
+        raise
+    return outcome, worker
+
+
+def _answered_while_first_is_still_blocked(later, release: threading.Event):
+    """Run ``later`` in a thread; it must finish while the parked handler is still parked.
+
+    The first request is in its handler and ``release`` is not set. A transport
+    that serves one request at a time cannot answer ``later`` until the parked
+    handler returns, so ``later`` would wait here for the release that only
+    comes after this function has returned.
+    """
+
+    outcome: list[object] = []
+    worker = threading.Thread(target=lambda: outcome.append(later()))
+    worker.start()
+    worker.join(3.0)
+    try:
+        assert not worker.is_alive(), (
+            "the second request did not answer while the first was still in its handler: "
+            "requests to this session are served one at a time"
+        )
+        assert not release.is_set()
+        return outcome[0]
+    finally:
+        if worker.is_alive():
+            worker.join(30)
+
+
 def test_a_get_sent_while_another_is_waiting_inside_its_handler_is_answered(pair) -> None:
     owner, peer = pair
     key = _queryable_key()
-    started, release, state = threading.Event(), threading.Event(), []
-    peer.declare_queryable(key, _blocked_handler(lambda: b"answer", started, release, state))
-    outcome: list[object] = []
+    armed, started, release, state = threading.Event(), threading.Event(), threading.Event(), []
+    responder = _queryable(
+        peer, owner, key, _blocked_handler(lambda: b"answer", armed, started, release, state)
+    )
+    try:
+        armed.set()
+        outcome, worker = _park_in_handler(lambda: owner.get(key, timeout=20.0), started, release)
 
-    def blocked_get() -> None:
-        outcome.append(owner.get(key, timeout=5.0))
+        def later_get():
+            later_errors: list[str] = []
+            return owner.get(key, timeout=20.0, errors=later_errors), later_errors
 
-    worker = threading.Thread(target=blocked_get)
-    worker.start()
-    assert started.wait(10), "the first get never reached the handler"
-    release.set()
-    later_errors: list[str] = []
-    later_samples = owner.get(key, timeout=5.0, errors=later_errors)
-    worker.join(30)
+        later_samples, later_errors = _answered_while_first_is_still_blocked(later_get, release)
+    finally:
+        release.set()
+        worker.join(30)
+        responder.close()
 
     assert not worker.is_alive()
     assert later_errors == []
@@ -597,23 +658,24 @@ def test_a_get_sent_while_another_is_waiting_inside_its_handler_is_answered(pair
 def test_a_query_sent_while_another_is_waiting_inside_its_handler_is_answered(pair) -> None:
     owner, peer = pair
     key = _handler_key()
-    started, release, state = threading.Event(), threading.Event(), []
-    peer.declare_query_handler(key, _blocked_handler(lambda: [(key, b"answer")], started, release, state))
-    outcome: list[object] = []
-
-    def blocked_query() -> None:
-        outcome.append(ask(owner, key, b"first", timeout=5.0))
-
-    worker = threading.Thread(target=blocked_query)
-    worker.start()
-    assert started.wait(10), "the first query never reached the handler"
-    release.set()
-    later_samples, later_errors = ask(owner, key, b"later", timeout=5.0)
-    worker.join(30)
+    armed, started, release, state = threading.Event(), threading.Event(), threading.Event(), []
+    responder = _query_handler(
+        peer, owner, key, _blocked_handler(lambda: [(key, b"answer")], armed, started, release, state)
+    )
+    try:
+        armed.set()
+        outcome, worker = _park_in_handler(lambda: ask(owner, key, b"first", timeout=20.0), started, release)
+        later = _answered_while_first_is_still_blocked(
+            lambda: ask(owner, key, b"later", timeout=20.0), release
+        )
+    finally:
+        release.set()
+        worker.join(30)
+        responder.close()
 
     assert not worker.is_alive()
-    assert later_errors == []
-    assert _replies(later_samples) == [(key, b"answer")]
+    assert later[1] == []
+    assert _replies(later[0]) == [(key, b"answer")]
     assert _replies(outcome[0][0]) == [(key, b"answer")]
     assert outcome[0][1] == []
 
