@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 import json
 from pathlib import Path
 import random
@@ -16,10 +17,18 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode_error
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import (
+    SyncFailure,
+    SyncRequest,
+    decode_reply,
+    encode_error,
+    encode_request,
+)
 from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC
+from mobe.core.edge.api.request_catalog.registry import BoundMethod, MethodRegistry
+from mobe.kernel import DaemonRequestError
 
-from .support import BOB, Serving, background
+from .support import BOB, KEYS, Serving, background
 
 ABSENT = "11111111-1111-4111-8111-111111111111"
 JOINERS = 8
@@ -394,3 +403,35 @@ def test_closing_during_a_later_round_asks_nobody_else(joining: Any, quick: None
     nodes.append(joining({"node-b": _in_turn(refuse("busy"), closing), "node-c": refuse("busy")}))
     nodes[0].refused()
     assert [holder for holder, _at in nodes[0].asked] == ["node-b", "node-c", "node-b"]
+
+
+RELEASED_ORG_JOIN_CODES = frozenset({
+    "INVALID_ARGUMENT", "invalid-argument", "INVITE_MALFORMED", "INVITE_VERSION_UNSUPPORTED", "INVITE_DIGEST_MISMATCH",
+    "INVITE_EXPIRED", "INVITE_INVALID", "MEMBER_CONFLICT", "INVITE_CONSUMED", "MEMBERSHIP_NOT_INITIALIZED",
+    "MEMBERSHIP_SIDECAR_TIMEOUT", "DEVICE_RECORD_MISSING", "AUTHORITY_PIN_MISMATCH", "AUTHORITY_UNREACHABLE",
+    "FORWARDING_UNAVAILABLE", "FORWARDING_RECONCILE_TIMEOUT", "FORWARDING_RECONCILE_FAILED", "no-holder-online",
+    "not-a-member", "unknown-space", "unavailable", "ORG_ACTION_NOT_AUTHORIZED", "IDENTITY_CONFLICT", "IDENTITY_UNBOUND",
+    "SERVICE_UNAVAILABLE", "RATE_LIMITED", "ORG_REQUESTS_CLOSED", "ORG_REQUEST_AUTHORITY_CHANGED",
+    "ORG_REQUEST_OWNER_UNSUPPORTED", "REQUEST_PENDING", "MEMBER_REVOKED", "MEMBER_UNKNOWN", "ORG_ACTOR_TIMEOUT",
+})
+
+
+def test_a_released_requester_reads_a_busy_holder_as_a_generic_error() -> None:
+    """Lead ruling r2 item 3: accepted, written in contract/wire/orgfs-sync.md.
+
+    The codes are those of ``org.join`` in the released version; its frame decoder is the one here.
+    A released join passes the holder's code on unchanged, and an undeclared code reaches the user
+    as ``DAEMON_ERROR``.
+    """
+
+    space = ABSENT
+    request = SyncRequest(space, "round-1", "node-a", BOB, (("meta", b"\0"),), 1 << 20)
+    frame = refuse("busy")(KEYS.orgfs3_sync(space, "node-b"), encode_request(request))[0]
+    reply = decode_reply(frame, space_id=space, round="round-1", supplier="node-b", requested=frozenset({"meta"}))
+    assert isinstance(reply, SyncFailure) and reply.code == "busy"
+    released = replace(ORG_JOIN_SPEC, errors=tuple(e for e in ORG_JOIN_SPEC.errors if e.code in RELEASED_ORG_JOIN_CODES))
+    assert {e.code for e in released.errors} == RELEASED_ORG_JOIN_CODES
+    passed_on = _translate(OrgFsError("busy", {"spaceId": space}), declared_errors=released.errors)
+    with pytest.raises(DaemonRequestError) as sent:
+        MethodRegistry._check_declared_error(BoundMethod(released, lambda *_args: None), passed_on)  # noqa: SLF001
+    assert sent.value.code == "DAEMON_ERROR"

@@ -189,6 +189,10 @@ decides:
   pause the node before it asks for the shared space, and may not sync it for
   a long time (#1850). The refusal solves this only when both nodes are new.
 - `busy` and `unavailable` are temporary; the requester asks again later.
+- A released version that joins an organization while its only holder answers
+  `busy` does not ask again: its `org.join` does not declare `busy` and answers
+  `DAEMON_ERROR`, and the user joins again. A newer requester waits for a busy
+  holder; the join waits only when both nodes are new.
 - For a block request, which reaches every node, `unknown-space` and
   `unknown-blob` say nothing about other nodes. A chunk from any node wins over
   every refusal.
