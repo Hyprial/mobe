@@ -314,7 +314,7 @@
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
-| KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
+| KP-484 | Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败 | 已修复（只改测试，#2071，unreleased (dev)），2026-12-22 |
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
@@ -5449,14 +5449,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。2026-12-21 的 [#1281 双端复查](../notes/invite-mailbox-limit-1281-2026-12-21/integration.md) 使用 `e5457d09a` 与 Chrome 159。管理端一次手动重读恢复，双方重开后可核对原会话。账号观察见 `gui/src/features/account/impl/connected-account-actions.ts`，组织入口的账号条件见 `gui/src/app/shell/Shell.tsx`。
 - 负责人。jjkysy。
 
-## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
+## KP-484 Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败
 
 - 现象。2026-12-21，#1727 的 PR gate `50790492179`、pytest (1) 作业 `156741336446` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_discard_refusal_keeps_original_operation_recoverable[success]` 在 `w.enroll(h)` 处报 `TransportClientError: AUTHORITY_UNAVAILABLE`，抛出点是客户端 TLS 握手（`user/device/client/http.py:350`）。该分片 1 项失败、10,640 项通过。#1727 不改 Python 文件。与 KP-459 同文件，但用例和错误都不同。
-- 影响。偶发使 pytest 分片和 `gate` 失败。产品影响：未发现，超时在测试的服务端。
+- 影响。偶发使 pytest 分片和 `gate` 失败，未发现产品影响。
 - 规避。确认是同一用例、同一错误后，只重跑失败的分片。
-- 决定。已登记为偶发 CI 失败；保留原断言。
-- 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
-- 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
+- 决定。已修复（只改测试，#2071，unreleased (dev)）。服务端相关用例的首次连接和握手放宽到 2 秒，后续连接默认等 2 秒；客户端连接和握手放宽到 5 秒，读写仍为 1 秒。保留原断言。
+- 依据。首次 TCP 连接后延迟 0.7 秒再握手，旧服务端握手超时；第二次 TCP 连接前延迟 0.7 秒，旧服务端等不到连接；服务端建 TLS 上下文前延迟 1.2 秒，旧客户端握手超时。放宽对应等待后均通过。原 CI 慢在哪一步、实际等了多久仍未知。
 - 负责人。Tailnet 凭据维护者（#1759）。
 
 ## KP-485 旧组织升级脚本无法读回目录或完成 Agent 消息往返
