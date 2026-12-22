@@ -27,8 +27,9 @@ writes bounded, anonymous Python thread reports after ``SLOW_SECONDS`` and
 ``SECOND_LOOK_SECONDS``. The C timer writes up to 100 threads and exits after
 ``TOTAL_SECONDS`` even if a native call keeps the interpreter lock. Both use a
 copy of original stderr, outside pytest capture. A blocked Python write can
-outlive the guard. As on dev, the C timer writes before exiting and can still
-block on an already full stderr pipe. The guard takes the process-wide timer
+outlive the guard and suppress new Python reports until it finishes. As on dev,
+the C timer writes before exiting and can still block on an already full
+stderr pipe. The guard takes the process-wide timer
 after the Windows suite watchdog releases it. A close that returns
 ``LATE_SECONDS`` after its limit fails the module even if it succeeded.
 
@@ -102,6 +103,8 @@ FINALIZER = "/core/engine/off_turn_release/"
 
 
 _MODULE_HOSTS: list[Any] = []
+_WATCHER_LOCK = threading.Lock()
+_active_watcher: threading.Thread | None = None
 
 
 def own_for_module(host: Any) -> Any:
@@ -127,14 +130,23 @@ class _StallWatch:
         self._started = time.monotonic()
         faulthandler.dump_traceback_later(TOTAL_SECONDS, exit=True, file=self._stderr)
         try:
-            self._watcher.start()
+            self._start_watcher()
         except BaseException:
             self._stop()
             raise
 
     def __exit__(self, *_exc: object) -> None:
         self._stop()
-        self._watcher.join(timeout=0.1)
+        if self._watcher.ident is not None:
+            self._watcher.join(timeout=0.1)
+
+    def _start_watcher(self) -> None:
+        global _active_watcher
+        with _WATCHER_LOCK:
+            if _active_watcher is not None and _active_watcher.is_alive():
+                return
+            _active_watcher = self._watcher
+            self._watcher.start()
 
     def _stop(self) -> None:
         with self._descriptor_lock:

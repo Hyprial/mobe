@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -314,8 +315,46 @@ def test_the_closing_thread_is_shown_twice_however_many_workers_are_idle(tmp_pat
         assert threads[1].startswith("closing (1 thread)")
         assert "in shutdown" in threads[1]
         assert "in busy_elsewhere" in report
-        assert report.count("in _take_request") == 1
-        assert "in __enter__" in next(stack for stack in threads if "in _take_request" in stack)
+        other = [stack for stack in threads if stack.startswith("other ")]
+        assert sum(stack.count("in _take_request") for stack in other) == 1
+        assert "in __enter__" in next(stack for stack in other if "in _take_request" in stack)
+        assert threads[-1].startswith("idle (120 threads)\n")
+        assert "in _take_request" in threads[-1]
+
+
+def test_a_notified_worker_has_a_separate_idle_stack() -> None:
+    from mobe.core.engine.effects import EffectLane
+
+    lane = EffectLane(name="probe", execute=print, complete=print, workers=2)
+    condition = lane._condition
+    deadline = time.monotonic() + 5
+    try:
+        while True:
+            with condition:
+                if len(condition._waiters) == 2:
+                    break
+            assert time.monotonic() < deadline, "workers did not enter Condition.wait"
+            time.sleep(0.001)
+        with condition:
+            condition.notify()
+            while True:
+                frames = sys._current_frames()
+                stacks = [frames[thread.ident] for thread in lane._threads]
+                if (
+                    all(frame.f_code is threading.Condition.wait.__code__ for frame in stacks)
+                    and stacks[0].f_lineno != stacks[1].f_lineno
+                ):
+                    break
+                assert time.monotonic() < deadline, "notified worker did not try to reacquire the condition"
+                time.sleep(0.001)
+            report = engine_threads.describe_threads(threading.get_ident()).decode()
+        assert "2 of them idle" in report
+        idle = report.split("\nThread idle (1 thread)\n")[1:]
+        assert len(idle) == 2
+        assert all("in wait\n" in stack and "in _take_request\n" in stack for stack in idle)
+        assert all("\nThread other " not in stack for stack in idle)
+    finally:
+        assert lane.close(5)
 
 
 def test_a_large_report_is_capped_and_keeps_both_priority_threads(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -400,6 +439,80 @@ def test_a_blocked_report_does_not_hold_teardown(monkeypatch: pytest.MonkeyPatch
         release.set()
         closer.join(5)
         watch._watcher.join(5)
+
+
+def test_a_full_pipe_allows_only_one_watcher_until_drained(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _record_timers(monkeypatch)
+    reader, writer = os.pipe()
+    descriptors: set[int] = set()
+    writing = threading.Event()
+    watches = []
+    report = b"engine guard: test report\n"
+
+    def duplicate(fd):
+        duplicate_fd = os.dup(fd)
+        descriptors.add(duplicate_fd)
+        return duplicate_fd
+
+    def close(fd):
+        os.close(fd)
+        descriptors.remove(fd)
+
+    def write(fd, data):
+        writing.set()
+        return os.write(fd, data)
+
+    def start_slow_close():
+        writing.clear()
+        watch = engine_guard._StallWatch(writer, "probe.py")
+        watches.append(watch)
+        with watch:
+            if watch._watcher.ident is not None:
+                assert writing.wait(5), "watcher never tried to write"
+        return watch
+
+    monkeypatch.setattr(engine_guard, "SLOW_SECONDS", 0)
+    monkeypatch.setattr(engine_guard, "describe_threads", lambda *args: report)
+    monkeypatch.setattr(engine_guard, "os", SimpleNamespace(dup=duplicate, close=close, write=write))
+    try:
+        os.set_blocking(writer, False)
+        filled = 0
+        for chunk in (b"x" * 4096, b"x"):
+            while True:
+                try:
+                    written = os.write(writer, chunk)
+                except BlockingIOError:
+                    break
+                if written == 0:
+                    break
+                filled += written
+        os.set_blocking(writer, True)
+        assert filled > 0
+        for _ in range(4):
+            start_slow_close()
+        assert (sum(watch._watcher.is_alive() for watch in watches), len(descriptors)) == (1, 1)
+        assert sum(watch._watcher.ident is not None for watch in watches) == 1
+        assert calls == ["armed", "canceled"] * 4
+
+        while filled:
+            filled -= len(os.read(reader, filled))
+        watches[0]._watcher.join(5)
+        assert not watches[0]._watcher.is_alive()
+        assert not descriptors
+        assert os.read(reader, len(report)) == report
+
+        recovered = start_slow_close()
+        assert recovered._watcher.ident is not None
+        recovered._watcher.join(5)
+        assert not recovered._watcher.is_alive()
+        assert os.read(reader, len(report)) == report
+        assert calls == ["armed", "canceled"] * 5
+    finally:
+        os.close(reader)
+        os.close(writer)
+        for watch in watches:
+            if watch._watcher.ident is not None:
+                watch._watcher.join(5)
 
 
 @pytest.mark.parametrize("error", [errno.EPIPE, errno.EBADF])

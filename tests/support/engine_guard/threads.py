@@ -1,8 +1,9 @@
 """Bounded, anonymous Python thread reports for slow engine closes (#1923).
 
 The closing and main threads get separate space before any other stacks. An
-idle effect worker is parked in Condition.wait directly under _take_request.
-Other workers can be stuck in native calls with no additional Python frames.
+idle effect worker is in Condition.wait directly under _take_request. Its
+stack is shown last: a notified worker trying to reacquire the condition can
+look idle, but its stack identifies where it is waiting.
 """
 
 from __future__ import annotations
@@ -62,26 +63,24 @@ def describe_threads(closing: int | None, header: str = "") -> bytes:
     for role, ident in (("closing", closing), ("main", threading.main_thread().ident)):
         if ident in frames:
             priority.append((role, _stack(frames.pop(ident))))
-    idle = 0
+    idle: Counter[Stack] = Counter()
     others: Counter[Stack] = Counter()
     for frame in frames.values():
-        if _idle(frame):
-            idle += 1
-        else:
-            others[_stack(frame)] += 1
+        group = idle if _idle(frame) else others
+        group[_stack(frame)] += 1
 
     prefix = header.encode(errors="replace")
     truncated = len(prefix) > 1024
     if truncated:
         prefix = prefix[:1024].decode(errors="ignore").encode() + b"\n"
     report = bytearray(prefix)
-    report.extend(f"{total} threads, {idle} of them idle\n".encode())
+    report.extend(f"{total} threads, {idle.total()} of them idle\n".encode())
     limit = REPORT_BYTES - len(TRUNCATED)
     for index, (role, stack) in enumerate(priority):
         share = (limit - len(report)) // (len(priority) - index)
         truncated |= _append_stack(report, stack, role, 1, len(report) + share)
-    for stack, count in others.items():
-        if _append_stack(report, stack, "other", count, limit):
+    for role, groups in (("other", others), ("idle", idle)):
+        if any(_append_stack(report, stack, role, count, limit) for stack, count in groups.items()):
             truncated = True
             break
     if truncated:
