@@ -3,6 +3,8 @@
 from typing import TYPE_CHECKING
 
 from mobe.kernel.interface import (
+    ACCOUNT_INVITATION_PREFIXES as ACCOUNT_INVITATION_PREFIXES,
+    account_invitation_payload as account_invitation_payload,
     _candidate as _candidate,
     ADAPTER_URI_PREFIX as ADAPTER_URI_PREFIX,
     agent_uri_actor as agent_uri_actor,
