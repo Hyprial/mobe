@@ -1,7 +1,7 @@
 //! macOS operations used by the launch-time update. Commands use absolute paths,
 //! an empty inherited environment, bounded output, and a shared deadline.
 
-use super::{Build, Operations, Reason};
+use super::{bundle_identifier, Build, Operations, Reason};
 use crate::{
     ChildProcessRunner, LaunchCommand, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
     StopBudget,
@@ -13,7 +13,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(super) const TEAM_ID: &str = "X477ZWLC8H";
-pub(super) const BUNDLE_ID: &str = "com.hyprial.mobe";
 const TRANSLOCATED: &str =
     "(/[^/[:space:]]+)*/AppTranslocation/[^/[:space:]]+/d/mobe[.]app/Contents/MacOS/";
 
@@ -217,5 +216,6 @@ pub(super) fn signed_identity(info: &str) -> bool {
         let mut values = info.lines().filter_map(|line| line.strip_prefix(key));
         values.next() == Some(expected) && values.next().is_none()
     }
-    matches_key(info, "TeamIdentifier=", TEAM_ID) && matches_key(info, "Identifier=", BUNDLE_ID)
+    matches_key(info, "TeamIdentifier=", TEAM_ID)
+        && bundle_identifier().is_some_and(|id| matches_key(info, "Identifier=", id))
 }

@@ -273,12 +273,43 @@ fn preflight_skips_without_copy_or_lock() {
 }
 
 #[test]
+fn launch_without_pending_stops_before_executable_or_receipt_lookup() {
+    let home = tempfile::tempdir().unwrap();
+    let outcome = try_app_update_with_env(
+        |name| match name {
+            "MOBE_HOME" | "MOBE_SHELL_LAUNCHER" => None,
+            "HOME" => Some(home.path().as_os_str().to_owned()),
+            _ => panic!("looked up {name} with no pending update"),
+        },
+        || panic!("looked up the executable with no pending update"),
+    );
+    assert!(matches!(outcome, Outcome::Continue(None)));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn bundle_identifier_comes_from_the_embedded_desktop_config() {
+    let config: serde_json::Value = serde_json::from_str(DESKTOP_CONFIG).unwrap();
+    let id = bundle_identifier().expect("desktop configuration must specify a bundle identifier");
+    assert!(!id.is_empty());
+    assert_eq!(Some(id), config["identifier"].as_str());
+    for invalid in ["{", "{}", r#"{"identifier": 1}"#, r#"{"identifier": " "}"#] {
+        assert!(parse_bundle_identifier(invalid).is_none());
+    }
+}
+
+#[test]
 fn development_overrides_skip_before_looking_up_home() {
     for override_name in ["MOBE_HOME", "MOBE_SHELL_LAUNCHER"] {
-        let outcome = try_app_update_with_env(|name| match name {
-            "MOBE_HOME" | "MOBE_SHELL_LAUNCHER" => (name == override_name).then(Default::default),
-            _ => panic!("looked up {name} with {override_name} set"),
-        });
+        let outcome = try_app_update_with_env(
+            |name| match name {
+                "MOBE_HOME" | "MOBE_SHELL_LAUNCHER" => {
+                    (name == override_name).then(Default::default)
+                }
+                _ => panic!("looked up {name} with {override_name} set"),
+            },
+            || panic!("looked up the executable with {override_name} set"),
+        );
         assert!(matches!(outcome, Outcome::Continue(None)));
     }
 }
@@ -636,8 +667,9 @@ fn expected_signing_identity_matches_the_desktop_release_policy() {
         .find_map(|line| line.strip_prefix("EXPECTED_TEAM_ID = "))
         .unwrap();
     assert_eq!(expected.trim_matches('"'), system::TEAM_ID);
+    let bundle_id = bundle_identifier().unwrap();
     let display = format!(
-        "Identifier={BUNDLE_ID}\nTeamIdentifier={}\n",
+        "Identifier={bundle_id}\nTeamIdentifier={}\n",
         system::TEAM_ID
     );
     assert!(system::signed_identity(&display));
@@ -645,7 +677,7 @@ fn expected_signing_identity_matches_the_desktop_release_policy() {
         &display.replace("TeamIdentifier=", "Other=")
     ));
     assert!(!system::signed_identity(
-        &display.replace(BUNDLE_ID, "com.example.other")
+        &display.replace(bundle_id, "com.example.other")
     ));
     assert!(!system::signed_identity(
         &(display + "TeamIdentifier=other\n")

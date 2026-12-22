@@ -351,11 +351,11 @@ The daemon's existing script-kind auto-upgrade replaces the uv tool environment
 used by later GUI and daemon launches. A newer or older DMG does not itself
 replace or downgrade that environment.
 
-On macOS, the shell checks for `pending.json` in
-`~/Library/Application Support/com.hyprial.mobe/app-update/` before normal
-startup. With no pending file it continues without further update work. When
-a prepared bundle matches the installation receipt, the shell verifies a
-copy beside the installed app and replaces the app under the installer's lock.
+On macOS, the shell checks for `pending.json` in `app-update/` inside the app's
+Application Support folder before normal startup. With no pending file it
+continues without further update work. When a prepared bundle matches the
+installation receipt, the shell verifies a copy beside the installed app and
+replaces the app under the installer's lock.
 The shell requires at least 15 seconds to remain in the update budget before
 it exchanges the bundles. If opening the replacement fails, the shell restores
 the previous bundle and continues startup. After a successful open, the shell

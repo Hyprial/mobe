@@ -13,11 +13,29 @@ use state::{FileId, Lock, Pending, SwapNote};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use system::{System, BUNDLE_ID};
+use system::System;
 
 const CHILD_BUDGET: Duration = Duration::from_secs(60);
 const MIN_OPEN_BUDGET: Duration = Duration::from_secs(15);
+const DESKTOP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
+
+fn bundle_identifier() -> Option<&'static str> {
+    static IDENTIFIER: OnceLock<Option<String>> = OnceLock::new();
+    IDENTIFIER
+        .get_or_init(|| parse_bundle_identifier(DESKTOP_CONFIG))
+        .as_deref()
+}
+
+fn parse_bundle_identifier(config: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct DesktopConfig {
+        identifier: String,
+    }
+    let DesktopConfig { identifier } = serde_json::from_str(config).ok()?;
+    (!identifier.trim().is_empty()).then_some(identifier)
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -164,10 +182,13 @@ impl AppUpdateCleanup {
 }
 
 pub fn try_app_update() -> Outcome {
-    try_app_update_with_env(|key| std::env::var_os(key))
+    try_app_update_with_env(|key| std::env::var_os(key), std::env::current_exe)
 }
 
-fn try_app_update_with_env(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Outcome {
+fn try_app_update_with_env(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    current_exe: impl FnOnce() -> io::Result<PathBuf>,
+) -> Outcome {
     if var("MOBE_HOME").is_some() || var("MOBE_SHELL_LAUNCHER").is_some() {
         return NO_UPDATE;
     }
@@ -177,14 +198,17 @@ fn try_app_update_with_env(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> 
     else {
         return NO_UPDATE;
     };
+    let Some(bundle_id) = bundle_identifier() else {
+        return NO_UPDATE;
+    };
     let staging = home
         .join("Library/Application Support")
-        .join(BUNDLE_ID)
+        .join(bundle_id)
         .join("app-update");
     if !pending_exists(&staging) {
         return NO_UPDATE;
     }
-    let Ok(executable) = std::env::current_exe() else {
+    let Ok(executable) = current_exe() else {
         return NO_UPDATE;
     };
     let Some(target) = supported_target(&executable, &home) else {
@@ -201,7 +225,7 @@ fn try_app_update_with_env(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> 
             receipt: config.join("mobe/install.json"),
             log: home
                 .join("Library/Logs")
-                .join(BUNDLE_ID)
+                .join(bundle_id)
                 .join("launcher.log"),
         },
         &System,
