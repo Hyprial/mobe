@@ -10,7 +10,7 @@ import pytest
 
 from mobe.core.app.composition.cells.wiring import cell_runtime, close_cell_runtime
 from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
-from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs, OrgFsError
 from mobe.identity import IdentityTransactionLock, read_identity_snapshot, remove_logout_artifacts
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.cells.user.devices.test_device_operator import Application
@@ -147,6 +147,26 @@ def test_uncommitted_storage_failure_has_no_success_or_visible_name(app, monkeyp
         assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
         assert "private storage detail" not in str(refused.value)
     assert read(app) == {"displayName": None, "revision": 1}
+
+
+def test_profile_orgfs_failure_is_async_and_does_not_change_request_outcome(app, monkeypatch):
+    real_write = app.fs.write_text
+    attempts = []
+
+    def uncertain(*args, **kwargs):
+        attempts.append(args)
+        raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+
+    monkeypatch.setattr(app.fs, "write_text", uncertain)
+    assert save(app, "local intent") == {"displayName": "local intent", "revision": 2}
+    runtime = cell_runtime(app)
+    runtime.run_once()
+    assert attempts
+    assert runtime.dirty()
+    monkeypatch.setattr(app.fs, "write_text", real_write)
+    runtime.run_once()
+    assert not runtime.dirty()
+    assert read(app) == {"displayName": "local intent", "revision": 2}
 
 
 @pytest.mark.parametrize("peer", [None, 1003])

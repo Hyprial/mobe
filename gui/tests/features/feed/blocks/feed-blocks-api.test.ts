@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DomainError } from '../../../../src/client';
 import { createFeedBlocksApiFromClient } from '../../../../src/features/feed/impl/blocks/feed-blocks-api';
 import { connectFeedMock } from '../../../support/feed/feed-contract-mock';
 
@@ -72,6 +73,24 @@ describe('feed adapter over the Contract Mock', () => {
     expect(calls.find((call) => call.method === 'feed.blocks.read')?.params).toEqual({
       items: [{ conversationId: DIRECT_ID, blockId: DIRECT_BLOCK }],
     });
+  });
+
+  it('maps an answered unknown outcome to unknown for every feed write', async () => {
+    const fail = async () => {
+      throw new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', { commitState: 'unknown' }, { dispatch: 'dispatched' } as never);
+    };
+    const api = createFeedBlocksApiFromClient({
+      feed: { blocks: {
+        like: { set: fail },
+        save: { set: fail },
+        read: fail,
+        publish: fail,
+      } },
+    } as never);
+    expect(await api.setLiked({ conversationId: DIRECT_ID, blockId: DIRECT_BLOCK }, true)).toEqual({ status: 'unknown' });
+    expect(await api.setSaved({ conversationId: GROUP_ID, blockId: RELEASE_BLOCK }, true)).toEqual({ status: 'unknown' });
+    expect(await api.markRead([{ conversationId: DIRECT_ID, blockId: DIRECT_BLOCK }])).toEqual({ status: 'unknown' });
+    expect(await api.setPublished({ conversationId: GROUP_ID, blockId: RELEASE_BLOCK, published: false })).toEqual({ status: 'unknown' });
   });
 
   it('refuses a method missing from the catalog before dispatch', async () => {
