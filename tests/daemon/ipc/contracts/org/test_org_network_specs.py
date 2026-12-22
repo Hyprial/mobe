@@ -20,6 +20,7 @@ from mobe.core.edge.api.request_catalog.registry import (
     MethodRegistry,
 )
 from mobe.kernel import ipc_errors
+from tests.support.application_port.organization import FakeOrgPort
 
 _EXPECTED = (
     "hosts",
@@ -159,21 +160,22 @@ def test_each_network_handler_forwards_to_its_ipc_entry(
 def test_publish_forwards_to_the_real_application_entry() -> None:
     calls: list[str] = []
 
-    class App:
-        def _ipc_org_publish(self) -> dict[str, Any]:
-            calls.append("publish")
-            return {"published": True, "orgfsPublished": True}
+    def publish() -> dict[str, Any]:
+        calls.append("publish")
+        return {"published": True, "orgfsPublished": True}
 
-    result = METHOD_REGISTRY.invoke(App(), "org.publish", {})
+    app = FakeOrgPort()
+    app.publish_org_context = publish
+    result = METHOD_REGISTRY.invoke(app, "org.publish", {})
     assert result == {"published": True, "orgfsPublished": True}
     assert calls == ["publish"]
 
 
-def test_publish_reports_not_ready_when_the_app_has_no_entry() -> None:
+def test_publish_reports_not_ready_when_the_entry_is_none() -> None:
     from mobe.kernel import DaemonRequestError
 
     with pytest.raises(DaemonRequestError) as raised:
-        METHOD_REGISTRY.invoke(object(), "org.publish", {})
+        METHOD_REGISTRY.invoke(FakeOrgPort(), "org.publish", {})
     assert raised.value.code == ipc_errors.DAEMON_NOT_READY
 
 

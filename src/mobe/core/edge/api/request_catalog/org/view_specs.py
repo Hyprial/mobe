@@ -20,6 +20,8 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import OrgPort
+
 JsonObject = dict[str, Any]
 
 _ANY_VALUE = {
@@ -112,12 +114,12 @@ _ERRORS = (
 
 
 def hosts(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    handler = getattr(app, "_ipc_hosts", None)
+    handler = app.list_hosts
     if handler is None:
         raise DaemonRequestError(
             ipc_errors.DAEMON_NOT_READY, "hosts is not wired"
@@ -126,12 +128,12 @@ def hosts(
 
 
 def top_snapshot(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    handler = getattr(app, "_ipc_top_snapshot", None)
+    handler = app.read_top_snapshot
     if handler is None:
         raise DaemonRequestError(
             ipc_errors.DAEMON_NOT_READY, "top.snapshot is not wired"
@@ -185,8 +187,8 @@ _TOP_INSPECT_RESULT = {**_TOP_RESULT, "properties": {**_TOP_RESULT["properties"]
     "actors": {"type": "array", "items": _TOP_INSPECT_ROW}}}
 
 
-def top_inspect(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> JsonObject:
-    return app._ipc_top_inspect(top_snapshot(app, params, trusted_message_origin=trusted_message_origin))
+def top_inspect(app: OrgPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> JsonObject:
+    return app.inspect_top_snapshot(top_snapshot(app, params, trusted_message_origin=trusted_message_origin))
 
 
 TOP_INSPECT_SPEC = MethodSpec(

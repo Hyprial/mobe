@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import threading
 import time
 from pathlib import Path
@@ -207,6 +208,37 @@ def test_process_rebuild_replays_durable_receipt_after_delivery_before_workflow_
     assert second.drain(timeout=2.0).complete
 
 
+def _deliver_and_drain(
+    tmp_path: Path,
+    coordinator: DeliveryCustodyCoordinator,
+    router: CorrelatedInboxEventRouter,
+) -> str:
+    failure = None
+    try:
+        delivered = _deliver(_adapter(coordinator, router, timeout=5.0))
+    except WorkflowIoDeferred as error:
+        with closing(sqlite3.connect(tmp_path / "inbox.sqlite3")) as connection:
+            receipt = connection.execute(
+                "SELECT correlation_id, message_id, accepted, queued "
+                "FROM actor_submission_receipts WHERE correlation_id = ?",
+                (EFFECT,),
+            ).fetchone()
+            outbox = connection.execute(
+                "SELECT COUNT(*) FROM outbox WHERE message_id = ?",
+                (WorkflowInboxIoAdapter.message_id(EFFECT),),
+            ).fetchone()
+        failure = error, f"receipt={receipt!r}; outbox={outbox!r}"
+    finally:
+        drain = coordinator.drain(timeout=2.0)
+    if failure is not None:
+        error, details = failure
+        if not drain.complete:
+            details += f"; drain={drain!r}"
+        raise AssertionError(f"{error}; {details}") from error
+    assert drain.complete, f"drain={drain!r}"
+    return delivered
+
+
 def test_process_rebuild_reverse_mutation_without_d22_receipt_replays_transport(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -217,8 +249,7 @@ def test_process_rebuild_reverse_mutation_without_d22_receipt_replays_transport(
     transport.set_online(TARGET, True)
     transport.confirm_direct(message_id)
     first = _coordinator(tmp_path, transport, first_router)
-    assert _deliver(_adapter(first, first_router)) == message_id
-    assert first.drain(timeout=2.0).complete
+    assert _deliver_and_drain(tmp_path, first, first_router) == message_id
 
     # Reverse mutation: deleting the receipt read recreates the original
     # process-rebuild bug and proves this test is sensitive to the D22 seam.
@@ -231,9 +262,8 @@ def test_process_rebuild_reverse_mutation_without_d22_receipt_replays_transport(
     )
     second_router = CorrelatedInboxEventRouter()
     second = _coordinator(tmp_path, transport, second_router)
-    assert _deliver(_adapter(second, second_router)) == message_id
+    assert _deliver_and_drain(tmp_path, second, second_router) == message_id
     assert transport.delivered == [message_id, message_id]
-    assert second.drain(timeout=2.0).complete
 
 
 def test_acknowledgement_uses_correlated_typed_inbox_command(tmp_path: Path) -> None:
