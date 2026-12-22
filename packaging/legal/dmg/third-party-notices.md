@@ -385,7 +385,7 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/const-oid/LICENSE-APACHE`
 
-### cookie 0.18.2 (cargo)
+### cookie 0.18.4 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
