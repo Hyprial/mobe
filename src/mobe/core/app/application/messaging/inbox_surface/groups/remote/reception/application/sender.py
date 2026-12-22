@@ -29,7 +29,7 @@ def _send(link, op, text, profile, expires):
     require(authority._now() < expires)
     packet = dict(id=op, text=text, at=authority._now(), client=profile["client"],
                   version=profile["version"], ref=profile["ref"], request=profile["request"])
-    ack = link.channel.ask(link.route, link.agent, "confirm", packet)
+    ack = link.channel.query_peer(link.route, link.agent, "confirm", packet)
     require(set(ack) == {"id", "at", "root", "ack", "request"} and ack["id"] == op
             and type(ack["at"]) is int and abs(authority._now() - ack["at"]) <= 30_000
             and ack["request"] == profile["request"] and identifier(ack["ack"])
@@ -84,7 +84,7 @@ def result(link, reply):
     profile = json.loads(row["profile"])
     require(profile["binding"] == link.bound)
     try:
-        result = link.channel.ask(link.route, link.agent, "result", dict(
+        result = link.channel.query_peer(link.route, link.agent, "result", dict(
             request=profile["request"], client=profile["client"], ref=profile["ref"], confirmation=row["op"],
         ))
         link.current()

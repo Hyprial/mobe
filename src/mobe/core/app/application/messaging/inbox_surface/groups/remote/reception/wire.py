@@ -68,7 +68,7 @@ class ReceptionChannel:
     def close(self):
         self.registration.close()
 
-    def ask(self, route, agent, action, data):
+    def query_peer(self, route, agent, action, data):
         cid = conversation(canonical_user_uri(route.local["uid"]), agent)
         request = {"recipient": agent, "action": action, "data": data}
         signed, sealed = _seal(self.direct, route, cid, None, request)

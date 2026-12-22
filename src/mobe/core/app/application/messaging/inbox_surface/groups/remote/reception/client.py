@@ -104,7 +104,7 @@ class Connection:
 
     def probe(self, profile=None):
         check = dict(client=profile["client"], ref=profile["ref"]) if profile else {}
-        result = self.channel.ask(self.route, self.agent, "probe", check)
+        result = self.channel.query_peer(self.route, self.agent, "probe", check)
         require(set(result) == {"version"})
         version = result["version"]
         require(version is None or (isinstance(version, str) and re.fullmatch("[a-f0-9]{64}", version)))
@@ -182,7 +182,7 @@ class Connection:
                        VALUES (?,?,?,1,'sending',?)""", (op, self.slot, fingerprint, authority._plain(profile)))
         packet = dict(id=op, text=text, at=authority._now(), version=version, client=client,
                       previous=prior["ref"] if prior else None)
-        result = self.channel.ask(self.route, self.agent, "message", packet)
+        result = self.channel.query_peer(self.route, self.agent, "message", packet)
         self.current()
         reply = _validate_turn(result, op, authority._now())
         question = originals.record(self.app, self.user, self.agent, dict(text=text, id=op, at=result["originalAt"]))
