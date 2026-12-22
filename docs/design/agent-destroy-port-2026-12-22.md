@@ -1,6 +1,6 @@
 # agent.destroy 经 AgentPort：确认流程移进 core/app
 
-当前状态：未实现
+当前状态：已由 #1956 实现
 
 #1357 · 设计子议题 #1864 · 实现子议题 #1414 · 2026-12-22 · 前置设计：[edge.api 的带类型 application port](application-port-2026-12-20.md) · [决策](../reference/decisions.md#d-application-port)
 

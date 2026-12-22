@@ -88,6 +88,13 @@ def _invalid(message: str) -> DaemonRequestError:
     return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
 
 
+def _encode_utf8(text: str) -> bytes:
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _invalid("message must be valid UTF-8") from None
+
+
 def _mentions(value: object, state: GroupState) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -144,7 +151,7 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_i
              author: str, sender: str, text: str, summary: str,
              reply_to: GroupEntry | None, mentions: tuple[str, ...],
              kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
-    body = text.encode("utf-8")
+    body = _encode_utf8(text)
     return GroupEntry(
         entry_id=entry_id,
         kind=kind,

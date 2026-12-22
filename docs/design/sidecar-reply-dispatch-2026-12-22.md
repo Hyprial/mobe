@@ -1,6 +1,6 @@
 # 边车回包按请求编号分发
 
-当前状态：未实现
+当前状态：已由 #1950 实现
 
 2026-12-22 · #1754 · [决策](../reference/decisions.md#d-sidecar-reply-dispatch) · [实测记录](../notes/sidecar-reply-dispatch-2026-12-22/README.md)
 

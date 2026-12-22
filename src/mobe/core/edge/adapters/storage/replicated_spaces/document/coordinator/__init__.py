@@ -91,6 +91,7 @@ class LocalOrgFs(
             memory = MemoryStores()
             store_factory, store_discard = memory, memory.discard
         self.mesh = None
+        self.space_room = None
         self.blobs = blobs
         self.author = author
         self.actor = actor

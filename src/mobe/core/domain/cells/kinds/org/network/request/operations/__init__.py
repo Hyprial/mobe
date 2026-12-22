@@ -10,6 +10,8 @@ from ...lifecycle.registry import (
     default_create_intent,
     left_organization_ids,
     local_organizations,
+    mark_account_default,
+    owned_organizations,
     registry_directory_id,
     validate_registry_locator,
 )
@@ -287,4 +289,6 @@ __all__ = [
     "registry_directory_id",
     "run_membership_migration",
     "validate_registry_locator",
+    "mark_account_default",
+    "owned_organizations",
 ]

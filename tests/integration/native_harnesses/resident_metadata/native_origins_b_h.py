@@ -146,6 +146,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/forwarding/membership/maintenance.py": ("resident", ("tailcat-cycle v6: fenced offline re-pin",)),
     "daemon/impl/forwarding/membership/removal.py": ("resident", ("tailcat-cycle v6: confirmed removal journal",)),
     "daemon/impl/forwarding/policy.py": ("resident", ("src/mobe/daemon/forwarding.py",)),
+    "daemon/impl/forwarding/replies/__init__.py": ("resident", ("sidecar-reply-dispatch: request-owned reply mailboxes (#1754)",)),
     "daemon/impl/forwarding/services.py": ("resident", ("service-connect-v0.4: new resident implementation",)),
     "daemon/impl/forwarding/slots/__init__.py": ("resident", ("zenoh-slot-pool: fixed slot pool public surface",)),
     "daemon/impl/forwarding/slots/reconcile.py": ("resident", ("zenoh-slot-pool: slot binding reconcile",)),
@@ -722,6 +723,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
     "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
+    "core/app/application/messaging/orgfs_binding.py": ("resident", ("new-module: space order and transport limits the daemon hands to the OrgFS binding (#1808)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/binding.py": ("resident", ("new-module: bind stored spaces within the transport room and announce them once (#1808)",)),
     "core/domain/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
 }

@@ -4,15 +4,17 @@
 #   claim via OrgRegistryClaimPort, and actor-safe local allocation using the
 #   claimed UUID as explicit directory space_id.
 # - Preserves existing completed orgs and already-allocated directory spaces
-#   without auto-registering them or adding background retry.
+#   without auto-registering them or adding background retry in this flow; the
+#   owner's devices register missing ones separately (same design, 2026-12-21).
 # - Same-ID idempotent resume (200 existing) is accepted only when a matching
 #   local intent already reserved that UUID before the claim call.
 # - Default-org collisions (409 personal_org_exists) clear the unallocated
 #   local intent, allocate zero local resources, and return the verified winner
 #   record for E2 discovery/admission.
-# - Keeps classification ("personal" | "group") exclusively at the registry
-#   boundary; directory metadata, create intents, and Tailnet use ordinary
-#   topology.
+# - Create intents and Tailnet use ordinary topology whatever the
+#   classification ("personal" | "group").  Since 2026-12-21 the directory
+#   metadata records which organization is the account's default, so a lost
+#   registry can be rebuilt (docs/design/org-registry-reregistration-2026-12-21.md).
 """Off-turn organization UUID claim orchestration and ordinary create flow."""
 
 from __future__ import annotations
@@ -26,7 +28,11 @@ import threading
 from typing import Any, Literal
 
 from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_acl_space
-from mobe.core.domain.cells.kinds.org.network.create.metadata import read_org_name
+from mobe.core.domain.cells.kinds.org.network.create.metadata import (
+    ACCOUNT_DEFAULT,
+    read_account_default,
+    read_org_name,
+)
 from mobe.core.domain.cells.kinds.org.network.create.recovery import (
     OrgCreateResumeDenied,
     prepare_create,
@@ -814,6 +820,8 @@ def run_org_create(
                 service._fs, acl_info.space_id, (intent or {}).get("claimOp") or "ordinary", service._node_id
             )
         meta_update: dict[str, Any] = {"aclSpaceId": acl_info.space_id}
+        if read_account_default(service._fs, info.space_id) is None:
+            meta_update[ACCOUNT_DEFAULT] = sub_context is None and (intent or {}).get("claimOp") == "default"
         recorded_name = None if intent is None else intent.get("initialName")
         if isinstance(recorded_name, str) and read_org_name(service._fs, info.space_id) is None:
             meta_update["orgName"] = recorded_name

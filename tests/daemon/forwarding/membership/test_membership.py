@@ -5,6 +5,7 @@ import pytest
 
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
+from mobe.core.edge.services.forwarding.replies import ReplyDispatcher
 
 
 def test_protocol_is_v8():
@@ -14,6 +15,7 @@ def test_protocol_is_v8():
 def test_membership_rpc_is_correlated_and_preserves_error_code():
     controller = object.__new__(ForwardingSidecarController)
     controller._write_lock = threading.Lock()
+    controller._replies = ReplyDispatcher()
     sent = []
     controller._send = sent.append
     def reply(match, *, deadline):
@@ -26,7 +28,10 @@ def test_membership_rpc_is_correlated_and_preserves_error_code():
                     'message': 'Authority is unreachable.'}
         assert match(response)
         return response
-    controller._await_response = reply
+    controller._next = lambda _waiter, *, deadline: reply(
+        lambda candidate: candidate.get("requestId") == sent[-1]["requestId"],
+        deadline=deadline,
+    )
     with pytest.raises(Exception) as raised:
         controller.membership_request('roster-fetch', {'tailnetId': 'space'})
     assert raised.value.code == 'AUTHORITY_UNREACHABLE'
@@ -37,12 +42,13 @@ def test_membership_transport_diagnostics_are_allowlisted(valid):
     from mobe.core.domain.cells.kinds.org.network.ipc import _translate
     controller = object.__new__(ForwardingSidecarController)
     controller._write_lock = threading.Lock()
+    controller._replies = ReplyDispatcher()
     sent = []
     controller._send = sent.append
     detail = {'stage': 'derp', 'cause': 'proxy-rejected', 'proxy': 'configured'}
     if not valid:
         detail['cause'] = 'http://fake-user:fake-proxy-secret@proxy.invalid'
-    controller._await_response = lambda *args, **kwargs: {
+    controller._next = lambda _waiter, *, deadline: {
         'v': 8, 'event': 'error', 'requestId': sent[-1]['requestId'],
         'op': sent[-1]['op'], 'code': 'AUTHORITY_UNREACHABLE',
         'message': 'fake-proxy-secret', 'data': detail,

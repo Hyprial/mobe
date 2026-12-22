@@ -7,10 +7,10 @@ no lifespan and never runs the daemon call on the loop, the concurrency budget
 still answers 429, and the session host's ``UpstreamClient`` works over the
 ASGI transport (a wrong bearer is ``UPSTREAM_AUTH_REJECTED``).
 
-Decision (2026-12-22, #1512, #1671): the budget case answers ``ping`` with
-``catalogReadiness``, as every current daemon does.  Without it the server takes
-the path for a daemon that predates that field and refetches and rebuilds the
-whole catalog for every request, one request at a time under its refresh lock.
+Decision (2026-12-22, #1512, #1671): the shared fake daemon's ``ping``
+carries ``catalogReadiness``, as every current daemon's does.  Without it the
+server takes the path for a daemon that predates that field and refetches and
+rebuilds the whole catalog for every request, one at a time under its refresh lock.
 The budget then filled in series, about 1.5 s idle and over 10 s on a starved
 runner, which failed the wait although nothing was wrong.  The case checks that no
 request refetched the catalog, which does not depend on load, and a request that
@@ -167,9 +167,6 @@ def test_no_lifespan_and_the_daemon_call_never_runs_on_the_loop(tmp_path) -> Non
 
 def test_concurrency_budget_is_still_enforced_in_process(tmp_path) -> None:
     server, daemon, _ = embedded(tmp_path)
-    ping = daemon._ping
-    readiness = {"onboarding": True, "inbox-service": True, "lark-service": True}
-    daemon._ping = lambda: {**ping(), "catalogReadiness": dict(readiness)}
     server.start()
     budget = server.config.budgets.max_concurrent
     release = threading.Event()

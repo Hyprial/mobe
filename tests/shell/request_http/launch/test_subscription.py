@@ -128,6 +128,7 @@ def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch, params
         await asyncio.wait_for(server.asgi_app()(scope, queue.get, send), 2)
 
     asyncio.run(drive())
+    assert [method for method, _ in server.request_once.daemon.calls].count("daemon.catalog") == 1
     assert messages[0]["status"] == 200
     headers = dict(messages[0]["headers"])
     assert headers[b"content-type"].startswith(b"text/event-stream")

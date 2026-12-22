@@ -8,6 +8,7 @@ itself; delivery to the woken members (slice GC4) is tested in
 
 from __future__ import annotations
 
+import json
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -324,3 +325,88 @@ def test_members_and_title_are_untouched_by_messages(golden_daemon, monkeypatch)
 
     assert fold_group(_document(booted, group)) == before
     assert history(booted, group)["entries"][-1]["message"] == "hi"
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+@pytest.mark.parametrize("bad_text", ["\ud800", "\udfff", "before \ud800 after"])
+def test_lone_surrogate_in_group_message_text_is_invalid_argument(
+    golden_daemon, monkeypatch, method, bad_text
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    key = f"surrogate-{method.replace('.', '-')}-00000001"
+
+    error = refused(
+        booted,
+        method,
+        conversationId=group,
+        message=bad_text,
+        summary="valid summary",
+        idempotencyKey=key,
+    )
+
+    assert error.code == "INVALID_ARGUMENT"
+    _nothing_written_but_a_send_works(booted, group)
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+def test_lone_surrogate_in_group_message_summary_is_summary_required(
+    golden_daemon, monkeypatch, method
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    key = f"surrogate-sum-{method.replace('.', '-')}-0001"
+
+    error = refused(
+        booted,
+        method,
+        conversationId=group,
+        message="valid text",
+        summary="\ud800",
+        idempotencyKey=key,
+    )
+
+    assert error.code == "SUMMARY_REQUIRED"
+    assert error.data is not None
+    assert error.data["reason"] == "invalid_utf8"
+    _nothing_written_but_a_send_works(booted, group)
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+def test_valid_surrogate_pair_emoji_succeeds_in_group_message(
+    golden_daemon, monkeypatch, method
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    emoji = json.loads('"\\ud83d\\ude00"')
+    text = f"ship it {emoji}"
+    key = f"valid-emoji-{method.replace('.', '-')}-000001"
+
+    answer = handle(
+        booted,
+        method,
+        conversationId=group,
+        message=text,
+        summary=text,
+        idempotencyKey=key,
+    )
+
+    assert answer["ok"] is True
+    [entry] = _interaction(booted, group)
+    assert entry.body == text.encode("utf-8")
+    assert history(booted, group)["entries"][-1]["message"] == text
+
+
+def test_a_lone_surrogate_does_not_hide_membership_or_a_stored_send(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted, ("alpha",))
+    stranger = refused(booted, "message.send", "gamma",
+                       **{**send_params(group, "\ud800", "gamma-send"), "summary": "valid summary"})
+    first = send(booted, group, "please cut the release", key="replay-1")
+
+    again = handle(booted, "message.send",
+                   **{**send_params(group, "\ud800", "replay-1"), "summary": "valid summary"})
+
+    assert stranger.code == "CONVERSATION_NOT_MEMBER"
+    assert again["deliveries"] == [{**first["deliveries"][0], "duplicate": True}]
+    assert [entry.body for entry in _interaction(booted, group)] == [b"please cut the release"]

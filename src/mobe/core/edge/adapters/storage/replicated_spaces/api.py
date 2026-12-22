@@ -66,6 +66,7 @@ ORGFS_ERROR_CODES = frozenset(
         ipc_errors.ORGFS_CROSS_SPACE_URI,
         "invalid-argument",
         ipc_errors.ORGFS_INVALID_URI,
+        ipc_errors.ORGFS_SPACES_FULL,
         "no-holder-online",
         "not-a-member",
         "not-owner",
@@ -152,7 +153,8 @@ class SpaceStatus:
     ``synced`` is decided by observations of current members' online nodes.
     ``rejected_updates`` counts updates this node refused (admission
     rejections and broadcasts from a node whose owner is not a current
-    member), not updates it is missing.
+    member), not updates it is missing.  ``sync_blocked`` names why this node
+    does not sync the space at all; None when it does or is offline.
     """
 
     space_id: str
@@ -160,6 +162,7 @@ class SpaceStatus:
     holders_online: tuple[str, ...]
     content_pending: int
     rejected_updates: int
+    sync_blocked: str | None = None
 
 
 class Registration(Protocol):

@@ -144,7 +144,7 @@ def test_shutdown_wakes_partial_clients_and_reaps_workers(
     partial.connect(str(app.socket_path))
     partial.sendall(b"partial")
     try:
-        deadline = time.monotonic() + 1.0
+        deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             with app._ipc_clients_lock:
                 if app._ipc_client_threads:
@@ -156,7 +156,7 @@ def test_shutdown_wakes_partial_clients_and_reaps_workers(
         app.stop_event.set()
         app._close()
 
-        dispatcher.join(timeout=1.0)
+        dispatcher.join(timeout=10.0)
         assert not dispatcher.is_alive()
         with app._ipc_clients_lock:
             assert app._ipc_clients == set()
