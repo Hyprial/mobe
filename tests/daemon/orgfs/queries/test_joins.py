@@ -580,8 +580,9 @@ def test_a_question_cut_short_by_the_first_caller_is_asked_again_for_the_next(
 
 
 
+@pytest.mark.parametrize("callers", [1, 2])
 def test_a_join_that_reads_its_vectors_while_the_node_closes_asks_nobody(
-    joining: Any, monkeypatch: pytest.MonkeyPatch,
+    joining: Any, monkeypatch: pytest.MonkeyPatch, callers: int,
 ) -> None:
     node = joining({"node-b": refuse("busy")})
     runtime = node.serving.runtime
@@ -602,8 +603,9 @@ def test_a_join_that_reads_its_vectors_while_the_node_closes_asks_nobody(
 
     monkeypatch.setattr(runtime, "_new_sync", blocked)
     try:
-        with background(lambda: _joined(runtime, ABSENT, 3.0)):
+        with background(*[lambda: _joined(runtime, ABSENT, 4.0)] * callers) as answers:
             assert reading.wait(WAIT_SECONDS)
+            _until(lambda: _aliases(runtime) == callers - 1)
             with background(runtime.close) as closed:
                 assert runtime._closed_event.wait(WAIT_SECONDS)  # noqa: SLF001
                 time.sleep(0.05)
@@ -612,6 +614,8 @@ def test_a_join_that_reads_its_vectors_while_the_node_closes_asks_nobody(
     finally:
         go.set()
     assert node.asked == []
+    for answer in answers:
+        assert answer[0] == "unavailable" and "closing" in answer[3] and answer[2] is None, answers
 
 
 

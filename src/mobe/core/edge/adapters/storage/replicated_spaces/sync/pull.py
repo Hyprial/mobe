@@ -95,6 +95,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     PeerObservation,
     QueryRefused,
     SyncError,
+    SyncStopped,
     outcome_kind,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import FrameError, covers
@@ -243,7 +244,7 @@ class SyncPullMixin:
         payload = encode_request(request)
         query_timeout = timeout
         if self._asking_stopped is not None and self._asking_stopped():
-            raise SyncError("no-holder-online", "the sync stopped before the query", reason="stopped")
+            raise SyncStopped(self.space_id)
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

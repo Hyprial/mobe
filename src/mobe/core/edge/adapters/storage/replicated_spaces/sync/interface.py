@@ -120,6 +120,10 @@ class SpaceSync(Protocol):
     def close(self, timeout: float = 5.0) -> None: ...
 
 
+class SyncStopped(Exception):
+    """A pull its owner stopped before the query: no answer of any holder."""
+
+
 class SyncError(Exception):
     """A failed sync round, shaped like the journal mesh's StoreError."""
 

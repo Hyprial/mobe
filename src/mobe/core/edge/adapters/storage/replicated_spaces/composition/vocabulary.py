@@ -97,6 +97,8 @@ class _MeshCreation:
 _DirectoryCallOperation = _JoinSpace | _CheckoutSpace | _OpenSpaceMesh
 
 
+LIFECYCLE_CLOSING = "directory lifecycle is closing"
+
 @dataclass(frozen=True, slots=True)
 class _LifecycleFailure:
     kind: str

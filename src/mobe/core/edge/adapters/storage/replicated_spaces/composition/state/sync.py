@@ -205,10 +205,10 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     join_error_rank,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _SpaceResourceHandle
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, covers
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.edge.adapters.transport.transport import KeySpace
@@ -922,6 +922,8 @@ class StateLifecycle:
             for holder, until in asking:
                 try:
                     temporary.sync_from(holder, timeout=max(0.0, until - time.monotonic()), deadline_monotonic=until)
+                except SyncStopped:
+                    raise OrgFsError("unavailable", {"spaceId": space_id, "message": LIFECYCLE_CLOSING}) from None
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue

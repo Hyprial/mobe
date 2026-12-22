@@ -76,6 +76,8 @@
 #   checks it where it checks its deadline, directly before the query is
 #   submitted; no lock is held across the network.  A query submitted in the
 #   same instant as a close is allowed and ends with its deadline.
+#   Lead ruling r4 item 3: the stop is ``SyncStopped``, not a refusal of a
+#   holder: nothing is counted against the holder and no other is asked.
 # - #1833 O2a, lead ruling r2 item 5: an announce that lists the space ends a
 #   peer's pause only while its cause is still "this peer lacks the space".
 #   Lead ruling r3 item 4: the cause is the latest failure reason in the

@@ -48,7 +48,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import OrgFsError, S
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import JoinNotAwaited
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _CheckoutSpace, _DirectoryCallOperation, _JoinSpace, _LifecycleAuthority, _LifecycleCommand, _LifecycleFailure, _LifecycleOutcome, _LifecycleWaiter, _MeshCreation, _OpenSpaceMesh, _SpaceResourceHandle
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _CheckoutSpace, _DirectoryCallOperation, _JoinSpace, _LifecycleAuthority, _LifecycleCommand, _LifecycleFailure, _LifecycleOutcome, _LifecycleWaiter, _MeshCreation, _OpenSpaceMesh, _SpaceResourceHandle
 
 ORGFS_LIFECYCLE_WAIT_SECONDS = 120.0
 
@@ -71,7 +71,7 @@ class RuntimeLifecycle:
         with self._lifecycle_lock:
             if self._lifecycle_closing:
                 raise OrgFsError(
-                    "unavailable", {"message": "directory lifecycle is closing"}
+                    "unavailable", {"message": LIFECYCLE_CLOSING}
                 )
             if self._lifecycle_authority is not None:
                 return self._lifecycle_authority
@@ -262,7 +262,7 @@ class RuntimeLifecycle:
     ) -> list[_LifecycleCommand]:
         """The commands of callers that came after a join gave up for want of one; see the header."""
 
-        closing_error = _LifecycleFailure("OrgFsError", "unavailable", "directory lifecycle is closing", ())
+        closing_error = _LifecycleFailure("OrgFsError", "unavailable", LIFECYCLE_CLOSING, ())
         settle: list[_LifecycleWaiter] = []
         again: list[_LifecycleCommand] = []
         now = time.monotonic()
@@ -367,7 +367,7 @@ class RuntimeLifecycle:
         waiter = _LifecycleWaiter(threading.Event(), deadline=time.monotonic() + wait)
         with self._lifecycle_lock:
             if self._lifecycle_closing:
-                raise OrgFsError("unavailable", {"message": "directory lifecycle is closing"})
+                raise OrgFsError("unavailable", {"message": LIFECYCLE_CLOSING})
             command = _LifecycleCommand(operation_id, authority.generation, operation)
             authority.commands[operation_id] = command
             authority.waiters[operation_id] = waiter
