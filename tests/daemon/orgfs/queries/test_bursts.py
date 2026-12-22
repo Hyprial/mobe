@@ -3,7 +3,10 @@
 The four query workers are held until a whole burst has arrived, so the
 numbers do not depend on the speed of the machine: they are what is refused
 when nothing is answered meanwhile.  ``BEFORE`` is what the same bursts lost
-with one handler per space, 128 waiting for each handler and 256 for all.
+with one handler per space, 128 waiting for each handler and 256 for all,
+with the four workers held by four other queries first, as here: 60 and 4
+for 300 spaces (the review of #1833 measured it on the real dispatcher).
+When the burst holds the workers itself, the same parameters lose 56 and 4.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from ..binding.support import seed
 from .support import KEYS, WAIT, Held, Serving, _matches, _Row, wait_until
 
 OWNER = "user:owner"
-BEFORE = {"200 slow": (0, 0), "400 slow": (0, 0), "300 spaces": (56, 4)}
+BEFORE = {"200 slow": (0, 0), "400 slow": (0, 0), "300 spaces": (60, 4)}
 
 
 class Query:
