@@ -1,6 +1,6 @@
 # Provider 登录与密钥管理交给 Magpie（设计已定稿，待前置 PR 合入）
 
-当前状态：部分实现（#165 的网关连接、#233 的账号管理。第 4、19 条中 GUI 自动读取时的注册和启动由[后续设计](../reference/decisions.md#d-magpie-service-consent)局部取代，该例外尚未实现。）
+当前状态：部分实现（#165 的网关连接、#233 的账号管理。第 4、19 条中 GUI 自动读取时的注册和启动拟由[后续设计](../reference/decisions.md#d-magpie-service-consent)局部取代，该例外尚未实现。）
 
 以下保留 2026-11-27 负责人确认的二十二条原始设计及当时的前置条件。
 

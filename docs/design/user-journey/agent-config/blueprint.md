@@ -1,6 +1,6 @@
 # Agent 配置：服务蓝图
 
-当前状态：部分实现（#1534 的主 Agent 标记、#1529 的本机模型账号。AC-2、AC-3、AC-15 中[注册或启动服务的确认](../../../reference/decisions.md#d-magpie-service-consent)尚未实现。）
+当前状态：部分实现（#1534 的主 Agent 标记、#1529 的本机模型账号。AC-2、AC-3、AC-15 中[注册或启动服务的确认](../../../reference/decisions.md#d-magpie-service-consent)为待评审提案，尚未实现。）
 
 > **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
 
@@ -81,7 +81,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 - mobe：不适用（起步）
 - 确认：读取模型列表时只连接已有网关。需要注册或启动服务时，GUI 先征得本次同意
 - daemon：`user.provider.models`，`agent.model.configure`，`agent.start`
-- 错误：模型列表失败带原因（网关不在线、管理密钥被拒、超时），坏行跳过并标不完整（#1475）；保存成功、启动失败分开报告
+- 错误：模型列表失败带原因（网关不在线、身份无法核对、访问被拒、管理密钥无法核对、超时），坏行跳过并标不完整（#1475）；保存成功、启动失败分开报告
 - GUI：模型选择器，「保存并启动」一次完成
 - CLI：`mobe agent model configure <名字> --harness <harness> --model <模型> --binding-revision … --cell-revision … --operation-id …`，再 `mobe agent start <harness> --name <名字>`
 - 手机：不适用
@@ -190,7 +190,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-15 查看账号（旧 M1、M4）
 - mobe：命令 `mobe provider list`
-- 确认：已运行时可直接查看。GUI 无法确认服务正在运行时先询问，自动读取不注册或启动服务。命令行沿用原规则
+- 确认：已运行时可直接查看。GUI 无法确认服务正在运行时先询问，自动读取不注册或启动服务。参数不兼容时按[旧端恢复流程](../../magpie-service-consent.md#旧版拒绝或参数不兼容)明确允许后只展示账号列表。命令行沿用原规则
 - daemon：`user.provider.list`、`user.provider.catalog`
 - 错误：网关不可达时说明，不显示成没有账号
 - GUI：设置 → 本机 → 本机模型账号（替换「接入 AI」「已接入的 AI 引擎」）
