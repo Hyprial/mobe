@@ -615,3 +615,34 @@ def test_a_malformed_endpoint_is_refused_and_leaves_the_session_untouched(listen
     keys = KeySpace()
     registration = listener.subscribe(keys.inbox_all(unique_actor("actor")), Collector())
     registration.close()
+
+
+def test_the_authority_is_woken_by_a_reopen_of_the_native_session(listener) -> None:
+    """The wake-up of #1934: without the hook, recovery waits for its timer.
+
+    The authority looks the hook up with ``getattr`` and goes on without it,
+    so a transport that lacks it fails nowhere else.
+    """
+
+    assert listener._native_rebuild_unhook is not None
+
+
+def test_the_native_reopen_hook_runs_once_the_new_session_accepts_declarations(listener) -> None:
+    native = listener._native
+    keys = KeySpace()
+    states: list[tuple[str, int]] = []
+
+    def record() -> None:
+        health = native.session_health()
+        states.append((health["state"], health["generation"]))
+
+    before = native.session_health()["generation"]
+    remove = native.on_rebuild(record)
+    listener.reconfigure_connect((free_endpoint(),))
+    assert wait_until(lambda: bool(states)), "the hook did not run after the reopen"
+    assert states == [("open", before + 1)]
+
+    getattr(remove, "close", remove)()
+    listener.reconfigure_connect((free_endpoint(),))
+    listener.put(keys.inbox(unique_actor("actor"), "after"), b"")
+    assert len(states) == 1, "the hook ran after it was removed"

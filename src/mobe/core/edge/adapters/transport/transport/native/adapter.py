@@ -1,4 +1,9 @@
-"""Rust binding adapter for the NativeTransport protocol."""
+"""Rust binding adapter for the NativeTransport protocol.
+
+``on_rebuild`` registers the binding's completion hook. The binding's own
+``on_rebuild`` runs before the new session is installed; the Python transport
+runs its hook after that, and the authority answers it by declaring again.
+"""
 
 from __future__ import annotations
 
@@ -189,6 +194,9 @@ class RustTransport:
 
     def close(self, deadline=None):
         return self._call(self._native.close, deadline)
+
+    def on_rebuild(self, hook):
+        return _Registration(self._call(self._native.on_rebuild_complete, hook))
 
     def reconfigure_connect(self, endpoints):
         result = self._call(self._native.reconfigure_connect, list(endpoints))
