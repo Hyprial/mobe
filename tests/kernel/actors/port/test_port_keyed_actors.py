@@ -14,14 +14,11 @@
 #   (MOBE_ACTOR_TEST_PUMP_START_HOLD after pump establishment and
 #   MOBE_ACTOR_TEST_PUMP_GATE_HOLD right after the spawnability gate, plus
 #   `_test_pump_start_hold_reached` / `_test_release_pump_start_hold` on the
-#   raw engine); the reference backend is held inside its install critical
-#   section by patching `Thread.start` for the actor thread, where find, a
-#   second spawn and shutdown serialize on the engine lock and observe only
-#   the fully installed actor. Concurrent operations handshake with an
+#   raw engine). Concurrent operations handshake with an
 #   arrival event plus an instantaneous not-completed check and are judged
 #   by their post-release results; no fixed-duration "still blocked" window
 #   is used as evidence. A pump-start failure racing a shutdown (one
-#   lifecycle decision, no registry residue) is covered on both backends.
+#   lifecycle decision, no registry residue) is covered.
 #   Keyless compatibility is pinned directly: the keyless handle
 #   repr/hash keep the exact origin/dev two-field values, and the structural
 #   event log keeps the exact origin/dev field set.
@@ -72,9 +69,8 @@ def _config(event_sink: Callable[[ActorEvent], None] | None = None, max_restarts
     )
 
 
-@pytest.fixture(params=["reference-abi", "native"])
-def host(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[ActorHost]:
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", request.param)
+@pytest.fixture
+def host() -> Iterator[ActorHost]:
     made = create_actor_host(_config())
     try:
         yield made
@@ -83,8 +79,7 @@ def host(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Ite
 
 
 def _native_without_conformance_hooks(host: ActorHost) -> bool:
-    native = host.engine._module.__name__.endswith("._core.actors")
-    return native and not hasattr(host.engine._native, "_test_registry_counts")
+    return not hasattr(host.engine._native, "_test_registry_counts")
 
 
 def _echo(log: list[object] | None = None) -> Callable[[object], object]:
@@ -291,10 +286,8 @@ def test_eight_threads_have_one_success_and_seven_key_in_use(host: ActorHost) ->
     assert sum(message == "key-in-use" for _, message in outcomes) == 7
 
 
-@pytest.mark.parametrize("backend", ["reference-abi", "native"])
-def test_events_and_keyless_handle_shape(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_events_and_keyless_handle_shape() -> None:
     events: list[ActorEvent] = []
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", backend)
     made = create_actor_host(_config(events.append))
     try:
         keyed = made.spawn(_spec("keyed-event", group="cell", key="c.8"))
@@ -383,32 +376,15 @@ def test_pump_start_failure_is_test_only_and_releases_key(host: ActorHost, monke
         finally:
             assert ordinary.shutdown(5.0) is True
         return
-    if host.engine._module.__name__.endswith("._core.actors"):
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
-        host.shutdown(5.0)
-        host = create_actor_host(_config())
-    else:
-        import threading as threading_module
-        real_start = threading_module.Thread.start
-
-        def fail_ref_start(thread: threading_module.Thread, *args: object, **kwargs: object) -> object:
-            if thread.name == "ref-pump-fail":
-                raise RuntimeError("injected pump start failure")
-            return real_start(thread, *args, **kwargs)
-
-        monkeypatch.setattr(threading_module.Thread, "start", fail_ref_start)
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
+    host.shutdown(5.0)
+    host = create_actor_host(_config())
     try:
-        native = host.engine._module.__name__.endswith("._core.actors")
-        with pytest.raises((host.engine._module.ActorSpawnError, RuntimeError), match="injected pump start failure") as failed:
+        with pytest.raises(host.engine._module.ActorSpawnError, match="injected pump start failure") as failed:
             host.spawn(_spec("pump-fail", group="cell", key="c.11"))
         message = str(failed.value)
-        if native:
-            assert type(failed.value).__name__ == "ActorSpawnError"
-            assert message.startswith("engine failed to start actor")
-            assert message.endswith(": injected pump start failure")
-        else:
-            assert type(failed.value).__name__ == "RuntimeError"
-            assert message == "injected pump start failure"
+        assert message.startswith("engine failed to start actor")
+        assert message.endswith(": injected pump start failure")
         assert host.find("cell", "c.11") is None
         fresh = host.spawn(_spec("pump-fresh", group="cell", key="c.11"))
         assert fresh.handle.key == "c.11"
@@ -420,25 +396,9 @@ def test_pump_start_failure_is_test_only_and_releases_key(host: ActorHost, monke
 def test_pump_start_phase_stays_invisible_until_adjudicated(host: ActorHost, monkeypatch: pytest.MonkeyPatch) -> None:
     if _native_without_conformance_hooks(host):
         pytest.skip("native pump-start holds exist only in the conformance build; KEY-12 to KEY-14 cover native")
-    native = host.engine._module.__name__.endswith("._core.actors")
-    held = threading.Event()
-    release = threading.Event()
-    if native:
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_HOLD", "1")
-        host.shutdown(5.0)
-        host = create_actor_host(_config())
-    else:
-        real_start = threading.Thread.start
-
-        def held_start(thread: threading.Thread, *args: object, **kwargs: object) -> object:
-            if thread.name == "ref-held-port":
-                started = real_start(thread, *args, **kwargs)
-                held.set()
-                assert release.wait(5.0)
-                return started
-            return real_start(thread, *args, **kwargs)
-
-        monkeypatch.setattr(threading.Thread, "start", held_start)
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_HOLD", "1")
+    host.shutdown(5.0)
+    host = create_actor_host(_config())
     spawned: list[object] = []
 
     def run() -> None:
@@ -449,42 +409,17 @@ def test_pump_start_phase_stays_invisible_until_adjudicated(host: ActorHost, mon
 
     thread = threading.Thread(target=run)
     thread.start()
-    if native:
-        _wait_until(lambda: host.engine._native._test_pump_start_hold_reached())
-    else:
-        assert held.wait(5.0)
-    finder_done = threading.Event()
-    finder_arrived = threading.Event()
-    found: list[object] = []
-
-    def run_find() -> None:
-        finder_arrived.set()
-        found.append(host.find("cell", "c.12"))
-        finder_done.set()
-
-    if native:
-        assert host.find("cell", "c.12") is None
-        with pytest.raises(ActorSpawnRefused, match="key-in-use"):
-            host.spawn(_spec("second", group="cell", key="c.12"))
-        counts = host.engine._native._test_registry_counts()
-        assert (counts[0], counts[1]) == (0, 1)
-    else:
-        finder = threading.Thread(target=run_find)
-        finder.start()
-        assert finder_arrived.wait(5.0)
-        assert not finder_done.is_set()
-        assert found == []
-    if native:
-        host.engine._native._test_release_pump_start_hold()
-    release.set()
+    _wait_until(lambda: host.engine._native._test_pump_start_hold_reached())
+    assert host.find("cell", "c.12") is None
+    with pytest.raises(ActorSpawnRefused, match="key-in-use"):
+        host.spawn(_spec("second", group="cell", key="c.12"))
+    counts = host.engine._native._test_registry_counts()
+    assert (counts[0], counts[1]) == (0, 1)
+    host.engine._native._test_release_pump_start_hold()
     thread.join(5.0)
     assert not thread.is_alive()
     assert not isinstance(spawned[0], BaseException)
     assert host.find("cell", "c.12").handle == spawned[0].handle
-    if not native:
-        assert finder_done.wait(5.0)
-        assert found[0] is not None
-        assert found[0].handle == spawned[0].handle
     assert host.shutdown(5.0) is True
     assert host.find("cell", "c.12") is None
 
@@ -492,25 +427,9 @@ def test_pump_start_phase_stays_invisible_until_adjudicated(host: ActorHost, mon
 def test_shutdown_during_pump_start_returns_refusal_or_normal_stop(host: ActorHost, monkeypatch: pytest.MonkeyPatch) -> None:
     if _native_without_conformance_hooks(host):
         pytest.skip("native pump-start holds exist only in the conformance build; KEY-12 to KEY-14 cover native")
-    native = host.engine._module.__name__.endswith("._core.actors")
-    held = threading.Event()
-    release = threading.Event()
-    if native:
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_HOLD", "1")
-        host.shutdown(5.0)
-        host = create_actor_host(_config())
-    else:
-        real_start = threading.Thread.start
-
-        def held_start(thread: threading.Thread, *args: object, **kwargs: object) -> object:
-            if thread.name == "ref-held-shutdown":
-                started = real_start(thread, *args, **kwargs)
-                held.set()
-                assert release.wait(5.0)
-                return started
-            return real_start(thread, *args, **kwargs)
-
-        monkeypatch.setattr(threading.Thread, "start", held_start)
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_HOLD", "1")
+    host.shutdown(5.0)
+    host = create_actor_host(_config())
     spawned: list[object] = []
 
     def run() -> None:
@@ -521,36 +440,12 @@ def test_shutdown_during_pump_start_returns_refusal_or_normal_stop(host: ActorHo
 
     thread = threading.Thread(target=run)
     thread.start()
-    if native:
-        _wait_until(lambda: host.engine._native._test_pump_start_hold_reached())
-    else:
-        assert held.wait(5.0)
-    if native:
-        assert host.shutdown(5.0) is True
-        host.engine._native._test_release_pump_start_hold()
-        release.set()
-        thread.join(5.0)
-        assert isinstance(spawned[0], ActorSpawnRefused)
-        assert "refused" in str(spawned[0])
-    else:
-        shutdown_arrived = threading.Event()
-        shutdown_done = threading.Event()
-        shutdown_ok: list[bool] = []
-
-        def run_shutdown() -> None:
-            shutdown_arrived.set()
-            shutdown_ok.append(host.shutdown(30.0))
-            shutdown_done.set()
-
-        stopper = threading.Thread(target=run_shutdown)
-        stopper.start()
-        assert shutdown_arrived.wait(5.0)
-        assert not shutdown_done.is_set()
-        release.set()
-        thread.join(5.0)
-        stopper.join(5.0)
-        assert not isinstance(spawned[0], BaseException)
-        assert shutdown_ok == [True]
+    _wait_until(lambda: host.engine._native._test_pump_start_hold_reached())
+    assert host.shutdown(5.0) is True
+    host.engine._native._test_release_pump_start_hold()
+    thread.join(5.0)
+    assert isinstance(spawned[0], ActorSpawnRefused)
+    assert "refused" in str(spawned[0])
     assert host.find("cell", "c.13") is None
 
 
@@ -559,28 +454,13 @@ def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
 ) -> None:
     if _native_without_conformance_hooks(host):
         pytest.skip("native pump-start holds exist only in the conformance build; KEY-12 to KEY-14 cover native")
-    native = host.engine._module.__name__.endswith("._core.actors")
-    held = threading.Event()
     arrived = threading.Event()
     shutdown_done = threading.Event()
-    gate = threading.Event()
     guard = 30.0
-    if native:
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_GATE_HOLD", "1")
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
-        host.shutdown(5.0)
-        host = create_actor_host(_config())
-    else:
-        real_start = threading.Thread.start
-
-        def fail_after_park(parked: threading.Thread, *args: object, **kwargs: object) -> object:
-            if parked.name == "ref-race-fail":
-                held.set()
-                assert gate.wait(guard)
-                raise RuntimeError("injected pump start failure")
-            return real_start(parked, *args, **kwargs)
-
-        monkeypatch.setattr(threading.Thread, "start", fail_after_park)
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_GATE_HOLD", "1")
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
+    host.shutdown(5.0)
+    host = create_actor_host(_config())
     spawned: list[object] = []
 
     def run() -> None:
@@ -591,10 +471,7 @@ def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
 
     thread = threading.Thread(target=run)
     thread.start()
-    if native:
-        _wait_until(lambda: host.engine._native._test_pump_start_hold_reached(), timeout=guard)
-    else:
-        assert held.wait(guard)
+    _wait_until(lambda: host.engine._native._test_pump_start_hold_reached(), timeout=guard)
     results: list[bool] = []
 
     def run_shutdown() -> None:
@@ -605,13 +482,9 @@ def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
     stopper = threading.Thread(target=run_shutdown)
     stopper.start()
     assert arrived.wait(guard)
-    if native:
-        assert shutdown_done.wait(guard)
-        assert results == [True]
-        host.engine._native._test_release_pump_start_hold()
-    else:
-        assert not shutdown_done.is_set()
-        gate.set()
+    assert shutdown_done.wait(guard)
+    assert results == [True]
+    host.engine._native._test_release_pump_start_hold()
     thread.join(guard)
     stopper.join(guard)
     assert not thread.is_alive()
@@ -619,15 +492,11 @@ def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
     assert results == [True]
     failed = spawned[0]
     assert isinstance(failed, BaseException)
-    if native:
-        assert type(failed).__name__ == "ActorSpawnError"
-        message = str(failed)
-        assert message.startswith("engine failed to start actor")
-        assert message.endswith(": injected pump start failure")
-        assert host.engine._native._test_registry_counts() == (0, 0, 0)
-    else:
-        assert type(failed).__name__ == "RuntimeError"
-        assert str(failed) == "injected pump start failure"
+    assert type(failed).__name__ == "ActorSpawnError"
+    message = str(failed)
+    assert message.startswith("engine failed to start actor")
+    assert message.endswith(": injected pump start failure")
+    assert host.engine._native._test_registry_counts() == (0, 0, 0)
     assert host.find("cell", "c.race") is None
 
 
@@ -644,11 +513,9 @@ def test_keyless_handle_repr_and_hash_keep_the_origin_dev_shape() -> None:
     assert keyed != keyless
 
 
-@pytest.mark.parametrize("backend", ["reference-abi", "native"])
 def test_keyless_event_log_field_set_is_exactly_the_origin_dev_fields(
-    backend: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", backend)
     made = create_actor_host(_config())
     try:
         with caplog.at_level(logging.INFO, logger="mobe.actor_runtime"):

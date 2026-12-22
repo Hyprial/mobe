@@ -2,7 +2,7 @@
 
 ``owner_key_flow``: the owner-key service and
 the managed-worker launch composition. ``gui_flow``: the legacy GUI-style
-``agent.secret.*`` calls through ``DaemonApplication._handle_agent``, a restart
+``agent.secret.*`` calls through ``DaemonApplication.agent_request``, a restart
 and the record-only recovery of the projected rows.
 """
 from __future__ import annotations
@@ -99,14 +99,14 @@ def gui_flow(world: Any) -> dict[str, Any]:
         expected = {"uri": str(agent.uri), "createdAtMs": agent.created_at_ms}
         service_for(daemon).login(provider="deepseek", kind="api-key", secret=GUI_SECRET,
                                   legacy_ref={"entryId": "deepseek", "fieldName": "key"})
-        granted = daemon._handle_agent("agent.secret.grant", {
+        granted = daemon.agent_request("agent.secret.grant", {
             "actor": "pi-deepseek", "grantId": GRANT_ID, "source": "user-provider", "entryId": "deepseek",
             "fieldName": "key", "environmentNames": [ENV], "revision": 1, "expectedAgent": expected})
         row = {"actor": "pi-deepseek", "grantId": GRANT_ID, "source": "user-provider", "entryId": "deepseek",
                "fieldName": "key", "environmentNames": [ENV], "revision": 1, "ownerActor": None,
                "ownerEntityToken": None}
         assert granted == {"ok": True, "grant": row}
-        listed = daemon._handle_agent("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
+        listed = daemon.agent_request("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
         assert listed == {"ok": True, "grants": [row]} and len(listed["grants"][0]) == 9
         first = _projection_bytes(listed)
         _single_authority(world, daemon, "pi-deepseek")
@@ -116,7 +116,7 @@ def gui_flow(world: Any) -> dict[str, Any]:
     restarted = owner_daemon(world, state_dir)
     try:
         assert not hasattr(restarted, "_provider_key_high_water")
-        again = restarted._handle_agent("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
+        again = restarted.agent_request("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
         assert _projection_bytes(again) == first
         _single_authority(world, restarted, "pi-deepseek")
     finally:
@@ -125,7 +125,7 @@ def gui_flow(world: Any) -> dict[str, Any]:
     shutil.rmtree(state_dir / "provider-keys")
     recovered = owner_daemon(world, state_dir)
     try:
-        lost = recovered._handle_agent("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
+        lost = recovered.agent_request("agent.secret.list", {"actor": "pi-deepseek", "expectedAgent": expected})
         assert _projection_bytes(lost) == first
     finally:
         close_daemon(recovered)

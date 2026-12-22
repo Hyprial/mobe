@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -153,7 +154,7 @@ def test_org_cell_registry_publishes_active_snapshot() -> None:
 
 
 def test_composition_wiring_attaches_only_local_authority_org_cells(tmp_path: Path) -> None:
-    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space = fs.create_space(org_space_name(ORG))
     app = SimpleNamespace(
         state_dir=tmp_path / "state",
@@ -163,7 +164,7 @@ def test_composition_wiring_attaches_only_local_authority_org_cells(tmp_path: Pa
         user_issuer="https://login.example.com",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
         _actor_hosts=ActorHostRegistry(),
-        agents=SimpleNamespace(list=lambda: ()),
+        agents=SimpleNamespace(list=lambda: (), agent_set_revision=lambda: 0),
         _log=lambda *_args, **_kwargs: None,
     )
     try:

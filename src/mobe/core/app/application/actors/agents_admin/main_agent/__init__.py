@@ -111,7 +111,7 @@ class _MainAgentMixin(_AgentResetMixin):
                     continue
                 self._write_main_agent_claim(name)
                 try:
-                    self._handle_agent("agent.create", {"name": name})
+                    self.agent_request("agent.create", {"name": name})
                 except DaemonRequestError as error:
                     if error.code == ipc_errors.AGENT_EXISTS:
                         continue

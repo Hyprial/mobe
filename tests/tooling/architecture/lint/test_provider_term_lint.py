@@ -109,10 +109,7 @@ _AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '        "provider": _STRING,',
     '    idempotency=IdempotencySpec(mode="never", scope="provider-default-read-write"),',
     'def provider_default(',
-    '    return app._handle_agent_provider_request(',
     'def provider_login(',
-    '    return app._handle_agent_provider_request(',
-    '    return app._handle_agent_provider_request(',
     '    if field in {"actor", "provider", "filename", "contentBase64"} and validator in {',
     '        provider_default,',
     '        provider_login,',
@@ -606,10 +603,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^src/mobe/core/edge/adapters/harness/claude/runtime\.py$",
         r"Claude credential is missing: use agent provider login claude --actor <agent> ",
-    ),
-    (
-        r"^src/mobe/core/edge/api/ipc/router\.py$",
-        r"return self\._handle_agent_provider_request\(",
     ),
     (
         r"^src/mobe/core/domain/cells/kinds/agent/secret_store/defaults\.py$",

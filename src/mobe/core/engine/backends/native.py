@@ -2,17 +2,12 @@
 # - This is the only product module allowed to import the compiled
 #   mobe._core.actors extension; scripts/ci/check_module_boundaries.py pins
 #   that allowance by source path. Everything else reaches the extension through
-#   MOBE_ACTOR_BACKEND=native and create_engine.
+#   create_engine.
 # - Loading is fail-closed. A missing extension, a missing export, or an ABI
 #   version other than the integer 1 raises ActorBackendUnavailableError. No
-#   path falls back to another backend, because a host that asked for the
-#   native engine must not silently run a different concurrency model.
-# - The extension is imported lazily, when the native backend is selected.
-#   Since S made native the shipped default, the wheel must be present; a host
-#   without it fails closed.
-# - The adapter itself is AbiEngine; the native module exposes the same ABI v1
-#   surface as the packaged reference module, so both share one translation
-#   layer.
+#   path falls back: there is no other backend.
+# - The extension is imported lazily, when an engine is constructed.
+# - The adapter itself is AbiEngine.
 """Fail-closed loader for the compiled mobe._core.actors ABI v1 module."""
 
 from __future__ import annotations

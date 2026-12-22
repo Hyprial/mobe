@@ -99,16 +99,26 @@ class _RegistryHomeDestroyMixin:
             self._refresh_retired_session_refs_locked()
             return changed + released
 
-    def rollback_retired_session_refs(self, destroy_attempt: str) -> int:
+    def rollback_retired_session_refs(self, destroy_attempt: str) -> tuple[str, ...]:
+        """Release what *destroy_attempt* retired; returns the URIs of the Agents affected."""
+
         if not destroy_attempt:
             raise AgentError("destroy attempt must not be empty")
         with self._lock, self._db:
-            cursor = self._db.execute(
+            affected = tuple(
+                str(row["actor"])
+                for row in self._db.execute(
+                    "SELECT DISTINCT actor FROM retired_session_refs "
+                    "WHERE destroy_attempt = ? ORDER BY actor",
+                    (destroy_attempt,),
+                )
+            )
+            self._db.execute(
                 "DELETE FROM retired_session_refs WHERE destroy_attempt = ?",
                 (destroy_attempt,),
             )
             self._refresh_retired_session_refs_locked()
-        return cursor.rowcount
+        return affected
 
     def prepare_destroy_record(
         self, actor: str, expected_entity_token: str | None = None,

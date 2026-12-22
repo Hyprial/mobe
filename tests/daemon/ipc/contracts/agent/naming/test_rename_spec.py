@@ -87,7 +87,7 @@ def test_rename_answers_the_renamed_row_and_keeps_the_actor_key(app) -> None:
     assert row["agentId"] == agent.agent_id
     assert row["displayName"] == "shown"
     assert "entityToken" not in row
-    again = app._handle_agent("agent.get", {"name": "shown"})["agent"]
+    again = app.agent_request("agent.get", {"name": "shown"})["agent"]
     assert (again["actor"], again["displayName"]) == ("rename-me", "shown")
 
 

@@ -7,6 +7,8 @@ import builtins
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from scripts.ci.probe_dirs import files_under
+
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 PYTHON_ROOTS = (".agents", "contract", "scripts", "spikes", "src", "tests")
@@ -128,7 +130,7 @@ def _resolves(scope: _Scope, name: str) -> bool:
 def test_named_exception_handlers_are_bound() -> None:
     offenders: list[str] = []
     for root_name in PYTHON_ROOTS:
-        for path in sorted((REPOSITORY / root_name).rglob("*.py")):
+        for path in (path for path in files_under(REPOSITORY / root_name, REPOSITORY) if path.suffix == ".py"):
             try:
                 source = path.read_text(encoding="utf-8")
             except FileNotFoundError:
