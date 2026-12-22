@@ -62,7 +62,14 @@ def _dispatcher(epoch: str) -> BootstrapDispatcher:
 
 
 class PhaseDaemon:
-    """One daemon socket whose phase, owner and epoch a test changes."""
+    """One daemon socket whose phase, owner and epoch a test changes.
+
+    Its serving ping carries ``catalogReadiness`` as every current daemon's does.
+    Without that field the server refetches and rebuilds the whole catalog for each
+    request, which took over a second on a starved runner and broke time limits that
+    had nothing to do with it (2026-12-22, #1671).  ``reports_readiness = False``
+    is a daemon that predates the field.
+    """
 
     def __init__(self, socket_path: Path, *, phase: str = "bootstrap", owner: str | None = None, epoch: str = "daemon-epoch-1") -> None:
         self.socket_path = socket_path
@@ -70,6 +77,7 @@ class PhaseDaemon:
         self.owner = owner
         self.epoch = epoch
         self.up = True
+        self.reports_readiness = True
         self.pid = os.getppid()
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.overrides: dict[str, dict[str, Any]] = {}
@@ -109,6 +117,8 @@ class PhaseDaemon:
             ping = _dispatcher(self.epoch).ping()
         else:
             ping = {"version": __version__, "nodeId": "daemon-node", "epoch": self.epoch}
+            if self.reports_readiness:
+                ping["catalogReadiness"] = {"onboarding": True, "inbox-service": True, "lark-service": True}
         ping.update({"socket": str(self.socket_path), "pid": self.pid, "phase": self.phase, "owner": self.owner})
         return ping
 

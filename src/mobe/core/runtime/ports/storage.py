@@ -10,7 +10,17 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-from typing import Literal
+from typing import Literal, Protocol
+
+
+class PathRules(Protocol):
+    """Per-space path write rules and shared directories supplied by a caller."""
+
+    def writer(self, path: str, space_owner: str) -> str | None:
+        """Principal allowed to write at *path*; None where no rule names a writer."""
+
+    def shared(self, path: str | None) -> bool:
+        """Whether *path* is a shared directory that every member depends on."""
 
 
 class StorageError(Exception):

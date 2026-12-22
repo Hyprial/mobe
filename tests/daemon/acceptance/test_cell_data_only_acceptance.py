@@ -5,7 +5,7 @@ so an owner changes it by writing an agent cell's ``params`` and nothing
 else: no code, config or env change.
 
 The cell data is the stored OrgFS document.  ``OrgCellDocs`` hand-writes
-``mobe-cell/v1`` documents at ``cells/<kind>/<c.id>.json`` in the org
+``mobe-cell/v1`` documents at their ``cell_path`` in the org
 directory space of the app's own ``LocalOrgFs`` and edits them in place
 (next revision, same path); no write goes through ``CellRuntime``, so a
 retention can only follow a document the runtime's OrgFS scan read back.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import re
+import threading
 from typing import Any
 
 from mobe.core.app.application.netendpoints.org_admission import _admission_scope
@@ -18,12 +19,45 @@ _ROSTER_OUTAGES = frozenset({
 })
 _ROSTER_DENIALS = frozenset({"MEMBER_REVOKED", "MEMBER_CONFLICT", "AUTHORITY_PIN_MISMATCH", "MEMBER_UNKNOWN"})
 
+_TRACE_LOCK = threading.Lock()
 
-def _trace_route(app: Any, reason: str) -> None:
-    """Only closed categories may enter the local log, never wire values or exception text."""
+
+def _trace_route(
+    app: Any, reason: str, *, key: tuple[str, ...] = ("default",), peer_device: str | None = None,
+    deduplicate: bool = False, count: int | None = None,
+) -> None:
+    """Only closed categories may enter the local log, never wire values or exception text.
+
+    ``key`` is ``(kind,)`` or ``(kind, space_id, ...)``.
+    """
     trace = getattr(app, "_log_trace", None)
-    if trace is not None:
-        trace("warn", "group.application.route", reason=reason)
+    if trace is None:
+        return
+    if deduplicate:
+        with _TRACE_LOCK:
+            states = getattr(app, "_direct_route_trace", None)
+            if states is None:
+                states = app._direct_route_trace = {}
+            cleared = reason == "clear"
+            if states.get(key) == (None if cleared else reason):
+                return
+            if cleared:
+                states.pop(key, None)
+            else:
+                states[key] = reason
+    fields: dict[str, Any] = {"reason": reason}
+    if peer_device is not None:
+        fields["peerDevice"] = peer_device
+    if count is not None:
+        fields["count"] = count
+    trace("info" if reason == "clear" else "warn", "group.application.route", **fields)
+
+
+def _prune_owner_route_state(app: Any, spaces: set[str]) -> None:
+    with _TRACE_LOCK:
+        states = getattr(app, "_direct_route_trace", None) or {}
+        for key in [key for key in states if len(key) > 1 and key[1] not in spaces]:
+            states.pop(key)
 
 
 _IDENTITY_ERRORS = _ROSTER_OUTAGES | _ROSTER_DENIALS | {
@@ -31,7 +65,10 @@ _IDENTITY_ERRORS = _ROSTER_OUTAGES | _ROSTER_DENIALS | {
 }
 
 
-def _read_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> tuple[dict[str, Any] | None, str | None]:
+def _read_roster(
+    app: Any, fs: Any, space: str, *, report_outage: bool = False, raise_outage: bool = True,
+    trace_key: tuple[str, ...] = ("default",), deduplicate: bool = False,
+) -> tuple[dict[str, Any] | None, str | None]:
     read = getattr(app, "_dm_roster", None)
     if not callable(read):
         return None, None
@@ -43,21 +80,38 @@ def _read_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) 
     except TailnetError as error:
         if report_outage:
             reason = error.code if error.code in _ROSTER_OUTAGES or error.code in _ROSTER_DENIALS else "roster_error"
-            _trace_route(app, reason)
-            if error.code in _ROSTER_OUTAGES:
+            _trace_route(app, reason, key=trace_key, deduplicate=deduplicate)
+            if error.code in _ROSTER_OUTAGES and raise_outage:
                 raise ipc_errors.DaemonUnavailableError("group application roster unavailable") from None
         return None, error.code if error.code in _IDENTITY_ERRORS else "ROSTER_UNAVAILABLE"
     except (OrgFsError, DaemonRequestError, RuntimeError, OSError, ValueError):
         if report_outage:
-            _trace_route(app, "roster_read_failed")
+            _trace_route(
+                app, "roster_read_failed", key=trace_key, deduplicate=deduplicate,
+            )
         return None, None
     verified = _validate_roster(view, space, network)
+    if verified is None and report_outage and deduplicate:
+        _trace_route(
+            app, "ROSTER_INVALID", key=trace_key, deduplicate=True,
+        )
     return verified, "ROSTER_INVALID" if verified is None else None
 
 
-def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> dict[str, Any] | None:
+def verified_roster(
+    app: Any, fs: Any, space: str, *, report_outage: bool = False, raise_outage: bool = False,
+    trace_key: tuple[str, ...] = ("default",), deduplicate: bool = False,
+) -> dict[str, Any] | None:
     """Discovery omits unavailable rosters. An explicit application needs the transport failure instead."""
-    return _read_roster(app, fs, space, report_outage=report_outage)[0]
+    return _read_roster(
+        app,
+        fs,
+        space,
+        report_outage=report_outage,
+        raise_outage=raise_outage,
+        trace_key=trace_key,
+        deduplicate=deduplicate,
+    )[0]
 
 
 def _validate_roster(view: Any, space: str, network: str) -> dict[str, Any] | None:

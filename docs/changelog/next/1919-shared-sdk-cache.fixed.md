@@ -1,0 +1,1 @@
+- 同一台设备上的 Claude Agent 共用 daemon 的 uv SDK 下载缓存，减少重复下载和启动失败（#1919）。

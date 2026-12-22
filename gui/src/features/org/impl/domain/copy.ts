@@ -89,6 +89,8 @@ export const ORG_COPY = {
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
+  inviteProofSharing: '加入会向组织提供当前账号和设备证明。',
+  invitePendingStopped: '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。',
   copied: '已复制',
   copyFailed: '复制失败，请手动选择文本',
   copyLink: '复制邀请链接',
@@ -462,6 +464,11 @@ export const JOIN_FAILURES: Readonly<
   MEMBER_UNKNOWN: {
     reason: ORG_REQUEST_FAILURES.MEMBER_UNKNOWN.reason,
     next: '请先加入上级组织后再接受邀请',
+    retry: false,
+  },
+  IDENTITY_CONFLICT: {
+    reason: '当前账号或设备与邀请不匹配',
+    next: '请核对登录账号。已有成员请使用原账号',
     retry: false,
   },
   RATE_LIMITED: {

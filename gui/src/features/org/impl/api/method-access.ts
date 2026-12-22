@@ -28,7 +28,7 @@ const CATALOG_METHODS: Readonly<Partial<Record<OrgGuardKey, readonly string[]>>>
   deleteOrg: ['org.delete'],
   createInvite: ['org.invite'],
   getOrgAddress: ['org.address'],
-  joinByLink: ['org.join.preview', 'org.join.confirm'],
+  joinByLink: ['org.join'],
   previewJoin: ['org.join.preview'],
   confirmJoin: ['org.join.confirm'],
   requestJoin: ['org.request'],
