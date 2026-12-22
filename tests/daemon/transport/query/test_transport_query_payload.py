@@ -10,8 +10,7 @@
 # mixed-fleet direction (Python observer -> Rust owner) plus Python/Python.
 # Ruling 9: query worker thread bounds assert 4 ``mobe-zenoh-query-*`` Python
 # workers on Python and zero new Python threads across registrations on Rust.
-# Ruling 10: missing Python error log for a raising Rust query handler remains
-# a strict xfail until the Rust logging fix lands.
+# Ruling 10: a raising query handler is logged to the Python logger on both.
 # Python-only tests in this file (raw eclipse-zenoh ``Query`` handle lifetime):
 # - test_query_can_reply_from_another_thread_after_direct_callback_returns: exercises private _session.declare_queryable and zenoh.handlers.Callback/Query.reply/Query.drop.
 # - test_query_dropped_after_direct_callback_returns_completes_without_reply: exercises private _session.declare_queryable and zenoh.handlers.Callback/Query.drop.
@@ -399,25 +398,6 @@ def test_slow_query_handler_does_not_stall_subscriber_on_same_session(pair) -> N
         subscriber.close()
 
 
-@pytest.mark.parametrize(
-    "impl",
-    [
-        "python",
-        pytest.param(
-            "rust",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason=(
-                    "Rust gap: raising query handler records TransportEvent.QueryableCallbackFailed "
-                    "and replies QUERY_HANDLER_FAILED but does not log 'orgfs query handler failed' "
-                    "to Python logger mobe.transport.zenoh"
-                ),
-            ),
-        ),
-    ],
-    indirect=True,
-)
 def test_handler_exception_is_logged_and_queryable_survives(pair, caplog) -> None:
     owner, observer = pair
     key = KeySpace().orgfs3_sync("space", "node")

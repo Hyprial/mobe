@@ -39,6 +39,7 @@ from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import _Query
 from mobe.core.engine import AdmissionResult
 from tests.support.runtime.native_transport import warm_native_transport_runtime
 from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
     default_transport_config,
     free_endpoint,
     open_transport_session,
@@ -246,23 +247,7 @@ def test_failed_native_query_close_retries_same_accepted_handler(
         observer.close()
 
 
-@pytest.mark.parametrize(
-    "impl",
-    [
-        "python",
-        pytest.param(
-            "rust",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason=(
-                    "Rust gap: RustTransport.reconfigure_connect enters Rebuilding and "
-                    "closes the old session without waiting for in-flight QueryPool handlers"
-                ),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_rebuild_waits_for_query_handler_put_before_replacing_session(
     impl: str,
 ) -> None:
@@ -343,24 +328,7 @@ def test_rebuild_waits_for_query_handler_put_before_replacing_session(
         owner.close()
 
 
-@pytest.mark.parametrize(
-    "impl",
-    [
-        "python",
-        pytest.param(
-            "rust",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=pytest.fail.Exception,
-                reason=(
-                    "Rust gap: reconfigure_connect does not wait for in-flight "
-                    "QueryPool handlers to drain before replacing the session "
-                    "(returns without raising TimeoutError)"
-                ),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_rebuild_timeout_preserves_old_session_and_resumes_query_admission(
     impl: str,
 ) -> None:
