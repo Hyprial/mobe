@@ -32,10 +32,10 @@ Read the current revisions, then save the exact model:
 
 ```text
 mobe agent model status NAME --json
-mobe agent model configure NAME --harness HARNESS --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
+mobe agent model configure NAME --harness HARNESS --mode headless --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
 ```
 
-Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
+Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. `--mode` must match how the agent will start: `headless` with `mobe agent start ... --headless`, `interactive` without it; a start in the other mode is refused. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
 
 ## Per-agent native login or key grant
 
