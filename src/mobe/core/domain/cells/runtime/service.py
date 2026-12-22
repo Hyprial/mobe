@@ -1,98 +1,19 @@
-"""The cell runtime service: the one ``CellRuntimePort`` implementation.
+"""The cell runtime owns the local cache, published index and mirror.
 
-Decision notes (phase A, S3):
+Requests commit locally. Only the pass thread touches organization storage.
+Writer bindings are snapshotted once per pass. A change invalidates cached
+rejections. A failed snapshot keeps the previous bindings. The uid authority
+owns the cell, while the writer is the organization storage principal.
 
-- Callers never touch OrgFS.  ``ensure``/``update``/``retire`` validate,
-  commit to the local cache as dirty, publish a new index and kick the
-  ``cell-runtime`` thread; ``index``/``lookup`` read the published snapshot.
-- Only the local authority may author a cell (plan Q10).  The runtime has
-  two principals (contract OC0 §1.4): ``identity.authority`` (``user:u.<sub>``)
-  derives ids, is written into documents and decides what is local;
-  ``identity.writer`` (``user:<username>``, the local OrgFS principal) is
-  what OrgFS records as author and what ``write_spaces`` takes.  There is
-  no ``author`` attribute: every caller reads the principal it means.
-- Writer bindings (§1.4.5, §1.4.6): each pass takes one snapshot first,
-  under the pass lock: ``writer_bindings()`` minus any entry for the local
-  authority, plus the local authority -> writer.  A raising call keeps the
-  previous snapshot (empty when none) and logs ``cell.writer_bindings_failed``.
-  When the snapshot differs from the previous pass's, every remembered
-  rejection (mirror and ``_seen``) is forgotten before any read
-  (``cell.writer_bindings_changed``), so no result cached under old
-  bindings survives a pass.  Held cells are never evicted by a change.
-- The runtime thread (or a test calling ``run_once``) flushes dirty cells to
-  every space their scope maps to, then refreshes from OrgFS: every kind by
-  directory scan.  (Lazy kinds, fetched by id on a lookup miss, were removed
-  with the ``conversation`` kind, the only one that ever used them.)
-- Merge rule: a verified remote copy with a higher revision wins, including
-  over a dirty local intent (another device of the same owner moved first;
-  the intent is dropped and logged).  At an equal revision the copy with the
-  higher (updatedAtMs, document text) wins, so every reader converges on one
-  copy even when two spaces diverge.  A ``stale-write`` re-reads that space
-  and re-applies the same rule, then retries with the fresh version.
-- Dirty cells flush to every write space independently: one blocked or
-  failed space never stops the others, and the cell is clean only when
-  every space took it.
-- One id, one authority.  Keyed ids derive from their authority, so they
-  cannot collide.  A subject id (``a.`` agent) carries no authority, and
-  nothing binds a subject to its owner at read time in phase A, so a
-  subject-bound copy is indexed only when the local authority is its
-  authority; any other authority's copy is ignored.  A local copy displaces
-  a foreign-held cell of the same id; a foreign copy never displaces a held
-  cell (``cell.authority_conflict``).
-- Unadoptable documents are read-only (contract OC0 D1, §1.10): nothing
-  removes, rewrites or overwrites a document readers will not adopt (a
-  ``Rejection``, or another authority's verified copy at a held cell's
-  path).  The (space, cell) copy is blocked instead: ``_blocked`` (memory
-  only) keeps the version seen, ``cell.document_blocked`` is logged once per
-  (space, cell, version), the cell stays dirty and indexed, and every pass
-  tries the write once more; OrgFS refuses it with ``stale-write``.  When an
-  agent moves the document away (``mobe fs rm``, migration guide), the
-  next write succeeds and logs ``cell.document_unblocked``.  A gone document
-  (the re-read finds nothing) is not a rewrite: its copy record is dropped
-  and the write retries with ``create_only``.  A refresh that sees an
-  unadoptable document where a clean held cell has another copy version
-  marks the cell dirty locally (the local dirty flag only), which is what
-  writes it back after the document is moved.
-- Org and agent cells are the exception (#1747, #1689).  Their documents belong
-  to the owner their path names, so ``documents`` clears what other members wrote
-  there and the runtime writes the held cell back, also when the document is
-  missing.  An org cell is written back over an older document too.  A remote org copy marked retired is adopted only when
-  the owner recorded the org's deletion; when that stays disproved the held cell
-  is written over it at a higher revision, and while it is unknown nothing is
-  adopted or written.  On the org's only authority device the held org cell is
-  also written over any other differing copy.
-- (space, cell) versions that were read and not adopted are remembered in
-  memory, so an unchanged foreign or untrusted document is not re-read on
-  every scan.
-- Older releases write agent cells at ``cells/agent/<c.id>.json`` (#1689).  A
-  verified one of the local authority is merged like any copy, but it is never
-  the copy the runtime writes to: the cell is written at its current path, and
-  the old document is removed once that copy is clean.  Any other document in the
-  old layout is left as it is and blocks nothing.
-- ``org`` scope without a name means every live org space: a clean cell is
-  re-marked dirty when a write space has no copy of it yet, so a newly
-  joined org receives the agent cells.
-- One cache, one identity (owner ruling 2026-11-21): there is no
-  owner-change re-mint and no alias, ``lookup`` reads the held cell only,
-  and ``ensure`` never reclaims an id held under another authority.  The
-  composition refuses a cache of another identity before this class runs
-  (``cache_identity``), so those paths had become unreachable.
-- Hooks registered with ``on_index`` run after a pass that changed the
-  index, in registration order, each fenced; a raising hook is logged.
-- Hooks registered with ``on_cells_changed`` run after the index hooks of the
-  same pass and receive the ids of the cells whose held document was replaced
-  since the last notification, as one set (#1665).  They say which cells to
-  look at, never that the content differs.
-- I5-1 source health: a spaces failure (``read_spaces``/``write_spaces``
-  raising) or a failed space scan marks the source stale; a pass whose
-  refresh completes with no space failure publishes the recovery.  The value
-  is memory-only, ``health``/``on_health`` mirror ``index``/``on_index``
-  (fenced hooks, registration order), and a health change notifies without
-  waiting for a new index generation — that is the point of the separate
-  hook.  Per-document write retries stay write failures, not staleness.
-- Every failed write is logged (``cell.write_failed``, once per cell, space
-  and pass) and leaves the cell dirty; the next pass retries.  Nothing here
-  raises into the runtime loop.
+A runtime composed with a registry delegates Agent writes and observations
+to AgentCopies. Standalone runtimes without a registry retain the generic
+revision and rank merge. A stale write rereads the same space. Untrusted
+copies stay blocked until the owner path is repaired by CellDocuments.
+A clean transition requires successful writes in every space and the same
+local object under the lock. A concurrent request keeps its dirty revision.
+
+Index hooks precede changed-cell hooks. Source health follows failed space
+reads and scans separately from per-document retries. All hooks are fenced.
 """
 
 from __future__ import annotations
@@ -136,7 +57,9 @@ from mobe.core.domain.cells.runtime.mirror import (
     RemoteCopy,
     WriterOf,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs
+from mobe.core.runtime.ports import StorageError
+from mobe.core.domain.cells.runtime.holder.copies import AgentCopies
 from mobe.kernel import mint_cell_id
 
 if TYPE_CHECKING:
@@ -171,7 +94,10 @@ class CellRuntime:
         interval_s: float = DEFAULT_INTERVAL_S,
         documents: CellDocumentsPort | None = None,
         org_agent_view: OrgAgentView | None = None,
+        agent_holder: Callable[[str], bool | None] | None = None,
+        monotonic_ms: Callable[[], int] | None = None,
     ) -> None:
+        self._agents = AgentCopies(self, agent_holder, monotonic_ms) if agent_holder is not None else None
         self._documents = documents
         self._org_agent_view = org_agent_view
         self._spaces = spaces
@@ -260,6 +186,8 @@ class CellRuntime:
                     break
 
     def ensure(self, spec: CellSpec) -> Cell:
+        if spec.kind == "agent" and self._agents is not None:
+            self._agents.require(spec.binding.value)
         derived = spec.binding.derive(spec.kind, self._authority)
         cell_id = derived if derived is not None else mint_cell_id()
         with self._lock:
@@ -418,6 +346,8 @@ class CellRuntime:
             try:
                 try:
                     writer_of = self._pass_writer_of()
+                    if self._agents is not None:
+                        self._agents.begin()
                     self._tend_documents()
                     self._flush(writer_of)
                 finally:
@@ -469,6 +399,8 @@ class CellRuntime:
             if cell is None:
                 raise CellError("unknown-cell", f"{cell_id} is not known")
             require_authority(cell, self._authority)
+            if cell.kind == "agent" and self._agents is not None:
+                self._agents.require(cell.binding.value)
             if cell.retired:
                 raise CellError("retired", f"{cell_id} is retired")
             if expect_revision is not None and expect_revision != cell.revision:
@@ -511,6 +443,8 @@ class CellRuntime:
                 cell = self._cells.get(cell_id)
             if cell is None or cell.authority != self._authority:
                 continue
+            if cell.kind == "agent" and self._agents is not None and self._agents.held(cell) is not True:
+                continue
             try:
                 spaces = self._spaces.write_spaces(cell.scope, self._identity.writer)
             except Exception as error:  # noqa: BLE001 - spaces unreachable keeps it dirty
@@ -529,11 +463,13 @@ class CellRuntime:
                         self._dirty.discard(cell_id)
 
     def _write_copy(self, space: SpaceRef, cell: Cell, writer_of: WriterOf) -> bool:
+        if cell.kind == "agent" and self._agents is not None:
+            return self._agents.flush(space, cell, writer_of)
         expect = self._cache.copies(cell.cell_id).get(space.space_id)
         for _attempt in range(WRITE_ATTEMPTS):
             try:
                 node_id, version = self._mirror.write(space, cell, expect)
-            except OrgFsError as error:
+            except StorageError as error:
                 if error.code != "stale-write" and (error.code != "unknown-doc" or expect is None):
                     return self._write_failed(space, cell, error.code)
                 try:
@@ -625,7 +561,11 @@ class CellRuntime:
                     scan_failed = True
                     continue
                 for copy in copies:
-                    changed = self._observe(copy) or changed
+                    if kind == "agent" and self._agents is not None and not copy.old_layout:
+                        if space.space_id not in self._agents.unreadable:
+                            changed = self._agents.observe(space, copy) or changed
+                    else:
+                        changed = self._observe(copy) or changed
         if scan_failed:
             self._mark_source_stale("scan-failed")
         else:
@@ -697,11 +637,29 @@ class CellRuntime:
             ]
         places: dict[tuple[str, str], dict[str, Cell]] = {}
         for cell in held:
-            for space_id in self._cache.copies(cell.cell_id):
+            spaces = self._cache.copies(cell.cell_id)
+            if cell.kind == "agent" and self._agents is not None:
+                if self._agents.held(cell) is not True:
+                    continue
+                try:
+                    targets = self._spaces.write_spaces(cell.scope, self._identity.writer)
+                except Exception:
+                    continue
+                for space in targets:
+                    if self._agents.can_tend(cell, space.space_id):
+                        places.setdefault((space.space_id, cell.kind), {})[cell.cell_id] = cell
+                continue
+            for space_id in spaces:
                 if cell.kind == "agent" or space_id == cell.param("org.directorySpace"):
                     places.setdefault((space_id, cell.kind), {})[cell.cell_id] = cell
         for (space_id, kind), cells in places.items():
             for cell_id, state in documents.tend(space_id, kind, tuple(cells)).items():
+                if kind == "agent" and self._agents is not None:
+                    if state == "unknown":
+                        self._agents.unreadable.add(space_id)
+                    if state == "missing":
+                        self._agents.missing(cells[cell_id], space_id)
+                    continue
                 if state != "missing" or (kind == "org" and documents.deleted(space_id)):
                     continue
                 with self._lock:
@@ -762,13 +720,17 @@ class CellRuntime:
 
         version = found.version
         with self._lock:
-            self._seen[(space_id, found.node_id)] = version
             held = self._cells.get(cell_id)
+            if held is not None and held.kind == "agent" and self._agents is not None:
+                if self._agents.held(held) is not True:
+                    return
+            else:
+                self._seen[(space_id, found.node_id)] = version
             if held is None or held.authority != self._authority:
                 return
         self._block(space_id, cell_id, found)
         with self._lock:
-            if cell_id in self._dirty:
+            if cell_id in self._dirty or self._cells.get(cell_id) is not held:
                 return
             copy = self._cache.copies(cell_id).get(space_id)
             if copy is None or copy[1] == version:
@@ -847,8 +809,14 @@ class CellRuntime:
             return
         for cell in candidates:
             copies = self._cache.copies(cell.cell_id)
+            if cell.kind == "agent" and self._agents is not None:
+                for space in spaces:
+                    self._agents.check_missing(cell, space)
+                continue
             if any(space.space_id not in copies for space in spaces):
                 with self._lock:
+                    if self._cells.get(cell.cell_id) is not cell:
+                        continue
                     self._dirty.add(cell.cell_id)
                 self.kick()
 

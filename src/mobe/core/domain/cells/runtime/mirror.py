@@ -169,6 +169,14 @@ class CellMirror:
         )
         return node.node_id, str(node.version)
 
+    def stat(self, space: SpaceRef, kind: str, cell_id: str) -> tuple[str, str] | None:
+        """Check current-layout metadata by node id without reading document bodies."""
+        rows = cell_documents(self._fs, space.space_id, self._directories(space, kind))
+        if cell_id not in rows:
+            return None
+        row = rows[cell_id][0]
+        return str(row.node_id), str(row.version)
+
     def forget_rejections(self) -> None:
         """Drop every remembered rejection (the writer bindings changed)."""
 
