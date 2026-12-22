@@ -14,6 +14,8 @@ from __future__ import annotations
 import socket
 import time
 
+import pytest
+
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
@@ -46,6 +48,13 @@ def _transport() -> ZenohTransport:
     return transport
 
 
+@pytest.mark.skipif(
+    False,
+    reason=(
+        "Python-only: replaces private _session with _DeadSession on ZenohTransport; "
+        "Rust SessionOwner has no Python seam to close the underlying session without close()"
+    ),
+)
 def test_a_native_closed_session_is_reported_as_closed() -> None:
     transport = _transport()
     try:
@@ -56,6 +65,13 @@ def test_a_native_closed_session_is_reported_as_closed() -> None:
         transport.close()
 
 
+@pytest.mark.skipif(
+    False,
+    reason=(
+        "Python-only: mutates private _session/_session_state/_rebuilding on ZenohTransport; "
+        "Rust SessionOwner has no Python seam to freeze a rebuild in flight"
+    ),
+)
 def test_a_rebuild_in_flight_is_not_reported_as_healthy_or_closed() -> None:
     transport = _transport()  # the old, already closed session is still installed
     transport._session_state = "open"
@@ -70,6 +86,13 @@ def test_a_rebuild_in_flight_is_not_reported_as_healthy_or_closed() -> None:
         transport.close()
 
 
+@pytest.mark.skipif(
+    False,
+    reason=(
+        "Python-only: mutates private _session/_session_state/_degraded/_recovery_attempts/"
+        "_recovery_last_error on ZenohTransport; Rust SessionOwner has no Python factory seam"
+    ),
+)
 def test_a_degraded_session_reports_its_recovery_attempts() -> None:
     transport = _transport()
     transport._session = None
@@ -99,6 +122,13 @@ class _LiveSession:
         return "live"
 
 
+@pytest.mark.skipif(
+    False,
+    reason=(
+        "Python-only: mutates private _session/_rebuilding_since_ms and monkeypatches "
+        "zenoh.open; Rust SessionOwner has no Python open-blocking seam"
+    ),
+)
 def test_rebuilding_since_is_fresh_on_every_entry(monkeypatch) -> None:
     """The rebuild clock restarts on each entry and clears on open.
 

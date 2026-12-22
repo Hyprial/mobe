@@ -40,6 +40,13 @@ class _FakeSession:
         return "fake"
 
 
+@pytest.mark.skipif(
+    False,
+    reason=(
+        "Python-only: replaces private _session and monkeypatches zenoh.open to inject "
+        "candidate/fallback/close failures; Rust SessionOwner has no Python factory seam"
+    ),
+)
 def test_every_failed_open_is_named_in_the_rebuild_error(monkeypatch) -> None:
     a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
     original = a._session
@@ -68,6 +75,13 @@ def test_every_failed_open_is_named_in_the_rebuild_error(monkeypatch) -> None:
         a.close()
 
 
+@pytest.mark.skipif(
+    False,
+    reason=(
+        "Python-only: replaces private _session and monkeypatches zenoh.open to fail "
+        "candidate open and restore fallback; Rust SessionOwner has no Python factory seam"
+    ),
+)
 def test_a_restored_fallback_still_names_the_requested_endpoint_failure(
     monkeypatch,
 ) -> None:
