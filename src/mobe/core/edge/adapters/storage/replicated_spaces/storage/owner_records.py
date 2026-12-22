@@ -3,7 +3,8 @@
 from collections.abc import Iterator
 from pathlib import Path
 
-from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
+from mobe.core.runtime.ports import StorageError
+from mobe.kernel import ipc_errors, read_private_file, secure_private_directory, write_private_file_atomic
 
 from mobe.core.runtime.ports.interface import OwnerFileSnapshot
 from ..api import OrgFs, OrgFsError
@@ -60,4 +61,17 @@ class PrivateApprovalFiles:
         secure_private_directory(self.directory, create=not self.directory.exists())
         path = self.directory / name
         if not path.exists():
-            write_private_file_atomic(path, content, exclusive=True)
+            try:
+                write_private_file_atomic(path, content, exclusive=True)
+            except (OSError, RuntimeError) as error:
+                try:
+                    path.stat()
+                except FileNotFoundError:
+                    raise error from None
+                except OSError as inspection_error:
+                    raise StorageError(
+                        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+                    ) from inspection_error
+                raise StorageError(
+                    ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+                ) from error

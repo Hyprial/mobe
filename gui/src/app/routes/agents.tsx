@@ -126,10 +126,10 @@ function useAgentSetup(ctx: Ctx, model: AgentEditViewModel) {
   if (!api?.tools || !ctx.authenticated) return {};
   const engine = model.editor?.kind === 'harness' ? model.editor.harness : model.members.harness[0]?.kind;
   const initial = engine === 'pi' || engine === 'codex' || engine === 'claude' ? engine : undefined;
-  if (!initial && model.mode !== 'create') return {};
+  if (!initial && model.mode !== 'create') return { action: { providerTools: api.tools } };
   const onOpenDevice = () => setOpen(true);
   return {
-    action: { onOpenDevice },
+    action: { onOpenDevice, providerTools: api.tools },
     shortcut: model.mode === 'create' ? onOpenDevice : undefined,
     dialog: open && <Dialog open title="添加本机模型账号" onClose={() => setOpen(false)}
       actions={[{ label: '返回 Agent', onClick: () => setOpen(false) }]}>

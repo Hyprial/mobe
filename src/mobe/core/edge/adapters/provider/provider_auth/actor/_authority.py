@@ -23,7 +23,9 @@ from ._base import (
     NotifyOwner,
     RestoreAuth,
     RetryAuthHelper,
+    RetryProviderCapability,
     RunAuthHelper,
+    SettleAuthCredit,
     TurnAuthFailed,
     _DecisionWork,
 )
@@ -108,6 +110,7 @@ class ProviderAuthAuthority():
         self._helper_decision_context = threading.local()
         self._decision_context = threading.local()
         options["stop"] = _StopView(options["stop"], self._stop)
+        options["restore_retry_seconds"] = self._notification_retry_seconds
         self._core = _EpisodeWriter(self, **options)
         self._cell = actor_host.spawn(
             ActorSpec(
@@ -271,11 +274,12 @@ class ProviderAuthAuthority():
         self, episode_key: str, episode_id: str
     ) -> str:
         episode_ref = (episode_key, episode_id)
+        self._decision_context.settlements.add(episode_ref)
         token = getattr(self._decision_context, "credit_token", None)
         with self._guard:
             existing = self._episode_credits.get(episode_ref)
             if existing is not None:
-                if token is not None and token != existing:
+                if token is not None and token not in (existing, self._restore_token):
                     self._release_business_credit_locked(token)
                 return existing
             if token is None or token not in self._business_credits:
@@ -297,7 +301,7 @@ class ProviderAuthAuthority():
                 existing = self._episode_credits.get(
                     (episode_key, episode_id)
                 )
-                if existing == token:
+                if existing is not None:
                     return True
             owned = sum(
                 current == token
@@ -417,10 +421,7 @@ class ProviderAuthAuthority():
             self._cancel_retry("notice", intent.idempotency_key)
             self._complete_notice_on_owner(intent, delivered=False)
             if episode_ref is not None:
-                with self._guard:
-                    token = self._episode_credits.get(episode_ref)
-                    if token is not None:
-                        self._restore_business_credit_owner_locked(token)
+                self._decision_context.settlements.add(episode_ref)
     def _submit_notice(self, intent: AuthNoticeIntent) -> AdmissionResult:
         operation = "notice:" + uuid4().hex
         with self._guard:
@@ -434,30 +435,43 @@ class ProviderAuthAuthority():
             with self._guard:
                 self._notice_attempts.pop(operation, None)
         return admitted
-    def _schedule_retry(self, kind: str, key: object) -> None:
+    def _schedule_retry(
+        self, kind: str, key: object, *, delay: float | None = None
+    ) -> None:
+        """Schedule the soonest retry so a long backoff cannot hide capacity."""
         token = (kind, key)
+        due = time.monotonic() + (
+            self._notification_retry_seconds if delay is None else delay
+        )
         with self._retry_condition:
-            if self._retry_shutdown or token in self._retry_scheduled:
+            if self._retry_shutdown:
                 return
+            if token in self._retry_scheduled:
+                current = next(
+                    item for item in self._retry_heap
+                    if (item[2], item[3]) == token
+                )
+                if current[0] <= due:
+                    return
+                self._retry_heap = [
+                    item for item in self._retry_heap
+                    if (item[2], item[3]) != token
+                ]
+                heapq.heapify(self._retry_heap)
+            else:
+                self._retry_scheduled.add(token)
+                if kind == "notice":
+                    self._notification_retries += 1
+                elif kind == "helper":
+                    self._helper_retries += 1
+                elif kind == "restore":
+                    self._restore_retries += 1
+                else:
+                    self._observation_retries += 1
             self._retry_sequence += 1
             heapq.heappush(
-                self._retry_heap,
-                (
-                    time.monotonic() + self._notification_retry_seconds,
-                    self._retry_sequence,
-                    kind,
-                    key,
-                ),
+                self._retry_heap, (due, self._retry_sequence, kind, key)
             )
-            self._retry_scheduled.add(token)
-            if kind == "notice":
-                self._notification_retries += 1
-            elif kind == "helper":
-                self._helper_retries += 1
-            elif kind == "restore":
-                self._restore_retries += 1
-            else:
-                self._observation_retries += 1
             self._retry_condition.notify_all()
     def _cancel_retry(self, kind: str, key: object) -> None:
         token = (kind, key)
@@ -519,6 +533,11 @@ class ProviderAuthAuthority():
                     admitted = self._submit_decision_locked(
                         RetryAuthHelper(episode_key, episode_id)
                     )
+            elif kind == "mark":
+                with self._guard:
+                    admitted = self._submit_decision_locked(
+                        RetryProviderCapability(key)
+                    )
             else:
                 with self._guard:
                     if (
@@ -549,6 +568,7 @@ class ProviderAuthAuthority():
             return True
         return False
     def _receive(self, command):
+        """ACK and enqueue settlement under the guard so admission cannot take its slot."""
         if isinstance(command, EffectCompleted):
             operation = command.operation_id
             if operation.startswith("helper:"):
@@ -613,7 +633,7 @@ class ProviderAuthAuthority():
                 with self._guard:
                     self._notice_attempts.pop(operation, None)
             else:
-                self._decisions.acknowledge(operation, command.generation)
+                settlement = None
                 with self._guard:
                     external = self._external_decisions.pop(operation, None)
                     if external is not None:
@@ -628,50 +648,20 @@ class ProviderAuthAuthority():
                     helper_operation = completion_owner[1]
                     self._helpers.acknowledge(helper_operation, 1)
                     with self._guard:
-                        self._runners.pop(helper_operation, None)
+                        runner = self._runners.pop(helper_operation, None)
+                    if runner is not None:
+                        helper = runner[1]
+                        settlement = SettleAuthCredit((helper.episode_key, helper.episode_id))
                 elif completion_owner and completion_owner[0] == "notice":
                     key = completion_owner[1]
-                    retry_restore = False
-                    released_token = None
-                    with self._guard:
-                        pending_intent = self._notices.get(key)
-                    retired_terminal = bool(
-                        pending_intent is not None
-                        and pending_intent.kind != "code"
-                        and not self._core._notice_current(pending_intent)
-                    )
                     with self._guard:
                         intent = self._notices.pop(key, None)
-                        episode_ref = self._notice_credits.pop(key, None)
-                        delivered = (
-                            intent is not None
-                            and command.error is None
-                            and command.result is True
-                        )
-                        retired_terminal = (
-                            retired_terminal and intent is pending_intent
-                        )
-                        if delivered:
+                        if intent is not None and command.error is None and command.result is True:
                             self._notification_sent += 1
-                        if (
-                            (delivered or retired_terminal)
-                            and intent is not None
-                            and intent.kind != "code"
-                            and episode_ref is not None
-                        ):
-                            released_token, retry_restore = (
-                                self._release_episode_credit_locked(
-                                    episode_ref
-                                )
-                            )
-                        elif episode_ref is not None:
-                            token = self._episode_credits.get(episode_ref)
-                            if token is not None:
-                                self._restore_business_credit_owner_locked(
-                                    token
-                                )
-                    if retry_restore and released_token is not None:
-                        self._schedule_retry("restore", released_token)
+                with self._guard:
+                    self._decisions.acknowledge(operation, command.generation)
+                    if settlement is not None:
+                        self._submit_decision_locked(settlement)
             with self._guard:
                 self._completed += 1
                 self._failed += command.error is not None
@@ -682,9 +672,12 @@ class ProviderAuthAuthority():
             raise TypeError("unsupported provider auth decision envelope")
         self._decision_context.credit_token = work.credit_token
         self._decision_context.active = True
+        self._decision_context.settlements = set()
         try:
             return self._apply_decision(work.command)
         finally:
+            for ref in self._decision_context.settlements:
+                self._settle_idle_episode(ref)
             self._decision_context.active = False
             self._decision_context.credit_token = None
     def _complete_notice_on_owner(
@@ -708,9 +701,11 @@ class ProviderAuthAuthority():
             token = getattr(self._decision_context, "credit_token", None)
             if token is None or token != self._restore_token:
                 raise RuntimeError("provider restore decision lost custody")
+            core._restore_retry_delay = None
             complete, cursor = core.resume_after_restore(
                 after_provider=self._restore_cursor
             )
+            retry_delay = core._restore_retry_delay
             with self._guard:
                 if token != self._restore_token:
                     raise RuntimeError("provider restore generation changed")
@@ -720,6 +715,12 @@ class ProviderAuthAuthority():
                     self._restore_token = None
                     self._restore_cursor = None
                 self._restore_business_credit_owner_locked(token)
+            if not complete and retry_delay is not None and not self._stop.is_set():
+                self._schedule_retry("restore", token, delay=retry_delay)
+        elif isinstance(command, RetryProviderCapability):
+            core._retry_mark_wish(command.wish)
+        elif isinstance(command, SettleAuthCredit):
+            self._settle_idle_episode(command.ref)
         elif isinstance(command, RetryAuthHelper):
             key = (command.episode_key, command.episode_id)
             with self._guard:
@@ -730,6 +731,7 @@ class ProviderAuthAuthority():
             if core._episodes.get(command.episode_key) is not episode:
                 with self._guard:
                     self._helper_starts.pop(key, None)
+                self._settle_idle_episode(key)
                 return
             if self._start_helper(episode, successor=successor, allow_defer=False):
                 with self._guard:
@@ -737,9 +739,15 @@ class ProviderAuthAuthority():
             else:
                 self._schedule_retry("helper", key)
         elif isinstance(command, AuthNoticeCompleted):
-            return self._complete_notice_on_owner(
-                command.intent, delivered=command.delivered
-            )
+            intent = command.intent
+            try:
+                return self._complete_notice_on_owner(intent, delivered=command.delivered)
+            finally:
+                with self._guard:
+                    ref = self._notice_credits.pop(intent.idempotency_key, None)
+                    self._cancel_retry("notice", intent.idempotency_key)
+                if ref is not None:
+                    self._settle_idle_episode(ref, terminal=intent.kind != "code")
         else:
             helper = command.helper
             episode = core._episodes.get(helper.episode_key)
@@ -757,6 +765,25 @@ class ProviderAuthAuthority():
                     core._finish_round(episode, helper.round_no, command.outcome)
                 finally:
                     self._helper_decision_context.active = False
+    def _settle_idle_episode(self, ref: tuple[str, str], *, terminal: bool = False) -> None:
+        """Keep live owners. Stale code after a terminal receipt can drain on native custody."""
+        episode = self._core._episodes.get(ref[0])
+        if episode is not None and episode.episode_id == ref[1] and episode.inflight:
+            return
+        with self._guard:
+            if ref in self._helper_starts or any(
+                (helper.episode_key, helper.episode_id) == ref for _, helper in self._runners.values()
+            ):
+                return
+            for key, intent in self._notices.items():
+                if self._notice_credits.get(key) == ref and not (
+                    terminal and intent.kind == "code" and key in self._notice_attempts.values()
+                    and not self._core._notice_current(intent)
+                ):
+                    return
+            token, wake = self._release_episode_credit_locked(ref)
+        if wake and token is not None and not self._stop.is_set():
+            self._schedule_retry("restore", token)
     def _start_helper(
         self, episode, *, successor: bool = False, allow_defer: bool = True
     ) -> bool:
@@ -781,14 +808,21 @@ class ProviderAuthAuthority():
                     return False
                 self._helper_starts[key] = (episode, successor)
                 self._helper_starts.move_to_end(key)
-                self._schedule_retry("helper", key)
+                try:
+                    self._schedule_retry("helper", key)
+                except Exception:
+                    self._helper_starts.pop(key, None)
+                    raise
                 return True
             self._runners[operation] = (episode.runner, request)
-        result = self._helpers.submit(EffectRequest(operation, 1, request))
-        if result is not AdmissionResult.ACCEPTED:
-            with self._guard:
-                self._runners.pop(operation, None)
-        return result is AdmissionResult.ACCEPTED
+        admitted = False
+        try:
+            admitted = self._helpers.submit(EffectRequest(operation, 1, request)) is AdmissionResult.ACCEPTED
+            return admitted
+        finally:
+            if not admitted:
+                with self._guard:
+                    self._runners.pop(operation, None)
     def _run_helper(self, request):
         with self._guard:
             runner, _owned_request = self._runners[request.operation_id]
@@ -861,7 +895,7 @@ class ProviderAuthAuthority():
                 "externalDecisions": len(self._external_decisions),
                 "notificationAttempts": len(self._notice_attempts),
             }
-        decision_pending = self._decisions.snapshot().outstanding
+            decision_pending = self._decisions.snapshot().outstanding
         helper_pending = self._helpers.snapshot().outstanding
         status["decisionPending"] = decision_pending
         status["helperPending"] = helper_pending

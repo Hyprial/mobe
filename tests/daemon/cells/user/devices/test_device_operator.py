@@ -3,6 +3,7 @@
 from mobe.core.app.actor_custody import ActorHostCustody
 from tests.support.actor_hosts import module_actor_host_registry
 from dataclasses import replace
+import sqlite3
 from threading import Event
 from types import SimpleNamespace
 
@@ -11,10 +12,13 @@ import pytest
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
 from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
+from mobe.core.domain.cells.kinds.user.impl.records import OwnerDeviceRecords
 from mobe.core.domain.cells.kinds.user.user_key import crypto
+from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity
-from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs, OrgFsError
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
+from mobe.core.runtime.ports import StorageError
 from mobe.identity import IdentityTransactionLock, read_identity_snapshot, read_login_generation
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.cells.user.test_login_recovery import commit
@@ -213,6 +217,49 @@ def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatc
                                                   "user.device.approve", "user.device.approve"]
 
 
+def test_device_approval_failure_before_private_write_is_unavailable(owner_app, monkeypatch):
+    app = owner_app
+    event = signed(app, "revoked")
+
+    def refuse_runtime():
+        raise OSError("runtime unavailable")
+
+    monkeypatch.setattr(app, "_require_orgfs_runtime", refuse_runtime)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert failure.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+def test_device_approval_failure_inside_private_write_is_unavailable(owner_app, monkeypatch):
+    app = owner_app
+    event = signed(app, "revoked")
+    from mobe.core.edge.adapters.storage.replicated_spaces.storage import owner_records
+
+    def refuse_private_write(*_args, **_kwargs):
+        raise OSError("private write unavailable")
+
+    monkeypatch.setattr(owner_records, "write_private_file_atomic", refuse_private_write)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert failure.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+@pytest.mark.parametrize("error", [sqlite3.Error("database unavailable"), CellError("record-invalid")])
+def test_device_approval_failure_after_private_write_is_unknown(owner_app, monkeypatch, error):
+    app = owner_app
+    event = signed(app, "revoked")
+
+    def refuse_append(self, _wire):
+        raise error
+
+    monkeypatch.setattr(OwnerDeviceRecords, "append", refuse_append)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
+
+
 def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, monkeypatch):
     app = owner_app
     event = signed(app, "revoked")
@@ -228,7 +275,9 @@ def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, mon
     monkeypatch.setattr(app.fs, "write_text", interrupt)
     with pytest.raises(DaemonRequestError) as failure:
         approve(app, event)
-    assert failure.value.code == ipc_errors.DAEMON_UNAVAILABLE
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
     restarted = Application(app.mobe_home, app.fs)
     with pytest.raises(DaemonRequestError):
         local_state(restarted)
@@ -236,6 +285,123 @@ def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, mon
     assert local_state(restarted)["state"] == "revoked"
     for space in app.fs.spaces():
         assert [node.name for node in app.fs.listdir(space.space_id, "")] == writes
+
+
+def test_private_write_failure_after_file_exists_is_unknown(owner_app, monkeypatch):
+    app = owner_app
+    event = signed(app, "active")
+    from mobe.core.edge.adapters.storage.replicated_spaces.storage import owner_records
+
+    def write_then_fail(path, content, **_kwargs):
+        path.write_bytes(content)
+        raise OSError("private write interrupted after creation")
+
+    monkeypatch.setattr(owner_records, "write_private_file_atomic", write_then_fail)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
+    assert list((app.state_dir / "owner-device-approvals").glob("*.json"))
+
+
+def test_private_write_stat_failure_is_unknown(owner_app, monkeypatch):
+    app = owner_app
+    event = signed(app, "active")
+    from mobe.core.edge.adapters.storage.replicated_spaces.storage import owner_records
+
+    failed = False
+    real_stat = owner_records.Path.stat
+    approval_dir = app.state_dir / "owner-device-approvals"
+
+    def refuse_private_write(*_args, **_kwargs):
+        nonlocal failed
+        failed = True
+        raise OSError("private write interrupted")
+
+    def refuse_stat(path, *args, **kwargs):
+        if failed and path.parent == approval_dir:
+            raise OSError("private file inspection failed")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(owner_records, "write_private_file_atomic", refuse_private_write)
+    monkeypatch.setattr(owner_records.Path, "stat", refuse_stat)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
+
+
+@pytest.mark.parametrize("commit_state", ["unknown", "saved"])
+def test_unknown_device_write_preserves_commit_state(owner_app, monkeypatch, commit_state):
+    app = owner_app
+    event = signed(app, "active")
+    real = app.fs.write_text
+
+    def uncertain(space_id, path, *args, **kwargs):
+        if path.startswith("user-device."):
+            raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": commit_state})
+        return real(space_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(app.fs, "write_text", uncertain)
+    with pytest.raises(DaemonRequestError) as refused:
+        approve(app, event)
+    assert (refused.value.code, refused.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": commit_state}
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    (
+        OrgFsError("unavailable"),
+        StorageError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}),
+    ),
+)
+def test_device_reply_failure_after_append_is_saved(owner_app, monkeypatch, error):
+    app = owner_app
+    event = signed(app, "active")
+
+    def fail_registry(self, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(OwnerDeviceRecords, "registry", fail_registry)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
+
+
+def test_device_lock_exit_failure_after_append_is_saved(owner_app, monkeypatch):
+    app = owner_app
+    event = signed(app, "active")
+    real_close = IdentityTransactionLock.close
+
+    def fail_close(lock):
+        real_close(lock)
+        raise OSError("lock release failed")
+
+    monkeypatch.setattr(IdentityTransactionLock, "close", fail_close)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
+
+
+def test_device_endpoint_restore_failure_after_append_is_saved(owner_app):
+    app = owner_app
+    event = signed(app, "active")
+    app._owner_device_endpoint = SimpleNamespace(
+        restore_selected=lambda: (_ for _ in ()).throw(OSError("restore failed"))
+    )
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert (failure.value.code, failure.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
 
 
 def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, monkeypatch):

@@ -14,8 +14,7 @@
 #   mark_revoke_projected, pending_self_leaves, forget_removals) delegating
 #   into lifecycle/departure/ without adding direct files to lifecycle/.
 # Decision record (tailnet-module-unification slice 4, 2026-12-13):
-# - Exposes TailnetDestroyPort (destroy) and TailnetAdmissionPort
-#   (fetch_admission_description) on TailnetService.
+# - Exposes TailnetDestroyPort (destroy) on TailnetService.
 """Single per-home daemon tailnet lifecycle service."""
 
 from __future__ import annotations
@@ -445,22 +444,6 @@ class TailnetService:
             confirmation=confirmation,
             op=op,
             rpc=self._rpc,
-        )
-
-    def fetch_admission_description(
-        self,
-        target: Binding,
-        space_id: str,
-        deadline: float | None = None,
-    ) -> Mapping[str, Any]:
-        if not isinstance(target, Binding):
-            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-        if not target.tailnet_id or not isinstance(space_id, str) or not space_id:
-            raise ValueError("tailnet_id and space_id must be non-empty strings")
-        return self._rpc.request(
-            "org-admission-fetch",
-            {"tailnetId": target.tailnet_id, "spaceId": space_id},
-            deadline=deadline,
         )
 
     def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]:

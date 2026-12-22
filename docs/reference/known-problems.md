@@ -314,11 +314,13 @@
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
-| KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
+| KP-484 | Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败 | 已修复（只改测试，#2071，unreleased (dev)），2026-12-22 |
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
+| KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
+| KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -1346,6 +1348,7 @@
   - 后续复测：同一隔离 runner 使用当前 daemon，不设置 Go binary override 时为 31.548–31.580 秒；设置从当前 base 构建的 `MOBE_TAILCAT_BINARY` 与 `MOBE_TAILCAT_LABRELAY` 时为 31.555–31.565 秒，均四项 PASS。该 runner 使用 Python fixture sidecar；worker 隔离环境清除继承的 `MOBE_*` 并只设置 `MOBE_BIN`，因此 Go overrides 与此 E2E 无关。
   - 归因边界：更早归档的 39.37–39.47 秒结果虽记录 Go sidecar binaries，但 runner 日志显示 `MOBE_BIN` 指向旧 daemon checkout，sidecar 构建 revision 为 `e7ff932804af6f4abd31b4d616f5fd1eb11f768b`，不能将差异归因于 Go binaries。匹配对照显示约 8 秒差异发生在旧会话删除之前；具体根因与修复提交均 UNKNOWN，不据此断言某项代码改动为唯一修复。
   - 其他历史项：E2E-004 按原记录单独 PASS 16/16；E2E-010 由 KP-428 另行跟踪；E2E-006 与历史 macOS lane 未在本次对照重跑。具体 correcting commit 与 macOS timing 仍为 UNKNOWN。
+- 2026-12-23 补充 macOS arm64 观测（#2087）。旧连接重学的 38 秒断言在同一版上有时通过、有时失败。基线 `749cda882d` 四种模式首次均为 31.741–32.125 秒，复测均为 39.751–39.959 秒。候选 `aa94d9b47d` 也出现这两档时间。两版消息都双向送达并确认。此项使用 Python 转发夹具，未运行候选的 Go 名册调度。保留超时失败，单独记录在[复测](../notes/verified-join-roster-1281-2026-12-23/README.md)，不调整时限或此前的关闭决定。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
@@ -5446,14 +5449,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。2026-12-21 的 [#1281 双端复查](../notes/invite-mailbox-limit-1281-2026-12-21/integration.md) 使用 `e5457d09a` 与 Chrome 159。管理端一次手动重读恢复，双方重开后可核对原会话。账号观察见 `gui/src/features/account/impl/connected-account-actions.ts`，组织入口的账号条件见 `gui/src/app/shell/Shell.tsx`。
 - 负责人。jjkysy。
 
-## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
+## KP-484 Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败
 
 - 现象。2026-12-21，#1727 的 PR gate `50790492179`、pytest (1) 作业 `156741336446` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_discard_refusal_keeps_original_operation_recoverable[success]` 在 `w.enroll(h)` 处报 `TransportClientError: AUTHORITY_UNAVAILABLE`，抛出点是客户端 TLS 握手（`user/device/client/http.py:350`）。该分片 1 项失败、10,640 项通过。#1727 不改 Python 文件。与 KP-459 同文件，但用例和错误都不同。
-- 影响。偶发使 pytest 分片和 `gate` 失败。产品影响：未发现，超时在测试的服务端。
+- 影响。偶发使 pytest 分片和 `gate` 失败，未发现产品影响。
 - 规避。确认是同一用例、同一错误后，只重跑失败的分片。
-- 决定。已登记为偶发 CI 失败；保留原断言。
-- 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
-- 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
+- 决定。已修复（只改测试，#2071，unreleased (dev)）。服务端相关用例的首次连接和握手放宽到 2 秒，后续连接默认等 2 秒；客户端连接和握手放宽到 5 秒，读写仍为 1 秒。保留原断言。
+- 依据。首次 TCP 连接后延迟 0.7 秒再握手，旧服务端握手超时；第二次 TCP 连接前延迟 0.7 秒，旧服务端等不到连接；服务端建 TLS 上下文前延迟 1.2 秒，旧客户端握手超时。放宽对应等待后均通过。原 CI 慢在哪一步、实际等了多久仍未知。
 - 负责人。Tailnet 凭据维护者（#1759）。
 
 ## KP-485 旧组织升级脚本无法读回目录或完成 Agent 消息往返
@@ -5526,3 +5528,23 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
   第一段打印 `unraisable: ...` 和 `[['a']]`；把 `elsewhere(held.clear)` 换成 `held.clear()`，两者都不出现。第二段在线程里抛出 `PanicException`。守卫测试是 `tests/daemon/orgfs/block_journal/test_threads.py`。
 - 负责人。OrgFS 存储维护者（#1667）。
+
+## KP-491 机器标识缺失时，复制的 home 发现不了，或误换一次身份
+
+- 现象。机器标识指 Linux 的 machine-id、macOS 的 IOPlatformUUID、Windows 的 MachineGuid。没有标识时用主机名和网卡算出的备用值。
+  1. 漏检：home 从有标识的机器复制到没有标识的机器（例如容器），只记一条警告，不更换设备和用户密钥。
+  2. 误换：机器原来没有标识，后来有了，同时又改过主机名或网卡。存储的备用值与本机现在算出的不同，按另一台机器处理，更换一次设备密钥。用户签名密钥下次登录时换新，原私钥无法找回；加密密钥会停在隔离状态。
+- 影响。第 1 项影响把 home 复制进容器或精简系统的用户。第 2 项需要两种变化同时发生，预计少见，没有统计。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。第 2 项可在改主机名或网卡之前，先让 daemon 在有标识的状态下启动一次。
+- 决定。已接受。第 1 项不能简单收紧：同一台 Linux 机器的标识文件也可能一时为空，误换会丢失签名私钥。等 #1938 让被隔离的密钥可以恢复后，再考虑收紧。
+- 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
+- 依据。#1937 的协调者裁定，见[决策](decisions.md#d-machine-identity-unknown)。读代码与单元测试得出，没有在真实容器中复现。
+- 负责人。#1937、#1938 的负责线。
+
+## KP-492 隔离契约检查缺少状态刷新器所需的 actor_host
+
+- 运行 `./contract/run-all.sh --isolated-only` 时，`exercise_status_projection` 在创建 `CoalescedRefreshAuthority` 时抛出 `TypeError`，缺少必填的 `actor_host`。生命周期场景提前退出，整套检查失败。
+- 2026-12-23 在 macOS arm64 分别对照 `749cda882d` 与 `aa94d9b47d`、`e2f181eb66` 与 `9e97c88ed9`，四次均在 `contract/daemon-lifecycle/run.py` 第 145 行失败。此处未传入状态刷新器所需的参数。KP-057 另有早期同名参数缺失的记录，本次只跟踪这个构造调用。
+- 可单独运行后续的 HTTP 请求、MCP 工具和 Python worker 契约检查，遗漏的状态刷新步骤仍无法验证。
+- #2087 仅处理核验加入后的名册读取，保留本条失败。修复时需在状态刷新场景独立创建并收尾运行环境，再复跑整套隔离检查。
+- 由 jjkysy 跟踪复测。
