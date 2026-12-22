@@ -426,6 +426,20 @@ fn two_takers_cannot_judge_the_same_stale_lock_at_once() {
 }
 
 #[test]
+fn parent_gate_releases_its_lock_even_if_a_duplicate_descriptor_is_open() {
+    let fixture = Fixture::new();
+    let gate = lock::parent_gate(fixture.parent()).unwrap();
+    let duplicate = gate.duplicate_descriptor().unwrap();
+    assert!(lock::parent_gate(fixture.parent()).is_none());
+    drop(gate);
+    assert!(
+        lock::parent_gate(fixture.parent()).is_some(),
+        "a temporary duplicate must not keep the gate locked after the taker exits"
+    );
+    drop(duplicate);
+}
+
+#[test]
 fn failed_owner_creation_preserves_an_existing_owner() {
     for replaced in [false, true] {
         let fixture = Fixture::new();

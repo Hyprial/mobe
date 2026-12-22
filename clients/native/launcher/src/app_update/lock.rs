@@ -5,6 +5,8 @@
 //!   and never takes it over. Only a holder of the kernel lock on the parent
 //!   may take over. That lock spans `Lock::take`, not the update. It serializes
 //!   launcher takers; a bare installer `mkdir` can still win a vacant name.
+//!   Unlock explicitly before closing: a temporary duplicate of the open
+//!   descriptor can otherwise keep the lock alive beyond `Lock::take`.
 //!   Its holder writes `owner` inside: the holder's process number and that
 //!   process's start time on one line, `<pid> <start>`, taken from
 //!   `/bin/ps -o lstart= -p <pid>` under `LC_ALL=C TZ=UTC` with the whitespace
@@ -218,13 +220,31 @@ impl Drop for Lock {
     }
 }
 
-fn parent_gate(parent: &Path) -> Option<File> {
+pub(super) struct ParentGate(File);
+
+impl Drop for ParentGate {
+    fn drop(&mut self) {
+        let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+#[cfg(test)]
+impl ParentGate {
+    pub(super) fn duplicate_descriptor(&self) -> io::Result<File> {
+        self.0.try_clone()
+    }
+}
+
+pub(super) fn parent_gate(parent: &Path) -> Option<ParentGate> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW_ANY)
         .open(parent)
         .ok()?;
-    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return None;
+    }
+    Some(ParentGate(file))
 }
 
 fn remove_empty_dir(path: &Path, dir: FileId) -> io::Result<()> {
