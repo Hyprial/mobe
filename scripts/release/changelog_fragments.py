@@ -6,6 +6,10 @@ and reran CI only for that. Each now adds ``docs/changelog/next/<name>.<type>.md
 
 * A fragment holds the bullets as they will read in CHANGELOG.md. ``<type>`` is
   added, changed, fixed or removed.
+* Reading is lenient, because one odd file must not stop other pull requests: any
+  name before the type, upper case, ``*`` bullets and plain text without a bullet
+  are accepted; README.md and hidden files are skipped. Only an unknown type, an
+  empty file or a heading is refused, by ``assemble`` and ``preview`` alone.
 * ``preview`` prints ``## [Next]`` with every fragment merged in and writes nothing.
 * ``assemble VERSION`` renames ``## [Next]`` to the version, merges the fragments
   into it and deletes them. An existing section of that version is extended, so
@@ -29,7 +33,7 @@ from pathlib import Path
 FRAGMENTS = "docs/changelog/next"
 CHANGELOG = "CHANGELOG.md"
 KINDS = ("Added", "Changed", "Fixed", "Removed")
-NAME = re.compile(r"[a-z0-9][a-z0-9._-]*\.(added|changed|fixed|removed)\.md")
+NAME = re.compile(r".+\.(added|changed|fixed|removed)\.md", re.IGNORECASE)
 VERSION = re.compile(r"\d+(?:\.\d+){2,}")
 NEXT = "## [Next]"
 
@@ -37,13 +41,20 @@ NEXT = "## [Next]"
 def problem(name: str, text: str) -> str | None:
     """Why one fragment cannot be merged, or None."""
     if not NAME.fullmatch(name):
-        return "name must be <lower-case-name>.<added|changed|fixed|removed>.md"
-    lines = [line for line in text.splitlines() if line.strip()]
-    if not lines or not lines[0].startswith("- ") or not lines[0][2:].strip():
-        return "the first line must be a bullet: '- text'"
-    if any(not line.startswith(("- ", "  ")) for line in lines):
-        return "only bullets and their indented continuation lines are allowed"
+        return "name must be <name>.<added|changed|fixed|removed>.md"
+    if not bullets_of(text).strip("- \n"):
+        return "the file has no entry"
+    if re.search(r"(?m)^#{1,6} ", text):
+        return "headings are not allowed; the type in the file name chooses the section"
     return None
+
+
+def bullets_of(text: str) -> str:
+    """The entry as ``- `` bullets; text without a bullet becomes one."""
+    lines = [re.sub(r"^[*+] ", "- ", line.rstrip()) for line in text.lstrip("\ufeff").splitlines() if line.strip()]
+    if lines and not lines[0].startswith("- "):
+        lines[0] = f"- {lines[0].strip()}"
+    return "\n".join(line if line.startswith(("- ", "  ")) else f"  {line.strip()}" for line in lines)
 
 
 def read_fragments(root: Path) -> list[tuple[Path, str, str]]:
@@ -51,13 +62,14 @@ def read_fragments(root: Path) -> list[tuple[Path, str, str]]:
     found, bad = [], []
     folder = root / FRAGMENTS
     for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if path.name.startswith(".") or path.name.lower() == "readme.md":
+            continue
         text = path.read_text(encoding="utf-8")
         reason = problem(path.name, text)
         if reason:
             bad.append(f"{FRAGMENTS}/{path.name}: {reason}")
         else:
-            bullets = "\n".join(line.rstrip() for line in text.splitlines() if line.strip())
-            found.append((path, path.name.split(".")[-2].capitalize(), bullets))
+            found.append((path, path.name.split(".")[-2].capitalize(), bullets_of(text)))
     if bad:
         raise ValueError("\n".join(bad))
     return found

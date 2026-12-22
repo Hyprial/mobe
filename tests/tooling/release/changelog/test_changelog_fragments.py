@@ -66,9 +66,8 @@ def test_preview_writes_nothing(repo, capsys):
 @pytest.mark.parametrize(("name", "text"), [
     ("a.feature.md", "- x\n"),
     ("a.md", "- x\n"),
-    ("A.fixed.md", "- x\n"),
     ("a.fixed.md", ""),
-    ("a.fixed.md", "no bullet\n"),
+    ("a.fixed.md", "- \n"),
     ("a.fixed.md", "- x\n## [9.9.9]\n"),
 ])
 def test_a_bad_fragment_stops_assembly_and_changes_nothing(repo, capsys, name, text):
@@ -108,5 +107,15 @@ def test_remind_names_next_lines_and_bad_fragments_but_never_fails(repo, capsys)
     assert "[Next] 新增了 1 行" in out and f"{fragments.FRAGMENTS}/bad.md" in out and "good.fixed" not in out
 
 
-def test_the_fragments_of_this_repository_are_valid():
-    fragments.read_fragments(fragments.Path(fragments.__file__).resolve().parents[2])
+@pytest.mark.parametrize(("name", "text", "expected"), [
+    ("Fix_Drafts.FIXED.md", "- x\n", "- x"),
+    ("修复.fixed.md", "\ufeff* x\n\n* y\n", "- x\n- y"),
+    ("12.fixed.md", "plain text\nsecond line\n", "- plain text\n  second line"),
+])
+def test_fragments_written_a_little_differently_are_accepted(repo, name, text, expected):
+    put(repo, name, text)
+    put(repo, "README.md", "# about\n")
+    put(repo, ".gitkeep", "")
+    assert run(repo, "assemble", "1.1.0", "--date", "2026-02-03") == 0
+    assert f"- old fix\n{expected}\n\n" in (repo / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert sorted(p.name for p in (repo / fragments.FRAGMENTS).iterdir()) == [".gitkeep", "README.md"]
