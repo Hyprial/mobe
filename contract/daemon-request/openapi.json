@@ -44974,6 +44974,42 @@
           "content": {
             "application/json": {
               "examples": {
+                "confirm": {
+                  "description": "The host attached the receipt to the confirmation",
+                  "summary": "confirm",
+                  "value": {
+                    "action": "send",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "operation": "66666666666666666666666666666666",
+                    "org": "support",
+                    "receipt": "55555555555555555555555555555555",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444",
+                    "text": "确认"
+                  }
+                },
+                "display": {
+                  "description": "The session host retains the one-use receipt",
+                  "summary": "display",
+                  "value": {
+                    "action": "displayed",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444"
+                  }
+                },
+                "forget": {
+                  "description": "The original view closed before confirmation",
+                  "summary": "forget",
+                  "value": {
+                    "action": "forget",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444"
+                  }
+                },
                 "none": {
                   "description": "No request in this chat",
                   "summary": "none",
@@ -44981,6 +45017,17 @@
                     "action": "result",
                     "org": "support",
                     "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "offer": {
+                  "description": "The original chat contains a group to confirm",
+                  "summary": "offer",
+                  "value": {
+                    "action": "send",
+                    "operation": "33333333333333333333333333333333",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "text": "请拉我进release"
                   }
                 },
                 "other-operator": {
@@ -45002,6 +45049,17 @@
                     "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
                     "text": "我想进群"
                   }
+                },
+                "status": {
+                  "description": "Only the result of this request was checked",
+                  "summary": "status",
+                  "value": {
+                    "action": "result",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444"
+                  }
                 }
               },
               "schema": {
@@ -45013,6 +45071,44 @@
                     "org": "support",
                     "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
                     "text": "我想进群"
+                  },
+                  {
+                    "action": "send",
+                    "operation": "33333333333333333333333333333333",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "text": "请拉我进release"
+                  },
+                  {
+                    "action": "displayed",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444"
+                  },
+                  {
+                    "action": "send",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "operation": "66666666666666666666666666666666",
+                    "org": "support",
+                    "receipt": "55555555555555555555555555555555",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444",
+                    "text": "确认"
+                  },
+                  {
+                    "action": "result",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444"
+                  },
+                  {
+                    "action": "forget",
+                    "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "org": "support",
+                    "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "replyId": "44444444444444444444444444444444"
                   },
                   {
                     "action": "result",
@@ -45091,11 +45187,41 @@
                     {
                       "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
                       "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "expiresAt": 1790000420000,
+                      "expiresAt": 4102444800000,
                       "messageId": "11111111111111111111111111111111",
                       "ok": true,
                       "phase": "prompt",
                       "replyId": "22222222222222222222222222222222"
+                    },
+                    {
+                      "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                      "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "expiresAt": 4102444800000,
+                      "messageId": "33333333333333333333333333333333",
+                      "ok": true,
+                      "phase": "offered",
+                      "replyId": "44444444444444444444444444444444"
+                    },
+                    {
+                      "ok": true,
+                      "phase": "displayed",
+                      "receipt": "55555555555555555555555555555555"
+                    },
+                    {
+                      "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                      "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "messageId": "66666666666666666666666666666666",
+                      "ok": true,
+                      "phase": "pending",
+                      "replyId": "44444444444444444444444444444444"
+                    },
+                    {
+                      "ok": true,
+                      "phase": "pending"
+                    },
+                    {
+                      "ok": true,
+                      "phase": "forgotten"
                     },
                     {
                       "ok": true,
@@ -45474,11 +45600,104 @@
             "result": {
               "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
               "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "expiresAt": 1790000420000,
+              "expiresAt": 4102444800000,
               "messageId": "11111111111111111111111111111111",
               "ok": true,
               "phase": "prompt",
               "replyId": "22222222222222222222222222222222"
+            }
+          },
+          {
+            "description": "The original chat contains a group to confirm",
+            "kind": "success",
+            "name": "offer",
+            "params": {
+              "action": "send",
+              "operation": "33333333333333333333333333333333",
+              "org": "support",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+              "text": "请拉我进release"
+            },
+            "result": {
+              "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expiresAt": 4102444800000,
+              "messageId": "33333333333333333333333333333333",
+              "ok": true,
+              "phase": "offered",
+              "replyId": "44444444444444444444444444444444"
+            }
+          },
+          {
+            "description": "The session host retains the one-use receipt",
+            "kind": "success",
+            "name": "display",
+            "params": {
+              "action": "displayed",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "org": "support",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+              "replyId": "44444444444444444444444444444444"
+            },
+            "result": {
+              "ok": true,
+              "phase": "displayed",
+              "receipt": "55555555555555555555555555555555"
+            }
+          },
+          {
+            "description": "The host attached the receipt to the confirmation",
+            "kind": "success",
+            "name": "confirm",
+            "params": {
+              "action": "send",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "operation": "66666666666666666666666666666666",
+              "org": "support",
+              "receipt": "55555555555555555555555555555555",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+              "replyId": "44444444444444444444444444444444",
+              "text": "确认"
+            },
+            "result": {
+              "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "messageId": "66666666666666666666666666666666",
+              "ok": true,
+              "phase": "pending",
+              "replyId": "44444444444444444444444444444444"
+            }
+          },
+          {
+            "description": "Only the result of this request was checked",
+            "kind": "success",
+            "name": "status",
+            "params": {
+              "action": "result",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "org": "support",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+              "replyId": "44444444444444444444444444444444"
+            },
+            "result": {
+              "ok": true,
+              "phase": "pending"
+            }
+          },
+          {
+            "description": "The original view closed before confirmation",
+            "kind": "success",
+            "name": "forget",
+            "params": {
+              "action": "forget",
+              "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "org": "support",
+              "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+              "replyId": "44444444444444444444444444444444"
+            },
+            "result": {
+              "ok": true,
+              "phase": "forgotten"
             }
           },
           {
@@ -156528,11 +156747,104 @@
           "result": {
             "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
             "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "expiresAt": 1790000420000,
+            "expiresAt": 4102444800000,
             "messageId": "11111111111111111111111111111111",
             "ok": true,
             "phase": "prompt",
             "replyId": "22222222222222222222222222222222"
+          }
+        },
+        {
+          "description": "The original chat contains a group to confirm",
+          "kind": "success",
+          "name": "offer",
+          "params": {
+            "action": "send",
+            "operation": "33333333333333333333333333333333",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "text": "请拉我进release"
+          },
+          "result": {
+            "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAt": 4102444800000,
+            "messageId": "33333333333333333333333333333333",
+            "ok": true,
+            "phase": "offered",
+            "replyId": "44444444444444444444444444444444"
+          }
+        },
+        {
+          "description": "The session host retains the one-use receipt",
+          "kind": "success",
+          "name": "display",
+          "params": {
+            "action": "displayed",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "replyId": "44444444444444444444444444444444"
+          },
+          "result": {
+            "ok": true,
+            "phase": "displayed",
+            "receipt": "55555555555555555555555555555555"
+          }
+        },
+        {
+          "description": "The host attached the receipt to the confirmation",
+          "kind": "success",
+          "name": "confirm",
+          "params": {
+            "action": "send",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "operation": "66666666666666666666666666666666",
+            "org": "support",
+            "receipt": "55555555555555555555555555555555",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "replyId": "44444444444444444444444444444444",
+            "text": "确认"
+          },
+          "result": {
+            "conversationId": "dc.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "messageId": "66666666666666666666666666666666",
+            "ok": true,
+            "phase": "pending",
+            "replyId": "44444444444444444444444444444444"
+          }
+        },
+        {
+          "description": "Only the result of this request was checked",
+          "kind": "success",
+          "name": "status",
+          "params": {
+            "action": "result",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "replyId": "44444444444444444444444444444444"
+          },
+          "result": {
+            "ok": true,
+            "phase": "pending"
+          }
+        },
+        {
+          "description": "The original view closed before confirmation",
+          "kind": "success",
+          "name": "forget",
+          "params": {
+            "action": "forget",
+            "document": "c.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "org": "support",
+            "recipient": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+            "replyId": "44444444444444444444444444444444"
+          },
+          "result": {
+            "ok": true,
+            "phase": "forgotten"
           }
         },
         {

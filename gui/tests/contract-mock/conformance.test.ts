@@ -352,9 +352,9 @@ async function nodeSide(selection: Selection, served: ContractTable = table): Pr
   };
 }
 
-async function browserSide(selection: Selection, served: ContractTable = table): Promise<Side> {
+async function browserSide(selection: Selection, served: ContractTable = table, now?: () => number): Promise<Side> {
   const answer = createContractMockFetch(createContractMock(served, selection, served === table ? undefined : { presets: EMPTY_PRESETS }), {
-    principal: PRINCIPAL,
+    principal: PRINCIPAL, now,
   });
   const call: Side['call'] = (path, init = {}) =>
     answer(`${MOCK_ORIGIN}${path}`, { method: init.method ?? 'GET', headers: init.headers, body: init.body });
@@ -458,6 +458,88 @@ describe('the two forms agree', () => {
         digest: null,
         envelope: { ok: false, code: 'INVITE_INVALID', dispatch: 'not-dispatched' },
       });
+    }
+  });
+
+  it('keeps a private display receipt in one view and consumes it once in both forms', async () => {
+    const method = 'conversations.reception';
+    const example = (name: string) => table.methods[method].examples.find((item) => item.name === name)!;
+    const { receipt, ...confirm } = example('confirm').params as Obj;
+    const display = example('display').params as Obj;
+    const refused = { status: 400, digest: null, envelope: { code: 'INVALID_ARGUMENT', dispatch: 'not-dispatched' } };
+    for (const side of await pair({ scenario: 'success' })) {
+      const send = async (params: unknown) => {
+        const reply = await viaMethod(side, method, JSON.stringify(params));
+        expect(JSON.stringify(reply.envelope)).not.toContain(receipt);
+        return reply;
+      };
+      expect(await send(display)).toMatchObject(refused);
+      expect(await send(example('offer').params)).toMatchObject({ status: 200, envelope: { result: example('offer').result } });
+      expect(await send({ ...display, org: 'elsewhere' })).toMatchObject(refused);
+      expect(await send(confirm)).toMatchObject(refused);
+      expect(await send(example('confirm').params)).toMatchObject(refused);
+      const shown = await send(display);
+      expect(shown.status).toBe(200);
+      expect((shown.envelope as Obj).result).toEqual({ ok: true, phase: 'displayed' });
+      expect(await send(display)).toMatchObject(refused);
+      expect(await send(example('status').params)).toMatchObject({ status: 200, envelope: { result: example('status').result } });
+      expect(await send(confirm)).toMatchObject({ status: 200, envelope: { result: example('confirm').result } });
+      expect(await send(confirm)).toMatchObject(refused);
+
+      await send(example('offer').params);
+      await send(display);
+      expect(await send(example('forget').params)).toMatchObject({ status: 200, envelope: { result: example('forget').result } });
+      expect(await send(confirm)).toMatchObject(refused);
+
+      await send(example('offer').params);
+      await send(display);
+      expect(await send({ ...confirm, operation: 'f'.repeat(32) })).toMatchObject({
+        status: 502, digest: null, envelope: { code: 'UPSTREAM_INVALID_RESPONSE', dispatch: 'unknown' },
+      });
+      expect(await send(confirm)).toMatchObject(refused);
+    }
+  });
+
+  it('discards the browser view’s display on refresh and at the original deadline', async () => {
+    const method = 'conversations.reception';
+    const example = (name: string) => table.methods[method].examples.find((item) => item.name === name)!;
+    const offer = example('offer');
+    const deadline = (offer.result as Obj).expiresAt;
+    let clock = deadline - 1;
+    const browser = await browserSide({ scenario: 'success' }, table, () => clock);
+    const send = (params: unknown) => viaMethod(browser, method, JSON.stringify(params));
+    const { receipt, ...confirm } = example('confirm').params as Obj;
+    const offered = async () => {
+      expect((await send(offer.params)).status).toBe(200);
+      const shown = await send(example('display').params);
+      expect(shown.status).toBe(200);
+      expect(JSON.stringify(shown.envelope)).not.toContain(receipt);
+    };
+    await offered();
+    const refreshed = await browser.call('/daemon/session', {
+      method: 'POST', headers: { ...browser.headers(), 'content-type': 'application/json' }, body: '{}',
+    });
+    expect(refreshed.status).toBe(200);
+    const session = await refreshed.json();
+    expect(session.generation).not.toBe(browser.session.generation);
+    Object.assign(browser.session, session);
+    expect(await send(confirm)).toMatchObject({ status: 400, envelope: { dispatch: 'not-dispatched' } });
+    await offered();
+    clock = deadline;
+    expect(await send(confirm)).toMatchObject({ status: 400, envelope: { dispatch: 'not-dispatched' } });
+  });
+
+  it('withholds a reply bound to a different operation in both forms', async () => {
+    const method = 'conversations.reception';
+    const example = table.methods[method].examples.find((item) => item.name === 'prompt')!;
+    const body = JSON.stringify({ ...(example.params as Obj), operation: 'a'.repeat(32) });
+    for (const side of await pair({ scenario: 'success', cases: { [method]: example.name } })) {
+      const reply = await viaMethod(side, method, body);
+      expect(reply).toMatchObject({
+        status: 502, digest: null,
+        envelope: { method, ok: false, code: 'UPSTREAM_INVALID_RESPONSE', dispatch: 'unknown' },
+      });
+      expect(reply.envelope).not.toHaveProperty('result');
     }
   });
 

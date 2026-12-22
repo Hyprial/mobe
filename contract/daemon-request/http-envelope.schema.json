@@ -95,6 +95,7 @@
     "note": "Field shape and status mapping were read from the H-01 candidate on 2026-10-31. This file is the M-side mock seam; HM-01 owns the combined replacement check."
   },
   "x-mobe-session-invite": {"preview": "org.join.preview", "confirm": "org.join.confirm"},
+  "x-mobe-session-reception": "conversations.reception",
   "x-mobe-status-default": 500,
   "x-mobe-status-by-code": {
     "INVALID_ARGUMENT": 400,

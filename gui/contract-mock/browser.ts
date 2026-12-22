@@ -39,6 +39,7 @@
  *   with this function. `expiresAt` is the contract's fixed "never" value.
  */
 
+import { PrivateReplyRefusal, PrivateReplyView } from './session-reception.ts';
 import type { ContractMock, MockResponse, MockStreamPlan } from './respond.ts';
 import {
   DEFAULT_STREAM_HEARTBEAT_MS,
@@ -73,6 +74,7 @@ interface Refusal {
   code: string;
   message: string;
   method?: string;
+  dispatch?: 'unknown';
 }
 
 interface BrowserSessionState {
@@ -80,6 +82,7 @@ interface BrowserSessionState {
   generation: string;
   csrf: string;
   checkedInvites: Map<string, number>;
+  privateReply: PrivateReplyView;
   activeStreams: Set<() => void>;
 }
 
@@ -124,7 +127,7 @@ function refusal(id: string, error: Refusal): Response {
       requestId: id,
       code: error.code,
       message: error.message,
-      dispatch: 'not-dispatched',
+      dispatch: error.dispatch ?? 'not-dispatched',
       ...(error.method === undefined ? {} : { method: error.method }),
     },
     { 'x-mobe-request-id': id },
@@ -266,6 +269,7 @@ export function createContractMockFetch(
       generation: token(),
       csrf: token(),
       checkedInvites: new Map(),
+      privateReply: new PrivateReplyView(),
       activeStreams: new Set(),
     };
     sessions.set(view, state);
@@ -507,6 +511,17 @@ export function createContractMockFetch(
           method,
         }),
       );
+    }
+    if (method === table.envelope.sessionReception) {
+      try {
+        return methodEnvelopeResponse(state.privateReply.request(params, now, (body) => mock.handle(method, body)));
+      } catch (error) {
+        if (!(error instanceof PrivateReplyRefusal)) throw error;
+        if (!error.relayed) throw refuse(400, 'INVALID_ARGUMENT', error.message, method);
+        throw new Refused({
+          status: 502, code: 'UPSTREAM_INVALID_RESPONSE', message: error.message, method, dispatch: 'unknown',
+        });
+      }
     }
     if (method === table.envelope.sessionInvite.confirm) {
       const operation = params.operationId;

@@ -104,6 +104,7 @@ export interface ContractProjection {
   contractVersion: string;
   envelope: {
     sessionInvite: { preview: string; confirm: string };
+    sessionReception: string;
     statusByCode: Record<string, number>;
     statusDefault: number;
     source: Record<string, unknown>;
@@ -361,6 +362,8 @@ export function projectContract(openapi: unknown, envelope: unknown): ContractPr
   const sortedSkipped: Record<string, string> = {};
   for (const name of Object.keys(skipped).sort()) sortedSkipped[name] = skipped[name];
   const statuses = isObject(envelope['x-mobe-status-by-code']) ? envelope['x-mobe-status-by-code'] : {};
+  const reception = envelope['x-mobe-session-reception'];
+  ensure(typeof reception === 'string' && reception.length > 0, 'HTTP envelope lacks session reception method');
   const invite = envelope['x-mobe-session-invite'];
   ensure(isObject(invite) && typeof invite.preview === 'string' && typeof invite.confirm === 'string', 'HTTP envelope lacks session invite methods');
   const statusByCode: Record<string, number> = {};
@@ -371,6 +374,7 @@ export function projectContract(openapi: unknown, envelope: unknown): ContractPr
     openapiVersion: openapi.openapi,
     contractVersion: String(openapi.info.version ?? ''),
     envelope: {
+      sessionReception: reception,
       sessionInvite: { preview: invite.preview as string, confirm: invite.confirm as string },
       statusByCode,
       statusDefault: Number.isInteger(fallback) ? (fallback as number) : 500,
