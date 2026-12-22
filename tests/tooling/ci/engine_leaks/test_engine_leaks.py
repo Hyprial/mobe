@@ -176,12 +176,17 @@ import time
 
 from mobe.core.engine.effects import EffectLane
 from tests.support import engine_guard
+from tests.support.turn_guard import TurnGuard
+
+if wrapped:
+    TurnGuard(engine_guard.ROOT).install()
 
 engine_guard.SLOW_SECONDS = 0.2
 engine_guard.SECOND_LOOK_SECONDS = 0.6
 private_name = "synthetic-private-name"
 reported = threading.Event()
-release = threading.Event()
+waiting_elsewhere = threading.Event()
+elsewhere = threading.Condition()
 write = os.write
 reports = 0
 
@@ -197,7 +202,9 @@ def observe_write(fd, data):
 
 
 def busy_elsewhere():
-    release.wait(20)
+    with elsewhere:
+        waiting_elsewhere.set()
+        elsewhere.wait(20)
 
 
 class Held:
@@ -205,7 +212,8 @@ class Held:
         try:
             assert reported.wait(15), f"expected two reports, saw {reports}"
         finally:
-            release.set()
+            with elsewhere:
+                elsewhere.notify()
             lane._condition.release()
         assert lane.close(timeout)
         return True
@@ -215,20 +223,24 @@ def test_starts_more_idle_workers_than_faulthandler_shows():
     global lane
     os.write = observe_write
     threading.Thread(target=busy_elsewhere, name=private_name, daemon=True).start()
-    lane = EffectLane(name=private_name, execute=print, complete=print, workers=120)
+    assert waiting_elsewhere.wait(15)
+    with elsewhere:
+        assert len(elsewhere._waiters) == 1
+    lane = EffectLane(name=private_name, execute=print, complete=print, workers=100)
+    condition = lane._condition
     deadline = time.monotonic() + 15
     while True:
-        frames = sys._current_frames()
-        if all(frames[worker.ident].f_code is threading.Condition.wait.__code__ for worker in lane._threads):
+        condition.acquire()
+        if len(condition._waiters) == len(lane._threads):
             break
+        condition.release()
         assert time.monotonic() < deadline
-        time.sleep(0.001)
-    lane._condition.acquire()
+        time.sleep(0)
     blocked = threading.Thread(target=lane._take_request, name=private_name, daemon=True)
     blocked.start()
     while sys._current_frames()[blocked.ident].f_code is not threading.Condition.__enter__.__code__:
         assert time.monotonic() < deadline
-        time.sleep(0.001)
+        time.sleep(0)
     engine_guard.own_for_module(Held())
 """
 
@@ -302,23 +314,30 @@ def test_a_slow_close_passes_and_shows_the_threads(tmp_path: Path, workers: tupl
     assert "in hold_the_close" in result.stderr
 
 
-def test_the_closing_thread_is_shown_twice_however_many_workers_are_idle(tmp_path: Path) -> None:
-    result = _session(tmp_path, {"test_many.py": MANY_IDLE_WORKERS})
-    assert result.returncode == 0, result.stdout
-    reports = result.stderr.split("engine guard: test_many.py is still closing its engines")[1:]
+@pytest.mark.parametrize("wrapped", [False, True], ids=["stdlib", "turn-guard"])
+def test_the_closing_thread_is_shown_twice_however_many_workers_are_idle(tmp_path: Path, wrapped: bool) -> None:
+    result = _session(tmp_path, {"test_many.py": f"wrapped = {wrapped!r}\n{MANY_IDLE_WORKERS}"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    marker = "engine guard: test_many.py is still closing its engines"
+    reports = result.stderr.split(marker)[1:]
     assert len(reports) == 2, result.stderr
-    private_name_printed = "synthetic-private-name" in result.stdout + result.stderr
-    idle_counts_sound = all("120 of them idle" in report for report in reports)
-    assert (private_name_printed, idle_counts_sound) == (False, True)
+    assert "synthetic-private-name" not in result.stdout + result.stderr
     for report in reports:
+        assert len((marker + report).encode()) <= 32 * 1024
+        assert "100 of them idle" in report, report
+        assert "[thread report truncated]" not in report
         threads = report.split("\nThread ")
-        assert threads[1].startswith("closing (1 thread)")
-        assert "in shutdown" in threads[1]
-        assert "in busy_elsewhere" in report
+        closing = threads[1].splitlines()
+        assert closing[0] == "closing (1 thread)"
+        assert any(line.endswith("in shutdown") for line in closing)
+        assert any(line.endswith("in <module>") for line in closing)
+        assert closing[-1].endswith("in _run_module_as_main")
         other = [stack for stack in threads if stack.startswith("other ")]
+        elsewhere, = (stack for stack in other if "in busy_elsewhere\n" in stack)
+        assert "in wait\n" in elsewhere
         assert sum(stack.count("in _take_request") for stack in other) == 1
         assert "in __enter__" in next(stack for stack in other if "in _take_request" in stack)
-        assert threads[-1].startswith("idle (120 threads)\n")
+        assert threads[-1].startswith("idle (100 threads)\n")
         assert "in _take_request" in threads[-1]
 
 
@@ -334,19 +353,17 @@ def test_a_notified_worker_has_a_separate_idle_stack() -> None:
                 if len(condition._waiters) == 2:
                     break
             assert time.monotonic() < deadline, "workers did not enter Condition.wait"
-            time.sleep(0.001)
+            time.sleep(0)
         with condition:
             condition.notify()
             while True:
                 frames = sys._current_frames()
                 stacks = [frames[thread.ident] for thread in lane._threads]
-                if (
-                    all(frame.f_code is threading.Condition.wait.__code__ for frame in stacks)
-                    and stacks[0].f_lineno != stacks[1].f_lineno
-                ):
+                if all(engine_threads._idle(frame) for frame in stacks) and stacks[0].f_lineno != stacks[1].f_lineno:
                     break
                 assert time.monotonic() < deadline, "notified worker did not try to reacquire the condition"
-                time.sleep(0.001)
+                time.sleep(0)
+            assert all(frame.f_back is not None and not engine_threads._idle(frame.f_back) for frame in stacks)
             report = engine_threads.describe_threads(threading.get_ident()).decode()
         assert "2 of them idle" in report
         idle = report.split("\nThread idle (1 thread)\n")[1:]

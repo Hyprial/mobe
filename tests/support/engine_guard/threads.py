@@ -1,9 +1,10 @@
 """Bounded, anonymous Python thread reports for slow engine closes (#1923).
 
 The closing and main threads get separate space before any other stacks. An
-idle effect worker is in Condition.wait directly under _take_request. Its
-stack is shown last: a notified worker trying to reacquire the condition can
-look idle, but its stack identifies where it is waiting.
+idle effect worker is in stdlib Condition.wait under _take_request, directly
+or via TurnGuard's wrapper. Its stack is shown last: a notified worker trying
+to reacquire the condition can look idle, but its stack identifies where it
+is waiting.
 """
 
 from __future__ import annotations
@@ -11,10 +12,13 @@ from __future__ import annotations
 import sys
 import threading
 from collections import Counter
+from pathlib import Path
 from types import FrameType
 
 REPORT_BYTES = 32 * 1024
 TRUNCATED = b"[thread report truncated]\n"
+_THREADING_FILE = threading.__file__
+_TURN_GUARD_FILE = str(Path(__file__).parent.parent / "turn_guard" / "__init__.py")
 Stack = tuple[tuple[str, int | None, str], ...]
 
 
@@ -27,12 +31,21 @@ def _stack(frame: FrameType | None) -> Stack:
 
 
 def _idle(frame: FrameType) -> bool:
-    if frame.f_code is not threading.Condition.wait.__code__:
+    """Identify the live stdlib frame even when the class method is patched."""
+
+    code = frame.f_code
+    if code.co_filename != _THREADING_FILE or code.co_qualname != "Condition.wait":
         return False
     caller = frame.f_back
+    if (
+        caller is not None
+        and caller.f_code.co_filename == _TURN_GUARD_FILE
+        and caller.f_code.co_qualname == "TurnGuard.install.<locals>.condition_wait.<locals>.wait"
+    ):
+        caller = caller.f_back
     return (
         caller is not None
-        and caller.f_code.co_name == "_take_request"
+        and caller.f_code.co_qualname == "EffectLane._take_request"
         and caller.f_code.co_filename.replace("\\", "/").endswith("/core/engine/effects.py")
     )
 
