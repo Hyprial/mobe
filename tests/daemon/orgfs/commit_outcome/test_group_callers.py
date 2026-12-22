@@ -8,8 +8,6 @@
 #   The memory store injects it; ``test_fault_sweep`` covers the file store.
 # - Calls enter through ``app.handle`` (production registry), which is where an
 #   undeclared code would be folded.
-# - ``conversations.title.set`` is declared only (no handler yet) and
-#   ``conversations.admission`` writes no document, so neither is in ``CALLS``.
 # - The other methods that write a space do not declare the code yet (#1672
 #   does).  Until then their caller gets the folded DAEMON_ERROR; ``FOLDED``
 #   pins that this answer carries no hint to send the call again.
@@ -26,6 +24,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -59,7 +58,19 @@ def _seed(booted: Any) -> dict[str, str]:
     return {"group": group, "message": message}
 
 
+def _revoke(booted, seeded):
+    """The creator may disable reception even when the peer and Agent are offline."""
+    from mobe.core.app.application.messaging.inbox_surface.groups.requests import group_log
+
+    exchange = SimpleNamespace(local=lambda: group_log(booted.app, local_only=True))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(booted.app, "_direct_messages", SimpleNamespace(groups=exchange), raising=False)
+        return handle(booted, "conversations.admission", action="setReception",
+                      conversationId=seeded["group"], receptionVersion="off")
+
+
 CALLS: dict[str, Callable[[Any, dict[str, str]], Any]] = {
+    "conversations.admission": _revoke,
     "message.send": lambda b, s: send(b, s["group"], "second", key="unknown-send"),
     "message.reply": lambda b, _s: reply(b, "alpha", "row-1", "on it"),
     "conversations.post": lambda b, s: handle(
@@ -152,7 +163,7 @@ def _fail_a_read_after_the_save(booted: Any, position: int) -> list[str]:
 
 
 REREAD = ("message.send", "conversations.post", "conversations.create", "conversations.group.create",
-          "conversations.members.add", "conversations.members.remove")
+          "conversations.members.add", "conversations.members.remove", "conversations.admission")
 
 
 @pytest.mark.parametrize(("method", "position"), [
@@ -237,6 +248,7 @@ def _peer_writes_after_the_save(booted: Any, runtime: Any, tmp_path: Any, monkey
 
 @pytest.mark.parametrize("late", [True, False], ids=["tree-only", "content-too"])
 @pytest.mark.parametrize("method", [
+    "conversations.admission",
     "conversations.create", "conversations.members.add", "conversations.members.remove", "message.send",
 ])
 def test_an_answer_from_the_state_needs_the_whole_document(
@@ -269,6 +281,7 @@ def test_an_answer_from_the_state_needs_the_whole_document(
     members = {member["memberId"] for member in handle(
         booted, "conversations.get", conversationId=seen["group"])["members"]}
     assert members == {
+        "conversations.admission": before,
         "conversations.create": {OWNER, booted.agent_id("alpha")},
         "conversations.members.add": before | {booted.agent_id("gamma")},
         "conversations.members.remove": before - {booted.agent_id("beta")},

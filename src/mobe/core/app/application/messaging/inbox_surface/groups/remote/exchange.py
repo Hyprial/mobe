@@ -18,6 +18,7 @@ from mobe.kernel import canonical_user_uri, parse_agent_uri
 from ....subscription import notify_history
 from . import seats
 from .channel import FAILURES, GroupChannel
+from .reception.wire import ReceptionChannel
 
 
 def _owner(app):
@@ -123,6 +124,11 @@ class GroupExchange:
         self.app = direct.app
         self.local = local
         self.channel = GroupChannel(direct, self.receive)
+        try:
+            self.reception = ReceptionChannel(direct, local)
+        except Exception:
+            self.channel.close()
+            raise
         self.stop = threading.Event()
         self.changed = threading.Event()
         self.lock = threading.RLock()
@@ -138,6 +144,7 @@ class GroupExchange:
             self.views.clear()
         for cid in removed:
             notify_history(self.app, cid, reset=True, membership=True)
+        self.reception.close()
         self.channel.close()
         if self.worker.is_alive():
             self.worker.join(timeout=5)

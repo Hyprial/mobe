@@ -210,13 +210,15 @@ def test_only_the_bound_running_entry_counts_as_the_registered_agent(service, na
     from mobe.core.app.application.messaging.inbox_surface.groups.remote.reception import scope
 
     address = service.params["recipient"]
-    actor = address + "-member" if named else address
-    snapshot = SimpleNamespace(entry_member=actor, epoch="e", effective_revision=1, source_stale=False)
-    data = dict(actor=actor, session="one", running=True)
+    actor = address.rsplit(":", 1)[0] + ":alpha@entry" if named else address
+    name = "entry" if named else actor
+    snapshot = SimpleNamespace(entry_member=name, epoch="e", effective_revision=1, source_stale=False)
+    data = dict(actor=name, session="one", running=True)
     app = SimpleNamespace(
-        agents=SimpleNamespace(get=lambda _: SimpleNamespace(uri=address, cell_id="cell")),
+        agents=SimpleNamespace(get=lambda _: SimpleNamespace(uri=address, cell_id="cell", actor="alpha")),
         _cell_actor_registry=SimpleNamespace(snapshot=lambda _: snapshot),
         _harness_entry_member=lambda _: data["actor"], _worker_status_snapshot=nullcontext,
+        _harness_consumer_read_keys=lambda _: (address, actor),
         _entry_reply_scope=lambda entry: (address, "cell", "person") if entry == actor else None,
         _managed_worker_running=lambda entry: entry == actor and data["running"],
         _worker_session_ref=lambda entry: data["session"] if entry == actor else None,
@@ -229,6 +231,6 @@ def test_only_the_bound_running_entry_counts_as_the_registered_agent(service, na
     assert not scope.online(app, address)
     data.update(running=True, actor="unknown")
     assert not scope.online(app, address)
-    data["actor"] = actor
+    data["actor"] = name
     snapshot.source_stale = True
     assert not scope.online(app, address)

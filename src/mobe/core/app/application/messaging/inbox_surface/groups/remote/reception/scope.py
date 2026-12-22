@@ -10,7 +10,7 @@ from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.domain.messaging.interface import (
     EVENT_RECEPTION, GroupLog, ReceptionSetting, SystemEvent, reception_setting,
 )
-from mobe.kernel import DaemonRequestError, canonical_user_uri, is_user_id_segment, parse_agent_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, is_user_id_segment, member_actor_parts, parse_agent_uri
 
 from ... import requests
 from .. import seats
@@ -29,7 +29,7 @@ def current(read):
     return reception_setting(read)
 
 
-def online(app, address):
+def live_entry(app, address):
     agent = app.agents.get(address)
     registry = getattr(app, "_cell_actor_registry", None)
     if not registry or not agent or not agent.cell_id or agent.uri != address:
@@ -38,19 +38,31 @@ def online(app, address):
     entry = app._harness_entry_member(agent)
     if not entry or not snapshot or entry != snapshot.entry_member or snapshot.source_stale:
         return None
-    try:
-        bound = app._entry_reply_scope(entry)
-    except DaemonRequestError:
-        return None
-    if not bound or bound[:2] != (address, agent.cell_id):
-        return None
     with app._worker_status_snapshot():
-        if app._managed_worker_running(entry) is not True:
+        worker = address
+        if entry != address:
+            keys = app._harness_consumer_read_keys(agent.actor)
+            if len(keys) != 2 or keys[0] != address:
+                return None
+            worker = keys[1]
+            parsed = parse_agent_uri(worker)
+            if not parsed or member_actor_parts(parsed[2]) != (agent.actor, entry):
+                return None
+        try:
+            bound = app._entry_reply_scope(worker)
+        except DaemonRequestError:
             return None
-        session = app._worker_session_ref(entry)
+        if not bound or bound[:2] != (address, agent.cell_id) or app._managed_worker_running(worker) is not True:
+            return None
+        session = app._worker_session_ref(worker)
     if not session or registry.snapshot(agent.cell_id) != snapshot:
         return None
-    return seats._digest([entry, agent.cell_id, snapshot.epoch, snapshot.effective_revision, session])
+    return worker, seats._digest([entry, worker, agent.cell_id, snapshot.epoch, snapshot.effective_revision, session])
+
+
+def online(app, address):
+    active = live_entry(app, address)
+    return active[1] if active else None
 
 
 def _authority(route):
@@ -135,6 +147,30 @@ def manage(app, exchange, params, manager):
         version, choice = current(read)
         org, recipient = (choice.org, choice.address) if choice else (None, None)
     return {"ok": True, "items": [], "reception": {"version": version, "org": org, "recipient": recipient}}
+
+
+def publication(app, log, route, address):
+    """Answer a single verified peer without listing or naming any root."""
+    session = _verify(app, route, address)
+    roots = log.groups()
+    if len(roots) > 512:
+        raise PermissionError
+    versions = []
+    for root in roots:
+        read = log.read_status(root)
+        if read.pending:
+            raise PermissionError
+        version, choice = current(read)
+        if not choice or (choice.address, choice.org) != (address, route.org):
+            continue
+        if read.group_id or choice.authority != _authority(route):
+            continue
+        _owner(app, read, canonical_user_uri(app.owner))
+        _, join = _eligible(read, route, address)
+        versions.append((version, join))
+    if not versions:
+        raise PermissionError
+    return seats._digest([route.pin, seats.binding(route), session, address, sorted(versions)])
 
 
 def resolve(app, log, route, address, title):
