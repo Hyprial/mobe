@@ -364,10 +364,13 @@ def test_space_purge_resume_deletes_blob_after_release_interruption(
     space = runtime.facade.create_space("scratch")
     digest = runtime.blobs.put(space.space_id, b"orphan-on-crash", reason="test")
 
-    def interrupted(_digest):
-        raise OSError("simulated crash after ref release")
+    original = runtime.blobs.queue_reclaims
 
-    monkeypatch.setattr(runtime.blobs, "delete_if_unreferenced", interrupted)
+    def interrupted(space_id, digests):
+        original(space_id, digests)
+        raise OSError("simulated crash after the candidate and ref release commit")
+
+    monkeypatch.setattr(runtime.blobs, "queue_reclaims", interrupted)
     with pytest.raises(OrgFsError, match="space-purge-incomplete"):
         runtime.purge_space(space.space_id)
     intent = tmp_path / "state" / "orgfs" / "purge-intents" / f"{space.space_id}.json"

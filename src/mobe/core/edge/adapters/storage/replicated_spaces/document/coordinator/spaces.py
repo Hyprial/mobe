@@ -227,6 +227,7 @@ class StateSpaces:
         space.nodes["root"] = root
         space.members = {self.author: MemberInfo(space_id, self.author, "rw", self.author, created_at)}
         with self._lock:
+            self._space_lock(space_id)
             self._registries[space_id] = registry
             self._spaces[space_id] = space
             self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
@@ -272,6 +273,15 @@ class StateSpaces:
                 space.info
                 for space_id, space in self._spaces.items()
                 if space_id not in self._joining
+            )
+
+    def _local_member_modes(self, author: str) -> tuple[tuple[SpaceInfo, MemberMode], ...]:
+        """Read the replaced-as-a-unit membership projections for announcements."""
+        with self._lock:
+            return tuple(
+                (space.info, member.mode)
+                for space_id, space in self._spaces.items()
+                if space_id not in self._joining and (member := space.members.get(author)) is not None
             )
 
     def _space(self, space_id: str) -> _Space:
@@ -361,6 +371,7 @@ class StateSpaces:
             space = self._new_space(SpaceInfo(space_id, "", "", ""), registry)
             space.nodes["root"] = _Node("root", None, "", "dir")
             with self._lock:
+                self._space_lock(space_id)
                 self._detached_spaces.discard(space_id)
                 self._joining.add(space_id)
                 self._registries[space_id] = registry
@@ -429,10 +440,13 @@ class StateSpaces:
                     if self._spaces.get(space_id) is not space or space_id not in self._joining:
                         raise OrgFsError("unknown-space", {"spaceId": space_id})
                     self._joining.discard(space_id)
+                    self._refused_spaces.pop(space_id, None)
             finally:
                 with self._lock:
                     self._completing_joins.discard(space_id)
-            return space.info
+        if self._on_space_ready is not None:
+            self._on_space_ready()
+        return space.info
 
     def abandon_join(self, space_id: str, timeout: float = 5.0) -> bool:
         """Drop a temporary space and its directory (design §9 R5).
@@ -506,10 +520,15 @@ class StateSpaces:
                 abandon.done.set()
         return True
 
-    @_facade_locked
     def load_space(self, space_id: str) -> SpaceInfo:
         """Open a space from its store: meta and tree now, content on first use."""
+        info = self._load_space(space_id)
+        if self._on_space_ready is not None:
+            self._on_space_ready()
+        return info
 
+    @_facade_locked
+    def _load_space(self, space_id: str) -> SpaceInfo:
         existing = self._existing_space(space_id)
         if existing is not None:
             return existing.info
@@ -548,6 +567,8 @@ class StateSpaces:
         for node in space.nodes.values():
             if node.kind == "doc" and node.doc_id:
                 registry.mark(node.doc_id, None)
+        with self._lock:
+            self._refused_spaces.pop(space_id, None)
         return info
 
     def _refresh_members(self, space: _Space) -> None:
@@ -847,10 +868,15 @@ class StateSpaces:
             registry.rejected_updates + _gate_rejections(sync),
         )
 
+    @staticmethod
+    def _has_committed_tree_root(space: _Space) -> bool:
+        """A placeholder node is not a committed catalog root."""
+        return space.tree.row("root") is not None
+
     def _ensure_writable(self, space: _Space) -> None:
         """Refuse a local write before it changes anything, also when no node URI can be made."""
 
-        if space.tree.row("root") is None:
+        if not self._has_committed_tree_root(space):
             raise OrgFsError(
                 ORGFS_CONTENT_PENDING,
                 {"spaceId": space.info.space_id, "node": "id:root", "reason": "root-row-missing"},

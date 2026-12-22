@@ -253,6 +253,9 @@ class StateRemote:
                     and isinstance(row.get("doc_id"), str)
                     and row.get("doc_id") not in ("meta", "tree", "")
                 }))
+                self._record_removed_blobs({
+                    node.blob_hash for node_id, node in was.nodes.items() if node_id not in rows_after
+                })
         except BaseException:
             registry.suspect = True
             raise

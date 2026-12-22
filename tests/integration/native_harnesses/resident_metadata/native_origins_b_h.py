@@ -732,4 +732,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/composition/binding.py": ("resident", ("new-module: bind stored spaces within the transport room and announce them once (#1808)",)),
     "core/domain/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/state/reclaims.py": ("resident", ("new-module: reclaim OrgFS blobs against all local projections (#2103)",)),
 }

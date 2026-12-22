@@ -33,7 +33,10 @@ import re
 import sqlite3
 import tempfile
 import threading
+import time
 from typing import Any, Final, TypeAlias
+
+from mobe.kernel import fsync_directory
 
 
 ORGFS_BLOB_CHUNK_BYTES: Final[int] = 768_000
@@ -359,7 +362,10 @@ class BlobStore:
             )
             """
         )
+        self._db.execute("CREATE INDEX IF NOT EXISTS blob_refs_by_sha ON blob_refs(sha)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS blob_reclaims (sha TEXT PRIMARY KEY)")
         self._db.commit()
+        self._pending_reclaim_count = self._db.execute("SELECT COUNT(*) FROM blob_reclaims").fetchone()[0]
 
     def close(self) -> None:
         with self._db_lock:
@@ -494,14 +500,14 @@ class BlobStore:
                 )
             )
 
-    def release(self, space_id: str, digest: str) -> None:
-        """Release every reason held by one space without touching other spaces."""
+    def release(self, space_id: str, digest: str, *, keep_reason: str | None = None) -> None:
+        """Release a space's rows, optionally preserving an independent pin."""
 
         digest = _require_digest(digest)
         with self._db_lock, self._db:
             self._db.execute(
-                "DELETE FROM blob_refs WHERE spaceId = ? AND sha = ?",
-                (space_id, digest),
+                "DELETE FROM blob_refs WHERE spaceId = ? AND sha = ? AND pinnedReason IS NOT ?",
+                (space_id, digest, keep_reason),
             )
 
     def unpin(self, space_id: str, digest: str, reason: str) -> None:
@@ -516,23 +522,68 @@ class BlobStore:
                 (space_id, digest, reason),
             )
 
-    def delete_if_unreferenced(self, digest: str) -> bool:
-        """Delete immutable bytes only when no local space still references them."""
+    def pending_reclaim_count(self) -> int:
+        return self._pending_reclaim_count
 
-        digest = _require_digest(digest)
+    def queue_reclaims(self, space_id: str | None, digests: tuple[str, ...], reason: str | None = None) -> None:
+        """Durably queue candidates and, for a named space, release its rows."""
+        if not digests:
+            return
+        values = tuple((_require_digest(digest),) for digest in digests)
         with self._db_lock:
-            if (
-                self._db.execute(
+            self._db.execute("PRAGMA synchronous=FULL")
+            try:
+                with self._db:
+                    inserted = self._db.executemany("INSERT OR IGNORE INTO blob_reclaims VALUES (?)", values).rowcount
+                    if space_id is not None and reason is None:
+                        self._db.executemany(
+                            "DELETE FROM blob_refs WHERE spaceId = ? AND sha = ?",
+                            ((space_id, digest) for (digest,) in values),
+                        )
+                    elif space_id is not None:
+                        self._db.executemany(
+                            "DELETE FROM blob_refs WHERE spaceId = ? AND sha = ? AND pinnedReason = ?",
+                            ((space_id, digest, reason) for (digest,) in values),
+                        )
+                self._pending_reclaim_count += inserted
+            finally:
+                self._db.execute("PRAGMA synchronous=NORMAL")
+
+    def reclaim_candidates(self) -> tuple[str, ...]:
+        with self._db_lock:
+            return tuple(row[0] for row in self._db.execute("SELECT sha FROM blob_reclaims ORDER BY sha"))
+
+    def _unlink_reclaims(
+        self, unused: tuple[str, ...], deadline: float,
+    ) -> tuple[tuple[str, ...], set[Path]]:
+        """Process candidate bytes while the caller fences their projections."""
+        processed = []
+        directories = set()
+        with self._db_lock:
+            for digest in unused:
+                if time.monotonic() >= deadline:
+                    break
+                if not self._db.execute(
                     "SELECT 1 FROM blob_refs WHERE sha = ? LIMIT 1", (digest,)
-                ).fetchone()
-                is not None
-            ):
-                return False
-        try:
-            self._path(digest).unlink()
-        except FileNotFoundError:
-            pass
-        return True
+                ).fetchone():
+                    path = self._path(digest)
+                    path.unlink(missing_ok=True)
+                    directories.add(path.parent)
+                processed.append(digest)
+        return tuple(processed), directories
+
+    def _finish_reclaims(self, digests: tuple[str, ...], directories: set[Path]) -> None:
+        for directory in directories:
+            try:
+                fsync_directory(directory, require_directory_capability=True)
+            except FileNotFoundError:
+                continue
+        with self._db_lock:
+            with self._db:
+                removed = self._db.executemany(
+                    "DELETE FROM blob_reclaims WHERE sha = ?", ((digest,) for digest in digests),
+                ).rowcount
+            self._pending_reclaim_count -= removed
 
     def get_chunk(
         self,

@@ -39,6 +39,7 @@ from typing import Final, Literal, Protocol
 
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import Accepted, Pending, Rejected
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import ORGFS_PAGE_BYTES
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import SYNC_BLOB_REASON
 
 SYNC_SCHEMA_VERSION: Final[int] = 3
 SYNC_PROTOCOL: Final[int] = 3
@@ -46,7 +47,6 @@ SYNC_CONTENT_DOCUMENT_LIMIT: Final[int] = 128
 SYNC_INGRESS_CAPACITY: Final[int] = 128
 SYNC_ENVELOPE_BYTES: Final[int] = 2 * 1024 * 1024
 SYNC_MIN_PAGE_BYTES: Final[int] = 64 * 1024
-SYNC_BLOB_REASON: Final[str] = "sync"
 SYNC_BLOB_TTL_SECONDS: Final[float] = 600.0
 SYNC_BLOB_MAX_BYTES: Final[int] = 64 * 1024 * 1024
 SYNC_DOC_ID_MAX_LENGTH: Final[int] = 512

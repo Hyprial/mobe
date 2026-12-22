@@ -300,7 +300,14 @@ class RuntimeSpacePurge:
             creation = self._mesh_creations.get(space_id)
         if creation is not None and not creation.done.wait(5.0):
             raise TimeoutError("orgfs mesh creation did not detach")
-        if not self.facade.detach_space(space_id, timeout=5.0):
+        def save_node_digests() -> None:
+            digests = self.facade.retained_blob_digests(space_id)
+            if digests:
+                intent = self._read_space_purge_intent(space_id)
+                previous = () if intent is None else intent.cleanup_digests
+                self._write_space_purge_intent(space_id, "prepared", tuple(sorted(set(previous) | set(digests))))
+
+        if not self.facade.detach_space(space_id, timeout=5.0, before_drop=save_node_digests):
             raise TimeoutError("orgfs facade did not detach")
         with self._resource_lock:
             mesh = self._meshes.pop(space_id, None)
@@ -445,9 +452,7 @@ class RuntimeSpacePurge:
     ) -> None:
         for fence in fences:
             self._remove_fenced_tree(fence, space_id)
-        for digest in digests:
-            self.blobs.release(space_id, digest)
-            self.blobs.delete_if_unreferenced(digest)
+        self.blobs.queue_reclaims(space_id, digests)
 
     def _space_purge_readback(self, space_id: str) -> None:
         space_path, replica_path = self._space_storage_paths(space_id)
@@ -475,7 +480,15 @@ class RuntimeSpacePurge:
         fences = self._space_storage_fences(space_id)
         try:
             if intent_state.state != "detached":
+                with self.facade._lock:
+                    needs_load = (
+                        space_id not in self.facade._spaces
+                        and space_id not in self.facade._detached_spaces
+                    )
+                if needs_load and self._verified_deletion_target(fences[0], space_id):
+                    self.facade._load_space(space_id)
                 self._detach_space(space_id)
+                intent_state = self._read_space_purge_intent(space_id) or intent_state
             current_digests = {
                 digest
                 for _space, digest, _reason in self.blobs.references(space_id)
@@ -493,6 +506,7 @@ class RuntimeSpacePurge:
         intent.unlink(missing_ok=True)
         if intent.parent.is_dir():
             self._fsync_directory(intent.parent)
+        self._retry_blob_reclaims()
 
     def _resume_space_purges(self) -> None:
         for space_id in self._pending_space_purge_ids():

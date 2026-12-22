@@ -54,6 +54,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle imp
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge import RuntimeSpacePurge
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.reclaims import RuntimeBlobReclaims
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
@@ -89,6 +90,7 @@ class OrgFsRuntime(
     RuntimeCheckout,
     RuntimeSpacePurge,
     RuntimeMemberDeparture,
+    RuntimeBlobReclaims,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -202,8 +204,11 @@ class OrgFsRuntime(
         self._directory_capacity = self._directory_mailbox_capacity()
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
         self._member_departure_lock = Lock()
+        self._blob_reclaim_lock = Lock()
         self._resume_space_purges()
         self._resume_member_departures()
+        self._retry_blob_reclaims()
+        self.facade._on_space_ready = self._retry_blob_reclaims
 
     def admission_description(self, space_id: str, requester: str) -> bytes:
         """Read committed data for a requester authenticated by the control transport."""
