@@ -3,10 +3,10 @@
  * - The controller turns the provider port into `{model, actions}`. An action exists only when its port exists,
  *   so the view draws no control for an absent port; a call refused at runtime keeps the control and toasts
  *   through useNotifyUnavailable (§4.7).
- * - Both reads can register or start Magpie. A failed list must not retry via the directory.
+ * - Only an explicitly approved list may register or start Magpie. The directory always requires a running gateway.
  * - Each list read pairs with `api.catalog` when admitted, sharing an AbortController and generation sequence
  *   so `entries` and `catalog` commit atomically from the same generation. `model.catalog` is `undefined` when
- *   the port lacks `catalog`, `null` while pending or when catalog/list read fails, and the validated object on
+ *   the port lacks `catalog`, `null` for a list-only compatibility read or unavailable directory, and the validated object on
  *   success.
  * - `onSetEnabled` dispatches only for `provider` or `key` targets (never `account`) advertised by both the
  *   port (`methodAccess`) and the current `catalog` capabilities, on a non-stale running gateway with no active
@@ -37,12 +37,13 @@ import type { UserProviderCatalogResult, UserProviderSetEnabledParams, UserProvi
 import { useNotify, useNotifyUnavailable } from '../../../components/notifications';
 import {
   ProviderRequestError,
+  refusedReadParameter,
   type ProviderAccountsApi,
   type ProviderAction,
   type ProviderCredential,
   type ProviderEntry,
 } from './provider-accounts-api';
-import { failureCopy, gatewayRecovery, LOGIN_COPY, PAGE_COPY, refusalSubject } from './provider-copy';
+import { failureCopy, gatewayRecovery, LOGIN_COPY, PAGE_COPY, READ_PARAMETER_REFUSAL, refusalSubject } from './provider-copy';
 import {
   gatewayFromFailure,
   providerCapability,
@@ -176,9 +177,30 @@ function observeSwitchResult(
   return key.enabled === target.enabled ? 'matched' : 'unchanged';
 }
 
+type CheckedList = (
+  signal: AbortSignal,
+  request: (permission?: 'allow-start') => Promise<readonly ProviderEntry[]>,
+) => Promise<{ value: readonly ProviderEntry[]; listOnly: boolean } | null>;
+
+async function directoryRecovery(api: ProviderAccountsApi, listOnly: boolean, failure?: ProviderRequestError) {
+  const hint = '本次仅显示账号列表，请更新客户端和后台后再添加或修改账号。';
+  if (listOnly) return { title: '未读取服务商目录', hint, retry: PAGE_COPY.recheck };
+  if (!failure) return undefined;
+  if (refusedReadParameter(failure, 'user.provider.catalog')) {
+    return { title: READ_PARAMETER_REFUSAL, hint, retry: PAGE_COPY.recheck };
+  }
+  const recovery = await diagnoseGateway(api, failure);
+  return {
+    ...recovery,
+    title: '服务商目录读取失败',
+    hint: recovery ? `${recovery.title}。${recovery.hint}` : '当前仅可查看账号，请核对网关和访问权限后重新检查。',
+    retry: recovery?.retry ?? PAGE_COPY.recheck,
+  };
+}
+
 export function useProviderKeysController(
   api: ProviderAccountsApi,
-  beforeRead?: (signal: AbortSignal) => Promise<boolean>,
+  checkedList?: CheckedList,
 ): {
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
@@ -189,9 +211,9 @@ export function useProviderKeysController(
   const [entries, setEntries] = useState<readonly ProviderEntry[]>([]);
   const [catalogState, setCatalogState] = useState<{
     readonly api: ProviderAccountsApi;
-    readonly value: UserProviderCatalogResult | null;
+    readonly value: UserProviderCatalogResult | null | undefined;
     readonly recovery?: GatewayRecovery;
-  }>(() => ({ api, value: null }));
+  }>(() => ({ api, value: api.catalog ? null : undefined }));
   const [refreshing, setRefreshing] = useState(false);
   const [switchBusyState, setSwitchBusyState] = useState<{
     readonly api: ProviderAccountsApi;
@@ -206,9 +228,7 @@ export function useProviderKeysController(
   const switchBusyRef = useRef(false);
   const refreshingRef = useRef(false);
 
-  const currentCatalog: UserProviderCatalogResult | null | undefined = api.catalog
-    ? (catalogState.api === api ? catalogState.value : null)
-    : undefined;
+  const currentCatalog = catalogState.api === api ? catalogState.value : null;
   const recovery = catalogState.api === api ? catalogState.recovery : undefined;
   const isSwitchBusy = switchBusyState.api === api && switchBusyState.busy;
 
@@ -229,21 +249,27 @@ export function useProviderKeysController(
     const mine = ++sequence.current;
     refreshingRef.current = true;
     setRefreshing(true);
-    if (beforeRead && (!await beforeRead(controller.signal) || controller.signal.aborted)) return null;
-    return api.list(controller.signal).then(
-      async (next) => {
-        if (mine !== sequence.current) return null;
-        const catalogOutcome = api.catalog
+    const { signal } = controller;
+    const read = checkedList
+      ? checkedList(signal, permission => permission ? api.list(signal, permission) : api.list(signal))
+      : api.list(signal).then(value => ({ value, listOnly: false }));
+    return read.then(
+      async result => {
+        if (!result || signal.aborted || mine !== sequence.current) return null;
+        const { value: next, listOnly } = result;
+        const catalogOutcome = !listOnly && api.catalog
           ? await api.catalog(controller.signal).then(
               (value) => ({ ok: true as const, value }),
               (error: unknown) => ({ ok: false as const, failure: asFailure(error, 'catalog') }),
             )
           : null;
         if (mine !== sequence.current) return null;
-        const recovery = catalogOutcome && !catalogOutcome.ok ? await diagnoseGateway(api, catalogOutcome.failure) : undefined;
+        const recovery = await directoryRecovery(api, listOnly, catalogOutcome && !catalogOutcome.ok ? catalogOutcome.failure : undefined);
         if (mine !== sequence.current) return null;
         setEntries(next);
-        setCatalogState({ api, value: catalogOutcome?.ok ? catalogOutcome.value : null, recovery });
+        const value = catalogOutcome?.ok ? catalogOutcome.value : listOnly || api.catalog ? null : undefined;
+        if (value === null) setDialog(previous => previous?.kind === 'login' ? previous : null);
+        setCatalogState({ api, value, recovery });
         setGateway('running');
         setOutcomeUnknown(false);
         refreshingRef.current = false;
@@ -257,7 +283,8 @@ export function useProviderKeysController(
         const failure = asFailure(error, 'list');
         const recovery = await diagnoseGateway(api, failure);
         if (mine !== sequence.current) return null;
-        setCatalogState({ api, value: null, recovery });
+        setCatalogState({ api, value: api.catalog ? null : undefined, recovery });
+        setDialog(previous => previous?.kind === 'login' ? previous : null);
         refreshingRef.current = false;
         setRefreshing(false);
         setGateway(gatewayFromFailure(failure.code));
@@ -265,7 +292,7 @@ export function useProviderKeysController(
         return null;
       },
     );
-  }, [api, beforeRead, refused]);
+  }, [api, checkedList, refused]);
 
   useEffect(() => {
     void refresh();
@@ -279,7 +306,7 @@ export function useProviderKeysController(
   useEffect(() => {
     setDialog(null);
     setOutcomeUnknown(false);
-    setCatalogState({ api, value: null });
+    setCatalogState({ api, value: api.catalog ? null : undefined });
     switchBusyRef.current = false;
     setSwitchBusyState({ api, busy: false });
     return () => {
@@ -347,13 +374,13 @@ export function useProviderKeysController(
   }, [latchUnknown, refused]);
 
   const submitKey = useCallback((take: TakeSecret) => {
-    const raw = take();
     const importKey = api.importKey;
     if (!importKey || dialog?.kind !== 'add' || dialog.busy || gateway !== 'running' || outcomeUnknown) return;
     if (currentCatalog === null) {
       notifyUnavailable(refusalSubject('import-key'), { source: 'user.provider.catalog' });
       return;
     }
+    const raw = take();
     const provider = dialog.provider.trim();
     if (!validProviderName(provider)) {
       setDialog({ ...dialog, error: PAGE_COPY.badProviderName });
@@ -712,7 +739,7 @@ export function useProviderKeysController(
       canAdd: api.importKey !== undefined || api.beginLogin !== undefined,
       canImportKey: api.importKey !== undefined,
       canLogin: api.beginLogin !== undefined,
-      writable: gateway === 'running',
+      writable: gateway === 'running' && currentCatalog !== null,
       canRemove: api.removeCredential !== undefined,
     };
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);

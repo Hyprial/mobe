@@ -20,6 +20,11 @@ export function canOpenServices(canCall: (method: string) => boolean): boolean {
 
 function GatewaySummary({ model, actions }: ProviderKeysViewProps) {
   if (model.gateway === 'loading') return <p role="status">正在读取本机模型账号…</p>;
+  if (model.recovery) return <>
+    {model.gateway === 'running' && <p>本机 Magpie · 已配置 {model.providers.length} 个服务商的本机模型账号</p>}
+    <p role="alert">{model.recovery.title}。{model.recovery.hint}
+      <Button size="compact" variant="text" onClick={actions.onRefresh}>{model.recovery.retry}</Button></p>
+  </>;
   if (model.gateway !== 'running') return <p role="status">本机模型账号状态未确认。
     <Button size="compact" variant="text" onClick={actions.onRefresh}>重新读取</Button></p>;
   return <p>本机 Magpie · 已配置 {model.providers.length} 个服务商的本机模型账号</p>;

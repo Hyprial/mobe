@@ -47,16 +47,15 @@ export function ModelPicker({ harness, current, read, tools, onPick, onConfigure
   const [models, setModels] = useState<Model[] | null>();
   const [failure, setFailure] = useState('');
   const [partial, setPartial] = useState(false);
-  const { check, pending } = useGatewayConsent(tools, harness);
+  const { read: checkedRead, pending } = useGatewayConsent(tools, harness);
   useEffect(() => {
     if (!read || !open) return;
     setModels(undefined);
     const controller = new AbortController();
     const { signal } = controller;
-    check(signal).then(async allowed => {
-      if (!allowed || signal.aborted) return;
-      const result = await read(harness, signal);
-      if (signal.aborted) return;
+    checkedRead(signal, permission => permission ? read(harness, signal, permission) : read(harness, signal)).then(outcome => {
+      if (!outcome || signal.aborted) return;
+      const result = outcome.value;
       const valid = validChoices(result?.models, harness);
       setFailure(valid ? '' : INVALID_CATALOG);
       setPartial(valid && result.partial === true);
@@ -67,7 +66,7 @@ export function ModelPicker({ harness, current, read, tools, onPick, onConfigure
       setModels(null);
     });
     return () => controller.abort();
-  }, [read, open, harness, attempt, check]);
+  }, [read, open, harness, attempt, checkedRead]);
 
   const close = () => {
     setOpen(false);

@@ -9,7 +9,7 @@ const REASONS: Readonly<Record<string, string>> = {
   'gateway-timeout': '模型网关未及时响应',
   'gateway-response': '模型网关的应答无法识别',
   'gateway-offline': '模型网关没有运行',
-  'gateway-identity': '本机模型网关的身份核对失败',
+  'gateway-identity': '本机模型网关的身份核对失败，请核对本机 Magpie 实例和当前系统用户后手动重试',
   'gateway-discovery': '找不到本机模型网关',
   'gateway-address': '本机模型网关的地址无效',
   'directory-invalid': '模型网关返回的目录格式无法识别',

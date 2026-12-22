@@ -133,6 +133,20 @@ def examples(action, params, result):
             ),
         ),
     ]
+    if action in ("list", "catalog", "models"):
+        cases.append(MethodExample(
+            "offline", "domain-error", "An automatic read cannot start a stopped gateway.",
+            {**params, "connectOnly": True},
+            error=MethodExampleError(
+                ipc_errors.SERVICE_UNAVAILABLE, "Model account service unavailable.",
+                {"reason": "gateway-offline"},
+            ),
+        ))
+    if action == "list":
+        cases.append(MethodExample(
+            "connected", "success", "Read accounts from the running gateway.",
+            {"connectOnly": True}, result=result,
+        ))
     if action == "tools.inspect":
         cases.append(MethodExample(
             "magpie-unregistered", "success", "Magpie is installed without a user service.",
@@ -155,6 +169,11 @@ def examples(action, params, result):
             cases.append(MethodExample(
                 harness, "success", "Read models after gateway consent.", {"harness": harness},
                 result=result,
+            ))
+        for harness in ("codex", "claude", "pi", "jev"):
+            cases.append(MethodExample(
+                f"connected-{harness}", "success", "Read models from the running gateway.",
+                {"harness": harness, "connectOnly": True}, result=result,
             ))
     cases.append(
         MethodExample(
@@ -195,6 +214,10 @@ def examples(action, params, result):
                 },
             )
         )
+        cases.append(MethodExample(
+            "connected-directory", "success", "Read the directory from the running gateway.",
+            {"includeDirectory": True, "connectOnly": True}, result=cases[-1].result,
+        ))
     if action == "login":
         cases.append(
             MethodExample(

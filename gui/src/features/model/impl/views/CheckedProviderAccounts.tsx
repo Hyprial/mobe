@@ -21,8 +21,8 @@ export function CheckedProviderAccounts(props: ReadProps) {
 }
 
 function Accounts({ api, intent, showTool, children }: ReadProps) {
-  const { check, pending } = useGatewayConsent(api.tools);
-  const { model, actions } = useProviderKeysController(api, check);
+  const { read, pending } = useGatewayConsent(api.tools);
+  const { model, actions } = useProviderKeysController(api, read);
   if (pending) return <>
     {intent}
     <GatewayConsent pending={pending} showTool={!!showTool} />

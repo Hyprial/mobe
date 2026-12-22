@@ -14080,6 +14080,21 @@
     "params": {}
    },
    {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true
+    }
+   },
+   {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
      "code": "LOCAL_OPERATOR_REQUIRED",
@@ -14094,6 +14109,113 @@
     "kind": "success",
     "name": "directory",
     "params": {
+     "includeDirectory": true
+    },
+    "result": {
+     "capabilities": [
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": true,
+       "canSetEnabled": true,
+       "keys": [
+        {
+         "canRemove": true,
+         "canSetEnabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      },
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": false,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": false,
+         "canSetEnabled": false,
+         "keyId": "managed-key-id"
+        }
+       ],
+       "provider": "example-managed"
+      }
+     ],
+     "choices": [
+      {
+       "kind": "api-key",
+       "label": "Example API",
+       "provider": "example"
+      },
+      {
+       "kind": "subscription",
+       "label": "Example Subscription",
+       "provider": "example-sub"
+      }
+     ],
+     "directory": {
+      "groups": [
+       {
+        "id": "group/work",
+        "name": "Work"
+       }
+      ],
+      "presets": [
+       {
+        "added": true,
+        "category": "vendor",
+        "icon": "deepseek-color",
+        "name": "Example API",
+        "provider": "example"
+       }
+      ],
+      "providers": [
+       {
+        "canEditModels": true,
+        "fallback": [
+         "group/work"
+        ],
+        "hasKey": true,
+        "mode": "selected",
+        "models": [
+         {
+          "context": 8192,
+          "efforts": [
+           "low",
+           "high"
+          ],
+          "id": "demo",
+          "imageOverride": false,
+          "images": false,
+          "name": "Demo",
+          "on": true,
+          "selectedEfforts": [
+           "low",
+           "high"
+          ]
+         }
+        ],
+        "name": "Example API",
+        "provider": "example",
+        "ready": true,
+        "revision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+        "selected": [
+         "demo"
+        ],
+        "subscription": false,
+        "unlisted": false
+       }
+      ]
+     }
+    }
+   },
+   {
+    "description": "Read the directory from the running gateway.",
+    "kind": "success",
+    "name": "connected-directory",
+    "params": {
+     "connectOnly": true,
      "includeDirectory": true
     },
     "result": {
@@ -14267,6 +14389,45 @@
     "kind": "domain-error",
     "name": "unavailable",
     "params": {}
+   },
+   {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true
+    }
+   },
+   {
+    "description": "Read accounts from the running gateway.",
+    "kind": "success",
+    "name": "connected",
+    "params": {
+     "connectOnly": true
+    },
+    "result": {
+     "providers": [
+      {
+       "accounts": [],
+       "enabled": true,
+       "icon": "deepseek-color",
+       "keys": [
+        {
+         "enabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      }
+     ]
+    }
    },
    {
     "description": "Only an admitted local operator may access accounts.",
@@ -14696,6 +14857,22 @@
     }
    },
    {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true,
+     "harness": "pi"
+    }
+   },
+   {
     "description": "Malformed directory rows were skipped.",
     "kind": "success",
     "name": "partial",
@@ -14754,6 +14931,114 @@
     "name": "claude",
     "params": {
      "harness": "claude"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-codex",
+    "params": {
+     "connectOnly": true,
+     "harness": "codex"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-claude",
+    "params": {
+     "connectOnly": true,
+     "harness": "claude"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-pi",
+    "params": {
+     "connectOnly": true,
+     "harness": "pi"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-jev",
+    "params": {
+     "connectOnly": true,
+     "harness": "jev"
     },
     "result": {
      "models": [
@@ -93315,6 +93600,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "includeDirectory": {
       "type": "boolean"
      }
@@ -93777,6 +94066,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "provider": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
       "type": "string"
@@ -94826,6 +95119,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "harness": {
       "enum": [
        "claude",

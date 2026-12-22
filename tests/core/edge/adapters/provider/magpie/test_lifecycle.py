@@ -58,10 +58,11 @@ def test_unsupported_platform_has_no_manager_io(monkeypatch, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_admin_rejects_mismatched_receipt_before_key_creation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("connect_only", [True, False])
+def test_admin_rejects_mismatched_receipt_before_key_creation(tmp_path, monkeypatch, connect_only):
     provider = MagpieProvider(tmp_path)
     monkeypatch.setattr(
-        provider, "ready", lambda: (SimpleNamespace(url="http://127.0.0.1:1"), ())
+        service, "_online", lambda: (SimpleNamespace(url="http://127.0.0.1:1"), ())
     )
     monkeypatch.setattr(
         admin,
@@ -72,12 +73,13 @@ def test_admin_rejects_mismatched_receipt_before_key_creation(tmp_path, monkeypa
         admin, "command", lambda *args, **kwargs: pytest.fail("unexpected key command")
     )
     with pytest.raises(ModelProviderError, match="gateway_identity"):
-        MagpieManagement(provider).ensure_admin()
+        MagpieManagement(provider).open_session(connect_only=connect_only)
     assert not (tmp_path / "admin.json").exists()
 
 
+@pytest.mark.parametrize("connect_only", [True, False])
 def test_concurrent_admin_reuses_pending_creation_after_unknown_result(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, connect_only
 ):
     keys = {}
     grants = []
@@ -94,7 +96,7 @@ def test_concurrent_admin_reuses_pending_creation_after_unknown_result(
         url="http://127.0.0.1:13579", get=request, verify=lambda: None
     )
     monkeypatch.setattr(admin, "discover", lambda *, require_receipt: gateway)
-    monkeypatch.setattr(provider, "ready", lambda: (gateway, ()))
+    monkeypatch.setattr(service, "_online", lambda: (gateway, ()))
 
     def run(*args, input_value=b""):
         argv.append(args)
@@ -113,13 +115,23 @@ def test_concurrent_admin_reuses_pending_creation_after_unknown_result(
         return b""
 
     monkeypatch.setattr(admin, "command", run)
+    monkeypatch.setattr(service, "command", lambda *_: pytest.fail("unexpected service command"))
+    monkeypatch.setattr(service, "locked", lambda *_: pytest.fail("unexpected service lock"))
     management = MagpieManagement(provider)
+
+    def initialize():
+        if connect_only:
+            management.open_session(connect_only=True)
+        else:
+            management.ensure_admin()
+
     with pytest.raises(ModelProviderError, match="service_unavailable"):
-        management.ensure_admin()
+        initialize()
     record = tmp_path / "admin.json"
     assert json.loads(record.read_bytes())["phase"] == "pending"
     with ThreadPoolExecutor(2) as pool:
-        list(pool.map(lambda _: management.ensure_admin(), range(2)))
+        list(pool.map(lambda _: initialize(), range(2)))
     assert json.loads(record.read_bytes())["phase"] == "active"
     assert len(secret) == len(grants) == 1
+    assert all(args[0] == "gateway-key" for args in argv)
     assert secret[0] not in repr(argv)

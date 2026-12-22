@@ -85,6 +85,14 @@ export class ProviderRequestError extends Error {
   }
 }
 
+class ReadParameterRefusal extends ProviderRequestError {}
+
+export function refusedReadParameter(error: unknown, method: string): boolean {
+  if (error instanceof ReadParameterRefusal) return error.method === method;
+  return error instanceof DomainError && error.code === 'INVALID_ARGUMENT' && error.dispatch === 'not-dispatched'
+    && error.responseMethod === method && error.diagnostics.method === method && error.diagnostics.status === 400;
+}
+
 export interface ImportKeyInput {
   readonly provider: string;
   readonly secret: string;
@@ -94,7 +102,7 @@ export interface ImportKeyInput {
 export interface ProviderAccountsApi {
   readonly tools?: Pick<GeneratedClient['user']['provider']['tools'], 'inspect'>
     & Partial<Omit<GeneratedClient['user']['provider']['tools'], 'inspect'>>;
-  readonly list: (signal?: AbortSignal) => Promise<readonly ProviderEntry[]>;
+  readonly list: (signal?: AbortSignal, permission?: 'allow-start') => Promise<readonly ProviderEntry[]>;
   readonly catalog?: (signal?: AbortSignal) => Promise<UserProviderCatalogResult>;
   readonly importKey?: (input: ImportKeyInput) => Promise<void>;
   readonly beginLogin?: (provider: string) => Promise<LoginFlow>;
@@ -312,6 +320,9 @@ async function call<T>(action: ProviderAction, method: string, run: () => Promis
   } catch (error) {
     if (error instanceof ProviderRequestError) throw error;
     if (error instanceof ClientError) {
+      if ((action === 'list' || action === 'catalog') && refusedReadParameter(error, method)) {
+        throw new ReadParameterRefusal(error.code, action, error.dispatch, method);
+      }
       const reason = error instanceof DomainError && isRecord(error.data) ? error.data.reason : undefined;
       throw new ProviderRequestError(error.code, action, error.dispatch, method, reason);
     }
@@ -335,8 +346,9 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   const api: {
     -readonly [K in keyof ProviderAccountsApi]: ProviderAccountsApi[K];
   } = {
-    list: (signal) => call('list', 'user.provider.list', async () => {
-      const result: unknown = await provider.list({}, signal ? { signal } : undefined);
+    list: (signal, permission) => call('list', 'user.provider.list', async () => {
+      const result: unknown = await provider.list(permission === 'allow-start' ? {} : { connectOnly: true },
+        signal ? { signal } : undefined);
       if (!isRecord(result) || !Array.isArray(result.providers)) throw invalid('list', 'user.provider.list', false);
       const entries = result.providers.map(toEntry);
       if (entries.includes(null)) throw invalid('list', 'user.provider.list', false);
@@ -353,7 +365,7 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   if (can('user.provider.catalog', provider.catalog)) {
     const readCatalog = provider.catalog;
     api.catalog = (signal) => call('catalog', 'user.provider.catalog', async () => {
-      const parsed = toCatalog(await readCatalog({ includeDirectory: true }, signal ? { signal } : undefined));
+      const parsed = toCatalog(await readCatalog({ includeDirectory: true, connectOnly: true }, signal ? { signal } : undefined));
       if (!parsed) throw invalid('catalog', 'user.provider.catalog', false);
       return parsed;
     });

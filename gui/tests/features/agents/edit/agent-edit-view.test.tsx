@@ -10,7 +10,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { DomainError, TransportError } from '../../../../src/client';
+import { DomainError, HttpTransport, TransportError } from '../../../../src/client';
+import { createGeneratedClient } from '../../../../src/client/generated';
+import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import { ShellLayoutContext } from '../../../../src/components/shell';
 import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
 import {
@@ -267,6 +269,50 @@ describe('AgentEditView', () => {
     fireEvent.click(screen.getByRole('button', { name: '发布' }));
     expect(onPublish).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
+  });
+
+  it('asks once on a confirmed old model request refusal and preserves the selected harness', async () => {
+    const sent: unknown[] = [];
+    const client = createGeneratedClient(new HttpTransport({
+      baseUrl: 'http://127.0.0.1:47831/', token: 'test',
+      fetch: async (_input, init) => {
+        const params = JSON.parse(String(init?.body));
+        sent.push(params);
+        const receipt = { schemaVersion: 1, method: 'user.provider.models', requestId: 'req' };
+        if (params.connectOnly) return Response.json({ ...receipt, ok: false, code: 'INVALID_ARGUMENT',
+          dispatch: 'not-dispatched', message: 'private diagnostic' }, { status: 400 });
+        return Response.json({ ...receipt, ok: true, dispatch: 'dispatched',
+          result: { models: [{ kind: 'group', id: 'group/one', name: 'One' }] } });
+      },
+    }));
+    const { readModelChoices } = createAgentPorts({ client, methodAccess: () => ({ available: true }) }).model;
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({ tool, service: 'running', state: 'installed' }));
+    const onSetModel = vi.fn();
+    const onPublish = vi.fn();
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel, onPublish, readModelChoices, providerTools: { inspect } })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    const open = () => fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    const approval = () => dialog.findByRole('button', { name: '允许并读取模型' });
+    const strict = { harness: 'codex', connectOnly: true };
+    open();
+    const stale = await approval();
+    expect(document.body).toHaveTextContent('后台未接受这次读取参数，请核对客户端与后台版本');
+    expect(document.body).not.toHaveTextContent('private diagnostic');
+    expect(sent).toEqual([strict]);
+    fireEvent.keyDown(stale, { key: 'Escape' });
+    fireEvent.click(stale);
+    open();
+    const allow = await approval();
+    expect(sent).toEqual([strict, strict]);
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+    expect(await dialog.findByText('group/one')).toBeVisible();
+    expect(sent).toEqual([strict, strict, { harness: 'codex' }]);
+    expect(onSetModel).not.toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
   });
 
   it('checks Codex and Magpie before a model read that may register the service, and drops consent on close', async () => {
