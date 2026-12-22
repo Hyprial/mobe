@@ -66,8 +66,9 @@ probe="$(cat "$U3_ROOT/probe-path.txt")"
 
 /bin/cp "$probe" "$U3_ROOT/probe-driver"
 /bin/chmod 700 "$U3_ROOT/probe-driver"
-"$U3_ROOT/probe-driver" --list --ignored >"$U3_ROOT/probe-list.txt" 2>&1 || true
-count="$(/usr/bin/grep -c 'app_update::runner_probe::hosted_runner_swaps_a_real_bundle' "$U3_ROOT/probe-list.txt" || true)"
+"$U3_ROOT/probe-driver" --list --ignored --format terse >"$U3_ROOT/probe-list.txt" 2>&1 ||
+    fail "the driver could not list ignored tests"
+count="$(/usr/bin/grep -Fxc 'app_update::runner_probe::hosted_runner_swaps_a_real_bundle: test' "$U3_ROOT/probe-list.txt" || true)"
 lines="$(/usr/bin/grep -c . "$U3_ROOT/probe-list.txt" || true)"
 [ "$count" = 1 ] || fail "the probe test is not exactly one ignored test of the driver: found=${count:-0} lines=${lines:-0}"
 [ "$lines" = 1 ] || fail "the driver lists more than the probe test as ignored: lines=$lines"

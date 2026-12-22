@@ -6,10 +6,10 @@
 mod lock;
 #[cfg(test)]
 mod lock_tests;
-mod state;
-mod system;
 #[cfg(test)]
 mod runner_probe;
+mod state;
+mod system;
 #[cfg(test)]
 mod tests;
 
