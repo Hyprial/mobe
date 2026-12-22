@@ -53,6 +53,8 @@ impl PartialEq<&TransportConfig> for TransportConfig {
 }
 
 impl TransportConfig {
+    pub const DEFAULT_LEASE_MS: u64 = 30_000;
+    pub const DEFAULT_CONNECT_RETRY_MAX_MS: u64 = 8_000;
     pub const DEFAULT_LOCK_WAIT_SECONDS: f64 = 30.0;
     pub const DEFAULT_PUT_SLOW_SECONDS: f64 = 5.0;
     pub const DEFAULT_CALLBACK_QUEUE_CAPACITY: usize = 4096;
@@ -65,10 +67,10 @@ impl Default for TransportConfig {
             listen: Vec::new(),
             connect: Vec::new(),
             mode: "peer".to_owned(),
-            lease_ms: 30_000,
+            lease_ms: Self::DEFAULT_LEASE_MS,
             keep_alive: 4,
             connect_retry_initial_ms: 500,
-            connect_retry_max_ms: 8_000,
+            connect_retry_max_ms: Self::DEFAULT_CONNECT_RETRY_MAX_MS,
             connect_retry_multiplier: 2.0,
             multicast_enabled: false,
             gossip_enabled: false,

@@ -14,11 +14,14 @@ from .api import (
     TransportSession,
     TransportTimeout,
 )
+from .defaults import DEFAULT_CONNECT_RETRY_MAX_MS, DEFAULT_LEASE_MS
 from .keys import AGENT_TELEPORT_OPS, KeySpace
 from .presence import ActorOnlineTransition, PresenceProjection
 
 __all__ = [
     "AGENT_TELEPORT_OPS",
+    "DEFAULT_CONNECT_RETRY_MAX_MS",
+    "DEFAULT_LEASE_MS",
     "ActorOnlineTransition",
     "NativeTransport",
     "KeySpace",
