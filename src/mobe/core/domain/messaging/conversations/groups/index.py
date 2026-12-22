@@ -34,6 +34,8 @@
 # - A group's lock is borrowed under ``guard`` and given back in ``finally``;
 #   it is dropped only while nobody holds or waits for it, so two readers of
 #   one group never get two locks.  Nobody waits for it while holding ``guard``.
+#   The count holds for exceptions while the lock is taken and used, not for
+#   an interruption injected between two bytecodes of ``borrow`` and ``try``.
 """One incrementally refreshed record per group, shared by every reader."""
 
 from __future__ import annotations

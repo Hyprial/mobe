@@ -27,7 +27,7 @@ import pytest
 
 from mobe.core.app.composition.cells import CellSpaces
 from mobe.core.domain.messaging.conversations.groups.index import GroupView
-from mobe.core.domain.messaging.interface import GroupEntry, ordered
+from mobe.core.domain.messaging.interface import GroupEntry, GroupLog, RecordUnavailable, has_seat, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import append_blocks, block_path, update_blocks
 from mobe.core.runtime.ports import DocumentChanges
 from mobe.kernel import mint_group_id
@@ -371,15 +371,17 @@ class Reopened(DocumentChanges):
         return self.inner.read_blocks_since(space_id, path, cursor)
 
 
-def _joining(pair: Pair, cid: str, extra: Any = None) -> Iterator[Any]:
-    """A home of the same owner on another device, holding group *cid*, replicated but not joined yet."""
+def _joining(pair: Pair, cid: str | None, extra: Any = None) -> Iterator[Any]:
+    """A home of the same owner on another device, holding group *cid* or none, replicated but not joined yet."""
 
     fs = pair.fs
     other = Node(fs.author, "node-z")
     home = CellSpaces(other.fs).private_space(fs.author).space_id
     other.fs.mkdir(home, "conversations")
-    rows = [*pair.share.log.read_status(pair.share.cid).entries, *([extra] if extra else [])]
-    append_blocks(other.fs, home, cid, {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows})
+    if cid is not None:
+        rows = [*pair.share.log.read_status(pair.share.cid).entries, *([extra] if extra else [])]
+        lines = {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows}
+        append_blocks(other.fs, home, cid, lines)
     fs.begin_join(home)
     Cluster(home, [other, SimpleNamespace(fs=fs, node_id="node-y")]).settle()
     yield SimpleNamespace(home=home, cid=cid, extra=extra)
@@ -391,6 +393,13 @@ def device(pair: Pair) -> Iterator[Any]:
     """A home of the same owner on another device, holding its own seated group."""
 
     yield from _joining(pair, mint_group_id())
+
+
+@pytest.fixture
+def empty_device(pair: Pair) -> Iterator[Any]:
+    """A home of the same owner on another device, without any group."""
+
+    yield from _joining(pair, None)
 
 
 @pytest.fixture
@@ -489,3 +498,88 @@ def test_retiring_a_group_keeps_the_lock_a_reader_already_took(pair: Pair) -> No
     feed.give_back(cid)
     pair.wake(301, compare="none")
     assert cid not in feed.refreshing
+
+
+def _escaped_seat(pair: Pair) -> str:
+    """A group without a seat, warmed; then its seat row arrives with the key escaped."""
+
+    rows = pair.share.log.read_status(pair.share.cid).entries
+    seat = next(row for row in rows if row.system and row.system.seat)
+    cid = mint_group_id()
+    lines = {row.entry_id: replace(row, conversation_id=cid).to_line().rstrip() for row in rows if row is not seat}
+    update_blocks(pair.fs, pair.share.space_id, cid, lambda values: values.update(lines))
+    pair.wake(5, compare="none")
+    line = replace(seat, conversation_id=cid).to_line().rstrip().replace('"seat"', '"\\u0073eat"')
+    update_blocks(pair.fs, pair.share.space_id, cid, lambda values: values.update({seat.entry_id: line}))
+    assert has_seat(pair.share.log.read_status(cid)) and not pair.share.log.indexed().read(cid).shared
+    return cid
+
+
+def _at_the_check(pair: Pair, during: Any) -> None:
+    """Wake up to the check; *during* runs once, right after the check's listing."""
+
+    listed, done = GroupView.groups, []
+
+    def groups(view: Any) -> Any:
+        found = listed(view)
+        if not done:
+            done.append(True)
+            during()
+        return found
+
+    checked = pair.share.first.checked
+    while pair.share.clock[0] + 5 < checked + 300:
+        pair.wake(5, compare="none")
+    pair.share.patch.setattr(GroupView, "groups", groups)
+    pair.wake(5, compare="none")
+    pair.share.patch.setattr(GroupView, "groups", listed)
+    assert done and pair.share.first.checked > checked
+
+
+def _join(pair: Pair, device: Any, notice: bool = True) -> None:
+    deliver = pair.fs._deliver_all
+    if not notice:
+        pair.share.patch.setattr(pair.fs, "_deliver_all", lambda *_args: None)
+    pair.share.elsewhere(lambda: pair.fs.complete_join(device.home))
+    pair.share.patch.setattr(pair.fs, "_deliver_all", deliver)
+
+
+def test_a_join_during_the_check_does_not_delay_a_repair(pair: Pair, empty_device: Any) -> None:
+    cid = _escaped_seat(pair)
+    _at_the_check(pair, lambda: _join(pair, empty_device))
+    assert cid in pair.share.second.current()
+
+
+def test_a_failed_home_lookup_during_a_repair_is_a_failed_check(pair: Pair, empty_device: Any) -> None:
+    cid = _escaped_seat(pair)
+    real, failing = GroupLog.indexed, []
+
+    def indexed(log: Any) -> Any:
+        if failing:
+            failing.clear()
+            raise RecordUnavailable("the lookup failed on purpose")
+        return real(log)
+
+    pair.share.patch.setattr(GroupLog, "indexed", indexed)
+    _at_the_check(pair, lambda: (_join(pair, empty_device), failing.append(True)))
+    pair.wake(5, compare="none")
+    assert cid in pair.share.second.current()
+    assert pair.share.count(FAILED) == 1
+
+
+@pytest.mark.parametrize("notice", [True, False])
+def test_a_join_after_a_confirmed_repair_keeps_the_miss(pair: Pair, empty_device: Any, notice: bool) -> None:
+    cid = _escaped_seat(pair)
+    exchange_, armed = pair.share.first, []
+    keep = exchange_._keep
+
+    def kept(group: str, record: Any) -> None:
+        keep(group, record)
+        if armed and group == cid:
+            armed.clear()
+            _join(pair, empty_device, notice)
+
+    pair.share.patch.setattr(exchange_, "_keep", kept)
+    _at_the_check(pair, lambda: armed.append(True))
+    assert cid in pair.share.second.current()
+    assert [fields["groupId"] for fields in pair.share.fields(MISSED)] == [cid]

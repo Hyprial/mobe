@@ -12,9 +12,14 @@
 #   It also sets which groups are shared: a listed group takes the record it
 #   verified, an unlisted one stops without a withdraw, as the old share did.
 #   A difference is a miss only when no notice since the last wake names it.
-#   A notice for everything, or homes that changed while the check ran (a join
-#   confirmed during it), make every difference concurrent: the full read then
-#   saw other homes than the view, and the next wake reads the new ones.
+# - A repair never waits for the reason of a difference: a current record that
+#   differs from the full read is rebuilt at once.  The homes, looked up at
+#   that moment, decide only whether it counts: unchanged, a confirmed miss;
+#   changed (a join confirmed during the check), repaired and not counted.  A
+#   confirmed miss stays confirmed; only a notice naming the group clears it.
+#   A failed lookup is a failure of that group's check.  At the end a notice
+#   for everything or changed homes clear only the other differences, those of
+#   the shared set; a failed lookup there is logged and clears them too.
 # - A short read failure keeps the resend of the record in hand.  A group the
 #   check cannot read is not sent from that wake on, so the peer's view lapses
 #   as with the old share; only a whole read that succeeds lets it out again.
@@ -301,10 +306,9 @@ class GroupExchange:
                 record = view.read(cid)
                 read = self.local().read_status(cid)
                 if view.is_current(cid, record) and (read if has_seat(read) else None) != record.read:
-                    if self._homes_changed(view):
-                        continue
                     record = view.rebuild(cid)
-                    missed.add(cid)
+                    if not self._homes_changed(view):
+                        missed.add(cid)
                 current = self.shared.get(cid)
                 if cid not in self.due and current is not record.read and current != record.read:
                     unsure.add(cid)
@@ -318,19 +322,19 @@ class GroupExchange:
                               errorType=type(error).__name__,
                               sinceGoodCheckSeconds=int(time.monotonic() - self.good.get(cid, self.started)))
         _mark, racing = view.changed(self.mark)
-        if racing is None or self._homes_changed(view):
-            missed = set()
-        else:
-            missed = (missed | unsure) - racing
+        try:
+            moved = self._homes_changed(view)
+        except FAILURES as error:
+            self.app._log("warn", "conversations", "group.share_check_failed", errorType=type(error).__name__)
+            moved = True
+        if racing is not None:
+            missed = (missed | (set() if moved else unsure)) - racing
         for cid in sorted(missed):
             self.app._log("warn", "conversations", "group.share_missed_change", groupId=cid)
         return True
 
     def _homes_changed(self, view):
-        try:
-            return self.local().indexed().spaces != view.spaces
-        except FAILURES:
-            return True
+        return self.local().indexed().spaces != view.spaces
 
     def _sync_group(self, route, pin, identity, cid, read):
         key = (cid, pin)
