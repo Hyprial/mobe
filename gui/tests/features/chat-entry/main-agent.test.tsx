@@ -367,6 +367,65 @@ describe('main Agent conversation', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it.each(['list', 'cell'])('does not show a composer or suggestions while the first %s read is pending', async delayed => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const { capabilities, agentsList, send } = setup(async () => {
+      if (delayed === 'list') await pending;
+      return [mainRow({ lastHarness: null }), workerRow];
+    }, { deliverable: true }, async () => {
+      if (delayed === 'cell') await pending;
+      return NO_KIND;
+    });
+    renderChat(capabilities, { targetUri: MAIN });
+    await waitFor(() => expect(document.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'empty'));
+    expect(agentsList).toHaveBeenCalled();
+    if (delayed === 'cell') expect(capabilities.agents!.cellGet).toHaveBeenCalled();
+    expect(screen.getByText('正在读取 Agent 状态…')).toBeVisible();
+    expect(screen.queryByText(/发第一条消息/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
+    expect(screen.queryByText('为 mobe 接入 AI')).toBeNull();
+    await act(async () => { finish(); });
+    expect(await screen.findByText('为 mobe 接入 AI')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('lets another identified Agent accept a draft while the main Agent cell is pending', async () => {
+    let finish!: (cell: Cell) => void;
+    const pending = new Promise<Cell>(resolve => { finish = resolve; });
+    const { capabilities, send } = setup(async () => [mainRow({ lastHarness: null }), workerRow], null, () => pending);
+    renderChat(capabilities, { conversationId: DOC_WORKER });
+    const box = await screen.findByRole('textbox', { name: '发消息' });
+    expect(capabilities.agents!.cellGet).toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '给 Worker 的草稿' } });
+    await act(async () => { finish(NO_KIND); });
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('给 Worker 的草稿');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps a direct message to a person editable while the Agent list is pending', async () => {
+    let finish!: (rows: Row[]) => void;
+    const pending = new Promise<Row[]>(resolve => { finish = resolve; });
+    const { capabilities, agentsList, send } = setup(() => pending);
+    const peer = 'user:u.ou_bbbbbbbbbbbbbbbb';
+    renderChat({
+      ...capabilities,
+      chatSession: { actor: 'user:u.ou_aaaaaaaaaaaaaaaa', generation: 'one' },
+      chatTargets: async kind => kind === 'user' ? [{
+        targetKind: 'user', actor: peer, targetUri: peer, deliverable: true, orgs: ['paper'], status: 'unknown',
+      }] : [],
+    }, { targetUri: peer });
+    const box = await screen.findByRole('textbox', { name: '发消息' });
+    expect(agentsList).toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '下周见' } });
+    await act(async () => { finish([mainRow({ lastHarness: null })]); });
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('下周见');
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('ignores a delayed unconfigured cell after the directory has reported a previously used Agent', async () => {
     let current = mainRow({ lastHarness: null });
     let finish!: (value: Cell) => void;

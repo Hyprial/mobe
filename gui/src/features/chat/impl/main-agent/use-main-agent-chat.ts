@@ -1,9 +1,8 @@
 /**
  * Decision record (main-agent line S3a, 2026-12-20; journey A1, plan decision 9):
  * - Applies to a direct conversation whose peer is the main Agent (by address or agent id), whichever entry opened
- *   it, once the shared `agent.list` read has identified the main Agent. Every other conversation is returned
- *   unchanged. While that read is pending or failed the slot shows a read error and opens nothing (lead ruling
- *   2026-12-20); a conversation reached another way in that window behaves as an ordinary Agent conversation.
+ *   it. On first open, hold input and suggestions in a direct Agent chat until the directory identifies the
+ *   main Agent. Only that Agent then waits for its configuration. People and groups never wait for these reads.
  * - The #1451 contact quick action stays local: in the identified main Agent conversation, text matching the
  *   contact-draft heading is not sent to the main Agent; it opens the contact picker, which stages the confirmed
  *   direct-message draft exactly as before. Other text is an ordinary message to the main Agent. On hand-off the
@@ -101,6 +100,16 @@ export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, contro
   const subject = chat.model.subject;
   const target = subject?.kind === 'direct' ? snapshot?.activeTargetId : null;
   const panelAgent = subject?.kind === 'direct' && subject.panel?.kind === 'agent' ? subject.panel.agentId : null;
+  if (main.status === 'loading' && subject?.kind === 'direct' && subject.avatar.kind === 'agent'
+      && (!main.target || isMainTarget(main.target, target, panelAgent)) && chat.model.composer.capability === 'ready') {
+    return {
+      ...chat,
+      model: { ...chat.model, suggestions: [], composer: {
+        ...chat.model.composer, capability: 'readonly', readonlyReason: '正在读取 Agent 状态…',
+      } },
+      actions: { ...chat.actions, onSend: undefined },
+    };
+  }
   const agent = main.status === 'ready' && isMainTarget(main.agent, target, panelAgent) ? main.agent : null;
   const routed = main.status === 'ready' && !subject && isMainTarget(main.agent, routeTarget) ? main.agent : null;
   if (routed) return { ...chat, mainAgent: unopened(routed, editAvailable ? navigate : undefined, main.retry) };
