@@ -189,3 +189,44 @@ def test_a_block_comes_from_the_node_that_serves_it_while_another_refuses(asking
     with pytest.raises(SyncError) as refused:
         sync.fetch_blob("node-b", digest)
     assert refused.value.code == code
+
+
+def _answers(*codes: str) -> Any:
+    """Refuse with each code in turn, then with the last one forever."""
+
+    queue = list(codes)
+
+    def holder(key: str, payload: bytes) -> list[Any]:
+        code = queue.pop(0) if len(queue) > 1 else queue[0]
+        return _refuse(code, [])(key, payload)
+
+    return holder
+
+
+def _held(asking: Serving, space: str) -> bool:
+    return asking.runtime._meshes[space].schedule_sync_from("node-b") is False  # noqa: SLF001
+
+
+def test_an_old_absence_does_not_end_a_later_pause_for_busy(asking: Serving) -> None:
+    space = asking.space("team")
+    sync = asking.runtime._meshes[space]  # noqa: SLF001
+    asking.wire.on_query = _answers("no-holder-online")
+    with pytest.raises(SyncError):
+        sync.sync_from("node-b")
+    assert sync._supplier_sync_local_health.failure_count("node-b") == 0  # noqa: SLF001
+    asking.wire.on_query = _answers("busy")
+    _pull_until_settled(asking, space)
+    assert _held(asking, space)
+    asking.runtime._apply_announce("node-b", {"spaces": [{"spaceId": space}]})  # noqa: SLF001
+    assert _held(asking, space)
+    assert sync._supplier_sync_local_health.failure_count("node-b") >= FAILURES  # noqa: SLF001
+
+
+@pytest.mark.parametrize("later", ["busy", "unavailable"])
+def test_a_pause_that_began_with_absence_but_now_has_another_cause_stays(asking: Serving, later: str) -> None:
+    space = asking.space("team")
+    asking.wire.on_query = _answers("no-holder-online", later)
+    _pull_until_settled(asking, space)
+    assert _held(asking, space)
+    asking.runtime._apply_announce("node-b", {"spaces": [{"spaceId": space}]})  # noqa: SLF001
+    assert _held(asking, space)

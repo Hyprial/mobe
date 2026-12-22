@@ -272,7 +272,6 @@ class SyncPullMixin:
             raise SyncError("invalid-argument", str(exc), reason="invalid-reply", **metrics) from exc
         if isinstance(reply, SyncFailure):
             if reply.code == "no-holder-online":
-                self._note_not_held(supplier)
                 raise SyncError("unknown-space", reply.message, reason=reply.code, **metrics)
             raise SyncError(reply.code, reply.message, reason=reply.code, **metrics)
         accepted, dependency, incomplete, awaiting_authority = self._apply_reply(reply, supplier)

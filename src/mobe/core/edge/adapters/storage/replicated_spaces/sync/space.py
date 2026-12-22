@@ -72,6 +72,11 @@
 #   when the join asks it (``asks_by_itself=False``).  It schedules no round
 #   of its own, so nothing is asked after the join stopped; the joined space's
 #   own sync fetches what one round left.
+# - #1833 O2a, lead ruling r2 item 5: an announce that lists the space ends a
+#   peer's pause only while its cause is still "this peer lacks the space":
+#   the last failure counted against the peer for this space was that absence
+#   and nothing was counted since (``_absent`` keeps the count it reached).
+#   Any other failure counted later replaces the cause.
 """StateSpaceSync: the protocol 3 SpaceSync implementation for one space."""
 
 from __future__ import annotations
@@ -185,7 +190,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._sync_dropped = 0
         self._supplier_sync_health = supplier_health
         self._supplier_sync_local_health = SupplierSyncHealth()
-        self._not_held: set[str] = set()
+        self._absent: dict[str, int] = {}
         self._supplier_sync_held_until_total = 0
         self._observations: dict[str, PeerObservation] = {}
         self._pull_backs: dict[str, tuple[bytes, bytes]] = {}
@@ -298,18 +303,26 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         except Exception:  # noqa: BLE001 - an unresolvable owner fails closed
             return False
 
-    def _note_not_held(self, peer: str) -> None:
-        with self._worker_lock:
-            self._not_held.add(peer)
+    def _record_supplier_sync_failure(
+        self, supplier: str, reason: str, *, shared: bool = True, probe_token: int | None = None,
+    ) -> bool:
+        held = super()._record_supplier_sync_failure(supplier, reason, shared=shared, probe_token=probe_token)
+        if not shared:
+            count = self._supplier_sync_local_health.failure_count(supplier)
+            with self._worker_lock:
+                if reason == "unknown-space":
+                    self._absent[supplier] = count
+                else:
+                    self._absent.pop(supplier, None)
+        return held
 
     def holder_announced(self, peer: str) -> None:
-        """End the pause of a peer that answered it lacks this space and now lists it."""
+        """End the pause of a peer whose current cause is that it lacked this space."""
 
         with self._worker_lock:
-            if peer not in self._not_held:
-                return
-            self._not_held.discard(peer)
-        self._supplier_sync_local_health.forget(peer)
+            count = self._absent.pop(peer, None)
+        if count is not None and count == self._supplier_sync_local_health.failure_count(peer):
+            self._supplier_sync_local_health.forget(peer)
 
     def schedule_sync_from(self, peer: str) -> bool:
         if not self._asks_by_itself or not peer or peer == self.node_id or self._closed or not self._member_node(peer):
