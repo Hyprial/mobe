@@ -37,7 +37,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from http.cookiejar import DefaultCookiePolicy
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -46,6 +46,7 @@ import httpx
 from fastapi import Request, Response, WebSocket
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import connect as connect_websocket
 from websockets.exceptions import WebSocketException
 
@@ -169,7 +170,7 @@ class LiveUpstream:
         try:
             url = self._target(path, raw_query(socket.scope)).replace("http://", "ws://", 1)
         except HostFailure:
-            await socket.close(code=CLOSE_POLICY)
+            await close_websocket(socket, CLOSE_POLICY)
             return
         try:
             async with self._connect(
@@ -181,8 +182,8 @@ class LiveUpstream:
             ) as remote:
                 await socket.accept(subprotocol=remote.subprotocol)
                 await self._pump(remote, socket)
-        except (WebSocketException, OSError, TimeoutError):
-            await _close(socket, CLOSE_INTERNAL)
+        except (WebSocketException, WebSocketDisconnect, OSError, TimeoutError):
+            await close_websocket(socket, CLOSE_INTERNAL)
 
     async def _pump(self, remote: Any, socket: WebSocket) -> None:
         down = asyncio.create_task(_downstream(remote, socket))
@@ -193,7 +194,7 @@ class LiveUpstream:
                 task.result()
             if down in done:
                 code = remote.close_code
-                await _close(socket, CLOSE_NORMAL if code is None or code == 1005 else CLOSE_INTERNAL if code in UNSENDABLE_CLOSE_CODES else code)
+                await close_websocket(socket, CLOSE_NORMAL if code is None or code == 1005 else CLOSE_INTERNAL if code in UNSENDABLE_CLOSE_CODES else code)
         finally:
             down.cancel()
             up.cancel()
@@ -257,14 +258,15 @@ async def _upstream(remote: Any, socket: WebSocket) -> None:
         payload = message.get("text")
         if payload is None:
             payload = message.get("bytes")
+        if payload is None:
+            continue
         try:
             await remote.send(payload)
         except WebSocketException:
             return
 
 
-async def _close(socket: WebSocket, code: int) -> None:
-    try:
+async def close_websocket(socket: WebSocket, code: int) -> None:
+    """Close the browser side; a connection that is already gone needs no answer."""
+    with suppress(WebSocketDisconnect, RuntimeError, OSError):
         await socket.close(code=code)
-    except (RuntimeError, OSError):
-        return

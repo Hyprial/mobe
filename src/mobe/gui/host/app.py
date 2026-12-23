@@ -56,7 +56,7 @@ from .upstream import UpstreamClient
 from .streams import StreamReply
 from .web.devtools import DOCS_ASSETS_PREFIX, DOCS_PATH, SCHEMA_PATH, DevTools, is_tool_path
 from .web.launch import LaunchFiles
-from .web.live import CLOSE_INTERNAL, CLOSE_POLICY, LiveUpstream
+from .web.live import CLOSE_INTERNAL, CLOSE_POLICY, LiveUpstream, close_websocket
 
 REQUEST_PREFIX = "/daemon/request"
 METHOD_NAME = re.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")
@@ -146,7 +146,7 @@ class _Admission:
         except HostFailure as failure:
             if websocket:
                 if not closed:
-                    await WebSocket(scope, receive, send).close(code=CLOSE_POLICY)
+                    await close_websocket(WebSocket(scope, receive, send), CLOSE_POLICY)
             elif not started:
                 if failure.status != 404 and failure.method is None:
                     failure = failure.but(method=_method_label(raw_path))
@@ -155,7 +155,7 @@ class _Admission:
             with suppress(Exception):
                 LOG.error("GUI host request failed")
             if websocket and not closed:
-                await WebSocket(scope, receive, send).close(code=CLOSE_INTERNAL)
+                await close_websocket(WebSocket(scope, receive, send), CLOSE_INTERNAL)
             elif not started and not websocket:
                 failure = _internal_failure().but(method=_method_label(raw_path))
                 await _request_failure(scope, failure)(scope, receive, track)
@@ -225,7 +225,7 @@ class HostApp:
     async def _websocket(self, socket: WebSocket) -> None:
         path = raw_target_path(socket.scope)
         if self.live is None or self._live_resource_denied(path):
-            await socket.close(code=CLOSE_POLICY)
+            await close_websocket(socket, CLOSE_POLICY)
             return
         await self.live.relay_websocket(socket, path)
 

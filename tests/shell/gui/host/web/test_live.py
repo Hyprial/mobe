@@ -463,6 +463,63 @@ def test_a_browser_disconnect_closes_the_upstream_socket() -> None:
     assert asyncio.run(main())
 
 
+class LostSocket(Socket):
+    """A browser connection whose transport fails from the given message type on."""
+
+    def __init__(self, fails_from: str, **options: Any) -> None:
+        super().__init__(**options)
+        self.fails_from = fails_from
+        self.lost = False
+
+    async def send(self, message: dict[str, Any]) -> None:
+        self.lost |= message["type"] == self.fails_from
+        if self.lost:
+            raise OSError("the browser connection is gone")
+        await super().send(message)
+
+
+@pytest.mark.parametrize("closing", ["browser-send", "dev-server-close"])
+def test_a_connection_lost_while_relaying_ends_quietly(closing: str, caplog: pytest.LogCaptureFixture) -> None:
+    async def main() -> bool:
+        async with DevServer() as dev:
+            socket = LostSocket("websocket.send" if closing == "browser-send" else "websocket.close")
+            task = await run_socket(dev, socket)
+            await socket.frame()
+            await socket.incoming.put({"type": "websocket.receive", "text": "hello" if closing == "browser-send" else "close-me"})
+            await asyncio.wait_for(task, 5)
+            return socket.lost
+
+    assert asyncio.run(main())
+    assert "GUI host request failed" not in caplog.text
+
+
+@pytest.mark.parametrize("options", [{"origin": "http://evil.example:4173"}, {}], ids=["admission", "no-live-upstream"])
+def test_a_refused_upgrade_on_a_lost_connection_ends_quietly(options: dict[str, Any], caplog: pytest.LogCaptureFixture) -> None:
+    async def main() -> bool:
+        socket = LostSocket("websocket.close", **options)
+        await asyncio.wait_for(await run_socket(None, socket), 5)
+        return socket.lost
+
+    assert asyncio.run(main())
+    assert "GUI host request failed" not in caplog.text
+
+
+def test_an_empty_frame_is_skipped_and_the_relay_continues() -> None:
+    async def main() -> dict[str, Any]:
+        async with DevServer() as dev:
+            socket = Socket()
+            task = await run_socket(dev, socket)
+            await socket.frame()
+            await socket.incoming.put({"type": "websocket.receive", "text": None, "bytes": None})
+            await socket.incoming.put({"type": "websocket.receive", "text": "after"})
+            echoed = await socket.frame()
+            await socket.incoming.put({"type": "websocket.disconnect", "code": 1001})
+            await asyncio.wait_for(task, 5)
+            return echoed
+
+    assert asyncio.run(main()) == {"type": "websocket.send", "text": "after"}
+
+
 def test_an_unreachable_dev_server_closes_the_upgrade_before_accept(monkeypatch: pytest.MonkeyPatch) -> None:
     async def main() -> dict[str, Any]:
         async with DevServer() as dev:
