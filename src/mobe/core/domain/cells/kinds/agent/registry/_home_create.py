@@ -246,6 +246,7 @@ class _RegistryHomeCreateMixin:
             if existing is not None:
                 if not command.reuse_existing:
                     self._raise_agent_exists(existing)
+                self._refuse_planned_names(existing.actor)
                 return self.prepare_existing_home(existing)
             agent = Agent.minted(
                 actor=name,
