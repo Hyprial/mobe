@@ -14,10 +14,12 @@ test is what happens to the process.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import textwrap
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,10 +34,17 @@ from mobe.core.app.bootstrap.exit_independence import (
     release_exit_guards_for_logout,
 )
 
+from mobe.core.app.application.shutdown import _ShutdownMixin
+from mobe.kernel import Logger
+
 _EXIT_CODE_STUCK = 75
 
 
-def _program(*, source: str, wedge: bool, close: str, tail: str) -> str:
+def _program(
+    *, source: str, wedge: bool, close: str, tail: str,
+    owns: bool = False, unless: bool = True, failure: str = "startup",
+) -> str:
+    close = close.replace("\n", "\n" + " " * 16)
     return textwrap.dedent(
         f"""
         import os, queue, sys, threading, time
@@ -44,15 +53,18 @@ def _program(*, source: str, wedge: bool, close: str, tail: str) -> str:
         import mobe.core.app.application.shutdown as shutdown
         from mobe.core.app.application.startup import _StartupMixin
         from mobe.core.app.application.shutdown import _ShutdownMixin
+        from mobe.core.app.operations.adapter_removal import service as removals
+        from mobe.core.domain.cells.kinds.org import interface as org
 
+        removals.recover_removals = org.start_org_request_mailbox_worker_for_app = lambda *_: None
         startup.TEARDOWN_BUDGETED_SECONDS = 1.0
         shutdown._EXIT_BACKSTOP_SECONDS = 1.5
         if {wedge!r}:
             threading.Thread(target=queue.Queue().get, name="unjoinable").start()
 
         class Stub(_StartupMixin, _ShutdownMixin):
-            _owns_process_exit = False
-            _exit_unless_logout = True
+            _owns_process_exit = {owns!r}
+            _exit_unless_logout = {unless!r}
             _lock_stream = None
             _home_guard = SimpleNamespace(claim=lambda: None, close=lambda _t: True)
             node_id = "exit-modes"
@@ -60,12 +72,29 @@ def _program(*, source: str, wedge: bool, close: str, tail: str) -> str:
             state_dir = None
             _harnesses = None
             _agent_session_domains = None
+            _usage_cache = None
+            _restore_error = None
+            _autoupdate = SimpleNamespace(start=lambda: None)
+            stop_event = threading.Event()
             def _acquire_lock(self):
-                raise RuntimeError("synthetic")
+                if {failure!r} == "startup":
+                    raise RuntimeError("synthetic startup error")
+            def _noop(self, *args): pass
+            _migrate_logs_at_startup = _start_runtime = _start_database_health = _noop
+            _start_service_connect = _start_server = _start_mobile_admission = _noop
+            _write_pid_file = _start_restore_thread = _noop
+            def _startup_step(self, operation, phase): return operation()
+            def _serve(self):
+                if {failure!r} == "serve":
+                    raise RuntimeError("synthetic serving error")
+                self._request_stop({source!r})
             def _log(self, *a, **k): pass
-            def _log_trace(self, *a, **k): pass
-            def _close(self):
+            def _log_trace(self, level, event, **fields):
+                if event.startswith("daemon.close."):
+                    print(event, fields.get("resource"), flush=True)
+            def _close(self, *, final=False):
                 {close}
+                return ()
 
         stub = Stub()
         stub.stop_policy.note({source!r})
@@ -128,6 +157,137 @@ def test_a_pure_logout_returns_to_the_caller_and_releases_the_guards() -> None:
         "the exit backstop stayed armed after a logout returned to the loop"
     )
     assert "Thread 0x" not in result.stderr, "the stall dump fired after a logout"
+
+
+@pytest.mark.parametrize(
+    ("owns", "unless", "source", "expected_final", "returns"),
+    [
+        (True, False, "auth-logout", True, False),
+        (False, False, "signal", False, True),
+        (False, True, "auth-logout", False, True),
+        (False, True, "signal", True, False),
+    ],
+)
+def test_run_selects_close_mode_from_process_exit_ownership(
+    owns: bool,
+    unless: bool,
+    source: str,
+    expected_final: bool,
+    returns: bool,
+) -> None:
+    result = _run(
+        _program(
+            source=source,
+            wedge=False,
+            close="print(f'FINAL={final}', flush=True)",
+            tail="pass",
+            owns=owns,
+            unless=unless,
+        ),
+        timeout=20,
+    )
+
+    assert result is not None
+    assert f"FINAL={expected_final}" in result.stdout
+    assert ("RETURNED" in result.stdout) is returns
+
+
+@pytest.mark.parametrize("retry_raises", [False, True])
+def test_run_finishes_an_overridden_logout_in_final_mode(retry_raises: bool) -> None:
+    close = (
+        "print(f'FINAL={final}', flush=True)\n"
+        "if not final:\n"
+        "    self.stop_policy.note('signal')\n"
+        f"    if {retry_raises}:\n"
+        "        raise RuntimeError('retry stopped early')"
+    )
+    result = _run(_program(source="auth-logout", wedge=False, close=close, tail="pass"), timeout=20)
+
+    assert result is not None
+    assert [line for line in result.stdout.splitlines() if line.startswith("FINAL=")] == [
+        "FINAL=False", "FINAL=True",
+    ]
+    assert result.returncode == 1
+
+
+@pytest.mark.parametrize("source", ["ipc-shutdown", "signal", "auth-logout"])
+def test_deliberate_stop_reports_incomplete_close_without_failing_exit(source: str) -> None:
+    close = "print(f'FINAL={final}', flush=True)\nraise OSError('close failure')"
+    result = _run(_program(source=source, wedge=False, close=close, tail="pass", failure=""), timeout=20)
+
+    assert result is not None
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "daemon.close.failed shutdown" in result.stdout
+    assert "daemon.close.incomplete" in result.stdout
+    assert "FINAL=True" in result.stdout
+    assert ("FINAL=False" in result.stdout) is (source == "auth-logout")
+    assert "RETURNED" not in result.stdout
+
+
+@pytest.mark.parametrize("source", ["ipc-shutdown", "signal"])
+def test_deliberate_stop_during_logout_finishes_final_close(source: str) -> None:
+    close = (
+        "print(f'FINAL={final}', flush=True)\n"
+        "if not final:\n"
+        f"    self._request_stop({source!r})\n"
+        "raise OSError('close failure')"
+    )
+    result = _run(_program(source="auth-logout", wedge=False, close=close, tail="pass", failure=""), timeout=20)
+
+    assert result is not None
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert [line for line in result.stdout.splitlines() if line.startswith("FINAL=")] == [
+        "FINAL=False", "FINAL=True",
+    ]
+    assert result.stdout.count("daemon.close.failed shutdown") == 2
+    assert "daemon.close.incomplete" in result.stdout
+
+
+def test_a_tail_failure_is_also_reported_for_a_deliberate_stop() -> None:
+    result = _run(
+        _program(source="signal", wedge=False, close="self._home_guard.close = lambda _t: False", tail="pass", failure=""),
+        timeout=20,
+    )
+
+    assert result is not None
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "daemon.close.failed home-lease" in result.stdout
+    assert "daemon.close.incomplete" in result.stdout
+
+
+def test_shutdown_tail_records_failures_after_the_async_logger_closes(tmp_path, actor_host) -> None:
+    logger = Logger.daemon(tmp_path, name="closed-writer", asynchronous=True, actor_host=actor_host)
+    logger.info("test.before_close")
+    assert logger.close(timeout=5)
+
+    def fail_home_lease() -> None:
+        raise RuntimeError("home lease still held")
+
+    app = SimpleNamespace(
+        node_id="closed-writer", _logger=logger,
+        _log_trace=logger.log, _close_home_lease=fail_home_lease,
+        _restore_signal_handlers=lambda _handlers: None,
+    )
+    errors = _ShutdownMixin._finish_shutdown_and_leave(app, None, owned=False)
+
+    assert len(errors) == 1
+    records = [json.loads(line) for line in logger.path.read_text().splitlines()]
+    by_event = {record["event"]: record for record in records}
+    assert by_event["daemon.close.failed"]["resource"] == "home-lease"
+    assert by_event["daemon.close.incomplete"]["detail"] == "close incomplete"
+    assert by_event["daemon.exiting"]["owned"] is False
+
+
+@pytest.mark.parametrize(("source", "failure"), [("home-ownership-lost", ""), ("signal", "serve"), ("ipc-shutdown", "startup")])
+def test_unwanted_exit_remains_nonzero(source: str, failure: str) -> None:
+    result = _run(
+        _program(source=source, wedge=False, close="raise OSError('close failure')", tail="pass", failure=failure),
+        timeout=20,
+    )
+
+    assert result is not None
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "daemon.close.failed shutdown" in result.stdout
 
 
 def test_a_logout_whose_teardown_hangs_is_forced_out_like_a_final_stop() -> None:

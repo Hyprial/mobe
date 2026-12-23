@@ -303,4 +303,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/restore_light.py": ("resident", ("new-module: restore-light IPC MethodSpecs and producer bindings",)),
     "daemon/impl/request_catalog/worker_relay/__init__.py": ("resident", ("new-module: worker relay producer binding",)),
     "daemon/impl/request_catalog/worker_relay/declaration.py": ("resident", ("new-module: worker relay declaration and inner error schemas",)),
+    "daemon/impl/processes/orphan/collection.py": ("resident", ("split: bounded orphan process collection",)),
+    "daemon/impl/processes/orphan/diagnostics.py": ("resident", ("split: orphan custody projection diagnostics",)),
+    "daemon/impl/processes/orphan/final_cleanup.py": ("resident", ("split: identity-fenced final orphan process cleanup",)),
 }
