@@ -5610,6 +5610,6 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-497 加入组织的名册读取测试偶发少读一次
 
-- 现象与影响。2026-12-23，[#2110 第 2 组测试](https://github.com/Hyprial/mobe/actions/runs/51245584488/job/158292257838)中，`test_join_roster.py` 的 `test_unreadable_roster_fails_closed_until_deadline[failed-in-join]` 只观察到 `[0.0]`，预期为 `[0.0, 1.0]`。目前只在测试中观察到，未发现误准入。
+- 现象与影响。2026-12-23，#2110 第 2 组测试（CI 运行 51245584488，任务 158292257838）中，`test_join_roster.py` 的 `test_unreadable_roster_fails_closed_until_deadline[failed-in-join]` 只观察到 `[0.0]`，预期为 `[0.0, 1.0]`。目前只在测试中观察到，未发现误准入。
 - 对照。在 macOS 上，`5fde87fdc`、`fb4b11ad9`、`27d7a40ab` 正常运行该文件都通过 10 项。在隔离实验中，仅将第三次加入延迟 400 毫秒，超过该次剩余的 250 毫秒，三个版本均在第二次读取前超时，复现相同断言。原 CI 失败时的实际耗时未知。
 - 规避与决定。待测。单独复跑 `tests/daemon/orgfs/runtime_state/gate/test_join_roster.py`，若再现则记录逐次加入耗时和错误。由 jjkysy 跟踪。暂时保留原时限和断言，待确认 CI 触发条件。
