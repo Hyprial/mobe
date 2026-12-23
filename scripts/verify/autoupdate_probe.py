@@ -8,19 +8,20 @@
 # - Never invokes `mobe daemon upgrade`, `upgrade run`, `upgrade apply`,
 #   `trigger()`, or `mobe config set autoUpgrade`: the default-on script
 #   install behavior and the daemon's own calendar scheduler are under test.
-# - Time offset: computes a POSIX TZ offset for the daemon process only so its
-#   local time starts about two minutes before 15:17, proves in the same
-#   environment that Python's datetime.now() moved, and falls back to shifting
-#   the throwaway runner's system clock (restored on exit) if TZ did not move
-#   datetime.now().
+# - File-only observation while updating: from daemon start until
+#   autoupdate-last.json is written by this run, observes only files on disk so
+#   running `mobe` cannot lock files being replaced on Windows. Once
+#   autoupdate-last.json appears, polls `mobe` at most once every 10 seconds.
+# - Checks `nextRunAt` right after start (must be 15:17 of the same local day,
+#   else VOID) and re-reads SHA256SUMS at the end (if the target moved mid-run,
+#   VOID with both versions).
 # - Second target: set CANDIDATE_DL_BASE (loopback http:// URL) or
 #   CANDIDATE_WHEEL_DIR (directory containing a candidate stable wheel, served
 #   over loopback HTTP) at the top of this file or via CLI flags to repeat the
 #   probe against a final release candidate on the stable track.
-# - Public output discipline: never prints environment variables, projects only
-#   explicitly named fields of every JSON answer, reduces daemon.jsonl to event
-#   names, times, versions and error codes before uploading on failure, and
-#   refuses to stage any failure log that matches a token pattern.
+# - Public output discipline: never prints environment variables, raw stdout or
+#   stderr, local paths, or raw/redacted log files; records only named fields
+#   and allow-listed event summaries on failure.
 """End-to-end probe verifying 0.5.6.2 scheduled auto-update on Linux and Windows."""
 
 from __future__ import annotations
@@ -55,13 +56,17 @@ CANDIDATE_WHEEL_DIR: str | None = None
 BASELINE_TAG = "v0.5.6.2"
 BASELINE_VERSION = "0.5.6.2"
 WAIT_TIMEOUT_SECONDS = 12 * 60.0
-POLL_INTERVAL_SECONDS = 3.0
+FILE_POLL_INTERVAL_SECONDS = 3.0
+CLI_POLL_INTERVAL_SECONDS = 10.0
 RECONCILE_GRACE_SECONDS = 15.0
 MANIFEST_TIMEOUT_SECONDS = 120.0
 INSTALL_TIMEOUT_SECONDS = 600.0
 COMMAND_TIMEOUT_SECONDS = 120.0
 TARGET_LOCAL_HOUR = 15
 TARGET_LOCAL_MINUTE = 15
+MAX_DAEMON_EVENTS = 200
+MAX_FREE_TEXT_CHARS = 200
+TIMEOUT_EXIT_CODE = 124
 
 _PROXY_VARS = (
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -72,34 +77,12 @@ _SYSTEMD_PROBE_VARS = (
 )
 _DIGEST_RE = re.compile(r"[0-9a-fA-F]{64}")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
-_DAEMON_LOG_FIELDS = (
-    "ts", "level", "component", "event", "trigger", "phase",
-    "version", "installedVersion", "resolvedVersion", "targetVersion",
-    "currentVersion", "availableVersion",
-    "code", "errorCode", "errorType", "exitCode",
-    "pid", "epoch",
-)
-_EXCEPTION_LINE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)\b")
-_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("github_token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
-    ("aws_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("api_key", re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])")),
-    ("jwt", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])")),
-    (
-        "bearer",
-        re.compile(
-            r"\b(?:authorization\s*[:=]\s*bearer\s+|bearer\s+)(?!\[REDACTED)(?!refresh|expired|invalid|unauthorized|missing|required|failed|error)[^\s,;\"']{8,}",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "named_secret",
-        re.compile(
-            r"[\"']?[a-z0-9_-]*(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|private[_-]?key|password|passwd)[\"']?\s*[:=]\s*[\"']?(?!\[REDACTED)[^\s,;\"']{8,}",
-            re.IGNORECASE,
-        ),
-    ),
-)
+_URL_RE = re.compile(r"\b(?:https?|wss?|file)://[^\s<>\"'`]+", re.IGNORECASE)
+_WIN_PATH_RE = re.compile(r"(?:[A-Za-z]:\\|\\\\)[^\s\"'`,;()<>]+")
+_POSIX_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])/(?:[A-Za-z0-9._~@+-]+/)+[A-Za-z0-9._~@+-]*")
+_DAEMON_EVENT_FIELDS = ("ts", "level", "event", "trigger", "reason", "exitCode", "errorType", "code", "version")
+_AUTOUPDATE_LOG_FIELDS = ("ok", "code", "track", "resolvedVersion", "upgraded", "restartRequired")
+_DAEMON_EVENT_KEYWORDS = ("start", "stop", "restart", "error", "fail")
 
 
 @dataclass(frozen=True)
@@ -111,6 +94,16 @@ class TargetWheel:
     version: str
     name: str
     sha256: str
+
+
+@dataclass(frozen=True)
+class CmdResult:
+    """Bounded subprocess outcome that never lets TimeoutExpired escape."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
 
 
 @dataclass
@@ -133,73 +126,75 @@ def _clean_base_env() -> dict[str, str]:
     return env
 
 
+def _sanitize_free_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(_POSIX_PATH_RE.sub("<path>", _WIN_PATH_RE.sub("<path>", _URL_RE.sub("<url>", value))).split())
+    return cleaned[:MAX_FREE_TEXT_CHARS] if cleaned else None
+
+
 def _pick_scalars(source: Any, keys: tuple[str, ...]) -> dict[str, Any]:
     if not isinstance(source, dict):
         return {}
     return {k: source[k] for k in keys if k in source and (source[k] is None or isinstance(source[k], (bool, int, float, str)))}
 
 
-def _project_or_rc(payload: dict[str, Any] | None, rc: int, keys: tuple[str, ...]) -> dict[str, Any]:
-    return _pick_scalars(payload, keys) if isinstance(payload, dict) else {"ok": False, "returncode": rc}
-
-
-def _project_version(payload: dict[str, Any] | None, rc: int) -> dict[str, Any]:
-    return _project_or_rc(payload, rc, ("ok", "packageVersion", "localVersion", "installKind", "track", "registry", "code"))
-
-
-def _project_config_set(payload: dict[str, Any] | None, rc: int) -> dict[str, Any]:
-    return _project_or_rc(payload, rc, ("ok", "key", "value", "code"))
-
-
-def _project_init(payload: dict[str, Any] | None, rc: int) -> dict[str, Any]:
+def _project_or_rc(payload: dict[str, Any] | None, res: CmdResult, keys: tuple[str, ...]) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        return {"ok": False, "returncode": rc}
+        return {"ok": False, "returncode": res.returncode, "timedOut": res.timed_out}
+    out = _pick_scalars(payload, keys)
+    if (err := _sanitize_free_text(payload.get("error"))) is not None:
+        out["error"] = err
+    return out
+
+
+def _project_version(payload: dict[str, Any] | None, res: CmdResult) -> dict[str, Any]:
+    return _project_or_rc(payload, res, ("ok", "packageVersion", "localVersion", "installKind", "track", "code"))
+
+
+def _project_config_set(payload: dict[str, Any] | None, res: CmdResult) -> dict[str, Any]:
+    return _project_or_rc(payload, res, ("ok", "key", "value", "code"))
+
+
+def _project_init(payload: dict[str, Any] | None, res: CmdResult) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {"ok": False, "returncode": res.returncode, "timedOut": res.timed_out}
     source = payload["daemon"] if isinstance(payload.get("daemon"), dict) else payload
-    out = {**_pick_scalars(payload, ("ok", "code")), **_pick_scalars(source, ("running", "pid", "epoch", "version", "phase"))}
+    out = {**_project_or_rc(payload, res, ("ok", "code")), **_pick_scalars(source, ("running", "pid", "epoch", "version", "phase"))}
     if isinstance(payload.get("service"), dict):
         out["service"] = _pick_scalars(payload["service"], ("ok", "skipped", "platform", "installed", "loaded", "running", "supervision", "reason"))
     return out
 
 
-def _project_service_status(payload: dict[str, Any] | None, rc: int) -> dict[str, Any]:
-    return _project_or_rc(
-        payload, rc, ("ok", "platform", "installed", "loaded", "running", "supervision", "bootPersistent", "templateMatches", "code", "reason")
-    )
+def _project_service_status(payload: dict[str, Any] | None, res: CmdResult) -> dict[str, Any]:
+    return _project_or_rc(payload, res, ("ok", "platform", "installed", "loaded", "running", "supervision", "bootPersistent", "templateMatches", "code", "reason"))
 
 
-def _project_upgrade_status(payload: dict[str, Any] | None, rc: int) -> dict[str, Any]:
+def _project_upgrade_status(payload: dict[str, Any] | None, res: CmdResult) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        return {"ok": False, "returncode": rc}
-    out = _pick_scalars(
-        payload,
-        ("ok", "autoUpgradeEnabled", "installKind", "track", "currentVersion", "availableVersion", "availableWheel", "availableDecision", "skipReason", "restartRequired", "pendingRestartState", "code"),
-    )
-    if "availableError" in payload:
-        out["availableErrorPresent"] = bool(payload.get("availableError"))
+        return {"ok": False, "returncode": res.returncode, "timedOut": res.timed_out}
+    out = _pick_scalars(payload, ("ok", "autoUpgradeEnabled", "installKind", "track", "currentVersion", "availableVersion", "availableWheel", "availableDecision", "skipReason", "restartRequired", "pendingRestartState", "code"))
+    if (avail_err := _sanitize_free_text(payload.get("availableError"))) is not None:
+        out["availableError"] = avail_err
     if isinstance(payload.get("scheduler"), dict):
         out["scheduler"] = _pick_scalars(payload["scheduler"], ("running", "active", "pending", "nextRunAt", "lastTrigger", "lastExitCode", "autoUpgradeEnabled", "lastSkipReason"))
     return out
 
 
 def _project_receipt(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(payload, dict):
-        return None
-    inst = payload.get("install")
+    inst = payload.get("install") if isinstance(payload, dict) else None
     if not isinstance(inst, dict):
-        return {"schema": payload.get("schema")}
-    return {
-        "schema": payload.get("schema"),
-        "install": _pick_scalars(inst, ("track", "method", "installed_at", "selected_version", "installed_version", "wheel_asset_name", "wheel_sha256", "digest_verification")),
-    }
+        return None
+    method = inst.get("method")
+    return {"version": inst.get("installed_version"), "sha256": inst.get("wheel_sha256"), "track": inst.get("track"), "installKind": "script" if payload.get("schema") == 1 and method == "wheel" else method}
 
 
 def _project_last_run(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
-    out = _pick_scalars(
-        payload,
-        ("ok", "at", "track", "resolvedVersion", "resolvedSha256", "wheelInstalled", "upgraded", "restartRequired", "skipped", "code", "declinedDowngrade"),
-    )
+    out = _pick_scalars(payload, ("ok", "at", "track", "resolvedVersion", "resolvedSha256", "wheelInstalled", "upgraded", "restartRequired", "skipped", "code", "declinedDowngrade"))
+    if (err := _sanitize_free_text(payload.get("error"))) is not None:
+        out["error"] = err
     if isinstance(payload.get("autoRestart"), dict):
         out["autoRestart"] = _pick_scalars(payload["autoRestart"], ("scheduled",))
     if isinstance(payload.get("restart"), dict):
@@ -212,8 +207,22 @@ def _project_last_run(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
+def _is_kept_daemon_event(entry: dict[str, Any]) -> bool:
+    event = entry.get("event")
+    if isinstance(event, str) and (event.lower().startswith("autoupdate.") or any(tok in event.lower() for tok in _DAEMON_EVENT_KEYWORDS)):
+        return True
+    return entry.get("level") in ("error", "critical")
+
+
 def _project_daemon_event(entry: dict[str, Any]) -> dict[str, Any]:
-    return _pick_scalars(entry, _DAEMON_LOG_FIELDS)
+    out = _pick_scalars(entry, _DAEMON_EVENT_FIELDS)
+    if "reason" in out:
+        sanitized = _sanitize_free_text(out["reason"])
+        if sanitized is None:
+            del out["reason"]
+        else:
+            out["reason"] = sanitized
+    return out
 
 
 def _platform_pattern() -> str:
@@ -229,44 +238,34 @@ def _wheel_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(r"mobe-[0-9][A-Za-z0-9.!+_]*-(py3-none|cp312-abi3)-" + pattern + r"\.whl")
 
 
-def _wheel_version(name: str) -> str:
-    return name.removeprefix("mobe-").split("-", 1)[0]
-
-
 def _select_wheel(manifest: str, pattern: str) -> list[tuple[str, str]]:
     accepted = _wheel_regex(pattern)
     matches: list[tuple[str, str]] = []
     for raw in manifest.split("\n"):
         fields = raw.removesuffix("\r").split()
-        if len(fields) != 2 or not _DIGEST_RE.fullmatch(fields[0]):
-            continue
-        name = fields[1].removeprefix("*")
-        if accepted.fullmatch(name):
-            matches.append((fields[0].lower(), name))
+        if len(fields) == 2 and _DIGEST_RE.fullmatch(fields[0]) and accepted.fullmatch(fields[1].removeprefix("*")):
+            matches.append((fields[0].lower(), fields[1].removeprefix("*")))
     return matches
 
 
 def _validate_loopback_base(url: str) -> str:
     cleaned = url.strip()
     parts = urlsplit(cleaned)
-    if parts.scheme != "http" or parts.hostname not in _LOOPBACK_HOSTS:
-        raise ValueError(f"candidate MOBE_DL_BASE must be a loopback http:// URL; got {url!r}")
-    if parts.username is not None or parts.password is not None:
-        raise ValueError("candidate MOBE_DL_BASE must not carry credentials")
+    if parts.scheme != "http" or parts.hostname not in _LOOPBACK_HOSTS or parts.username is not None or parts.password is not None:
+        raise ValueError(f"candidate MOBE_DL_BASE must be a credential-free loopback http:// URL; got {url!r}")
     return cleaned.rstrip("/")
 
 
 def _fetch_target_wheel(dl_base: str, track: str) -> TargetWheel:
     url = f"{dl_base.rstrip('/')}/wheel/{track}/SHA256SUMS"
-    req = urllib.request.Request(url, headers={"User-Agent": "mobe-autoupdate-probe"})
-    with urllib.request.urlopen(req, timeout=MANIFEST_TIMEOUT_SECONDS) as resp:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "mobe-autoupdate-probe"}), timeout=MANIFEST_TIMEOUT_SECONDS) as resp:
         text = resp.read().decode("utf-8")
     pattern = _platform_pattern()
     matches = _select_wheel(text, pattern)
     if len(matches) != 1:
         raise RuntimeError(f"expected exactly 1 wheel for {pattern} in track {track}; found {len(matches)}")
     sha256, name = matches[0]
-    return TargetWheel(track=track, dl_base=dl_base.rstrip("/"), version=_wheel_version(name), name=name, sha256=sha256)
+    return TargetWheel(track=track, dl_base=dl_base.rstrip("/"), version=name.removeprefix("mobe-").split("-", 1)[0], name=name, sha256=sha256)
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -314,8 +313,14 @@ class _LoopbackWheelServer:
             self._stage.cleanup()
 
 
-def _run_cmd(argv: list[str], *, env: dict[str, str], cwd: Path | None = None, timeout: float = COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, cwd=str(cwd) if cwd is not None else None, env=env, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, check=False)
+def _run_cmd(argv: list[str], *, env: dict[str, str], cwd: Path | None = None, timeout: float = COMMAND_TIMEOUT_SECONDS) -> CmdResult:
+    try:
+        completed = subprocess.run(argv, cwd=str(cwd) if cwd is not None else None, env=env, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return CmdResult(returncode=TIMEOUT_EXIT_CODE, stdout=out, stderr=err, timed_out=True)
+    return CmdResult(returncode=completed.returncode, stdout=completed.stdout, stderr=completed.stderr, timed_out=False)
 
 
 def _parse_last_json_object(text: str) -> dict[str, Any] | None:
@@ -331,9 +336,9 @@ def _parse_last_json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _run_mobe_json(mobe_bin: Path, args: list[str], *, env: dict[str, str], timeout: float = COMMAND_TIMEOUT_SECONDS) -> tuple[int, dict[str, Any] | None]:
-    completed = _run_cmd([str(mobe_bin), *args], env=env, timeout=timeout)
-    return completed.returncode, _parse_last_json_object(completed.stdout)
+def _run_mobe_json(mobe_bin: Path, args: list[str], *, env: dict[str, str], timeout: float = COMMAND_TIMEOUT_SECONDS) -> tuple[CmdResult, dict[str, Any] | None]:
+    res = _run_cmd([str(mobe_bin), *args], env=env, timeout=timeout)
+    return res, _parse_last_json_object(res.stdout)
 
 
 def _receipt_path(env: dict[str, str]) -> Path:
@@ -378,9 +383,7 @@ def _extract_tag_installer(repo_root: Path, dest_dir: Path) -> Path:
     return path
 
 
-def _install_baseline_0562(
-    repo_root: Path, base_env: dict[str, str]
-) -> tuple[bool, Path | None, Path | None, dict[str, Any]]:
+def _install_baseline_0562(repo_root: Path, base_env: dict[str, str]) -> tuple[bool, Path | None, Path | None, dict[str, Any]]:
     uv_path, tool_bin_dir, tool_dir = _resolve_uv_paths(base_env)
     env = _prepend_path(base_env, [tool_bin_dir, uv_path.parent])
     _receipt_path(env).unlink(missing_ok=True)
@@ -392,21 +395,20 @@ def _install_baseline_0562(
         if sys.platform == "win32":
             shell = shutil.which("powershell") or shutil.which("pwsh")
             if not shell:
-                return False, None, None, {"ok": False, "error": "powershell_missing"}
+                return False, None, None, {"ok": False, "returncode": 127, "code": "powershell_missing"}
             argv = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)]
         else:
             argv = ["sh", str(installer)]
         completed = _run_cmd(argv, env=install_env, timeout=INSTALL_TIMEOUT_SECONDS)
 
-    info: dict[str, Any] = {"ok": completed.returncode == 0, "returncode": completed.returncode}
+    info: dict[str, Any] = {"ok": completed.returncode == 0, "returncode": completed.returncode, "timedOut": completed.timed_out}
     if completed.returncode != 0:
         return False, None, None, info
     mobe_bin = tool_bin_dir / ("mobe.exe" if sys.platform == "win32" else "mobe")
     if not mobe_bin.is_file():
         found = shutil.which("mobe", path=env.get("PATH"))
         if not found:
-            info["ok"] = False
-            info["error"] = "mobe_executable_missing"
+            info.update(ok=False, code="mobe_executable_missing")
             return False, None, None, info
         mobe_bin = Path(found)
     tool_python = tool_dir / "mobe" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
@@ -437,7 +439,7 @@ def _probe_python_local_time(python_bin: Path, env: dict[str, str], tz_value: st
     res = _run_cmd([str(python_bin), "-c", code], env=probe_env, timeout=30.0)
     parsed = _parse_last_json_object(res.stdout) if res.returncode == 0 else None
     if parsed is None:
-        return {"ok": False, "returncode": res.returncode}
+        return {"ok": False, "returncode": res.returncode, "timedOut": res.timed_out}
     return {**_pick_scalars(parsed, ("local", "utc", "hour", "minute", "second", "offsetSeconds")), "ok": True}
 
 
@@ -477,7 +479,7 @@ def _set_system_clock_to_1515(python_bin: Path, env: dict[str, str]) -> tuple[bo
     if sys.platform == "win32":
         shell = shutil.which("pwsh") or shutil.which("powershell")
         if not shell:
-            details["error"] = "powershell_missing"
+            details["code"] = "powershell_missing"
             return False, ClockShiftState(), details
         cmd = (
             "Stop-Service w32time -ErrorAction SilentlyContinue; "
@@ -487,14 +489,14 @@ def _set_system_clock_to_1515(python_bin: Path, env: dict[str, str]) -> tuple[bo
         res = _run_cmd([shell, "-NoProfile", "-Command", cmd], env=env, timeout=30.0)
     else:
         res = _run_cmd(["sudo", "-n", "date", "-s", target_str], env=env, timeout=30.0)
-    details["returncode"] = res.returncode
+    details.update(returncode=res.returncode, timedOut=res.timed_out)
     if res.returncode != 0:
         return False, ClockShiftState(), details
     state = ClockShiftState(shifted=True, before_utc=before_utc, shifted_at_monotonic=time.monotonic())
     after_probe = _probe_python_local_time(python_bin, env, None)
     details.update(afterLocal=after_probe.get("local"), afterUtc=after_probe.get("utc"))
     if not _is_near_1515(after_probe):
-        details["error"] = "clock_did_not_move_near_1515"
+        details["code"] = "clock_did_not_move_near_1515"
         return False, state, details
     return True, state, details
 
@@ -516,6 +518,22 @@ def _restore_system_clock(state: ClockShiftState, env: dict[str, str]) -> None:
     state.shifted = False
 
 
+def _check_next_run_at(upgrade_status: dict[str, Any] | None, expected_local_date: str | None) -> tuple[bool, str]:
+    scheduler = upgrade_status.get("scheduler") if isinstance(upgrade_status, dict) else None
+    next_run = scheduler.get("nextRunAt") if isinstance(scheduler, dict) else None
+    if not isinstance(next_run, str) or not next_run:
+        return False, "scheduler.nextRunAt missing after daemon start"
+    try:
+        parsed = datetime.fromisoformat(next_run)
+    except ValueError:
+        return False, f"scheduler.nextRunAt unparseable: {next_run}"
+    if expected_local_date and parsed.date().isoformat() != expected_local_date:
+        return False, f"scheduler.nextRunAt {next_run} is not on expected local day {expected_local_date}"
+    if parsed.hour != TARGET_LOCAL_HOUR or parsed.minute != 17 or parsed.second != 0:
+        return False, f"scheduler.nextRunAt {next_run} is not 15:17"
+    return True, next_run
+
+
 def _systemd_bus_env(base_env: dict[str, str]) -> dict[str, str]:
     env = dict(base_env)
     getuid = getattr(os, "getuid", None)
@@ -532,11 +550,11 @@ def _systemd_bus_env(base_env: dict[str, str]) -> dict[str, str]:
 def _probe_systemd_user_manager(base_env: dict[str, str]) -> tuple[bool, dict[str, Any]]:
     systemctl = shutil.which("systemctl", path=base_env.get("PATH"))
     if not systemctl:
-        return False, {"available": False, "reason": "systemctl_not_found"}
+        return False, {"available": False, "code": "systemctl_not_found"}
     env = _systemd_bus_env(base_env)
     show = _run_cmd([systemctl, "--user", "show-environment"], env=env, timeout=15.0)
     if show.returncode != 0:
-        return False, {"available": False, "reason": "user_manager_unreachable", "returncode": show.returncode, "dbusAddressPresent": bool(env.get("DBUS_SESSION_BUS_ADDRESS"))}
+        return False, {"available": False, "code": "user_manager_unreachable", "returncode": show.returncode, "timedOut": show.timed_out}
     running = _run_cmd([systemctl, "--user", "is-system-running"], env=env, timeout=15.0)
     return True, {"available": True, "state": (running.stdout.strip().splitlines() or ["unknown"])[0]}
 
@@ -563,17 +581,7 @@ def _find_scheduler_events(state_dir: Path) -> dict[str, Any]:
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     for path in candidates:
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(entry, dict):
-                continue
+        for entry in _iter_jsonl_dicts(path):
             ev = entry.get("event")
             if ev == "autoupdate.run.started" and entry.get("trigger") == "schedule" and started_schedule is None:
                 started_schedule = _project_daemon_event(entry)
@@ -586,82 +594,35 @@ def _find_scheduler_events(state_dir: Path) -> dict[str, Any]:
     return {"startedSchedule": started_schedule, "completed": completed, "skipped": skipped, "failed": failed}
 
 
-def _find_token_matches(text: str) -> dict[str, int]:
-    matches: dict[str, int] = {}
-    for name, pattern in _TOKEN_PATTERNS:
-        count = sum(1 for _ in pattern.finditer(text))
-        if count:
-            matches[name] = count
-    return matches
-
-
-def _write_reduced_log(dest: Path, lines: list[str], count_key: str) -> dict[str, Any]:
-    body = "\n".join(lines) + ("\n" if lines else "")
-    token_hits = _find_token_matches(body)
-    if token_hits:
-        return {"present": True, "staged": False, "clean": False, "tokenKinds": sorted(token_hits)}
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(body, encoding="utf-8")
-    return {"present": True, "staged": True, "clean": True, count_key: len(lines)}
-
-
-def _reduce_daemon_log(src: Path, dest: Path) -> dict[str, Any]:
+def _iter_jsonl_dicts(src: Path) -> list[dict[str, Any]]:
     if not src.is_file():
-        return {"present": False}
-    lines: list[str] = []
-    non_json = 0
+        return []
+    entries: list[dict[str, Any]] = []
     for raw in src.read_text(encoding="utf-8", errors="replace").splitlines():
         if not raw.strip():
             continue
         try:
-            entry = json.loads(raw)
+            parsed = json.loads(raw)
         except ValueError:
-            non_json += 1
             continue
-        if isinstance(entry, dict):
-            reduced = _project_daemon_event(entry)
-            if reduced:
-                lines.append(json.dumps(reduced, ensure_ascii=False, separators=(",", ":")))
-        else:
-            non_json += 1
-    if non_json:
-        lines.append(json.dumps({"event": "probe.non_json_lines_omitted", "count": non_json}, separators=(",", ":")))
-    return _write_reduced_log(dest, lines, "eventCount")
+        if isinstance(parsed, dict):
+            entries.append(parsed)
+    return entries
 
 
-def _reduce_autoupdate_log(src: Path, dest: Path) -> dict[str, Any]:
-    if not src.is_file():
-        return {"present": False}
-    lines: list[str] = []
-    omitted = 0
-    for raw in src.read_text(encoding="utf-8", errors="replace").splitlines():
-        stripped = raw.strip()
-        if not stripped:
-            continue
-        try:
-            entry = json.loads(stripped)
-        except ValueError:
-            if _EXCEPTION_LINE_RE.match(stripped):
-                lines.append(json.dumps({"errorType": stripped.split(":", 1)[0].strip()}, separators=(",", ":")))
-            else:
-                omitted += 1
-            continue
-        if isinstance(entry, dict):
-            projected = _project_last_run(entry)
-            if projected:
-                lines.append(json.dumps(projected, ensure_ascii=False, separators=(",", ":")))
-        else:
-            omitted += 1
-    if omitted:
-        lines.append(json.dumps({"event": "probe.non_json_lines_omitted", "count": omitted}, separators=(",", ":")))
-    return _write_reduced_log(dest, lines, "lineCount")
+def _extract_daemon_summary(src: Path) -> list[dict[str, Any]]:
+    kept = [p for e in _iter_jsonl_dicts(src) if _is_kept_daemon_event(e) and (p := _project_daemon_event(e))]
+    return kept[-MAX_DAEMON_EVENTS:]
 
 
-def _stage_failure_logs(case_id: str, state_dir: Path, out_dir: Path) -> dict[str, Any]:
-    logs_out = out_dir / "logs" / case_id
+def _extract_autoupdate_log_summary(src: Path) -> list[dict[str, Any]]:
+    return [p for e in _iter_jsonl_dicts(src) if (p := _pick_scalars(e, _AUTOUPDATE_LOG_FIELDS))]
+
+
+def _collect_failure_diagnostics(state_dir: Path) -> dict[str, Any]:
     return {
-        "daemonLog": _reduce_daemon_log(state_dir / "logs" / "daemon.jsonl", logs_out / "daemon.jsonl"),
-        "autoupdateLog": _reduce_autoupdate_log(state_dir / "autoupdate.log", logs_out / "autoupdate.log"),
+        "daemonEvents": _extract_daemon_summary(state_dir / "logs" / "daemon.jsonl"),
+        "autoupdateLogEntries": _extract_autoupdate_log_summary(state_dir / "autoupdate.log"),
     }
 
 
@@ -684,6 +645,7 @@ def _poll_until_updated(
     deadline = daemon_started_mono + WAIT_TIMEOUT_SECONDS
     receipt_file, last_run_file = _receipt_path(cli_env), state_dir / "autoupdate-last.json"
     seen: dict[str, float | None] = dict.fromkeys(("scheduler", "receipt", "version", "daemon", "last_ok", "all_met", "failure"))
+    last_cli_poll_mono: float | None = None
     final_version: dict[str, Any] | None = None
     final_receipt: dict[str, Any] | None = None
     final_daemon: dict[str, Any] = {}
@@ -706,47 +668,42 @@ def _poll_until_updated(
         if scheduler_ok:
             _mark("scheduler", "schedulerStartedAt", "schedulerSeenElapsedSec", now_mono, elapsed, started_ev.get("ts"))
 
-        raw_receipt = _read_json_file(receipt_file)
-        final_receipt = _project_receipt(raw_receipt)
-        inst = final_receipt.get("install") if isinstance(final_receipt, dict) else None
-        receipt_ok = isinstance(inst, dict) and inst.get("installed_version") == target.version and inst.get("wheel_sha256") == target.sha256
+        final_receipt = _project_receipt(_read_json_file(receipt_file))
+        receipt_ok = isinstance(final_receipt, dict) and final_receipt.get("version") == target.version and final_receipt.get("sha256") == target.sha256
         if receipt_ok:
             _mark("receipt", "receiptUpdatedAt", "receiptUpdatedElapsedSec", now_mono, elapsed)
 
-        v_rc, v_payload = _run_mobe_json(mobe_bin, ["version", "--json"], env=cli_env, timeout=30.0)
-        if v_rc == 0 and isinstance(v_payload, dict):
-            final_version = _project_version(v_payload, v_rc)
+        final_last_run = _project_last_run(_read_json_file(last_run_file))
+        last_written = isinstance(final_last_run, dict)
+        last_ok = last_written and final_last_run.get("ok") is True and final_last_run.get("skipped") is not True
+        if last_ok:
+            _mark("last_ok", "lastRunOkAt", "lastRunOkElapsedSec", now_mono, elapsed)
+
+        if last_written and last_ok and (last_cli_poll_mono is None or (now_mono - last_cli_poll_mono) >= CLI_POLL_INTERVAL_SECONDS):
+            last_cli_poll_mono = now_mono
+            v_res, v_payload = _run_mobe_json(mobe_bin, ["version", "--json"], env=cli_env, timeout=30.0)
+            if v_res.returncode == 0 and isinstance(v_payload, dict):
+                final_version = _project_version(v_payload, v_res)
+            d_res, d_payload = _run_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env, timeout=30.0)
+            if d_res.returncode == 0 and isinstance(d_payload, dict):
+                final_daemon = _extract_daemon_info(d_payload)
+
         version_ok = isinstance(final_version, dict) and final_version.get("packageVersion") == target.version
         if version_ok:
             _mark("version", "versionUpdatedAt", "versionUpdatedElapsedSec", now_mono, elapsed)
 
-        d_rc, d_payload = _run_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env, timeout=30.0)
-        if d_rc == 0 and isinstance(d_payload, dict):
-            final_daemon = _extract_daemon_info(d_payload)
         new_pid, new_epoch = final_daemon.get("pid"), final_daemon.get("epoch")
-        different_process = (
-            isinstance(new_pid, int) and new_pid > 0 and new_pid != initial_pid
-            and (not initial_epoch or (isinstance(new_epoch, str) and new_epoch != initial_epoch))
-        )
+        different_process = isinstance(new_pid, int) and new_pid > 0 and new_pid != initial_pid and (not initial_epoch or (isinstance(new_epoch, str) and new_epoch != initial_epoch))
         daemon_ok = final_daemon.get("running") is True and final_daemon.get("version") == target.version and different_process
         if daemon_ok:
             _mark("daemon", "daemonRestartedAt", "daemonRestartedElapsedSec", now_mono, elapsed)
 
-        final_last_run = _project_last_run(_read_json_file(last_run_file))
-        last_ok = isinstance(final_last_run, dict) and final_last_run.get("ok") is True and final_last_run.get("skipped") is not True
-        if last_ok:
-            _mark("last_ok", "lastRunOkAt", "lastRunOkElapsedSec", now_mono, elapsed)
-
         result["checks"] = {
-            "schedulerStartedWithSchedule": scheduler_ok,
-            "receiptMatchesTarget": receipt_ok,
-            "cliVersionMatchesTarget": version_ok,
-            "differentDaemonServesTarget": daemon_ok,
-            "autoupdateLastOk": last_ok,
+            "schedulerStartedWithSchedule": scheduler_ok, "receiptMatchesTarget": receipt_ok,
+            "cliVersionMatchesTarget": version_ok, "differentDaemonServesTarget": daemon_ok, "autoupdateLastOk": last_ok,
         }
         if scheduler_ok and receipt_ok and version_ok and daemon_ok and last_ok:
-            if seen["all_met"] is None:
-                seen["all_met"] = now_mono
+            seen["all_met"] = seen["all_met"] or now_mono
             settled = isinstance(final_last_run, dict) and final_last_run.get("restartRequired") is not True
             if settled or (now_mono - seen["all_met"]) >= RECONCILE_GRACE_SECONDS:
                 result["status"] = "PASS"
@@ -755,157 +712,192 @@ def _poll_until_updated(
 
         run_failed = (isinstance(final_last_run, dict) and final_last_run.get("ok") is False) or bool(events_snapshot["skipped"]) or bool(events_snapshot["failed"])
         if run_failed:
-            if seen["failure"] is None:
-                seen["failure"] = now_mono
-            elif (now_mono - seen["failure"]) >= RECONCILE_GRACE_SECONDS:
-                result["status"] = "FAIL"
-                result["reason"] = "scheduled auto-update run failed or was skipped"
+            seen["failure"] = seen["failure"] or now_mono
+            if (now_mono - seen["failure"]) >= RECONCILE_GRACE_SECONDS:
+                result.update(status="FAIL", failedStep="scheduled_run", reason="scheduled auto-update run failed or was skipped")
                 break
-        time.sleep(POLL_INTERVAL_SECONDS)
+        time.sleep(FILE_POLL_INTERVAL_SECONDS)
 
     result["times"]["elapsedSeconds"] = round(time.monotonic() - daemon_started_mono, 2)
     result.update(finalVersion=final_version, finalReceipt=final_receipt, finalDaemon=final_daemon, autoupdateLast=final_last_run, schedulerEvents=events_snapshot)
 
 
 def _run_case(
-    *, case_id: str, use_systemd: bool, repo_root: Path, target: TargetWheel, candidate_mode: bool, out_dir: Path
+    *, case_id: str, use_systemd: bool, repo_root: Path, target: TargetWheel, candidate_mode: bool, step_box: dict[str, str]
 ) -> dict[str, Any]:
+    step_box["step"] = "setup"
     result: dict[str, Any] = {
         "case": case_id, "platform": sys.platform, "arch": platform.machine(), "status": "FAIL", "reason": "",
-        "target": {"track": target.track, "dlBase": target.dl_base, "version": target.version, "wheel": target.name, "sha256": target.sha256},
+        "target": {"track": target.track, "source": "loopback" if candidate_mode else "public", "version": target.version, "wheel": target.name, "sha256": target.sha256},
         "times": {"caseStartedAt": _utc_now_iso()},
         "checks": dict.fromkeys(("schedulerStartedWithSchedule", "receiptMatchesTarget", "cliVersionMatchesTarget", "differentDaemonServesTarget", "autoupdateLastOk"), False),
     }
 
-    def _stop(status: str, reason: str) -> dict[str, Any]:
+    def _stop(status: str, reason: str, *, step: str | None = None, exit_code: int | None = None, error_code: Any = None) -> dict[str, Any]:
         result["status"], result["reason"] = status, reason
+        if step is not None:
+            result["failedStep"] = step
+        if exit_code is not None:
+            result["exitCode"] = exit_code
+        if isinstance(error_code, str) and error_code:
+            result["errorCode"] = error_code
         return result
 
     base_env = _clean_base_env()
     if use_systemd:
+        step_box["step"] = "systemd_probe"
         base_env = _systemd_bus_env(base_env)
         available, result["systemdProbe"] = _probe_systemd_user_manager(base_env)
         if not available:
-            return _stop("BLOCKED", "systemd user manager unavailable on hosted runner")
+            return _stop("BLOCKED", "systemd user manager unavailable on hosted runner", step="systemd_probe")
 
     if target.version == BASELINE_VERSION and not candidate_mode:
-        return _stop("VOID", f"target track {target.track!r} offers {target.version}, same as baseline {BASELINE_VERSION}")
+        return _stop("VOID", f"target track {target.track!r} offers {target.version}, same as baseline {BASELINE_VERSION}", step="target_check")
 
+    step_box["step"] = "install_baseline"
     install_ok, mobe_bin, tool_python, result["baselineInstall"] = _install_baseline_0562(repo_root, base_env)
     if not install_ok or mobe_bin is None or tool_python is None:
-        return _stop("VOID", "failed to install 0.5.6.2 with v0.5.6.2 installer")
+        return _stop("VOID", "failed to install 0.5.6.2 with v0.5.6.2 installer", step="install_baseline", exit_code=result["baselineInstall"].get("returncode"), error_code=result["baselineInstall"].get("code"))
 
     uv_path, tool_bin_dir, _ = _resolve_uv_paths(base_env)
     mobe_home = _make_fresh_mobe_home(case_id)
     state_dir = mobe_home / "state"
-
     cli_env = _prepend_path(base_env, [tool_bin_dir, uv_path.parent])
     cli_env.update({"MOBE_HOME": str(mobe_home), "MOBE_NETWORK_ISOLATED": "1", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe"})
-    if use_systemd:
-        cli_env.pop("MOBE_SERVICE_AUTOINSTALL", None)
-    else:
-        cli_env["MOBE_SERVICE_AUTOINSTALL"] = "0"
+    cli_env.pop("MOBE_SERVICE_AUTOINSTALL", None) if use_systemd else cli_env.__setitem__("MOBE_SERVICE_AUTOINSTALL", "0")
     cli_env.pop("HARNESS_STATE_DIR", None)
     cli_env.pop("HARNESS_SOCKET_PATH", None)
 
-    rc, version_before = _run_mobe_json(mobe_bin, ["version", "--json"], env={**cli_env, "MOBE_DL_BASE": DEFAULT_INSTALL_BASE})
-    result["initialVersion"] = _project_version(version_before, rc)
-    if rc != 0 or not isinstance(version_before, dict) or version_before.get("packageVersion") != BASELINE_VERSION:
+    step_box["step"] = "initial_version"
+    v_res, version_before = _run_mobe_json(mobe_bin, ["version", "--json"], env={**cli_env, "MOBE_DL_BASE": DEFAULT_INSTALL_BASE})
+    result["initialVersion"] = _project_version(version_before, v_res)
+    if v_res.returncode != 0 or not isinstance(version_before, dict) or version_before.get("packageVersion") != BASELINE_VERSION:
         got = version_before.get("packageVersion") if isinstance(version_before, dict) else "unknown"
-        return _stop("VOID", f"installed version is not {BASELINE_VERSION}: {got}")
+        return _stop("VOID", f"installed version is not {BASELINE_VERSION}: {got}", step="initial_version", exit_code=v_res.returncode, error_code=result["initialVersion"].get("code"))
 
     cli_env["MOBE_DL_BASE"] = target.dl_base if candidate_mode else DEFAULT_INSTALL_BASE
     if target.track != "stable":
-        rc, track_set = _run_mobe_json(mobe_bin, ["config", "set", "updateTrack", target.track, "--json"], env=cli_env)
-        result["setTrack"] = _project_config_set(track_set, rc)
-        if rc != 0 or not isinstance(track_set, dict) or track_set.get("value") != target.track:
-            return _stop("FAIL", f"mobe config set updateTrack {target.track} failed")
+        step_box["step"] = "set_track"
+        t_res, track_set = _run_mobe_json(mobe_bin, ["config", "set", "updateTrack", target.track, "--json"], env=cli_env)
+        result["setTrack"] = _project_config_set(track_set, t_res)
+        if t_res.returncode != 0 or not isinstance(track_set, dict) or track_set.get("value") != target.track:
+            return _stop("FAIL", f"mobe config set updateTrack {target.track} failed", step="set_track", exit_code=t_res.returncode, error_code=result["setTrack"].get("code"))
 
     clock_state = ClockShiftState()
     daemon_env = dict(cli_env)
     service_env_set = False
-    daemon_started = False
+    init_attempted = False
     try:
+        step_box["step"] = "clock_shift"
         tz_value = _compute_posix_tz_for_target(datetime.now(UTC))
         tz_moved, tz_probe = _prove_tz_works(tool_python, cli_env, tz_value)
         clock_report: dict[str, Any] = {"tzProbe": tz_probe}
+        expected_local_date: str | None = None
         if tz_moved:
             clock_report["method"] = "tz_env"
             daemon_env["TZ"] = tz_value
+            if isinstance(tz_probe.get("targetLocal"), str):
+                expected_local_date = tz_probe["targetLocal"].split("T", 1)[0]
         else:
             clock_ok, clock_state, shift_details = _set_system_clock_to_1515(tool_python, cli_env)
             clock_report.update(method="system_clock", systemClockShift=shift_details)
             if not clock_ok:
                 result["clock"] = clock_report
-                return _stop("BLOCKED", "TZ did not move Python datetime.now() and system clock could not be shifted")
+                return _stop("BLOCKED", "TZ did not move Python datetime.now() and system clock could not be shifted", step="clock_shift", exit_code=shift_details.get("returncode"), error_code=shift_details.get("code"))
+            if isinstance(shift_details.get("afterLocal"), str):
+                expected_local_date = shift_details["afterLocal"].split("T", 1)[0]
         result["clock"] = clock_report
 
         if use_systemd:
+            step_box["step"] = "systemd_set_env"
             sd_vars = {"MOBE_NETWORK_ISOLATED": "1", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe", "MOBE_DL_BASE": cli_env["MOBE_DL_BASE"]}
             if "TZ" in daemon_env:
                 sd_vars["TZ"] = daemon_env["TZ"]
             ok_sd, sd_rc = _set_systemd_user_env(daemon_env, sd_vars)
             if not ok_sd:
-                return _stop("BLOCKED", f"systemctl --user set-environment failed (rc={sd_rc})")
+                return _stop("BLOCKED", f"systemctl --user set-environment failed (rc={sd_rc})", step="systemd_set_env", exit_code=sd_rc)
             service_env_set = True
             init_args = ["init", "--service", "--json"]
         else:
             init_args = ["init", "--no-service", "--json"]
 
-        init_rc, init_payload = _run_mobe_json(mobe_bin, init_args, env=daemon_env, timeout=180.0)
-        result["initResult"] = _project_init(init_payload, init_rc)
-        if init_rc != 0 or not isinstance(init_payload, dict):
-            return _stop("FAIL", f"mobe {' '.join(init_args)} failed (rc={init_rc})")
-        daemon_started = True
+        step_box["step"] = "init"
+        init_attempted = True
+        init_res, init_payload = _run_mobe_json(mobe_bin, init_args, env=daemon_env, timeout=180.0)
+        result["initResult"] = _project_init(init_payload, init_res)
+        if init_res.returncode != 0 or not isinstance(init_payload, dict):
+            return _stop("FAIL", f"mobe {' '.join(init_args)} failed", step="init", exit_code=init_res.returncode, error_code=result["initResult"].get("code"))
         daemon_started_mono = time.monotonic()
         result["times"]["daemonStartedAt"] = _utc_now_iso()
 
         if use_systemd:
-            svc_rc, svc_before = _run_mobe_json(mobe_bin, ["daemon", "service", "status", "--json"], env=cli_env)
-            result["serviceStatusBefore"] = _project_service_status(svc_before, svc_rc)
-            if svc_rc != 0 or not isinstance(svc_before, dict) or svc_before.get("supervision") != "supervised":
-                return _stop("FAIL", "0.5.6.2 systemd user service did not reach supervised custody")
+            step_box["step"] = "service_status_before"
+            svc_res, svc_before = _run_mobe_json(mobe_bin, ["daemon", "service", "status", "--json"], env=cli_env)
+            result["serviceStatusBefore"] = _project_service_status(svc_before, svc_res)
+            if svc_res.returncode != 0 or not isinstance(svc_before, dict) or svc_before.get("supervision") != "supervised":
+                return _stop("FAIL", "0.5.6.2 systemd user service did not reach supervised custody", step="service_status_before", exit_code=svc_res.returncode, error_code=result["serviceStatusBefore"].get("code"))
 
         settings_obj = _read_json_file(mobe_home / "settings.json")
         result["settingsAutoUpgradeUnset"] = settings_obj is None or "autoUpgrade" not in settings_obj
 
-        st_rc, status_before = _run_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env)
+        step_box["step"] = "initial_daemon_status"
+        st_res, status_before = _run_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env)
         initial_daemon = _extract_daemon_info(status_before)
         result["initialDaemon"] = initial_daemon
-        if st_rc != 0 or initial_daemon.get("running") is not True:
-            return _stop("FAIL", f"initial daemon is not serving (rc={st_rc})")
+        if st_res.returncode != 0 or initial_daemon.get("running") is not True:
+            return _stop("FAIL", "initial daemon is not serving", step="initial_daemon_status", exit_code=st_res.returncode)
 
-        up_rc, up_before = _run_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
-        result["upgradeStatusBefore"] = _project_upgrade_status(up_before, up_rc)
+        step_box["step"] = "upgrade_status_before"
+        up_res, up_before = _run_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
+        for _ in range(2):
+            sched = up_before.get("scheduler") if isinstance(up_before, dict) else None
+            if isinstance(sched, dict) and sched.get("nextRunAt"):
+                break
+            time.sleep(1.0)
+            up_res, up_before = _run_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
+        result["upgradeStatusBefore"] = _project_upgrade_status(up_before, up_res)
+        next_ok, next_detail = _check_next_run_at(result["upgradeStatusBefore"], expected_local_date)
+        if not next_ok:
+            return _stop("VOID", next_detail, step="upgrade_status_before", exit_code=up_res.returncode)
 
-        _poll_until_updated(
-            mobe_bin, cli_env, state_dir, target, initial_daemon.get("pid"), initial_daemon.get("epoch"), daemon_started_mono, result
-        )
+        step_box["step"] = "wait_for_update"
+        _poll_until_updated(mobe_bin, cli_env, state_dir, target, initial_daemon.get("pid"), initial_daemon.get("epoch"), daemon_started_mono, result)
 
         if use_systemd:
-            svc_rc2, svc_after = _run_mobe_json(mobe_bin, ["daemon", "service", "status", "--json"], env=cli_env, timeout=30.0)
-            if svc_rc2 == 0 and isinstance(svc_after, dict):
-                result["serviceStatusAfter"] = _project_service_status(svc_after, svc_rc2)
+            step_box["step"] = "service_status_after"
+            svc_res2, svc_after = _run_mobe_json(mobe_bin, ["daemon", "service", "status", "--json"], env=cli_env, timeout=30.0)
+            if svc_res2.returncode == 0 and isinstance(svc_after, dict):
+                result["serviceStatusAfter"] = _project_service_status(svc_after, svc_res2)
+
+        step_box["step"] = "target_recheck"
+        try:
+            end_target = _fetch_target_wheel(target.dl_base, target.track)
+        except Exception as error:
+            result["targetAfterError"] = type(error).__name__
+        else:
+            result["targetAfter"] = {"version": end_target.version, "wheel": end_target.name, "sha256": end_target.sha256}
+            if end_target.version != target.version or end_target.sha256 != target.sha256:
+                return _stop("VOID", f"target changed during run: {target.version} -> {end_target.version}", step="target_recheck")
 
         if result["status"] != "PASS" and not result["reason"]:
-            missing = [key for key, passed in result["checks"].items() if not passed]
-            return _stop("FAIL", f"timeout after {int(WAIT_TIMEOUT_SECONDS)}s; unmet checks: {', '.join(missing)}")
+            missing = [k for k, ok in result["checks"].items() if not ok]
+            return _stop("FAIL", f"timeout after {int(WAIT_TIMEOUT_SECONDS)}s; unmet checks: {', '.join(missing)}", step="wait_for_update")
         return result
     finally:
-        if use_systemd and daemon_started:
+        if use_systemd and init_attempted:
             _run_mobe_json(mobe_bin, ["daemon", "service", "uninstall", "--yes", "--json"], env=cli_env, timeout=30.0)
         if service_env_set:
             _unset_systemd_user_env(daemon_env)
-        if daemon_started:
+        if init_attempted:
             _run_mobe_json(mobe_bin, ["daemon", "stop", "--json"], env=cli_env, timeout=30.0)
-        if result["status"] != "PASS":
-            result["failureLogs"] = _stage_failure_logs(case_id, state_dir, out_dir)
+        if result["status"] != "PASS" and init_attempted:
+            result["failureDiagnostics"] = _collect_failure_diagnostics(state_dir)
         _restore_system_clock(clock_state, base_env)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Probe real scheduled auto-update from public 0.5.6.2.")
-    parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for results.jsonl and failure logs.")
+    parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for results.jsonl.")
     parser.add_argument("--candidate-dl-base", default=CANDIDATE_DL_BASE or os.environ.get("PROBE_CANDIDATE_DL_BASE") or None, help="Optional loopback http:// MOBE_DL_BASE serving a candidate stable wheel.")
     default_wheel_dir = CANDIDATE_WHEEL_DIR or os.environ.get("PROBE_CANDIDATE_WHEEL_DIR") or None
     parser.add_argument("--candidate-wheel-dir", type=Path, default=Path(default_wheel_dir) if default_wheel_dir else None, help="Optional directory containing a candidate stable wheel to serve on loopback.")
@@ -920,54 +912,70 @@ def _cases_for_platform() -> list[tuple[str, bool]]:
     raise RuntimeError(f"unsupported platform: {sys.platform}")
 
 
+def _append_result(results_path: Path, item: dict[str, Any]) -> None:
+    line = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+    with results_path.open("a", encoding="utf-8") as stream:
+        stream.write(line + "\n")
+        stream.flush()
+    print(line, flush=True)
+
+
 def _write_summary(results: list[dict[str, Any]]) -> None:
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not summary_path:
+    if not (summary_path := os.environ.get("GITHUB_STEP_SUMMARY")):
         return
-    lines = ["## Autoupdate Probe Results", ""]
-    for item in results:
-        lines.append(f"- **{item['case']}**: `{item['status']}` — {item.get('reason', '')}")
+    lines = ["## Autoupdate Probe Results", "", *(f"- **{item['case']}**: `{item['status']}` — {item.get('reason', '')}" for item in results)]
     with Path(summary_path).open("a", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n\n")
 
 
-def _run_all_cases(*, repo_root: Path, target_dl_base: str, target_track: str, candidate_mode: bool, out_dir: Path) -> list[dict[str, Any]]:
+def _run_all_cases(*, repo_root: Path, target_dl_base: str, target_track: str, candidate_mode: bool, results_path: Path) -> list[dict[str, Any]]:
     cases = _cases_for_platform()
     try:
         target = _fetch_target_wheel(target_dl_base, target_track)
     except Exception as error:
-        return [
+        results = [
             {"case": cid, "platform": sys.platform, "arch": platform.machine(), "status": "VOID",
+             "failedStep": "fetch_target", "errorType": type(error).__name__,
              "reason": f"failed to read target SHA256SUMS ({type(error).__name__})", "times": {"caseStartedAt": _utc_now_iso()}}
             for cid, _ in cases
         ]
-    return [
-        _run_case(case_id=cid, use_systemd=sd, repo_root=repo_root, target=target, candidate_mode=candidate_mode, out_dir=out_dir)
-        for cid, sd in cases
-    ]
+        for item in results:
+            _append_result(results_path, item)
+        return results
+
+    results: list[dict[str, Any]] = []
+    for cid, use_systemd in cases:
+        step_box = {"step": "setup"}
+        try:
+            outcome = _run_case(case_id=cid, use_systemd=use_systemd, repo_root=repo_root, target=target, candidate_mode=candidate_mode, step_box=step_box)
+        except Exception as error:
+            outcome = {
+                "case": cid, "platform": sys.platform, "arch": platform.machine(), "status": "FAIL",
+                "failedStep": step_box["step"], "errorType": type(error).__name__,
+                "reason": f"unexpected {type(error).__name__} at step {step_box['step']}", "times": {"caseStartedAt": _utc_now_iso()},
+            }
+        _append_result(results_path, outcome)
+        results.append(outcome)
+    return results
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     repo_root, out_dir = Path(__file__).resolve().parents[2], args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    results_path = out_dir / "results.jsonl"
+    results_path.write_text("", encoding="utf-8")
+
     if args.candidate_dl_base and args.candidate_wheel_dir:
         raise ValueError("pass at most one of --candidate-dl-base or --candidate-wheel-dir")
 
     if args.candidate_dl_base:
-        results = _run_all_cases(repo_root=repo_root, target_dl_base=_validate_loopback_base(args.candidate_dl_base), target_track="stable", candidate_mode=True, out_dir=out_dir)
+        results = _run_all_cases(repo_root=repo_root, target_dl_base=_validate_loopback_base(args.candidate_dl_base), target_track="stable", candidate_mode=True, results_path=results_path)
     elif args.candidate_wheel_dir is not None:
         with _LoopbackWheelServer(args.candidate_wheel_dir.resolve()) as server:
-            results = _run_all_cases(repo_root=repo_root, target_dl_base=server.base_url, target_track="stable", candidate_mode=True, out_dir=out_dir)
+            results = _run_all_cases(repo_root=repo_root, target_dl_base=server.base_url, target_track="stable", candidate_mode=True, results_path=results_path)
     else:
-        results = _run_all_cases(repo_root=repo_root, target_dl_base=DEFAULT_INSTALL_BASE, target_track=DEFAULT_TARGET_TRACK, candidate_mode=False, out_dir=out_dir)
-
-    results_path = out_dir / "results.jsonl"
-    with results_path.open("w", encoding="utf-8") as stream:
-        for item in results:
-            line = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-            stream.write(line + "\n")
-            print(line, flush=True)
+        results = _run_all_cases(repo_root=repo_root, target_dl_base=DEFAULT_INSTALL_BASE, target_track=DEFAULT_TARGET_TRACK, candidate_mode=False, results_path=results_path)
 
     _write_summary(results)
     statuses = [item.get("status") for item in results]

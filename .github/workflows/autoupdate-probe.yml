@@ -6,8 +6,8 @@
 # - Pinned action SHAs match track-release.yml and windows-smoke.yml:
 #   actions/checkout v7.0.1, astral-sh/setup-uv v10.4.0,
 #   actions/upload-artifact v7.0.2.
-# - Uploads only results.jsonl on PASS, plus reduced, token-checked
-#   daemon.jsonl and autoupdate.log on failure.
+# - Uploads results.jsonl and, on failure, allow-listed event summaries only
+#   (never raw or redacted log files).
 name: autoupdate-probe
 
 on:
@@ -21,7 +21,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,7 +47,7 @@ jobs:
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
