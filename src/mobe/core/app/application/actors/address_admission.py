@@ -46,8 +46,10 @@ from __future__ import annotations
 from mobe.kernel import (
     RESERVED_AGENT_ACTOR_NAMES,
     DaemonRequestError,
+    canonical_agent_uri,
     ipc_errors,
     is_agent_id_segment,
+    member_actor_parts,
     parse_agent_uri,
 )
 
@@ -186,16 +188,40 @@ class _AgentAddressAdmissionMixin:
                 return True
         return self._worker_session_ref(target) is not None
 
-    def _local_recipient_claimed(self, recipient: str) -> bool:
+    def _deleting_agent_target(self, target: str) -> str | None:
+        local = self._local_address(target)
+        if local is None and ":" in target:
+            return None
+        segment = local[1] if local else target
+        member = member_actor_parts(segment)
+        find_plan = getattr(self.agents, "find_destroy_plan", None)
+        match = find_plan(member[0] if member else segment) if find_plan is not None else None
+        if match is None:
+            return None
+        if local is not None:
+            return target
+        return canonical_agent_uri(self.owner, self.node_id, segment) if member else match[1].uri
+
+    def _refuse_deleting_agent(self, target: str) -> None:
+        if self._deleting_agent_target(target) is not None:
+            raise DaemonRequestError(
+                ipc_errors.TARGET_UNRESOLVED, f"agent at {target!r} is being destroyed",
+                {"target": target},
+            )
+
+    def _local_recipient_claimed(self, recipient: str) -> bool | None:
         """Whether this node can ever drain ``recipient`` (delivery claim).
 
         True for anything this node is not the authority for (see
         ``_local_address``), for daemon service actors, and while the
         id-form switch is off; an unreadable claim source also answers True
         so delivery never breaks on a lookup failure.  A registered agent
-        claims only its stored URI, under its own owner.
+        claims only its stored URI, under its own owner. None means a deletion
+        plan prohibits admission of new messages.
         """
 
+        if self._deleting_agent_target(recipient) is not None:
+            return None
         if not _switch_on():
             return True
         try:
@@ -205,12 +231,8 @@ class _AgentAddressAdmissionMixin:
             owner, segment = local
             if segment in SERVICE_ACTOR_NAMES:
                 return True
-            if any(
-                agent.owner == owner
-                and agent.machine == self.node_id
-                and agent.uri == recipient
-                for agent in self.agents.list()
-            ):
+            agent = self.agents.get(recipient)
+            if agent is not None and agent.owner == owner and agent.machine == self.node_id and agent.uri == recipient:
                 return True
             return not self._is_unresolved_local_identity(recipient)
         except Exception:  # noqa: BLE001
