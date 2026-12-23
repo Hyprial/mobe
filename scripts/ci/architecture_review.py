@@ -12,7 +12,7 @@
 # changed workflows are checked for required check names and write grants even on model-free PRs.
 # Both YAML checks import PyYAML only on use so the generator entry point can use the product environment.
 # Decision 2026-12-23 (#2167): patchless modified dependency files use bounded merge-base/head data; other incomplete patches block.
-# Decision 2026-12-24 (#2357): an image under docs/ never has a text diff. It is listed for the model, or in the
+# Decision 2026-12-24 (#2358): an image under docs/ never has a text diff. It is listed for the model, or in the
 # log when no model runs, with path and size from the head commit's tree entry; its content is not read. The
 # entry must be a regular file with the blob GitHub lists. Other files without a text diff stay incomplete,
 # and an empty diff counts as none.
@@ -74,7 +74,7 @@ OMITTED_GENERATED_NOTICE = ('The required check gate verifies exact reproduction
 DEPENDENCY_CHANGES_LIMIT = 16_000
 DEPENDENCY_CHANGES_NOTICE = ('dependency_changes contains parsed, untrusted content for files whose GitHub text diff was omitted; '
                              'judge whether new dependencies are justified and do not flag those files as missing.')
-DOCS_IMAGE = re.compile(r'docs/.+\.(?:png|jpe?g|gif|webp)', re.IGNORECASE)
+DOCS_IMAGE = re.compile(r'docs/.+\.(?i:png|jpe?g|gif|webp)')
 DOCS_IMAGES_LIMIT = 8_000
 DOCS_IMAGES_NOTICE = ('docs_images lists images under docs/ by path, status and size in bytes; their content was not read. '
                       'Do not flag them as missing from changes or files, and do not describe what they show.')
@@ -783,7 +783,8 @@ def report_for(pull, files, *, actor_done=None):
                 'summary': 'The docs image list exceeds model input capacity. Arrange a manual review.',
                 'findings': [f'{len(images)} images under docs/']}
     for image in images:
-        note(f'    Image not read: {image["path"]} ({image["size"]} bytes)')
+        size = 'removed' if image['size'] is None else f'{image["size"]} bytes'
+        note(f'    Image not read: {image["path"]} ({size})')
     if images:
         listed = {image['path'] for image in images}
         handwritten = [file for file in handwritten if file['filename'] not in listed]
