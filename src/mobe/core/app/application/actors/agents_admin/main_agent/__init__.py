@@ -128,7 +128,7 @@ class _MainAgentMixin(_AgentResetMixin):
 
     def _claimed_main_candidate(self) -> Any | None:
         claim = self._read_main_agent_claim()
-        if claim is None:
+        if claim is None or self.agents.find_destroy_plan(claim["actor"]) is not None:
             return None
         agent = self.agents.current(claim["actor"])
         if (
@@ -159,7 +159,7 @@ class _MainAgentMixin(_AgentResetMixin):
                 return self._mark_main_agent(claimed)
             claim = self._read_main_agent_claim()
             for name in candidate_names():
-                if self.agents.current(name) is not None:
+                if self.agents.current(name) is not None or self.agents.find_destroy_plan(name) is not None:
                     continue
                 pending_token = self._agent_registry.pending_create_entity_token(name)
                 if claim is not None and claim["actor"] == name:
