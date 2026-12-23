@@ -501,7 +501,7 @@ def run(kind: str) -> int:
                     print(str(error), file=sys.stderr)
                     return 1
                 continue
-            except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
+            except (TypeError, ValueError, RecursionError) as error:
                 print(f"protocol frame rejected: {type(error).__name__}", file=sys.stderr)
                 return 1
             if len(futures) >= CONCURRENCY:

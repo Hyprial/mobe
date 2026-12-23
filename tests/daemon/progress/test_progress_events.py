@@ -239,3 +239,20 @@ def test_summary_bound_makes_payload_overflow_impossible_without_detail() -> Non
 
     assert len(payload) <= PAYLOAD_LIMIT
     assert decode_progress_event(payload) is not None
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+@pytest.mark.parametrize("operation", ["read", "render"])
+def test_progress_content_fallback(monkeypatch, error, operation):
+    from mobe.core.runtime.ports.process import progress
+    from tests.daemon.inbox.authority.full_writer.support import stop_parsing
+
+    payload = encode_progress_event(event())
+    if operation == "read":
+        stop_parsing(monkeypatch, payload, error)
+    else:
+        def refuse(value):
+            raise error("sample payload")
+
+        monkeypatch.setattr(progress, "_dumps", refuse)
+    assert decode_progress_event(payload) is None

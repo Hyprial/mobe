@@ -62,7 +62,7 @@ def test_group_methods_and_their_errors() -> None:
             "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.post": {
-            "SUMMARY_REQUIRED", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "BLOCK_NOT_FOUND",
+            "SUMMARY_REQUIRED", "INBOX_CONTENT_INVALID", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "BLOCK_NOT_FOUND",
             "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
     }

@@ -8,6 +8,7 @@ from mobe.core.domain.messaging.alarm import Alarm, AlarmResult
 from mobe.kernel import PortAdmission
 from mobe.core.domain.messaging.inbox.actor.coordinator  import DeliveryCustodyCoordinator
 from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout
+from mobe.core.domain.messaging.inbox.contracts.content import InboxContentInvalid
 from mobe.core.domain.messaging.inbox.correlation import CorrelatedReply, CorrelatedRequest
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     AckResult,
@@ -244,14 +245,11 @@ class DeliveryCustodyFacade:
         correlation = correlation or self._correlation("submit")
         try:
             event = self._call(
-                SubmitMessageCommand(
-                    correlation,
-                    message,
-                    now_ms,
-                    defer_direct,
-                ),
+                SubmitMessageCommand(correlation, message, now_ms, defer_direct),
                 SubmissionCompleted,
             )
+        except InboxContentInvalid as error:
+            return SubmissionResult(message.message_id, False, code=error.code)
         except InboxAuthorityTimeout as error:
             if not correlation.startswith("inbox:reply-submit:"):
                 # call() raises this only after successful mailbox admission.
@@ -685,7 +683,7 @@ class DeliveryCustodyFacade:
         )
         assert isinstance(event, InboxPruneCompleted)
         return event.items
-    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str | None, agent_id: str) -> None:
         self._bool(DiscardRetriesCommand(self._correlation("discard-retries"), owner, machine, name, display, agent_id))
 
     def prune_outbox(

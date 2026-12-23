@@ -9,6 +9,12 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     InboxMessage,
     ReceiveResult,
 )
+from mobe.core.domain.messaging.inbox.contracts.content import (
+    ContentRefusalWarnings,
+    InboxContentInvalid,
+    require_sqlite_integer,
+    validate_command_content,
+)
 from mobe.core.domain.messaging.inbox.contracts.ports  import (
     AcceptCustodyCommand,
     AckMemberTurnCommand,
@@ -126,6 +132,7 @@ class DeliveryCustodyLifecycleMixin:
             node_id=node_id,
             service_options=service_options,
         )
+        self._content_warnings = ContentRefusalWarnings(self._service._alarm._safe_log)
         self._create_submission_receipts()
         self._refresh_projection()
     def __call__(self, command: object) -> None:
@@ -156,7 +163,49 @@ class DeliveryCustodyLifecycleMixin:
             finally:
                 self._service.close()
             raise
+    def _validate_deadlines(self, command: object) -> None:
+        service = self._service
+        status_retention = service.hold_policy.status_retention_ms
+        if isinstance(command, SettleHarnessFailureCommand) and not command.permanent:
+            now = service._now_ms() if command.now_ms is None else command.now_ms
+            require_sqlite_integer(now + max(command.backoff_ms) + service.durable_ttl_ms, "retry deadline")
+        elif isinstance(command, (SubmitMessageCommand, ReceiveMessageCommand, AcceptCustodyCommand)):
+            now = command.now_ms
+            if now is None or (isinstance(command, ReceiveMessageCommand) and command.message.intent == PROGRESS_INTENT):
+                return
+            ttl = service.custody_ttl_ms if isinstance(command, AcceptCustodyCommand) else service.durable_ttl_ms
+            hold_ttl = ttl if command.message.expires_at_ms is None else 0
+            dedup_ttl = service.dedup_window_ms if isinstance(command, ReceiveMessageCommand) else 0
+            require_sqlite_integer(now + max(hold_ttl, dedup_ttl, status_retention), "now_ms")
+        elif isinstance(command, RefreshHoldCommand) and command.now_ms is not None:
+            require_sqlite_integer(command.now_ms + service.durable_ttl_ms, "hold deadline")
+        elif isinstance(command, (RetryDueCommand, RetryCustodyCommand, PruneOutboxCommand, RetireOutboxReceiptCommand)):
+            if command.now_ms is not None:
+                require_sqlite_integer(command.now_ms + status_retention, "status deadline")
+
+    def _warn_ingress_content_refused(self, command: object, error: InboxContentInvalid) -> None:
+        if error.field is not None and isinstance(command, (
+            ReceiveMessageCommand, ReceiveProgressCommand, AcceptCustodyCommand, ReceiveSystemNoticeCommand,
+        )):
+            self._content_warnings.warn(type(command).__name__, error.code, error.field)
+
     def _handle(self, command: object) -> None:
+        try:
+            progress_payload = validate_command_content(command)
+            self._validate_deadlines(command)
+        except InboxContentInvalid as error:
+            self._warn_ingress_content_refused(command, error)
+            self._publish(
+                PortCommandRejected(
+                    correlation_id=command.correlation_id,
+                    domain="inbox",
+                    generation=self._generation,
+                    version=self._version,
+                    code=error.code,
+                    detail=str(error),
+                )
+            )
+            return
         self._reconcile_handoffs()
         if isinstance(command, SubmitMessageCommand):
             self._stage_submit(command)
@@ -452,7 +501,8 @@ class DeliveryCustodyLifecycleMixin:
             )
             return
         if isinstance(command, SubmitProgressCommand):
-            self._submit_progress(command)
+            assert progress_payload is not None
+            self._submit_progress(command, progress_payload)
             return
         if isinstance(command, ReceiveProgressCommand):
             received = self._service.receive_progress_event(command.message)

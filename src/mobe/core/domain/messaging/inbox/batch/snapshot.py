@@ -40,7 +40,7 @@ def _ordered_rows(selection: BatchSelection) -> tuple[BatchRow, ...]:
 def _decoded_payload(payload: bytes) -> object:
     try:
         return json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return {}
 
 
