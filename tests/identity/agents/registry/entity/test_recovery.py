@@ -801,7 +801,7 @@ def test_destroy_resumes_remaining_work(
 
 
 def _commit_test_destroy_plan(app, agent):
-    from mobe.core.domain.cells.kinds.agent.interface import DestroyPlan
+    from mobe.identity import DestroyPlan
 
     ids = tuple(row["registrationId"] for row in app.routines_bound_to_agent(agent))
     plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, ids, "1", None)

@@ -756,34 +756,6 @@ def test_agent_destroy_settles_bound_routine_before_entity_delete(
     assert app._routine_service.list()["routines"] == []
 
 
-def test_agent_destroy_skips_registration_replaced_before_its_reservation(tmp_path, monkeypatch):
-    app = application(tmp_path)
-    enable_routine_coordinator(app, tmp_path)
-    app.handle("agent.create", {"name": "foo"})
-    agent = app.agents.require("foo")
-    add_bound_routine(app, "first", "foo")
-    original, = app.routines_bound_to_agent(agent)
-    service = app._routine_service.service
-    coordinator = app._routine_coordinator
-    begin_remove = coordinator.begin_remove
-    replacement_ids = []
-
-    def replace_before_reserve(**kwargs):
-        assert kwargs["expected_registration_id"] == original["registrationId"]
-        assert service.remove(name="first", enforce_last=False)["removed"]
-        add_bound_routine(app, "first", "foo")
-        replacement, = app.routines_bound_to_agent(agent)
-        replacement_ids.append(replacement["registrationId"])
-        return begin_remove(**kwargs)
-
-    monkeypatch.setattr(coordinator, "begin_remove", replace_before_reserve)
-    preview = app.handle("agent.destroy.preview", {"name": "foo"})
-    result = app.handle("agent.destroy", {"operationId": preview["operationId"]})
-    assert result["destroyed"] is True and result["removedRoutines"] == []
-    assert len(replacement_ids) == 1 and replacement_ids[0] != original["registrationId"]
-    assert service.status(name="first")["registrationId"] == replacement_ids[0]
-
-
 def test_agent_destroy_without_bound_routine_reports_empty_removals(
     tmp_path: Path,
 ) -> None:

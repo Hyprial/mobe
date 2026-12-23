@@ -29,7 +29,6 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import replace
-from itertools import count
 from pathlib import Path
 from typing import Any
 from collections.abc import Callable
@@ -45,6 +44,7 @@ from mobe.identity import (
     AgentAlreadyRunning,
     AgentError,
     AgentHomeError,
+    DestroyPlan,
 )
 from mobe.kernel import (
     LIFECYCLE_WAIT_MARGIN_SECONDS,
@@ -70,7 +70,6 @@ from mobe.core.app.composition.cells import (
     agent_adapter_bindings,
     agent_adapter_bindings_or_unknown,
 )
-from mobe.core.domain.cells.kinds.agent.interface import DestroyPlan
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
 )
@@ -485,18 +484,19 @@ class _AgentDestroyMixin:
 
             live = (record := self.agents.current(agent.actor)) is not None and record.entity_token == plan.entity_token
             attempt = f"plan:{agent.agent_id}"
-            for step in ("1", "2", "3", "4", "5"):
+            self.agents.record_destroy_step(plan, step="1", last_error=plan.last_error)
+            plan = replace(plan, step="1")
+            workspace = self._destroy_preview_workspace(agent.actor, live=live)
+            if live:
+                mark_destroy(self, current, attempt)
+                self._settle_destroy_launches(agent)
+                stopped = self._stop_agent_runtime(actor, keep=None)
+                self._drop_persona_route(actor)
+                self._release_agent_binding(actor)
+            for step in ("2", "3", "4", "5"):
                 self.agents.record_destroy_step(plan, step=step, last_error=plan.last_error)
                 plan = replace(plan, step=step)
-                if step == "1":
-                    workspace = self._destroy_preview_workspace(agent.actor, live=live)
-                    if live:
-                        mark_destroy(self, current, attempt)
-                        self._settle_destroy_launches(agent)
-                        stopped = self._stop_agent_runtime(actor, keep=None)
-                        self._drop_persona_route(actor)
-                        self._release_agent_binding(actor)
-                elif step == "2":
+                if step == "2":
                     routines = self._destroy_routines(agent)
                     removed_routines = self._remove_agent_routines(agent, plan, routines) if live else []
                 elif step == "3" and live:
@@ -511,8 +511,8 @@ class _AgentDestroyMixin:
                         raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent incarnation changed")
                     if result.disposition == "leftover":
                         self._log("warn", "agents", "agent.destroy.home_leftover", actor=actor)
-                    workspace["deleted"] = workspace["exists"] and result.disposition != "leftover"
-                    if not workspace["exists"] and result.disposition != "leftover":
+                    workspace["deleted"] = result.disposition != "leftover"
+                    if not workspace["exists"] and workspace["deleted"]:
                         workspace["absent"] = True
                 elif step == "5":
                     purge_deleted(self, agent.agent_id, agent.entity_token, attempt)
@@ -520,7 +520,11 @@ class _AgentDestroyMixin:
         except BaseException as error:
             if plan is not None:
                 self._log("error", "agents", "agent.destroy.paused", actor=actor, step=plan.step, detail=str(error.__cause__ or error.__context__ or error))
-                self.agents.record_destroy_step(plan, step=plan.step, last_error=f"Deletion stopped at step {plan.step}")
+                if not self.stop_event.is_set():
+                    try:
+                        self.agents.record_destroy_step(plan, step=plan.step, last_error=f"Deletion stopped at step {plan.step}")
+                    except Exception as record_error:
+                        self._log("error", "agents", "agent.destroy.record_failed", actor=actor, step=plan.step, detail=str(record_error))
             raise
         finally:
             self._release_agent_destroy_reservation(token)
@@ -626,26 +630,24 @@ class _AgentDestroyMixin:
         removed: list[str] = []
         for routine in routines:
             name, registration = str(routine["name"]), str(routine["registrationId"])
-            for attempt in count():
-                operation_id = f"agent-routine-remove:{agent.entity_token}:{registration}:{attempt}"
+            operation_id = f"agent-routine-remove:{agent.entity_token}:{registration}:0"
+            try:
+                result = coordinator.wait(operation_id, timeout=0.0)
+            except RoutinePortError as previous:
+                if not isinstance(previous, RoutinePortTimeout):
+                    operation_id = f"{operation_id}:{uuid4().hex}"
                 try:
-                    result = coordinator.wait(operation_id, timeout=0.0)
-                except RoutinePortTimeout:
-                    try:
-                        admission = coordinator.begin_remove(operation_id=operation_id, name=name,
-                                                             enforce_last=False, expected_registration_id=registration)
-                        if admission is not PortAdmission.ACCEPTED:
-                            raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine removal not admitted") from None
-                        result = coordinator.wait(operation_id, timeout=70.0)
-                    except RoutinePortError as error:
-                        if error.code != "ROUTINE_COORDINATOR_CONFLICT" or any(
-                            row["registrationId"] == registration for row in self._destroy_routines(agent)
-                        ):
-                            raise
-                        result = {}
-                except RoutinePortError:
+                    admission = coordinator.begin_remove(operation_id=operation_id, name=name,
+                                                         enforce_last=False, expected_registration_id=registration)
+                    if admission is not PortAdmission.ACCEPTED:
+                        raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine removal not admitted") from None
+                    result = coordinator.wait(operation_id, timeout=70.0)
+                except RoutinePortError as error:
+                    if error.code != "ROUTINE_COORDINATOR_CONFLICT" or any(
+                        row["registrationId"] == registration for row in self._destroy_routines(agent)
+                    ):
+                        raise
                     continue
-                break
             if result.get("removed") is True:
                 removed.append(name)
         return removed
