@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import threading
 import uuid
-from mobe.kernel import AdmissionResult
+from mobe.kernel import AdmissionResult, HarnessLaunchSpec
 from mobe.kernel import capped_exponential
 from mobe.kernel  import (
     ManagedHarnessProcess,
@@ -118,24 +118,34 @@ class _ProcessEventsBehavior:
             self._version,
             record.spec,
             replace=replace,
+            prepare_wait_seconds=(
+                self._explicit_prepare_wait() if kind == "explicit" else 0.0
+            ),
         )
         if allow_lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)
-        if self._start_timeout_seconds > 0:
-            timer = threading.Timer(
-                self._start_timeout_seconds,
-                lambda: self._emit_completion(
-                    HarnessStartTimerElapsedCommand(
-                        correlation_id,
-                        generation,
-                        scheduled_version,
-                        key,
-                    )
-                ),
-            )
-            timer.daemon = True
-            self._timers[(key, generation)] = timer
-            timer.start()
+        self._arm_start_timer(key, generation, correlation_id, scheduled_version)
+
+
+    def _arm_start_timer(
+        self, key: str, generation: int, correlation_id: str, scheduled_version: int
+    ) -> None:
+        if self._start_timeout_seconds <= 0:
+            return
+        timer = threading.Timer(
+            self._start_timeout_seconds,
+            lambda: self._emit_completion(
+                HarnessStartTimerElapsedCommand(
+                    correlation_id,
+                    generation,
+                    scheduled_version,
+                    key,
+                )
+            ),
+        )
+        timer.daemon = True
+        self._timers[(key, generation)] = timer
+        timer.start()
 
 
     def _is_failed(self, record: _Record) -> bool:
@@ -190,6 +200,7 @@ class _ProcessEventsBehavior:
         suppress_alarm: bool = False,
     ) -> None:
         record.last_error = detail
+        record.start_deferred = False
         was_failed = self._is_failed(record)
         if consume_budget:
             record.failures += 1
@@ -660,6 +671,7 @@ class _ProcessEventsBehavior:
         code: str,
         detail: str,
         rolled_back: bool,
+        desired: tuple[HarnessLaunchSpec, ...],
     ) -> object:
         from mobe.core.runtime.ports import (
             LifecycleMutationFailed,
@@ -678,7 +690,10 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         if owns_custody:
-            self._records.pop(key, None)
+            waiting = self._awaits_dependency(request)
+            record = self._records.pop(key, None)
+            if waiting and record is not None:
+                self._keep_desired_start(key, record, desired)
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
         for correlation, (pending, _) in tuple(self._lifecycle_pending.items()):

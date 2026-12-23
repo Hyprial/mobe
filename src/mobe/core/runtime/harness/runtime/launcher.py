@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from mobe.error import codes
 from mobe.kernel import ManagedHarnessProcess
@@ -69,6 +69,14 @@ LaunchMode = Literal["headless", "interactive"]
 
 _INTERACTIVE_HARNESSES = ("claude", "pi", "codex")
 _CREDENTIAL_SUFFIXES = ("API_KEY", "APIKEY", "_TOKEN", "SECRET_KEY", "_PASSWORD")
+
+
+class StartDependency(Protocol):
+    """Something a headless start needs that may take longer than a start."""
+
+    def prepare(self, wait_seconds: float) -> bool: ...
+
+    def close(self) -> bool: ...
 
 
 class InteractiveHarnessStartError(HarnessStartError):
@@ -161,11 +169,13 @@ class HarnessLauncher:
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
         interactive_connectors: Mapping[str, InteractiveConnector] | None = None,
+        agent_sdk_dependency: StartDependency | None = None,
         python_delivery_gate: DeliveryEnqueueGate,
         recorded_codex_versions: Collection[str] | Callable[[], Collection[str]],
     ) -> None:
         del state_dir
         self._last_session_id_reader = last_session_id_reader
+        self._agent_sdk_dependency = agent_sdk_dependency
         self._python_delivery_gate = python_delivery_gate
         self._recorded_codex_versions = recorded_codex_versions
         # P7: every managed process this launcher builds takes its turn-pump
@@ -377,6 +387,25 @@ class HarnessLauncher:
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
         )
+
+    def prepare_start(self, spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
+        """Prepare what ``spec`` needs before its start is timed.
+
+        Returns whether the caller had to wait.  A dependency that is not ready
+        in time raises an error marked ``start_deferred``.
+        """
+
+        dependency = self._agent_sdk_dependency
+        if dependency is None or spec.harness != "claude" or not spec.headless:
+            return False
+        return dependency.prepare(wait_seconds)
+
+    def close_preparation(self) -> None:
+        """Stop a running preparation and wake the starts that wait for it."""
+
+        if self._agent_sdk_dependency is not None:
+            self._agent_sdk_dependency.close()
+
     def start(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
         return self.start_with_observer(spec, None)
 

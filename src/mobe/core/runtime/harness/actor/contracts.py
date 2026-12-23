@@ -308,6 +308,7 @@ class _Record:
     # this flag pins the verdict where the budget refuses to.
     restore_failed_terminal: bool = False
     suppress_failure_alarm: bool = False
+    start_deferred: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +399,7 @@ class HarnessProjection:
                 return "failed"
             # Within budget, recorded failures mean the retry loop owns this
             # harness: reconcile restarts it under backoff.
-            return "retrying" if record.failures > 0 else None
+            return "retrying" if record.failures > 0 or record.start_deferred else None
 
         rows: list[HarnessStatusProjection] = []
         errors: dict[str, str] = {}

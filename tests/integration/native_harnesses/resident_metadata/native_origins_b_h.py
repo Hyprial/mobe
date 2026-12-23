@@ -741,4 +741,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/state/reclaims.py": ("resident", ("new-module: reclaim OrgFS blobs against all local projections (#2103)",)),
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
+    "core/edge/adapters/harness/agent_sdk/dependency.py": ("resident", ("new-module: prepare the Claude SDK outside the start timeout (#2237)",)),
+    "core/edge/adapters/harness/agent_sdk/interface.py": ("binding", ("new-module: Claude SDK preparation interface (#2237)",)),
+    "core/runtime/harness/actor/behaviors/deferred_start.py": ("resident", ("new-module: keep an Agent waiting for its dependency (#2237)",)),
 }

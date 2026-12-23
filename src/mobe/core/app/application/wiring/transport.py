@@ -53,9 +53,8 @@ from mobe.core.app.composition  import (
     LarkPortClient,
     lark_human_alarm_legs,
 )
-from mobe.core.app.composition.cell_delivery import (
-    compose_headless_cell_delivery,
-)
+from mobe.core.app.composition.cell_delivery import compose_headless_cell_delivery
+from mobe.core.edge.adapters.harness.agent_sdk.interface import AgentSdkDependency
 from mobe.core.app.configuration.identity import (
     classify_target_identity,
     normalize_agent_recipient,
@@ -728,7 +727,7 @@ class _WiringTransportMixin:
                 daemon_epoch=self.epoch,
                 child_environment_factory=child_environment,
                 runtime_launch_custody=self._agent_runtime_launch_custody,
-                state_dir=self.state_dir,
+                agent_sdk_dependency=AgentSdkDependency.for_home(self.mobe_home, log=self._log),
                 turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
                 turn_completed_observer=turn_observer,
                 process_observer=self._cell_member_policies.record_launch_process,

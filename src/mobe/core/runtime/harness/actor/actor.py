@@ -56,6 +56,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     HarnessProjectionsRefreshed,
     HarnessReadinessDrained,
     HarnessSessionRefsProjection,
+    HarnessStartPreparedCommand,
     HarnessStartTimerElapsedCommand,
     HarnessStatusProjection,
     HarnessStopIoCompleted,
@@ -86,6 +87,7 @@ from mobe.kernel import ipc_errors
 from mobe.kernel import PortAdmission, PortCommandRejected
 from mobe.kernel import ReadinessReport
 
+from .behaviors.deferred_start import _DeferredStartBehavior
 from .behaviors.incarnation import _IncarnationBehavior
 from .behaviors.delivery import _DeliveryBehavior
 from .behaviors.desired import _DesiredBehavior
@@ -100,6 +102,7 @@ if TYPE_CHECKING:
     from mobe.kernel import EffectLane
 
 class HarnessRuntimeActor(
+    _DeferredStartBehavior,
     _IncarnationBehavior,
     _DesiredBehavior,
     _ProcessEventsBehavior,
@@ -783,6 +786,8 @@ class HarnessRuntimeActor(
             self._on_call_completed(command)
         elif isinstance(command, HarnessStartTimerElapsedCommand):
             self._on_start_timeout(command)
+        elif isinstance(command, HarnessStartPreparedCommand):
+            self._on_start_prepared(command)
         elif isinstance(command, RefreshHarnessProjectionsCommand):
             self._publish()
             self._emit_event(

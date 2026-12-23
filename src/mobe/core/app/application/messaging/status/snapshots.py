@@ -117,6 +117,8 @@ class _WorkerSnapshotMixin:
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
+        elif "下载依赖 claude-agent-sdk " in error:
+            message = "正在下载依赖 claude-agent-sdk；进度和原因见 mobe daemon status"
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
 

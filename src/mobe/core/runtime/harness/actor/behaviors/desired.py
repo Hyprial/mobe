@@ -332,6 +332,7 @@ class _DesiredBehavior:
             fence.code,
             fence.detail,
             bool(completion.result),
+            completion.snapshot.harnesses,
         )
         self._publish_event(failure)
         from mobe.core.runtime.ports import HarnessLifecycleFailureSettled
@@ -575,6 +576,7 @@ class _DesiredBehavior:
         retry_budget = self._failure_budget or 3
         if (
             event.code not in _PERMANENT_LIFECYCLE_CODES
+            and not self._awaits_dependency(request)
             and result < retry_budget
             and not self._closing
         ):

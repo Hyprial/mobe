@@ -62,7 +62,9 @@ def _top_state_label(row: JsonObject, now_ms: int) -> str:
     detail = row.get("stateDetail")
     detail = detail if isinstance(detail, dict) else {}
     if state == "stopped":
-        return "\u00d7 stopped"
+        error = row.get("error")
+        reason = " ".join(error.split())[:80] if isinstance(error, str) else ""
+        return f"\u00d7 stopped: {reason}" if reason else "\u00d7 stopped"
     if state == "online":
         return "online (proc n/a)"
     if state == "offline":

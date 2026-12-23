@@ -118,6 +118,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -166,7 +167,7 @@ from mobe.core.app.composition.cells.own_member import (
 )
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.error.codes import HARNESS_START_FAILED
-from mobe.kernel import member_actor_uri
+from mobe.kernel import ReadinessReport, member_actor_uri
 
 
 def _log_policy(app: Any, level: str, spec: Any, reason: str, **fields: Any) -> None:
@@ -303,6 +304,21 @@ def nudge_member_reconcile(app: Any, actor: str) -> None:
                 pass
 
 
+def recheck_started_members(app: Any, reports: Iterable[ReadinessReport]) -> None:
+    """Recheck members whose start failed but whose harness then came up by itself.
+
+    Such a member waited for a dependency (#2237): its ensure ended before the
+    harness actor could launch, and no operator launch follows to nudge it.
+    """
+
+    take = getattr(getattr(app, "_cell_reconcile_effects", None), "take_self_started", None)
+    if not callable(take):
+        return
+    for report in reports:
+        if report.verdict == "ready" and (actor := take(report.source)) is not None:
+            nudge_member_reconcile(app, actor)
+
+
 class AppLocalMemberFacts(LocalMemberFactsPort):
     """Read-only ``LocalMemberFactsPort`` backed by ``app.agents`` and ``app.desired_state``."""
 
@@ -396,6 +412,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         self._own_specs: dict[tuple[str, str], Any] = {}
         self._drift_stopped: set[tuple[str, str]] = set()
         self._drift_exhausted: dict[tuple[str, str], str] = {}
+        self._self_starting: dict[str, str] = {}
         self._ordinal_counter = 0
 
     def bind_coordinator(self, coordinator: CellReconcileCoordinator) -> None:
@@ -479,7 +496,33 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             except Exception:  # noqa: BLE001 - actor completion still settles in-memory fence
                 pass
 
+        if not completion.succeeded:
+            self._note_self_starting(intent)
         self._deliver_completion(completion)
+
+    def _note_self_starting(self, intent: MemberEffectIntent) -> None:
+        """Remember a failed member whose harness is still being started for it."""
+
+        harnesses = getattr(self._app, "_harnesses", None)
+        if harnesses is None or intent.spec is None:
+            return
+        actor = self._agent_actor(intent.agent_id)
+        own = self._own_harness(intent)
+        harness_id = (
+            f"{intent.spec.harness}:{intent.spec.launch_member_name}"
+            if own is None
+            else own.harness_id
+        )
+        row = harnesses.actor.read_harness(harness_id)
+        if row is not None and not row.running and row.state == "retrying":
+            with self._lock:
+                self._self_starting[harness_id] = actor
+
+    def take_self_started(self, harness_id: str) -> str | None:
+        """The agent whose failed member *harness_id* has now started, once."""
+
+        with self._lock:
+            return self._self_starting.pop(harness_id, None)
 
     def _execute_intent(self, intent: MemberEffectIntent) -> MemberEffectCompletion:
         harnesses = getattr(self._app, "_harnesses", None)
@@ -937,4 +980,5 @@ __all__ = [
     "launch_member_name",
     "member_launch_policy",
     "nudge_member_reconcile",
+    "recheck_started_members",
 ]

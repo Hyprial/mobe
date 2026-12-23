@@ -1,0 +1,348 @@
+"""An Agent waits for its SDK download instead of failing (#2237)."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
+from mobe.core.edge.adapters.harness.agent_sdk.interface import (
+    AgentSdkDependency,
+    AgentSdkDependencyPending,
+)
+from mobe.core.runtime.agent.desired_state import DesiredStateStore
+from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
+from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+from mobe.kernel import HarnessLaunchSpec
+from tests.daemon.harnesses.agent_sdk.dependency.support import (
+    FakeUv,
+    Worker,
+    build_runtime,
+    claude,
+    process_is_gone,
+    states,
+    wait_for,
+)
+from tests.daemon.lifecycle.lifecycle.ports.support import _Events, _Process, _request
+
+
+def _ignore_log(*_args: object, **_fields: object) -> None:
+    return None
+
+
+@pytest.fixture(name="uv")
+def _uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeUv:
+    return FakeUv(tmp_path, monkeypatch)
+
+
+@pytest.fixture(name="store")
+def _store(tmp_path: Path) -> DesiredStateStore:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    for name in ("first", "second"):
+        store.upsert_harness(claude(name))
+    return store
+
+
+def _rows(runtime: ManagedHarnessRuntime) -> dict[str, dict[str, object]]:
+    return {str(row["name"]): row for row in runtime.status()}
+
+
+def _reconciled(runtime: ManagedHarnessRuntime, count: int):
+    def check() -> bool:
+        runtime.reconcile()
+        return sum(bool(row["running"]) for row in runtime.status()) == count
+
+    return check
+
+
+def test_restored_agents_outlast_a_download_longer_than_the_start_timeout(
+    uv: FakeUv, store: DesiredStateStore
+) -> None:
+    workers: list[Worker] = []
+    start_timeout = 3.0
+    runtime = build_runtime(
+        uv, store, workers, start_timeout_seconds=start_timeout,
+        agent_sdk_dependency=AgentSdkDependency(uv.cache, log=_ignore_log),
+    )
+    try:
+        summary = runtime.restore(tuple(store.load().harnesses))
+        assert (summary.attempted, summary.failed, summary.deferred) == (2, 0, 2)
+        assert {report.verdict for report in runtime.drain_readiness_reports()} == {"deferred"}
+        for row in _rows(runtime).values():
+            assert row["state"] == "retrying"
+            assert "正在下载依赖 claude-agent-sdk" in row["error"]
+
+        downloading_until = time.monotonic() + start_timeout + 0.5
+        while time.monotonic() < downloading_until:
+            runtime.reconcile()
+            time.sleep(0.05)
+        assert workers == []
+        uv.finish_downloads()
+        wait_for(_reconciled(runtime, 2), "both agents")
+
+        assert len(uv.downloads()) == 1
+        assert states(store) == {"first": "running", "second": "running"}
+        assert runtime.drain_failed_events() == ()
+        assert {report.verdict for report in runtime.drain_readiness_reports()} == {"ready"}
+        assert not any(row.get("error") or row.get("state") for row in _rows(runtime).values())
+        assert len(workers) == 2
+    finally:
+        runtime.stop(5.0)
+
+
+def test_agents_recover_after_a_failed_download(uv: FakeUv, store: DesiredStateStore) -> None:
+    workers: list[Worker] = []
+    pauses_passed = 0.0
+    runtime = build_runtime(
+        uv, store, workers, start_timeout_seconds=10.0,
+        agent_sdk_dependency=AgentSdkDependency(
+            uv.cache, log=_ignore_log, clock=lambda: time.monotonic() + pauses_passed
+        ),
+    )
+    uv.finish_downloads(broken=True)
+    try:
+        runtime.restore(tuple(store.load().harnesses))
+
+        def shows_reason() -> bool:
+            runtime.reconcile()
+            return all("connection reset" in str(row["error"]) for row in _rows(runtime).values())
+
+        wait_for(shows_reason, "the download failure in the status")
+        assert {row["state"] for row in _rows(runtime).values()} == {"retrying"}
+        assert states(store) == {"first": "running", "second": "running"}
+
+        uv.finish_downloads()
+        pauses_passed = 60.0
+        wait_for(_reconciled(runtime, 2), "both agents")
+        assert len(uv.downloads()) == 2
+        assert runtime.drain_failed_events() == ()
+    finally:
+        runtime.stop(5.0)
+
+
+def test_runtime_stop_ends_the_download_and_the_waiting_start(uv: FakeUv) -> None:
+    runtime = build_runtime(
+        uv, None, [], start_timeout_seconds=60.0,
+        agent_sdk_dependency=AgentSdkDependency(uv.cache, log=_ignore_log),
+    )
+    errors: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            runtime.start(claude("first"))
+        except BaseException as error:  # noqa: BLE001 - recorded for the assertion
+            errors.append(error)
+
+    caller = threading.Thread(target=start)
+    caller.start()
+    wait_for(uv.downloads, "the download")
+    started = time.monotonic()
+    runtime.stop(5.0)
+    assert time.monotonic() - started < 5.0
+    assert runtime.drain_complete
+    caller.join(5.0)
+    assert not caller.is_alive() and len(errors) == 1
+    [child] = uv.downloads()
+    assert process_is_gone(child)
+
+
+def test_another_restore_failure_still_gets_one_attempt(
+    uv: FakeUv, store: DesiredStateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv.fill_cache()
+    attempts: list[str] = []
+
+    def refuse(spec: HarnessLaunchSpec) -> Worker:
+        attempts.append(spec.name)
+        raise RuntimeError("credentials are missing")
+
+    runtime = build_runtime(
+        uv, store, [], start_timeout_seconds=10.0,
+        agent_sdk_dependency=AgentSdkDependency(uv.cache, log=_ignore_log),
+    )
+    monkeypatch.setattr(runtime._launcher, "_agent_sdk_factory", refuse)
+    try:
+        summary = runtime.restore(tuple(store.load().harnesses))
+        for _ in range(5):
+            runtime.reconcile()
+        assert (summary.failed, summary.deferred) == (2, 0)
+        assert sorted(attempts) == ["first", "second"]
+        assert states(store) == {"first": "failed", "second": "failed"}
+        assert sorted(runtime.drain_failed_events()) == ["claude:first", "claude:second"]
+    finally:
+        runtime.stop(5.0)
+
+
+class _WaitingLauncher:
+    """Defers every start until ``ready``; an explicit start may wait for it."""
+
+    def __init__(self) -> None:
+        self.ready = threading.Event()
+        self.waits: list[float] = []
+        self.launch_seconds = 0.0
+        self.starts = 0
+
+    def prepare_start(self, _spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
+        self.waits.append(wait_seconds)
+        if self.ready.is_set():
+            return False
+        if self.ready.wait(wait_seconds):
+            return True
+        raise AgentSdkDependencyPending("still downloading")
+
+    def start(self, _spec: HarnessLaunchSpec) -> _Process:
+        self.starts += 1
+        time.sleep(self.launch_seconds)
+        return _Process()
+
+
+def _managed(launcher: _WaitingLauncher, clock, **options: object) -> ManagedHarnessRuntime:
+    return ManagedHarnessRuntime(launcher, clock=clock, **options)
+
+
+class _ManualClock:
+    now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize("failure_budget", [0, 1])
+def test_waiting_is_never_counted_as_failure(
+    store: DesiredStateStore, failure_budget: int
+) -> None:
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    runtime = _managed(launcher, clock, desired_state=store, failure_budget=failure_budget)
+    try:
+        runtime.restore(tuple(store.load().harnesses))
+
+        def attempted_often() -> bool:
+            clock.now += 2.0
+            runtime.reconcile()
+            return len(launcher.waits) >= 12
+
+        wait_for(attempted_often, "repeated attempts")
+        assert set(launcher.waits) == {0.0}
+        assert launcher.starts == 0
+        assert runtime.drain_failed_events() == ()
+        assert states(store) == {"first": "running", "second": "running"}
+    finally:
+        runtime.stop(5.0)
+
+
+def test_retries_wait_two_seconds(store: DesiredStateStore) -> None:
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    runtime = _managed(launcher, clock, desired_state=store)
+    try:
+        runtime.restore(tuple(store.load().harnesses))
+        clock.now = 1.9
+        for _ in range(5):
+            runtime.reconcile()
+        assert len(launcher.waits) == 2
+    finally:
+        runtime.stop(5.0)
+
+
+def test_explicit_stop_while_waiting_ends_the_retries(store: DesiredStateStore) -> None:
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    runtime = _managed(launcher, clock, desired_state=store)
+    try:
+        runtime.restore(tuple(store.load().harnesses))
+        assert runtime.remove("claude", "first")
+        launcher.ready.set()
+        clock.now = 10.0
+        wait_for(_reconciled(runtime, 1), "the agent that was not stopped")
+        for _ in range(5):
+            clock.now += 10.0
+            runtime.reconcile()
+        assert launcher.starts == 1
+        assert set(_rows(runtime)) == {"second"}
+    finally:
+        runtime.stop(5.0)
+
+
+def test_explicit_start_gets_its_full_time_after_the_wait() -> None:
+    launcher = _WaitingLauncher()
+    launcher.launch_seconds = 1.4
+    runtime = _managed(launcher, time.monotonic, start_timeout_seconds=2.0)
+    release = threading.Timer(0.9, launcher.ready.set)
+    release.start()
+    try:
+        assert runtime.start(claude("first"))
+        assert launcher.waits == [1.0]
+        assert _rows(runtime)["first"]["running"]
+    finally:
+        release.cancel()
+        runtime.stop(5.0)
+
+
+def _lifecycle_actor(launcher: _WaitingLauncher, store: DesiredStateStore, clock):
+    events = _Events()
+    actor = HarnessRuntimeActor(
+        launcher, event_sink=events, desired_state=store, clock=clock,
+        start_timeout_seconds=1.0, failure_budget=3,
+        actor_host_fallback=standalone_actor_host_registry,
+        desired_state_io_factory=DesiredStateIoPort,
+        orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
+    )
+    return actor, events
+
+
+def _ensure(actor: HarnessRuntimeActor, operation: str, spec: HarnessLaunchSpec):
+    request = _request(operation, 0, None)
+    projection = HarnessLaunchProjection(spec.harness, spec.name, spec.headless)
+    request = _request(operation, 0, EnsureHarnessCommand(request.correlation_id, projection))
+    actor.submit(request)
+    return request.correlation_id
+
+
+def test_lifecycle_start_of_a_wanted_agent_answers_once_and_keeps_waiting(
+    tmp_path: Path,
+) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(claude("first"))
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    actor, events = _lifecycle_actor(launcher, store, clock)
+    facade = HarnessRuntimeFacade(actor)
+    try:
+        facade.restore(tuple(store.load().harnesses))
+        failure = events.wait_failed(_ensure(actor, "again", claude("first")), 20.0)
+        assert (failure.code, failure.detail) == ("HARNESS_START_FAILED", "still downloading")
+        assert launcher.waits == [0.0, 0.5]
+        assert states(store) == {"first": "running"}
+
+        launcher.ready.set()
+        clock.now = 10.0
+        wait_for(lambda: (facade.reconcile(), launcher.starts)[1] == 1, "the automatic start")
+        wait_for(
+            lambda: (facade.reconcile(), facade.status()[0]["running"])[1], "the running agent"
+        )
+    finally:
+        assert actor.close_runtime(5.0)
+
+
+def test_first_lifecycle_start_that_only_waited_leaves_no_intent(tmp_path: Path) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    actor, events = _lifecycle_actor(launcher, store, clock)
+    facade = HarnessRuntimeFacade(actor)
+    try:
+        failure = events.wait_failed(_ensure(actor, "first", claude("first")), 20.0)
+        assert failure.detail == "still downloading"
+        launcher.ready.set()
+        clock.now = 10.0
+        for _ in range(5):
+            facade.reconcile()
+        assert launcher.starts == 0
+        assert states(store) == {}
+        assert facade.status() == ()
+    finally:
+        assert actor.close_runtime(5.0)

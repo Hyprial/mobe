@@ -35,6 +35,7 @@ from mobe.kernel import (
 from mobe.core.runtime.harness.runtime.ports  import (
     HarnessCallIoCompleted,
     HarnessProcessStarted,
+    HarnessStartPreparedCommand,
     HarnessStopIoCompleted,
 )
 
@@ -124,6 +125,7 @@ class ProcessIoPort:
         spec: HarnessLaunchSpec,
         *,
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
+        prepare_wait_seconds: float = 0.0,
     ) -> None:
         def operation() -> HarnessProcessStarted:
             try:
@@ -138,6 +140,15 @@ class ProcessIoPort:
                     else replace(spec, args=validated_args)
                 )
                 validate_harness_cwd(validated_spec)
+                prepare_start = getattr(self._launcher, "prepare_start", None)
+                if callable(prepare_start) and prepare_start(
+                    validated_spec, prepare_wait_seconds
+                ):
+                    self._observe(
+                        HarnessStartPreparedCommand(
+                            correlation_id, generation, version, harness_id
+                        )
+                    )
             except BaseException as error:
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
@@ -351,6 +362,13 @@ class ProcessIoPort:
                 error=HarnessRuntimeClosed("process I/O port is overloaded"),
             ),
         )
+
+    def close_preparation(self) -> None:
+        """Stop a dependency preparation; waiting starts settle at once."""
+
+        close = getattr(self._launcher, "close_preparation", None)
+        if callable(close):
+            close()
 
     def close(self, deadline: float | None = None) -> bool:
         with self._condition:

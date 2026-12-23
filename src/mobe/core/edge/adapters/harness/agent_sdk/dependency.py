@@ -1,0 +1,353 @@
+"""Prepare the pinned Claude Agent SDK before a worker start is timed (#2237).
+
+``uv run --with claude-agent-sdk==X`` downloads about 140 MB when its cache is
+empty.  Inside the start timeout that download is killed and begins again at
+byte zero, once per Agent.  One :class:`AgentSdkDependency` per daemon owns the
+download instead: every caller shares it, and a start that finds it unfinished
+is deferred rather than failed.
+
+uv keeps a separate cache part per package index, and an Agent with its own
+runtime context does not see the user's ``uv.toml`` while an older one does.
+The preparation therefore uses the private configuration directory first and
+the user's only when that one fails and the user has a ``uv.toml``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import os
+import re
+import threading
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Protocol
+
+from mobe.core.edge.adapters.harness import agent_sdk
+from mobe.core.runtime.ports.interface import (
+    NO_PROXY_ENVIRONMENT_NAMES,
+    PROXY_ENVIRONMENT_NAMES,
+    derived_proxy_environment,
+    summarize_stderr,
+)
+from mobe.kernel import (
+    OwnedProcessGroup,
+    capped_exponential,
+    create_owned_process_group,
+    is_windows_owned_process_group,
+    spawn_kwargs,
+)
+
+CHECK_LIMIT_SECONDS = 15.0
+DOWNLOAD_LIMIT_SECONDS = 30 * 60.0
+RETRY_BASE_SECONDS = 5.0
+RETRY_CAP_SECONDS = 60.0
+CLOSE_LIMIT_SECONDS = 2.0
+
+_IMPORT_PROGRAM = ("-c", "import claude_agent_sdk")
+_STDERR_TAIL_BYTES = 16 * 1024
+_REASON_CHARACTERS = 300
+_URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
+_CHILD_ENVIRONMENT_NAMES = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    *PROXY_ENVIRONMENT_NAMES,
+    *NO_PROXY_ENVIRONMENT_NAMES,
+)
+
+_UNKNOWN = "unknown"
+_CHECKING = "checking"
+_DOWNLOADING = "downloading"
+_FAILED = "failed"
+_READY = "ready"
+
+
+class DependencyLog(Protocol):
+    """The daemon's structured log entry point."""
+
+    def __call__(self, level: str, component: str, event: str, /, **fields: object) -> None: ...
+
+
+class AgentSdkDependencyPending(RuntimeError):
+    """The start did not begin: its dependency is still being prepared."""
+
+    start_precondition_failure = True
+    start_deferred = True
+
+
+class AgentSdkDependency:
+    """Single owner of the SDK download for one uv cache directory.
+
+    Work happens on one background thread per attempt.  An attempt starts only
+    when a caller asks for the dependency, so a daemon without a Claude Agent
+    never downloads anything.
+    """
+
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        log: DependencyLog,
+        environ: Mapping[str, str] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        check_limit_seconds: float = CHECK_LIMIT_SECONDS,
+        download_limit_seconds: float = DOWNLOAD_LIMIT_SECONDS,
+        retry_base_seconds: float = RETRY_BASE_SECONDS,
+    ) -> None:
+        self._cache_dir = cache_dir
+        self._log = log
+        self._environ = os.environ if environ is None else environ
+        self._clock = clock
+        self._check_limit = check_limit_seconds
+        self._download_limit = download_limit_seconds
+        self._retry_base = retry_base_seconds
+        self._changed = threading.Condition()
+        self._phase = _UNKNOWN
+        self._failures = 0
+        self._retry_at = 0.0
+        self._reason = ""
+        self._closed = False
+        self._group: OwnedProcessGroup | None = None
+        self._thread: threading.Thread | None = None
+
+    @classmethod
+    def for_home(cls, mobe_home: Path, *, log: DependencyLog) -> AgentSdkDependency:
+        """The owner of the cache every Claude worker of this home reads."""
+
+        return cls(mobe_home / "state" / "xdg" / "cache" / "uv", log=log)
+
+    def prepare(self, wait_seconds: float) -> bool:
+        """Return once the SDK is importable offline; tell whether that took a wait.
+
+        The bounded local check is always awaited.  A download is awaited for at
+        most ``wait_seconds``; after that :class:`AgentSdkDependencyPending`
+        says what the start is waiting for while the download continues.
+        """
+
+        if self._environ.get("MOBE_BUNDLED_SDK_BOOTSTRAP") is not None:
+            return False
+        started = self._clock()
+        with self._changed:
+            if self._phase == _READY:
+                if self._cache_dir.is_dir():
+                    return False
+                self._phase = _UNKNOWN
+            if not self._closed and (
+                self._phase == _UNKNOWN
+                or (self._phase == _FAILED and started >= self._retry_at)
+            ):
+                self._begin_attempt()
+            while not self._closed and self._phase in (_CHECKING, _DOWNLOADING):
+                limit = (
+                    max(wait_seconds, 2 * self._check_limit + CLOSE_LIMIT_SECONDS)
+                    if self._phase == _CHECKING
+                    else wait_seconds
+                )
+                remaining = started + limit - self._clock()
+                if remaining <= 0:
+                    break
+                self._changed.wait(remaining)
+            if self._phase == _READY:
+                return True
+            raise AgentSdkDependencyPending(self._pending_text(wait_seconds > 0))
+
+    def close(self, timeout: float = CLOSE_LIMIT_SECONDS) -> bool:
+        """Stop the running child and wake every waiting start; idempotent."""
+
+        with self._changed:
+            self._closed = True
+            group, thread = self._group, self._thread
+            self._changed.notify_all()
+        if group is not None:
+            group.force_close()
+        if thread is not None:
+            thread.join(timeout)
+            return not thread.is_alive()
+        return True
+
+    def _pending_text(self, explicit: bool) -> str:
+        name = f"claude-agent-sdk {agent_sdk.AGENT_SDK_VERSION}"
+        if self._closed:
+            return f"daemon 正在停止，依赖 {name} 的准备已中断"
+        if self._phase == _FAILED:
+            pause = max(1, math.ceil(self._retry_at - self._clock()))
+            retry = f"{pause} 秒后可以再次启动" if explicit else f"{pause} 秒后重试"
+            return f"下载依赖 {name} 失败，{retry}：{self._reason}"
+        after = "下载在后台继续；完成后若没有自动启动，请再次启动" if explicit else "完成后自动启动"
+        return f"正在下载依赖 {name}，{after}"
+
+    def _command(self, *, offline: bool) -> tuple[str, ...]:
+        return agent_sdk.sdk_worker_command(
+            cache_dir=self._cache_dir, program=_IMPORT_PROGRAM, offline=offline
+        )
+
+    def _environments(self) -> tuple[dict[str, str], ...]:
+        base = {
+            name: self._environ[name]
+            for name in _CHILD_ENVIRONMENT_NAMES
+            if name in self._environ
+        }
+        base.update(derived_proxy_environment(self._environ))
+        private = self._cache_dir.parent.parent / "config"
+        configured = self._environ.get("XDG_CONFIG_HOME")
+        home = self._environ.get("HOME")
+        user = Path(configured) if configured else Path(home) / ".config" if home else None
+        homes = (
+            (private, user)
+            if user is not None and (user / "uv" / "uv.toml").is_file()
+            else (private,)
+        )
+        return tuple({**base, "XDG_CONFIG_HOME": str(config)} for config in homes)
+
+    def _begin_attempt(self) -> None:
+        """Start one attempt; the caller holds the condition.
+
+        The commands are built here so that a missing uv stays an ordinary
+        start failure of the caller.
+        """
+
+        check = self._command(offline=True) if self._phase == _UNKNOWN else None
+        download = self._command(offline=False)
+        thread = threading.Thread(
+            target=self._attempt,
+            args=(check, download, self._environments()),
+            name="mobe-agent-sdk-dependency",
+            daemon=True,
+        )
+        self._phase = _DOWNLOADING if check is None else _CHECKING
+        self._thread = thread
+        thread.start()
+
+    def _attempt(
+        self,
+        check: tuple[str, ...] | None,
+        download: tuple[str, ...],
+        environments: tuple[dict[str, str], ...],
+    ) -> None:
+        if check is not None:
+            if self._first_success(check, environments, self._check_limit) is None:
+                self._settle(None)
+                return
+            with self._changed:
+                self._phase = _DOWNLOADING
+                self._changed.notify_all()
+        if self._closed:
+            return
+        version = agent_sdk.AGENT_SDK_VERSION
+        started = self._clock()
+        self._log("info", "daemon", "agent_sdk.dependency.download_started", version=version)
+        reason = self._first_success(download, environments, self._download_limit)
+        elapsed_ms = int((self._clock() - started) * 1000)
+        pause = self._settle(reason)
+        if self._closed:
+            self._log("info", "daemon", "agent_sdk.dependency.download_stopped",
+                      version=version, elapsedMs=elapsed_ms)
+        elif reason is None:
+            self._log("info", "daemon", "agent_sdk.dependency.download_finished",
+                      version=version, elapsedMs=elapsed_ms)
+        else:
+            self._log("warn", "daemon", "agent_sdk.dependency.download_failed",
+                      version=version, elapsedMs=elapsed_ms, reason=reason,
+                      retryAfterSeconds=pause)
+
+    def _settle(self, reason: str | None) -> float:
+        with self._changed:
+            pause = 0.0
+            if reason is None:
+                self._phase = _READY
+                self._failures = 0
+            else:
+                pause = capped_exponential(self._retry_base, RETRY_CAP_SECONDS, self._failures)
+                self._failures += 1
+                self._retry_at = self._clock() + pause
+                self._reason = reason
+                self._phase = _FAILED
+            self._group = None
+            self._changed.notify_all()
+            return pause
+
+    def _first_success(
+        self,
+        command: tuple[str, ...],
+        environments: tuple[dict[str, str], ...],
+        limit: float,
+    ) -> str | None:
+        """Run ``command`` per configuration until one succeeds; else say why not."""
+
+        reason: str | None = None
+        for environment in environments:
+            with self._changed:
+                if self._closed:
+                    return "stopped"
+                group = create_owned_process_group(label="Claude SDK dependency")
+                self._group = group
+            try:
+                failure = asyncio.run(self._run_child(command, environment, group, limit))
+            except Exception as error:
+                failure = _short_reason(f"{type(error).__name__}: {error}".encode())
+            if failure is None:
+                return None
+            reason = reason or failure
+        return reason
+
+    async def _run_child(
+        self,
+        command: tuple[str, ...],
+        environment: dict[str, str],
+        group: OwnedProcessGroup,
+        limit: float,
+    ) -> str | None:
+        options = {
+            "stdin": asyncio.subprocess.DEVNULL,
+            "stdout": asyncio.subprocess.DEVNULL,
+            "stderr": asyncio.subprocess.PIPE,
+            "env": environment,
+        }
+        if is_windows_owned_process_group(group):
+            process = await group.spawn(command, **options)
+        else:
+            process = await asyncio.create_subprocess_exec(
+                *command, **spawn_kwargs(), **options
+            )
+        tail = bytearray()
+        try:
+            if process.returncode is None or is_windows_owned_process_group(group):
+                group.register(process.pid)
+            async with asyncio.timeout(limit):
+                while chunk := await process.stderr.read(4096):
+                    tail.extend(chunk)
+                    del tail[:-_STDERR_TAIL_BYTES]
+                status = await process.wait()
+        except TimeoutError:
+            return f"{limit:g} 秒内没有完成"
+        finally:
+            await asyncio.to_thread(group.force_close)
+            async with asyncio.timeout(CLOSE_LIMIT_SECONDS):
+                await process.wait()
+            group.release_if_gone(process.pid)
+        if status == 0:
+            return None
+        return _short_reason(bytes(tail)) or f"uv 退出码 {status}"
+
+
+def _short_reason(stderr: bytes) -> str:
+    """One bounded line without credentials, taken from the end of ``stderr``."""
+
+    text = _URL_USERINFO.sub("", stderr.decode("utf-8", errors="replace"))
+    line = " ".join(summarize_stderr(text, max_lines=6, max_bytes=2048).split())
+    return line if len(line) <= _REASON_CHARACTERS else f"…{line[-_REASON_CHARACTERS:]}"
+
+
+__all__ = ["AgentSdkDependency", "AgentSdkDependencyPending"]

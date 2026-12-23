@@ -133,7 +133,7 @@ def test_harness_and_state_writer_alarms_each_deliver_one_owner_dm(
         harness, writer = delivery.requests
         assert harness.owner == writer.owner == application.owner
         assert harness.message == (
-            "托管 worker codex:worker-7 已失败，重启预算已用完，不会再自动重启。"
+            "托管 worker codex:worker-7 启动失败，不会再自动重试。"
             f"节点：{application.node_id}。"
             "处理：用 mobe daemon status 查看它的状态和最后的错误。"
         )
@@ -594,7 +594,7 @@ def test_restart_command_selects_the_named_member(tmp_path: Path) -> None:
         "mobe", "agent", "start", "pi", "--name", "desk", "--member", "copy editor",
         "--cwd", spec.cwd, "--headless", "--resume", "original",
     ]
-    assert "desk 的成员 copy editor 已失败" in message
+    assert "desk 的成员 copy editor 启动失败" in message
 
 
 @pytest.mark.parametrize("pac", [False, True])
@@ -604,7 +604,7 @@ def test_named_member_keeps_restricted_restart_guidance(tmp_path: Path, pac: boo
         pinned_owner=None if pac else "owner-node", nickname="pac:graph:node:1:effect" if pac else None,
     )
     message = _owner_message_for_spec(tmp_path, spec)
-    assert "desk 的成员 editor 已失败" in message
+    assert "desk 的成员 editor 启动失败" in message
     assert "mobe agent start" not in message
     if pac:
         assert "mobe workflow inspect" in message
@@ -733,7 +733,7 @@ def test_failed_harness_spec_lookup_still_delivers_generic_owner_dm(
         application._raise_harness_failed_alarm("codex:worker-lookup-failed")
         delivery.wait_for(1)
         [request] = delivery.requests
-        assert "worker codex:worker-lookup-failed 已失败" in request.message
+        assert "worker codex:worker-lookup-failed 启动失败" in request.message
         assert "用 mobe daemon status 查看它的状态和最后的错误" in request.message
     finally:
         _close(application)

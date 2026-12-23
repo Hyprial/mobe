@@ -52,6 +52,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
 )
 
 from ..contracts import ProcessIdentity, _SessionRefObservation, _launch_spec
+from .deferred_start import _start_was_deferred
 
 class _ReconcileBehavior:
     """Reconcile / desired-state / readiness behaviour for the actor."""
@@ -116,7 +117,9 @@ class _ReconcileBehavior:
                 # harvests it -- that harvest is the disposition, so this
                 # is where its readiness report is written (reconcile-kind
                 # starts never reach `_finish_start_attempt`).
-                if completed.error is not None:
+                if completed.error is not None and _start_was_deferred(completed.error):
+                    self._defer_start(record, completed.error)
+                elif completed.error is not None:
                     self._record_failure(
                         key,
                         record,
@@ -154,6 +157,7 @@ class _ReconcileBehavior:
                         completed.pid, completed.identity_marker
                     )
                     record.last_error = None
+                    record.start_deferred = False
                     record.failures = 0
                     record.started_at = now
                     record.restart_after = None

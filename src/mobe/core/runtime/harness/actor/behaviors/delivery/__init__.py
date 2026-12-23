@@ -69,6 +69,7 @@ from ...contracts import (
     _SessionRefObservation,
     _StopAllOutcome,
 )
+from ..deferred_start import _start_was_deferred
 from .gate import _DeliveryGateMixin
 
 class _DeliveryBehavior(_DeliveryGateMixin):
@@ -494,6 +495,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             record.starting = True
             record.completed_start = event
             return
+        if event.error is not None and _start_was_deferred(event.error):
+            self._settle_deferred_start(event.harness_id, record, event.error)
+            return
         if event.error is not None:
             self._record_failure(
                 event.harness_id,
@@ -515,6 +519,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         record.process = cast(ManagedHarnessProcess, event.process)
         record.identity = ProcessIdentity(event.pid, event.identity_marker)
         record.last_error = None
+        record.start_deferred = False
         record.failures = 0
         record.started_at = self._clock()
         record.restart_after = None

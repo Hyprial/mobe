@@ -27,6 +27,7 @@ from mobe.core.app.runtime import ReconcileSummary
 from mobe.core.runtime.harness import HarnessFailureNotice
 
 from mobe.core.app.application.messaging.operator_alarm import harness_failure_report
+from mobe.core.app.composition.cells import recheck_started_members
 from mobe.core.app.application.messaging.delivery.wake import observe_user_request
 from mobe.core.app.application.messaging.status.snapshots import (
     _WorkerStatusSnapshot,
@@ -416,6 +417,7 @@ class _MaintenanceMixin:
                 text=report.text,
             )
         self._aggregate_readiness_reports(getattr(outcome, "harness_readiness", ()))
+        recheck_started_members(self, getattr(outcome, "harness_readiness", ()))
         for adapter_event in adapter_events:
             fields = dict(adapter_event)
             event = str(fields.pop("event", "lark.inbound.health"))

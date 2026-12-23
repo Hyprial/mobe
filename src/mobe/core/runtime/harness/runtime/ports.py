@@ -227,6 +227,16 @@ class HarnessStartTimerElapsedCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class HarnessStartPreparedCommand:
+    """A start waited for its dependency and only now begins to launch."""
+
+    correlation_id: str
+    generation: int
+    version: int
+    harness_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class RefreshHarnessProjectionsCommand:
     """Republish the cached harness projection.  Never reads native facts."""
 
@@ -341,6 +351,7 @@ HarnessCommand: TypeAlias = (
     | DrainHarnessProgressCommand
     | BindHarnessLivenessCommand
     | HarnessStartTimerElapsedCommand
+    | HarnessStartPreparedCommand
     | RefreshHarnessProjectionsCommand
     | ObserveHarnessRuntimeFactsCommand
     | ReconcileHarnessSessionRefsCommand

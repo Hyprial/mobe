@@ -264,8 +264,19 @@ def _sdk_worker_interpreter() -> str | None:
 
 
 def sdk_worker_command(
-    *, uv_executable: str | None = None, cache_dir: Path | None = None
+    *,
+    uv_executable: str | None = None,
+    cache_dir: Path | None = None,
+    program: Sequence[str] | None = None,
+    offline: bool = False,
 ) -> tuple[str, ...]:
+    """The uv command of the isolated SDK environment.
+
+    It runs the worker unless ``program`` names other Python arguments:
+    preparing the dependency (#2237) must resolve exactly what the worker
+    resolves, so both commands are built here.
+    """
+
     bundled = os.environ.get("MOBE_BUNDLED_SDK_BOOTSTRAP")
     if bundled is not None:
         entry = Path(bundled)
@@ -295,17 +306,20 @@ def sdk_worker_command(
     # hide this uv fetch from that inventory.
     pinned = ("--python", interpreter) if interpreter is not None else ()
     shared_cache = () if cache_dir is None else ("--cache-dir", str(cache_dir))
+    network = ("--offline",) if offline else ()
+    arguments = (str(worker),) if program is None else tuple(program)
     return (
         uv,
         "run",
         "--isolated",
         "--no-project",
         *shared_cache,
+        *network,
         "--with",
         f"claude-agent-sdk=={AGENT_SDK_VERSION}",
         *pinned,
         "python",
-        str(worker),
+        *arguments,
     )
 
 

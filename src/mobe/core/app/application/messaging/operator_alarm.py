@@ -74,6 +74,7 @@ def harness_failure_report(harness: str, error: object) -> HarnessFailureReport:
         "daemon.harness.failed",
         "harness retry budget exhausted; explicit start is required",
         "harness-failed",
+        text=" ".join(error.split())[:300] if isinstance(error, str) else None,
     )
 
 
@@ -177,8 +178,9 @@ class OperatorAlarmDelivery:
             else:
                 name = request.key
                 action = "用 mobe daemon status 查看它的状态和最后的错误"
+            reason = f"最后的错误：{alarm.text}。" if alarm.text else ""
             return (
-                f"托管 worker {name} 已失败，重启预算已用完，不会再自动重启。"
+                f"托管 worker {name} 启动失败，不会再自动重试。{reason}"
                 f"节点：{request.node}。"
                 f"处理：{action}。"
             )
