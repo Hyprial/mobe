@@ -289,6 +289,21 @@ def test_floating_uses_mutation_is_rejected() -> None:
     assert unpinned_uses_offenders_in(no_ref) != []
 
 
+def test_only_an_existing_workflow_of_this_repository_needs_no_ref() -> None:
+    """The call runs from the caller's own commit; nothing near it may pass too."""
+
+    assert unpinned_reason("./.github/workflows/wheel-build.yml") is None
+    for value in (
+        "./.github/workflows/not-in-the-tree.yml",
+        "./.github/workflows/../../elsewhere.yml",
+        "./.github/actions/local",
+        ".github/workflows/wheel-build.yml",
+        "owner/repo/.github/workflows/wheel-build.yml",
+        "Hyprial/mobe/.github/workflows/wheel-build.yml@dev",
+    ):
+        assert unpinned_reason(value) is not None, value
+
+
 def test_the_positive_control_is_not_weakened() -> None:
     """A weakened positive control and a real one both go green.
 
