@@ -53,6 +53,34 @@ PING = {
 _SPECS = (ORG_CREATE_SPEC, ORG_INVITE_SPEC, ORG_JOIN_SPEC)
 
 
+@pytest.mark.parametrize("code, expected", [
+    ("INVITE_WITHDRAWN", "INVITE_WITHDRAWN"),
+    ("MEMBERSHIP_SIDECAR_TIMEOUT", "SERVICE_UNAVAILABLE"),
+])
+def test_checked_join_reports_withdrawal_through_registry(monkeypatch, code, expected):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.domain.cells.kinds.org.network.preview import session
+
+    checked = SimpleNamespace(link=SimpleNamespace(org="group-test"))
+
+    def confirm(app, invitation):
+        assert invitation is checked
+        raise OrgNetworkError(code, "Test confirmation failure.")
+
+    actor = SimpleNamespace(org_confirm_join=confirm)
+    actors = SimpleNamespace(use_org=lambda org: nullcontext(actor), prune_if_unowned=lambda org: None)
+    monkeypatch.setattr(ipc, "_request_service", lambda app: object())
+    monkeypatch.setattr(ipc, "_org_actors", lambda app: actors)
+    monkeypatch.setattr(session, "take", lambda app, service, params: checked)
+
+    with pytest.raises(DaemonRequestError) as raised:
+        METHOD_REGISTRY.invoke(object(), "org.join.confirm", {"operationId": "checked"})
+    assert raised.value.code == expected
+
+
 def test_account_invitation_requires_an_explicit_flag_and_handles_pending():
     valid = {"org": "group-project", "verifyAccount": True}
     assert _accepts(ORG_INVITE_SPEC.params_schema, valid)

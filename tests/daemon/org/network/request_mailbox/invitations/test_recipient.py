@@ -124,7 +124,9 @@ def test_login_change_during_pending_does_not_redeem(login):
     assert not login.joins
 
 
-@pytest.mark.parametrize("reason", ["INVITE_CONSUMED", "INVITE_INVALID", "MEMBER_CONFLICT", "MEMBER_REVOKED"])
+@pytest.mark.parametrize(
+    "reason", ["INVITE_CONSUMED", "INVITE_INVALID", "INVITE_WITHDRAWN", "MEMBER_CONFLICT", "MEMBER_REVOKED"],
+)
 def test_signed_invite_rejections_do_not_fall_back(login, reason):
     login.box.view.update(status="refused", decision="rejected", error_code=reason.lower())
     raises(reason, lambda: login.port.accept_invitation(login.ticket.link))

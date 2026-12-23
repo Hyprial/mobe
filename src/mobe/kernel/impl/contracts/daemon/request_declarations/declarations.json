@@ -62266,6 +62266,11 @@
      "description": "the link or its tailnet invite expired"
     },
     {
+     "code": "INVITE_WITHDRAWN",
+     "dataSchema": null,
+     "description": "the device approval was withdrawn and a new link is needed"
+    },
+    {
      "code": "INVITE_INVALID",
      "dataSchema": null,
      "description": "the invitation is invalid or was issued with a recipient on v2"
@@ -62802,6 +62807,11 @@
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": null,
      "description": "invitation service unavailable"
+    },
+    {
+     "code": "INVITE_WITHDRAWN",
+     "dataSchema": null,
+     "description": "the device approval was withdrawn and a new link is needed"
     }
    ],
    "httpBinding": {

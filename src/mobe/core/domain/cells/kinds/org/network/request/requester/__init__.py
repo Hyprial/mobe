@@ -67,8 +67,11 @@ _TIMEOUT_DETAILS = frozenset({"timeout", "identity-busy"})
 
 
 def _error(code: str, data: dict | None = None) -> DaemonRequestError:
-    message = "sign in again to the mailbox deployment" if code == ipc_errors.IDENTITY_UNBOUND else "organization membership request could not complete"
-    return DaemonRequestError(code, message, data)
+    messages = {
+        ipc_errors.IDENTITY_UNBOUND: "sign in again to the mailbox deployment",
+        "INVITE_WITHDRAWN": "The invitation was withdrawn. Ask the organization owner for a new link.",
+    }
+    return DaemonRequestError(code, messages.get(code, "organization membership request could not complete"), data)
 
 
 def _delay(value: object) -> int:
@@ -305,6 +308,8 @@ class MailboxRequester:
                 reason = (view.error_code or "").upper()
                 if reason == ipc_errors.RATE_LIMITED:
                     raise _error(ipc_errors.RATE_LIMITED, {"retryAfterMs": _delay(view.retry_after_ms)})
+                if reason == "INVITE_WITHDRAWN":
+                    raise _error(reason if invitation else ipc_errors.REQUEST_EXPIRED)
                 if invitation and reason in {"INVITE_EXPIRED", "INVITE_INVALID", "INVITE_CONSUMED"}:
                     raise _error(reason)
                 raise _error(reason if reason in _REJECTIONS else ipc_errors.SERVICE_UNAVAILABLE)
@@ -352,7 +357,10 @@ class MailboxRequester:
                 raise _error(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
             self._check_identity(identity)
             result = self.join(payload)
-        except DaemonRequestError:
+        except DaemonRequestError as error:
+            if error.code == "INVITE_WITHDRAWN" and not invitation:
+                _remove(path)
+                raise _error(ipc_errors.REQUEST_EXPIRED) from error
             raise
         except Exception as error:
             if getattr(error, "code", None) in {"MAILBOX_BOX_EXPIRED", "INVITE_EXPIRED", ipc_errors.REQUEST_EXPIRED}:
