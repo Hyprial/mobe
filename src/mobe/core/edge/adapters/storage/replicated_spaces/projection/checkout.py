@@ -79,7 +79,7 @@ def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
         attributes = getattr(info, "st_file_attributes", 0)
         read_only = stat.S_ISREG(info.st_mode) and bool(attributes & stat.FILE_ATTRIBUTE_READONLY)
     if read_only:
-        path.chmod(0o600)
+        path.chmod(stat.S_IMODE(info.st_mode) | stat.S_IWUSR)
     try:
         yield
     except OSError:

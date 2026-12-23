@@ -13278,7 +13278,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.fs.commands",
-      "help": "Manage the read-only checkout projection.",
+      "help": "Manage the read-only checkout projection.\n\nThe checkout only shows the space. Files you change or add in it are\nreplaced or removed by the space's content. To change content, use\n`mobe org fs write` or `mobe org fs import`.",
       "params": [
         {
           "opts": [
