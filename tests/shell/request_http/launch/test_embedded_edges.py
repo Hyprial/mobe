@@ -1,8 +1,8 @@
-"""``RequestHttpServer(listen=False)``: the address, refusal and concurrency edges.
+"""Address, refusal and concurrency guards on the embedded application.
 
 Decision: spike-2822-in-process-asgi-20261119, B1 of 2822.  Restored from the
 spike: the Host header is the only address check (a hostile host or origin is
-refused), every refusal is a plain response equal to the socket's, the app needs
+refused), every refusal is a plain response, the app needs
 no lifespan and never runs the daemon call on the loop, the concurrency budget
 still answers 429, and the session host's ``UpstreamClient`` works over the
 ASGI transport (a wrong bearer is ``UPSTREAM_AUTH_REJECTED``).
@@ -32,17 +32,14 @@ import pytest
 from mobe.gui.host.config import HostConfig, Principal
 from mobe.gui.host.envelope import HostFailure
 from mobe.gui.host.upstream import UpstreamClient
-from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.launch.support import (
     ACTOR,
     BASE,
     acall,
-    daemon_pair,
     embedded,
-    over_socket,
     status_of,
 )
-from tests.shell.request_http.rebind.support import OWNER, gui_config
+from tests.shell.request_http.rebind.support import OWNER
 
 
 def test_host_header_is_the_only_address_check(tmp_path) -> None:
@@ -76,12 +73,9 @@ def test_host_header_is_the_only_address_check(tmp_path) -> None:
     assert got["origin"] == got["evil-origin"] == (403, "HTTP_ORIGIN_DENIED")
 
 
-def test_refusals_are_plain_responses_and_match_the_socket(tmp_path) -> None:
+def test_refusals_are_plain_responses(tmp_path) -> None:
     server, _, _ = embedded(tmp_path / "e")
     server.start()
-    _, gate = daemon_pair(tmp_path / "r")
-    real = RequestHttpServer(gui_config(tmp_path / "r", owner=OWNER), request_once=gate)
-    real.start()
     cases: list[tuple[str, str, str | None, Any]] = [
         ("GET", "/readyz", None, None),
         ("GET", "/readyz", "wrong", None),
@@ -104,15 +98,13 @@ def test_refusals_are_plain_responses_and_match_the_socket(tmp_path) -> None:
         in_process = [
             status_of(server.asgi_app(), m, p, server.token if t == "ok" else t, b) for m, p, t, b in cases
         ]
-        through_socket = [over_socket(real, m, p, b, real.token if t == "ok" else t) for m, p, t, b in cases]
     finally:
-        real.shutdown()
         server.shutdown()
-    assert in_process == through_socket
     codes = [(status, body.get("code")) for status, body in in_process]
     assert codes[:7] == [(401, "HTTP_UNAUTHORIZED")] * 7
     assert codes[7:11] == [(400, "INVALID_REQUEST")] * 4
-    assert codes[11][0] == codes[12][0] == 404
+    assert codes[11:14] == [(404, "METHOD_NOT_FOUND")] * 3
+    assert codes[14:] == [(405, "HTTP_METHOD_NOT_ALLOWED")] * 2
     assert status_of(server.asgi_app(), "GET", "/healthz", None)[0] in {200, 503}
 
 

@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from ipaddress import ip_address
+import json
 import re
 import socket
 from collections.abc import Callable, Iterator, Sequence
@@ -225,6 +227,36 @@ def _stop_soon(monkeypatch: pytest.MonkeyPatch) -> None:
         return server
 
     monkeypatch.setattr(host, "_make_server", make_and_stop)
+
+
+@pytest.mark.parametrize(("requested", "redirected"), [("127.0.0.1", None), ("localhost", None), ("localhost", "::1")])
+def test_ready_line_reports_a_real_loopback_bind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    requested: str, redirected: str | None,
+) -> None:
+    _environment(monkeypatch)
+    _stop_soon(monkeypatch)
+    bound: list[tuple[str, int]] = []
+
+    def bind(address: str, port: int) -> socket.socket:
+        listener = host._listen(redirected or address, port)
+        actual_host, actual_port = listener.getsockname()[:2]
+        if not ip_address(actual_host).is_loopback:
+            listener.close()
+            pytest.fail(f"actual GUI socket is not loopback: {actual_host}")
+        bound.append((actual_host, actual_port))
+        return listener
+
+    monkeypatch.setattr(host, "_LISTEN", bind)
+    code = host.serve(["serve", "--host", requested, "--port", "0", "--root", str(process.asset_root(tmp_path))])
+    assert code == 0
+    ready = next(line.removeprefix(host.READY_PREFIX) for line in capsys.readouterr().out.splitlines()
+                 if line.startswith(host.READY_PREFIX))
+    payload = json.loads(ready)
+    actual_host, actual_port = bound[-1]
+    assert (payload["host"], payload["port"]) == (actual_host, actual_port)
+    url_host = f"[{actual_host}]" if ":" in actual_host else actual_host
+    assert payload["url"] == f"http://{url_host}:{actual_port}"
 
 
 def test_serve_announces_a_port_that_is_not_refused_and_releases_the_held_one(

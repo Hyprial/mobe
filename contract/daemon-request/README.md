@@ -453,7 +453,7 @@ or additional-properties policy. Constraints must be inline (no references).
 Declarations must add a new required field or a validation assertion: empty,
 annotation-only, and obviously repeated/weaker rules are rejected. Formats known
 to the default `jsonschema.FormatChecker()` are executable assertions, matching
-the HTTP listener and Contract Mock; unknown formats remain annotations. Schema
+the embedded HTTP app and Contract Mock; unknown formats remain annotations. Schema
 `pattern` anchors follow ECMA-262: `$` matches only at the end of the value,
 not before a trailing line feed. Exported
 HTTP examples use that same format checker. This guard is not a general JSON Schema
@@ -467,8 +467,9 @@ by the authenticated HTTP host according to the identity binding.
 `project_http_params_schema` in the kernel public API is shared by OpenAPI export
 and request-http catalog assembly. Invalid constraints fail assembly; rejected
 requests are `INVALID_ARGUMENT` / `not-dispatched`. Constraints affect declaration
-and HTTP digests, so changing them requires the usual listener restart/catalog
-pin handling. The projection preserves the method's retry policy.
+and HTTP digests, so changing them requires rebuilding the GUI host's catalog
+snapshot on restart and handling the client's catalog pin. The projection
+preserves the method's retry policy.
 Non-invalid-params examples must satisfy the narrowed HTTP schema; Contract Mock
 and generated clients consume this same projection. Legacy IPC-only success
 examples that omit an HTTP-required field must not be published as HTTP success.

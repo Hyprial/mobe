@@ -12,7 +12,7 @@ the opposite case for a family that is still open: its named methods are
 migrated and every other member keeps the legacy branch.
 
 ``legacy_params`` bindings keep their historical IPC parameter domain and
-error order.  The HTTP listener still validates its own declared projection
+error order.  The embedded HTTP app validates its own declared projection
 before dispatch, so this is not a browser-side relaxation.
 
 Start-path cost decision: assembling the process-wide registry runs only the

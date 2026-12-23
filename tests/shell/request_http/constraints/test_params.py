@@ -39,7 +39,7 @@ def test_openapi_runtime_and_digest_share_the_narrowed_schema():
     assert error.value.reason == "HTTP_PARAMS_INVALID"
 
 
-def test_real_http_listener_rejects_missing_key_without_dispatch_and_never_retries(tmp_path, monkeypatch):
+def test_http_app_rejects_missing_key_without_dispatch_and_never_retries(tmp_path, monkeypatch):
     rows = entries(declaration())
     snapshot, _ = _fake(rows)
     writes = []
@@ -53,31 +53,31 @@ def test_real_http_listener_rejects_missing_key_without_dispatch_and_never_retri
         return {"ok": True}
 
     monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
-    listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
-    listener.start()
+    server = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
+    server.start()
     try:
         for params in ({}, {"key": None}, {"key": 5}, {"key": " "},
                        {"key": "ok", "sessionRef": "forged"}):
-            status, _, raw = _http(listener, "POST", "/daemon/request/probe.submit", body=params, token="test")
+            status, _, raw = _http(server, "POST", "/daemon/request/probe.submit", body=params, token=server.token)
             result = json.loads(raw)
             assert (status, result["code"], result["dispatch"]) == (400, "INVALID_ARGUMENT", "not-dispatched")
         assert writes == []
-        status, _, raw = _http(listener, "POST", "/daemon/request/probe.submit", body={"key": "ok"}, token="test")
+        status, _, raw = _http(server, "POST", "/daemon/request/probe.submit", body={"key": "ok"}, token=server.token)
         assert status == 200 and json.loads(raw)["dispatch"] == "dispatched"
         assert writes == [{"key": "ok"}]
-        _, _, raw = _http(listener, "POST", "/daemon/request/probe.submit", body={"key": "lost"}, token="test")
+        _, _, raw = _http(server, "POST", "/daemon/request/probe.submit", body={"key": "lost"}, token=server.token)
         assert json.loads(raw)["dispatch"] == "unknown"
         assert writes == [{"key": "ok"}, {"key": "lost"}]
         rows[0]["httpBinding"]["paramsConstraints"]["properties"]["key"]["minLength"] = 2
         with pytest.raises(HttpFailure) as stale:
-            listener.refresh(force=True)
+            server.refresh(force=True)
         assert stale.value.code == "CATALOG_STALE"
         assert stale.value.dispatch == "not-dispatched"
     finally:
-        listener.shutdown()
+        server.shutdown()
 
 
-def test_real_listener_enforces_format_before_dispatch(tmp_path, monkeypatch):
+def test_http_app_enforces_format_before_dispatch(tmp_path, monkeypatch):
     rows = entries(uuid_declaration())
     snapshot, _ = _fake(rows)
     writes = []
@@ -89,17 +89,17 @@ def test_real_listener_enforces_format_before_dispatch(tmp_path, monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
-    listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
-    listener.start()
+    server = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
+    server.start()
     try:
-        status, _, raw = _http(listener, "POST", "/daemon/request/probe.submit",
-                               body={"key": "not-a-uuid"}, token="test")
+        status, _, raw = _http(server, "POST", "/daemon/request/probe.submit",
+                               body={"key": "not-a-uuid"}, token=server.token)
         rejected = json.loads(raw)
         assert (status, rejected["code"], rejected["dispatch"]) == (400, "INVALID_ARGUMENT", "not-dispatched")
         assert writes == []
-        status, _, raw = _http(listener, "POST", "/daemon/request/probe.submit",
-                               body={"key": VALID_UUID}, token="test")
+        status, _, raw = _http(server, "POST", "/daemon/request/probe.submit",
+                               body={"key": VALID_UUID}, token=server.token)
         assert status == 200 and json.loads(raw)["dispatch"] == "dispatched"
         assert writes == [{"key": VALID_UUID}]
     finally:
-        listener.shutdown()
+        server.shutdown()

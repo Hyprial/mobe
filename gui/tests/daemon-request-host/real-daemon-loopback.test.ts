@@ -2,7 +2,7 @@
 
 /**
  * Decision record (M1 real daemon evidence, 2026-11-05)
-- Start a disposable daemon and its authenticated request-http listener, then
+- Start a disposable daemon and the embedded ASGI app behind a test-only upstream, then
   drive the same browser bootstrap, host and generated client used by the
   ordinary App. Synthetic files, sockets, ports and credentials stay under one
   temporary directory and never touch a resident daemon or user configuration.
@@ -21,6 +21,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connectBrowserBackend } from '../../src/app/backend';
@@ -54,6 +55,7 @@ function cleanEnvironment(root: string): NodeJS.ProcessEnv {
     MOBE_HOME: join(root, 'home'),
     HARNESS_STATE_DIR: join(root, 'state'),
     MOBE_NETWORK_ISOLATED: '1',
+    MOBE_SERVICE_AUTOINSTALL: '0',
     MOBE_ZENOH_LISTEN: '',
     MOBE_ZENOH_CONNECT: '',
     MOBE_PEER_DISCOVERY: '0',
@@ -145,9 +147,10 @@ function startPython(args: readonly string[], env: NodeJS.ProcessEnv, logPath: s
 }
 
 async function startRealServices(): Promise<{ readonly endpoint: string; readonly token: string }> {
-  const root = await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'mobe-gui-'));
+  const shortRoot = process.platform === 'win32' ? tmpdir() : (process.env.MOBE_TEST_TMP_ROOT || '/tmp');
+  const root = await mkdtemp(join(shortRoot, 'mobe-gui-'));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  for (const name of ['home', 'state', 'user', 'runtime']) {
+  for (const name of ['home', 'state', 'user']) {
     await mkdir(join(root, name), { recursive: true, mode: 0o700 });
   }
   const registry = new DatabaseSync(join(root, 'state', 'agents.sqlite3'));
@@ -157,18 +160,6 @@ async function startRealServices(): Promise<{ readonly endpoint: string; readonl
     registry.close();
   }
   await writeFile(join(root, 'home', 'settings.json'), JSON.stringify({ version: 1, owner: OWNER }));
-  const configPath = join(root, 'request-http.json');
-  await writeFile(configPath, JSON.stringify({
-    schemaVersion: 1,
-    backend: { kind: 'local-daemon', socket: join(root, 'state', 'daemon.sock') },
-    principal: { kind: 'local-operator', owner: OWNER, actor: ACTOR },
-    listen: { host: '127.0.0.1', port: 0 },
-    security: {
-      allowedOrigins: ['http://127.0.0.1:4173'],
-      allowedHosts: ['127.0.0.1', 'localhost'],
-    },
-    runtime: { dir: join(root, 'runtime') },
-  }), { mode: 0o600 });
   const env = cleanEnvironment(root);
   const daemonLog = join(root, 'daemon.log');
   const daemon = startPython(['-m', 'mobe.cli', 'daemon', 'run'], env, daemonLog);
@@ -176,26 +167,32 @@ async function startRealServices(): Promise<{ readonly endpoint: string; readonl
   const socketPath = join(root, 'state', 'daemon.sock');
   await waitForChildFile(daemon, socketPath, daemonLog, 60_000);
 
-  const httpLog = join(root, 'request-http.log');
-  const http = startPython([
-    '-m', 'mobe.gui.request.request_http', 'serve', '--config', configPath,
-  ], env, httpLog);
+  const httpLog = join(root, 'embedded-upstream.log');
+  const log = openSync(httpLog, 'a', 0o600);
+  const http = spawn('uv', ['run', '--no-sync', 'python',
+    fileURLToPath(new URL('./embedded-upstream.py', import.meta.url))], {
+    cwd: REPO_ROOT,
+    detached: process.platform !== 'win32',
+    env,
+    stdio: ['ignore', 'pipe', log],
+  });
+  closeSync(log);
   cleanups.push(() => stopChild(http));
-  const serverJson = join(root, 'runtime', 'server.json');
-  await waitForChildFile(http, serverJson, httpLog, 60_000);
-  const document = JSON.parse(await readFile(serverJson, 'utf8')) as {
-      readonly endpoint?: unknown;
-      readonly token?: unknown;
-    };
+  if (http.stdout === null) throw new Error('isolated embedded upstream has no readiness pipe');
+  const lines = createInterface({ input: http.stdout });
+  const { done, value } = await lines[Symbol.asyncIterator]().next();
+  lines.close();
+  if (done) throw new Error(`isolated embedded upstream exited before readiness:\n${await failureTail(httpLog)}`);
+  const document = JSON.parse(value) as { readonly endpoint?: unknown; readonly token?: unknown };
   if (typeof document.endpoint !== 'string' || typeof document.token !== 'string') {
-    throw new Error('isolated request-http published an incomplete server.json');
+    throw new Error('isolated embedded upstream announced incomplete readiness');
   }
   await waitFor(async () => {
     const response = await fetch(`${document.endpoint}/readyz`, {
       headers: { authorization: `Bearer ${document.token}` },
       redirect: 'error',
     });
-    if (response.status !== 200) throw new Error(`isolated request-http readiness returned ${response.status}`);
+    if (response.status !== 200) throw new Error(`isolated embedded upstream readiness returned ${response.status}`);
     return true;
   }, 60_000);
   return { endpoint: document.endpoint, token: document.token };

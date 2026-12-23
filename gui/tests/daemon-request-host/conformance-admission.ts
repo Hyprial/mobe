@@ -113,12 +113,19 @@ export function registerAdmissionConformance(): void {
       const { gateway, probe } = await started();
       const preflight = await call(gateway.origin, '/daemon/session', { method: 'OPTIONS', omitOrigin: true });
       const sameOrigin = await call(gateway.origin, '/daemon/session', { method: 'OPTIONS' });
+      const crossOrigin = await call(gateway.origin, '/daemon/request/agent.list', {
+        method: 'OPTIONS',
+        origin: 'http://other.example',
+        headers: { 'access-control-request-method': 'POST' },
+      });
       const plain = await probe({});
       expect(preflight.status).toBe(403);
       expect(preflight.json).toMatchObject({ code: 'ORIGIN_REQUIRED' });
       expect(sameOrigin.status).toBe(405);
       expect(sameOrigin.json).toMatchObject({ code: 'HTTP_METHOD_NOT_ALLOWED' });
-      for (const response of [preflight, sameOrigin, plain]) {
+      expect(crossOrigin.status).toBe(403);
+      expect(crossOrigin.json).toMatchObject({ code: 'ORIGIN_REJECTED', dispatch: 'not-dispatched' });
+      for (const response of [preflight, sameOrigin, crossOrigin, plain]) {
         expect(Object.keys(response.headers).filter((name) => name.startsWith('access-control-'))).toEqual([]);
       }
     });

@@ -1,25 +1,13 @@
-"""Z-6c part 2: the listener keeps its endpoint when the principal changes.
-
-Real ``RequestHttpServer`` (uvicorn on port 0) over fake daemon handles.  What is
-pinned: the endpoint, the uvicorn object and the pid are kept; the bearer is
-re-issued in the same step that installs the principal (the old bearer is 401
-on every authenticated route, the new one is accepted only where the new
-principal is installed); a request is wholly of the principal it was admitted
-with; a refusal before the install leaves the previous binding in place.  No
-bearer value is printed or asserted by value.
-"""
+"""The same embedded app switches principals and rotates its bearer in place."""
 
 from __future__ import annotations
 
-import json
-import os
 import threading
 import time
 
 import pytest
 
-from mobe.kernel import canonical_user_uri, private_metadata_violation
-from mobe.gui.request.request_http.config import server_json_path
+from mobe.kernel import canonical_user_uri
 from mobe.gui.request.request_http.server import RequestHttpServer, StartupRefusal
 
 from .support import (
@@ -39,10 +27,6 @@ from .support import (
 )
 
 AUTHENTICATED_GET = ("/readyz", "/daemon/request", "/openapi.json")
-
-
-def _document(server):
-    return json.loads(server_json_path(server.config.runtime_dir).read_text(encoding="utf-8"))
 
 
 def _bootstrap_server(tmp_path, monkeypatch):
@@ -82,25 +66,18 @@ def _refused_everywhere(server, old_token):
     assert status == 200
 
 
-def test_initialize_and_logout_keep_the_listener_and_reissue_the_bearer(tmp_path, monkeypatch):
+def test_initialize_and_logout_keep_the_app_and_reissue_the_bearer(tmp_path, monkeypatch):
     daemon, host, server = _bootstrap_server(tmp_path, monkeypatch)
     try:
-        endpoint, uvicorn_server, bearer0 = server.endpoint, server._uvicorn, server.token
-        first = _document(server)
-        assert first["principal"]["owner"] is None
+        app, bearer0 = server.asgi_app(), server.token
+        assert server.config.owner is None
         digest = get(server, "/daemon/request")[1]["catalogDigest"]
 
         host = _to_serving(tmp_path, daemon, host, server)
         bearer1 = server.token
-        second = _document(server)
-        assert server.endpoint == endpoint and server._uvicorn is uvicorn_server
-        assert second["endpoint"] == endpoint and second["pid"] == first["pid"] == os.getpid()
-        assert bearer1 != bearer0 and second["token"] == bearer1
-        assert second["principal"]["owner"] == OWNER
-        assert second["principal"]["actor"] == canonical_user_uri(OWNER)
-        assert "transport" not in first and "transport" not in second
-        published = server_json_path(server.config.runtime_dir)
-        assert private_metadata_violation(published, published.lstat(), mode=0o600) is None
+        assert server.asgi_app() is app
+        assert bearer1 != bearer0
+        assert server.config.owner == OWNER and server.config.actor == canonical_user_uri(OWNER)
         _refused_everywhere(server, bearer0)
         after_rebind_tick(server)
         status, catalog = get(server, "/daemon/request")
@@ -112,12 +89,9 @@ def test_initialize_and_logout_keep_the_listener_and_reissue_the_bearer(tmp_path
 
         host = _to_bootstrap(tmp_path, daemon, host, server)
         bearer2 = server.token
-        third = _document(server)
-        assert server.endpoint == endpoint and server._uvicorn is uvicorn_server
-        assert third["pid"] == first["pid"] and third["endpoint"] == endpoint
-        assert bearer2 not in {bearer0, bearer1} and third["token"] == bearer2
-        assert third["principal"]["owner"] is None and third["principal"]["actor"] is None
-        assert "transport" not in third
+        assert server.asgi_app() is app
+        assert bearer2 not in {bearer0, bearer1}
+        assert server.config.owner is None and server.config.actor is None
         _refused_everywhere(server, bearer1)
         _refused_everywhere(server, bearer0)
         after_rebind_tick(server)
@@ -129,7 +103,7 @@ def test_initialize_and_logout_keep_the_listener_and_reissue_the_bearer(tmp_path
     finally:
         server.shutdown()
         host.close()
-    assert not server_json_path(server.config.runtime_dir).exists()
+    assert not (tmp_path / "http").exists()
 
 
 def _serving_server(tmp_path, owner):
@@ -147,9 +121,8 @@ def test_the_new_bearer_exists_only_where_the_new_principal_is_installed(tmp_pat
     new_gate = Gate(new_daemon, "serving")
     bearer0 = server.token
     seen: dict = {}
-    original = server._write_capability_file
 
-    def at_install():
+    def at_install(published):
         seen["owner"] = server.config.owner
         seen["handle"] = server.request_once
         seen["changed"] = server.token != bearer0
@@ -158,9 +131,9 @@ def test_the_new_bearer_exists_only_where_the_new_principal_is_installed(tmp_pat
         waiting = threading.Thread(target=lambda: seen.__setitem__("new", get(server, "/readyz")))
         waiting.start()
         seen["waiting"] = waiting
-        original()
+        assert published.token == server.token
 
-    server._write_capability_file = at_install
+    server._on_rebound = at_install
     try:
         old_gate.close()
         server.rebind(with_owner(server.config, owner=OTHER), request_once=new_gate)
@@ -231,13 +204,12 @@ def test_a_request_in_flight_completes_under_the_principal_it_was_admitted_with(
 
 
 def _snapshot(server):
-    path = server_json_path(server.config.runtime_dir)
-    return server.token, path.read_bytes(), server._binding
+    return server.token, server.asgi_app(), server._binding
 
 
 @pytest.mark.parametrize(
     "mutation",
-    ["runtime_dir", "socket_path", "principal_kind", "serving-without-owner", "contract-changed"],
+    ["socket_path", "principal_kind", "serving-without-owner", "contract-changed"],
 )
 def test_a_refused_rebind_leaves_the_previous_binding_installed(tmp_path, mutation):
     from dataclasses import replace
@@ -247,9 +219,7 @@ def test_a_refused_rebind_leaves_the_previous_binding_installed(tmp_path, mutati
     new_gate = Gate(new_daemon, "serving")
     config = with_owner(server.config, owner=OTHER)
     code = "PRINCIPAL_CONFIG_MISMATCH"
-    if mutation == "runtime_dir":
-        config = replace(config, runtime_dir=tmp_path / "elsewhere")
-    elif mutation == "socket_path":
+    if mutation == "socket_path":
         config = replace(config, socket_path=tmp_path / "other.sock")
     elif mutation == "principal_kind":
         config = replace(config, principal_kind="local-operator")
@@ -272,7 +242,7 @@ def test_a_refused_rebind_leaves_the_previous_binding_installed(tmp_path, mutati
         server.shutdown()
 
 
-def test_a_bootstrap_listener_refuses_a_rebind_to_another_principal_kind(tmp_path, monkeypatch):
+def test_a_bootstrap_app_refuses_a_rebind_to_another_principal_kind(tmp_path, monkeypatch):
     daemon, host, server = _bootstrap_server(tmp_path, monkeypatch)
     try:
         from dataclasses import replace

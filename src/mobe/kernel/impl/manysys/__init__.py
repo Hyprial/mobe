@@ -75,7 +75,6 @@ from mobe.kernel.impl.manysys.interface import (
     posix_metadata_enforced as posix_metadata_enforced,
     posix_runtime_bus_dir as posix_runtime_bus_dir,
     private_access_supported as private_access_supported,
-    private_config_file_violation as private_config_file_violation,
     file_metadata_matches_mode as file_metadata_matches_mode,
     private_metadata_violation as private_metadata_violation,
     private_tree_violation as private_tree_violation,

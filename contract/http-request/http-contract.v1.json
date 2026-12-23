@@ -19,12 +19,9 @@
   "headers": {
     "requestId": "X-Mobe-Request-Id",
     "catalogDigest": "X-Mobe-Catalog-Digest",
-    "authentication": "Authorization: Bearer <server.json token>",
-    "corsAllowMethods": "GET, POST, OPTIONS",
-    "corsAllowHeaders": "Authorization, Content-Type, X-Mobe-Catalog-Digest",
+    "authentication": "Authorization: Bearer <in-memory GUI host token>",
     "backendEpoch": "X-Mobe-Backend-Epoch",
     "backendPhase": "X-Mobe-Backend-Phase",
-    "corsExposeHeaders": "X-Mobe-Request-Id, X-Mobe-Catalog-Digest, X-Mobe-Backend-Epoch, X-Mobe-Backend-Phase",
     "caseInsensitive": true
   },
   "endpoints": {
@@ -47,10 +44,6 @@
     "POST /daemon/request/<method>": {
       "auth": true,
       "body": "JSON object params"
-    },
-    "OPTIONS /readyz|/daemon/request|/daemon/request/<method>": {
-      "auth": false,
-      "body": "CORS preflight"
     }
   },
   "successEnvelope": {

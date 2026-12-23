@@ -400,7 +400,7 @@ def test_no_source_repository_is_a_clear_failure(
     with pytest.raises(GuiError) as caught:
         auto_worktree.discover_source_repo(
             cwd=empty,
-            environ=_git_env(),
+            environ={**_git_env(), "GIT_DIR": str(empty / ".git")},
             which=shutil.which,
             run=subprocess.run,
         )
