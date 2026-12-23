@@ -295,6 +295,7 @@ def test_a_late_stale_message_does_not_claim_an_offline_agent_was_stopped(app, m
 
 def test_reset_keeps_a_responsibility_edit_during_stop(app, monkeypatch):
     start_claude(app)
+    device = app.agents.require("worker").machine
     arrange(app, {"allow": ALLOW, "deny": STRICTER}, extra=("worker-codex",))
     stop = app._stop_agent_runtime
 
@@ -313,7 +314,7 @@ def test_reset_keeps_a_responsibility_edit_during_stop(app, monkeypatch):
     assert result["cleared"] == preview["clears"]
     assert result["removedMembers"] == preview["removedMembers"] == ["worker-codex"]
     cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
-    assert cell["params"] == {"responsibility": "Reviews notes."}
+    assert cell["params"] == {"agent.device": device, "responsibility": "Reviews notes."}
     assert cell["members"] == [{"ref": preview["actor"], "role": "harness"}]
 
 

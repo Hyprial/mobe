@@ -326,6 +326,7 @@
 | KP-495 | 机器繁忙时，`test_outbox_ack_or_ttl.py` 的两个 `[actor]` 用例偶发 `InboxAuthorityTimeout`（2 秒命令时限） | 观察；只见于测试；核实 2026-12-23 |
 | KP-496 | 组织切换浏览器场景仍在查找旧的组织选择框 | 待测，按当前侧栏入口对齐 E2E-032，#2110 记录验证范围，核实 2026-12-23 |
 | KP-497 | 加入组织的名册读取测试偶发少读一次 | 待测，记录最后一次加入的耗时，核实 2026-12-23 |
+| KP-498 | Actor 失败日志在引擎关闭时偶发记录为普通信息 | 待测，核对失败事件和关闭的顺序，核实 2026-12-23 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5613,3 +5614,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。2026-12-23，#2110 第 2 组测试（CI 运行 51245584488，任务 158292257838）中，`test_join_roster.py` 的 `test_unreadable_roster_fails_closed_until_deadline[failed-in-join]` 只观察到 `[0.0]`，预期为 `[0.0, 1.0]`。目前只在测试中观察到，未发现误准入。
 - 对照。在 macOS 上，`5fde87fdc`、`fb4b11ad9`、`27d7a40ab` 正常运行该文件都通过 10 项。在隔离实验中，仅将第三次加入延迟 400 毫秒，超过该次剩余的 250 毫秒，三个版本均在第二次读取前超时，复现相同断言。原 CI 失败时的实际耗时未知。
 - 规避与决定。待测。单独复跑 `tests/daemon/orgfs/runtime_state/gate/test_join_roster.py`，若再现则记录逐次加入耗时和错误。由 jjkysy 跟踪。暂时保留原时限和断言，待确认 CI 触发条件。
+
+## KP-498 Actor 失败日志在引擎关闭时偶发记录为普通信息
+
+- 现象与影响。2026-12-23，#2110 的 CI 运行 51254516626，任务 158324622998 中，`test_failure_log_distinguishes_stop_from_live_failure[False]` 预期 `child_failed` 为 ERROR，实得 INFO。已观察到的影响是日志级别不符及用例失败。
+- 对照。该提交与 `dev` 的 `b4655a94f` 使用相同的引擎和端口测试代码。在后者单跑 `tests/kernel/actors/port/test_port_engine.py`，17 项通过。隔离实验仅将失败事件交给默认日志处理器的时间推迟 40 毫秒，观察到 Actor 从隔离变为已停止，复现相同断言。原 CI 没有记录这段时间内的状态变化，触发原因待核。
+- 规避与决定。待测。再次失败时核对引擎关闭和日志处理器读取状态的先后顺序，保留两种日志级别的断言。由 jjkysy 跟踪。
