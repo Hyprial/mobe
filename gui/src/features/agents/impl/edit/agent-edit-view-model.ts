@@ -33,6 +33,7 @@ import {
   type ConnectionDraft,
   type ConnectionTrigger,
 } from './cell-draft';
+import type { ProviderAccountsApi } from '../../../model';
 import type { AgentDirectoryRow } from '../api';
 import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
@@ -166,6 +167,7 @@ export interface AgentEditPublish {
 }
 
 export interface AgentEditViewModel {
+  readonly firstStart?: { readonly state: 'starting' | 'failed' | 'check' | 'changed'; readonly message: string };
   readonly status: 'loading' | 'ready' | 'error' | 'gone' | 'unavailable';
   readonly error: string | null;
   readonly mode: 'create' | 'edit';
@@ -211,6 +213,7 @@ export interface AgentEditActions {
   readonly onOpenMember?: (ref: string) => void;
   readonly onSetHarnessKind?: (ref: string, kind: string) => void;
   readonly onSetModel?: (ref: string, model: string) => void;
+  readonly providerTools?: ProviderAccountsApi['tools'];
   readonly readModelChoices?: HarnessModelPorts['readModelChoices'];
   readonly onSetModelMode?: (ref: string, mode: AgentModelMode) => void;
   readonly onSetAdapter?: (ref: string, adapterId: string) => void;
@@ -231,6 +234,9 @@ export interface AgentEditActions {
   readonly onRetryCreate?: () => void;
   readonly onOpenContacts?: () => void;
   readonly onPublish?: () => void;
+  readonly onPublishAndStart?: () => void;
+  readonly onResumeStart?: () => void;
+  readonly onDismissStart?: () => void;
   readonly onBackToEdit: () => void;
   readonly onRefresh: () => void;
   readonly onRetryModel?: () => void;
@@ -447,6 +453,7 @@ function reviewOf(source: AgentEditSource): AgentEditReview {
 }
 
 function diffExtra(source: AgentEditSource): DiffExtra {
+  const selfRef = directoryAgent(source)?.uri ?? null;
   const baseLook = source.baseLook ?? null;
   const create = source.mode.kind === 'create';
   return {
@@ -455,7 +462,7 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     image: source.imageChange,
     cwd: create ? ['', source.cwd.trim()] : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
-      label: `成员 ${ref} 的模型`,
+      label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
       value: `${harnessKindLabel(selection.harness)} · ${selection.mode} · ${selection.model.trim() || '未填写'}`,
     }] : []),
   };

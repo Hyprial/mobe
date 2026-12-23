@@ -14,6 +14,7 @@ import {
   domainError,
   harnessRoute,
   harnessShell,
+  mountOrgShell,
   notServed,
   orgList,
   orgPortDouble,
@@ -200,6 +201,144 @@ describe('viewed organisation detail', () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe('member identities after joining', () => {
+  const uidRef = 'u.00000000-0000-4000-8000-000000000002';
+
+  function roster(identityError?: string, space = 'space-group-acme') {
+    return {
+      members: [{ space_id: space, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+        ...(!identityError ? { uidRef } : {}) }],
+      identityError,
+    };
+  }
+
+  async function openRoster(tab: 'overview' | 'members' = 'members', error = 'ROSTER_ROLLBACK') {
+    let reply = (): unknown => roster(error);
+    const port = backend({ 'orgfs.members': () => reply() });
+    vi.useFakeTimers();
+    await act(async () => { mountOrgShell(port); });
+    await act(async () => { harnessShell().navigate({ page: 'org', orgId: 'group-acme', tab }); });
+    const baseline = port.calls.length;
+    return {
+      respond: (next: () => unknown) => { reply = next; },
+      reads: () => port.calls.slice(baseline).filter(call => call.method === 'orgfs.members'),
+      calls: () => port.calls.slice(baseline),
+    };
+  }
+
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const chat = () => screen.queryByRole('button', { name: '给 bob 发消息' });
+  const manual = () => screen.getByRole('button', { name: '重新读取成员身份' });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(['overview', 'members'] as const)('recovers a lagging roster in %s without switching pages or sending', async tab => {
+    const probe = await openRoster(tab);
+    expect(screen.getByText(/身份名册版本不一致/)).toBeInTheDocument();
+    expect(chat()).toBeNull();
+    await advance(999);
+    expect(probe.reads()).toHaveLength(0);
+    await advance(1);
+    expect(probe.reads()).toHaveLength(1);
+    expect(chat()).toBeNull();
+    probe.respond(() => roster());
+    await advance(5_000);
+    expect(chat()).toBeEnabled();
+    expect(harnessRoute()?.page).toBe('org');
+    await advance(120_000);
+    expect(probe.calls()).toEqual(Array(2).fill({ method: 'orgfs.members', params: { spaceId: 'space-group-acme' } }));
+    fireEvent.click(screen.getByRole('button', { name: '给 bob 发消息' }));
+    expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
+    expect(probe.calls().some(call => call.method === 'message.send')).toBe(false);
+  });
+
+  it('stops after four checks and retains manual recovery', async () => {
+    const probe = await openRoster();
+    await advance(180_000);
+    expect(probe.reads()).toHaveLength(4);
+    expect(chat()).toBeNull();
+    probe.respond(() => roster());
+    await act(async () => { fireEvent.click(manual()); });
+    expect(chat()).toBeEnabled();
+    expect(probe.reads()).toHaveLength(5);
+  });
+
+  it.each(['MEMBER_UNKNOWN', 'ROSTER_CHANGED', 'AUTHORITY_UNREACHABLE'])('does not poll after %s', async code => {
+    const probe = await openRoster('members', code);
+    await advance(100_000);
+    expect(probe.reads()).toHaveLength(0);
+    expect(chat()).toBeNull();
+    expect(manual()).toBeEnabled();
+  });
+
+  it.each(['ROSTER_ROLLBACK', 'MEMBER_REVOKED'])('rejects a stale UID alongside %s', async identityError => {
+    const probe = await openRoster();
+    probe.respond(() => ({ ...roster(), identityError }));
+    await advance(1_000);
+    expect(probe.reads()).toHaveLength(1);
+    expect(chat()).toBeNull();
+    expect(manual()).toBeEnabled();
+  });
+
+  it('stops checking if the new response belongs to a different space', async () => {
+    const probe = await openRoster();
+    probe.respond(() => roster(undefined, 'space-group-beta'));
+    await advance(1_000);
+    await advance(120_000);
+    expect(probe.reads()).toHaveLength(1);
+    expect(chat()).toBeNull();
+    expect(manual()).toBeEnabled();
+  });
+
+  it('never overlaps checks and discards an older success after a manual membership refusal', async () => {
+    const probe = await openRoster();
+    let release!: () => void;
+    probe.respond(() => new Promise(resolve => { release = () => resolve(roster()); }));
+    await advance(120_000);
+    expect(probe.reads()).toHaveLength(1);
+    probe.respond(() => roster('MEMBER_REVOKED'));
+    await act(async () => { fireEvent.click(manual()); });
+    await act(async () => { release(); });
+    await advance(120_000);
+    expect(probe.reads()).toHaveLength(2);
+    expect(screen.getByText(/未接受当前成员资格/)).toBeInTheDocument();
+    expect(chat()).toBeNull();
+  });
+
+  it('cancels a scheduled check when leaving the roster', async () => {
+    const probe = await openRoster();
+    await act(async () => { harnessShell().navigate({ page: 'org', orgId: 'group-acme', tab: 'invites' }); });
+    await advance(120_000);
+    expect(probe.reads()).toHaveLength(0);
+  });
+
+  it('stops on a failed check and keeps the manual read available', async () => {
+    const probe = await openRoster();
+    probe.respond(() => { throw domainError('IPC_TIMEOUT', 'orgfs.members'); });
+    await advance(120_000);
+    expect(probe.reads()).toHaveLength(1);
+    expect(screen.getByText(/读取成员身份超时/)).toBeInTheDocument();
+    expect(chat()).toBeNull();
+    expect(manual()).toBeEnabled();
+  });
+
+  it('ignores an in-flight check when the user views another organisation', async () => {
+    const probe = await openRoster();
+    let release!: () => void;
+    probe.respond(() => new Promise(resolve => { release = () => resolve(roster()); }));
+    await advance(1_000);
+    expect(probe.reads()).toHaveLength(1);
+    probe.respond(() => roster('MEMBER_UNKNOWN', 'space-group-beta'));
+    await act(async () => { harnessShell().navigate({ page: 'org', orgId: 'group-beta', tab: 'members' }); });
+    const before = probe.reads().length;
+    await act(async () => { release(); });
+    await advance(120_000);
+    expect(probe.reads()).toHaveLength(before);
+    expect(screen.getByText(/未找到匹配的成员身份/)).toBeInTheDocument();
+    expect(chat()).toBeNull();
+  });
 });
 
 describe('organisation overview page', () => {

@@ -41,6 +41,9 @@ from mobe.core.runtime.harness.runtime.ports  import (
 from .contracts import HarnessRuntimeClosed, ProcessIdentity, _CompletionReceipt, _completion_succeeded, _default_identity_reader, _failed_completion
 
 
+_WATCHER_JOIN_TIMEOUT_SECONDS = 0.2
+
+
 class HarnessCwdMissingError(RuntimeError):
     """A harness launch target has no usable working directory."""
 
@@ -159,30 +162,88 @@ class ProcessIoPort:
                         error=RuntimeError(detail or "incumbent harness did not stop"),
                     )
             try:
-                if validated_spec.headless:
-                    raw_process = self._launcher.start(validated_spec)
-                else:
-                    from mobe.core.app.interface import terminal_errors
+                created_identity: ProcessIdentity | None = None
+                created_process: ManagedHarnessProcess | None = None
+                watcher_thread: threading.Thread | None = None
+                watcher_state: list[ProcessIdentity] | None = None
+                custody_started = False
+                watch_done = threading.Event()
+                identity = ProcessIdentity(None, None)
+                raw_process: ManagedHarnessProcess | None = None
+                process: OwnedHarnessProcess | None = None
+                launch_error: BaseException | None = None
 
-                    with terminal_errors():
-                        raw_process = self._launcher.start(validated_spec)
-                identity = self._capture_identity(raw_process)
-                if validated_spec.headless:
-                    self._orphan_processes.observe_start(
-                        harness_id, raw_process, pid=identity.pid, marker=identity.marker
+                def observe_created(raw: ManagedHarnessProcess) -> None:
+                    nonlocal created_identity, created_process, custody_started, watcher_thread, watcher_state
+                    if not validated_spec.headless:
+                        return
+                    created_process = raw
+                    (
+                        created_identity,
+                        watcher_thread,
+                        watcher_state,
+                    ) = self._observe_created_process(
+                        harness_id, raw, watch_done
                     )
+                    custody_started = True
+
                 try:
-                    process = self._process_owner_factory(
-                        raw_process,
-                        observer=lambda token, facts: self._observe(
-                            ProcessFactsObserved(harness_id, token, facts.running)
-                        ),
-                        actor_host=self._actor_host,
-                        actor=validated_spec.name,
-                    )
-                except BaseException:
-                    self._stop_checked(raw_process, identity, harness_id=harness_id)
+                    start_with_observer = getattr(self._launcher, "start_with_observer", None)
+                    if validated_spec.headless and callable(start_with_observer):
+                        raw_process = start_with_observer(validated_spec, observe_created)
+                    elif validated_spec.headless:
+                        raw_process = self._launcher.start(validated_spec)
+                    else:
+                        from mobe.core.app.interface import terminal_errors
+
+                        with terminal_errors():
+                            raw_process = self._launcher.start(validated_spec)
+                except BaseException as error:
+                    launch_error = error
                     raise
+                finally:
+                    watch_done.set()
+                    if watcher_thread is not None:
+                        watcher_thread.join(_WATCHER_JOIN_TIMEOUT_SECONDS)
+                    observed_process = (
+                        raw_process if raw_process is not None else created_process
+                    )
+                    if observed_process is not None:
+                        identity = self._capture_identity(observed_process)
+                        if validated_spec.headless:
+                            if custody_started:
+                                latest_identity = (
+                                    watcher_state[0]
+                                    if watcher_state is not None
+                                    else created_identity
+                                )
+                                if (
+                                    identity != latest_identity
+                                    and identity.pid is not None
+                                ):
+                                    self._orphan_processes.refresh_active_pid(
+                                        harness_id,
+                                        observed_process,
+                                        pid=identity.pid,
+                                        marker=identity.marker,
+                                    )
+                            else:
+                                self._orphan_processes.observe_start(
+                                    harness_id,
+                                    observed_process,
+                                    pid=identity.pid,
+                                    marker=identity.marker,
+                                )
+                if raw_process is None:
+                    raise RuntimeError("harness launcher returned no process")
+                process = self._process_owner_factory(
+                    raw_process,
+                    observer=lambda token, facts: self._observe(
+                        ProcessFactsObserved(harness_id, token, facts.running)
+                    ),
+                    actor_host=self._actor_host,
+                    actor=validated_spec.name,
+                )
                 if validated_spec.headless:
                     self._orphan_processes.observe_start(
                         harness_id, process, pid=identity.pid, marker=identity.marker
@@ -190,12 +251,21 @@ class ProcessIoPort:
                 with self._lock:
                     self._process_owners.add(process)
             except BaseException as error:  # completion carries failures to actor
+                if launch_error is not None and error is not launch_error:
+                    launch_error.add_note(f"Could not reconcile launch custody: {error}")
+                    error = launch_error
+                if raw_process is not None:
+                    try:
+                        (process if process is not None else raw_process).stop()
+                    except BaseException as stop_error:
+                        error.add_note(f"Could not stop the worker after launch handoff failed: {stop_error}")
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
                     generation=generation,
                     version=version,
                     harness_id=harness_id,
-                    pid=None,
+                    pid=identity.pid,
+                    identity_marker=identity.marker,
                     error=error,
                 )
             return HarnessProcessStarted(
@@ -442,10 +512,78 @@ class ProcessIoPort:
                 # against the replacement generation.
             time.sleep(0.002)
 
-    def _capture_identity(self, process: ManagedHarnessProcess) -> ProcessIdentity:
+    def _observe_created_process(
+        self,
+        harness_id: str,
+        process: ManagedHarnessProcess,
+        watch_done: threading.Event,
+    ) -> tuple[ProcessIdentity, threading.Thread, list[ProcessIdentity]]:
+        identity = self._capture_identity(process)
+        self._orphan_processes.observe_start(
+            harness_id,
+            process,
+            pid=identity.pid,
+            marker=identity.marker,
+        )
+        watcher_state = [identity]
+
+        def watch_pid() -> None:
+            observed_pid = identity.pid
+            observed_marker = identity.marker
+            marker_pid = identity.pid if identity.marker is not None else None
+            while not watch_done.is_set():
+                pid = self._capture_pid(process)
+                marker: str | None = (
+                    observed_marker if pid == observed_pid else None
+                )
+                if pid is not None and (pid != marker_pid or marker is None):
+                    marker = self._identity_reader(pid)
+                    marker_pid = pid
+                if (
+                    pid is not None
+                    and marker is not None
+                    and (pid != observed_pid or marker != observed_marker)
+                ):
+                    try:
+                        self._orphan_processes.refresh_active_pid(
+                            harness_id, process, pid=pid, marker=marker
+                        )
+                        observed_pid = pid
+                        observed_marker = marker
+                        watcher_state[0] = ProcessIdentity(pid, marker)
+                    except BaseException:
+                        self._stop_checked(
+                            process,
+                            ProcessIdentity(pid, marker),
+                            harness_id=harness_id,
+                        )
+                        return
+                if watch_done.wait(0.05):
+                    return
+
+        watcher = threading.Thread(
+            target=watch_pid,
+            name="mobe-harness-process-custody",
+            daemon=True,
+        )
+        watcher.start()
+        return identity, watcher, watcher_state
+
+    def _capture_pid(self, process: ManagedHarnessProcess) -> int | None:
         pid = getattr(process, "pid", None)
+        if isinstance(pid, int):
+            return pid
+        liveness = getattr(process, "liveness", None)
+        if callable(liveness):
+            candidate = getattr(liveness(), "pid", None)
+            if isinstance(candidate, int):
+                return candidate
+        return None
+
+    def _capture_identity(self, process: ManagedHarnessProcess) -> ProcessIdentity:
+        pid = self._capture_pid(process)
         marker = self._identity_reader(pid) if isinstance(pid, int) else None
-        return ProcessIdentity(pid if isinstance(pid, int) else None, marker)
+        return ProcessIdentity(pid, marker)
 
     def _recorded_identity_verdict(self, identity: ProcessIdentity) -> str:
         """Classify a recorded identity before stop signals anything.

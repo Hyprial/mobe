@@ -1,0 +1,62 @@
+# Request mailbox lifecycle with the issuer
+
+The issuer is the BetterAuth service. Its internal Forgejo repository is in the
+`Infrastructure` group and its name ends in `-betterauth`. Its side of this contract is issue 40 and
+PR 41 there. This file records what the daemon relies on.
+
+## Create
+
+The daemon sends exactly one field to
+`POST /api/auth/mobe/org-request/v1/mailbox`:
+
+```json
+{ "purpose": "invite" }
+```
+
+| `purpose` | Used for | Expiry at the issuer |
+| --- | --- | --- |
+| `invite` | account-verified invitations of one organization | after 7 days without activity |
+| `public` | the shareable address of an organization that accepts requests | never |
+
+The client must send `purpose`. For older clients the issuer treats an empty
+body, or a body without the field, as `public`. An unknown value or any other
+field is `400 invalid_request`. The 201 response is unchanged.
+
+Activity is a posted request or an authenticated list or reply; the issuer
+records it at most hourly.
+
+## Closed mailboxes
+
+Every use of a closed mailbox answers `410 mailbox_closed`, except that closing
+it again answers 200. The daemon therefore:
+
+- lists a saved mailbox once before it reuses it, and creates another when the
+  answer is `mailbox_closed` or `mailbox_not_found`. It issues no invitation
+  when the question is not answered.
+- replaces a public mailbox found closed while requests are still accepted, and
+  publishes the new organization address. It retries at most hourly. Addresses
+  shared earlier stop working.
+- compares the address in the organization registry with the current one after
+  the first successful list of each daemon run, and writes it when they differ.
+  A failed write, including one that follows a replacement, is retried at most
+  hourly. The account that registered the organization is the only writer.
+- drops the local record of an invitation mailbox found closed. Its
+  outstanding invitations stop working.
+
+## Closing by the daemon
+
+- An invitation mailbox is closed a day after its last invitation expired. The
+  sweep runs when the daemon starts and then at most hourly.
+- When the account has no free mailbox, one that has been idle for an hour is
+  closed first and the create is repeated once.
+- Deleting an organization closes its public and invitation mailboxes. If the
+  issuer is offline the deletion still completes and the sweep retries.
+
+## Compatibility
+
+The daemon always sends `purpose`. The default for older clients applies both in
+production and in the issuer version that follows its migration; no version is
+planned that refuses a request without the field. An issuer from before the
+field existed answers 400 to any purpose. Production has accepted it since
+2026-12-22; it does not store the purpose until its migration, which closes
+every existing mailbox once.

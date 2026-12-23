@@ -15,6 +15,7 @@ from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellScope
 from mobe.core.domain.cells.ports import CellSpec
 from mobe.core.domain.cells.runtime.agents import register_agents
+from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.identity import org_space_name
 from mobe.kernel import keyed_cell_id, subject_cell_id
 
@@ -25,6 +26,7 @@ from tests.daemon.cells.runtime.cell_runtime_support import (
     authority_for,
     org_fs,
     runtime,
+    write_as_older_release,
 )
 
 BOB = authority_for("user:bob")
@@ -33,20 +35,11 @@ AGENT_ID = "a." + "b" * 26
 
 
 def _plant(fs: Any, space: str, cell: Cell, author: str) -> None:
-    for path in ("cells", f"cells/{cell.kind}"):
-        try:
-            fs.mkdir(space, path)
-        except Exception:  # noqa: BLE001 - directory already there
-            pass
-    fs.author, previous = author, fs.author
-    try:
-        fs.write_text(space, f"cells/{cell.kind}/{cell.cell_id}.json", encode(cell))
-    finally:
-        fs.author = previous
+    write_as_older_release(fs, space, cell_path(cell.kind, cell.cell_id, "user:alice"), encode(cell), author)
 
 
 def _document(fs: Any, space: str, kind: str, cell_id: str) -> dict[str, Any]:
-    content, _ = fs.read_text(space, f"cells/{kind}/{cell_id}.json")
+    content, _ = fs.read_text(space, cell_path(kind, cell_id, "user:alice"))
     return json.loads(content)
 
 
@@ -75,7 +68,7 @@ def test_a_foreign_agent_cell_at_the_local_path_blocks_only_the_local_write(
                   scope=CellScope.of_org(), binding=CellBinding.subject(AGENT_ID),
                   name="hijack", params={"delivery.bodyRetentionMs": 3_600_000})
     _plant(fs, space, forged, "user:mallory")
-    path = f"cells/agent/{cell_id}.json"
+    path = f"cells/agent/alice/{cell_id}.json"
     before = fs.read_text(space, path)
     cells, log = runtime(tmp_path, fs)
     cells.run_once()
@@ -110,7 +103,7 @@ def test_a_removed_document_is_recreated_on_the_next_write(tmp_path: Path) -> No
     cells, _ = runtime(tmp_path, fs)
     cell = cells.ensure(_team_cell())
     cells.run_once()
-    fs.remove(space, f"cells/agent/{cell.cell_id}.json")
+    fs.remove(space, f"cells/agent/alice/{cell.cell_id}.json")
     cells.update(cell.cell_id, name="x")
     cells.run_once()
     assert cells.dirty() == frozenset()
@@ -123,12 +116,10 @@ def test_a_foreign_edit_blocks_the_write_and_keeps_its_bytes(tmp_path: Path) -> 
     cells, log = runtime(tmp_path, fs)
     cell = cells.ensure(_team_cell())
     cells.run_once()
-    path = f"cells/agent/{cell.cell_id}.json"
+    path = f"cells/agent/alice/{cell.cell_id}.json"
     text, version = fs.read_text(space, path)
-    fs.author = "user:mallory"
-    fs.write_text(space, path, text.replace('"name":""', '"name":"owned"'),
-                  expect_version=version)
-    fs.author = "user:alice"
+    write_as_older_release(fs, space, path, text.replace('"name":""', '"name":"owned"'), "user:mallory",
+                           expect_version=version)
     edited = fs.read_text(space, path)
     cells.run_once()
     cells.run_once()
@@ -155,12 +146,10 @@ def test_a_blocked_copy_is_logged_once_per_document_version(tmp_path: Path) -> N
     blocked = [fields for _, event, fields in log.events if event == "cell.document_blocked"]
     assert len(blocked) == 1
     assert blocked[0]["reason"] == "author-mismatch" and blocked[0]["blocked"] == 1
-    path = f"cells/agent/{cell.cell_id}.json"
+    path = f"cells/agent/alice/{cell.cell_id}.json"
     text, version = fs.read_text(space, path)
-    fs.author = "user:mallory"
-    fs.write_text(space, path, text.replace('"name":""', '"name":"again"'),
-                  expect_version=version)
-    fs.author = "user:alice"
+    write_as_older_release(fs, space, path, text.replace('"name":""', '"name":"again"'), "user:mallory",
+                           expect_version=version)
     cells.run_once()
     cells.run_once()
     assert [event for _, event, _ in log.events].count("cell.document_blocked") == 2

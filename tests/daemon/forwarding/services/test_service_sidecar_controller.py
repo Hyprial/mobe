@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import queue
 import threading
 import time
@@ -8,13 +7,12 @@ from collections.abc import Iterator
 
 import pytest
 
-from mobe.core.edge.services.forwarding import controller as controller_module
-
 from mobe.core.edge.services.forwarding import (
     ForwardingSidecarController,
     ForwardingSidecarError,
     ServiceControlError,
 )
+from mobe.core.edge.services.forwarding.replies import ReplyDispatcher
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 
 
@@ -47,12 +45,13 @@ def _controller(
     controller._closing = False
     controller._service_capable = capable
     controller._service_wire_failed = False
+    controller._replies = ReplyDispatcher()
     controller._timeout = 3.0
     controller._service_timeout = 3.0
     writes: list[dict[str, object]] = []
     terminations: list[str] = []
     controller._send = lambda payload: writes.append(dict(payload))  # type: ignore[method-assign]
-    controller._next = lambda *, deadline: next(events)  # type: ignore[method-assign]
+    controller._next = lambda _waiter, *, deadline: next(events)  # type: ignore[method-assign]
     controller._terminate_owned_process = lambda: terminations.append("terminated")  # type: ignore[method-assign]
     return controller, writes, terminations
 
@@ -73,7 +72,7 @@ def test_capable_v3_service_wire_uses_exact_correlated_requests() -> None:
     events: list[dict[str, object]] = []
     controller, writes, _terminations = _controller(iter(events))
 
-    def answer(*, deadline: float) -> dict[str, object]:
+    def answer(_waiter, *, deadline: float) -> dict[str, object]:
         del deadline
         request = writes[-1]
         if request["op"] == "map-service":
@@ -161,7 +160,7 @@ def test_service_response_validation_is_closed_correlated_and_secret_safe(
     controller, writes, terminations = _controller(iter(()))
     controller._service_timeout = 0.05
 
-    def answer(*, deadline: float) -> dict[str, object]:
+    def answer(_waiter, *, deadline: float) -> dict[str, object]:
         del deadline
         event: dict[str, object] = {
             "v": FORWARD_PROTOCOL_VERSION,
@@ -170,6 +169,9 @@ def test_service_response_validation_is_closed_correlated_and_secret_safe(
             "service": dict(MAPPING),
         }
         mutate(event)
+        if event["requestId"] != writes[-1]["requestId"]:
+            controller._replies.deliver(event)
+            raise ForwardingSidecarError("forwarding sidecar response timed out", cause="response-timeout")
         return event
 
     controller._next = answer  # type: ignore[method-assign]
@@ -183,7 +185,7 @@ def test_service_response_validation_is_closed_correlated_and_secret_safe(
 def test_registered_service_failure_is_nonfatal_and_next_peer_reply_is_not_confused() -> None:
     controller, writes, terminations = _controller(iter(()))
 
-    def answer(*, deadline: float) -> dict[str, object]:
+    def answer(_waiter, *, deadline: float) -> dict[str, object]:
         del deadline
         request = writes[-1]
         if request["op"] == "map-service":
@@ -210,7 +212,7 @@ def test_registered_service_failure_is_nonfatal_and_next_peer_reply_is_not_confu
 def test_correlated_malformed_service_reply_keeps_mesh_process_usable() -> None:
     controller, writes, terminations = _controller(iter(()))
 
-    def answer(*, deadline: float) -> dict[str, object]:
+    def answer(_waiter, *, deadline: float) -> dict[str, object]:
         del deadline
         request = writes[-1]
         if request["op"] == "map-service":
@@ -235,19 +237,12 @@ def test_timed_out_service_request_isolated_from_mesh_and_late_reply() -> None:
     controller, writes, terminations = _controller(iter(()))
     calls = 0
 
-    def answer(*, deadline: float) -> dict[str, object]:
+    def answer(_waiter, *, deadline: float) -> dict[str, object]:
         nonlocal calls
         del deadline
         calls += 1
         if calls == 1:
-            raise ForwardingSidecarError("forwarding sidecar response timed out")
-        if calls == 2:
-            return {
-                "v": FORWARD_PROTOCOL_VERSION,
-                "event": "service-mapped",
-                "requestId": writes[0]["requestId"],
-                "service": dict(MAPPING),
-            }
+            raise ForwardingSidecarError("forwarding sidecar response timed out", cause="response-timeout")
         return {"v": 5, "event": "peer-mapped", "peer": "peer-a", "slot": "/s/slot-00"}
 
     controller._next = answer  # type: ignore[method-assign]
@@ -262,7 +257,7 @@ def test_timed_out_service_request_isolated_from_mesh_and_late_reply() -> None:
 def test_slow_service_reply_does_not_hold_mesh_status_operation_lock() -> None:
     controller, writes, terminations = _controller(iter(()))
     events: queue.Queue[dict[str, object]] = queue.Queue()
-    controller._next = lambda *, deadline: events.get(  # type: ignore[method-assign]
+    controller._next = lambda _waiter, *, deadline: events.get(  # type: ignore[method-assign]
         timeout=max(0.01, deadline - time.monotonic())
     )
     mapped: list[dict[str, object]] = []
@@ -315,16 +310,8 @@ def test_forwarding_error_is_not_consumed_by_concurrent_service_request(
     correlated: bool, response_correlated: bool,
 ) -> None:
     controller, writes, terminations = _controller(iter(()))
+    del controller._next
     controller._forwarding_request_ids = correlated
-    controller._events = queue.Queue()
-
-    class _LiveProcess:
-        @staticmethod
-        def poll():
-            return None
-
-    controller._process = _LiveProcess()
-    del controller._next  # reveal the real queue reader installed on the class
     mapped: list[dict[str, object]] = []
     service_errors: list[BaseException] = []
     forwarding_errors: list[BaseException] = []
@@ -348,10 +335,6 @@ def test_forwarding_error_is_not_consumed_by_concurrent_service_request(
     while len(writes) < 1 and time.monotonic() < deadline:
         service.join(0.001)
     assert len(writes) == 1
-    deadline = time.monotonic() + 1.0
-    while not getattr(controller, "_response_reader", False) and time.monotonic() < deadline:
-        service.join(0.001)
-    assert controller._response_reader is True
     forwarding.start()
     deadline = time.monotonic() + 1.0
     while len(writes) < 2 and time.monotonic() < deadline:
@@ -365,18 +348,16 @@ def test_forwarding_error_is_not_consumed_by_concurrent_service_request(
     }
     if response_correlated:
         forwarding_error["requestId"] = writes[1]["requestId"]
-    controller._events.put(json.dumps(forwarding_error).encode())
+    controller._replies.deliver(forwarding_error)
     forwarding.join(1.0)
     assert not forwarding.is_alive()
-    controller._events.put(
-        json.dumps(
-            {
-                "v": FORWARD_PROTOCOL_VERSION,
-                "event": "service-mapped",
-                "requestId": writes[0]["requestId"],
-                "service": dict(MAPPING),
-            }
-        ).encode()
+    controller._replies.deliver(
+        {
+            "v": FORWARD_PROTOCOL_VERSION,
+            "event": "service-mapped",
+            "requestId": writes[0]["requestId"],
+            "service": dict(MAPPING),
+        }
     )
     service.join(1.0)
     assert not service.is_alive()
@@ -385,85 +366,42 @@ def test_forwarding_error_is_not_consumed_by_concurrent_service_request(
     assert len(forwarding_errors) == 1
     assert "PORT_IN_USE" in str(forwarding_errors[0])
     assert terminations == []
-    assert list(controller._response_buffer) == []  # noqa: SLF001
+    assert not controller._replies._waiters
+    assert controller._replies._untagged_waiter is None
 
 
-def test_response_buffer_has_count_and_age_bounds(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(controller_module, "_RESPONSE_BUFFER_CAPACITY", 8)
-    monkeypatch.setattr(controller_module, "_RESPONSE_BUFFER_MAX_AGE_SECONDS", 0.01)
-    controller, _writes, _terminations = _controller(iter(()))
-    target = {"v": 5, "event": "target", "requestId": "target-1"}
-    noise = [
-        {"v": 5, "event": "state", "requestId": f"noise-{index}"}
-        for index in range(20)
-    ]
-    controller._next = lambda *, deadline: next(events)  # type: ignore[method-assign]
-    events = iter([*noise, target])
-
-    assert controller._await_response(  # noqa: SLF001
-        lambda event: event.get("requestId") == "target-1",
-        deadline=time.monotonic() + 1.0,
-    ) == target
-    assert len(controller._response_buffer) <= 8  # noqa: SLF001
-
-    time.sleep(0.02)
-    target_2 = {"v": 5, "event": "target", "requestId": "target-2"}
-    events = iter([target_2])
-    assert controller._await_response(  # noqa: SLF001
-        lambda event: event.get("requestId") == "target-2",
-        deadline=time.monotonic() + 1.0,
-    ) == target_2
-    assert list(controller._response_buffer) == []  # noqa: SLF001
-
-
-def test_expired_late_service_reply_cannot_fail_the_next_service_request() -> None:
-    controller, writes, terminations = _controller(iter(()))
-    controller._stale_service_requests = {"expired-request": time.monotonic() - 3600}
-    calls = 0
-
-    def answer(*, deadline: float) -> dict[str, object]:
-        nonlocal calls
-        del deadline
-        calls += 1
-        if calls == 1:
-            return {
-                "v": FORWARD_PROTOCOL_VERSION,
-                "event": "service-failed",
-                "requestId": "expired-request",
-                "op": "map-service",
-                "name": "api",
-                "code": "PORT_IN_USE",
-                "message": "late",
-            }
-        return {
+def test_late_service_reply_is_dropped_before_the_next_request() -> None:
+    controller, writes, _terminations = _controller(iter(()))
+    del controller._next
+    controller._replies.deliver(
+        {
+            "v": FORWARD_PROTOCOL_VERSION,
+            "event": "service-failed",
+            "requestId": "expired-request",
+            "op": "map-service",
+            "name": "api",
+            "code": "PORT_IN_USE",
+            "message": "late",
+        }
+    )
+    result: list[dict[str, object]] = []
+    worker = threading.Thread(target=lambda: result.append(_map(controller)))
+    worker.start()
+    deadline = time.monotonic() + 1.0
+    while len(writes) < 1 and time.monotonic() < deadline:
+        worker.join(0.001)
+    controller._replies.deliver(
+        {
             "v": FORWARD_PROTOCOL_VERSION,
             "event": "service-mapped",
-            "requestId": writes[-1]["requestId"],
+            "requestId": writes[0]["requestId"],
             "service": dict(MAPPING),
         }
-
-    controller._next = answer  # type: ignore[method-assign]
-    assert _map(controller) == MAPPING
-    assert terminations == []
-    assert controller._dropped_service_responses == 1  # noqa: SLF001
-    assert list(controller._response_buffer) == []  # noqa: SLF001
-
-
-def test_stale_service_request_tracking_has_count_and_age_bounds() -> None:
-    controller, _writes, _terminations = _controller(iter(()))
-    controller._next = lambda *, deadline: (_ for _ in ()).throw(  # type: ignore[method-assign]
-        ForwardingSidecarError("forwarding sidecar response timed out")
     )
-    for _ in range(80):
-        with pytest.raises(ServiceControlError):
-            _map(controller)
-    assert len(controller._stale_service_requests) <= 64
-    controller._stale_service_requests["expired"] = time.monotonic() - 3600
-    with pytest.raises(ServiceControlError):
-        _map(controller)
-    assert "expired" not in controller._stale_service_requests
+    worker.join(1.0)
+    assert result == [MAPPING]
+    assert not controller._replies._waiters
+    assert controller._replies._untagged_waiter is None
 
 
 def test_broken_shared_stream_still_terminates_the_sidecar_once() -> None:
@@ -471,7 +409,7 @@ def test_broken_shared_stream_still_terminates_the_sidecar_once() -> None:
     # stream must still trip the restart fence exactly once.
     controller, _writes, terminations = _controller(iter(()))
 
-    def broken(*, deadline: float) -> dict[str, object]:
+    def broken(_waiter, *, deadline: float) -> dict[str, object]:
         del deadline
         raise ForwardingSidecarError("forwarding sidecar stream is not valid JSON")
 

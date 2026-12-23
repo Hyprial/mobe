@@ -176,7 +176,11 @@ def service_grant(
     ),
     org: str = typer.Option(..., "--org", help="Organization name."),
     device: str = typer.Option(
-        ..., "--device", help="Recipient '<owner>/<deviceId>' or '@members'."
+        ...,
+        "--device",
+        help="Recipient: one device of one member as '<owner>/<deviceId>', or '@members' for "
+        "every member device. A one-device grant does not follow the member to another device; "
+        "grant again when they change devices.",
     ),
     name: str | None = typer.Option(
         None,
@@ -202,7 +206,7 @@ def service_grant(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Grant one locally exposed service port to an org device or ``@members``."""
+    """Grant one locally exposed service port to one member device or ``@members``."""
 
     services = get_services()
 

@@ -139,10 +139,12 @@ def _profile() -> NetworkProfile:
     return NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
 
 
-def test_login_env_enables_forwarding_and_sets_device_shaped_node_id(
+@pytest.mark.parametrize("device_matches", [True, False])
+def test_login_env_enables_forwarding_and_requires_matching_device_receipt(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    device_matches: bool,
 ) -> None:
     receipt = json.dumps({"ok": True, "identity": {"committed": True, "issuer": STAGING}})
     executable = _write_fake_mobe(tmp_path, stdout_text=receipt + "\n", exit_code=0, record_env=True)
@@ -172,14 +174,20 @@ def test_login_env_enables_forwarding_and_sets_device_shaped_node_id(
     monkeypatch.setattr(daemon, "stop", lambda: None)
     monkeypatch.setattr(daemon, "wait_stopped", lambda: None)
 
-    logged = login_fn(
-        daemon,
-        _profile(),
-        "/opt/mobe-tailcat",
-        _staging_account(runner, 0),
-        checked_result_fn=runner["checked_result"],
-        approve_fn=fake_approve,
-    )
+    def checked_result(completed, method):
+        result = runner["checked_result"](completed, method)
+        result["identity"].update(status="authenticated", owner="owner-zero")
+        result["device"] = {"ready": True, "deviceId": daemon.node_id if device_matches else "wrong-device"}
+        return result
+
+    args = (daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0))
+    kwargs = dict(checked_result_fn=checked_result, approve_fn=fake_approve)
+    if not device_matches:
+        with pytest.raises(runner["ScenarioFailure"]) as caught:
+            login_fn(*args, **kwargs)
+        assert caught.value.code == "IDENTITY_MISMATCH"
+        return
+    logged = login_fn(*args, **kwargs)
     recorded = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))
     assert recorded["forwarding"] == "on"
     node_id = recorded["node_id"]
@@ -390,7 +398,7 @@ def test_login_timeout_reports_challenge_and_approval_tokens(
 ) -> None:
     executable = _write_fake_mobe(tmp_path, stdout_text="", exit_code=0, emit_challenge=emit_challenge, sleep_seconds=5.0)
     login_fn = runner["staging_login_account"]
-    monkeypatch.setitem(login_fn.__globals__, "LOGIN_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setitem(login_fn.__globals__, "LOGIN_TIMEOUT_SECONDS", 1.5)
     daemon = runner["IsolatedDaemon"](executable, tmp_path / "tmo", "n1a-a", listen="tcp/127.0.0.1:49006")
     with pytest.raises(runner["ScenarioFailure"]) as exc_info:
         login_fn(
@@ -643,9 +651,15 @@ def test_staging_login_requires_forwarding_on_and_pinned_labrelay_before_login(
     monkeypatch.setattr(daemon, "wait_stopped", lambda: None)
     monkeypatch.setattr(daemon, "use_committed_tailcat_identity", lambda *_a, **_k: None)
 
+    def checked_result(completed, method):
+        result = runner["checked_result"](completed, method)
+        result["identity"].update(status="authenticated", owner="owner-zero")
+        result["device"] = {"ready": True, "deviceId": daemon.node_id}
+        return result
+
     logged = login_fn(
         daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
-        checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_k: None, derp=derp, keep_running=True,
+        checked_result_fn=checked_result, approve_fn=lambda *_a, **_k: None, derp=derp, keep_running=True,
     )
     assert logged.owner == "owner-zero" and len(bootstrap_started) == 1
     boot_env = bootstrap_started[0]

@@ -34,6 +34,7 @@ from mobe.core.app.application.onboarding.lifecycle import (
 )
 from mobe.core.app.onboarding.operations import OperationService, journal
 from mobe.core.domain.cells.kinds.org.network.device_key import ensure_encryption_key
+from mobe.kernel import machine_identity
 from mobe.identity import (
     DeviceRecord,
     IdentitySnapshot,
@@ -303,7 +304,7 @@ def test_a_stuck_key_step_does_not_hold_serving_start(tmp_path: Path) -> None:
     entered = threading.Event()
     release = threading.Event()
 
-    def stuck(_home: Path, _state: Path) -> None:
+    def stuck(_home: Path, _state: Path, _identity) -> None:
         entered.set()
         release.wait(10)
 
@@ -332,13 +333,13 @@ def test_the_pass_hands_the_key_step_the_home_and_the_daemon_state_directory(
     home = KeyHome(tmp_path).registered()
     calls: list[tuple[Path, ...]] = []
 
-    def record(*paths: Path) -> dict[str, str] | None:
-        calls.append(paths)
-        return ensure_encryption_key(*paths)
+    def record(home_dir: Path, state_dir: Path, identity) -> dict[str, str] | None:
+        calls.append((home_dir, state_dir, identity))
+        return ensure_encryption_key(home_dir, state_dir, identity)
 
     assert home.recovery(record).run() == "initialized"
 
-    assert calls == [(home.dir, home.state)]
+    assert calls == [(home.dir, home.state, machine_identity())]
     assert len(home.keys()) == 1
 
 
@@ -371,9 +372,9 @@ def test_the_encryption_key_step_holds_the_identity_transaction_lock(
     home = KeyHome(tmp_path).registered()
     lock_held: list[bool] = []
 
-    def observe(home_dir: Path, state_dir: Path) -> dict[str, str] | None:
+    def observe(home_dir: Path, state_dir: Path, identity) -> dict[str, str] | None:
         lock_held.append(IdentityTransactionLock.is_held_in_process(home_dir))
-        return ensure_encryption_key(home_dir, state_dir)
+        return ensure_encryption_key(home_dir, state_dir, identity)
 
     assert home.recovery(observe).run() == "initialized"
 

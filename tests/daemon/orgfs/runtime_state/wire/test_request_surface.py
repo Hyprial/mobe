@@ -32,7 +32,7 @@ from mobe.core.app.daemon_wiring import daemon_dependencies
 
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
-STATUS_FIELDS = {"space_id", "synced", "holders_online", "content_pending", "rejected_updates"}
+STATUS_FIELDS = {"space_id", "synced", "holders_online", "content_pending", "rejected_updates", "sync_blocked"}
 
 
 def _application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DaemonApplication:
@@ -61,6 +61,22 @@ def test_status_answers_the_state_fields_through_the_registry(tmp_path, monkeypa
     assert status["space_id"] == space_id
     assert status["holders_online"] == []
     assert status["rejected_updates"] == 0
+    assert status["sync_blocked"] is None
+
+
+@pytest.mark.parametrize("method", ["orgfs.create", "orgfs.join"])
+def test_too_many_spaces_keeps_its_code_through_the_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    app = _application(tmp_path, monkeypatch)
+    runtime = app._require_orgfs_runtime()  # noqa: SLF001
+    monkeypatch.setattr(runtime, "_registration_room", lambda: (63, 63))
+    monkeypatch.setattr(runtime, "_holder_candidates", lambda: ("node-b",))
+    params = {"name": "one more"} if method == "orgfs.create" else {"spaceId": "11111111-1111-4111-8111-111111111111"}
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, method, params)
+    assert refused.value.code == ipc_errors.ORGFS_SPACES_FULL
+    assert set(refused.value.data) == {"spaceId"}
 
 
 LAYOUT_REFUSED = {

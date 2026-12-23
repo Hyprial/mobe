@@ -8,6 +8,16 @@ an injected **test-only** purpose. Provider formats remain deferred to E1/G1
 under R1. X1 supplies local X25519 custody only; encryption-key declarations
 remain blocked on R1/U2/R6.
 
+The public key is not secret. An organization's authority device publishes it to
+that organization's members, as `(deviceId, deviceUid, publicKey)`, in the
+[signing keys of the DM roster](../sidecar-tailcat/dm-roster.md#signing-keys).
+The sidecar part is implemented.
+
+> **Not implemented yet** ([design](../../docs/design/roster-signing-keys-2026-12-21.md),
+> #1768). The daemon does not hand its public key to the sidecar yet, so no key is
+> published. Group entries will be signed through a direct in-process interface
+> that adds the `mobe-group-entry-v1` prefix itself; it will not be exposed over IPC.
+
 ## Storage and lifecycle
 
 The OIDC format requires a newly initialized home for Casdoor users. Data
@@ -18,7 +28,14 @@ See the [migration guide](../../docs/guides/migration-casdoor-to-oidc.md).
 A key belongs to `(OIDC subject, deviceUid)`, under the configured daemon state
 root: `identity/user-keys/<identity_slug(owner)>/key.json`. The actual deviceUid
 comes from device provisioning; login never invents a substitute. Local key
-creation follows identity commit and successful device provisioning. An existing
+creation follows identity commit and successful device provisioning. The platform
+machine reading has three states. `KNOWN` supplies a platform fingerprint,
+`UNREADABLE` is temporary and leaves existing records untouched while background
+recovery retries, and `ABSENT` means the platform has no identifier: new records
+use the fallback fingerprint (hostname and hardware node), and existing records are
+kept with one warning when it differs. A `KNOWN` reading rewrites a stored value in
+place only when that value equals the fallback fingerprint computed on this host at
+that moment. An existing
 same-identity, same-machine key is reused. A missing device or sub reports
 `unavailable`; binding issuance is not available in U1, so generated keys are
 `unbound`. Login itself remains successful when this optional stage is unavailable.
@@ -73,7 +90,16 @@ the first 32 lowercase hex characters of SHA-256(public key bytes).
 States: `unbound`, `bound`, `quarantined`, `retired`. A bound flag on disk is **not**
 a trust anchor. U1's production signer always remains disabled.
 
-Fingerprint, deviceUid or sub mismatch quarantines the record. Login scrubs its
+A fingerprint mismatch under a `KNOWN` reading quarantines the record, unless the
+stored value is this host's current fallback fingerprint; this comparison does not
+need the account. A deviceUid or sub mismatch quarantines it too, or only refuses it
+while the reading is `UNREADABLE`, but only against a complete identity that is still
+current: before it decides, the daemon's signer reads the local account and device
+record again. While that identity cannot be established, or names another device
+than the one the signer was built for, a valid record is not quarantined because of
+its deviceUid or sub, and the next call uses a signer built from the records as they
+are by then; the fingerprint rules above still apply. An absent, damaged or already quarantined key
+keeps its own error. Login scrubs its
 private field before archiving the public record under `quarantine/<keyId>.json`
 and generating a new key. A crash after scrubbing cannot leave an archived private
 key; rerunning login resumes from the public quarantined record. Owner-slug
@@ -292,11 +318,15 @@ The local record adds `schemaVersion:1`, `machineFingerprint`, `createdAt` and
 `subject` is the exact OIDC `sub` for user keys and `null` for host keys. Neither
 store reads records written with legacy field names; the destructive home
 migration requires newly created records. `local` means local generation
-succeeded, **not** that an anchor or recipient is trusted. `absent` status does
-not generate a key. A changed machine
-fingerprint durably quarantines a local record. Neither `ensure` nor exchange
-can use it or implicitly replace it. Quarantine retains the private bytes for
-explicit recovery; automatic scrubbing/rekeying could destroy encrypted data.
+succeeded, **not** that an anchor or recipient is trusted. `UNREADABLE` does
+not generate or rewrite a key and schedules a local retry with bounded backoff.
+Once the identity is readable, a step that keeps failing is retried at most three
+times; the next daemon start or login tries again.
+`ABSENT` keeps an existing key and warns once when the fallback fingerprint differs.
+A `KNOWN` mismatch with any value other than this host's current fallback fingerprint
+durably quarantines a local record. Neither `ensure` nor exchange can use it or
+implicitly replace it. Quarantine retains the private bytes for explicit
+recovery; automatic scrubbing/rekeying could destroy encrypted data.
 
 Exchange returns raw X25519 shared bytes only to its in-process caller; it does
 not export private-key bytes, derive a DEK, select HKDF parameters, or wrap a

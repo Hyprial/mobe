@@ -21,7 +21,7 @@ import pytest
 from mobe.core.runtime.ports import (
     HarnessDelivery,
 )
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import ActorHost, HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.codex import (
     CodexAppServerClient,
     CodexAppServerProcess,
@@ -110,6 +110,7 @@ def fake_process(
     log_path: Path | None = None,
     state_path: Path | None = None,
     release_path: Path | None = None,
+    actor_host: ActorHost | None = None,
 ) -> CodexAppServerProcess:
     environment = {"FAKE_CODEX_MODE": mode}
     if log_path is not None:
@@ -124,7 +125,7 @@ def fake_process(
         command=(sys.executable, str(FAKE_CODEX)),
         env=environment,
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=module_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
+    actor_host=actor_host, actor_host_fallback=module_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
 
 
 def wait_for_results(

@@ -89,6 +89,8 @@ export const ORG_COPY = {
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
+  inviteProofSharing: '加入会向组织提供当前账号和设备证明。',
+  invitePendingStopped: '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。',
   copied: '已复制',
   copyFailed: '复制失败，请手动选择文本',
   copyLink: '复制邀请链接',
@@ -247,6 +249,10 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   ORG_REQUESTS_CLOSED: '该组织已关闭加入申请，请先在组织设置中开启「接受申请」。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
 };
+
+/** SERVICE_UNAVAILABLE 的 phase 指明本机处理失败时使用；签发服务步骤仍用 ORG_FAILURE_REASONS。 */
+export const ORG_LOCAL_PHASES: ReadonlySet<string> = new Set(['local-state', 'daemon']);
+export const ORG_LOCAL_FAILURE = '本机处理邀请和申请信箱时失败。请重试，或在终端运行 mobe doctor 检查。';
 
 /** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
 export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
@@ -430,8 +436,8 @@ export const JOIN_FAILURES: Readonly<
     retry: false,
   },
   MEMBER_CONFLICT: {
-    reason: '这台设备未能通过邀请加入组织',
-    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
+    reason: '组织拒绝加入，当前账号或设备与成员记录冲突。',
+    next: '请核对原账号，并联系组织所有者。若刚退出，这台设备目前不能重新加入。',
     retry: false,
   },
   IDENTITY_UNBOUND: {
@@ -460,6 +466,11 @@ export const JOIN_FAILURES: Readonly<
     next: '请先加入上级组织后再接受邀请',
     retry: false,
   },
+  IDENTITY_CONFLICT: {
+    reason: '当前账号或设备与邀请不匹配',
+    next: '请核对登录账号。已有成员请使用原账号',
+    retry: false,
+  },
   RATE_LIMITED: {
     reason: '核验邀请过于频繁',
     next: '请稍后再试',
@@ -471,8 +482,8 @@ export const JOIN_FAILURES: Readonly<
     retry: false,
   },
   INVITE_INVALID: {
-    reason: '邀请无效或与当前账号不匹配',
-    next: '请邀请人重新生成邀请链接',
+    reason: '无法核对邀请，链接可能无效，也可能是账号或设备与原记录冲突。',
+    next: '请核对账号并联系所有者。',
     retry: false,
   },
   INVITE_MALFORMED: {

@@ -182,7 +182,7 @@ def test_uncommitted_copy_is_not_accepted(harness):
 
 def test_key_lookup_accepts_unique_durable_copy_using_only_operation_key(harness):
     original = _send(harness)
-    result = harness.app._ipc_message_send_key_lookup(
+    result = harness.app.lookup_message_by_key(
         "message.send.key_lookup",
         {"from": harness.actor, "sessionRef": SESSION, "operationKey": KEY},
         _trusted_message_origin="ipc",
@@ -250,7 +250,7 @@ def test_key_lookup_matches_underscore_literally(harness):
 
 def test_key_lookup_uses_authenticated_sender_and_rejects_extra_selectors(harness):
     _send(harness)
-    lookup = harness.app._ipc_message_send_key_lookup
+    lookup = harness.app.lookup_message_by_key
     params = {"from": harness.actor, "sessionRef": SESSION, "operationKey": KEY}
     assert lookup("message.send.key_lookup", {**params, "from": harness.other,
                   "sessionRef": OTHER_SESSION}, _trusted_message_origin="ipc") == {
@@ -280,7 +280,7 @@ def test_key_lookup_after_lost_response_and_restart_does_not_resend(harness):
     harness.inbox.close()
     harness.inbox = InboxService(harness.database, harness.transport)
     harness.app._inbox = harness.inbox
-    result = harness.app._ipc_message_send_key_lookup(
+    result = harness.app.lookup_message_by_key(
         "message.send.key_lookup",
         {"from": harness.actor, "sessionRef": SESSION, "operationKey": KEY},
         _trusted_message_origin="ipc",
@@ -295,7 +295,7 @@ def test_key_lookup_after_lost_response_and_restart_does_not_resend(harness):
 
 def test_key_lookup_reports_missing_and_unavailable_without_retry(harness, monkeypatch):
     params = {"from": harness.actor, "sessionRef": SESSION, "operationKey": KEY}
-    lookup = harness.app._ipc_message_send_key_lookup
+    lookup = harness.app.lookup_message_by_key
     assert lookup("message.send.key_lookup", params, _trusted_message_origin="ipc") == {
         "status": "unknown", "reason": "not-found",
     }

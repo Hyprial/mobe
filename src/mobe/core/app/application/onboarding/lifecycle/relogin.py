@@ -333,7 +333,7 @@ class ServingRelogin:
             home_binding = read_home_binding(self._home)
         except IdentityRecordError as error:
             raise _translated_identity_error(error) from error
-        legacy_business_data = legacy_business_data_present(self._home)
+        legacy_business_data = legacy_business_data_present(self._home, self._state_dir)
         permit = CommitPermit(
             operation_id=operation_id,
             nonce=secrets.token_hex(32),

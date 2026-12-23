@@ -15,14 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import Any, Iterable, NoReturn, Sequence
-from urllib.parse import urlsplit
 
-from mobe.core.app.configuration.network_profile import (
-    DEFAULT_PROFILE,
-    NetworkProfile,
-    read_profile,
-    validate_profile,
-)
 from mobe.kernel import write_private_file_atomic
 
 _SIBLINGS = str(Path(__file__).resolve().parent)
@@ -31,50 +24,20 @@ if _SIBLINGS not in sys.path:
 
 from _daemon_runner import artifacts_root, mobe_executable, short_temp_root  # noqa: E402
 from _model_gateway_fixture import ModelPrerequisite, magpie_binary  # noqa: E402
+from _org_network_membership_auth import PrerequisiteUnavailable, load_verified_invite_accounts  # noqa: E402
 from _service_grant_fixture import supports_unix_bridge  # noqa: E402
 from _service_grant_scenario import SCENARIO, TAILCAT, Scenario  # noqa: E402
 
 
-class PrerequisiteUnavailable(RuntimeError):
-    """An authored prerequisite message safe to include in evidence."""
-
-
 class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
-        super().error("invalid arguments; use --issuer with --client-id or use --profile")
+        super().error("invalid arguments; use the controlled issuer environment")
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = _ArgumentParser(description=__doc__, allow_abbrev=False)
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument("--issuer", help="Approved staging OIDC issuer (HTTPS).")
-    source.add_argument("--profile", type=Path, help="Copy an approved staging profile.json into each test home.")
-    parser.add_argument("--client-id", help="Public OIDC client id for --issuer.")
-    args = parser.parse_args(argv)
-    if (args.issuer is None) != (args.client_id is None):
-        parser.error("issuer and client id must be supplied together")
-    return args
-
-
-def load_staging_profile(args: argparse.Namespace) -> NetworkProfile:
-    if args.profile is None and args.issuer is None:
-        raise PrerequisiteUnavailable("requires an explicit staging profile or issuer and client id")
-    try:
-        profile = (
-            read_profile(args.profile) if args.profile is not None
-            else NetworkProfile(org="e2e-033", issuer=args.issuer, client_id=args.client_id)
-        )
-        validate_profile(profile, source="E2E-033 staging profile")
-        issuer = urlsplit(profile.issuer)
-        host = issuer.hostname
-        production = urlsplit(DEFAULT_PROFILE.issuer).hostname
-        if not host or issuer.username is not None or issuer.password is not None:
-            raise ValueError("invalid issuer authority")
-    except (OSError, ValueError):
-        raise PrerequisiteUnavailable("invalid staging profile") from None
-    if host.rstrip(".") == production:
-        raise PrerequisiteUnavailable("requires a non-production OIDC issuer")
-    return profile
+    parser.add_argument("--invitation-only", action="store_true", help="Run only sign-in and invitation acceptance.")
+    return parser.parse_args(argv)
 
 
 def _binaries() -> tuple[Path, str, str]:
@@ -138,6 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Publish a verdict after the owned daemons and relay have been checked."""
 
     args = parse_args(argv)
+    scenario_label = f"{SCENARIO}-invitation" if args.invitation_only else SCENARIO
     started = time.monotonic()
     root = None
     scenario = None
@@ -152,23 +116,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         steps.append({"step": step, "status": status, "detail": detail})
 
     try:
-        profile = load_staging_profile(args)
         if not hasattr(signal, "SIGALRM") or not supports_unix_bridge():
             raise PrerequisiteUnavailable("requires a POSIX host with Unix sockets")
+        accounts = load_verified_invite_accounts(os.environ)
+        accounts.require_reachable()
         executable, binary, labrelay = _binaries()
-        magpie, magpie_blocked = _magpie()
-        try:
-            terminal = open("/dev/tty", "w", encoding="utf-8")
-        except OSError:
-            raise PrerequisiteUnavailable("requires an attended terminal") from None
-        with terminal:
-            root = Path(mkdtemp(prefix="mobe-033-", dir=short_temp_root()))
-            relay, derp = _start_relay(labrelay)
-            if derp.get("host") != "127.0.0.1":
-                raise PrerequisiteUnavailable("owned labrelay must advertise loopback")
-            relay_ready = True
-            scenario = Scenario(root, executable, binary, derp, profile, magpie, magpie_blocked)
-            scenario.run(terminal)
+        magpie, magpie_blocked = (None, None) if args.invitation_only else _magpie()
+        root = Path(mkdtemp(prefix="mobe-033-", dir=short_temp_root()))
+        relay, derp = _start_relay(labrelay)
+        if derp.get("host") != "127.0.0.1":
+            raise PrerequisiteUnavailable("owned labrelay must advertise loopback")
+        relay_ready = True
+        scenario = Scenario(root, executable, binary, derp, accounts.profile, magpie, magpie_blocked)
+        scenario.run(accounts, invitation_only=args.invitation_only)
     except PrerequisiteUnavailable as error:
         record("prerequisite", "BLOCKED", str(error))
     except (Exception, KeyboardInterrupt):
@@ -212,6 +172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     root_retained = root is not None and root.exists()
     verdict = _verdict(steps)
     evidence.update(
+        scenario=scenario_label,
         result=verdict,
         elapsedSeconds=round(time.monotonic() - started, 3),
         steps=steps,
@@ -224,7 +185,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         },
     )
     try:
-        path = _publish(evidence, scenario.protected if scenario is not None else ())
+        protected = scenario.protected | scenario.evidence_identifiers if scenario is not None else ()
+        path = _publish(evidence, protected)
     except (AssertionError, OSError, ValueError):
         verdict = "FAIL"
         print(f"RESULT info {SCENARIO} evidence publication failed", flush=True)
@@ -232,7 +194,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"RESULT evidence {SCENARIO} written to {path}", flush=True)
     if root_retained:
         print(f"RESULT info {SCENARIO} private root retained at {root}", flush=True)
-    print(f"RESULT {verdict} {SCENARIO} service-grant complete", flush=True)
+    reason = next((row["detail"] for row in steps if row["step"] == "prerequisite"), "service-grant complete")
+    print(f"RESULT {verdict} {scenario_label} {reason}", flush=True)
     return {"PASS": 0, "FAIL": 1, "BLOCKED": 3}[verdict]
 
 

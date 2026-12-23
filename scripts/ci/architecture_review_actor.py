@@ -26,12 +26,11 @@
 #      trigger rather than miss). A product path that is missing from the
 #      tree it must be read from fails closed instead of counting as
 #      untouched.
-#   3. Gate results: a touched PR needs the gate's "Actor turn waits (<merge>)"
-#      step in the static job and the "Actor turn guard (<merge>)" step in
-#      every "pytest (N)" shard job (at least one) to have succeeded for the
-#      exact merge commit, with the gate and checker files identical to the
-#      trusted checkout. Missing counts as failed. The guard runs per shard
-#      (t1rd 2026-12-07) so the gate keeps a single artifact step.
+#   3. Gate results: a touched PR gets its exact merge commit scanned here with
+#      the trusted AST scanner and that commit's ledger. The gate's "Actor turn
+#      guard (<merge>)" step must succeed in every "pytest (N)" shard job, with
+#      at least one shard. The static AST result is only an early gate hint and
+#      is not consumed here. A failed merge fetch or scan fails closed.
 #      No gate run for the exact pair and a gate run with stale trusted inputs
 #      both fail, with different hints (t2dp 2026-12-07). Stale inputs are
 #      reported like generated-file reproduction inputs (#372): the changed
@@ -48,6 +47,19 @@
 #   use the owner account, so no technical check can tell the owner from
 #   another session; the rule is a convention: whoever sees the mark stops and
 #   hands the merge to the owner (AGENTS.md, PR body known limits).
+# - Name matching facts for trusted gate results:
+#   commit status contexts are case-insensitive according to
+#   https://docs.github.com/en/rest/commits/statuses#create-a-commit-status;
+#   the check-runs check_name filter is case-sensitive, measured on
+#   2026-12-22, as documented at
+#   https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference;
+#   required-check matching case sensitivity is UNKNOWN because the
+#   documentation at
+#   https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+#   does not specify it. This review therefore matches trusted run job and
+#   step names exactly, case-sensitively, and rejects job names that duplicate
+#   after NFKC normalization, case folding, trimming and inner-whitespace
+#   collapsing.
 """Actor turn wait check for the architecture review (trigger, ledger growth, gate results)."""
 
 from __future__ import annotations
@@ -57,6 +69,7 @@ import hashlib
 import json
 import re
 import subprocess
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,9 +78,7 @@ from scripts.ci import actor_turn_waits as ledger_rules
 from scripts.ci import actor_turn_waits_ast as scanner
 
 CONTEXT = "no-new-blocking-waits"
-AST_STEP = "Actor turn waits"
 GUARD_STEP = "Actor turn guard"
-STATIC_JOB = "static"
 SHARD_JOB = "pytest ("
 OWNER_CONFIRM = "需 owner 确认"
 TRIGGER_PATHS = (
@@ -89,15 +100,31 @@ TRUSTED_INPUTS = (
 )
 GATE_MISSING = "no completed gate run for this exact head and merge commit; rerun the gate"
 STALE = "trusted actor turn inputs changed; rebase onto current dev and rerun the gate"
+GATE_WORKFLOW = ".github/workflows/gate.yml"
+OWNER_HINT = "gate protected parts changed by this PR; owner merge required"
+REBASE_HINT = "gate.yml is older than dev; rebase and rerun the gate"
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def normalized_name(name: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().strip().split())
 
 
 class StaleInputs(Exception):
     """The gate ran with actor turn checker inputs that differ from the trusted checkout's."""
 
     def __init__(self, paths: list[str], merge: str, base: str) -> None:
+        self.reason = REBASE_HINT if paths == [GATE_WORKFLOW] else STALE
         super().__init__(f"Trusted actor turn inputs changed: {', '.join(paths)} (merge {merge}, base {base}); "
                          "rebase onto current dev and rerun the gate")
+
+
+class ProtectedGateChange(Exception):
+    """The PR changes a part of gate.yml that only the owner may merge."""
+
+    def __init__(self, reasons: list[str]) -> None:
+        self.reasons = reasons
+        super().__init__(f"{OWNER_HINT}: {'; '.join(reasons)}")
 
 
 @dataclass
@@ -298,13 +325,23 @@ def new_overrides(base_ledger: dict | None, head_ledger: dict) -> list[str]:
             and (ledger_rules.site_key(row), json.dumps(row["override"], sort_keys=True)) not in before]
 
 
+def scan_merge(objects: Objects, merge: str, verdict: Verdict) -> None:
+    merge_bytes = objects.ledger(merge)
+    if merge_bytes is None:
+        raise ValueError(f"{ledger_rules.LEDGER} is missing from the merge tree")
+    merge_ledger = ledger_rules.validate(json.loads(merge_bytes))
+    result, elapsed = ledger_rules.run_scan(objects.sources(merge), merge_ledger)
+    verdict.problems.extend(f"merge: {problem}" for problem in ledger_rules.compare_ast(result, merge_ledger))
+    verdict.notes.append(f"merge actor turn scan: {elapsed:.2f} s")
+
+
 def gate_results(jobs: dict[str, dict[str, str]] | None, merge: str | None) -> list[str]:
-    """Check the AST step of the static job and the guard step of every pytest shard job."""
+    """Check the guard step of every pytest shard job."""
 
     if jobs is None or not merge:
         return [GATE_MISSING]
     shards = sorted(name for name in jobs if name.startswith(SHARD_JOB))
-    wanted = [(STATIC_JOB, AST_STEP)] + [(name, GUARD_STEP) for name in shards or [f"{SHARD_JOB}*)"]]
+    wanted = [(name, GUARD_STEP) for name in shards or [f"{SHARD_JOB}*)"]]
     problems = []
     for job, name in wanted:
         conclusion = jobs.get(job, {}).get(f"{name} ({merge})")
@@ -343,12 +380,29 @@ def check(pull: dict, files: list[dict], mappings: list[dict], *, objects, root:
     trigger(base, head, files, head_ledger, verdict)
     if verdict.touched:
         try:
+            merge = pull.get("merge_commit_sha")
+            if not isinstance(merge, str):
+                raise ValueError("missing merge commit SHA")
+            objects.fetch([merge])
+            scan_merge(objects, merge, verdict)
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+            verdict.problems.append(f"fail closed: {error}")
+        except Exception as error:
+            verdict.problems.append(f"fail closed: {type(error).__name__}")
+        try:
             jobs = steps(pull)
         except StaleInputs as stale:
-            verdict.reason = STALE
+            verdict.reason = stale.reason
             verdict.problems.insert(0, str(stale))
+        except ProtectedGateChange as protected:
+            verdict.reason = OWNER_HINT
+            verdict.problems[:0] = [f"{OWNER_HINT}: {reason}" for reason in protected.reasons]
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+            verdict.problems.append(f"fail closed: {error}")
+        except Exception as error:
+            verdict.problems.append(f"fail closed: {type(error).__name__}")
         else:
-            verdict.problems.extend(gate_results(jobs, pull.get("merge_commit_sha")))
+            verdict.problems.extend(gate_results(jobs, merge))
     verdict.notes.append(f"base {base_sha} head {head_sha} ledger digest "
                          + hashlib.sha256(head_bytes).hexdigest()[:12])
     return verdict

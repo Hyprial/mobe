@@ -8,6 +8,10 @@ import pytest
 
 from mobe.core.app.application.messaging.feed import FeedService
 from mobe.core.domain.messaging.interface import ConversationReactions, PersonalState, block_path, read_blocks
+from mobe.core.domain.messaging.feed import personal as personal_module
+from mobe.core.domain.messaging.feed.personal import ViewerState
+from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
+from mobe.core.runtime.ports import StorageError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.group_messages.group_message_support import group_daemon, handle, make_group, send
 from tests.support.golden.app import golden_daemon as golden_daemon
@@ -97,6 +101,96 @@ def test_save_and_read_use_viewer_private_personal_state_and_reconcile_status() 
     assert _call(app, "status") == {"relatedUnread": 0, "hasUnreadPosts": False}
 
 
+def test_save_readback_failure_reports_saved_unknown_outcome(monkeypatch) -> None:
+    app, fs, _space = _wired_app()
+    real_write, real_read = fs.write_text, fs.read_text
+    written = False
+
+    def write(*args, **kwargs):
+        nonlocal written
+        result = real_write(*args, **kwargs)
+        written = True
+        return result
+
+    def read(*args, **kwargs):
+        if written:
+            raise OrgFsError("unavailable", {"message": "injected read failure"})
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(fs, "write_text", write)
+    monkeypatch.setattr(fs, "read_text", read)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "save.set", conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID, saved=True)
+    assert refused.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert refused.value.data == {"commitState": "saved"}
+
+
+def test_save_unknown_write_reports_unknown_outcome(monkeypatch) -> None:
+    app, fs, _space = _wired_app()
+
+    def write(*args, **kwargs):
+        raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+
+    monkeypatch.setattr(fs, "write_text", write)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "save.set", conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID, saved=True)
+    assert (refused.value.code, refused.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"}
+    )
+
+
+def test_personal_directory_unknown_failure_is_plain_unavailable(monkeypatch) -> None:
+    app, fs, _space = _wired_app()
+
+    def fail_mkdir(*_args, **_kwargs):
+        raise StorageError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"})
+
+    monkeypatch.setattr(fs, "mkdir", fail_mkdir)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "save.set", conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID, saved=True)
+    assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+def test_personal_viewer_state_failure_after_write_is_saved_unknown(monkeypatch) -> None:
+    app, fs, _space = _wired_app()
+    real_write = fs.write_text
+    real_decode = personal_module._decode
+    written = False
+
+    def write(*args, **kwargs):
+        nonlocal written
+        result = real_write(*args, **kwargs)
+        written = True
+        return result
+
+    def decode(raw):
+        if written:
+            raise StorageError("viewer state construction failed")
+        return real_decode(raw)
+
+    monkeypatch.setattr(fs, "write_text", write)
+    monkeypatch.setattr(personal_module, "_decode", decode)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "save.set", conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID, saved=True)
+    assert (refused.value.code, refused.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
+
+
+def test_personal_saved_projection_failure_is_saved_unknown(monkeypatch) -> None:
+    app, fs, _space = _wired_app()
+
+    def fail_saved(_self, _cid, _bid):
+        raise StorageError("saved projection failed")
+
+    monkeypatch.setattr(ViewerState, "saved", fail_saved)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "save.set", conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID, saved=True)
+    assert (refused.value.code, refused.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"}
+    )
+
+
 def test_replies_and_related_walk_reply_chain_and_dedupe_without_self_or_likes() -> None:
     app, _fs, _space = _wired_app()
     _call(app, "like.set", WORKER_ID, conversationId=GROUP_ID, blockId=RECAP_PUB_ID, liked=True)
@@ -154,9 +248,24 @@ def test_unreadable_conversation_is_not_an_empty_feed(monkeypatch, operation):
         _call(app, "list", org=ORG_DEV, list="liked")
 
 
+def test_feed_block_read_unknown_storage_failure_is_plain_unavailable(monkeypatch):
+    app, fs, _space = _wired_app()
+    real_read = fs.read_text
+
+    def unavailable(space, path, *args, **kwargs):
+        if path == block_path(GROUP_ID):
+            raise OrgFsError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "unknown"})
+        return real_read(space, path, *args, **kwargs)
+
+    monkeypatch.setattr(fs, "read_text", unavailable)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "get", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)
+    assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
 def test_incomplete_conversation_list_is_not_an_empty_feed(monkeypatch):
     app, _, _ = _wired_app()
-    monkeypatch.setattr(app, "_ipc_conversations_list", lambda *a, **kw: {"recordAvailable": False, "conversations": []})
+    monkeypatch.setattr(app, "list_conversations", lambda *a, **kw: {"recordAvailable": False, "conversations": []})
     with pytest.raises(ipc_errors.DaemonUnavailableError):
         _call(app, "list")
 
@@ -196,7 +305,7 @@ def test_like_must_match_both_key_identities():
 def test_incomplete_history_never_populates_the_empty_index(monkeypatch, field, value):
     app, _, _ = _wired_app()
     with monkeypatch.context() as patch:
-        patch.setattr(app, "_ipc_conversations_history", lambda *a, **kw: {field: value, "entries": []})
+        patch.setattr(app, "read_conversation_history", lambda *a, **kw: {field: value, "entries": []})
         with pytest.raises(ipc_errors.DaemonUnavailableError):
             _call(app, "list", org=ORG_DEV)
     assert _call(app, "list", org=ORG_DEV)["total"] == 1

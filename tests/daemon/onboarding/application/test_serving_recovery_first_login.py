@@ -30,7 +30,7 @@ class KeyRecorder:
         self.calls: list[tuple] = []
         self.device_at_call: list[object] = []
 
-    def __call__(self, home_dir, state_dir, owner, device):
+    def __call__(self, home_dir, state_dir, owner, device, _identity):
         self.calls.append((home_dir, state_dir, owner, device))
         self.device_at_call.append(self.home.device)
         return {"state": "unbound", "code": "USER_KEY_UNBOUND"}

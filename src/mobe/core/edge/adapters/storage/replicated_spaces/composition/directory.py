@@ -10,6 +10,9 @@
 #   logs a failed put (``orgfs.announce.failed``) instead of raising; a join,
 #   a resident sync creation or a purge that already happened never reports
 #   failure because of it.
+# - #1808 O1: changes call ``_request_announce`` (one announce per window,
+#   ``composition/binding.py``); ``_announce_all`` sends now.  Loops over
+#   spaces use ``_bound_sync``, so one unbound space does not end them.
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -471,7 +474,7 @@ class RuntimeDirectory:
         # one per due tick of 60 s +20% jitter, about (k-1) x 72 s.
         scheduled = 0
         for space_id, peer in sorted(targets.items()):
-            mesh = self._mesh(space_id)
+            mesh = self._bound_sync(space_id)
             if mesh is not None and mesh.schedule_sync_from(peer):
                 scheduled += 1
         return scheduled
@@ -480,7 +483,7 @@ class RuntimeDirectory:
         scheduled_count = 0
         for effect in batch.effects:
             if effect.action == "announce":
-                self._announce_all()
+                self._request_announce(repeat=True)
             elif effect.action == "reconcile":
                 for space_id in effect.space_ids:
                     with self._checkout_lock:
@@ -490,12 +493,12 @@ class RuntimeDirectory:
                     self._request_checkout_reconcile(checkout)
             elif effect.action == "sync" and effect.peer is not None:
                 for space_id in effect.space_ids:
-                    mesh = self._mesh(space_id)
+                    mesh = self._bound_sync(space_id)
                     if mesh is not None:
                         mesh.schedule_sync_from(effect.peer)
             elif effect.action == "post-rebuild-sync" and effect.peer is not None:
                 for space_id in effect.space_ids:
-                    mesh = self._mesh(space_id)
+                    mesh = self._bound_sync(space_id)
                     if mesh is not None and mesh.schedule_sync_from(effect.peer):
                         scheduled_count += 1
             elif effect.action == "post-rebuild-log" and self.logger is not None:
@@ -558,30 +561,37 @@ class RuntimeDirectory:
         observe_supplier_online: Callable[
             [Callable[[ActorOnlineTransition], object]], Callable[[], None]
         ] | None = None,
+        registration_room: Callable[[], tuple[int, int]] | None = None,
+        bind_first: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         with self._resource_lock:
             if self._closing:
                 raise OrgFsError("unavailable", {"message": "orgfs runtime is closing"})
             self._session = session
+        self._registration_room = registration_room
         if supplier_online is not None:
             self._supplier_online = supplier_online
         if holder_candidates is not None:
             self._holder_candidates = holder_candidates
         self._sync_after_presence = observe_supplier_online is not None
-        self._start_directory_ingress()
-        self._announce_registration = session.subscribe(
-            f"{KeySpace().prefix}/org/fs/announce/*",
-            lambda sample: self._admit_directory_sample("announce", sample),
-        )
-        observe_liveliness = getattr(session, "observe_liveliness", None)
-        if callable(observe_liveliness):
-            self._liveliness_registration = observe_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*",
-                lambda sample: self._admit_directory_sample("liveliness", sample),
-                history=True,
+        self._announce_window.hold_announces()
+        try:
+            self._start_directory_ingress()
+            self._announce_registration = session.subscribe(
+                f"{KeySpace().prefix}/org/fs/announce/*",
+                lambda sample: self._admit_directory_sample("announce", sample),
             )
-        for space_id in self.stores.snapshot_ids():
-            self._mesh(space_id)
+            observe_liveliness = getattr(session, "observe_liveliness", None)
+            if callable(observe_liveliness):
+                self._liveliness_registration = observe_liveliness(
+                    f"{KeySpace().prefix}/liveliness/actor/*",
+                    lambda sample: self._admit_directory_sample("liveliness", sample),
+                    history=True,
+                )
+            self._open_node_queries()
+            self._bind_spaces(() if bind_first is None else bind_first())
+        finally:
+            self._announce_window.release_announces()
         if observe_supplier_online is not None:
             # Subscribe after restored meshes exist. The committed projection
             # is replayed at binding, covering presence settled during startup.
@@ -700,7 +710,7 @@ class RuntimeDirectory:
 
         peer, pending = self._settle_peer_liveliness(sample)
         if peer and sample.kind != "delete":
-            self._announce_all()
+            self._request_announce(repeat=True)
             if pending is not None:
                 self._apply_announce(peer, pending)
             # An announce can race the first pop while the liveliness callback
@@ -724,13 +734,17 @@ class RuntimeDirectory:
                     holders = frozenset(self._holders.get(space_id, ()))
                 if holders and peer not in holders:
                     continue
-                mesh = self._mesh(space_id)
+                mesh = self._bound_sync(space_id)
                 if mesh is not None:
                     mesh.schedule_sync_from(peer)
 
     def _announcement_spaces(self) -> tuple[dict[str, object], ...]:
+        with self._resource_lock:
+            bound = frozenset(self._meshes)
         spaces: list[dict[str, object]] = []
         for info in sorted(self.facade.spaces(), key=lambda item: item.space_id):
+            if info.space_id not in bound:
+                continue
             mode = next(
                 (
                     member.mode
@@ -743,21 +757,6 @@ class RuntimeDirectory:
                 continue
             spaces.append({"spaceId": info.space_id, "roles": ["member"], "mode": mode})
         return tuple(spaces)
-
-    def _announce_all(self) -> None:
-        with self._resource_lock:
-            if self._closing or self._session is None:
-                return
-            mesh = next(iter(self._meshes.values()), None)
-        if mesh is None:
-            return
-        self._announce_event("announce.broadcast", node=self.node_id)
-        try:
-            mesh.announce()
-        except Exception as exc:
-            if self.logger is not None:
-                self.logger("warn", "orgfs.announce.failed", node=self.node_id,
-                            detail=type(exc).__name__)
 
     def _on_announce(self, sample: TransportSample) -> None:
         self._process_announce(sample)
@@ -883,6 +882,7 @@ class RuntimeDirectory:
 
         spaces = value["spaces"]
         newly_held: set[str] = set()
+        listed: list[str] = []
         with self._pending_announces_lock:
             if not spaces:
                 for holders in self._holders.values():
@@ -896,6 +896,11 @@ class RuntimeDirectory:
                         newly_held.add(space_id)
                     holders.add(node)
                     self._known_holders.setdefault(space_id, set()).add(node)
+                    listed.append(space_id)
+        with self._resource_lock:
+            syncs = [self._meshes[space_id] for space_id in listed if space_id in self._meshes]
+        for sync in syncs:
+            sync.holder_announced(node)
         if newly_held:
             self._announce_event("holder.promoted", node=node, items=newly_held)
         return frozenset(newly_held)

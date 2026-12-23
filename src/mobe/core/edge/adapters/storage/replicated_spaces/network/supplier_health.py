@@ -13,6 +13,13 @@
 #   held space dropped its rerun meanwhile.  A supplier that fails again
 #   starts from just under the threshold, so it is held again on the next
 #   failure, with a hold that doubles from there.
+# - #1833 O2a, lead ruling r3 item 4: the reason of the latest failure is
+#   part of the supplier's state, written under the same lock as the count
+#   and the hold; a success clears it.  ``forget_if`` drops the supplier only
+#   while that reason is the given one, in one step, so an announce can end a
+#   pause for absence but never one that another failure has taken over.  An
+#   answer produced before an announcement but recorded after it still
+#   pauses; the normal pause ends it.
 """Shared supplier-sync health across every orgfs space on one daemon.
 
 The hold exists because an unreachable supplier fails in milliseconds, so
@@ -50,6 +57,7 @@ class _SupplierState:
     deferred_count: int = 0
     probe_token: int | None = None
     next_probe_token: int = 0
+    cause: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,10 +171,10 @@ class SupplierSyncHealth:
         *,
         probe_token: int | None = None,
     ) -> _FailureOutcome:
-        del reason
         now = time.monotonic()
         with self._lock:
             state = self._states.setdefault(supplier, _SupplierState())
+            state.cause = reason
             settling_probe = state.probe_token is not None and (
                 probe_token is None or probe_token == state.probe_token
             )
@@ -208,12 +216,29 @@ class SupplierSyncHealth:
             state.failures = min(
                 state.failures // 2, ORGFS_SUPPLIER_SYNC_FAILURE_THRESHOLD - 1
             )
+            state.cause = None
             if state.failures == 0:
                 self._states.pop(supplier, None)
             else:
                 state.hold_started = 0.0
                 state.hold_until = 0.0
             return _SuccessOutcome(state.failures, deferred)
+
+    def forget(self, supplier: str) -> None:
+        """Drop every failure of ``supplier`` and its hold."""
+
+        with self._lock:
+            self._states.pop(supplier, None)
+
+    def forget_if(self, supplier: str, cause: str) -> bool:
+        """Drop every failure of ``supplier`` and its hold if the latest failure was ``cause``."""
+
+        with self._lock:
+            state = self._states.get(supplier)
+            if state is None or state.cause != cause:
+                return False
+            del self._states[supplier]
+            return True
 
     def record_success(self, supplier: str) -> int:
         """Halve the failure count below the hold threshold; return it."""

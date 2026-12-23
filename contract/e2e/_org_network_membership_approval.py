@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 import sys
 import time
 import urllib.error
@@ -93,17 +94,26 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
 
 
+def controlled_issuer_opener(ca_file: Path) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(ca_file))),
+        _NoRedirectHandler(),
+    )
+
+
 def default_http_request(
     url: str,
     *,
     method: str,
     headers: dict[str, str],
     body: bytes | None,
+    opener: urllib.request.OpenerDirector | None = None,
 ) -> tuple[int, dict[str, Any], list[str]]:
     """Send JSON without redirects, waiting on explicit identity throttling only."""
 
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    opener = urllib.request.build_opener(_NoRedirectHandler())
+    opener = opener or urllib.request.build_opener(_NoRedirectHandler())
     deadline = time.monotonic() + RATE_LIMIT_RETRY_BUDGET_SECONDS
     status, parsed, set_cookies, retry_after = _request_json_once(opener, req)
     if urlsplit(url).path in _RATE_LIMITED_IDENTITY_PATHS:

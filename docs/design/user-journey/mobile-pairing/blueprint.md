@@ -87,7 +87,7 @@
 - 错误：二维码不是 mobe 配对码、码已过期由手机本地判断（`gui/src/app/backend/mobile-pairing.tsx`）；码过期或无效时配对帧返回的错误码 UNKNOWN（未逐一核对 `state.py` 的分支与手机文案的对应）
 - GUI：电脑窗口保持显示，每 2 秒读一次 `mobile.pair.status`
 - CLI：不适用
-- 手机：「扫码配对」用 WebView 相机加 jsQR 解码（#1499 不用 Tauri 扫码插件，理由见该 PR）；iOS `NSCameraUsageDescription`、Android `CAMERA` 权限；设备名称默认按 user agent 取「iPhone」「iPad」「Android 手机」，不是具体型号
+- 手机：「扫码配对」全屏打开 WebView 相机，用 jsQR 解码整幅画面（#1499 不用 Tauri 扫码插件，理由见该 PR）；「从相册选择」用系统图片选择，在本机用同一个解码器识别（#2136），不需要新权限；iOS `NSCameraUsageDescription`、Android `CAMERA` 权限；设备名称默认按 user agent 取「iPhone」「iPad」「Android 手机」，不是具体型号
 - 缺口：MP-G5（默认名称不含型号）、MP-G16
 
 ### MP-4 不能扫码时用配对链接（旧 H3b）

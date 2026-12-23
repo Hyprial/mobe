@@ -3,6 +3,9 @@
 # - legacy_business_data_present is strictly stat-only (lstat + os.scandir) and
 #   fail-closed on OSError/PermissionError so upgrade/unreadable homes never open
 #   business SQLite or JSON files before onboarding admission.
+# Decision record (2026-12-22): the state directory in effect may lie outside the
+# home, so the detector takes it from the caller and reads both it and
+# <home>/state. The parameter is required: no caller can forget it.
 """Home account binding reader and stat-only legacy business data detector."""
 
 from __future__ import annotations
@@ -161,22 +164,18 @@ def _non_empty_dir_stat(path: Path) -> bool:
         return True
 
 
-def legacy_business_data_present(home: Path) -> bool:
-    """Stat-only fail-closed detector for pre-existing local business state."""
+def legacy_business_data_present(home: Path, state_dir: Path) -> bool:
+    """Stat-only fail-closed detector for business state in either state directory."""
 
     root = Path(home)
-    state_dir = root / "state"
-    for database in LEGACY_BUSINESS_DATABASES:
-        for suffix in SQLITE_AUXILIARY_SUFFIXES:
-            if _stat_exists(state_dir / f"{database}{suffix}"):
-                return True
-    for filename in LEGACY_BUSINESS_TEXT_FILES:
-        if _stat_exists(state_dir / filename):
-            return True
-    for relpath in LEGACY_DEVICE_STATE_FILES:
-        if _stat_exists(root / relpath):
-            return True
-    return _non_empty_dir_stat(root / LEGACY_USER_KEYS_DIR)
+    names = [f"{db}{suffix}" for db in LEGACY_BUSINESS_DATABASES for suffix in SQLITE_AUXILIARY_SUFFIXES]
+    names += LEGACY_BUSINESS_TEXT_FILES
+    names += [relpath.removeprefix("state/") for relpath in LEGACY_DEVICE_STATE_FILES]
+    user_keys = LEGACY_USER_KEYS_DIR.removeprefix("state/")
+    return any(
+        any(_stat_exists(state / name) for name in names) or _non_empty_dir_stat(state / user_keys)
+        for state in (root / "state", Path(state_dir))
+    )
 
 
 __all__ = [

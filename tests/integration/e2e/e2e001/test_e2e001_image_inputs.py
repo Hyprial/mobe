@@ -25,6 +25,7 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -35,6 +36,23 @@ DOCKERFILE_PATH = SCENARIO_DIR / "docker/Dockerfile"
 REGISTRY_FIXTURE_FILES = (
     "tests/support/org_registry_claim/__init__.py",
     "tests/support/org_registry_claim/backend.py",
+)
+
+
+LOGIN_FIXTURE_INPUTS = (
+    "tests/__init__.py",
+    "tests/support/__init__.py",
+    "tests/support/runtime/_daemon_diagnostics.py",
+    "contract/e2e/_daemon_runner.py",
+    "contract/e2e/_mobe_resolution.py",
+    "contract/e2e/_tailcat_isolation.py",
+    "contract/e2e/_org_network_membership_auth.py",
+    "contract/e2e/_org_network_membership_approval.py",
+    "contract/e2e/_org_network_membership_fixtures.py",
+    "contract/e2e/_org_network_membership_login_reason.py",
+    "contract/e2e/_service_grant_runtime.py",
+    "contract/e2e/_runner_shared",
+    "contract/e2e/docker/login.py",
 )
 
 
@@ -106,10 +124,14 @@ def repo(tmp_path: Path) -> Path:
     (root / "contract/e2e/docker/Dockerfile").write_text(
         DOCKERFILE_PATH.read_text(encoding="utf-8"), encoding="utf-8"
     )
-    for relative_path in REGISTRY_FIXTURE_FILES:
-        path = root / relative_path
+    for relative_path in (*REGISTRY_FIXTURE_FILES, *LOGIN_FIXTURE_INPUTS):
+        source, path = ROOT / relative_path, root / relative_path
+        if source.is_dir():
+            path.mkdir(parents=True, exist_ok=True)
+            path = path / "__init__.py"
+            source = source / "__init__.py"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((ROOT / relative_path).read_bytes())
+        path.write_bytes(source.read_bytes())
     (root / "notes/notes.md").write_text("notes v1\n", encoding="utf-8")
     _git(root, "init", "-q")
     _git(root, "add", "-A")
@@ -132,6 +154,7 @@ def test_real_dockerfile_sources_are_complete(image_inputs) -> None:  # type: ig
         "sidecar/mobe-tailcat",
         *REGISTRY_FIXTURE_FILES,
         "contract/e2e/docker/machine_identity.py",
+        *LOGIN_FIXTURE_INPUTS,
         "contract/e2e/docker/entrypoint.sh",
     )
 
@@ -474,6 +497,7 @@ def test_failed_evidence_capture_preserves_the_original_build_error(runner, monk
     monkeypatch.setattr(sys, "argv", [str(RUNNER_PATH)])
     monkeypatch.setattr(runner, "_install_signal_handlers", lambda: {})
     monkeypatch.setattr(runner, "run_docker", build_failure)
+    monkeypatch.setattr(runner, "load_verified_invite_accounts", lambda *args, **kwargs: SimpleNamespace(require_reachable=lambda: None))
     monkeypatch.setattr(runner, "_capture_docker_state", lambda *args: None)
     monkeypatch.setattr(runner, "capture_failure", evidence_failure)
     monkeypatch.setattr(runner, "remove_resources", lambda: [])
