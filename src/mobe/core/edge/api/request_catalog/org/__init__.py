@@ -679,6 +679,7 @@ _ORG_JOIN_ERRORS = (
         description="workflow_sha256 does not match the embedded workflow",
     ),
     MethodError("INVITE_EXPIRED", description="the link or its tailnet invite expired"),
+    MethodError("INVITE_WITHDRAWN", description="the device approval was withdrawn and a new link is needed"),
     MethodError(
         "INVITE_INVALID",
         description="the invitation is invalid or was issued with a recipient on v2",
@@ -819,7 +820,7 @@ def _checked_method(confirmation: bool):
             MethodError(ipc_errors.INVALID_ARGUMENT, description="invalid invitation request"),
             MethodError("INVITE_INVALID", description="check the invitation again"),
             MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="invitation service unavailable"),
-        ),
+        ) + tuple(error for error in _ORG_JOIN_ERRORS if confirmation and error.code == "INVITE_WITHDRAWN"),
         mode="unary", mutates=confirmation, retry=retry,
         audience=("local-operator",),
         http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")),

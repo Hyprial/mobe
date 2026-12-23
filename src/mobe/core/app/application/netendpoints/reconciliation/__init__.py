@@ -112,6 +112,14 @@ def _withdraw_seats(app, service, row) -> bool:
         network = row["tailnetId"]
         home = Path(app.mobe_home)
         fs = admission_facade(app)
+        seats = _seats(record)
+        if (
+            row["state"] == "redeemed"
+            and record["state"] == "completed"
+            and record["boundSubject"]
+            and not seats.was_removed(fs, completed=True)
+        ):
+            return False
         same_seat = [
             grant for grant in existing_seat_issuances(home, space, network, row["owner"])
             if grant.get("seatWithdrawal") != "complete"
@@ -127,7 +135,7 @@ def _withdraw_seats(app, service, row) -> bool:
                 return False
             scope = Scope(local_scope_id=directory, tailnet_id=root, owns_network=directory == root)
             withdraw_seat_grants(home, service, service.bind(scope), same_seat, now_ms=int(time.time() * 1000))
-        _seats(record).withdraw(fs)
+        seats.withdraw(fs)
         write_redemption_record(path, {**record, "state": "withdrawn"})
         return True
 
