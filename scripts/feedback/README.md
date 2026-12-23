@@ -27,10 +27,16 @@ Issue 变更、新增 Issue 评论和每 15 分钟的定时任务使用同一个
 
 人工发布经过审核的摘要时，可从受信本地环境使用 `scripts.feedback.approve`，并将 `GITHUB_REPOSITORY` 设为本仓库的 `组织/mobe`，保留组织名大小写。GitHub Actions 自动提供此变量，并用固定仓库 ID 校验运行目标。使用 `--approve` 前先暂停自动写入并等待其排空。人工审核数据保存在飞书内，公开运行日志和摘要输出计数或 Issue 编号。
 
+## 请求失败
+
+对账的 HTTP 错误只报告服务、请求阶段和数字状态码；网络断连没有 HTTP 状态码。飞书令牌请求标为 `phase=token`，GitHub App 令牌签发仍由独立的 Actions 步骤处理。
+
+只读请求遇 429、5xx 或断连时最多尝试三次。重试间隔为 1 秒、2 秒；若 `Retry-After` 要求更久则按其等待，超过 30 秒则结束本次请求，不提前重试。令牌签发和写请求不在此重试策略内，写入结果交给下次全量对账核验。
+
 ## 离线测试
 
 ```sh
-uv run --no-project --python 3.12 --with pytest python -B -m pytest --confcutdir=tests/tooling/feedback -q tests/tooling/feedback
+uv run --no-project --python 3.12 --with pytest --with pyyaml python -B -m pytest --confcutdir=tests/tooling/feedback -q tests/tooling/feedback
 ```
 
 `history.json` 是一次性迁移映射，当前链接由飞书的 Issue URL 和 ID 识别。审计 `baseline.json` 仅保留现有计数阈值。成员播种程序和静态身份表留在旧仓库。
