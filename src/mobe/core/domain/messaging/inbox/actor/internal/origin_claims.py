@@ -151,6 +151,7 @@ class OriginCustody:
             return OriginClaimResult(
                 claimed_ids=tuple(admitted),
                 claim_seq=result_seq,
+                new_claim_ids=tuple(to_mint),
             )
 
     def filter_unheld_origins(
@@ -168,26 +169,41 @@ class OriginCustody:
                     admitted.append(mid)
             return tuple(admitted)
 
-    def release_headless_claims(
+    def confirmable_origins(
+        self, message_ids: tuple[str, ...], claimant: OriginClaimant
+    ) -> tuple[str, ...]:
+        """Recheck a prepared batch without creating or evicting claims."""
+
+        with self._lock:
+            return tuple(
+                mid for mid in message_ids
+                if (current := self._claims.get(mid)) is None
+                or self._same_owner(current, claimant)
+            )
+
+    def release_claims(
         self,
         message_ids: Iterable[str],
         *,
         owner_actor: str,
         claim_seq: int,
+        session_ref: str | None = None,
     ) -> bool:
-        """CAS-release headless claims matching ``(owner_actor, claim_seq)``."""
+        """Release claims of the given owner and acquisition sequence."""
 
+        claimant = (
+            OriginClaimant.headless(owner_actor)
+            if session_ref is None
+            else OriginClaimant.session(owner_actor, session_ref)
+        )
         released = False
         with self._lock:
             for mid in tuple(dict.fromkeys(message_ids)):
                 current = self._claims.get(mid)
                 if (
                     current is not None
-                    and current.owner_kind is OriginOwnerKind.HEADLESS
                     and current.claim_seq == claim_seq
-                    and _same_actor_or_owner_relocated(
-                        current.owner_actor, owner_actor
-                    )
+                    and self._same_owner(current, claimant)
                 ):
                     self._claims.pop(mid, None)
                     released = True

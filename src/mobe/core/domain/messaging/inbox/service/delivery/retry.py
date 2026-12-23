@@ -719,6 +719,13 @@ class InboxServiceRetryMixin:
         from deleting a row owned by another sender.
         """
 
+        now = self._now_ms() if now_ms is None else now_ms
+        with self._db:
+            retired = self._retire_outbox_receipt_locked(sender, message_id, now)
+        _record_committed_change(self, retired)
+        return retired
+
+    def _retire_outbox_receipt_locked(self, sender: str, message_id: str, now: int) -> bool:
         row = self._db.execute(
             "SELECT * FROM outbox WHERE message_id = ? AND sender = ?",
             (message_id, sender),
@@ -728,19 +735,16 @@ class InboxServiceRetryMixin:
         message = self._row_message(row)
         if message.direct_user:
             return False
-        confirmed_at_ms = self._now_ms() if now_ms is None else now_ms
-        with self._db:
-            self._record_terminal(
-                message,
-                state=TerminalState.FETCHED,
-                reason=HoldReason.ACK_RECEIVED,
-                now_ms=confirmed_at_ms,
-            )
-            self._db.execute(
-                "DELETE FROM outbox WHERE message_id = ? AND sender = ?",
-                (message_id, sender),
-            )
-        _record_committed_change(self)
+        self._record_terminal(
+            message,
+            state=TerminalState.FETCHED,
+            reason=HoldReason.ACK_RECEIVED,
+            now_ms=now,
+        )
+        self._db.execute(
+            "DELETE FROM outbox WHERE message_id = ? AND sender = ?",
+            (message_id, sender),
+        )
         return True
     def _outbox_to_dlq(
         self,
