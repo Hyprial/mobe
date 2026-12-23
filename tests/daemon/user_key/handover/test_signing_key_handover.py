@@ -317,16 +317,13 @@ def test_the_wire_refuses_the_command_without_the_capability(monkeypatch):
     client, sent = fake_wire(monkeypatch, []), []
     write = client._send
     client._send = lambda request: sent.append(request) or write(request)
-    commands = [("signing-key-set", {"deviceUid": UID}), ("dm-roster", {"tailnetId": "root", "signingKeys": True})]
-    for command in commands:
-        with pytest.raises(ForwardingSidecarError) as refused:
-            client.membership_request(*command)
-        assert refused.value.code == "PEER_UPGRADE_REQUIRED"
-    assert sent == []
+    command = ("signing-key-set", {"deviceUid": UID})
+    with pytest.raises(ForwardingSidecarError) as refused:
+        client.membership_request(*command)
+    assert refused.value.code == "PEER_UPGRADE_REQUIRED" and sent == []
     assert client.membership_request("dm-roster", {"tailnetId": "root"}) == {"ok": True}
     client._signing_key_capable = True
-    for command in commands:
-        assert client.membership_request(*command) == {"ok": True}
+    assert client.membership_request(*command) == {"ok": True}
 
 
 @pytest.mark.parametrize("capable", [False, True])

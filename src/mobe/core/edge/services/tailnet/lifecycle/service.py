@@ -446,15 +446,12 @@ class TailnetService:
             rpc=self._rpc,
         )
 
-    def fetch_dm_roster(
-        self, target: Binding, deadline: float | None = None, *, signing_keys: bool = False,
-    ) -> Mapping[str, Any]:
+    def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]:
         if not isinstance(target, Binding) or not target.local_scope_id or not target.tailnet_id:
             raise ValueError("Expected a bound scope")
         return self._rpc.request(
             "dm-roster",
-            {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id,
-             **({"signingKeys": True} if signing_keys else {})},
+            {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id},
             deadline=deadline,
         )
 

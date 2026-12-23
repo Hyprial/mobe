@@ -150,9 +150,7 @@ class TailnetJoinPort(Protocol):
 class TailnetAdmissionPort(Protocol):
     """Fixed-authority reads and local operations bound to admitted devices."""
 
-    def fetch_dm_roster(
-        self, target: Binding, deadline: float | None = None, *, signing_keys: bool = False,
-    ) -> Mapping[str, Any]: ...
+    def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
 
     def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None: ...
 

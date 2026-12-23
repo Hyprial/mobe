@@ -231,8 +231,7 @@ class MembershipWireMixin:
     ) -> tuple[str, float, ReplyWaiter]:
         if op in PREVIEW_OPERATIONS and not self.invite_preview_capable:
             raise SidecarCapabilityMissing("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
-        if ((op == "signing-key-set" or (op == "dm-roster" and "signingKeys" in params))
-                and getattr(self, "_signing_key_capable", False) is not True):
+        if op == "signing-key-set" and getattr(self, "_signing_key_capable", False) is not True:
             raise SidecarCapabilityMissing("This sidecar has no signing keys.", code="PEER_UPGRADE_REQUIRED")
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")

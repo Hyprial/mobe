@@ -202,12 +202,12 @@ class _ForwardingOpsMixin:
 
         return serve_dm_roster(self, tailnet_id, space_id, requester, query)
 
-    def _dm_roster(self, tailnet_id: str, space_id: str, *, signing_keys: bool = False) -> dict:
+    def _dm_roster(self, tailnet_id: str, space_id: str) -> dict:
         from .org_admission import _AdmitFailure
         from .reconciliation.dm_roster import read_dm_roster
 
         try:
-            return read_dm_roster(self, tailnet_id, space_id, signing_keys=signing_keys)
+            return read_dm_roster(self, tailnet_id, space_id)
         except ForwardingSidecarError:
             raise
         except _AdmitFailure as error:

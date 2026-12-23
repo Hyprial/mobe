@@ -89,7 +89,6 @@ class SigningKeyHandover:
         self._lock = threading.Lock()
         self._requested = self._settled = self._failures = 0
         self._due: float | None = None
-        self.handed: tuple[str, str] | None = None
 
     def request(self) -> None:
         with self._lock:
@@ -109,7 +108,7 @@ class SigningKeyHandover:
         error: Exception | None = None
         limited = final = False
         try:
-            handed = hand_over(self._app, superseded=lambda: self._requested != requested)
+            hand_over(self._app, superseded=lambda: self._requested != requested)
             final = True
         except UserKey.Busy as busy:
             error = busy
@@ -122,8 +121,6 @@ class SigningKeyHandover:
             )
             limited = not final
         with self._lock:
-            if error is None:
-                self.handed = handed
             if requested != self._requested:
                 return
             self._failures += limited
