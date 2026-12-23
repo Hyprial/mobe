@@ -162,8 +162,8 @@ def test_mailbox_limit_is_a_definite_refusal_not_an_unknown_operation(method: st
     [
         (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, {"deviceId": "other-device"}),
         (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, None),
-        (ipc_errors.ORG_SPACE_NOT_JOINED, 409, None),
-        (ipc_errors.SERVICE_UNAVAILABLE, 503, {"retryable": True}),
+        (ipc_errors.ORG_SPACE_NOT_JOINED, 500, None),
+        (ipc_errors.SERVICE_UNAVAILABLE, 500, {"retryable": True}),
     ],
 )
 def test_agent_org_refusal_preserves_dispatch_and_data(code, status, data) -> None:

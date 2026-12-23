@@ -35,7 +35,6 @@ STATUS_BY_CODE: Mapping[str, int] = {
     ipc_errors.RESUME_AGENT_RESTORE_FAILED: 409,
     ipc_errors.AGENT_NOT_FOUND: 404,
     ipc_errors.AGENT_NOT_ON_THIS_DEVICE: 409,
-    ipc_errors.ORG_SPACE_NOT_JOINED: 409,
     "AGENT_ALREADY_RUNNING": 409,
     ipc_errors.MODEL_AUTH_UNAVAILABLE: 403,
     ipc_errors.MODEL_SESSION_BUSY: 409,
@@ -64,7 +63,6 @@ STATUS_BY_CODE: Mapping[str, int] = {
     ipc_errors.VERSION_MISMATCH: 409,
     # Daemon transport and dispatch results.
     ipc_errors.DAEMON_UNAVAILABLE: 503,
-    ipc_errors.SERVICE_UNAVAILABLE: 503,
     ipc_errors.DAEMON_RESTORING: 503,
     ipc_errors.DAEMON_NOT_READY: 503,
     ipc_errors.DAEMON_DISCONNECTED: 503,
