@@ -253,6 +253,7 @@ def _evaluate_strict_data_integrity(
         "homeFilesBeforeCount": len(before_digests),
         "homeFilesAfterCount": len(after_digests),
         "missingHomeFilesCount": len(missing),
+        "missingHomeFiles": missing[:40],
     }
 
 

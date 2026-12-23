@@ -127,7 +127,7 @@ def _inventory_tool_folder(tool_mobe_dir: Path) -> dict[str, int]:
         return {}
     entries: dict[str, int] = {}
     for item in sorted(tool_mobe_dir.rglob("*")):
-        if item.is_file():
+        if item.is_file() and "__pycache__" not in item.parts:
             try:
                 entries[item.relative_to(tool_mobe_dir).as_posix()] = item.stat().st_size
             except OSError:
@@ -281,6 +281,7 @@ def _evaluate_data_integrity(
         "homeFilesBeforeCount": len(before_digests),
         "homeFilesAfterCount": len(after_digests),
         "missingHomeFilesCount": len(missing),
+        "missingHomeFiles": missing[:40],
         "identityFilesChecked": len(identity_keys),
         "identityUnchanged": identity_unchanged,
         "settingsUnchanged": settings_unchanged,

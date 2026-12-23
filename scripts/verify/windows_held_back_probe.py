@@ -532,6 +532,7 @@ def _run_held_back_case(repo_root: Path, *, baseline: str, server_line: str, ste
                 requestedFiles=requests,
                 toolFilesChanged=tool_files_changed,
                 afterToolFileCount=len(after_files),
+                toolFileDiff={k: v[:20] if isinstance(v, list) else v for k, v in wr._diff_tool_inventory(initial_files, after_files, mobe_exe_before=True, mobe_exe_after=mobe_bin.is_file()).items()},
                 finalDaemon=final_daemon,
                 finalVersion=final_version,
                 daemonErrorEvents=daemon_errors,
