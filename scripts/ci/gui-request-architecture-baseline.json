@@ -22,12 +22,6 @@
     },
     {
       "kind": "request-fanout",
-      "path": "gui/src/app/capabilities.tsx",
-      "subject": "createConnectedGuiCapabilities.<anonymous>",
-      "count": 3
-    },
-    {
-      "kind": "request-fanout",
       "path": "gui/src/features/account/impl/connected-account-actions.ts",
       "subject": "createConnectedAccountPort.beginLogin",
       "count": 2
@@ -41,19 +35,7 @@
     {
       "kind": "request-fanout",
       "path": "gui/src/features/org/impl/domain/live-source.ts",
-      "subject": "createOrgLiveSource.createGateway.createEntry",
-      "count": 2
-    },
-    {
-      "kind": "request-fanout",
-      "path": "gui/src/features/org/impl/domain/live-source.ts",
       "subject": "createOrgLiveSource.createGateway.loadDetail",
-      "count": 3
-    },
-    {
-      "kind": "request-fanout",
-      "path": "gui/src/features/org/impl/domain/live-source.ts",
-      "subject": "createOrgLiveSource.createGateway.restoreEntry",
       "count": 3
     },
     {
@@ -67,12 +49,6 @@
       "path": "gui/src/features/account/impl/connected-account-actions.ts",
       "subject": "createConnectedAccountPort.pollLogin",
       "count": 1
-    },
-    {
-      "kind": "request-in-loop",
-      "path": "gui/src/features/org/impl/domain/live-source.ts",
-      "subject": "createOrgLiveSource.createGateway.restoreEntry",
-      "count": 2
     }
   ]
 }
