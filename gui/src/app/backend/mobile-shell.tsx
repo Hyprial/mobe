@@ -513,6 +513,11 @@ export function MobileShellRoot({
     }
   }, [closeActiveStreams]);
 
+  const togglePairingPage = useCallback((open: boolean) => {
+    setFormError(null);
+    setShowPairingForm(open);
+  }, []);
+
   const applyShellState = useCallback(
     (rawNext: MobileShellState, keepPairingPage = false) => {
       const next = normalizeShellState(rawNext);
@@ -520,9 +525,11 @@ export function MobileShellRoot({
       if (next.status !== 'connected') {
         retireActiveConnection();
       }
-      if (next.status === 'connected' && !keepPairingPage) {
+      if (next.status === 'pairing_pending') {
         setShowPairingForm(false);
-        setFormError(null);
+      }
+      if (next.status === 'connected' && !keepPairingPage) {
+        togglePairingPage(false);
       }
       if (next.hosts.length > 0) {
         setSelectedHost((prev) =>
@@ -532,7 +539,7 @@ export function MobileShellRoot({
         );
       }
     },
-    [retireActiveConnection],
+    [retireActiveConnection, togglePairingPage],
   );
 
   const refreshState = useCallback(async () => {
@@ -762,10 +769,7 @@ export function MobileShellRoot({
   useEffect(() => {
     hostActionsRef.current = {
       switchTo: (targetHost) => { void handleConnectOrSwitch(targetHost, true); },
-      addComputer: () => {
-        setFormError(null);
-        setShowPairingForm(true);
-      },
+      addComputer: () => togglePairingPage(true),
       disconnect: () => { void handleDisconnect(); },
     };
   });
@@ -886,7 +890,7 @@ export function MobileShellRoot({
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => setShowPairingForm(true)}
+              onClick={() => togglePairingPage(true)}
             >
               管理或配对电脑
             </Button>
@@ -943,7 +947,7 @@ export function MobileShellRoot({
               ))}
             </ul>
             {state.status === 'connected' && (
-              <Button variant="ghost" onClick={() => setShowPairingForm(false)}>
+              <Button variant="ghost" onClick={() => togglePairingPage(false)}>
                 返回当前会话
               </Button>
             )}

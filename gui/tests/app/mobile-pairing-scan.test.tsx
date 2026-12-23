@@ -336,6 +336,13 @@ describe('adding a computer while another one is connected', () => {
 
   async function openAddComputer(readFrame: () => string | null = () => null) {
     const setup = bridgeFor(connected([office]));
+    setup.bridge.invoke = (async () => {
+      setup.set({
+        status: 'disconnected', targetHost: office.targetHost, hosts: [office, added],
+        error: { code: 'TARGET_UNREACHABLE', message: '当前会话已断开', dispatch: 'not-dispatched' },
+      });
+      throw { code: 'IPC_TIMEOUT', message: 'timed out', dispatch: 'unknown' };
+    }) as MobileShellBridge['invoke'];
     setup.importIntro.mockImplementation(async () => {
       setup.set(connected([office, added]));
       return connected([office, added]);
@@ -346,8 +353,11 @@ describe('adding a computer while another one is connected', () => {
         bridge={setup.bridge}
         pollIntervalMs={60_000}
         camera={camera}
-        renderConnected={({ capabilities }) => (
-          <button type="button" onClick={() => capabilities.hostLink!.addComputer()}>添加电脑</button>
+        renderConnected={({ capabilities, connection }) => (
+          <>
+            <button type="button" onClick={() => capabilities.hostLink!.addComputer()}>添加电脑</button>
+            <button type="button" onClick={() => { void connection.client.conversations.list({}).catch(() => {}); }}>模拟断线</button>
+          </>
         )}
       />,
     );
@@ -413,6 +423,60 @@ describe('adding a computer while another one is connected', () => {
     expect(await screen.findByRole('heading', { name: '协议主版本不兼容' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
     expect(await screen.findByText('配对并连接目标电脑')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows why the connection ended when a pending pairing turns into a disconnect', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(Date, 'now').mockReturnValue(created.expiresAtMs - 60_000);
+    const { startPairing, set } = await openAddComputer(() => created.pairingLink);
+    startPairing.mockImplementationOnce(async () => {
+      const next: MobileShellState = {
+        status: 'pairing_pending', targetHost: created.targetHost, installationName: 'My Phone',
+        expiresAtMs: created.expiresAtMs, daemonVersion: '0.5.6', hosts: [office, added],
+      };
+      set(next);
+      return next;
+    });
+    await scan();
+    await screen.findByText('等待目标电脑确认');
+    set({
+      status: 'disconnected', targetHost: created.targetHost, hosts: [office, added],
+      error: { code: 'TARGET_UNREACHABLE', message: '电脑已离线', dispatch: 'not-dispatched' },
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(await screen.findByRole('heading', { name: '尚未连接到目标电脑' })).toBeTruthy();
+    expect(screen.getByText('电脑已离线')).toBeTruthy();
+  });
+
+  it('keeps a failed status check visible while the pairing is still pending', async () => {
+    const pending: MobileShellState = {
+      status: 'pairing_pending', targetHost: created.targetHost, installationName: 'My Phone',
+      expiresAtMs: created.expiresAtMs, daemonVersion: '0.5.6', hosts: [added],
+    };
+    const { bridge } = bridgeFor(pending);
+    const shellState = vi.fn(async () => pending);
+    bridge.shellState = shellState;
+    bridge.pollPairing = async () => { throw { code: 'IPC_TIMEOUT', message: '检查超时', dispatch: 'unknown' }; };
+    render(<MobileShellRoot bridge={bridge} pollIntervalMs={60_000} renderConnected={() => null} />);
+    fireEvent.click(await screen.findByRole('button', { name: '立即检查状态' }));
+    await waitFor(() => expect(shellState).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.getByRole('alert')).toHaveTextContent('检查超时');
+  });
+
+  it('does not carry an abandoned pairing failure into a later disconnect', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(Date, 'now').mockReturnValue(created.expiresAtMs - 60_000);
+    const { startPairing } = await openAddComputer(() => created.pairingLink);
+    startPairing.mockRejectedValueOnce({ code: 'TARGET_UNREACHABLE', message: '连不上这台电脑', dispatch: 'not-dispatched' });
+    await scan();
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: '返回当前会话' }));
+    fireEvent.click(await screen.findByRole('button', { name: '模拟断线' }));
+    await screen.findByRole('heading', { name: '尚未连接到目标电脑' });
+    expect(screen.getByText('当前会话已断开')).toBeTruthy();
+    expect(screen.queryByText(/连不上这台电脑/)).toBeNull();
   });
 
   it('returns to the connected computer and opens without the previous reason next time', async () => {
