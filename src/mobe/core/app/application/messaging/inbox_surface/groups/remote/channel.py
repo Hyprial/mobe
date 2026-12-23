@@ -28,6 +28,10 @@ def _binding(route, cid, mid, body, *, incoming):
     }
 
 
+def _body_bytes(frame):
+    return json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
 class GroupChannel:
     def __init__(self, direct, receive):
         self.direct = direct
@@ -43,8 +47,7 @@ class GroupChannel:
         self.registration.close()
 
     def send(self, route, cid, action, data, *, unknown_on_missing=False):
-        body = json.dumps([PROTOCOL, time.time_ns() // 1000000, cid, action, data],
-                          separators=(",", ":"), ensure_ascii=False).encode()
+        body = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, action, data])
         if len(body) > MAX_BYTES:
             if action == "post":
                 raise PostTooLarge
@@ -79,7 +82,8 @@ class GroupChannel:
             opened = self.direct._open(route, "body", frame)
             body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
             signed = opened["binding"]
-            proto, stamp, cid, action, data = json.loads(body)
+            decoded = json.loads(body)
+            proto, stamp, cid, action, data = decoded
             if (
                 proto != PROTOCOL or type(stamp) is not int or len(body) > MAX_BYTES
                 or abs(time.time_ns() // 1000000 - stamp) > 30000
@@ -88,6 +92,7 @@ class GroupChannel:
                 or not self.direct._current(route)
             ):
                 return
+            _body_bytes(decoded)
             if self.receive(route, cid, action, data) and self.direct._current(route):
                 yield self.key(self.app.node_id), self.direct._seal(route, "receipt", signed, b"")
         except FAILURES:

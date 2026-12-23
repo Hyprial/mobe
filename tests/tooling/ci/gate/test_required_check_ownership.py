@@ -153,7 +153,7 @@ def test_a_job_token_outside_the_whitelist_is_reported(permissions):
 def test_architecture_review_evaluate_can_publish_a_commit_status():
     name = "architecture-review.yml"
     job = TREE[name]["jobs"]["evaluate"]
-    assert job["permissions"]["statuses"] == "write"
+    assert job["permissions"] == {"statuses": "write", "contents": "read", "pull-requests": "read"}
     assert scope.job_permission_offenders({"jobs": {"evaluate": job}}, name) == []
 
 
@@ -164,6 +164,7 @@ def test_architecture_review_evaluate_can_publish_a_commit_status():
         ("architecture-review.yml", "other", "statuses", "write"),
         ("architecture-review.yml", "evaluate", "contents", "write"),
         ("architecture-review.yml", "evaluate", "checks", "write"),
+        ("architecture-review.yml", "evaluate", "actions", "read"),
         ("architecture-review.yml", "evaluate", "statuses", "read"),
     ],
 )
