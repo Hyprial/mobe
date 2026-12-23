@@ -10,7 +10,8 @@ from __future__ import annotations
 import threading
 import time
 import sqlite3
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Full, Queue
 from typing import Callable, cast
@@ -27,6 +28,7 @@ from mobe.kernel import (
 
 from mobe.core.app.correlation.correlation  import CorrelationEventRouter
 from mobe.core.runtime.harness.runtime.ports  import EnsureHarnessCommand, RemoveHarnessCommand
+from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.kernel import LifecycleMutationCompleted
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.app.lifecycle_manager  import (
@@ -52,6 +54,8 @@ LIFECYCLE_COMPENSATION_TIMEOUT = ipc_errors.LIFECYCLE_COMPENSATION_TIMEOUT
 #: How often a waiting caller re-reads the journal when no completion was
 #: observed in the coordinator's cache (a safety net, not the wake path).
 LIFECYCLE_WAIT_STORE_RECHECK_SECONDS = 1.0
+
+_DEFERRED_STARTS_KEPT = 256
 
 # Resource scheduling key namespace; these keys are not canonical Agent URIs.
 _AGENT_RESOURCE_NAMESPACE = "agent"
@@ -155,7 +159,25 @@ class _StepEffects(LifecycleProcessManager):
         # compensation gets its own deadline from that moment.
         self._compensation_started: dict[str, float] = {}
         self._deadline_exceeded: set[str] = set()
+        self._deferred_starts: deque[tuple[str, str]] = deque(maxlen=_DEFERRED_STARTS_KEPT)
         self._started_lock = threading.Lock()
+
+    def _note_deferred_start(
+        self, operation_id: str, failure: LifecycleStepFailed | LifecycleMutationFailed
+    ) -> None:
+        """Keep which wait this operation ended with; its harness still starts by itself.
+
+        Called before the journal leaves ``running``, so whoever reads a final
+        state there finds the mark.  Only the caller waiting now asks for it.
+        """
+
+        if failure.deferred_start is not None:
+            with self._started_lock:
+                self._deferred_starts.append((operation_id, failure.deferred_start))
+
+    def deferred_start(self, operation_id: str) -> str | None:
+        with self._started_lock:
+            return dict(self._deferred_starts).get(operation_id)
 
     def advance(self, operation_id: str) -> LifecycleResult:
         with self._started_lock:
@@ -184,6 +206,7 @@ class _StepEffects(LifecycleProcessManager):
                 else:
                     self._store.set_state(operation_id, LifecycleState.COMPLETED)
             except LifecycleStepFailed as error:
+                self._note_deferred_start(operation_id, error)
                 self._store.set_state(
                     operation_id, LifecycleState.COMPENSATING, str(error), error.code
                 )
@@ -411,6 +434,7 @@ class _StepEffects(LifecycleProcessManager):
                         self._deadline_exceeded.discard(operation_id)
                 return
             code, detail = settled.code, settled.detail
+            self._note_deferred_start(operation_id, settled)
             if step.forward == "ensure":
                 self._store.set_state(
                     operation_id, LifecycleState.COMPENSATING, detail, code
@@ -744,7 +768,7 @@ class LifecycleCoordinator:
                 reread_on_cache = reread_on_cache or cache_terminal
                 result = self.result(operation_id)
                 recheck_at = time.monotonic() + LIFECYCLE_WAIT_STORE_RECHECK_SECONDS
-        return result
+        return replace(result, deferred_start=self._effects_engine.deferred_start(operation_id))
 
     def drain(self, timeout: float) -> bool:
         self.lifecycle_observations.close()

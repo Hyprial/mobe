@@ -682,6 +682,7 @@ class LifecycleProcessManager:
             raise LifecycleStepFailed(
                 f"{step.name} failed: {event.code}: {event.detail}",
                 code=event.code,
+                deferred_start=event.deferred_start,
             )
         if isinstance(event, (PortCommandRejected, RouteMutationFailed)):
             raise LifecycleStepFailed(

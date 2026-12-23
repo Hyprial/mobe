@@ -30,6 +30,8 @@ class PortAdmission(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class PortCommandRejected:
+    """A refused command; ``deferred_start`` names the wait after which it starts by itself."""
+
     correlation_id: str
     domain: str
     generation: int
@@ -37,6 +39,7 @@ class PortCommandRejected:
     code: str
     detail: str
     admission: PortAdmission | None = None
+    deferred_start: str | None = None
 
 
 CommandT = TypeVar("CommandT", contravariant=True)

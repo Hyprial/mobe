@@ -384,6 +384,7 @@ class HarnessStatusProjection:
     queue_depth: int | None = None
     startup_warnings: tuple[str, ...] = ()
     awaits_dependency: bool = False
+    deferred_start: str | None = None
 
     @property
     def quarantined(self) -> bool:

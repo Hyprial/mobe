@@ -746,4 +746,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/harness/agent_sdk/dependency.py": ("resident", ("new-module: prepare the Claude SDK outside the start timeout (#2237)",)),
     "core/edge/adapters/harness/agent_sdk/interface.py": ("binding", ("new-module: Claude SDK preparation interface (#2237)",)),
     "core/runtime/harness/actor/behaviors/deferred_start.py": ("resident", ("new-module: keep an Agent waiting for its dependency (#2237)",)),
+    "core/app/composition/cells/own_member/self_starting.py": ("resident", ("new-module: members whose harness waits for its dependency (#2237)",)),
 }

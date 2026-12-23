@@ -113,6 +113,10 @@ from mobe.core.app.composition.cells.member_rows import (
     _agent_for_id,
     _matching_desired_spec,
 )
+from mobe.core.app.composition.cells.own_member.self_starting import (
+    SelfStartingMembers,
+    _error_code,
+)
 
 
 POLICY_UNAVAILABLE_EVENT = "cell.member_policy_unavailable"
@@ -143,7 +147,7 @@ class _Before:
     launch: LaunchPolicy | None
 
 
-class OwnMemberEffects:
+class OwnMemberEffects(SelfStartingMembers):
     """Own-member effects of ``AppMemberEffectPort`` (mixed into it)."""
 
     def own_launch_in_progress(self, actor: str) -> bool:
@@ -351,11 +355,16 @@ class OwnMemberEffects:
                 intent, previous, harnesses, own, policies, restore=True
             )
         elif before.running:
-            back_code, back_detail = self._own_relaunch(harnesses, own, policies, before)
+            back_code, back_detail = self._own_relaunch(
+                intent, harnesses, own, policies, before
+            )
         else:
-            if self._own_running(harnesses, own):
-                self._own_down(own)
-            policies.forget(own.key)
+            if self._start_was_deferred(intent):
+                policies.release(own.key)
+            else:
+                if self._own_running(harnesses, own):
+                    self._own_down(own)
+                policies.forget(own.key)
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec,
                                code=code, detail=detail, rolledBack=False, action=action)
             return self._completion(intent, None, code, detail)
@@ -426,7 +435,7 @@ class OwnMemberEffects:
                 policies.publish(own.key, spec.policy, version=intent.fence.revision)
             started = self._own_start(own, own.running_spec if restore else own.spec)
         except Exception as error:  # noqa: BLE001 - a raise after the stop still takes the rollback branch
-            return _error_code(error), str(error)[:300]
+            return self._start_failure(intent, own.harness_id, error)
         code, detail = self._own_started(harnesses, own, started)
         if code is not None:
             return code, detail
@@ -438,6 +447,7 @@ class OwnMemberEffects:
 
     def _own_relaunch(
         self,
+        intent: MemberEffectIntent,
         harnesses: Any,
         own: _OwnHarness,
         policies: MemberLaunchPolicies,
@@ -454,7 +464,7 @@ class OwnMemberEffects:
                 policies.release(own.key)
             started = self._own_start(own, own.running_spec)
         except Exception as error:  # noqa: BLE001 - a failed relaunch is reported, never raised
-            return _error_code(error), str(error)[:300]
+            return self._start_failure(intent, own.harness_id, error)
         finally:
             policies.release(own.key)
         return self._own_started(harnesses, own, started)
@@ -499,11 +509,6 @@ class OwnMemberEffects:
     def _own_running(harnesses: Any, own: _OwnHarness) -> bool:
         row = harnesses.actor.read_harness(own.harness_id)
         return bool(row is not None and getattr(row, "running", False))
-
-
-def _error_code(error: BaseException) -> str:
-    code = getattr(error, "code", None)
-    return code if isinstance(code, str) and code else type(error).__name__
 
 
 __all__ = [

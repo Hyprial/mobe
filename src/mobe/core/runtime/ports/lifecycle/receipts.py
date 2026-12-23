@@ -182,6 +182,8 @@ class StoredLifecycleReceipt:
 
 @dataclass(frozen=True, slots=True)
 class LifecycleMutationFailed:
+    """A failed mutation; ``deferred_start`` names the wait after which it starts by itself."""
+
     correlation_id: str
     attempt_token: str
     generation: int
@@ -190,6 +192,7 @@ class LifecycleMutationFailed:
     code: str
     detail: str
     rolled_back: bool
+    deferred_start: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

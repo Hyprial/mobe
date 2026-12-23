@@ -100,6 +100,8 @@ class _ProcessEventsBehavior:
                 # Observation uncertainty must not change start/recovery policy.
                 pass
         record.starting = True
+        if kind == "explicit":
+            record.deferred_start = None
         record.attempt_kind = kind
         record.process = None
         record.identity = None
@@ -579,7 +581,9 @@ class _ProcessEventsBehavior:
         )
 
 
-    def _reject_correlation(self, correlation_id: str, code: str, detail: str) -> None:
+    def _reject_correlation(
+        self, correlation_id: str, code: str, detail: str, *, deferred_start: str | None = None
+    ) -> None:
         self._emit_event(
             PortCommandRejected(
                 correlation_id=correlation_id,
@@ -588,6 +592,7 @@ class _ProcessEventsBehavior:
                 version=self._version,
                 code=code,
                 detail=detail,
+                deferred_start=deferred_start,
             )
         )
 
@@ -689,15 +694,15 @@ class _ProcessEventsBehavior:
         owns_custody = (
             active is None or active[0].attempt_token == request.attempt_token
         )
+        deferred_start = None
         if owns_custody:
             waiting = self._awaits_dependency(request)
             record = self._records.pop(key, None)
-            if (
-                waiting
-                and record is not None
-                and not self._keep_desired_start(key, record, desired)
-            ):
-                detail = record.first_start_error or detail
+            if waiting and record is not None:
+                if self._keep_desired_start(key, record, desired):
+                    deferred_start = record.deferred_start
+                else:
+                    detail = record.first_start_error or detail
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
         for correlation, (pending, _) in tuple(self._lifecycle_pending.items()):
@@ -718,6 +723,7 @@ class _ProcessEventsBehavior:
             code,
             detail,
             rolled_back,
+            deferred_start,
         )
         self._lifecycle_failures[request.attempt_token] = failure
         self._publish()

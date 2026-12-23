@@ -394,11 +394,13 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 elapsedMs=int((time.monotonic() - started) * 1000),
                 budgetMs=budget_ms,
             )
-            raise DaemonRequestError(
+            failure = DaemonRequestError(
                 result.error_code or ipc_errors.DAEMON_START_FAILED,
                 result.error
                 or f"lifecycle operation ended in {result.state.value}",
             )
+            failure.deferred_start = result.deferred_start
+            raise failure
         self._log_lifecycle_operation(
             "info",
             "daemon.lifecycle.operation.settled",
@@ -743,7 +745,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ))
             result = self._run_lifecycle_operation(operation)
         except DaemonRequestError as start_error:
-            raise self._start_failure_with_harness_error(spec, start_error) from start_error
+            failure = self._start_failure_with_harness_error(spec, start_error)
+            failure.deferred_start = start_error.deferred_start
+            raise failure from start_error
         established_ref = resume_ref
         if resume_ref is not None:
             # The create operation has settled; readiness is expected to

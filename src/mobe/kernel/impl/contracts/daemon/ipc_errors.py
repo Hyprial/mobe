@@ -247,7 +247,13 @@ from mobe.error.codes import (
 
 
 class DaemonRequestError(RuntimeError):
-    """One daemon IPC refusal carrying its stable wire code and optional data."""
+    """One daemon IPC refusal carrying its stable wire code and optional data.
+
+    ``deferred_start`` never reaches the wire: it tells callers inside the
+    daemon which wait the start is in, after which it goes on by itself.
+    """
+
+    deferred_start: str | None = None
 
     def __init__(self, code: str, message: str, data: Any | None = None) -> None:
         super().__init__(message)

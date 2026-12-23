@@ -118,7 +118,6 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -164,10 +163,11 @@ from mobe.core.app.composition.cells.own_member import (
     POLICY_APPLY_STARTED_EVENT,
     POLICY_UNAVAILABLE_EVENT,
     OwnMemberEffects,
+    SelfStarting,
 )
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.error.codes import HARNESS_START_FAILED
-from mobe.kernel import ReadinessReport, member_actor_uri
+from mobe.kernel import member_actor_uri
 
 
 def _log_policy(app: Any, level: str, spec: Any, reason: str, **fields: Any) -> None:
@@ -307,18 +307,16 @@ def nudge_member_reconcile(app: Any, actor: str, member: str | None = None) -> N
                 pass
 
 
-def recheck_started_members(app: Any, reports: Iterable[ReadinessReport]) -> None:
+def recheck_started_members(app: Any) -> None:
     """Recheck members whose start failed but whose harness then came up by itself.
 
     Such a member waited for a dependency (#2237): its ensure ended before the
     harness actor could launch, and no operator launch follows to nudge it.
     """
 
-    take = getattr(getattr(app, "_cell_reconcile_effects", None), "take_self_started", None)
-    if not callable(take):
-        return
-    for report in reports:
-        if report.verdict == "ready" and (started := take(report.source)) is not None:
+    settle = getattr(getattr(app, "_cell_reconcile_effects", None), "settle_self_starting", None)
+    if callable(settle):
+        for started in settle():
             nudge_member_reconcile(app, *started)
 
 
@@ -415,7 +413,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         self._own_specs: dict[tuple[str, str], Any] = {}
         self._drift_stopped: set[tuple[str, str]] = set()
         self._drift_exhausted: dict[tuple[str, str], str] = {}
-        self._self_starting: dict[str, tuple[str, str]] = {}
+        self._self_starting: dict[str, SelfStarting] = {}
+        self._deferred_attempts: dict[str, tuple[str, str]] = {}
         self._ordinal_counter = 0
 
     def bind_coordinator(self, coordinator: CellReconcileCoordinator) -> None:
@@ -468,20 +467,25 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 return
 
         try:
+            self._forget_self_starting(intent)
             completion = self._execute_intent(intent)
         except Exception as error:  # noqa: BLE001 - harness errors map to failed completion
-            code = getattr(error, "code", None)
-            error_code = str(code) if isinstance(code, str) and code else type(error).__name__
+            error_code, error_detail = self._start_failure(
+                intent,
+                "" if intent.spec is None
+                else f"{intent.spec.harness}:{intent.spec.launch_member_name}",
+                error,
+            )
             completion = MemberEffectCompletion(
                 fence=intent.fence,
                 attempt_id=intent.attempt_id,
                 action=intent.action,
                 succeeded=False,
                 error_code=error_code,
-                error_detail=str(error)[:300],
+                error_detail=error_detail,
             )
 
-        waiting = None if completion.succeeded else self._note_self_starting(intent)
+        waiting = self._note_self_starting(intent, succeeded=completion.succeeded)
         if store is not None:
             try:
                 store.complete_cell_member_effect(
@@ -501,42 +505,9 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 pass
 
         self._deliver_completion(completion)
-        row = None if waiting is None else self._app._harnesses.actor.read_harness(waiting)
-        if row is not None and row.running and (started := self.take_self_started(waiting)):
-            nudge_member_reconcile(self._app, *started)
-
-    def _note_self_starting(self, intent: MemberEffectIntent) -> str | None:
-        """Remember a member that failed only because its harness waits for a dependency.
-
-        Its harness starts by itself later and may do so at any moment from here
-        on, also before this entry exists or the coordinator knows the failure.
-        The caller therefore looks again after delivering it.  Waiting has not
-        spent the member's one drift restart, so that is given back.
-        """
-
-        harnesses = getattr(self._app, "_harnesses", None)
-        if harnesses is None or intent.spec is None:
-            return None
-        actor = self._agent_actor(intent.agent_id)
-        own = self._own_harness(intent)
-        harness_id = (
-            f"{intent.spec.harness}:{intent.spec.launch_member_name}"
-            if own is None
-            else own.harness_id
-        )
-        row = harnesses.actor.read_harness(harness_id)
-        if row is None or not row.awaits_dependency:
-            return None
-        with self._lock:
-            self._self_starting[harness_id] = (actor, intent.fence.member)
-            self._drift_exhausted.pop((intent.agent_id, intent.fence.member), None)
-        return harness_id
-
-    def take_self_started(self, harness_id: str) -> tuple[str, str] | None:
-        """The agent and its failed member whose *harness_id* has now started, once."""
-
-        with self._lock:
-            return self._self_starting.pop(harness_id, None)
+        if waiting:
+            for started in self.settle_self_starting(attempt_id=intent.attempt_id):
+                nudge_member_reconcile(self._app, *started)
 
     def _execute_intent(self, intent: MemberEffectIntent) -> MemberEffectCompletion:
         harnesses = getattr(self._app, "_harnesses", None)
@@ -579,11 +550,13 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         launch_spec = self._launch_spec(spec, row, agent_actor)
         live_kind = launch_spec.harness
         harness_id = f"{live_kind}:{launch_member}"
-        adopted = self._adopt_live(harnesses, harness_id)
-        if not adopted and row is not None and row.harness != launch_spec.harness:
+        live = self._adopt_live(harnesses, harness_id)
+        if live is None and row is not None and row.harness != launch_spec.harness:
             row_harness_id = f"{row.harness}:{launch_member}"
-            if self._adopt_live(harnesses, row_harness_id):
-                adopted, live_kind, harness_id = True, row.harness, row_harness_id
+            live = self._adopt_live(harnesses, row_harness_id)
+            if live is not None:
+                live_kind, harness_id = row.harness, row_harness_id
+        adopted = live is not None
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
         if not adopted:
@@ -597,6 +570,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             member=launch_member,
         )
         if not ready:
+            if getattr(live, "awaits_dependency", False) is True:
+                self._note_deferred_start(intent, harness_id, live.deferred_start)
             return self._completion(
                 intent, None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"
             )
@@ -700,9 +675,11 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             )
 
     @staticmethod
-    def _adopt_live(harnesses: Any, harness_id: str) -> bool:
+    def _adopt_live(harnesses: Any, harness_id: str) -> Any | None:
+        """The status of a harness that already runs or starts, as read before waiting for it."""
+
         status = harnesses.actor.read_harness(harness_id)
-        return status is not None and bool(status.running or status.starting)
+        return status if status is not None and (status.running or status.starting) else None
 
     def _execute_policy_apply(
         self,

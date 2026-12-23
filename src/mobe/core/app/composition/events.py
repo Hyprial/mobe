@@ -39,6 +39,10 @@ def _check_domain_receipt(
         )
 
 
+def _rejection(event: PortCommandRejected) -> DomainCommandError:
+    return DomainCommandError(event.code, event.detail, deferred_start=event.deferred_start)
+
+
 class CorrelatedDomainEvents:
     """Bounded correlated event journal for synchronous system edges only."""
 
@@ -112,7 +116,7 @@ class CorrelatedDomainEvents:
                 for event in events:
                     if isinstance(event, PortCommandRejected):
                         self._events.pop(correlation_id, None)
-                        raise DomainCommandError(event.code, event.detail)
+                        raise _rejection(event)
                     if isinstance(event, expected):
                         self._events.pop(correlation_id, None)
                         return cast(_EventT, event)
@@ -138,7 +142,7 @@ class CorrelatedDomainEvents:
                     if isinstance(event, PortCommandRejected):
                         self._events.pop(correlation_id, None)
                         self._settlement_reservations.discard(correlation_id)
-                        raise DomainCommandError(event.code, event.detail)
+                        raise _rejection(event)
                     if isinstance(event, expected):
                         self._events.pop(correlation_id, None)
                         self._settlement_reservations.discard(correlation_id)

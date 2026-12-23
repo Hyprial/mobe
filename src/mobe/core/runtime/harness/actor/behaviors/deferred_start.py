@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
     HarnessStartPreparedCommand,
@@ -66,10 +68,13 @@ class _DeferredStartBehavior:
         """Keep the harness wanted and let reconcile try again shortly.
 
         Nothing was launched, so nothing is counted, alarmed or persisted.
+        ``deferred_start`` names this wait: the attempts reconcile makes keep
+        it, the next explicit start gets a new one.
         """
 
         record.last_error = str(error)
         record.start_deferred = True
+        record.deferred_start = record.deferred_start or uuid.uuid4().hex
         record.first_start_error = getattr(error, "first_start_message", None)
         record.restart_after = self._clock() + _DEFERRED_START_RETRY_SECONDS
 
@@ -87,7 +92,10 @@ class _DeferredStartBehavior:
         if correlation_id is not None:
             self._report_readiness(key, "deferred")
             self._reject_correlation(
-                correlation_id, ipc_errors.HARNESS_START_FAILED, str(error)
+                correlation_id,
+                ipc_errors.HARNESS_START_FAILED,
+                str(error),
+                deferred_start=record.deferred_start,
             )
         if batch_id is not None:
             self._settle_deferred_restore_target(key, batch_id)

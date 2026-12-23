@@ -417,7 +417,7 @@ class _MaintenanceMixin:
                 text=report.text,
             )
         self._aggregate_readiness_reports(getattr(outcome, "harness_readiness", ()))
-        recheck_started_members(self, getattr(outcome, "harness_readiness", ()))
+        recheck_started_members(self)
         for adapter_event in adapter_events:
             fields = dict(adapter_event)
             event = str(fields.pop("event", "lark.inbound.health"))

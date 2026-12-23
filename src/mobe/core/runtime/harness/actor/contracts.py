@@ -309,6 +309,7 @@ class _Record:
     restore_failed_terminal: bool = False
     suppress_failure_alarm: bool = False
     start_deferred: bool = False
+    deferred_start: str | None = None
     first_start_error: str | None = None
 
 
@@ -447,6 +448,7 @@ class HarnessProjection:
                     queue_depth=queue_depth if isinstance(queue_depth, int) else None,
                     startup_warnings=tuple(getattr(process, "startup_warnings", ())),
                     awaits_dependency=record.start_deferred,
+                    deferred_start=record.deferred_start,
                 )
             )
             if error is not None:

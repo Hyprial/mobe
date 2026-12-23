@@ -64,6 +64,7 @@ class LifecycleResult:
     compensated_effects: tuple[str, ...]
     error: str | None = None
     error_code: str | None = None
+    deferred_start: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,9 +132,12 @@ class LifecycleOperationConflict(RuntimeError):
 
 
 class LifecycleStepFailed(RuntimeError):
-    def __init__(self, detail: str, *, code: str | None = None) -> None:
+    def __init__(
+        self, detail: str, *, code: str | None = None, deferred_start: str | None = None
+    ) -> None:
         super().__init__(detail)
         self.code = code
+        self.deferred_start = deferred_start
 
 
 class LifecycleStepUnresolved(RuntimeError):
