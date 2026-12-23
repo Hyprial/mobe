@@ -64,6 +64,11 @@ _PARAMS_MAP = {
 
 _AGENT_PARAMS_MAP = {
     "type": "object",
+    "description": (
+        "Replaces the entire params map. Omit params to leave it unchanged. "
+        "When the Agent has a registered machine, the daemon supplies agent.device "
+        "if absent and rejects a different value with INVALID_ARGUMENT."
+    ),
     "properties": {"responsibility": _RESPONSIBILITY},
     "additionalProperties": _ANY_JSON,
 }

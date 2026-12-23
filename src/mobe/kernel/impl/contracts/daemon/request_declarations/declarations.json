@@ -19831,6 +19831,7 @@
         "object"
        ]
       },
+      "description": "Replaces the entire params map. Omit params to leave it unchanged. When the Agent has a registered machine, the daemon supplies agent.device if absent and rejects a different value with INVALID_ARGUMENT.",
       "properties": {
        "responsibility": {
         "description": "What the agent is responsible for, in the owner's words; shown on its card.",
