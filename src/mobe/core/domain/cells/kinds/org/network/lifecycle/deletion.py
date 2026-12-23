@@ -279,11 +279,6 @@ def _validate_confirmation(
             f"Deletion confirmation for org {org!r} is stale; re-run the preview "
             "and confirm its exact operation.",
         )
-    if operation.get("phase") == "complete":
-        raise OrgNetworkError(
-            "REMOVAL_CONFIRMATION_STALE",
-            f"The deletion of org {org!r} already completed.",
-        )
     if operation.get("phase") == "revision-conflict":
         raise OrgNetworkError(
             "REVISION_CONFLICT",
@@ -323,6 +318,14 @@ def org_delete(
     marker_deleted = service._org_state(org) == "deleted"
     if confirmed:
         operation = _validate_confirmation(org, operation, operation_id)
+        complete = operation["phase"] == "complete"
+        if operation["spaceId"] != space.space_id or ((complete or _tombstone_committed(operation)) and not marker_deleted):
+            raise OrgNetworkError("REMOVAL_CONFIRMATION_STALE", "The organization changed; confirm deletion again.")
+        if complete:
+            return operation
+        from ..preview import before_change
+
+        before_change(service, space.space_id)
     elif operation is not None and operation.get("phase") == "complete":
         if not marker_deleted:
             operation = None
@@ -512,8 +515,10 @@ def execute_confirmed_deletion(
     if operation["phase"] == "cleanup-pending":
         try:
             mark_deleted_org(service._home, space_id)
-        except MailboxStoreError:
-            service._log("warn", "org", "org.mailbox.release_failed", phase="local-state", reason="unavailable")
+        except MailboxStoreError as error:
+            raise OrgNetworkError(
+                "ORG_NETWORK_ERROR", "Deletion is not finished: could not save pending mailbox cleanup. Retry deletion."
+            ) from error
         if operation.get("inheritedTailnet") is not None:
             clear_sub_org_removals(service._home, org)
         elif getattr(service, "_tailnet", None) is not None:
@@ -562,9 +567,6 @@ def delete_org(
     space = service._require_space(org)
     try:
         with mailbox_space_lock(service._home, space.space_id):
-            from ..preview import before_change
-
-            before_change(service, space.space_id)
             operation = org_delete(service, org, confirmed=True, operation_id=operation_id or "")
             return execute_confirmed_deletion(service, org, operation)
     except MailboxStoreError as error:

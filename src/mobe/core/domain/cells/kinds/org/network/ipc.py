@@ -529,14 +529,23 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
                 confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
                 operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
             )
-        settled = _access_changed(app, "org-delete", result, org=org)
-        ports = getattr(app, "_request_mailbox_ports", None)
-        if result.get("phase") == "complete" and ports is not None and not getattr(app, "network_isolated", False):
-            from .request.invitations.upkeep import close_deleted_org
+        complete = result.get("phase") == "complete"
+        try:
+            settled = _access_changed(app, "org-delete", result, org=org)
+            org_registry_changed(app, "delete", result)
+            if complete and app.mobe_home is not None:
+                from .request.invitations.upkeep import mailbox_close_pending
 
-            close_deleted_org(Path(app.mobe_home), ports, app._log, result["spaceId"])
-        org_registry_changed(app, "delete", result)
-        return settled
+                if mailbox_close_pending(Path(app.mobe_home), result["spaceId"]):
+                    settled = {**settled, "mailboxClosePending": True}
+            return settled
+        finally:
+            if complete:
+                from .request.worker import OrgRequestMailboxWorker
+
+                worker = getattr(app, "_org_request_mailbox_worker", None)
+                if isinstance(worker, OrgRequestMailboxWorker):
+                    worker.wake_upkeep()
     except OrgFsError as error:
         registry_teardown_failed(app, org, params)
         raise _translate(error) from error

@@ -364,9 +364,9 @@ _ORG_DELETE = MethodExampleSet(
         MethodExample(
             name="confirmed-complete",
             kind="success",
-            description="the confirmed delete tombstones the org and shuts its tailnet down",
+            description="the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
             params={"org": _ORG, "confirmed": True, "operationId": "00000000000000000000000000000002"},
-            result=delete_complete(),
+            result={**delete_complete(), "mailboxClosePending": True},
         ),
         _invalid("org.delete", {"org": 4}),
         MethodExample(

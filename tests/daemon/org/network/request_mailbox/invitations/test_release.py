@@ -4,8 +4,10 @@ The issuer fake keeps the server's rules that matter here: ten open mailboxes,
 an idempotent close, and ``mailbox_closed`` for every use of a closed mailbox.
 """
 
+from contextlib import ExitStack
 from datetime import UTC, datetime
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +26,7 @@ from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.identity import (
-    MailboxClosedError, MailboxNotFound, MailboxPrincipalMismatch, MailboxUnauthorized,
+    MailboxCapabilityMissing, MailboxClosedError, MailboxNotFound, MailboxPrincipalMismatch, MailboxUnauthorized,
     MailboxUnavailable,
 )
 from mobe.core.domain.cells.kinds.user.interface import LocalMailbox
@@ -225,6 +227,10 @@ def test_the_first_sweep_clears_leftovers_but_not_public_mailboxes(home):
         home.issuer.create_mailbox("invite:" + space(number))
     home.issuer.now += DAY
     upkeep = home.restart_and_sweep()
+    assert home.issuer.closes == ["mbx-2"]
+    assert upkeep() == 0
+    assert home.issuer.closes == ["mbx-2", "mbx-3"]
+    assert upkeep() > 0
     assert home.issuer.closes == ["mbx-2", "mbx-3", "mbx-4"]
     assert home.issuer.open == {"mbx-1"}
     home.issuer.create_mailbox("invite:" + space(4))
@@ -410,8 +416,6 @@ def test_each_daemon_run_checks_the_published_address_once(home, failure):
 
 
 def test_the_worker_runs_the_upkeep_without_any_active_space():
-    import threading
-
     ran = threading.Event()
     worker = OrgRequestMailboxWorker(poll_org=lambda space_id: None, poll_interval_seconds=0.01, upkeep=ran.set)
     worker.start()
@@ -419,6 +423,206 @@ def test_the_worker_runs_the_upkeep_without_any_active_space():
         assert ran.wait(2)
     finally:
         worker.stop()
+
+
+def _mark_for_deletion(home, number):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import mark_deleted_org
+
+    with mailbox_space_lock(home.home, space(number)):
+        mark_deleted_org(home.home, space(number))
+
+
+def test_wake_during_upkeep_runs_the_new_marker_before_the_hourly_sweep(home):
+    first, idle = fill(home, 2)
+    upkeep = worker_module.mailbox_upkeep(home.home, home.ports, home.service._log, now_ms=lambda: home.issuer.now)
+    scanned, leave_upkeep, closed = threading.Event(), threading.Event(), threading.Event()
+
+    def round_upkeep():
+        delay = upkeep()
+        if not scanned.is_set():
+            scanned.set()
+            assert leave_upkeep.wait(4)
+        if home.issuer.closes:
+            closed.set()
+        return delay
+
+    worker = OrgRequestMailboxWorker(poll_org=lambda _: None, poll_interval_seconds=60, upkeep=round_upkeep)
+    worker.start()
+    try:
+        assert scanned.wait(2)
+        home.issuer.now += HOUR + DAY
+        _mark_for_deletion(home, 1)
+        worker._wake_event.set()
+        leave_upkeep.set()
+        assert closed.wait(2)
+        assert home.issuer.closes == [first]
+        assert idle in home.issuer.open
+    finally:
+        leave_upkeep.set()
+        worker.stop()
+
+
+def test_a_four_second_close_finishes_on_first_attempt_and_polls_between_closes(home, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import _markers
+
+    old = fill(home, 2)
+    for number in (1, 2):
+        _mark_for_deletion(home, number)
+    home.invite(3)
+    order = []
+    settled = threading.Event()
+    close = home.issuer.close_mailbox
+
+    def slow_issuer(box, *, timeout):
+        order.append("close")
+        assert timeout >= 4
+        if len(home.issuer.closes) == 0:
+            assert not worker.stop_event.wait(4)
+        return close(box, timeout=timeout)
+
+    def log(level, area, event, **fields):
+        if event == "org.mailbox.released" and not _markers(home.home):
+            settled.set()
+
+    monkeypatch.setattr(home.issuer, "close_mailbox", slow_issuer)
+    upkeep = worker_module.mailbox_upkeep(home.home, home.ports, log, now_ms=lambda: home.issuer.now)
+    worker = OrgRequestMailboxWorker(poll_org=lambda _: order.append("poll"), poll_interval_seconds=0.02, upkeep=upkeep)
+    worker.resume_org(space(3))
+    worker.start()
+    try:
+        assert settled.wait(8)
+        assert order[:4] == ["poll", "close", "poll", "close"]
+        assert sorted(home.issuer.closes) == sorted(old)
+    finally:
+        worker.stop()
+
+
+def test_restart_replays_an_interrupted_close_with_zero_active_spaces(home, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import releasing
+
+    old = home.invite(1)
+    _mark_for_deletion(home, 1)
+    entered, interrupted, settled = threading.Event(), threading.Event(), threading.Event()
+
+    def lose_the_reply():
+        home.issuer.open.discard(old)
+        entered.set()
+        assert interrupted.wait(4)
+        raise MailboxUnavailable("timeout")
+
+    home.issuer.before_close = lose_the_reply
+    start = worker_module.start_org_request_mailbox_worker_for_app
+    first = start(home.app)
+    assert first is not None
+    try:
+        assert entered.wait(2)
+        first.stop(timeout=0)
+    finally:
+        interrupted.set()
+        first.stop()
+    assert releasing(home.home, old)
+    assert old in home.issuer.records
+    assert any(event == "org.mailbox.release_failed" for _, event, _ in home.logs)
+    home.issuer.before_close = None
+
+    def log(level, area, event, **fields):
+        if event == "org.mailbox.released":
+            settled.set()
+
+    monkeypatch.setattr(home.app, "_log", log)
+    restarted = start(home.app)
+    assert restarted is not None
+    try:
+        assert settled.wait(2)
+        assert home.issuer.closes == [old, old]
+        assert not releasing(home.home, old)
+        assert invitation_box(home.home, space(1)) is None
+    finally:
+        restarted.stop()
+
+
+def test_pending_closes_retry_independently_and_leave_a_replacement_alone(home, monkeypatch):
+    old, other = fill(home, 2)
+    for number in (1, 2):
+        _mark_for_deletion(home, number)
+    home.issuer.now += HOUR
+    fresh = home.invite(1)
+    close = home.issuer.close_mailbox
+    clock = 100.0
+
+    def fail_twice(box, *, timeout):
+        if box == old and home.issuer.closes.count(old) < 2:
+            home.issuer.closes.append(box)
+            raise MailboxUnavailable("timeout")
+        return close(box, timeout=timeout)
+
+    monkeypatch.setattr(home.issuer, "close_mailbox", fail_twice)
+    upkeep = worker_module.mailbox_upkeep(
+        home.home, home.ports, home.service._log, now_ms=lambda: home.issuer.now, clock=lambda: clock,
+    )
+    assert upkeep() == 0
+    assert len(home.issuer.closes) == 1
+    assert upkeep() == 5
+    assert sorted(home.issuer.closes) == sorted([old, other])
+    clock += 4
+    assert upkeep() == 1
+    assert len(home.issuer.closes) == 2
+    clock += 1
+    assert upkeep() == 10
+    assert home.issuer.closes[-1] == old
+    clock += 10
+    assert upkeep() > 0
+    assert home.issuer.closes.count(old) == 3
+    assert home.issuer.open == {fresh}
+    assert invitation_box(home.home, space(1)).address.mailbox_id == fresh
+    failed_rows = [fields for _, event, fields in home.logs if event == "org.mailbox.release_failed"]
+    assert failed_rows == [{"phase": "mailbox", "reason": "timeout"}] * 2
+
+
+def test_contended_space_lock_defers_only_that_mailbox_without_warning(home):
+    old = home.invite(1)
+    _mark_for_deletion(home, 1)
+    upkeep = worker_module.mailbox_upkeep(home.home, home.ports, home.service._log)
+    with mailbox_space_lock(home.home, space(1)):
+        delay = upkeep()
+        assert 0 < delay <= 1
+        assert home.issuer.closes == []
+    assert not [event for _, event, _ in home.logs if event == "org.mailbox.release_failed"]
+    assert home.issuer.open == {old}
+
+
+def test_close_recovers_after_the_settlement_lock_was_busy(home, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import releasing
+
+    home.enable(1)
+    old = home.public[space(1)]
+    _mark_for_deletion(home, 1)
+    clock = 100.0
+    upkeep = worker_module.mailbox_upkeep(home.home, home.ports, home.service._log, clock=lambda: clock)
+    close = home.issuer.close_mailbox
+
+    def close_if_held(box, *, timeout):
+        if box not in home.issuer.records:
+            raise MailboxCapabilityMissing("capability-missing")
+        return close(box, timeout=timeout)
+
+    monkeypatch.setattr(home.issuer, "close_mailbox", close_if_held)
+    with ExitStack() as locks:
+        home.issuer.before_close = lambda: locks.enter_context(mailbox_space_lock(home.home, space(1)))
+        assert 0 < upkeep() <= 1
+        assert home.issuer.closes == [old]
+        assert releasing(home.home, old)
+        assert not [event for _, event, _ in home.logs if event == "org.mailbox.release_failed"]
+    home.issuer.before_close = None
+    home.enable(1)
+    fresh = home.public[space(1)]
+    assert fresh != old
+    clock += 1
+    upkeep()
+    assert home.issuer.closes == [old]
+    assert not releasing(home.home, old)
+    assert read_private_mailbox(home.home, space(1))["mailboxId"] == fresh
+    assert home.issuer.open == {fresh}
 
 
 SECRET = "bearer-secret-in-the-message"
