@@ -15,8 +15,8 @@ from mobe.core.domain.messaging.inbox import MemoryDeliveryTransport
 from mobe.core.domain.messaging.interface import DEFAULT_HOLD_TTL_MS
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.core.runtime.ports.interface import HandoffError
+from mobe.kernel import canonical_agent_uri, MachineIdentity, reply_message_id
 from mobe.identity import EncryptionKey
-from mobe.kernel import canonical_agent_uri, reply_message_id
 from tests.daemon.transport.inbox.test_direct_peer import Bus
 from tests.daemon.transport.inbox.test_user_return import ASKER, HERE, THERE, UID, answer, question
 from tests.daemon.transport.inbox.test_zenoh_inbox_integration import _actor_owned_sender
@@ -51,7 +51,7 @@ def homes(tmp_path, monkeypatch):
         yield app.generation
 
     monkeypatch.setattr(approval, "owner_login", login)
-    monkeypatch.setattr(owner, "machine_fingerprint", lambda: "test")
+    monkeypatch.setattr(owner, "machine_identity", lambda: MachineIdentity("known", "test", "test"))
     monkeypatch.setattr(owner, "owner_devices", lambda app, org: tuple(app.directory))
     monkeypatch.setattr(owner, "routes_for", lambda app, **options: app.routes)
     bus = Network()
@@ -61,7 +61,8 @@ def homes(tmp_path, monkeypatch):
         root.mkdir(mode=0o700)
         uid = node[2:]
         box = EncryptionKey.Store(
-            state_dir=root, kind="user", subject=UID[2:], device_uid=uid, fingerprint="test",
+            state_dir=root, kind="user", subject=UID[2:], device_uid=uid,
+            identity=MachineIdentity("known", "test", "test"),
         )
         key = box.ensure()
         members.append(dict(

@@ -23,6 +23,7 @@ def test_false_running_requires_positive_exit_evidence(case):
     process._stopping = threading.Event()
     process._lock = threading.RLock()
     process._client = SimpleNamespace(running=False) if case == "unknown" else None
+    process._connecting_client = None
     process._liveness_probe = None
     process._ready = threading.Event()
     process.last_error = "connection failed, reconnect pending" if case == "reconnect" else None
