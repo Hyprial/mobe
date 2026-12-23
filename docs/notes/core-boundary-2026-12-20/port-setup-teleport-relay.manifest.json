@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "4e34b4959f6566aa30357135030e5ebf2ff9ea0f",
+  "rules": [
+    {
+      "rule_id": "port-setup-teleport-relay.member-rename.dispatch_worker_relay",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Expose worker relay dispatch through the worker relay application port (#1357).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_worker_channel_request",
+      "new_name": "dispatch_worker_relay",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/app/terminals/connector/codex.py",
+        "src/mobe/core/edge/api/request_catalog/worker_relay/__init__.py",
+        "tests/daemon/ipc/contracts/maintenance/worker_relay/test_wire_and_boundaries.py",
+        "tests/daemon/org_membership/structure/test_seams.py"
+      ]
+    }
+  ]
+}

@@ -3,9 +3,6 @@
   "entries": [
     {"path":"src/mobe/core/edge/api/request_catalog/onboarding/handlers.py","name":"_log","kind":"string","count":1},
     {"path":"src/mobe/core/edge/api/request_catalog/onboarding/handlers.py","name":"onboarding_context","kind":"string","count":1},
-    {"path":"src/mobe/core/edge/api/request_catalog/registry.py","name":"_log","kind":"string","count":1},
-    {"path":"src/mobe/core/edge/api/request_catalog/setup/__init__.py","name":"_agent_registry","kind":"attribute","count":1},
-    {"path":"src/mobe/core/edge/api/request_catalog/teleport/__init__.py","name":"agents","kind":"string","count":1},
-    {"path":"src/mobe/core/edge/api/request_catalog/worker_relay/__init__.py","name":"_ipc_worker_channel_request","kind":"attribute","count":1}
+    {"path":"src/mobe/core/edge/api/request_catalog/registry.py","name":"_log","kind":"string","count":1}
   ]
 }

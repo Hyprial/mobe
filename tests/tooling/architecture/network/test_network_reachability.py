@@ -452,7 +452,7 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin.ps"
     producers["ping"] = IPC_HANDLE.rpartition(".")[0] + ".read_daemon_ping"
     producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + ".request_daemon_shutdown"
-    producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_worker_channel_request"
+    producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + ".dispatch_worker_relay"
     assert {spec.name for spec, _ in bindings} == producers.keys()
     callbacks = {}
     for spec, handler in bindings:
