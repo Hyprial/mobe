@@ -2820,7 +2820,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.admin",
-      "help": "List local agents, presence and scoped cell run diagnostics.\n\nMissing runState means unsupported, not idle. Permission coverage=false\nmeans the carrier cannot report permission waits, not that none exist.\nThe 主 Agent row is labelled; --main shows only that row.",
+      "help": "List local agents, presence and scoped cell run diagnostics.\n\nMissing runState means unsupported, not idle. Permission coverage=false\nmeans the carrier cannot report permission waits, not that none exist.\nThe 主 Agent row is labelled; --main shows only that row. An agent being\ndestroyed shows the status 正在删除 ahead of its run state.",
       "params": [
         {
           "opts": [
@@ -3828,7 +3828,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.admin",
-      "help": "Permanently delete an agent. THIS CANNOT BE UNDONE.\n\nDestroying an agent stops its connectors, deletes its record, and discards\nits undelivered messages. There is no tombstone and no revival: messages\nalready sent to this agent lose a resolvable recipient, and recreating the\nsame name later gives you a new, empty agent -- not this one back.\nInteractive terminals may confirm after seeing the workspace inventory;\nnon-interactive callers must pass --yes.",
+      "help": "Permanently delete an agent. THIS CANNOT BE UNDONE.\n\nDestroying an agent stops its connectors, deletes its record, and discards\nits undelivered messages. There is no tombstone and no revival: messages\nalready sent to this agent lose a resolvable recipient, and recreating the\nsame name later gives you a new, empty agent -- not this one back. While\nthe deletion is in progress the agent is listed with the status 正在删除.\nInteractive terminals may confirm after seeing the workspace inventory;\nnon-interactive callers must pass --yes.",
       "params": [
         {
           "opts": [

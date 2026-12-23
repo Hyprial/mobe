@@ -410,3 +410,12 @@ def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
     agent.provider = None
     agent.cwd = "/new/location"
     assert read() == {}
+
+
+def test_agent_list_row_accepts_the_deleting_status() -> None:
+    """``status`` stays an open string, so ``deleting`` is valid and no value is outlawed."""
+    spec = METHOD_REGISTRY.get("agent.list").spec
+    status = spec.result_schema["properties"]["agents"]["items"]["properties"]["status"]
+    assert status["type"] == "string" and "enum" not in status
+    assert "deleting" in status["description"]
+    Draft202012Validator(status).validate("deleting")

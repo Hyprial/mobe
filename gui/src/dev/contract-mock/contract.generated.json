@@ -2706,6 +2706,9 @@
           },
           {
             "operationId": "expired"
+          },
+          {
+            "operationId": "example-destroy-operation"
           }
         ],
         "properties": {
@@ -2780,6 +2783,18 @@
           "params": {
             "operationId": "expired"
           }
+        },
+        {
+          "description": "Unreadable scheduled tasks stop the confirmed deletion instead of looking like none.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "operationId": "example-destroy-operation"
+          }
         }
       ]
     },
@@ -2799,6 +2814,9 @@
           },
           {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "name": "worker"
           }
         ],
         "properties": {
@@ -2894,6 +2912,18 @@
           "name": "main-agent-by-agent-id",
           "params": {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "Unreadable scheduled tasks stop the preview instead of looking like none.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "name": "worker"
           }
         }
       ]

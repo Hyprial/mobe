@@ -285,6 +285,18 @@ purge consumed message history or create a composite filesystem version.
 Missing-Agent recovery remains an internal cleanup path, not name-based public
 execute. GUI cancellation sends no execute request.
 
+While a confirmed deletion is in progress, the Agent's row in `agent.list` and
+`agent.get` carries `status` `deleting`. Clients show it as `正在删除` ahead of
+`runState`; `runState` is not rewritten, and `--json` keeps the daemon's answer.
+The `status` property remains an open string, so this value adds a state rather
+than narrowing an enum. Both destroy methods may refuse with
+`ROUTINE_UNAVAILABLE` when the Agent's scheduled tasks cannot be read, which
+stops the deletion instead of treating an unreadable list as no routines. The
+`AGENT_EXISTS` and `TARGET_UNRESOLVED` refusals are declared here too. When a
+caller passes `expectedRegistrationId`, the removal is reserved only for that
+routine registration, so a task re-added under the same name is not removed by
+a deletion that confirmed the old one.
+
 ### Local operator topology
 
 Every process that reaches this home's private IPC socket is the local
