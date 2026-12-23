@@ -173,6 +173,11 @@ class _StartupIdentityTransaction:
 class _StartupMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _on_org_invitation_issued(self, org: str, space_id: str, mailbox_id: str, issued_at_ms: int) -> None:
+        from mobe.core.domain.cells.kinds.org.interface import notify_org_request_policy_changed_for_app
+
+        notify_org_request_policy_changed_for_app(self, org, space_id, True, invitation=(mailbox_id, issued_at_ms))
+
     def _on_startup_duplicate_detected(self, detail: dict[str, Any]) -> None:
         """Home guard's copied-home verdict: log it and keep it for ps/doctor."""
 
