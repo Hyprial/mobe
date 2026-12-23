@@ -3,45 +3,39 @@
 - The launch grant is accepted only from the URL fragment and is removed with
   replaceState before any network request. It is never copied to a query string,
   storage, a header or a log.
-- The independent view proof is the only browser value kept across reloads.
+- The independent view credential is the only browser value kept across reloads.
   Generation and CSRF rotate on refresh and remain in this module's transport
-  generation, so retained adapters cannot silently use a retired session.
-- Exactly one HttpTransport and GeneratedClient are constructed for one host
-  generation. The browser never selects an endpoint or handles the upstream
-  bearer.
+  closure as one immutable snapshot. The connection descriptor pins the UI
+  lifecycle even when eviction recovery replaces the request credentials.
+- One HttpTransport and GeneratedClient serve the connection across in-place
+  renewal. The browser never selects an endpoint or handles the upstream bearer.
 - Whether a call needs the CSRF header is decided from the session's pinned
   method list (the host decides from the same list). The generated metadata
   only answers for a name the session does not list, and unknown means write.
 - The handshake declares the session contract version it speaks (contract/
-  gui-session, absent means 1). A response may carry sessionContract; the
-  client ignores it, so an older host and a newer one both connect.
+  gui-session). Version 2 requires a matching host, and a refusal is terminal.
 - The developer tool capability is an optional session field,
   `devTools: { apiDocs: boolean }`. It is read only from the host's response:
-  an absent or malformed value is `undefined` (no tools), never an error, so
-  an older host and a newer one both connect. Nothing in the browser (URL,
+  an absent or malformed value is `undefined` (no tools). Nothing in the browser (URL,
   storage, globals, build flags) can set it.
 - The raw daemon catalog phase is separate from the browser session phase.
-  Catalog hints request another handshake through the current view proof.
-- A session has no time limit (d-gui-session-no-expiry, #1649). `expiresAt` is
-  still validated because contract v1 requires it, but nothing is scheduled
-  from it.
+  Catalog hints request another handshake through the current view credential.
 - A host refusal keeps its own code on every path, the status read included.
-  When the host says SESSION_REQUIRED the stored proof is kept: it proves
-  nothing any more, and with it a reload is answered by the host again, so the
-  page keeps saying that the session ended instead of that it was opened
-  without a launch. Every other 401 or 403 still removes it.
+  SESSION_REQUIRED leaves the stored view credential in place so a reload can
+  ask the host again and report a retired view as an ended session. Other 401
+  or 403 responses still remove it.
  */
 
 import { HttpTransport, isCatalogBackendPhase, type CatalogBackendPhase } from '../../client';
 import { methodMetadata } from '../../client/generated';
-import { askForAgentFrames, createBackendConnection } from './connection';
+import { askForAgentFrames, createBackendConnection, reopenSessionStream } from './connection';
 import type { BackendDriver, BackendDescriptor, BackendMethod, BackendTransition, ManagedBackendConnection } from './types';
 
 const VIEW_STORAGE_KEY = 'mobe.gui.session-view';
 const HANDSHAKE_PATH = '/daemon/session';
 const STATUS_PATH = '/daemon/session/status';
 const SESSION_CONTRACT_HEADER = 'x-mobe-session-contract';
-const SESSION_CONTRACT_VERSION = 1;
+const SESSION_CONTRACT_VERSION = 2;
 
 function generatedMutates(method: string): boolean {
   const metadata = (methodMetadata as Readonly<Record<string, { readonly mutates: boolean }>>)[method];
@@ -72,7 +66,6 @@ export interface BrowserSession {
   readonly view: string;
   readonly generation: string;
   readonly csrf: string;
-  readonly expiresAt: number;
   readonly devTools?: { readonly apiDocs: boolean };
   readonly principal: VerifiedPrincipal | AnonymousBootstrapPrincipalView;
   readonly catalog: {
@@ -92,6 +85,7 @@ type TransitionListener = (reason: BackendTransition, awaitRotation: boolean) =>
 export interface BrowserBackendBootstrap {
   readonly connection: ManagedBackendConnection;
   readonly session: BrowserSession;
+  readonly renew: (next: BrowserSession) => boolean;
   readonly subscribeTransition: (listener: TransitionListener) => () => void;
 }
 
@@ -176,8 +170,6 @@ function parseSession(value: JsonRecord): BrowserSession {
     || !nonempty(value.view)
     || !nonempty(value.generation)
     || !nonempty(value.csrf)
-    || typeof value.expiresAt !== 'number'
-    || !Number.isSafeInteger(value.expiresAt)
     || !principal
     || !principalMatchesPhase(value.phase, principal)
     || !catalog || !nonempty(catalog.digest) || !nonempty(catalog.declarationDigest)
@@ -213,7 +205,6 @@ function parseSession(value: JsonRecord): BrowserSession {
     view: value.view,
     generation: value.generation,
     csrf: value.csrf,
-    expiresAt: value.expiresAt,
     ...(devTools ? { devTools } : {}),
     principal: Object.freeze(
       value.phase === 'bootstrap'
@@ -263,7 +254,7 @@ export function requestSessionStatus(
   return (options.fetch ?? globalThis.fetch)(
     new URL(STATUS_PATH, (options.location ?? window.location).origin), {
       method: 'POST',
-      credentials: 'include',
+      credentials: 'omit',
       redirect: 'error',
       cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-mobe-view': session.view, 'x-mobe-generation': session.generation },
@@ -273,7 +264,7 @@ export function requestSessionStatus(
   );
 }
 
-export async function connectBrowserBackend(options: BrowserSessionOptions = {}): Promise<BrowserBackendBootstrap> {
+export async function openBrowserSession(options: BrowserSessionOptions = {}): Promise<BrowserSession> {
   const location = options.location ?? window.location;
   const history = options.history ?? window.history;
   const storage = options.storage ?? window.sessionStorage;
@@ -298,7 +289,7 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
       method: 'POST',
       headers,
       body: JSON.stringify(grant === null ? {} : { grant }),
-      credentials: 'include',
+      credentials: 'omit',
       redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
@@ -330,19 +321,26 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
   } catch {
     throw new BrowserBootstrapError('BOOTSTRAP_STORAGE_UNAVAILABLE', 'the browser cannot retain the per-view session proof');
   }
+  return session;
+}
+
+export async function connectBrowserBackend(options: BrowserSessionOptions = {}): Promise<BrowserBackendBootstrap> {
+  return bindBrowserBackend(await openBrowserSession(options), options);
+}
+
+export function bindBrowserBackend(initial: BrowserSession, options: BrowserSessionOptions): BrowserBackendBootstrap {
+  let session = initial;
   const listeners = new Set<TransitionListener>();
   let catalogChanged = false;
   const { backendEpoch, backendPhase } = session.catalog;
   const transport = new HttpTransport({
-    baseUrl: location.origin,
+    baseUrl: (options.location ?? window.location).origin,
     auth: {
       mode: 'same-origin-session',
-      view: () => session.view,
-      generation: () => session.generation,
-      csrf: () => session.csrf,
+      session: () => session,
       mutates: methodMutates(session.catalog.methods),
     },
-    fetch: fetcher,
+    fetch: options.fetch,
     expectedCatalogDigest: session.catalog.digest,
     ...(backendPhase ? {
       catalogIdentity: {
@@ -375,13 +373,24 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
       }
       : {}),
   };
+  const connection = askForAgentFrames(createBackendConnection(transport, descriptor, {
+    ...(session.driver === 'daemon' ? {
+      beginTransition: (reason: BackendTransition) => { for (const listener of listeners) listener(reason, true); },
+    } : {}),
+  }));
   return Object.freeze({
-    connection: askForAgentFrames(createBackendConnection(transport, descriptor, {
-      ...(session.driver === 'daemon' ? {
-        beginTransition: (reason: BackendTransition) => { for (const listener of listeners) listener(reason, true); },
-      } : {}),
-    })),
-    session,
+    connection,
+    get session() { return session; },
+    renew(next: BrowserSession) {
+      if (next.driver !== session.driver || next.phase !== session.phase || next.view !== session.view
+        || next.principal.owner !== session.principal.owner || next.principal.node !== session.principal.node
+        || next.principal.actor !== session.principal.actor || next.catalog.backendEpoch !== session.catalog.backendEpoch
+        || next.catalog.backendPhase !== session.catalog.backendPhase || next.catalog.digest !== session.catalog.digest
+        || next.catalog.declarationDigest !== session.catalog.declarationDigest) return false;
+      session = { ...session, generation: next.generation, csrf: next.csrf };
+      reopenSessionStream(connection);
+      return true;
+    },
     subscribeTransition: (listener: TransitionListener) => {
       listeners.add(listener);
       if (catalogChanged) listener('reconnect', false);

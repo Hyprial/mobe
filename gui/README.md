@@ -86,12 +86,12 @@ composition), never in product components, routes or interaction logic.
 | Upstream daemon or Contract Mock | Selected once by the trusted host environment; bearer stays in the host | Not used as product authority |
 | Native desktop shell, packaging, mobile authentication | Separate owner/batch | Separate owner/batch |
 
-The ordinary host mints a per-view browser session from a one-time launch grant.
-The upstream bearer, endpoint and trusted principal stay in the launcher/host;
-the launch grant is scrubbed from the URL before the first request. Reload uses
-an HttpOnly control cookie plus an independent sessionStorage view proof, and a
-refresh rotates the business session, CSRF and transport generation. Fixture
-data, when explicitly selected, is labelled with `FIXTURE · 演示数据`.
+The ordinary host mints a browser view credential and its first session from a
+one-time launch grant. The upstream bearer, endpoint and trusted principal stay
+in the launcher and host. The page removes the grant from the URL before its
+first request. A refresh uses only the view credential in `sessionStorage` and
+issues a session with a new generation and CSRF. Multiple sessions under that
+view can coexist. Explicitly selected fixture data carries the label `FIXTURE · 演示数据`.
 
 ## Commands
 

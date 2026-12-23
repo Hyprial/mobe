@@ -1,5 +1,5 @@
 # Decision record (GUI session host, PR 2b):
-# - The corpus contract/gui-session/gui-session.v1.json is the single source
+# - The corpus contract/gui-session/gui-session.v2.json is the single source
 #   the Node host, the client and this host are compared with. These tests read
 #   it and compare the host's constants, and live responses of the ASGI app, to
 #   it; none of its values is copied here.
@@ -28,7 +28,7 @@ from mobe.gui.host.web import devtools
 from tests.shell.gui.host.support import EPOCH, GRANT, FakeUpstream, catalog_payload, host_config, ready_payload, run_gateway
 
 ROOT = Path(__file__).resolve().parents[4]
-CORPUS: dict[str, Any] = json.loads((ROOT / "contract/gui-session/gui-session.v1.json").read_text())
+CORPUS: dict[str, Any] = json.loads((ROOT / "contract/gui-session/gui-session.v2.json").read_text())
 HOST_SOURCE = ROOT / "src/mobe/gui/host"
 STATIC_ONLY = {(404, "NOT_FOUND")}
 
@@ -57,22 +57,12 @@ def _corpus_pairs() -> set[tuple[int, str]]:
     return {(status, row["code"]) for row in CORPUS["errors"] for status in row["status"]}
 
 
-def test_the_cookie_names_attributes_and_path_equal_the_corpus() -> None:
-    cookies = CORPUS["cookies"]
-    assert session.CONTROL_COOKIE == cookies["control"]["name"]
-    assert session.SESSION_COOKIE == cookies["session"]["name"]
-    assert f"Path={session.COOKIE_PATH}" in cookies["attributes"]
+def test_session_open_never_sets_a_cookie() -> None:
+    async def scenario(gateway: Any) -> None:
+        opened = await gateway.open()
+        assert opened.reply.status == 200 and "set-cookie" not in opened.reply.headers
 
-    async def scenario(gateway: Any) -> list[str]:
-        return (await gateway.open()).reply.headers.get_list("set-cookie")
-
-    for header in run_gateway(scenario):
-        attributes = {part.strip().split("=", 1)[0].lower() for part in header.split(";")[1:]}
-        for required in cookies["attributes"]:
-            assert required.split("=", 1)[0].lower() in attributes
-        for forbidden in cookies["forbiddenAttributes"]:
-            assert forbidden.lower() not in attributes
-        assert "Path=/daemon" in header and "SameSite=Strict" in header
+    run_gateway(scenario)
 
 
 def test_the_limits_and_header_set_equal_the_corpus() -> None:
@@ -90,10 +80,8 @@ def test_the_limits_and_header_set_equal_the_corpus() -> None:
 def test_the_defaults_and_ranges_equal_the_corpus() -> None:
     defaults = CORPUS["hostDefaults"]
     assert config.DEFAULT_LAUNCH_TTL_MS == defaults["launchGrantTtlMilliseconds"]
-    assert session.NEVER_EXPIRES_AT == CORPUS["lifetime"]["expiresAt"]
     assert [config.MIN_DURATION_MS, config.MAX_DURATION_MS] == defaults["ttlMillisecondsRange"]
-    assert config.DEFAULT_MAX_SESSIONS == defaults["maxSessions"]
-    assert [1, 1_024] == defaults["maxSessionsRange"]
+    assert session.MAX_SESSIONS_PER_VIEW == CORPUS["lifetime"]["maxSessionsPerView"]
     assert set(config.LOOPBACK_NAMES) == set(CORPUS["origin"]["loopbackHostnames"])
     assert upstream.DISPATCH_VALUES == tuple(CORPUS["envelope"]["dispatchValues"])
     assert set(config.DRIVERS) == {"daemon", "contract-mock"}
@@ -108,10 +96,9 @@ def test_the_route_paths_and_methods_equal_the_corpus() -> None:
     assert by_id["daemon.catalog"]["path"] == app.REQUEST_PREFIX
     assert by_id["daemon.method"]["path"] == f"{app.REQUEST_PREFIX}/{{method}}"
     assert by_id["daemon.readyz"]["path"] == "/daemon/readyz"
-    assert by_id["session.attach"]["path"] == devtools.ATTACH_PATH
     assert by_id["daemon.openapi"]["path"] == devtools.SCHEMA_PATH
     flagged = {route_id for route_id, route in by_id.items() if route.get("flag") == "devTools"}
-    assert flagged == {"session.attach", "daemon.openapi"}
+    assert flagged == {"daemon.openapi"}
     assert set(by_id) - flagged == {
         "session.open", "session.status", "session.logout", "daemon.readyz", "daemon.catalog", "daemon.method",
         "daemon.other",
@@ -192,7 +179,7 @@ def _validator(name: str) -> jsonschema.Draft202012Validator:
         ("sessionResponse", "sessionResponseBootstrap"),
         ("sessionStatusResponse", "sessionStatusResponse"),
         ("logoutResponse", "logoutResponse"),
-        ("attachResponse", "attachResponse"),
+        ("sessionStatusResponse", "evictedSessionStatusResponse"),
         ("hostError", "hostError"),
     ],
 )
@@ -236,13 +223,12 @@ def test_backend_hint_response_headers_and_session_schema_match_the_corpus(with_
 
 def test_live_session_status_logout_and_failure_responses_validate_against_the_corpus() -> None:
     async def scenario(gateway: Any) -> dict[str, Any]:
-        opened = await gateway.open(headers={"x-mobe-session-contract": "1"})
-        control = next(p for p in opened.cookies.split("; ") if p.startswith("mobe_gui_control="))
+        opened = await gateway.open(headers={"x-mobe-session-contract": "2"})
         status = await gateway.call(
             "/daemon/session/status",
             method="POST",
             body={},
-            headers={"cookie": control, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
         denied = await gateway.call("/daemon/readyz", headers={"origin": "http://evil.example"})
         method_denied = await gateway.call(
@@ -261,7 +247,7 @@ def test_live_session_status_logout_and_failure_responses_validate_against_the_c
 
     live = run_gateway(scenario)
     assert list(_validator("sessionResponse").iter_errors(live["session"])) == []
-    assert live["session"]["sessionContract"] == {"version": 1, "min": 1, "max": 1}
+    assert live["session"]["sessionContract"] == {"version": 2, "min": 2, "max": 2}
     assert list(_validator("sessionStatusResponse").iter_errors(live["status"])) == []
     assert list(_validator("logoutResponse").iter_errors(live["logout"])) == []
     for name in ("denied", "method"):
@@ -305,20 +291,20 @@ def test_live_developer_responses_validate_against_the_corpus() -> None:
 
     async def scenario(gateway: Any) -> dict[str, Any]:
         opened = await gateway.open()
-        attached = await gateway.call(
-            devtools.ATTACH_PATH,
+        refreshed = await gateway.call(
+            app.SESSION_PATH,
             method="POST",
             body={},
-            headers={"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
-        refused = await gateway.call(devtools.ATTACH_PATH, method="POST", body={})
+        refused = await gateway.call(app.SESSION_PATH, method="POST", body={})
         health = await gateway.call(app.HEALTH_PATH)
-        return {"session": opened.session, "attach": attached.json, "refused": refused.json, "health": health.json}
+        return {"session": opened.session, "refreshed": refreshed.json, "refused": refused.json, "health": health.json}
 
     live = run_gateway(scenario, dev_tools=devtools.DevTools(docs=docs))
     assert list(_validator("sessionResponse").iter_errors(live["session"])) == []
     assert live["session"]["devTools"] == {"apiDocs": True}
-    assert list(_validator("attachResponse").iter_errors(live["attach"])) == []
+    assert list(_validator("sessionResponse").iter_errors(live["refreshed"])) == []
     assert list(_validator("hostError").iter_errors(live["refused"])) == []
     assert set(CORPUS["static"]["healthz"]["requiredFields"]) <= set(live["health"])
     assert live["health"]["devTools"] is True

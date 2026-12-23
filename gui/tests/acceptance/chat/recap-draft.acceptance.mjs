@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chatPage, launchBrowser, openChatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
+import { chatPage, evictGuiSession, launchBrowser, openChatPage, openTargetChat, recentConversation, returnToForeground } from '../support/browser.mjs';
 import { startActualGui, stopChild } from '../support/cli.mjs';
 import { ipcCall, startRealDaemon } from '../support/daemon.mjs';
 import { OWNER, prepareRoot, withRoot } from '../support/home.mjs';
@@ -33,7 +33,10 @@ async function checkDrafts(width) {
         const method = request.url().split('/').pop();
         if (method === 'message.send' || method === 'conversations.post') writes.push(method);
       });
+      const isHandshake = response => response.url() === `${gui.origin}/daemon/session` && response.ok();
+      const opened = page.waitForResponse(isHandshake);
       await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
+      const initial = await (await opened).json();
       await page.locator('.app-frame').waitFor();
       if (width > 390) await openChatPage(page);
       const chat = chatPage(page);
@@ -90,6 +93,14 @@ async function checkDrafts(width) {
       await compose('单聊备忘', 'design, one');
       await openGroup();
       await compose('群聊备忘', 'release, two');
+      const original = await text.elementHandle();
+      await evictGuiSession(page, gui.origin, initial);
+      const refreshed = page.waitForResponse(isHandshake);
+      await returnToForeground(page);
+      assert.notEqual((await (await refreshed).json()).generation, initial.generation);
+      assert.equal(await original.evaluate(node => node.isConnected), true, 'the active composer was not remounted');
+      assert.equal(await text.inputValue(), '群聊备忘');
+      assert.equal(await tags.inputValue(), 'release, two');
       await back();
       await openTargetChat(page, names[0]);
       assert.deepEqual(writes, []);
@@ -107,5 +118,5 @@ async function checkDrafts(width) {
 }
 
 for (const width of [1440, 390]) {
-  test(`direct and group drafts keep their own recap mode and tags at ${width}px`, { timeout: 120_000 }, () => checkDrafts(width));
+  test(`direct and group drafts survive same-tab eviction at ${width}px`, { timeout: 120_000 }, () => checkDrafts(width));
 }
