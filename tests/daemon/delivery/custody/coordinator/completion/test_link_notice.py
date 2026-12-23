@@ -67,9 +67,10 @@ def _shut(coordinator: DeliveryCustodyCoordinator, transport: _NoticeTransport) 
 def _restart(coordinator: DeliveryCustodyCoordinator) -> None:
     """Crash the actor and wait for its supervised restart, which has no custody budget."""
 
+    generation = coordinator.generation + 1
     assert coordinator._cell.tell(object()).value == "accepted"
     _wait_until(
-        lambda: coordinator._cell.snapshot().state is ActorState.RUNNING and coordinator._cell.snapshot().generation == 2,
+        lambda: coordinator._cell.snapshot().state is ActorState.RUNNING and coordinator._cell.snapshot().generation == generation,
         timeout=_UNBUDGETED_RESTART_WAIT_SECONDS,
     )
 

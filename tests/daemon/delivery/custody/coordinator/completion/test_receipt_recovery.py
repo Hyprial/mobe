@@ -291,6 +291,33 @@ def test_restart_pending_keeps_notice_until_reassociation(bench):
     assert bench.applied("notice") == ["m0"]
 
 
+def test_reassociation_retries_after_another_restart(bench):
+    generations = []
+    entered, resume = Event(), Event()
+
+    def pause_first_reassociation(_cell, command):
+        if isinstance(command, ReassociateIoCompletion):
+            generations.append(command.generation)
+            if command.generation == 2:
+                entered.set()
+                assert resume.wait(2.0)
+        return None
+
+    bench.host.intercept_tell(pause_first_reassociation)
+    bench.submit("notice", 0)
+    _restart(bench.coordinator)
+    try:
+        bench.transport.release.set()
+        assert entered.wait(1.0)
+        _restart(bench.coordinator)
+        assert bench.applied("notice") == []
+    finally:
+        resume.set()
+    assert bench.coordinator.drain(1.0).complete
+    assert generations == [2, 3]
+    assert bench.applied("notice") == ["m0"]
+
+
 def test_quarantined_notice_applies_once_after_reset(bench):
     bench.submit("notice", 0)
     cell = bench.coordinator._cell
