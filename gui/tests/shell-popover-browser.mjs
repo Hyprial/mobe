@@ -138,6 +138,47 @@ test('the bell count sits on the top right corner of the bell without covering i
   assert.deepEqual(wrong, {});
 });
 
+test('the feed button centres its icon with its text and keeps the standard gap', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  const cases = { 'onboarding.status': 'first-run-recorded', 'notifications.list': 'three-kinds', 'org.list': 'multi-org-with-sub-org' };
+  const shots = process.env.MOBE_FEED_SHOTS;
+  const wrong = {};
+  for (const colorScheme of ['light', 'dark']) {
+    for (const width of [1440, 390, 320]) {
+      await withContractMockView({ cases }, async view => {
+        const page = await browser.newPage({ colorScheme, viewport: { width, height: 800 }, deviceScaleFactor: 2 });
+        page.setDefaultTimeout(8000);
+        await page.goto(view.launchUrl());
+        const feed = page.locator('.app-sidebar__feed');
+        await feed.locator('.app-sidebar__count').waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        for (const count of ['1', '99+']) {
+          const place = await feed.evaluate((el, text) => {
+            const badge = el.querySelector('.app-sidebar__count');
+            badge.textContent = text;
+            const box = el.getBoundingClientRect(), icon = el.querySelector('svg').getBoundingClientRect(), c = badge.getBoundingClientRect();
+            const label = [...el.querySelectorAll('span[aria-hidden="true"]')].find(node => node.textContent === '动态').getBoundingClientRect();
+            return {
+              gap: Math.round(label.left - icon.right), offset: Math.abs(icon.top + icon.height / 2 - label.top - label.height / 2),
+              start: icon.left - box.left, clear: c.left - label.right, end: box.right - c.right,
+              overflow: document.documentElement.scrollWidth - innerWidth,
+            };
+          }, count);
+          const name = `${colorScheme}-${width}-${count.replace('+', 'plus')}`;
+          if (shots) {
+            const box = await feed.boundingBox();
+            await page.screenshot({ path: `${shots}/${name}.png`, clip: { x: Math.max(0, box.x - 60), y: box.y - 20, width: 260, height: 76 } });
+          }
+          if (place.gap !== 4 || place.offset > 1 || Math.round(Math.min(place.start, place.clear, place.end)) < 4 || place.overflow !== 0) wrong[name] = place;
+        }
+        await page.close();
+      });
+    }
+  }
+  assert.deepEqual(wrong, {});
+});
+
 async function switcherColumns(list) {
   await document.fonts.ready;
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
