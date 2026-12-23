@@ -138,7 +138,8 @@ def test_stable_os_id_preserves_public_device_identity_and_clone_guard(tmp_path,
     from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
     import mobe.core.edge.adapters.transport.network.tailcat.keys as keys
     from mobe.identity import device_key_path, read_machine_binding
-    import mobe.core.domain.cells.kinds.user.device.machine_binding as binding
+    from mobe.kernel.impl.manysys.fs import account
+    from mobe.kernel.impl.manysys.fs.account import MachineIdentifier, MachineIdentityStatus
 
     helper = load_helper()
     path = tmp_path / "machine-id"
@@ -153,7 +154,13 @@ def test_stable_os_id_preserves_public_device_identity_and_clone_guard(tmp_path,
         return {"serverPublic": f"nodekey:server-{len(calls)}", "clientPublic": f"nodekey:client-{len(calls)}"}
 
     monkeypatch.setattr(keys, "_run_genkey", genkey)
-    monkeypatch.setattr(binding, "_machine_identifier", lambda: ("linux-machine-id", helper.ensure_machine_id(path)))
+    monkeypatch.setattr(
+        account,
+        "host_machine_identifier",
+        lambda: MachineIdentifier(
+            MachineIdentityStatus.KNOWN, "linux-machine-id", helper.ensure_machine_id(path)
+        ),
+    )
     home = tmp_path / "home"
     first = ensure_device_key(home, owner="e2e", device_id="node-a", environ={})
     second = ensure_device_key(home, owner="e2e", device_id="node-a", environ={})

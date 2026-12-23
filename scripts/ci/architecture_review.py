@@ -74,6 +74,9 @@ ATTEMPTS = 2
 ROOT = Path(__file__).resolve().parents[2]
 GENERATED_REGISTRY = 'scripts/ci/architecture-review-generated.json'
 GENERATED_STEP = 'Verify generated architecture review inputs'
+OMITTED_GENERATED_LIMIT = 8_000
+OMITTED_GENERATED_NOTICE = ('The gate reproduced the files in omitted_generated.files exactly, '
+                            'so do not flag those files as missing from changes or files.')
 GATE_WORKFLOW = actor_check.GATE_WORKFLOW
 REPRODUCTION_INPUTS = (GATE_WORKFLOW, GENERATED_REGISTRY, 'scripts/ci/architecture_review.py')
 REGENERATE = {
@@ -373,14 +376,14 @@ def validate(report, finish):
     return report
 
 
-def ask(policy, content):
+def ask(policy, content, *, prompt=PROMPT):
     key = os.getenv('DEEPSEEK_API_KEY')
     if not key:
         raise ValueError('DEEPSEEK_API_KEY is unavailable to this repository')
     payload = {'model': os.getenv('DEEPSEEK_MODEL') or 'deepseek-flash',
                'response_format': {'type': 'json_object'}, 'max_tokens': MAX_TOKENS,
                'thinking': {'type': 'enabled'},
-               'messages': [{'role': 'system', 'content': PROMPT + '\n' + policy},
+               'messages': [{'role': 'system', 'content': prompt + '\n' + policy},
                             {'role': 'user', 'content': content}]}
     req = Request('https://api.deepseek.com/chat/completions', data=json.dumps(payload).encode(),
                   headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
@@ -476,12 +479,16 @@ def section_required(files, body):
             '/architecture-review replay' in (body or ''))
 
 
+def file_metadata(file):
+    return {'path': file['filename'], 'status': file['status'], 'additions': file['additions'],
+            'deletions': file['deletions']}
+
+
 def declared_files(handwritten, reviewed):
     sizes = {}
     for path, patch in reviewed:
         sizes[path] = sizes.get(path, 0) + len(json.dumps(patch, ensure_ascii=False))
-    return [{'path': file['filename'], 'status': file['status'], 'additions': file['additions'],
-             'deletions': file['deletions'], 'patch_size': sizes.get(file['filename'], 0)} for file in handwritten]
+    return [file_metadata(file) | {'patch_size': sizes.get(file['filename'], 0)} for file in handwritten]
 
 
 def replay_declaration(body):
@@ -576,6 +583,16 @@ def report_for(pull, files):
         content |= {'review': DECLARED_REVIEW, 'files': declared_files(handwritten, reviewed)}
     else:
         content['changes'] = changes
+    separators = (',', ':') if replay else None
+    if generated:
+        omitted = {'notice': OMITTED_GENERATED_NOTICE,
+                   'files': [file_metadata(file) for file in files if file['filename'] in outputs]}
+        size = len(json.dumps(omitted, ensure_ascii=False, separators=separators))
+        if size > OMITTED_GENERATED_LIMIT:
+            return {'status': 'incomplete',
+                    'summary': 'The omitted generated file list exceeds model input capacity. Arrange a manual review.',
+                    'findings': [f'Omitted generated file metadata has {size} serialized characters']}
+        content['omitted_generated'] = omitted
     if replay:
         summary = replay['summary']
         summary['residual_paths'] = sorted(set(summary['residual_paths']) |
@@ -590,7 +607,10 @@ def report_for(pull, files):
         policy = '\n'.join(path + '\n' + api(f'contents/{path}?ref={base["sha"]}', raw=True) for path in DOCS)
     else:
         policy = '\n'.join(path + '\n' + (ROOT / path).read_text(encoding='utf-8') for path in DOCS)
-    return ask(policy, json.dumps(content, ensure_ascii=False, separators=(',', ':') if replay else None))
+    serialized = json.dumps(content, ensure_ascii=False, separators=separators)
+    if generated:
+        return ask(policy, serialized, prompt=f'{PROMPT}\n{OMITTED_GENERATED_NOTICE}')
+    return ask(policy, serialized)
 
 
 def main():

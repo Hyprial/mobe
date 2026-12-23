@@ -129,7 +129,7 @@ def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path) -> 
         ]
 
         with pytest.raises(DaemonRequestError) as rejected:
-            _daemon_for(peer)._handle_orgfs(
+            _daemon_for(peer).dispatch_orgfs(
                 "orgfs.read",
                 {
                     "spaceId": space.space_id,
@@ -167,7 +167,7 @@ def test_blob_wait_actively_fetches_when_bytes_arrive(tmp_path) -> None:
             0.4, _start_blob_handler, args=(owner,)
         )
         timer.start()
-        result = _daemon_for(peer)._handle_orgfs(
+        result = _daemon_for(peer).dispatch_orgfs(
             "orgfs.read",
             {
                 "spaceId": space.space_id,
@@ -199,7 +199,7 @@ def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path) -> None:
         owner_path.write_bytes(b"x" * len(content))
 
         with pytest.raises(DaemonRequestError) as supplier_rejected:
-            _daemon_for(peer)._handle_orgfs(
+            _daemon_for(peer).dispatch_orgfs(
                 "orgfs.read",
                 {
                     "spaceId": space.space_id,
@@ -214,7 +214,7 @@ def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path) -> None:
         # destination from the received bytes, so corrupt data cannot occupy
         # the entry's expected content address even if fetch checks disappear.
         owner_path.write_bytes(content)
-        fetched = _daemon_for(peer)._handle_orgfs(
+        fetched = _daemon_for(peer).dispatch_orgfs(
             "orgfs.read",
             {
                 "spaceId": space.space_id,
@@ -226,7 +226,7 @@ def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path) -> None:
 
         peer.blobs._path(node.blob_hash).write_bytes(b"z" * len(content))
         with pytest.raises(DaemonRequestError) as local_rejected:
-            _daemon_for(peer)._handle_orgfs(
+            _daemon_for(peer).dispatch_orgfs(
                 "orgfs.read",
                 {
                     "spaceId": space.space_id,

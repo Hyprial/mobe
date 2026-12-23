@@ -108,8 +108,8 @@ class SyncBlobMixin:
         store = self.blob_store
         if store is None:
             return None
-        digest = store.put(self.space_id, update, reason=SYNC_BLOB_REASON)
-        with self._worker_lock:
+        with self._temporary_blob_lock:
+            digest = store.put(self.space_id, update, reason=SYNC_BLOB_REASON)
             self._temporary_blobs[digest] = time.monotonic() + SYNC_BLOB_TTL_SECONDS
         return digest
 
@@ -117,16 +117,19 @@ class SyncBlobMixin:
         store = self.blob_store
         if store is None:
             return
-        with self._worker_lock:
-            expired = [digest for digest, until in self._temporary_blobs.items() if until <= now]
+        with self._temporary_blob_lock:
+            expired = tuple(digest for digest, until in self._temporary_blobs.items() if until <= now)
+            if not expired:
+                return
+            try:
+                store.queue_reclaims(self.space_id, expired, SYNC_BLOB_REASON)
+            except Exception as exc:
+                self._log("warn", "orgfs.sync.blob-expire-failed", count=len(expired), reason=type(exc).__name__)
+                return
             for digest in expired:
                 del self._temporary_blobs[digest]
-        for digest in expired:
-            try:
-                store.unpin(self.space_id, digest, SYNC_BLOB_REASON)
-                store.delete_if_unreferenced(digest)
-            except Exception as exc:  # noqa: BLE001 - expiry is retried by nothing; log only
-                self._log("warn", "orgfs.sync.blob-expire-failed", digest=digest, detail=str(exc))
+        if self._retry_blob_reclaims is not None:
+            self._retry_blob_reclaims()
 
     def fetch_blob(self, holder: str, digest: str, *, size_hint: int | None = None) -> bytes:
         """Fetch one blob through the blob channel and verify its sha256."""

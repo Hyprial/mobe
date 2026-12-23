@@ -24,13 +24,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mobe.identity import (
-    IdentityRecordError,
-    UserKey,
-    machine_fingerprint,
-    read_onboarding_subject,
-)
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, machine_identity, MachineIdentity
+from mobe.identity import IdentityRecordError, UserKey, read_onboarding_subject
 
 __all__ = ["ensure_login_user_key"]
 
@@ -40,7 +35,11 @@ def _unavailable(code: str) -> dict[str, str]:
 
 
 def ensure_login_user_key(
-    home: Path, state_dir: Path, owner: str, device: Any
+    home: Path,
+    state_dir: Path,
+    owner: str,
+    device: Any,
+    identity: MachineIdentity | None = None,
 ) -> dict[str, str]:
     """Create or confirm the local user key for ``owner`` and ``device``.
 
@@ -68,7 +67,7 @@ def ensure_login_user_key(
             owner=owner,
             subject=subject.user_id,
             device_uid=device_uid,
-            fingerprint=machine_fingerprint(),
+            identity=identity if identity is not None else machine_identity(),
         )
         result = store.ensure()
     except UserKey.Error as error:

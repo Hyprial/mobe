@@ -136,7 +136,7 @@ class _WiringServicesMixin:
 
         return operate(self, action, params)
 
-    def _ipc_top_inspect(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def inspect_top_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         from mobe.core.app.operations.top import inspect_snapshot
 
         return inspect_snapshot(snapshot)
@@ -177,7 +177,15 @@ class _WiringServicesMixin:
 
         result = local_device_state(self, params)
         if refresh_after_write and (endpoint := getattr(self, "_owner_device_endpoint", None)):
-            endpoint.restore_selected()
+            try:
+                endpoint.restore_selected()
+            except Exception as error:
+                from mobe.kernel import ipc_errors
+
+                raise ipc_errors.SubmitOutcomeUnknownError(
+                    "the device write was saved; read the device state before writing again",
+                    {"commitState": "saved"},
+                ) from error
         return result
 
     def _start_owner_device_endpoint(self, session, keys):

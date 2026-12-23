@@ -95,7 +95,14 @@ def test_tailcat_generator_rebuilds_the_missing_corpus(tmp_path):
     shutil.copyfile(ROOT / source, script)
     command = [sys.executable, '-I', str(script)]
     subprocess.run([*command, '--write'], cwd=tmp_path, check=True)
-    assert (tmp_path / output).read_bytes() == (ROOT / output).read_bytes()
+    generated = (tmp_path / output).read_bytes()
+    assert generated == (ROOT / output).read_bytes()
+    assert b'org-admission-' not in generated
+    roster, = (
+        row for row in map(json.loads, generated.splitlines())
+        if row['op'] == 'dm-roster' and row.get('requestId') == 'roster'
+    )
+    assert roster['params'] == {'tailnetId': 'org-space'}
     subprocess.run(command, cwd=tmp_path, check=True)
     (tmp_path / output).write_bytes(b'{}\n')
     assert subprocess.run(command, cwd=tmp_path).returncode == 1
@@ -119,7 +126,7 @@ def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, v
     pull = {'base': {'ref': 'dev', 'sha': BASE}, 'head': {'sha': HEAD}, 'number': 1, 'title': 'Prune', 'body': ''}
     seen = []
 
-    def ask(_policy, content):
+    def ask(_policy, content, **_):
         payload = json.loads(content)
         if 'changes' in payload:
             seen.append((None, [json.loads(change)[1] for change in payload['changes']]))

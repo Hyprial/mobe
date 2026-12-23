@@ -54,6 +54,23 @@ def test_refresh_pid_ignores_unknown_processes_and_known_pids(tmp_path) -> None:
     assert row["marker"] == "origin"
 
 
+def test_refresh_active_pid_replaces_a_reconnecting_child(tmp_path) -> None:
+    registry = OrphanProcessRegistry(
+        tmp_path / "orphan-processes.json", identity_reader=lambda _pid: None
+    )
+    process = SimpleNamespace(running=True, pid=111)
+    registry.observe_start("pi:worker", process, pid=111, marker="birth:111")
+
+    registry.refresh_active_pid(
+        "pi:worker", process, pid=222, marker="birth:222"
+    )
+    registry.observe_stop("pi:worker", process, pid=None, marker=None)
+
+    [row] = registry.status()
+    assert row["pid"] == 222
+    assert row["marker"] == "birth:222"
+
+
 def test_authority_refresh_pid_end_to_end(tmp_path, actor_host) -> None:
     """The production composition (Authority lane) must backfill too.
 
@@ -75,4 +92,25 @@ def test_authority_refresh_pid_end_to_end(tmp_path, actor_host) -> None:
     [row] = authority.status()
     assert row["pid"] == 4242
     assert row["marker"] == "m"
+    assert authority.close(5.0)
+
+
+def test_authority_refresh_active_pid_replaces_a_reconnecting_child(
+    tmp_path, actor_host
+) -> None:
+    from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+
+    authority = OrphanProcessAuthority(
+        tmp_path / "orphan-processes.json", identity_reader=lambda _pid: None, actor_host=actor_host
+    )
+    process = SimpleNamespace(running=True, pid=111)
+    authority.observe_start("pi:worker", process, pid=111, marker="birth:111")
+    authority.refresh_active_pid(
+        "pi:worker", process, pid=222, marker="birth:222"
+    )
+    authority.observe_stop("pi:worker", process, pid=None, marker=None)
+
+    [row] = authority.status()
+    assert row["pid"] == 222
+    assert row["marker"] == "birth:222"
     assert authority.close(5.0)

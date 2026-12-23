@@ -38,6 +38,7 @@ from mobe.core.edge.api.request_catalog.registry import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.gui.request.request_http.catalog import build_view
+from tests.support.application_port.organization import FakeOrgPort
 
 PING = {
     "version": "test",
@@ -105,13 +106,14 @@ def _accepts(schema: Any, value: Any) -> bool:
     return not list(Draft202012Validator(schema).iter_errors(value))
 
 
-class _FetchApp:
+class _FetchApp(FakeOrgPort):
     def __init__(self, result: Any = None, error: BaseException | None = None) -> None:
         self.result = _ORG_FETCH_MESH if result is None else result
         self.error = error
         self.calls: list[dict[str, Any]] = []
+        self.fetch_org_context = self._fetch
 
-    def _ipc_org_fetch(self, params: dict[str, Any]) -> Any:
+    def _fetch(self, params: dict[str, Any]) -> Any:
         self.calls.append(dict(params))
         if self.error is not None:
             raise self.error
@@ -313,7 +315,7 @@ def test_org_fetch_handler_forwards_to_the_real_app_entry() -> None:
 
 def test_org_fetch_reports_not_ready_when_the_app_has_no_entry() -> None:
     with pytest.raises(DaemonRequestError) as raised:
-        METHOD_REGISTRY.invoke(object(), "org.fetch", {})
+        METHOD_REGISTRY.invoke(FakeOrgPort(), "org.fetch", {})
     assert raised.value.code == ipc_errors.DAEMON_NOT_READY
 
 

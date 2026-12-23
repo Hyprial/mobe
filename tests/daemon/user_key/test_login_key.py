@@ -14,10 +14,13 @@ from uuid import UUID
 
 import pytest
 
-from mobe.core.app.user_key.ipc import compose
+import mobe.core.app.user_key.ipc as ipc_module
+from mobe.core.app.user_key.ipc import compose, signer_for
 from mobe.core.app.user_key.login_key import ensure_login_user_key
+from mobe.kernel import atomic_json_write, ipc_errors, MachineIdentity
 from mobe.identity import DeviceRecord, write_device_record
-from mobe.kernel import atomic_json_write, ipc_errors
+from mobe.kernel.impl.manysys.fs import account
+from mobe.kernel.impl.manysys.fs.account import MachineIdentifier, MachineIdentityStatus
 
 OWNER = "alice@test.invalid"
 UID = UUID("12345678-1234-4234-8234-123456789abc").hex
@@ -67,6 +70,113 @@ def test_the_daemon_creates_the_key_and_answers_secret_free(tmp_path):
     assert record["privateKey"] not in json.dumps(answer)
     assert ensure_login_user_key(home, state, OWNER, device) == answer
     assert json.loads(path.read_text())["keyId"] == record["keyId"]
+
+
+def test_one_operation_uses_one_unreadable_machine_reading(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+):
+    home, device = _home(tmp_path)
+    state = tmp_path / "state"
+    readings = [
+        MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None),
+        MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine"),
+    ]
+    calls = 0
+
+    def read_identity():
+        nonlocal calls
+        calls += 1
+        return readings.pop(0)
+
+    monkeypatch.setattr(account, "host_machine_identifier", read_identity)
+
+    result = ensure_login_user_key(home, state, OWNER, device)
+
+    assert result["state"] == "unavailable"
+    assert calls == 1
+    assert _keys(state) == []
+
+
+def test_unreadable_identity_does_not_create_or_rewrite_user_key(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+):
+    home, device = _home(tmp_path)
+    state = tmp_path / "state"
+    machine = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    monkeypatch.setattr(account, "host_machine_identifier", lambda: machine)
+
+    assert ensure_login_user_key(home, state, OWNER, device)["state"] == "unavailable"
+    assert _keys(state) == []
+
+
+def test_absent_fallback_changes_keep_key_without_history_file(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+):
+    home, device = _home(tmp_path)
+    state = tmp_path / "state"
+    reading = {"value": "fallback-a"}
+
+    def identity():
+        return MachineIdentifier(MachineIdentityStatus.ABSENT, "fallback-host-node", reading["value"])
+
+    monkeypatch.setattr(account, "host_machine_identifier", identity)
+    monkeypatch.setattr(account, "fallback_host_machine_identifier", lambda: reading["value"])
+    ensure_login_user_key(home, state, OWNER, device)
+    path, = _keys(state)
+    original = path.read_bytes()
+
+    reading["value"] = "fallback-b"
+    ensure_login_user_key(home, state, OWNER, device)
+
+    assert path.read_bytes() == original
+
+
+def test_known_identity_upgrades_current_host_fallback_without_new_key(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+):
+    home, device = _home(tmp_path)
+    state = tmp_path / "state"
+    monkeypatch.setattr(
+        account,
+        "host_machine_identifier",
+        lambda: MachineIdentifier(MachineIdentityStatus.ABSENT, "fallback-host-node", "fallback-a"),
+    )
+    monkeypatch.setattr(account, "fallback_host_machine_identifier", lambda: "fallback-a")
+    ensure_login_user_key(home, state, OWNER, device)
+    path, = _keys(state)
+    original = json.loads(path.read_text())
+
+    monkeypatch.setattr(
+        account,
+        "host_machine_identifier",
+        lambda: MachineIdentifier(MachineIdentityStatus.KNOWN, "linux-machine-id", "known"),
+    )
+    ensure_login_user_key(home, state, OWNER, device)
+    upgraded = json.loads(path.read_text())
+
+    assert upgraded["keyId"] == original["keyId"]
+    assert upgraded["machineFingerprint"] != original["machineFingerprint"]
+
+
+def test_signer_recomposes_after_unreadable_identity_recovers(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+):
+    home, _device = _home(tmp_path)
+    state = tmp_path / "state"
+    machine = MachineIdentifier(MachineIdentityStatus.UNREADABLE, "test", None)
+    known = MachineIdentifier(MachineIdentityStatus.KNOWN, "test", "machine")
+    current = [machine]
+    monkeypatch.setattr(account, "host_machine_identifier", lambda: current[0])
+    monkeypatch.setattr(ipc_module, "machine_identity", lambda: MachineIdentity("unreadable", "test", None))
+    app = SimpleNamespace(mobe_home=home, state_dir=state, owner=OWNER)
+    first = compose(app)
+
+    current[0] = known
+    monkeypatch.setattr(ipc_module, "machine_identity", lambda: MachineIdentity("known", "test", "a" * 64))
+    second = signer_for(app)
+
+    assert second is not first
+    assert second.store.fingerprint == "a" * 64
 
 
 def test_a_missing_prerequisite_never_mints_a_substitute(tmp_path):

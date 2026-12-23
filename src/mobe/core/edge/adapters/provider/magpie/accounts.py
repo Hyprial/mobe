@@ -547,8 +547,9 @@ class MagpieAccounts:
         if self._policy.protected(provider):
             raise ModelProviderError("managed_provider")
 
-    def _catalog(self, provider=None):
-        return self._project(self._management.request("providers"), provider)
+    def _catalog(self, provider=None, *, connect_only=False):
+        state = self._management.request("providers", connect_only=connect_only)
+        return self._project(state, provider)
 
     @staticmethod
     def _project_rows(state, provider=None):
@@ -591,10 +592,10 @@ class MagpieAccounts:
         providers, agents, _ = cls._project_rows(state, provider)
         return providers, agents
 
-    def model_choices(self, harness):
+    def model_choices(self, harness, *, connect_only=False):
         if harness not in ("pi", "claude", "codex", "jev"):
             raise ModelProviderError("invalid_target")
-        session = self._management.open_session()
+        session = self._management.open_session(connect_only=connect_only)
         state = session.request("providers")
         dropped = []
         available = _selection_rows(state, dropped)
@@ -604,10 +605,10 @@ class MagpieAccounts:
             models = _chat_choices(state, available, session.visible_models, dropped)
         return {"models": models, **({"partial": True} if dropped else {})}
 
-    def catalog(self, *, include_directory=False):
+    def catalog(self, *, include_directory=False, connect_only=False):
         with self._policy.guard():
             self._policy.require_readable()
-            session = self._management.open_session()
+            session = self._management.open_session(connect_only=connect_only)
             state = session.request("providers")
             switch_supported = _supports_switches(session.version)
             providers, agents, raw_rows = self._project_rows(state)
@@ -824,8 +825,8 @@ class MagpieAccounts:
                 raise ModelProviderError("outcome_unknown")
             return _target_result(provider, scope, observed_after, keyId)
 
-    def list_accounts(self, provider=None):
-        rows, _ = self._catalog(provider)
+    def list_accounts(self, provider=None, *, connect_only=False):
+        rows, _ = self._catalog(provider, connect_only=connect_only)
         return {"providers": list(rows.values())}
 
     def import_key(self, provider, secret, *, new=False):

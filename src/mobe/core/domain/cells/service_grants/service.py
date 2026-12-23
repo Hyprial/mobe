@@ -82,6 +82,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import time
 from _thread import LockType
@@ -145,7 +146,14 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _translate_orgfs_error(error: OrgFsError, *, context: str) -> DaemonRequestError:
+def _translate_orgfs_error(
+    error: OrgFsError, *, context: str, allow_unknown: bool = False
+) -> DaemonRequestError:
+    if error.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN and allow_unknown:
+        return ipc_errors.SubmitOutcomeUnknownError(
+            "the write may or may not be saved; read the service grant before writing again",
+            {"commitState": str(error.details.get("commitState") or "unknown")},
+        )
     if error.code in {"not-a-member", "not-owner", "protected-path"}:
         return DaemonRequestError(
             ipc_errors.SERVICE_NOT_AUTHORIZED,
@@ -166,6 +174,17 @@ def _translate_orgfs_error(error: OrgFsError, *, context: str) -> DaemonRequestE
         ipc_errors.SERVICE_UNAVAILABLE,
         f"org directory unavailable while attempting to {context}",
     )
+
+
+@contextmanager
+def _after_grant_write() -> Iterator[None]:
+    try:
+        yield
+    except Exception as error:
+        raise ipc_errors.SubmitOutcomeUnknownError(
+            "the service grant was saved; read the grant state before writing again",
+            {"commitState": "saved"},
+        ) from error
 
 
 def _parse_credential_ref(credential: object) -> tuple[str, str | None]:
@@ -476,29 +495,32 @@ class ServiceGrantService:
             try:
                 self._store.put_service_grant(org, self._owner, grant_id, grant.as_record())
             except OrgFsError as error:
-                raise _translate_orgfs_error(error, context="write service grant") from None
+                raise _translate_orgfs_error(
+                    error, context="write service grant", allow_unknown=True
+                ) from None
 
-        stored = StoredServiceGrant(org=org, grantor=self._owner, grant=grant)
-        self._emit(
-            "info",
-            CREATED_EVENT if current is None else UPDATED_EVENT,
-            org=org,
-            grantId=grant_id,
-            grantor=self._owner,
-            serviceDeviceId=self._local_device_id,
-            port=port,
-            recipient=(
-                ALL_MEMBERS
-                if isinstance(recipient, str)
-                else f"{recipient.owner}/{recipient.device_id}"
-            ),
-            hasCredential=sealed_credential is not None,
-            expiresAtMs=expires_at_ms,
-        )
-        return {
-            "grant": grant_view(stored, now_ms=now, effective=is_grant_effective(grant, now_ms=now)),
-            "updated": current is not None,
-        }
+        with _after_grant_write():
+            stored = StoredServiceGrant(org=org, grantor=self._owner, grant=grant)
+            self._emit(
+                "info",
+                CREATED_EVENT if current is None else UPDATED_EVENT,
+                org=org,
+                grantId=grant_id,
+                grantor=self._owner,
+                serviceDeviceId=self._local_device_id,
+                port=port,
+                recipient=(
+                    ALL_MEMBERS
+                    if isinstance(recipient, str)
+                    else f"{recipient.owner}/{recipient.device_id}"
+                ),
+                hasCredential=sealed_credential is not None,
+                expiresAtMs=expires_at_ms,
+            )
+            return {
+                "grant": grant_view(stored, now_ms=now, effective=is_grant_effective(grant, now_ms=now)),
+                "updated": current is not None,
+            }
 
     def _current(
         self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int],
@@ -533,6 +555,15 @@ class ServiceGrantService:
                 "renewing an existing grant still works; "
                 "revoke grants you no longer use; they are deleted 7 days later",
             )
+
+    def _clean_after_revoke(self, org: str) -> None:
+        """The revocation is saved, so no cleanup failure may replace its answer."""
+
+        try:
+            self._clean(org, self._now_ms())
+        except Exception as error:  # noqa: BLE001 - cleanup never changes the write answer
+            with contextlib.suppress(Exception):
+                self._cleanup_failed(org, None, error)
 
     def _clean(self, org: str, now: int, *, grantor: tuple[str, str, int] | None = None) -> None:
         """Delete long-dead documents; an implicit cleanup must still match the initiating grantor."""
@@ -593,7 +624,7 @@ class ServiceGrantService:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from None
         with self._writing():
             result = self._revoke(org, grant_id)
-            self._clean(org, self._now_ms())
+            self._clean_after_revoke(org)
             return result
 
     def _revoke(self, org: str, grant_id: str, *, grantor: tuple[str, str, int] | None = None) -> dict[str, Any]:
@@ -643,18 +674,21 @@ class ServiceGrantService:
                 org, self._owner, grant_id, revoked_grant.as_record()
             )
         except OrgFsError as error:
-            raise _translate_orgfs_error(error, context="revoke service grant") from None
+            raise _translate_orgfs_error(
+                error, context="revoke service grant", allow_unknown=True
+            ) from None
 
-        self._emit(
-            "info",
-            "service.grant.revoked",
-            org=org,
-            grantId=grant_id,
-            grantor=self._owner,
-            revokedAtMs=now,
-            tombstone=existing is None,
-        )
-        return {"grantId": grant_id, "revoked": True}
+        with _after_grant_write():
+            self._emit(
+                "info",
+                "service.grant.revoked",
+                org=org,
+                grantId=grant_id,
+                grantor=self._owner,
+                revokedAtMs=now,
+                tombstone=existing is None,
+            )
+            return {"grantId": grant_id, "revoked": True}
 
     def revoke_all_for_port(self, port: int) -> dict[str, Any]:
         """Revoke every effective grant this device issued for ``port``, in every org.

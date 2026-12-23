@@ -7,11 +7,24 @@ from typing import Any
 
 from mobe.core.app.application.messaging.inbox_surface.history import conversation_authority
 from mobe.core.runtime.ports import StorageError
-from mobe.kernel import ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .service import FeedService
 
 JsonObject = dict[str, Any]
+
+
+def _write_refused(error: Exception, unavailable: DaemonRequestError) -> DaemonRequestError:
+    state = getattr(error, "commit_state", None)
+    if state is None and isinstance(error, StorageError) and error.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN:
+        state = error.details.get("commitState") or "unknown"
+    if state is None:
+        return unavailable
+    return ipc_errors.SubmitOutcomeUnknownError(
+        "the feed write may or may not be saved; read the block state before writing again",
+        {"commitState": str(state)},
+    )
+
 
 _METHOD_MAP = {
     "feed.blocks.list": "list_feed",
@@ -24,6 +37,7 @@ _METHOD_MAP = {
     "feed.blocks.replies.list": "list_replies",
     "feed.blocks.ref.resolve": "resolve_ref",
 }
+_WRITE_METHODS = frozenset({"feed.blocks.like.set", "feed.blocks.save.set", "feed.blocks.read"})
 
 
 def feed_service_for(app: Any) -> FeedService:
@@ -69,7 +83,10 @@ def feed_dispatch(
             dict(params), trusted_origin=trusted_message_origin, method=method,
         )
     except (StorageError, RecordUnavailable, OSError) as error:
-        raise ipc_errors.DaemonUnavailableError("conversation state cannot be accessed") from error
+        unavailable = ipc_errors.DaemonUnavailableError("conversation state cannot be accessed")
+        if method in _WRITE_METHODS:
+            raise _write_refused(error, unavailable) from None
+        raise unavailable from error
 
 
 class _FeedMixin:

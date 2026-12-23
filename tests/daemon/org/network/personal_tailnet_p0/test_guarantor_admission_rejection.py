@@ -29,6 +29,7 @@ from mobe.core.domain.cells.kinds.org.network.request.store import write_issuanc
 from mobe.core.domain.cells.kinds.user.impl.devices import DeviceEvent
 from mobe.core.domain.cells.kinds.user.user_key.crypto import canonical_bytes, decode
 from mobe.core.domain.cells.ports import CellIdentity
+from mobe.kernel import MachineIdentity
 from mobe.identity import (
     DirectoryDevice,
     UserKey,
@@ -64,7 +65,7 @@ def _make_user_key(
         owner=owner,
         subject=subject,
         device_uid=device_uid,
-        fingerprint=fingerprint,
+        identity=MachineIdentity("known", "test", fingerprint),
     )
     store.ensure()
     record = store.load_for_signing()

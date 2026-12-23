@@ -230,6 +230,34 @@ def test_command_completed_logging_gate_toggles_without_leaking_from_spec_sink(
         logger.setLevel(previous_level)
 
 
+@pytest.mark.parametrize("stop_first", [True, False])
+def test_failure_log_distinguishes_stop_from_live_failure(caplog, stop_first) -> None:
+    engine = create_engine(_config(max_restarts=0))
+    stops = []
+
+    def fail(command):
+        if stop_first:
+            stops.append(engine.stop(handle, 0))
+        raise RuntimeError("failed turn")
+
+    handle = engine.spawn(ActorSpec(name="writer", handler_factory=lambda: fail))
+    try:
+        with caplog.at_level(logging.INFO, logger="mobe.actor_runtime"):
+            assert engine.tell(handle, "write") is AdmissionResult.ACCEPTED
+            expected = ActorState.STOPPED if stop_first else ActorState.QUARANTINED
+            _wait_until(lambda: engine.snapshot(handle).state is expected)
+            assert engine.shutdown(2)
+        records = [r for r in caplog.records if hasattr(r, "actor_event")]
+        failed = [r for r in records if r.actor_event["kind"] == "child_failed"]
+        assert [r.levelno for r in failed] == [logging.INFO if stop_first else logging.ERROR]
+        assert failed[0].actor_event["code"] == "RuntimeError"
+        assert stops == ([True] if stop_first else [])
+        if stop_first:
+            assert [r.actor_event["kind"] for r in records] == ["child_failed", "child_stopped"]
+    finally:
+        engine.shutdown(2)
+
+
 def test_restart_orders_publication_before_generation_completion() -> None:
     events: list[ActorEvent] = []
     factories = 0

@@ -1,7 +1,7 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
 // An announcement after a verified join can advance the authority's revision.
-// While another network is slow, fetch that new roster on the existing tick.
+// Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
 package membership
 
@@ -84,13 +84,6 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
 		return
 	}
-	if err == nil && r.Op == admissionFetchOp {
-		ctx, cancel := context.WithDeadline(context.Background(), deadline)
-		defer cancel()
-		data, err := m.serveAdmissionDescription(ctx, r, peer)
-		_ = json.NewEncoder(conn).Encode(response(r, data, err))
-		return
-	}
 	if err == nil && exchangeOp(r.Op) {
 		m.mu.Lock()
 		server := m.proofKeys.server
@@ -149,67 +142,6 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	}
 	r.V = PeerVersion
 	_ = json.NewEncoder(conn).Encode(response(r, data, err))
-}
-
-func (m *Manager) fetchAdmissionDescription(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
-	var params AdmissionFetchParams
-	_ = json.Unmarshal(r.Params, &params)
-	data, err := m.exchange(ctx, pin, r, self)
-	if err != nil {
-		return nil, err
-	}
-	var result AdmissionFetchResult
-	_ = json.Unmarshal(data, &result)
-	if result.TailnetID != params.TailnetID || result.SpaceID != params.SpaceID || result.AuthorityDeviceID != pin.DeviceID {
-		return nil, fail("AUTHORITY_PIN_MISMATCH")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	tn := m.store.Tailnets[params.TailnetID]
-	if tn == nil || tn.Authority != pin {
-		return nil, fail("AUTHORITY_PIN_MISMATCH")
-	}
-	if tn.Closed || !m.valid(tn, time.Now()) {
-		return nil, fail("MEMBER_REVOKED")
-	}
-	return data, nil
-}
-
-func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
-	var params AdmissionFetchParams
-	_ = json.Unmarshal(r.Params, &params)
-	m.mu.Lock()
-	_, err := m.localLocked(r, *r.Sender, peer, true)
-	if err != nil {
-		m.mu.Unlock()
-		return nil, err
-	}
-	pin := m.store.Tailnets[params.TailnetID].Authority
-	provider := m.admissionDescription
-	m.mu.Unlock()
-	if provider == nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	description, err := provider(ctx, AdmissionRead{AdmissionFetchParams: params}, *r.Sender)
-	if err != nil {
-		return nil, err
-	}
-	if ctx.Err() != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, err := m.localLocked(r, *r.Sender, peer, true); err != nil {
-		return nil, err
-	}
-	if m.store.Tailnets[params.TailnetID].Authority != pin {
-		return nil, fail("AUTHORITY_PIN_MISMATCH")
-	}
-	result, err := bounded(AdmissionFetchResult{params.TailnetID, params.SpaceID, pin.DeviceID, description})
-	if err == nil {
-		err = ValidateResult(admissionFetchOp, result)
-	}
-	return result, err
 }
 
 func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
@@ -567,6 +499,10 @@ func (m *Manager) queueAnnouncedRoster(id string, pin Authority, data json.RawMe
 	}
 	if prev := m.pendingRosters[id]; prev.pin != pin || prev.revision < receipt.Revision {
 		m.pendingRosters[id] = pendingRoster{pin, receipt.Revision}
+		select {
+		case m.rosterWake <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -574,6 +510,13 @@ func (m *Manager) hasPendingRosters() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.pendingRosters) != 0
+}
+
+func (m *Manager) rosterPendingFor(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, pending := m.pendingRosters[id]
+	return pending
 }
 
 // Run refreshes without a daemon maintenance tick. Expiry checks are separate
@@ -602,13 +545,14 @@ func (m *Manager) Run(ctx context.Context) {
 			running = false
 		case <-refresh.C:
 			periodic = true
+		case <-m.rosterWake:
 		case <-ticker.C:
 			m.Expire()
-			if running && !periodic && m.hasPendingRosters() {
-				select {
-				case announcements <- struct{}{}:
-				default:
-				}
+		}
+		if running && !periodic && m.hasPendingRosters() {
+			select {
+			case announcements <- struct{}{}:
+			default:
 			}
 		}
 		if !running && (periodic || m.hasPendingRosters()) {
@@ -672,6 +616,9 @@ func (m *Manager) refresh(ctx context.Context, announcedOnly bool, announcements
 		select {
 		case id := <-done:
 			delete(active, id)
+			if announcements != nil && ctx.Err() == nil && m.rosterPendingFor(id) {
+				start(true)
+			}
 		case <-announcements:
 			if ctx.Err() == nil {
 				start(true)

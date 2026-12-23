@@ -122,7 +122,7 @@ def _register_agent_session(application, name: str, session_ref: str) -> None:
 
 
 def _write(application, space_id: str, caller: dict[str, str], **extra):
-    return application._handle_orgfs(
+    return application.dispatch_orgfs(
         "orgfs.write",
         {
             "spaceId": space_id,
@@ -152,7 +152,7 @@ def test_every_orgfs_router_method_is_classified() -> None:
 def test_org_ipc_create_is_the_internal_acl_creation_path(application) -> None:
     created = ipc_org_create(application, create_params(org_key("acme")))
     assert created["aclSpaceId"]
-    assert application._handle_orgfs(
+    assert application.dispatch_orgfs(
         "orgfs.read",
         {
             "spaceId": created["aclSpaceId"],
@@ -173,7 +173,7 @@ def test_acl_lifecycle_mutations_stay_internal_even_for_the_operator(
 ) -> None:
     acl_space_id = _acl_space_id(application)
     with pytest.raises(DaemonRequestError) as raised:
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             method, {"spaceId": acl_space_id, **OPERATOR, **params}
         )
     assert raised.value.code == ipc_errors.ORGFS_ACL_SPACE_EXTERNAL_MUTATION
@@ -181,7 +181,7 @@ def test_acl_lifecycle_mutations_stay_internal_even_for_the_operator(
 
 def test_external_acl_space_creation_is_rejected(application) -> None:
     with pytest.raises(DaemonRequestError) as raised:
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.create", {"name": org_key("acme") + "-acl", **OPERATOR}
         )
     assert raised.value.code == ipc_errors.ORGFS_ACL_SPACE_EXTERNAL_MUTATION
@@ -276,7 +276,7 @@ def test_member_replica_keeps_the_flat_external_mutation_refusal(
 
 def test_directory_org_document_is_not_treated_as_the_acl_binding(application) -> None:
     created = ipc_org_create(application, create_params(org_key("acme")))
-    written = application._handle_orgfs(
+    written = application.dispatch_orgfs(
         "orgfs.write",
         {
             "spaceId": created["spaceId"],
@@ -385,35 +385,35 @@ def test_org_directory_membership_goes_through_the_org_layer(
         _org_directory_space_id(application, parent)
     org = org_key("acme") if parent is None else org_key("acme-dev")
     space_id = _org_directory_space_id(application, org, parent)
-    before = application._handle_orgfs(
+    before = application.dispatch_orgfs(
         "orgfs.members", {"spaceId": space_id, **OPERATOR}
     )
     with pytest.raises(DaemonRequestError) as raised:
-        application._handle_orgfs(method, {"spaceId": space_id, **OPERATOR, **params})
+        application.dispatch_orgfs(method, {"spaceId": space_id, **OPERATOR, **params})
     assert raised.value.code == ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
     assert raised.value.data == {"method": method, "org": org, "use": replacement}
-    assert application._handle_orgfs(
+    assert application.dispatch_orgfs(
         "orgfs.members", {"spaceId": space_id, **OPERATOR}
     ) == before
 
 
 def test_personal_space_membership_primitives_still_work(application) -> None:
-    space_id = application._handle_orgfs(
+    space_id = application.dispatch_orgfs(
         "orgfs.create", {"name": "notes", **OPERATOR}
     )["space_id"]
-    member = application._handle_orgfs(
+    member = application.dispatch_orgfs(
         "orgfs.invite",
         {"spaceId": space_id, "user": "user:bob@example.com", "mode": "ro", **OPERATOR},
     )
     assert member["user"] == "user:bob@example.com"
-    assert application._handle_orgfs(
+    assert application.dispatch_orgfs(
         "orgfs.remove_member",
         {"spaceId": space_id, "user": "user:bob@example.com", **OPERATOR},
     ) == {"ok": True}
 
 
 def _member_users(application, space_id: str) -> set[str]:
-    members = application._handle_orgfs(
+    members = application.dispatch_orgfs(
         "orgfs.members", {"spaceId": space_id, **OPERATOR}
     )["members"]
     return {member["user"] for member in members}
@@ -432,7 +432,7 @@ def test_org_layer_still_changes_org_directory_members(application) -> None:
     })
     assert bob in _member_users(application, space_id)
     with pytest.raises(DaemonRequestError) as raised:
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.remove_member", {"spaceId": space_id, "user": bob, **OPERATOR}
         )
     assert raised.value.code == ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
@@ -448,7 +448,7 @@ def test_org_layer_still_changes_org_directory_members(application) -> None:
 def test_org_member_uid_only_for_one_verified_current_seat(application, monkeypatch, case):
     space = _org_directory_space_id(application, org_key("seat"))
     params = {"spaceId": space, **OPERATOR}
-    before = application._handle_orgfs("orgfs.members", params)["members"]
+    before = application.dispatch_orgfs("orgfs.members", params)["members"]
     row, = before
     assert "uidRef" not in row
     uid = "u.ou_" + "b" * 32
@@ -472,7 +472,7 @@ def test_org_member_uid_only_for_one_verified_current_seat(application, monkeypa
         }
 
     monkeypatch.setattr(application, "_dm_roster", roster, raising=False)
-    result = application._handle_orgfs("orgfs.members", params)["members"]
+    result = application.dispatch_orgfs("orgfs.members", params)["members"]
     assert result == ([{**row, "uidRef": uid}] if case == "verified" else before)
     assert application._orgfs_json(application._require_orgfs_runtime().facade.members(space)) == before
 
@@ -490,6 +490,6 @@ def test_member_identity_failure_preserves_rows_and_filters_diagnostics(applicat
         raise TailnetError("sensitive message", code=code, details={"secret": "sensitive data"})
 
     monkeypatch.setattr(application, "_dm_roster", offline, raising=False)
-    result = application._handle_orgfs("orgfs.members", {"spaceId": space, **OPERATOR})
+    result = application.dispatch_orgfs("orgfs.members", {"spaceId": space, **OPERATOR})
     expected = "ROSTER_UNAVAILABLE" if code == "private-detail" else code
     assert result == {"members": rows, "identityError": expected}

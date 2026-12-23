@@ -21,6 +21,7 @@ from mobe.core.domain.cells.kinds.org.org_directory import models as org_dir_mod
 from mobe.core.domain.cells.kinds.user.impl.devices import DeviceEvent
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.api.request_catalog.org import network_specs
+from mobe.kernel import ipc_errors, MachineIdentity
 from mobe.identity import (
     DeviceRecord,
     DirectoryDevice,
@@ -28,7 +29,6 @@ from mobe.identity import (
     UserKey,
     protected_directory_author_allowed,
 )
-from mobe.kernel import ipc_errors
 
 
 def test_org_directory_wire_model_has_no_ed25519_verification_field() -> None:
@@ -81,7 +81,7 @@ def test_user_device_ed25519_key_is_distinct_from_x25519_and_tailcat_node_keys(
         owner=owner,
         subject=subject,
         device_uid=device_uid,
-        fingerprint=fingerprint,
+        identity=MachineIdentity("known", "test", fingerprint),
     )
     signing_pub = signing_store.ensure()
     signing_rec = signing_store.load_for_signing()
@@ -93,7 +93,7 @@ def test_user_device_ed25519_key_is_distinct_from_x25519_and_tailcat_node_keys(
         kind="user",
         subject=subject,
         device_uid=device_uid,
-        fingerprint=fingerprint,
+        identity=MachineIdentity("known", "test", fingerprint),
     )
     encryption_pub = encryption_store.ensure()
     assert encryption_pub["keyId"].startswith("x25519:")
