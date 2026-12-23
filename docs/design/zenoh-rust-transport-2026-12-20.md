@@ -333,7 +333,7 @@ deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩
 | ② | S4a：绑定、适配器、开关（`selection.py` 建立，默认 `python`） | S1、S2、S3；依赖 PD-1、PD-2 的部分等负责人裁定 | N1 |
 | ③ | S5、S6 | S4a | N2 |
 | ③′ | S4b：`selection.py` 默认改为 `rust` | S5、S6 合入且 Rust 默认下第 6 节 S5 测试通过 | N2 |
-| ④ | S7 | [#2149](https://github.com/Hyprial/mobe/issues/2149) 的前置条件全部通过，S4b 已合入并在一个内部版上跑通一次；删除 PR 提前备好，变基后提交 | N3 |
+| ④ | S7 | #2149 的前置条件全部通过，S4b 已合入并在一个内部版上跑通一次；删除 PR 提前备好，变基后提交 | N3 |
 | ④′ | S4c：删除 `selection.py` 的 `python` 分支与 `native/python_impl.py` | S7 删除 `zenoh/` 的 PR 同时合入 | N3 |
 
 节点 PR：N1 = S1、S2、S3、S4a（Rust 路径在 wheel 中，默认 Python；唯一行为变化是 PD-1：不支持的端点拒绝启动）；N2 = S5、S6、S4b（默认 Rust）；N3 = S7、S4c，紧接着 N2 在内部版上跑通之后，不再等一个发布周期。
