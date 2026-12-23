@@ -129895,6 +129895,29 @@
           "agent": {
             "additionalProperties": false,
             "properties": {
+              "activityHints": {
+                "additionalProperties": false,
+                "properties": {
+                  "agentHomeMtimeMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "createdAtMs": {
+                    "type": "integer"
+                  },
+                  "hasLastSessionId": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "createdAtMs",
+                  "hasLastSessionId",
+                  "agentHomeMtimeMs"
+                ],
+                "type": "object"
+              },
               "activityUnknown": {
                 "type": "boolean"
               },

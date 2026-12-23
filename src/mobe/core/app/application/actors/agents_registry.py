@@ -380,6 +380,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         ) else {}
         for spec in state.harnesses:
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
+            if self.agents.find_destroy_plan(owner_uri) is not None:
+                continue
             running = spec.status == "running"
             agent = None
             if running or self.agents.get(owner_uri) is None:
