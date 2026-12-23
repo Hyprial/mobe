@@ -200,6 +200,33 @@ def local_cell_authority(app: Any) -> str:
     return authority
 
 
+class _RegistryHolder:
+    """Snapshot membership once per pass. Requests and snapshot misses use live reads.
+
+    A missing registry (including ``app.agents is None``) means unknown membership.
+    Keep the holder check installed so composition fails closed.
+    """
+
+    def __init__(self, agents: Any) -> None:
+        self._agents = agents
+        self._ids: set[str] | None = None
+
+    def begin_pass(self) -> None:
+        try:
+            self._ids = {agent.agent_id for agent in self._agents.list()}
+        except Exception:
+            self._ids = None
+
+    def __call__(self, agent_id: str) -> bool | None:
+        return None if self._ids is None else agent_id in self._ids
+
+    def live(self, agent_id: str) -> bool:
+        lookup = getattr(self._agents, "by_agent_id", None)
+        if callable(lookup):
+            return lookup(agent_id) is not None
+        return any(agent.agent_id == agent_id for agent in self._agents.list())
+
+
 def _no_writer_bindings() -> dict[str, str]:
     return {}
 
@@ -244,6 +271,7 @@ def _compose(app: Any) -> CellRuntime:
             cache=cache,
             identity=identity,
             writer_bindings=_no_writer_bindings,
+            agent_holder=_RegistryHolder(getattr(app, "agents", None)),
             logger=logger,
             documents=CellDocuments(fs, writer, sole_authority(app)),
             org_agent_view=OrgAgentView(fs, OrgBindings(fs, identity, cache, logger=logger), logger=logger),

@@ -1,3 +1,7 @@
+# Connect failures wrap OSError/TimeoutError in DaemonUnavailableError(before_send=True)
+# so MCP tools preserve daemon-unreachable reasons under mcp >= 2.1 without
+# broadening _EXPECTED_TOOL_ERRORS to general OSError or triggering a
+# StatelessDaemonProxy reconnect retry.
 """Async facade over the daemon's versioned local IPC."""
 
 from __future__ import annotations
@@ -39,7 +43,12 @@ class UnixDaemonConnection:
             "method": method,
             "params": params,
         }
-        client = connect_local_ipc(self.socket_path, self.timeout)
+        try:
+            client = connect_local_ipc(self.socket_path, self.timeout)
+        except (OSError, TimeoutError) as error:
+            raise ipc_errors.DaemonUnavailableError(
+                str(error), before_send=True
+            ) from error
         try:
             client.settimeout(self.timeout)
             client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")

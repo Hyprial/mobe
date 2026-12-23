@@ -712,8 +712,10 @@ class StateCommit:
         with self._lock:
             return self._publish_dropped.get(space_id, 0)
 
-    def detach_space(self, space_id: str, timeout: float = 5.0) -> bool:
-        if not super().detach_space(space_id, timeout):
+    def detach_space(
+        self, space_id: str, timeout: float = 5.0, *, before_drop: Callable[[], None] | None = None,
+    ) -> bool:
+        if not super().detach_space(space_id, timeout, before_drop=before_drop):
             return False
         with self._lock:
             registry = self._registries.pop(space_id, None)

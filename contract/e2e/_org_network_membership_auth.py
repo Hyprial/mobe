@@ -50,6 +50,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 from threading import Thread
@@ -61,9 +62,10 @@ from mobe.core.app.configuration.network_profile import (
     NetworkProfile,
     write_profile,
 )
+from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import RequestPortError
-from mobe.kernel.impl.primitives.node_identity import mint_node_id
+from mobe.kernel.impl.primitives.node_identity import mint_node_id, node_id_path
 
 _SIBLINGS = str(Path(__file__).resolve().parent)
 if _SIBLINGS not in sys.path:
@@ -75,6 +77,7 @@ from _org_network_membership_approval import (  # noqa: E402
     ScenarioFailure as ScenarioFailure,
     StagingAccount as StagingAccount,
     approve_device_code as approve_device_code,
+    controlled_issuer_opener,
     default_http_request as default_http_request,
 )
 from _org_network_membership_fixtures import active_fixture_run, staging_device_flow_slot  # noqa: E402
@@ -97,7 +100,7 @@ SEGMENT_NAMES = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")
 
 _EMAIL_RE = re.compile(r"^tester-[1-5]@[a-z0-9.-]+$", re.IGNORECASE)
 _BEARER_OR_INVITE_RE = re.compile(
-    r"(?:mobe://join#[^\s\"']+|mobe-org:v[12]:[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
+    r"(?:mobe://join#[^\s\"']+|\b(?:mobe-invite:v[34]:|v[34]\.)[A-Za-z0-9_.=-]+|mobe-org:v[12]:[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
 )
 
 
@@ -192,7 +195,11 @@ class SegmentVerdict:
 def _canonical_https_origin(value: object) -> str | None:
     if not isinstance(value, str) or not value.startswith("https://"):
         return None
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return None
     if (
         parts.scheme != "https"
         or not parts.hostname
@@ -203,13 +210,24 @@ def _canonical_https_origin(value: object) -> str | None:
         or parts.fragment
     ):
         return None
-    try:
-        port = parts.port
-    except ValueError:
-        return None
     netloc = parts.hostname if port is None else f"{parts.hostname}:{port}"
     origin = f"https://{netloc}"
     return origin if origin == value else None
+
+
+def _controlled_origin(value: str, production: str = DEFAULT_PROFILE.issuer) -> str:
+    origin = _canonical_https_origin(value)
+    if origin is None:
+        raise PrerequisiteUnavailable(f"invalid or missing {STAGING_ISSUER_ENV} issuer")
+    if origin == production:
+        raise PrerequisiteUnavailable(
+            f"duplicate issuer: {STAGING_ISSUER_ENV} equals {PROD_ISSUER_ENV} (production issuer)"
+        )
+    host = (urlsplit(origin).hostname or "").rstrip(".")
+    for denied in (DEFAULT_PROFILE.issuer, production):
+        if host == (urlsplit(denied).hostname or "").rstrip("."):
+            raise PrerequisiteUnavailable(f"{STAGING_ISSUER_ENV} matches a production issuer")
+    return origin
 
 
 def validate_preconditions(environ: Mapping[str, str]) -> PreconditionConfig:
@@ -227,26 +245,16 @@ def validate_preconditions(environ: Mapping[str, str]) -> PreconditionConfig:
     return PreconditionConfig(binary, labrelay, staging, prod, accounts)
 
 
-def validate_accounts(environ: Mapping[str, str]) -> tuple[str, str, tuple[StagingAccount, ...]]:
+def validate_accounts(
+    environ: Mapping[str, str], *, count: int = REQUIRED_ACCOUNTS,
+) -> tuple[str, str, tuple[StagingAccount, ...]]:
     """Check the staging issuer and account slots independently of the test topology."""
     staging_raw = environ.get(STAGING_ISSUER_ENV, "").strip()
     prod_raw = environ.get(PROD_ISSUER_ENV, "").strip()
-    staging_issuer = _canonical_https_origin(staging_raw)
     prod_issuer = _canonical_https_origin(prod_raw)
-    if staging_issuer is None:
-        raise PrerequisiteUnavailable(f"invalid or missing {STAGING_ISSUER_ENV} issuer")
     if prod_issuer is None:
         raise PrerequisiteUnavailable(f"invalid or missing {PROD_ISSUER_ENV} issuer")
-    if staging_issuer == prod_issuer:
-        raise PrerequisiteUnavailable(
-            f"duplicate issuer: {STAGING_ISSUER_ENV} equals {PROD_ISSUER_ENV}"
-        )
-    default_host = (urlsplit(DEFAULT_PROFILE.issuer).hostname or "").rstrip(".")
-    staging_host = (urlsplit(staging_issuer).hostname or "").rstrip(".")
-    if default_host and staging_host == default_host:
-        raise PrerequisiteUnavailable(
-            f"{STAGING_ISSUER_ENV} matches built-in production issuer"
-        )
+    staging_issuer = _controlled_origin(staging_raw, prod_issuer)
 
     raw_accounts = environ.get(STAGING_ACCOUNTS_ENV, "").strip()
     if not raw_accounts:
@@ -265,14 +273,14 @@ def validate_accounts(environ: Mapping[str, str]) -> tuple[str, str, tuple[Stagi
         )
 
     items = parsed.get("accounts")
-    if not isinstance(items, list) or len(items) < REQUIRED_ACCOUNTS:
+    if not isinstance(items, list) or len(items) < count:
         found = len(items) if isinstance(items, list) else 0
         raise PrerequisiteUnavailable(
-            f"{STAGING_ACCOUNTS_ENV} requires at least {REQUIRED_ACCOUNTS} accounts (found {found})"
+            f"{STAGING_ACCOUNTS_ENV} requires at least {count} accounts (found {found})"
         )
 
     validated: list[StagingAccount] = []
-    for index in range(REQUIRED_ACCOUNTS):
+    for index in range(count):
         entry = items[index]
         if not isinstance(entry, dict):
             raise PrerequisiteUnavailable(f"accounts[{index}] is not an object")
@@ -295,6 +303,74 @@ def validate_accounts(environ: Mapping[str, str]) -> tuple[str, str, tuple[Stagi
     return staging_issuer, prod_issuer, tuple(validated)
 
 
+@dataclass(frozen=True, slots=True)
+class VerifiedInviteAccounts:
+    profile: NetworkProfile
+    ca_file: Path
+    accounts: tuple[StagingAccount, ...] = field(repr=False)
+
+    def http_request(self) -> HttpRequestFn:
+        try:
+            opener = controlled_issuer_opener(self.ca_file)
+        except (OSError, ValueError):
+            raise PrerequisiteUnavailable("invalid MOBE_E2E_CA_FILE") from None
+        return partial(default_http_request, opener=opener)
+
+    def require_reachable(self) -> None:
+        issuer = _controlled_origin(self.profile.issuer)
+        try:
+            status, health, _ = self.http_request()(
+                issuer + "/healthz", method="GET", headers={}, body=None,
+            )
+        except ScenarioFailure:
+            raise PrerequisiteUnavailable("controlled HTTPS issuer is unreachable or untrusted") from None
+        if status != 200:
+            raise PrerequisiteUnavailable("controlled HTTPS issuer health check failed")
+        if health.get("environment") == "production":
+            raise PrerequisiteUnavailable("health check identified a production issuer")
+
+    def login(self, daemon: Any, index: int, binary: str, derp: Mapping[str, Any], **kwargs: Any) -> LoggedInIdentity:
+        from _service_grant_runtime import checked_result
+
+        daemon.env["SSL_CERT_FILE"] = str(self.ca_file)
+        identity = staging_login_account(
+            daemon, self.profile, binary, self.accounts[index], derp=derp,
+            checked_result_fn=checked_result,
+            approve_fn=partial(approve_device_code, http_request=self.http_request()),
+            **kwargs,
+        )
+        daemon.use_committed_tailcat_identity(identity.owner, identity.user_id, self.profile.issuer)
+        return identity
+
+
+def load_verified_invite_accounts(
+    environ: Mapping[str, str], *, count: int = REQUIRED_ACCOUNTS,
+) -> VerifiedInviteAccounts:
+    names = ("MOBE_E2E_ISSUER", "MOBE_E2E_CA_FILE", "MOBE_E2E_ACCOUNTS_FILE")
+    missing = [name for name in names if not environ.get(name)]
+    if missing:
+        raise PrerequisiteUnavailable(f"missing {', '.join(missing)}")
+    issuer, ca_file, accounts_file = (environ[name] for name in names)
+    try:
+        raw_accounts = Path(accounts_file).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        raise PrerequisiteUnavailable("cannot read MOBE_E2E_ACCOUNTS_FILE") from None
+    try:
+        issuer, _, accounts = validate_accounts({
+            STAGING_ISSUER_ENV: issuer,
+            PROD_ISSUER_ENV: environ.get(PROD_ISSUER_ENV) or DEFAULT_PROFILE.issuer,
+            STAGING_ACCOUNTS_ENV: raw_accounts,
+        }, count=count)
+    except PrerequisiteUnavailable:
+        raise PrerequisiteUnavailable(f"requires a controlled HTTPS issuer and {count} matching test accounts") from None
+    if len({account.email.casefold() for account in accounts}) != count:
+        raise PrerequisiteUnavailable(f"requires {count} distinct test accounts")
+    return VerifiedInviteAccounts(
+        NetworkProfile(org="e2e-verified-invite", issuer=issuer, client_id=CLIENT_AUDIENCE),
+        Path(ca_file).resolve(), accounts,
+    )
+
+
 def start_bootstrap_daemon_for_login(daemon: Any, *, timeout: float = 30.0) -> Any:
     """Launch an isolated ownerless bootstrap daemon with pinned forwarding env before login."""
 
@@ -312,6 +388,8 @@ def staging_login_account(
     protected: set[str] | None = None,
     derp: Mapping[str, Any] | None = None,
     keep_running: bool = False,
+    fixture_node_id: str | None = None,
+    protect_identity: bool = True,
 ) -> LoggedInIdentity:
     """Authenticate each isolated fixture home once and check its identity on reuse."""
 
@@ -319,7 +397,7 @@ def staging_login_account(
     if fixtures is not None:
         previous = fixtures.identities.get(daemon.root)
         if previous is not None:
-            return _reuse_staging_identity(daemon, profile, account, previous, protected=protected)
+            return _reuse_staging_identity(daemon, profile, account, previous, protected=protected if protect_identity else None)
         if daemon.root in fixtures.attempted:
             raise ScenarioFailure(
                 "fixture home already attempted login", step="login", item="fixture-home",
@@ -336,6 +414,7 @@ def staging_login_account(
         identity = _fresh_staging_login_account(
             daemon, profile, binary, account, checked_result_fn=checked_result_fn,
             approve_fn=approve_fn, protected=protected, derp=derp, keep_running=keep_running,
+            fixture_node_id=fixture_node_id, protect_identity=protect_identity,
         )
         if fixtures is not None:
             fixtures.identities[daemon.root] = identity
@@ -374,7 +453,7 @@ def _fresh_staging_login_account(
     daemon: Any, profile: NetworkProfile, binary: str, account: StagingAccount,
     *, checked_result_fn: Callable[[subprocess.CompletedProcess[str], str], dict[str, Any]],
     approve_fn: Callable[..., None], protected: set[str] | None, derp: Mapping[str, Any] | None,
-    keep_running: bool,
+    keep_running: bool, fixture_node_id: str | None = None, protect_identity: bool = True,
 ) -> LoggedInIdentity:
     home = daemon.root / "home"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -391,7 +470,12 @@ def _fresh_staging_login_account(
         "MOBE_FORWARDING_UP",
     ):
         daemon.env.pop(stale_key, None)
-    login_node_id = mint_node_id(home)
+    if fixture_node_id is None:
+        login_node_id = mint_node_id(home)
+    else:
+        login_node_id = fixture_node_id
+        with node_id_path(home).open("x", encoding="utf-8") as stream:
+            stream.write(login_node_id + "\n")
     daemon.node_id = login_node_id
     zenoh_sock = net_dir / "zenoh.sock"
     daemon.env.update(
@@ -547,13 +631,18 @@ def _fresh_staging_login_account(
                 ),
             ) from None
 
-        identity = result.get("identity")
+        identity, reported_device = result.get("identity"), result.get("device")
         snapshot, device, subject = read_onboarding_identity(home)
         if (
             not isinstance(identity, dict)
+            or identity.get("status") != "authenticated"
             or identity.get("committed") is not True
             or identity.get("issuer") != profile.issuer
             or snapshot.issuer != profile.issuer
+            or identity.get("owner") != snapshot.owner
+            or not isinstance(reported_device, dict)
+            or reported_device.get("ready") is not True
+            or reported_device.get("deviceId") != login_node_id
             or device is None
             or device.device_id != login_node_id
             or subject is None
@@ -577,8 +666,8 @@ def _fresh_staging_login_account(
                 use_committed(snapshot.owner, snapshot.user_id, profile.issuer)
         else:
             daemon.stop()
-            daemon.wait_stopped()
             reap_bootstrap_daemon(daemon)
+            daemon.wait_stopped()
         login_succeeded = True
         logged = LoggedInIdentity(
             account_index=account.index,
@@ -587,17 +676,20 @@ def _fresh_staging_login_account(
             device_id=device.device_id,
             device=device,
         )
-        if protected is not None:
+        if protected is not None and protect_identity:
             protected.update(logged.secret_literals())
         return logged
     finally:
         if not login_succeeded:
             try:
                 daemon.stop()
-                daemon.wait_stopped()
             except Exception:
                 pass
             reap_bootstrap_daemon(daemon)
+            try:
+                daemon.wait_stopped()
+            except Exception:
+                pass
 
 
 def classify_s1_join_error(code: str, *, item: str = "org.request") -> SegmentVerdict:

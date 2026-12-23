@@ -1,30 +1,8 @@
-"""Acceptance (c): body retention changes by writing cell data only.
+"""Retention follows edits committed by the holder and flushed to its Agent document.
 
-Phase A promise (design §10.0, S7): body retention is read from cell data,
-so an owner changes it by writing an agent cell's ``params`` and nothing
-else: no code, config or env change.
-
-The cell data is the stored OrgFS document.  ``OrgCellDocs`` hand-writes
-``mobe-cell/v1`` documents at their ``cell_path`` in the org
-directory space of the app's own ``LocalOrgFs`` and edits them in place
-(next revision, same path); no write goes through ``CellRuntime``, so a
-retention can only follow a document the runtime's OrgFS scan read back.
-The golden agents are claude members, so the agent-cell registrar seeds
-their ``cell.members`` rules as revision 2 after registering revision 1; an
-owner edit keeps those rules and sets one key, so the first edit is
-revision 3.
-
-The daemon boots like ``application/wiring/services.py``:
-``bind_body_retention_params``, then the conversation recorder.  ``_settle``
-runs one explicit full pass so the test does not wait for the runtime's own
-interval; composition also starts the runtime thread and ``kick`` wakes it,
-so background passes may run too (``_pass_lock`` serialises them), and the
-assertions hold whichever pass reads the document first.
-
-PIN: passed on first run.  Seeded red cases (temporary product edits,
-reverted): ``default_retention`` resolving with snapshot None ->
-``604800000 != 18000000``; ``CellRuntime._refresh`` skipping every eager
-scan copy -> the agent retention is never seen.
+The registrar seeds member rules in revision two. A local edit keeps these
+rules and the device parameter. Verify both the stored document and the
+retention applied to subsequent messages, independently of the pass thread.
 """
 
 from __future__ import annotations
@@ -55,6 +33,11 @@ def _settle(runtime: Any) -> None:
     runtime.run_once()
 
 
+def _edit(runtime: Any, cell: Any, retention: int) -> Any:
+    params = {key: cell.param(key) for key in cell.params}
+    return runtime.update(cell.cell_id, params={**params, RETENTION: retention}, expect_revision=cell.revision)
+
+
 def _held_params(runtime: Any, cell: Any) -> Any:
     held = runtime.lookup(cell.cell_id)
     assert held is not None, f"the runtime never read {cell.kind} {cell.cell_id}"
@@ -76,7 +59,7 @@ def test_body_retention_follows_agent_cell_documents(
     assert body_columns(app)[first]["retentionMs"] == DELIVERY_BODY_RETENTION_MS.default
 
     _settle(runtime)
-    alpha = docs.agent(app.agents.get("alpha"), {RETENTION: 5 * HOUR_MS})
+    alpha = _edit(runtime, runtime.lookup(app.agents.get("alpha").cell_id), 5 * HOUR_MS)
     _settle(runtime)
     assert _held_params(runtime, alpha) == (5 * HOUR_MS, 3)
     second = send(app, OWNER_USER, ALPHA, "alpha-5h")["messageId"]
@@ -86,17 +69,18 @@ def test_body_retention_follows_agent_cell_documents(
     assert rows[second]["retentionMs"] == 5 * HOUR_MS
     assert rows[other]["retentionMs"] == DELIVERY_BODY_RETENTION_MS.default
 
-    alpha = docs.set_params(alpha, {RETENTION: 2 * HOUR_MS})
+    alpha = _edit(runtime, alpha, 2 * HOUR_MS)
     _settle(runtime)
     assert _held_params(runtime, alpha) == (2 * HOUR_MS, 4)
     third = send(app, OWNER_USER, ALPHA, "alpha-2h")["messageId"]
     assert recorder.run_once().failed is False
     assert body_columns(app)[third]["retentionMs"] == 2 * HOUR_MS
 
-    alpha = docs.set_params(alpha, {RETENTION: HOUR_MS})
+    alpha = _edit(runtime, alpha, HOUR_MS)
+    _settle(runtime)
     stored = docs.stored_params(alpha)
     assert stored[RETENTION] == HOUR_MS
-    assert set(stored) == {RETENTION, CELL_MEMBERS_PARAM.key}
+    assert set(stored) == {RETENTION, CELL_MEMBERS_PARAM.key, "agent.device"}
     _settle(runtime)
     fourth = send(app, OWNER_USER, ALPHA, "tighter")["messageId"]
     assert recorder.run_once().failed is False

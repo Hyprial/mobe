@@ -122,7 +122,7 @@ def _paired_app(tmp_path: Path) -> tuple[FakeDaemonApp, str, str, str]:
         mobe_home=tmp_path,
         forwarding_supervisor=FakeForwardingSupervisor(server_public=VECTOR_SERVER_PUBLIC),
     )
-    app._inbox = object()
+    app.inbox_service_ready = True
     target_host = derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
     return app, owner_uid, target_host, _pair(app, owner_uid, target_host)
 

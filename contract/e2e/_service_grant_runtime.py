@@ -1,28 +1,17 @@
-"""Isolated profile, login, CLI, and daemon lifecycle for E2E-033."""
+"""Isolated profile, CLI, and daemon lifecycle for E2E-033."""
 
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import time
 from functools import cache
 from pathlib import Path
-from secrets import token_hex
-from tempfile import TemporaryFile
-from threading import Thread
-from typing import Any, TextIO
-from urllib.parse import urlsplit
+from typing import Any
 
-from mobe.core.app.configuration.network_profile import (
-    NetworkProfile,
-    resolve_profile,
-    write_profile,
-)
-
+from mobe.core.app.configuration.network_profile import NetworkProfile, resolve_profile
 from mobe.core.edge.api.interface import daemon_catalog
-from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import ProcessFileLock, RequestPortError, daemon_request_once, ipc_errors, probe_process
 
 _SIBLINGS = str(Path(__file__).resolve().parent)
@@ -86,6 +75,25 @@ class ServiceGrantDaemon(IsolatedDaemon):
 
     launch_unconfirmed = False
     daemon_pid: int | None = None
+
+    def prepare_role_environment(self) -> None:
+        self.env = {
+            key: self.env[key]
+            for key in ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT")
+            if key in self.env
+        }
+        paths = {
+            "HOME": self.root,
+            "MOBE_HOME": self.root / "home",
+            "HARNESS_STATE_DIR": self.root / "state",
+            "XDG_CONFIG_HOME": self.root / "config",
+            "XDG_CACHE_HOME": self.root / "cache",
+            "XDG_STATE_HOME": self.root / "local-state",
+            "TMPDIR": self.root / "tmp",
+        }
+        for key, path in paths.items():
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.env[key] = str(path)
 
     def command(
         self, *args: str, exits: tuple[int, ...] = (0,), timeout: float = 30,
@@ -172,117 +180,6 @@ class ServiceGrantDaemon(IsolatedDaemon):
             time.sleep(0.05)
 
 
-def prepare_login(daemon: ServiceGrantDaemon, profile: NetworkProfile, binary: str) -> None:
-    home = daemon.root / "home"
-    home.mkdir(mode=0o700, parents=True, exist_ok=False)
-    daemon.env = {
-        key: os.environ[key]
-        for key in ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT")
-        if key in os.environ
-    }
-    daemon.node_id = f"d.{token_hex(16)}"
-    daemon.env.update(
-        HOME=str(daemon.root),
-        XDG_CONFIG_HOME=str(daemon.root / "config"),
-        XDG_CACHE_HOME=str(daemon.root / "cache"),
-        XDG_STATE_HOME=str(daemon.root / "local-state"),
-        MOBE_HOME=str(home),
-        MOBE_NODE_ID=daemon.node_id,
-        HARNESS_STATE_DIR=str(daemon.root / "state"),
-        MOBE_ZENOH_LISTEN="tcp/127.0.0.1:0",
-        MOBE_ZENOH_GOSSIP="0",
-        MOBE_NETWORK_ISOLATED="1",
-        MOBE_PEER_DISCOVERY="0",
-        MOBE_USAGE_DISABLE="1",
-        MOBE_TAILCAT_BINARY=binary,
-        MOBE_INIT_READY_TIMEOUT="90",
-    )
-    write_profile(profile, mobe_home=home)
-
-
-def show_device_challenge(
-    source: TextIO, terminal: TextIO, protected: set[str] | None = None,
-) -> None:
-    for line in source:
-        try:
-            event = json.loads(line)
-            if not isinstance(event, dict) or event.get("event") != "device":
-                continue
-            uri, code = event.get("verificationUri"), event.get("userCode")
-            if not isinstance(uri, str) or not uri.isprintable():
-                continue
-            if not isinstance(code, str) or not code.isprintable():
-                continue
-            parsed = urlsplit(uri)
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
-                continue
-        except (ValueError, RecursionError):
-            continue
-        if protected is not None:
-            protected.update((uri, code))
-        try:
-            terminal.write(f"Open {uri}\nEnter code {code}\n")
-            terminal.flush()
-        except OSError:
-            return
-
-
-def _login_command(
-    daemon: ServiceGrantDaemon, terminal: TextIO, protected: set[str],
-) -> dict[str, Any]:
-    argv = [str(daemon.executable), "login", "--no-open", "--json"]
-    try:
-        with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
-            with subprocess.Popen(
-                argv, env=daemon.env, stdin=subprocess.DEVNULL, stdout=stdout,
-                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-            ) as process:
-                assert process.stderr is not None
-                reader = Thread(target=show_device_challenge, args=(process.stderr, terminal, protected))
-                reader.start()
-                try:
-                    status = process.wait(timeout=720)
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait()
-                    reader.join()
-            stdout.seek(0)
-            completed = subprocess.CompletedProcess(argv, status, stdout.read())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise ScenarioFailure("login: command could not complete") from None
-    return checked_result(completed, "auth.login.begin")
-
-
-def login_role(
-    daemon: ServiceGrantDaemon, role: str, profile: NetworkProfile,
-    terminal: TextIO, protected: set[str],
-) -> tuple[DeviceRecord, Any]:
-    """Require the CLI receipt and the persisted account and device to agree."""
-
-    terminal.write(f"Role {role}: authorize the dedicated staging account in a separate browser session.\n")
-    terminal.flush()
-    daemon.launch_unconfirmed = True
-    result = _login_command(daemon, terminal, protected)
-    identity, reported_device = result.get("identity"), result.get("device")
-    snapshot, device, subject = read_onboarding_identity(daemon.root / "home")
-    if (
-        not isinstance(identity, dict) or identity.get("status") != "authenticated"
-        or identity.get("committed") is not True or identity.get("issuer") != profile.issuer
-        or not isinstance(reported_device, dict) or reported_device.get("ready") is not True
-        or device is None or subject is None or reported_device.get("deviceId") != device.device_id
-        or snapshot.issuer != profile.issuer or subject.issuer != profile.issuer
-        or identity.get("owner") != snapshot.owner or snapshot.owner != device.owner
-        or subject.user_id != snapshot.user_id or subject.device_uid != device.device_uid
-    ):
-        raise ScenarioFailure("login receipt and committed identity disagree")
-    daemon.node_id = device.device_id
-    daemon.env["MOBE_NODE_ID"] = device.device_id
-    daemon.stop()
-    daemon.wait_stopped()
-    return device, subject
-
-
 def require_distinct_roles(devices: Any, subjects: Any) -> None:
     if any(len(set(values)) != 3 for values in (
         [device.owner for device in devices], [device.device_id for device in devices],
@@ -294,4 +191,4 @@ def require_distinct_roles(devices: Any, subjects: Any) -> None:
 def require_role_profile(daemon: ServiceGrantDaemon, profile: NetworkProfile) -> None:
     active, _ = resolve_profile(daemon.env)
     if active != profile:
-        raise ScenarioFailure("daemon profile differs from the staging login profile")
+        raise ScenarioFailure("daemon profile differs from the controlled login profile")

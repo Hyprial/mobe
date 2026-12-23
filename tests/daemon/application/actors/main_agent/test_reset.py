@@ -75,7 +75,7 @@ def test_reset_clears_harness_settings_and_keeps_identity(app, monkeypatch):
     assert after.cwd == app.agents.resolve_workspace_path("worker")
     cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
     assert cell["members"] == [{"ref": before.uri, "role": "harness"}]
-    assert cell["params"] == {"responsibility": "Writes notes."}
+    assert cell["params"] == {"agent.device": before.machine, "responsibility": "Writes notes."}
     assert row(app, "worker")["preferredHarness"] is None
 
 

@@ -35,6 +35,9 @@
 # - A device that does not hold the space, or cannot serve it now, answers
 #   since O2a; it was silent before.  For a join both still mean "no holder",
 #   which the org join repeats until its own limit.
+# - An unreadable device roster (#1940) says nothing about the holder, so it is
+#   the error a caller sees first but no refusal for good: busy holders are
+#   still asked again, and the org join repeats until its own limit.
 """Which holders a join asks, in which order, and when again."""
 
 from __future__ import annotations
@@ -51,6 +54,7 @@ BUSY_WAIT_LIMIT_SECONDS = 1.0
 
 _NO_HOLDER = frozenset({"no-holder-online", "unknown-space", "unavailable"})
 _BUSY_RANK = 2
+_ROSTER_RANK = 5
 
 
 class JoinNotAwaited(OrgFsError):
@@ -72,8 +76,20 @@ def join_error_rank(error: OrgFsError) -> int:
     if reason == "busy":
         return 2
     if error.code == "not-a-member":
-        return 4
+        return _ROSTER_RANK if reason == "roster-unavailable" else 4
     return 3
+
+
+def supplier_refused(space_id: str, holder: str, reason: str) -> OrgFsError:
+    """The error of a holder that the node gate did not admit."""
+
+    message = (
+        "the device roster could not be read" if reason == "roster-unavailable"
+        else "supplier's device owner is not a current member"
+    )
+    return OrgFsError(
+        "not-a-member", {"spaceId": space_id, "supplier": holder, "reason": reason, "message": message}
+    )
 
 
 def join_error_code(code: str) -> str:
@@ -119,7 +135,7 @@ class HolderRounds:
             self._busy.append(holder)
             if self._deadline is None:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
-        self._final = self._final or rank > _BUSY_RANK
+        self._final = self._final or _BUSY_RANK < rank < _ROSTER_RANK
 
     def awaited(self) -> bool:
         """Whether a caller still waits: the commit point of a join."""
@@ -189,4 +205,5 @@ __all__ = [
     "JOIN_ROUND_TIMEOUT_SECONDS",
     "join_error_code",
     "join_error_rank",
+    "supplier_refused",
 ]

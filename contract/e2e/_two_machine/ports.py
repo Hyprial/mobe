@@ -116,3 +116,4 @@ class TwoMachinePorts:
     zenoh_of: Any
     _OWNERS: Any
     _DRIVERS: Any
+    verified_invites: Any = None

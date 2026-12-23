@@ -81,6 +81,7 @@ def test_failed_join_preserves_bounded_error_and_step_identity(monkeypatch):
     f"invite rejected: {INVITE}; fragment=v1.inviteBLOB token=ephemeral-QUERY",
     'authorization="Bearer PRIVATE_AUTH" credential=PRIVATE_CREDENTIAL secret=PRIVATE_SECRET password=PRIVATE_PASSWORD private_key=PRIVATE_KEY',
     'other invite https://other.invalid/j/PRIVATE_OTHER#PRIVATE_FRAGMENT v3.PRIVATE_BARE',
+    'other invite mobe://join#v4.PRIVATE_LINK mobe-invite:v4:PRIVATE_COLON v4.PRIVATE_V4',
 ])
 def test_join_diagnostics_remove_links_fragments_and_sensitive_values(monkeypatch, error):
     message = failure(monkeypatch, {
@@ -90,7 +91,7 @@ def test_join_diagnostics_remove_links_fragments_and_sensitive_values(monkeypatc
     })
     assert "register-device" in message
     assert "DAEMON_ERROR" in message
-    for secret in (INVITE, "v1.inviteBLOB", "ephemeral-QUERY", "PRIVATE_AUTH", "PRIVATE_CREDENTIAL", "PRIVATE_SECRET", "PRIVATE_PASSWORD", "PRIVATE_KEY", "PRIVATE_OTHER", "PRIVATE_FRAGMENT", "PRIVATE_BARE", "PRIVATE_TOP", "PRIVATE_STEP", "SHOULD_NOT_APPEAR"):
+    for secret in (INVITE, "v1.inviteBLOB", "ephemeral-QUERY", "PRIVATE_AUTH", "PRIVATE_CREDENTIAL", "PRIVATE_SECRET", "PRIVATE_PASSWORD", "PRIVATE_KEY", "PRIVATE_OTHER", "PRIVATE_FRAGMENT", "PRIVATE_BARE", "PRIVATE_LINK", "PRIVATE_COLON", "PRIVATE_V4", "PRIVATE_TOP", "PRIVATE_STEP", "SHOULD_NOT_APPEAR"):
         assert secret not in message
 
 

@@ -71,6 +71,7 @@ _METRICS = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 5
     ("code", "public"),
     [
         ("not-a-member", {"spaceId": "space-a", "reason": "supplier-not-member", "inviteId": "i"}),
+        ("not-a-member", {"spaceId": "space-a", "reason": "roster-unavailable"}),
         ("no-holder-online", {"spaceId": "space-a", "reason": "timeout", **_METRICS}),
         ("unknown-space", {"spaceId": "space-a"}),
         ("unavailable", {"spaceId": "space-a", "leg": "directory", "budgetSeconds": 2}),

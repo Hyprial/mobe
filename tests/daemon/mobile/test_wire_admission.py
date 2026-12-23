@@ -95,7 +95,7 @@ def _paired_app(tmp_path: Path) -> tuple[FakeDaemonApp, str, str, str]:
         mobe_home=tmp_path,
         forwarding_supervisor=FakeForwardingSupervisor(server_public=VECTOR_SERVER_PUBLIC),
     )
-    app._inbox = object()
+    app.inbox_service_ready = True
     target_host = derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
     return app, owner_uid, target_host, _pair(app, owner_uid, target_host)
 
@@ -169,7 +169,7 @@ def test_spec_section_7_4_revision_vector_and_catalog_digest_stability(tmp_path:
     )
 
     app = FakeDaemonApp(mobe_home=tmp_path)
-    app._inbox = object()
+    app.inbox_service_ready = True
     digest_ready, methods_ready = build_mobile_catalog(app)
     assert tuple(e["name"] for e in methods_ready) == MOBILE_WHITELIST
     group_read = next(item for item in methods_ready if item["name"] == "conversations.get")
@@ -190,7 +190,7 @@ def test_spec_section_7_4_revision_vector_and_catalog_digest_stability(tmp_path:
     assert "actor" not in project_mobile_params_schema(METHOD_REGISTRY.get("message.send").spec)["properties"]
     assert "actor" not in project_mobile_params_schema(METHOD_REGISTRY.get("message.send.key_lookup").spec)["properties"]
 
-    app._inbox = None
+    app.inbox_service_ready = False
     digest_no_inbox, methods_no_inbox = build_mobile_catalog(app)
     assert digest_no_inbox == digest_ready and compute_catalog_digest(methods_no_inbox) == digest_ready
     by_name = {entry["name"]: entry for entry in methods_no_inbox}
