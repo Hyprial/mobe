@@ -352,6 +352,76 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
     assert app.agents.find_destroy_plan("worker") is None
 
 
+@pytest.mark.parametrize("launch", ["started", "adopted-restart", "exits-between"])
+def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, monkeypatch, launch):
+    from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
+    from tests.daemon.cells.actor.actor_support import wait_until
+
+    app, launcher = real_rig
+    client = app._harnesses
+    harness = client.actor
+    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=None)
+    monkeypatch.setattr(harness, "_automatic_restore_allowed", connector.automatic_restore_allowed)
+    monkeypatch.setattr(harness, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
+    now = 100.0
+    monkeypatch.setattr(harness, "_clock", lambda: now)
+    monkeypatch.setattr(harness, "_restart_backoff_seconds", 10.0)
+    app.handle("agent.create", {"name": "worker"})
+    sentinel = Path(app.agents.resolve_workspace_path("worker")) / "retained"
+    sentinel.touch()
+    spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    key = "pi:helper"
+
+    def managed_start(operation_id):
+        app._run_lifecycle_operation(LifecycleOperation.create(operation_id, app._lifecycle_spec(spec)))
+
+    def exited():
+        client.reconcile()
+        return harness._records[key].restart_after == now + 10.0
+
+    managed_start("first-start")
+    if launch == "adopted-restart":
+        launcher.launches[-1][2].stop()
+        wait_until(exited, timeout=3)
+        now += 11.0
+        client.reconcile()
+        wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
+        managed_start("adopting-start")
+    launches = len(launcher.launches)
+    process = launcher.launches[-1][2]
+    assert launches == (2 if launch == "adopted-restart" else 1)
+    assert [row.member for row in app.desired_state.load().harnesses] == ["helper"]
+    attempts = []
+
+    def failing_stop():
+        attempts.append(process)
+        raise OSError("injected stop failure")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(process, "stop", failing_stop)
+        for _ in range(2):
+            before = len(attempts)
+            with pytest.raises(DaemonRequestError):
+                destroy_agent(app, "worker")
+            assert len(attempts) > before
+            assert sentinel.is_file() and process.running
+            assert harness.read_harness(key).running and not harness.read_harness(key).starting
+            assert not app.desired_state.load().harnesses
+            assert app.agents.find_destroy_plan("worker")[0].step == "1"
+    if launch == "exits-between":
+        harness._records[key].process.stop()
+        wait_until(exited, timeout=3)
+        now += 11.0
+        client.reconcile()
+        assert not harness.read_harness(key).starting and not harness._start_inflight
+    assert destroy_agent(app, "worker")["destroyed"]
+    assert harness.read_harness(key) is None
+    assert not process.running and not sentinel.exists()
+    assert len(launcher.launches) == launches
+    assert app.agents.find_destroy_plan("worker") is None
+
+
 @pytest.mark.parametrize(("action", "core"), [
     ("destroy", "absent"), ("destroy", "holder"), ("destroy", "unreachable"),
     ("destroy", "denied"), ("destroy", "timeout"), ("destroy", "subscribed"),

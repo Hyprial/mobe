@@ -73,7 +73,9 @@ def rig(tmp_path_factory, authority):
     tmp_path = tmp_path_factory.mktemp('hc')
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
     app = SimpleNamespace(
-        agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False)),
+        agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False),
+                               find_destroy_plan=lambda _: None),
+        _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
         _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
@@ -280,6 +282,9 @@ def test_resume_host_loss_and_stale_exit(rig):
     assert process.running and process.liveness().state == 'unknown'
     rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
     assert not process.running and connector.automatic_restore_allowed(spec)
+    connector.app.agents.find_destroy_plan = lambda key: object() if key == spec.name else None
+    assert not connector.automatic_restore_allowed(spec)
+    connector.app.agents.find_destroy_plan = lambda _: None
     replacement = launcher.start(spec)
     second = rig.host.rows[-1]
     rig.desired.remove_harness('claude', 'worker', 'editor')

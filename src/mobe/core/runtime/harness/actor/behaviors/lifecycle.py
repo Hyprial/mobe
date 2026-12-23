@@ -156,8 +156,7 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
         fenced_noop = not provenance.changed and request.expected_resource_token is not None
-        deleting_runtime = (isinstance(payload, RemoveHarnessCommand) and request.expected_entity_token is not None
-                            and request.operation_id.startswith("agent-destroy-runtime:"))
+        deleting_runtime = isinstance(payload, RemoveHarnessCommand) and request.operation_id.startswith("agent-destroy-runtime:")
         if (deleting_runtime and self.has_inflight_start(spec.name)) or (not provenance.changed and (
             isinstance(payload, RemoveHarnessCommand) and (not deleting_runtime or record is None) or runtime_satisfied or fenced_noop
         )):
