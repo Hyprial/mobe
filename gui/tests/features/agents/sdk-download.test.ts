@@ -125,6 +125,13 @@ describe('an Agent that waits for claude-agent-sdk', () => {
     expect(panelOf(row).enabled.checked).toBe(true);
   });
 
+  it('shows an ordinary start in the panel when there is no dependency note', async () => {
+    const row = await rowOf(STARTING, null);
+
+    expect(row.runState).toMatchObject({ runtime: 'unknown', starting: true, runtimeDetail: '启动中' });
+    expect(statusLine(row)).toBe('启动中');
+  });
+
   it.each([
     ['interrupted by the end of the daemon', INTERRUPTED],
     ['given up', GAVE_UP],
