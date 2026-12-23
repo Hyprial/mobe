@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import difflib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -187,13 +188,31 @@ def replay(repo, request):
     return {'patches': patches, 'summary': summary}
 
 
+def local_fetch_targets(repo, request):
+    merge = request['merge']
+    try:
+        base, head, _ = checked_commits(repo, request)
+    except subprocess.CalledProcessError:
+        return [merge]
+    missing = []
+    for parent in (base, head):
+        try:
+            git(repo, 'cat-file', 'commit', parent)
+        except subprocess.CalledProcessError:
+            missing.append(parent)
+    return [merge, *missing] if missing else []
+
+
 def main():
     try:
         request = json.load(sys.stdin)
         merge = request['merge']
         if not isinstance(merge, str) or not re.fullmatch(r'[0-9a-f]{40}', merge):
             raise ValueError('Replay requires the exact PR merge commit SHA')
-        git(ROOT, 'fetch', '--no-tags', '--no-recurse-submodules', '--depth=2', 'origin', merge)
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            git(ROOT, 'fetch', '--no-tags', '--no-recurse-submodules', '--depth=2', 'origin', merge)
+        elif targets := local_fetch_targets(ROOT, request):
+            git(ROOT, 'fetch', '--no-tags', '--no-recurse-submodules', '--refmap=', '--no-prune', 'origin', *targets)
         result = replay(ROOT, request)
     except (subprocess.SubprocessError, OSError, RecursionError, SyntaxError, TypeError, KeyError, AttributeError):
         result = {'error': 'Unable to replay the declared transforms on the pinned PR data'}

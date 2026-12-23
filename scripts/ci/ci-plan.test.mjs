@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { makePlan, component, infrastructure } from './ci-plan.mjs';
 
+process.env.GITHUB_ACTIONS = 'true';
+
 function repo(t) {
   const root = mkdtempSync(join(tmpdir(), 'ci-routing-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -86,12 +86,17 @@ function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
 }
 
+export function inGitHubActions() {
+  return process.env.GITHUB_ACTIONS === 'true';
+}
+
 function fetchComparison(base, head, cwd, depth) {
+  const options = depth ? [`--depth=${depth}`] : ['--refmap=', '--no-prune', '--no-recurse-submodules'];
   try {
-    git(['fetch', '--no-tags', `--depth=${depth}`, 'origin', base, head], cwd);
+    git(['fetch', '--no-tags', ...options, 'origin', base, head], cwd);
   } catch {
     // Never surface transport stderr: it may contain credential-bearing URLs.
-    throw new ComparisonError(`comparison fetch failed at depth ${depth}`);
+    throw new ComparisonError(depth ? `comparison fetch failed at depth ${depth}` : 'comparison fetch failed');
   }
 }
 
@@ -125,10 +130,24 @@ export function changedPaths(event, eventName, cwd, fetch = true) {
   for (const sha of [base, head]) {
     if (!/^[a-f0-9]{40}$/.test(sha ?? '') || /^0+$/.test(sha)) throw new Error('missing comparison commit');
   }
-  if (fetch) fetchComparison(base, head, cwd, comparisonInitialDepth);
-  if (eventName === 'pull_request') {
+  const shallow = fetch && inGitHubActions();
+  const pullRequest = eventName === 'pull_request';
+  if (fetch && !shallow) {
+    try {
+      return comparisonPaths(base, head, pullRequest, cwd, false);
+    } catch (error) {
+      if (!(error instanceof ComparisonError)) throw error;
+      fetchComparison(base, head, cwd);
+    }
+  }
+  return comparisonPaths(base, head, pullRequest, cwd, shallow);
+}
+
+function comparisonPaths(base, head, pullRequest, cwd, shallow) {
+  if (shallow) fetchComparison(base, head, cwd, comparisonInitialDepth);
+  if (pullRequest) {
     let baseSha = mergeBase(base, head, cwd);
-    if (!baseSha && fetch) {
+    if (!baseSha && shallow) {
       for (let depth = comparisonInitialDepth * 2; depth <= comparisonMaxDepth; depth *= 2) {
         fetchComparison(base, head, cwd, depth);
         baseSha = mergeBase(base, head, cwd);
@@ -136,7 +155,7 @@ export function changedPaths(event, eventName, cwd, fetch = true) {
       }
     }
     if (!baseSha) {
-      throw new ComparisonError(fetch
+      throw new ComparisonError(shallow
         ? `comparison merge base unavailable at depth ${comparisonMaxDepth}`
         : 'comparison merge base unavailable');
     }
