@@ -441,6 +441,30 @@ describe('the organisation dialog: join', () => {
     }
   });
 
+  it('shows the current device from the shell before submitting a verified invitation', async () => {
+    const double = port(() => joinResult(key));
+    await renderOrgShell(double, { extraModules: [{ id: 'device', pages: {}, sidebar: { deviceLabel: () => 'Test laptop' } }] });
+    act(() => harnessShell().openPopover('org-dialog'));
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    verifiedInput(dialog);
+    expect(within(dialog).getByRole('button', { name: '加入组织' })).toHaveAccessibleDescription(/当前设备 Test laptop/);
+    expect(writes(double, 'org.join')).toHaveLength(0);
+    expect(writes(double, 'org.join.preview')).toHaveLength(0);
+  });
+
+  it('does not submit a verified invite while device eligibility is unknown', async () => {
+    const double = port(() => joinResult(key));
+    const dialog = await openDialog(double, { account: {
+      ...authenticatedTestActions(),
+      getAccountState: async () => ({ account: { status: 'authenticated', owner: 'account-ref' }, device: { status: 'unknown' } }),
+    } });
+    const input = verifiedInput(dialog);
+    expect(within(dialog).getByRole('button', { name: '加入组织' })).toBeDisabled();
+    fireEvent.submit(input);
+    expect(within(dialog).getByText(/当前设备状态未确认/)).toBeVisible();
+    expect(writes(double, 'org.join')).toHaveLength(0);
+  });
+
   it('shows the account that a verified invitation will use before joining', async () => {
     const double = port(() => joinResult(key));
     const dialog = await openDialog(double, { account: {
@@ -489,14 +513,28 @@ describe('the organisation dialog: join', () => {
     }
   });
 
-  it('does not send a second join after the response is lost', async () => {
-    const double = port(() => { throw domainError('TIMEOUT', 'org.join', 'unknown'); });
+  it.each([false, true])('does not infer success or resend after a lost response (new membership visible=%s)', async (visible) => {
+    const rows: OrgRow[] = [{ org: 'group-acme', role: 'owner', current: true }];
+    const double = orgPortDouble((method) => {
+      if (method === 'org.list') return orgList(rows);
+      if (method === 'targets') return { targets: [] };
+      if (method === 'org.join') {
+        if (visible) rows.push({ org: key, name: 'partner', role: 'member', spaceId: JOIN_SPACE_ID });
+        throw domainError('TIMEOUT', 'org.join', 'unknown');
+      }
+      return notServed(method);
+    });
     const dialog = await openDialog(double);
     const before = writes(double, 'org.list').length;
-    fireEvent.submit(verifiedInput(dialog));
+    const field = verifiedInput(dialog);
+    fireEvent.submit(field);
     expect(await within(dialog).findByText(/结果未知.*组织列表/)).toBeVisible();
+    expect(field).toHaveValue('');
+    expect(within(dialog).queryByRole('button', { name: '完成' })).toBeNull();
     expect(writes(double, 'org.list').length).toBeGreaterThan(before);
     expect(writes(double, 'org.join')).toHaveLength(1);
+    expect(writes(double, 'org.join.preview')).toHaveLength(0);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
   });
 
   it.each([
@@ -542,7 +580,7 @@ describe('the organisation dialog: join', () => {
     expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
   });
 
-  it('stops a waiting verified invitation when the account changes', async () => {
+  it.each(['account', 'device'])('stops a waiting verified invitation when the %s changes', async (change) => {
     const double = port(() => {
       const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
       throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'original', retryAfterMs: 5000 }, diagnostics);
@@ -552,8 +590,8 @@ describe('the organisation dialog: join', () => {
     const shell: OrgEntryShell = {
       currentOrgId: null, setCurrentOrgId: noop, popover: 'org-dialog', openPopover: noop, closePopover: noop, navigate: noop, toast: noop,
     };
-    const dialog = (accountName: string) => (
-      <OrgDomainProvider source={source}><OrgDialogScreen shell={shell} accountName={accountName} initialMode="join" /></OrgDomainProvider>
+    const dialog = (accountName: string, deviceReady = true) => (
+      <OrgDomainProvider source={source}><OrgDialogScreen shell={shell} accountName={accountName} deviceLabel={null} deviceReady={deviceReady} initialMode="join" /></OrgDomainProvider>
     );
     const view = render(dialog('first'));
     const field = screen.getByLabelText('邀请码或邀请链接');
@@ -562,7 +600,7 @@ describe('the organisation dialog: join', () => {
     try {
       await act(async () => { fireEvent.submit(field); });
       expect(screen.getByRole('button', { name: '停止等待' })).toBeVisible();
-      view.rerender(dialog('second'));
+      view.rerender(change === 'account' ? dialog('second') : dialog('first', false));
       await act(async () => vi.advanceTimersByTimeAsync(130_000));
       expect(writes(double, 'org.join')).toHaveLength(1);
       expect(screen.queryByRole('button', { name: '停止等待' })).toBeNull();
@@ -585,7 +623,7 @@ describe('the organisation dialog: join', () => {
       closePopover: () => view.unmount(), navigate: noop, toast: noop,
     };
     const dialog = (value: OrgDomainSource, accountName = 'first') => (
-      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} accountName={accountName} initialMode="join" /></OrgDomainProvider>
+      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} accountName={accountName} deviceLabel={null} deviceReady initialMode="join" /></OrgDomainProvider>
     );
     const stable = source(first);
     const view = render(dialog(stable));

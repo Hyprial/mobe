@@ -432,12 +432,14 @@ describe('contacts', () => {
     const page = await openContacts(port);
     const members = within(group(page, 'members'));
     const reload = await members.findByRole('button', { name: '重新读取成员身份' });
-    const reads = () => port.calls.filter(call => call.method === 'orgfs.members').length;
-    const before = reads();
+    expect(members.queryByRole('button', { name: '给 Bob Chen 发消息' })).toBeNull();
+    const before = port.calls.length;
     verified = true;
     fireEvent.click(reload);
     expect(await members.findByRole('button', { name: '给 Bob Chen 发消息' })).toBeTruthy();
-    expect(reads()).toBe(before + 1);
+    const after = port.calls.slice(before);
+    expect(after.filter(call => call.method === 'orgfs.members')).toHaveLength(1);
+    expect(after.some(call => call.method.startsWith('org.join'))).toBe(false);
     expect(members.queryByText('重新读取成员身份')).toBeNull();
     expect(shellRecord.routes).toEqual([]);
     expect(port.calls.some(call => call.method === 'message.send')).toBe(false);

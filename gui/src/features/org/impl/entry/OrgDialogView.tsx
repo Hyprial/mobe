@@ -44,7 +44,7 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
   });
 }
 
-export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
+export function OrgDialogView({ controller, deviceLabel }: { readonly controller: OrgDialogController; readonly deviceLabel: string | null }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
     onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable,
     verifiedInvite, inviteWaiting, onStopWaiting, confirmAccount, onConfirmAccount, accountName, held } = controller;
@@ -108,10 +108,13 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         )}
         {heldJoining && busy ? <Notice><span id={inviteHintId}>已登录为 <bdi>{accountName}</bdi>，正在用此账号加入组织。</span></Notice> : null}
         {asking || verifiedInvite && !(heldJoining && busy) ? <Notice><span id={inviteHintId}>
-          {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}{ORG_COPY.inviteProofSharing}
+          {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}
+          {!controller.deviceReady ? '当前设备状态未确认，请检查设备状态后重试。'
+            : deviceLabel?.trim() ? <>当前设备 <bdi>{deviceLabel}</bdi> 已就绪。</> : '当前设备已就绪，名称暂不可用。'}
+          {ORG_COPY.inviteProofSharing}
         </span></Notice> : null}
         {asking ? (
-          <Button type="button" variant="primary" aria-describedby={inviteHintId} onClick={onConfirmAccount}>
+          <Button type="button" variant="primary" aria-describedby={inviteHintId} onClick={onConfirmAccount} disabled={!controller.deviceReady}>
             {ORG_COPY.joinOrg}
           </Button>
         ) : preview ? (
@@ -149,7 +152,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         ) : !heldJoining && !checkUnavailable && !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy || checking}
             aria-describedby={verifiedInvite ? inviteHintId : undefined}
-            disabled={existing !== null || waiting || cooldown > 0 || checking}>
+            disabled={existing !== null || waiting || cooldown > 0 || checking || (verifiedInvite && !controller.deviceReady)}>
             {submitLabel}
           </Button>
         ) : null}
@@ -193,11 +196,13 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
 }
 
 /** The `org-dialog` modal wired to the shell. */
-export function OrgDialogScreen({ shell, accountName, initialMode, held }: {
+export function OrgDialogScreen({ shell, accountName, deviceLabel, deviceReady, initialMode, held }: {
   readonly shell: OrgEntryShell;
   readonly accountName: string | null;
+  readonly deviceLabel: string | null;
+  readonly deviceReady: boolean;
   readonly initialMode?: OrgDialogMode;
   readonly held?: HeldInvitation;
 }) {
-  return <OrgDialogView controller={useOrgDialog(shell, accountName, initialMode, held)} />;
+  return <OrgDialogView controller={useOrgDialog(shell, accountName, deviceReady, initialMode, held)} deviceLabel={deviceLabel} />;
 }

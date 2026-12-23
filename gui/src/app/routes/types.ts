@@ -84,6 +84,7 @@ export interface AvailabilityContext<Ports = unknown> {
 
 export interface RouteContext<Ports = unknown> {
   readonly shell: ShellApi;
+  readonly deviceLabel?: string | null;
   readonly capabilities: GuiCapabilities;
   readonly ports: Ports | undefined;
   readonly canCall: (method: string) => boolean;

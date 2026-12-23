@@ -224,6 +224,7 @@ export interface OrgDialogController {
   readonly onDraft: (text: string) => void;
   readonly preview: InvitePreview | null;
   readonly accountName: string | null;
+  readonly deviceReady: boolean;
   readonly deviceOnly: boolean;
   readonly verifiedInvite: boolean;
   readonly inviteWaiting: boolean;
@@ -249,7 +250,7 @@ export interface HeldInvitation {
   readonly take: () => string | undefined;
 }
 
-export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, initialMode: OrgDialogMode = 'create', held?: HeldInvitation): OrgDialogController {
+export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, deviceReady: boolean, initialMode: OrgDialogMode = 'create', held?: HeldInvitation): OrgDialogController {
   const domain = useOrgDomain();
   const modes = useDialogModes();
   const [chosen, setChosen] = useState<OrgDialogMode>(initialMode);
@@ -314,6 +315,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     setProgress(null);
     setJoined(null);
   }, [domain.gateway, mode, accountName, discard]);
+  useLayoutEffect(() => {
+    if (!deviceReady) inviteAttempt.current?.abort();
+  }, [deviceReady]);
   useEffect(() => {
     if (!preview) return;
     const timer = window.setTimeout(() => {
@@ -530,7 +534,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     } else if (!accountName) {
       setOutcome({ tone: 'error', text: '无法核对当前账号，请取消并检查登录状态。' });
     } else if (invitationVersion(value) === 'v4') {
-      submitVerified(value);
+      if (deviceReady) submitVerified(value);
     } else {
       void check(value);
     }
@@ -574,6 +578,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     },
     preview,
     accountName,
+    deviceReady,
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
     inviteWaiting,
@@ -581,7 +586,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     confirmAccount: heldAccount,
     held: held !== undefined,
     onConfirmAccount: () => {
-      if (!held || inFlight.current) return;
+      if (!held || !deviceReady || inFlight.current) return;
       const link = held.take();
       if (link) submitVerified(link);
     },

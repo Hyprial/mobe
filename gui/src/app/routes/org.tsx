@@ -90,9 +90,10 @@ function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['s
 }
 
 function OrgDialogRoute({ ctx, request }: { readonly ctx: RouteContext<OrgPorts>; readonly request?: boolean }) {
-  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const { account, device } = useAccountSettings(ctx.capabilities.account).snapshot;
   const accountName = account.status === 'authenticated' ? account.username?.trim() || account.owner?.trim() || null : null;
-  return <OrgDialogScreen shell={ctx.shell} accountName={accountName} initialMode={request ? 'request' : 'create'} />;
+  return <OrgDialogScreen shell={ctx.shell} accountName={accountName} deviceLabel={ctx.deviceLabel ?? null}
+    deviceReady={device.status === 'ready'} initialMode={request ? 'request' : 'create'} />;
 }
 
 export const orgModule = defineRouteModule<OrgPorts>({
