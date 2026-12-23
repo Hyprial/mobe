@@ -77,6 +77,14 @@
   - CLI 对 core 的使用先改为 daemon 请求；只有真正的线路词汇（类型、错误码）才下移到 kernel 或 shared，逻辑不下移。
   - 删除 `shell`、`biz` 时，需要修改门禁规则数据中的公共面登记，交协调者签核。
 
+**第 1 片修订（2026-12-24，t1rd 裁定，[决策](../reference/decisions.md#d-m7-daemon-type-row)，取代上表第 1 行的 M7 退出计数）**：
+
+- 第 1 片（#1332）完成时，M7 只剩一行：来源 `mobe.core.edge.api.facade.types`。这一行转给第 8 步（#2343），随 `mobe.daemon` 转发器一起删除。
+- **为什么不在第 1 片删**：
+  - `src/mobe/core/edge/api/facade/types.py` 只在 `TYPE_CHECKING` 下转出名字，其中来自 `core/app` 的声明产生了这一行。它的唯一使用方是 `mobe.daemon.interface`，而它只剩 CLI 在用。它不产生运行时依赖，不影响 Rust 替换。
+  - 试把这些声明移到 `core/app`：可删 93 行，但新增 46 行 `public-face-bypass`，门禁拒绝。规则数据里没有 `core/app` 的公共面，不为一行类型声明修改规则。
+- 在此之前账本保留这一行，M7 不得增加。第 1 片之后各片的 M7 累计计数相应为 1，第 8 步完成后为 0。
+
 第 1 片的做法按被引用的 `core/app` 模块分两类：
 
 - **放错位置的共享词汇，下移到所属模块。** 线上错误码与异常类型（例如 PAC 错误码与 `PacError`）放入 `mobe.error/<领域>.py`（负责人 2026-11-19：异常类型按业务领域移到 `mobe/error/`），因为 CLI 也会导入它们，放进 domain 会产生新的 M1 身份（#1344 的 `app.pac.pac_errors`）。其余词汇包括 `app.identity.impl.identity_slug`、`app.configuration.identity`、`app.correlation.alarm` 的告警类型与纯函数，以及 `app.api` 中与 harness 无关的进程接缝类型。这一类只是搬家，不改行为。
