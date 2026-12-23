@@ -9,6 +9,7 @@ from .adapter_routing.index import (
 from .documents.repair import CellDocuments
 from .org_agents import AgentCell, OrgAgentView, OrgBindings, SpaceAgents
 from .persistence.cache_identity import CellRuntimeUnavailable, committed_user_storage, open_identity_cache
+from .reconcile.core import MemberSettings
 from .reconcile.effects import (
     CELL_MEMBER_EFFECT_NAMES,
     CELL_MEMBER_ENSURE,
@@ -41,6 +42,7 @@ __all__ = [
     "CellDispatchEnvelope",
     "CellDocuments",
     "CellRuntimeUnavailable",
+    "MemberSettings",
     "OrgAgentView",
     "OrgBindings",
     "SpaceAgents",

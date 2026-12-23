@@ -279,7 +279,8 @@ def test_get_observes_only_the_blocked_members_pending_restart():
     agent = app.agents.get("worker")
     identity = SimpleNamespace(read_agent=lambda _: agent, read_binding_key=lambda _: (3, None, None, None))
     app._agent_session_domains = SimpleNamespace(agent=identity)
-    pending = SimpleNamespace(name="editor", waiting_for_restart_turn=True)
+    pending = SimpleNamespace(name="editor", waiting_for_restart_turn=True, settings=None,
+                              applied_revision=0, policy_digest=None)
     app._cell_reconcile_coordinator = SimpleNamespace(snapshot=lambda _: SimpleNamespace(
         cell_id=CELL_ID, agent_id=AGENT_ID, revision=7, effective_revision=7, members=(pending,)))
     own, editor = get_agent_cell(app, {"name": "worker"})["snapshot"]["members"]

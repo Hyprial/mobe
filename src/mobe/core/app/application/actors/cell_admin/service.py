@@ -259,17 +259,41 @@ def _validate_candidate_cell(cell: Cell, changes: Mapping[str, Any]) -> None:
         )
 
 
-def _effective_state(app: Any, cell_id: str) -> tuple[int, str]:
+def _show_settings_in_effect(app: Any, agent: Any, snapshot: Any, payload: dict[str, Any]) -> None:
+    """Replace what the actor has observed by what the members really run with (#2237)."""
+
+    from mobe.core.app.composition.cell_observation.unapplied import read_settings
+
+    settings = read_settings(app, agent, snapshot)
+    payload.update(
+        effectiveRevision=settings.revision,
+        effectiveDocumentDigest=settings.document_digest,
+        state=settings.state,
+        reason=settings.reason,
+    )
+    for member in payload["members"]:
+        shown = settings.members.get(member["name"])
+        if shown is not None:
+            member["policyRevision"] = shown.policy_revision
+            member["policyDigest"] = shown.policy_digest
+            member["lastError"] = shown.reason or member["lastError"]
+
+
+def _effective_state(app: Any, agent: Any, cell_id: str) -> tuple[int, str]:
+    from mobe.core.app.composition.cell_observation.unapplied import read_settings
+
     actor_registry = getattr(app, "_cell_actor_registry", None)
     if actor_registry is not None and callable(getattr(actor_registry, "snapshot", None)):
         snapshot = actor_registry.snapshot(cell_id)
         if snapshot is not None:
-            return int(snapshot.effective_revision), str(snapshot.state.value)
+            settings = read_settings(app, agent, snapshot)
+            return settings.revision, settings.state
     coordinator = getattr(app, "_cell_reconcile_coordinator", None)
     if coordinator is not None and callable(getattr(coordinator, "snapshot", None)):
         rsnap = coordinator.snapshot(cell_id)
         if rsnap is not None:
-            return int(rsnap.effective_revision), str(rsnap.state.value)
+            settings = read_settings(app, agent, rsnap)
+            return settings.revision, settings.state
     return 0, "unknown"
 
 
@@ -381,6 +405,8 @@ def get_agent_cell(
         else None
     )
     payload = _snapshot_json(snapshot)
+    if payload is not None:
+        _show_settings_in_effect(app, agent, snapshot, payload)
     harnesses = getattr(app, "_harnesses", None)
     projection = getattr(getattr(harnesses, "actor", None), "projection", None)
     if payload is not None and projection is not None:
@@ -411,7 +437,7 @@ def check_agent_cell_update(app: Any, params: Mapping[str, Any]) -> None:
 
 def _admitted_update(
     app: Any, params: Mapping[str, Any], expected_agent_id: str | None
-) -> tuple[Any, Cell, dict[str, Any], int]:
+) -> tuple[Any, Any, Cell, dict[str, Any], int]:
     if not isinstance(params, Mapping):
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT, "agent.cell.update params must be an object"
@@ -473,7 +499,7 @@ def _admitted_update(
     else:
         _refuse_user_template(changes)
     _validate_candidate_cell(cell, changes)
-    return runtime, cell, changes, expected_revision
+    return runtime, agent, cell, changes, expected_revision
 
 
 def update_agent_cell(
@@ -486,7 +512,9 @@ def update_agent_cell(
     """CAS-guarded cell document update over ``cellName``/``members``/``params``."""
 
     del trusted_message_origin
-    runtime, cell, changes, expected_revision = _admitted_update(app, params, expected_agent_id)
+    runtime, agent, cell, changes, expected_revision = _admitted_update(
+        app, params, expected_agent_id
+    )
     try:
         updated = runtime.update(
             cell.cell_id,
@@ -505,7 +533,7 @@ def update_agent_cell(
                 data={"expected": expected_revision, "current": current_revision},
             ) from error
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
-    applied_revision, state = _effective_state(app, updated.cell_id)
+    applied_revision, state = _effective_state(app, agent, updated.cell_id)
     return {
         "ok": True,
         "cellId": updated.cell_id,

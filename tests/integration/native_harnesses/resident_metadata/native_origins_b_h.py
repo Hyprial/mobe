@@ -748,4 +748,5 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/harness/actor/behaviors/deferred_start.py": ("resident", ("new-module: keep an Agent waiting for its dependency (#2237)",)),
     "core/app/composition/cells/own_member/self_starting.py": ("resident", ("new-module: members whose harness waits for its dependency (#2237)",)),
     "core/app/composition/cells/own_member/waiting_change.py": ("resident", ("new-module: settings of a running member that wait for its dependency (#2237)",)),
+    "core/app/composition/cell_observation/unapplied.py": ("resident", ("new-module: show which settings a member really runs with (#2237)",)),
 }

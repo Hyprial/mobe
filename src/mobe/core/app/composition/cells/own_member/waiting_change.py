@@ -8,9 +8,10 @@ the newest document: a later change is applied instead, and one that was
 withdrawn is not applied at all.  What a failed apply leads to is decided there
 too.
 
-An entry ends when its member is rechecked, gets a new effect, or has no
-harness any more.  One whose preparation finally failed only keeps the reason:
-nothing is tried again until somebody starts the Agent.
+An entry ends when its member gets a new effect or has no harness any more.
+After the recheck was asked for it only says what the member still waits for.
+One whose preparation finally failed only keeps the reason: nothing is tried
+again until somebody starts the Agent.
 """
 
 from __future__ import annotations
@@ -37,7 +38,8 @@ class DependencyState(Enum):
 class WaitingChange:
     """A refused restart whose member keeps running its earlier settings.
 
-    ``failure`` is the short cause once the preparation has finally failed.
+    ``failure`` is the short cause once the preparation has finally failed, and
+    ``rechecked`` is set as soon as the member was rechecked.
     """
 
     actor: str
@@ -45,6 +47,7 @@ class WaitingChange:
     attempt_id: str
     spec: Any
     failure: str | None = None
+    rechecked: bool = False
 
 
 class WaitingChanges:
@@ -115,15 +118,13 @@ class WaitingChanges:
         if harnesses.actor.read_harness(harness_id) is None:
             self._end(harness_id, entry)
             return
-        if entry.failure is not None:
+        if entry.failure is not None or entry.rechecked:
             return
         state, failure = _dependency_state(harnesses, entry.spec)
         if state is DependencyState.READY:
             self._go_on(harness_id, entry)
         elif state is not DependencyState.WAITING:
-            with self._lock:
-                if self._entries.get(harness_id) is entry:
-                    self._entries[harness_id] = replace(entry, failure=failure or _UNKNOWN_REASON)
+            self._change(harness_id, entry, replace(entry, failure=failure or _UNKNOWN_REASON))
 
     def _go_on(self, harness_id: str, entry: WaitingChange) -> None:
         """Recheck the member once its harness runs; one that comes up is awaited."""
@@ -131,15 +132,22 @@ class WaitingChanges:
         row = self._app._harnesses.actor.read_harness(harness_id)
         if row is not None and not row.running and (row.starting or row.state == "retrying"):
             return
-        if self._end(harness_id, entry) and row is not None and row.running:
+        if row is None or not row.running:
+            self._end(harness_id, entry)
+        elif self._change(harness_id, entry, replace(entry, rechecked=True)):
             self._recheck(self._app, entry.actor, entry.member)
 
-    def _end(self, harness_id: str, entry: WaitingChange) -> bool:
+    def _change(self, harness_id: str, entry: WaitingChange, changed: WaitingChange) -> bool:
         with self._lock:
             if self._entries.get(harness_id) is not entry:
                 return False
-            del self._entries[harness_id]
+            self._entries[harness_id] = changed
             return True
+
+    def _end(self, harness_id: str, entry: WaitingChange) -> None:
+        with self._lock:
+            if self._entries.get(harness_id) is entry:
+                del self._entries[harness_id]
 
 
 def _dependency_state(harnesses: Any, spec: Any) -> tuple[DependencyState, str | None]:

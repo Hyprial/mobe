@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from mobe.core.app.composition.cells.own_member.waiting_change import WaitingChanges
+from mobe.core.app.composition.cells.own_member.waiting_change import WaitingChange, WaitingChanges
 from mobe.kernel import ipc_errors
 
 _LAUNCH_SETTINGS = (
@@ -59,6 +59,11 @@ class SelfStartingMembers:
 
         self._note_deferred_start(intent, harness_id, getattr(error, "deferred_start", None))
         return _error_code(error), str(error)[:300]
+
+    def waiting_change(self, actor: str, member: str) -> WaitingChange | None:
+        """The change of a member that is not applied because it needs a dependency."""
+
+        return self._waiting_changes.of_member(actor, member)
 
     def follow_waiting_changes(self) -> None:
         """Look after the changes that wait for a dependency, on an effect thread."""

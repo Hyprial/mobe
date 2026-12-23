@@ -23,6 +23,8 @@ from mobe.cli.runtime import CliRuntime
 
 JsonObject = dict[str, Any]
 
+_NOT_IN_EFFECT_YET = "新设置还没生效，用 `mobe agent cell show` 查看进度"
+
 cell_app = group(
     help="Inspect or update an agent's cell document.",
     no_args_is_help=True,
@@ -123,6 +125,8 @@ def render_cell_show(data: Mapping[str, Any]) -> str:
             f"state: {snapshot.get('state', 'unknown')} "
             f"(effectiveRevision={snapshot.get('effectiveRevision', 0)})"
         )
+        if snapshot.get("reason"):
+            lines.append(f"reason: {snapshot['reason']}")
     lines.append(f"members: {json.dumps(cell.get('members', []), ensure_ascii=False)}")
     lines.append(f"params: {json.dumps(cell.get('params', {}), ensure_ascii=False, sort_keys=True)}")
     return "\n".join(lines)
@@ -131,14 +135,16 @@ def render_cell_show(data: Mapping[str, Any]) -> str:
 def render_cell_apply(data: Mapping[str, Any]) -> str:
     """Format an ``agent.cell.update`` response for human terminal output."""
 
-    return "\n".join(
-        [
-            f"cell: {data.get('cellId', '?')}",
-            f"revision: {data.get('revision', '?')}",
-            f"appliedRevision: {data.get('appliedRevision', '?')}",
-            f"state: {data.get('state', 'unknown')}",
-        ]
-    )
+    revision, applied = data.get("revision"), data.get("appliedRevision")
+    lines = [
+        f"cell: {data.get('cellId', '?')}",
+        f"revision: {data.get('revision', '?')}",
+        f"appliedRevision: {data.get('appliedRevision', '?')}",
+        f"state: {data.get('state', 'unknown')}",
+    ]
+    if isinstance(revision, int) and isinstance(applied, int) and applied < revision:
+        lines.append(_NOT_IN_EFFECT_YET)
+    return "\n".join(lines)
 
 
 def register_cell_commands(

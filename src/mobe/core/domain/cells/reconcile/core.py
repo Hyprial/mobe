@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from enum import Enum
 
 from mobe.core.domain.cells.model import Cell
 
@@ -101,9 +102,22 @@ def _mint_epoch() -> str:
     return f"cr-{uuid.uuid4().hex}"
 
 
+class MemberSettings(Enum):
+    """Whether a member runs with what the document asks for."""
+
+    IN_EFFECT = "in-effect"
+    CHANGING = "changing"
+    NOT_IN_EFFECT = "not-in-effect"
+
+
 @dataclass(frozen=True, slots=True)
 class ReconcileMemberSnapshot:
-    """Published runtime snapshot for one cell member."""
+    """Published runtime snapshot for one cell member.
+
+    ``settings`` is ``None`` for a member the document gives nothing to run.
+    ``applied_revision`` is the last document revision its harness was verified
+    with in this daemon life, 0 when there is none.
+    """
 
     name: str
     phase: ReconcileMemberPhase
@@ -114,6 +128,10 @@ class ReconcileMemberSnapshot:
     last_error: str | None = None
     policy_digest: str | None = None
     waiting_for_restart_turn: bool = False
+    settings: MemberSettings | None = None
+    applied_revision: int = 0
+    applied_document_digest: str = ""
+    launch_member: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +175,25 @@ class _MemberSlot:
     policy_failed: bool = False
     ensure_failed: bool = False
     recheck_deferred: bool = False
+    issued_document: tuple[int, str] = (0, "")
+    applied_document: tuple[int, str] = (0, "")
+
+    def settings(self) -> MemberSettings | None:
+        if self.desired is None or self.removing:
+            return None
+        if (
+            self.active_digest is not None
+            and self.effective_spec is not None
+            and self.effective_spec.config_digest == self.desired.config_digest
+        ):
+            return MemberSettings.IN_EFFECT
+        if (
+            self.pending_intent is not None
+            or self.pending_restart_spec is not None
+            or self.pending_policy_spec is not None
+        ):
+            return MemberSettings.CHANGING
+        return MemberSettings.NOT_IN_EFFECT
 
     def to_runtime_record(self) -> MemberRuntimeRecord:
         return MemberRuntimeRecord(
@@ -196,6 +233,10 @@ class _MemberSlot:
                 if self.effective_spec is not None and self.active_digest is not None
                 else None
             ),
+            settings=self.settings(),
+            applied_revision=self.applied_document[0],
+            applied_document_digest=self.applied_document[1],
+            launch_member=self.desired.launch_member_name if self.desired is not None else None,
         )
 
 
@@ -294,6 +335,8 @@ class _CellReconcileCore:
                 verified = slot.effective_spec is not None and action.desired is not None and (
                     slot.effective_spec.config_digest == action.desired.config_digest
                 )
+                if slot.settings() is MemberSettings.IN_EFFECT:
+                    slot.applied_document = (cell.revision, self.observed_digest)
                 if slot.ensure_failed and not verified:
                     if member_name in rechecked and action.desired is not None:
                         self._issue_ensure(slot, action.desired, cell.revision,
@@ -631,6 +674,7 @@ class _CellReconcileCore:
                 return self.snapshot()
             slot.active_digest = expected_digest
             slot.effective_spec = slot.desired or pending.spec
+            slot.applied_document = slot.issued_document
             slot.policy_failed = False
             slot.ensure_failed = False
             slot.running = True
@@ -804,6 +848,7 @@ class _CellReconcileCore:
             spec=spec,
             previous=previous,
         )
+        slot.issued_document = (revision, self.observed_digest)
         slot.phase = ReconcileMemberPhase.STARTING
         slot.admitting_work = False
         slot.pending_intent = intent
@@ -821,6 +866,7 @@ class _CellReconcileCore:
             previous=slot.effective_spec,
         )
         slot.pending_policy_spec = None
+        slot.issued_document = (revision, self.observed_digest)
         slot.phase = ReconcileMemberPhase.STARTING
         slot.admitting_work = False
         slot.pending_intent = intent
@@ -841,6 +887,7 @@ class _CellReconcileCore:
         ):
             slot.active_digest = spec.config_digest
             slot.effective_spec = spec
+            slot.applied_document = slot.issued_document
             slot.policy_failed = False
             slot.ensure_failed = False
             slot.running = True
@@ -890,5 +937,6 @@ class _CellReconcileCore:
 
 __all__ = [
     "CellReconcileSnapshot",
+    "MemberSettings",
     "ReconcileMemberSnapshot",
 ]

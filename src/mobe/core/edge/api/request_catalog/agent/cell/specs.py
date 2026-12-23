@@ -8,6 +8,13 @@ with ``INVALID_ARGUMENT`` before the cell runtime is called.  The
 bound, or replicated from another node, may hold any JSON there, and a bound
 on the result would fail the whole read with ``DAEMON_ERROR``.  The GUI shows
 the key only when it is a string.  No daemon code reads the key.
+
+Decision (#2237): ``effectiveRevision``, ``effectiveDocumentDigest`` and
+``appliedRevision`` name the newest document every running member has
+acknowledged, not the one the cell actor has read.  Settings that are being
+applied leave the state ``active``.  Settings that could not be applied make it
+``degraded``, with the cause in ``reason`` and the member's ``lastError``; its
+``policyRevision`` and ``policyDigest`` stay those of the policy in force.
 """
 
 from __future__ import annotations
