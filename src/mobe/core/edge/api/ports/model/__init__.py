@@ -20,4 +20,13 @@ class ModelConfigurationPort(Protocol):
     def dispatch_model_action(self, action: str, params: Mapping[str, Any]) -> Any: ...
 
 
-__all__ = ["ModelConfigurationPort"]
+@runtime_checkable
+class SecretCatalogPort(Protocol):
+    """Read saved model-service metadata for the operator secret catalog."""
+
+    def list_saved_secret_catalog(
+        self, *, include_connections: bool
+    ) -> tuple[tuple[str, tuple[str, ...], dict[str, dict[str, object]]], ...]: ...
+
+
+__all__ = ["ModelConfigurationPort", "SecretCatalogPort"]

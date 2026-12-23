@@ -358,3 +358,22 @@ def test_carrier_verify_silences_a_launch_that_cannot_come_back(adopted_pair, mo
     with pytest.raises(DaemonRequestError) as failure:
         relay._verify()
     assert failure.value.code == getattr(ipc_errors, code)
+
+
+def test_carrier_requests_reach_the_application_relay(adopted_pair, monkeypatch):
+    from mobe.core.edge.api.interface import WorkerRelayPort
+
+    process, owner, _ = adopted_pair
+    binding, forwarded, reply = process.binding, [], {'ok': True}
+
+    def relay(params):
+        forwarded.append(params)
+        return reply
+
+    monkeypatch.setattr(owner.app, WorkerRelayPort.dispatch_worker_relay.__name__, relay, raising=False)
+    assert process.relay.worker('message.pending.list', {'limit': 2}) is reply
+    envelope, = forwarded
+    assert (envelope['actor'], envelope['sessionRef'], envelope['daemonEpoch']) == (
+        binding.actor, binding.session_ref, owner.app.epoch)
+    assert (envelope['request']['method'], envelope['request']['params']) == (
+        'message.pending.list', {'limit': 2})

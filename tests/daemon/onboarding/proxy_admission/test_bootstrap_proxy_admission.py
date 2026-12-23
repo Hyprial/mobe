@@ -287,6 +287,8 @@ def test_proxy_methods_require_admission_in_both_phases() -> None:
         "notifications.list",
         "notifications.seen",
         "notifications.status",
+        "agent.secret.provider-list",
+        "teleport.run",
     ],
 )
 def test_ownerless_wire_refuses_registered_serving_methods(tmp_path, monkeypatch, method):

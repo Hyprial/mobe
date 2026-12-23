@@ -1,6 +1,6 @@
 # Decision record (B6d worker relay callback, 2026-12-12):
 # - Keeps the named callback _handle_worker_channel_request thin: it delegates
-#   directly to DaemonApplication._ipc_worker_channel_request without altering
+#   directly to DaemonApplication.dispatch_worker_relay without altering
 #   envelope validation, WorkerBinding, bound_request allowlist, fence order,
 #   or _trusted_message_origin="worker" injection.
 # - Preserves raw WorkerChannelError from the outer producer so existing
@@ -14,6 +14,7 @@ from typing import Any
 
 from mobe.kernel import MethodSpec
 
+from ...ports import WorkerRelayPort
 from .declaration import (
     OUTER_ERRORS,
     PARAMS_SCHEMA,
@@ -24,7 +25,7 @@ from .declaration import (
 
 
 def _handle_worker_channel_request(
-    app: Any,
+    app: WorkerRelayPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -32,7 +33,7 @@ def _handle_worker_channel_request(
     """Serve ``worker.channel.request`` through the existing daemon producer."""
 
     del trusted_message_origin
-    return app._ipc_worker_channel_request(params)
+    return app.dispatch_worker_relay(params)
 
 
 def build_worker_relay_binding(

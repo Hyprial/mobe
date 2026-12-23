@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 from functools import partial
-from mobe.identity import ProviderKeys, SecretResolutionError, SecretResolver
+from mobe.identity import ProviderKeys, SecretResolutionError
 from mobe.kernel import DaemonRequestError, ipc_errors
+from ...ports import SecretCatalogPort
 from ..agent import _legacy_agent_call
 from .specs import SECRET_GRANT_SPEC, SECRET_WRITE_EXAMPLES as SECRET_WRITE_EXAMPLES, SECRET_GRANT as SECRET_GRANT
 from .specs import SECRET_PROVIDER_LIST_SPEC, SECRET_REVOKE_SPEC
@@ -20,7 +21,7 @@ def secret_write(app: Any, params: Mapping[str, Any], *, method: str,
         raise DaemonRequestError(error.code, str(error)) from error
 
 
-def secret_catalog(app: Any, params: Mapping[str, Any], *,
+def secret_catalog(app: SecretCatalogPort, params: Mapping[str, Any], *,
                    trusted_message_origin: str | None = None) -> dict[str, Any]:
     from mobe.core.edge.adapters.provider.provider_key_management.interface import (
         legacy_gate_closed as _gate_closed,
@@ -32,7 +33,7 @@ def secret_catalog(app: Any, params: Mapping[str, Any], *,
     try:
         if not _gate_closed(app):
             raise SecretResolutionError("authority", "catalog", "inventory")
-        rows = SecretResolver(app.mobe_home, app._agent_registry).list_model_services(
+        rows = app.list_saved_secret_catalog(
             include_connections=params.get("connectionVersion") == 1,
         )
     except (SecretResolutionError, ProviderKeys.Error):

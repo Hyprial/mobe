@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from mobe.core.edge.api.interface import AgentDirectory
 from mobe.kernel import MethodSpec
 
 
@@ -65,4 +66,11 @@ class FakeAgentPort:
         raise NotImplementedError("renamed_agent_status")
 
 
-__all__ = ["FakeAgentPort"]
+class FakeTeleportPort:
+    """Teleport test receiver holding the agent directory it is given."""
+
+    def __init__(self, agents: AgentDirectory) -> None:
+        self.agents = agents
+
+
+__all__ = ["FakeAgentPort", "FakeTeleportPort"]
