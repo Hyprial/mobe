@@ -446,14 +446,20 @@ class _RegistryCore:
         return state if state in _SETTLED_GRAPH_STATES else None
 
     def _claim_start(self, command: ClaimRoutineStart) -> None:
-        """Serialize the decision to call PAC with schedule mutations."""
+        """Serialize the decision to call PAC with schedule mutations.
+
+        A reserved removal refuses a new start with the same admission as a paused row.
+        """
         stored = self._store.effect(command.effect_id)
         admitted = False
         if stored is not None and stored.generation == command.generation == self._generation:
             effect = self.decode_effect(stored.payload)
             if isinstance(effect, RoutinePacEffect) and effect.operation == "pac.start":
                 row, _, _ = self._valid_completion(effect, admitted_start=stored.attempts > 0)
-                if row is not None:
+                if (
+                    row is not None
+                    and self._store.removal_reservation(row.name) is None
+                ):
                     self._store.retry_effect(effect.effect_id, attempts=stored.attempts + 1, available_at_ms=0)
                     admitted = True
         self._publish(RoutineStartAdmission(command.correlation_id, admitted))
