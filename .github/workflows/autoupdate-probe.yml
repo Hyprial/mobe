@@ -1,0 +1,75 @@
+# Temporary probe workflow on test/autoupdate-probe: verifies whether a real
+# script install of public 0.5.6.2 upgrades itself via the daemon's own
+# scheduled 15:17 auto-update on ubuntu-24.04 and windows-2025.
+# - Trigger: push to test/autoupdate-probe only.
+# - Permissions: contents: read; no secrets, no environment.
+# - Pinned action SHAs match track-release.yml and windows-smoke.yml:
+#   actions/checkout v7.0.1, astral-sh/setup-uv v10.4.0,
+#   actions/upload-artifact v7.0.2.
+# - Uploads only results.jsonl on PASS, plus reduced, token-checked
+#   daemon.jsonl and autoupdate.log on failure.
+name: autoupdate-probe
+
+on:
+  push:
+    branches:
+      - test/autoupdate-probe
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run 0.5.6.2 scheduled auto-update probe (Linux)
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+          uv run --no-project --python 3.12 python scripts/verify/autoupdate_probe.py --out-dir "$RUNNER_TEMP/autoupdate-probe-out"
+      - name: Upload probe result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: autoupdate-probe-linux
+          path: ${{ runner.temp }}/autoupdate-probe-out
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run 0.5.6.2 scheduled auto-update probe (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          uv run --no-project --python 3.12 python scripts/verify/autoupdate_probe.py --out-dir "$env:RUNNER_TEMP\autoupdate-probe-out"
+          exit $LASTEXITCODE
+      - name: Upload probe result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: autoupdate-probe-windows
+          path: ${{ runner.temp }}/autoupdate-probe-out
+          if-no-files-found: error
+          retention-days: 7
