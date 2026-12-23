@@ -18,18 +18,20 @@ test('measured header states before and after the spacing correction', () => {
   ]);
 });
 
-test('a connected phone puts its two controls below the host bar and inside the viewport', () => {
-  const after = { viewport: [390, 844], barBottom: 95, frameTop: 95, frameBottom: 844,
+test('a connected phone fills the window and keeps its two controls inside it', () => {
+  const after = { viewport: [390, 844], frameTop: 0, frameBottom: 844,
     controls: [[12, 792, 40, 40], [64, 791, 40, 40]], reachable: true, overflow: 0, visible: true };
   assert.deepEqual(checkGeometry('phone', after), []);
   for (const [width, height, bar, bottom, account, device] of [
     [375, 667, 95, 762, 711, 710], [390, 844, 95, 939, 888, 887],
     [820, 1024, 65, 1089, 1038, 1037], [821, 1024, 65, 1089, 1038, 1037],
   ]) {
-    const before = { ...after, viewport: [width, height], barBottom: bar, frameTop: bar, frameBottom: bottom,
+    const before = { ...after, viewport: [width, height], frameTop: bar, frameBottom: bottom,
       controls: [[12, account, 40, 40], [64, device, 40, 40]], reachable: false };
     assert.ok(checkGeometry('phone', before).includes('footer-off-screen'));
   }
+  assert.deepEqual(checkGeometry('phone', { ...after, frameTop: 95 }), ['frame-not-filling']);
+  assert.deepEqual(checkGeometry('phone', { ...after, frameBottom: 800 }), ['frame-not-filling']);
   assert.ok(checkGeometry('phone', { ...after, reachable: false }).includes('footer-occluded'));
   assert.ok(checkGeometry('phone', { ...after, controls: [] }).length);
 });

@@ -155,7 +155,7 @@ export function Sidebar(props: SidebarProps) {
         {hasPopover('notifications') && !props.showBellInToolbar ? (
           <Anchored open={popover === 'notifications'} onClose={close} placement="above-start" trigger={
             <IconButton icon="bell" label="通知" badge={notificationCount} expanded={popover === 'notifications'}
-              onClick={() => toggle('notifications')} className="app-sidebar__round app-sidebar__notifications" />
+              onClick={() => toggle('notifications')} className="app-sidebar__round" />
           }>{popover === 'notifications' ? renderPopover('notifications') : null}</Anchored>
         ) : null}
         {props.feed.shown ? (

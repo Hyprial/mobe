@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from datetime import datetime, timezone
 from http.client import IncompleteRead
 from unittest.mock import Mock, patch
 
@@ -232,6 +233,37 @@ class CloudTests(unittest.TestCase):
                 self.assertEqual(self.api.done_status_history(["itemA", "itemB"]), {
                     "itemA": "status-history-unavailable", "itemB": "status-history-unavailable",
                 })
+
+    def test_recheck_requires_current_done_and_a_confirmed_late_closure_on_the_same_item(self):
+        since = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        url = s.DEST + '10'
+        item = {'id': 'itemA', 'status': {'name': 'Done'}, 'project': {'id': 'P_test'},
+                'content': {'url': url, 'state': 'CLOSED', 'closedAt': '2026-01-01T00:00:01Z'}}
+        variants = (
+            (item, {url}),
+            ({**item, 'content': {**item['content'], 'state': 'OPEN'}}, set()),
+            ({**item, 'content': {**item['content'], 'closedAt': '2026-01-01T00:00:00Z'}}, set()),
+            ({**item, 'content': {**item['content'], 'closedAt': None}}, set()),
+            ({**item, 'content': {**item['content'], 'url': s.DEST + '11'}}, set()),
+            ({**item, 'status': {'name': 'In progress'}}, set()),
+            ({**item, 'project': {'id': 'other'}}, set()),
+            ({**item, 'id': 'other'}, set()),
+            (None, set()),
+        )
+        for node, expected in variants:
+            with self.subTest(node=node):
+                self.raw.gql.reset_mock()
+                self.raw.gql.return_value = {'nodes': [node]}
+                self.assertEqual(self.api.recheck_closed_statuses({'itemA': url}, since), expected)
+                self.assertEqual(self.raw.gql.call_count, 1)
+                self.assertEqual(self.raw.gql.call_args.kwargs, {'ids': ['itemA']})
+                self.assertTrue(self.raw.gql.call_args.args[0].startswith('query('))
+
+    def test_unavailable_recheck_does_not_confirm_any_closure(self):
+        self.raw.gql.side_effect = s.Failure('Fixture private response')
+        self.assertEqual(self.api.recheck_closed_statuses({'itemA': s.DEST + '10'},
+                                                         datetime(2026, 1, 1, tzinfo=timezone.utc)), set())
+        self.assertEqual(self.raw.gql.call_count, 1)
 
     def test_late_human_done_aborts_before_lower_status_mutation(self):
         self.raw.gql.return_value = {'nodes': [{'id': 'itemA', 'status': {'name': 'Done'},
