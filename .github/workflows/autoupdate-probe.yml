@@ -73,3 +73,32 @@ jobs:
           path: ${{ runner.temp }}/autoupdate-probe-out
           if-no-files-found: error
           retention-days: 7
+
+  windows-manual:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run 0.5.6.2 manual update probe (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          uv run --no-project --python 3.12 python scripts/verify/manual_update_probe.py --out-dir "$env:RUNNER_TEMP\manual-update-probe-out"
+          exit $LASTEXITCODE
+      - name: Upload manual probe result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: autoupdate-probe-windows-manual
+          path: ${{ runner.temp }}/manual-update-probe-out
+          if-no-files-found: error
+          retention-days: 7
