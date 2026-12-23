@@ -66,8 +66,9 @@ _AGENT_PARAMS_MAP = {
     "type": "object",
     "description": (
         "Replaces the entire params map. Omit params to leave it unchanged. "
-        "When the Agent has a registered machine, the daemon supplies agent.device "
-        "if absent and rejects a different value with INVALID_ARGUMENT."
+        "If the Agent has a registered machine, omit agent.device, supply that machine, "
+        "or repeat the value stored at expectedRevision. The daemon writes the registered "
+        "machine in the same update and rejects any other value with INVALID_ARGUMENT."
     ),
     "properties": {"responsibility": _RESPONSIBILITY},
     "additionalProperties": _ANY_JSON,

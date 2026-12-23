@@ -6,8 +6,10 @@ import pytest
 
 from mobe.core.app.application.actors.cell_admin import (
     check_agent_cell_update,
+    get_agent_cell,
     update_agent_cell,
 )
+from mobe.core.app.application.model_binding.configure.cell import CellIntent
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.core.app.composition.cells.agents import AgentCellRegistrar
 from mobe.core.domain.cells.model import thaw_json
@@ -95,10 +97,41 @@ def test_device_comes_from_registry_in_one_write(
     assert thaw_json(runtime.lookup(CELL_ID).params) == expected
 
 
+@pytest.mark.parametrize("stored", ["old", None, ""])
+def test_echoed_device_is_repaired_with_the_edit(stored, held_registrar):
+    original = replace(
+        _make_cell(), params={"agent.device": stored, "responsibility": "before"}
+    )
+    app, _ = _make_app(cell=original)
+    app.agents.get("worker").machine = "current"
+    shown = get_agent_cell(app, {"name": "worker"})["cell"]
+    request = {
+        "name": "worker",
+        "expectedRevision": shown["revision"],
+        "params": {**shown["params"], "responsibility": "after"},
+    }
+    runtime = app._cell_runtime
+    check_agent_cell_update(app, request)
+    assert runtime.update_calls == []
+    assert runtime.lookup(CELL_ID) is original
+    result = update_agent_cell(app, request)
+    assert request["params"]["agent.device"] == stored
+    assert len(runtime.update_calls) == 1
+    saved = runtime.lookup(CELL_ID)
+    assert saved.revision == result["revision"] == original.revision + 1
+    assert thaw_json(saved.params) == {
+        "agent.device": "current",
+        "responsibility": "after",
+    }
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"agent.device": "old"}], ids=["absent", "outdated"]
+)
 @pytest.mark.parametrize("value", ["other", None, ""])
 @pytest.mark.parametrize("operation", [check_agent_cell_update, update_agent_cell])
-def test_device_override_writes_nothing(operation, value, held_registrar):
-    app, _ = _make_app()
+def test_device_override_writes_nothing(operation, value, stored, held_registrar):
+    app, _ = _make_app(cell=replace(_make_cell(), params=stored))
     app.agents.get("worker").machine = "current"
     before = app._cell_runtime.lookup(CELL_ID)
     request = {
@@ -114,19 +147,25 @@ def test_device_override_writes_nothing(operation, value, held_registrar):
     assert app._cell_runtime.lookup(CELL_ID) is before
 
 
-@pytest.mark.parametrize("stored", ["current", "old", None])
-def test_user_adapter_edit_may_omit_device(stored, held_registrar):
+@pytest.mark.parametrize(
+    ("stored", "echo"),
+    [("current", False), ("old", False), (None, False), ("old", True)],
+)
+def test_user_adapter_edit_accepts_omitted_or_echoed_device(
+    stored, echo, held_registrar
+):
     params = dict(USER_PARAMS)
     if stored:
         params["agent.device"] = stored
     app = _user_app(params=params)
     agent = app.agents.get("mobe-user")
     agent.machine = "current"
+    shown = get_agent_cell(app, {"name": agent.actor})["cell"]
     request = {
         "name": agent.actor,
-        "expectedRevision": 1,
+        "expectedRevision": shown["revision"],
         "members": [ADAPTER_MEMBER],
-        "params": dict(BOUND_PARAMS),
+        "params": {**shown["params"], **BOUND_PARAMS} if echo else dict(BOUND_PARAMS),
     }
     check_agent_cell_update(app, request)
     assert app._cell_runtime.update_calls == []
@@ -135,6 +174,52 @@ def test_user_adapter_edit_may_omit_device(stored, held_registrar):
     assert thaw_json(app._cell_runtime.lookup(agent.cell_id).params) == {
         **BOUND_PARAMS,
         "agent.device": agent.machine,
+    }
+
+
+def test_model_binding_repairs_echoed_device_in_one_write(held_registrar):
+    base = _make_cell()
+    original = replace(base, params={**thaw_json(base.params), "agent.device": "old"})
+    app, _ = _make_app(cell=original)
+    agent = app.agents.get("worker")
+    agent.machine = "current"
+    intent = CellIntent(app, agent, agent.uri)
+    current, _ = intent.read()
+    selection = {"kind": "codex", "model": "gpt-5"}
+    intent.write(current, selection)
+    saved, binding = intent.read()
+    assert len(app._cell_runtime.update_calls) == 1
+    assert saved.revision == original.revision + 1
+    assert saved.param("agent.device") == agent.machine
+    assert binding == selection
+
+
+def test_reset_repairs_echoed_device_in_one_revision(golden_daemon, monkeypatch):
+    daemon, _ = boot_like_services(
+        golden_daemon(bound_owner=True, id_form=True), monkeypatch
+    )
+    app = daemon.app
+    call(app, "agent.create", {"name": "worker"})
+    agent = app.agents.require("worker")
+    runtime = cell_runtime(app)
+    before = runtime.update(
+        agent.cell_id,
+        params={
+            "agent.device": "old",
+            "responsibility": "notes",
+            "cell.entry": agent.uri,
+            "cell.members": {agent.uri: {"kind": "codex"}},
+        },
+    )
+    runtime.run_once()
+    assert runtime.lookup(agent.cell_id).param("agent.device") == "old" != agent.machine
+    _, result = reset(app, agent.actor)
+    assert result["reset"] is True
+    after = runtime.lookup(agent.cell_id)
+    assert after.revision == before.revision + 1
+    assert thaw_json(after.params) == {
+        "agent.device": agent.machine,
+        "responsibility": "notes",
     }
 
 

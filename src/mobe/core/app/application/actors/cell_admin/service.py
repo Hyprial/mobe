@@ -461,10 +461,11 @@ def _admitted_update(
     machine = getattr(agent, "machine", None)
     if machine and "params" in changes:
         replacement = changes["params"]
-        if replacement.get("agent.device", machine) != machine:
+        device = replacement.get("agent.device", machine)
+        if device != machine and device != cell.param("agent.device", _ABSENT):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
-                "agent.device is managed by the daemon and must match the registered machine",
+                "agent.device must match the registered machine or the stored value",
             )
         replacement["agent.device"] = machine
     if _is_user_agent_cell(agent, cell):
