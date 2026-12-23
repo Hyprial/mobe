@@ -355,6 +355,14 @@ class PhaseCloud:
             raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID, "Incomplete or inconsistent GitHub issue listing")
         return issues
 
+    def issue_is_closed(self, number):
+        issue, redirect = s.resolve_issue(self.cloud, number)
+        if (not isinstance(issue, dict) or redirect or issue.get("number") != number
+                or issue.get("html_url") != s.DEST + str(number)
+                or issue.get("state") not in ("open", "closed") or "pull_request" in issue):
+            raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
+        return issue["state"] == "closed"
+
     def pulls(self):
         out, seen = [], set()
         for page in range(1, 101):

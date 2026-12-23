@@ -226,17 +226,24 @@ class Snapshot:
     progress: list
     members: dict
     status_holds: frozenset = STATUS_HOLDS
+    deferred_status: frozenset | None = None
+    read_started_at: datetime | None = None
+    pulls: tuple = ()
+    repaired_links: frozenset = frozenset()
 
 
 def snapshot(api, *, records=None, use_members=True, use_pulls=True):
+    read_started_at = datetime.now(timezone.utc)
     issues = api.issues()
     table = api.progress_table()
     if table:
         api.validate_progress_schema(table)
-    state = Snapshot(issues, api.feedback_records() if records is None else records,
-                     api.project_fields(), api.feedback_schema(), api.project_items(),
-                     index_prs(pulls_with_open_refresh(api)) if use_pulls else {}, table, api.progress_records(table) if table else [],
-                     member_map(api.member_records()) if use_members else {})
+    records = api.feedback_records() if records is None else records
+    fields, schema, items = api.project_fields(), api.feedback_schema(), api.project_items()
+    pulls = tuple(pulls_with_open_refresh(api)) if use_pulls else ()
+    state = Snapshot(issues, records, fields, schema, items, index_prs(pulls), table,
+                     api.progress_records(table) if table else [], member_map(api.member_records()) if use_members else {},
+                     read_started_at=read_started_at, pulls=pulls)
     candidates = {}
     if use_pulls:
         for issue in issues:
@@ -314,10 +321,11 @@ def changes(state, *, numbers=None, use_pm=True, use_dev=True):
             missing_items.append(issue)
         existing = item["values"] if item else {}
         held = number in state.status_holds
+        board_status = "Done" if state.deferred_status and number in state.deferred_status else status
         if held:
             findings[HUMAN_OVERRIDE].append(label)
-        elif use_dev and existing.get(STATUS) != status:
-            board.append((url, STATUS, status))
+        elif use_dev and existing.get(STATUS) != board_status:
+            board.append((url, STATUS, board_status))
             findings["9_dev_status_mismatches"].append(label)
         if use_pm:
             for name in PM:
@@ -384,7 +392,7 @@ def report(counts, unmapped, conflicts, pending, check, approvals=None):
 def repair_feedback_links(api, state, *, check, numbers):
     issues = {issue["html_url"]: issue for issue in state.issues}
     records = []
-    repairs = 0
+    repairs = set()
     for rid, row in state.records:
         url = s.cell(row.get(s.URL))
         issue = issues.get(url)
@@ -398,9 +406,9 @@ def repair_feedback_links(api, state, *, check, numbers):
             else:
                 row = api.repair_link_metadata(rid, row, issue, item)
                 print(f"Feedback link metadata verified: #{issue['number']}", flush=True)
-            repairs += 1
+            repairs.add(rid)
         records.append((rid, row))
-    return replace(state, records=records), repairs
+    return replace(state, records=records, repaired_links=frozenset(repairs)), len(repairs)
 
 
 def guard_volume(plan, *, extra_writes=0, check=False):
@@ -468,8 +476,25 @@ def legacy_preflight(api, links, *, check=False):
     return seeds
 
 
-def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals=None):
+def defer_downgrades(api, state, numbers):
+    candidates = [issue["number"] for issue in state.issues
+                  if (numbers is None or issue["number"] in numbers)
+                  and issue["number"] not in state.status_holds
+                  and state.items.get(issue["html_url"], {}).get("values", {}).get(STATUS) == "Done"
+                  and dev_status(issue, state.prs.get(issue["number"], [])) != "Done"]
+    deferred = {number for number in candidates if api.issue_is_closed(number)}
+    if deferred != set(candidates):
+        merged = index_prs(pr for pr in api.pulls() if pr["merged_at"])
+        deferred.update(set(candidates) & merged.keys())
+    if deferred:
+        print("Deferred development status: " + " ".join(map(str, sorted(deferred))), flush=True)
+    return frozenset(deferred)
+
+
+def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals=None, capture=None):
     counts = schema_gaps(state)
+    if use_dev and state.deferred_status is None:
+        state = replace(state, deferred_status=defer_downgrades(api, state, numbers))
     if not check and not state.table:
         raise s.Failure("Provision 开发进度 in the browser before applying Phase 3")
     if use_pm:
@@ -478,6 +503,8 @@ def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals
         state, counts["feedback.link_repairs"] = repair_feedback_links(api, state, check=check, numbers=numbers)
     else:
         counts = Counter({k: v for k, v in counts.items() if k == "schema.progress.table"})
+    if capture is not None:
+        capture(state)
     board, assignees, missing, creates, updates, unmapped, findings = changes(
         state, numbers=numbers, use_pm=use_pm, use_dev=use_dev)
     if findings[HUMAN_OVERRIDE]:
@@ -623,9 +650,11 @@ def reviewed_decisions(api, decisions, *, check, expected_link=None):
     return run(api, fresh, check=False, numbers=numbers | published)
 
 
-def reconcile(api, *, check=False, allow_creates=False):
-    state, approvals, _ = process_approvals(api, snapshot(api), check=check, allow_creates=allow_creates)
-    return run(api, state, check=check, approvals=approvals)
+def reconcile(api, *, check=False, allow_creates=False, capture=None):
+    state = snapshot(api)
+    state = replace(state, deferred_status=defer_downgrades(api, state, None))
+    state, approvals, _ = process_approvals(api, state, check=check, allow_creates=allow_creates)
+    return run(api, state, check=check, approvals=approvals, capture=capture)
 
 
 def feishu_change(api, record_id, *, check=False, allow_creates=False):
@@ -674,38 +703,68 @@ def issue_change(api, number, *, check=False):
     return run(api, snapshot(api, use_members=False), check=check, numbers={number}, use_pm=False)
 
 
-def _changed_after(record, started_at):
-    for name in ("created_at", "updated_at"):
-        value = record.get(name)
-        if value is None:
-            continue
-        try:
-            changed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
-        except ValueError:
-            changed = None
-        if changed is None or changed.tzinfo is None:
-            raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID)
-        if changed > started_at:
-            return True
-    return False
+def _timestamp(value):
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID) from None
+    if stamp.tzinfo is None:
+        raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID)
+    return stamp
 
 
-def dev_status_changes_during_run(api, numbers, started_at):
-    """Return only mismatches whose current Issue or associated PR changed after the run began."""
-    numbers = sorted(numbers)
-    for number in numbers:
-        _validate_number(number)
-    state = snapshot(api, use_members=False)
-    issues = {issue["number"]: issue for issue in state.issues}
-    return [number for number in numbers if number in issues and (
-        _changed_after(issues[number], started_at)
-        or any(_changed_after(pr, started_at) for pr in state.prs.get(number, []))
-    )]
+def _changed_after(record, started_at, version=None):
+    if version is not None:
+        started_at = max(started_at, _timestamp(version))
+    return any(record.get(name) is not None and _timestamp(record[name]) > started_at
+               for name in ("created_at", "updated_at"))
 
 
-def audit(api):
-    state = snapshot(api)
-    findings = changes(state)[-1]
+def audit(api, planned=None):
+    state = snapshot(api, records=None if planned is None else planned.records, use_members=planned is None)
+    if planned is None:
+        findings = changes(state)[-1]
+    else:
+        current = {issue["number"]: issue for issue in state.issues}
+        known = {issue["number"] for issue in planned.issues}
+        started_at = planned.read_started_at
+        new = {number for number in current.keys() - known
+               if _changed_after({"created_at": current[number].get("created_at")}, started_at)}
+        if known ^ (current.keys() - new):
+            raise s.Failure(FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        cells = Counter(integer(row.get(NUMBER)) for _, row in state.progress)
+        fixed = replace(planned, items=state.items,
+                        issues=[{**issue, "assignees": current[issue["number"]].get("assignees", [])}
+                                for issue in planned.issues],
+                        progress=[(rid, row) for rid, row in state.progress if integer(row.get(NUMBER)) not in new])
+        findings = changes(fixed)[-1]
+        findings["10_progress_duplicates"].extend(str(number) for number in sorted(new) if cells[number] > 1)
+        versions = {pr["number"]: pr.get("updated_at") for pr in planned.pulls}
+        confirmed = {pr["number"] for pr in state.pulls
+                     if _changed_after(pr, started_at, versions.get(pr["number"]))}
+        later = replace(fixed, issues=[], prs={})
+        for issue in fixed.issues:
+            number = issue["number"]
+            latest = current[number]
+            later.issues.append(latest if _changed_after(latest, started_at, issue.get("updated_at")) else issue)
+            before, after = fixed.prs.get(number, []), state.prs.get(number, [])
+            edited = {pr["number"] for pr in [*before, *after] if pr not in before or pr not in after}
+            later.prs[number] = after if edited <= confirmed else before
+        live = changes(later)[-1]
+        progress = {integer(row.get(NUMBER)): row for _, row in fixed.progress}
+        deferred = set()
+        for category in ("9_dev_status_mismatches", "10_progress_value_mismatches"):
+            for label in set(findings[category]) ^ set(live[category]):
+                number, _, field = label.partition(":")
+                if field and (field not in (TITLE, s.GH_STATE, DEV_STATUS, PRS)
+                              or not progress_value(field, progress[int(number)].get(field))):
+                    continue
+                deferred.add(number)
+                if label in findings[category]:
+                    findings[category].remove(label)
+        print(f"New issues after planning: {len(new)}", flush=True)
+        if deferred:
+            print("Deferred source changes: " + " ".join(sorted(deferred, key=int)), flush=True)
     gaps = schema_gaps(state)
     for name, count in gaps.items():
         if count:
