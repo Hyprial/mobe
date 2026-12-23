@@ -135,6 +135,7 @@ class Runner:
             env["MOBE_OWNER"] = "e2e"
             env["MOBE_USER_ID"] = "ou_" + "e2e0" * 8
             env["MOBE_NETWORK_ISOLATED"] = "1"
+            env["MOBE_SERVICE_AUTOINSTALL"] = "0"
             env["MOBE_DAEMON_AUTOSTART"] = "0"
             for name in (
                 "HARNESS_CONFIG",
