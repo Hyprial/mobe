@@ -69,9 +69,8 @@ class RustTransport:
             put_slow_seconds=tuning.put_slow_seconds,
             callback_queue_capacity=tuning.callback_queue_capacity,
             query_queue_capacity=tuning.query_queue_capacity,
+            event_sink=event_sink,
         )
-        if event_sink is not None:
-            self._call(self._native.set_event_sink, event_sink)
 
     @property
     def config(self):

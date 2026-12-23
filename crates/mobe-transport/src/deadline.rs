@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, WaitTimeoutResult};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -49,8 +50,6 @@ pub(crate) fn lock_before<T>(mutex: &Mutex<T>, end: Instant) -> TransportResult<
 pub(crate) struct TrackedMutex<T> {
     inner: Mutex<T>,
     holder: Mutex<Option<Holder>>,
-    #[cfg(test)]
-    waits: std::sync::atomic::AtomicUsize,
 }
 
 struct Holder {
@@ -94,8 +93,6 @@ impl<T> TrackedMutex<T> {
         Self {
             inner: Mutex::new(value),
             holder: Mutex::new(None),
-            #[cfg(test)]
-            waits: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -103,11 +100,6 @@ impl<T> TrackedMutex<T> {
     #[track_caller]
     pub(crate) fn lock(&self) -> Result<TrackedGuard<'_, T>, PoisonError<TrackedGuard<'_, T>>> {
         self.lock_inner().map_err(PoisonError::new)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn wait_count(&self) -> usize {
-        self.waits.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Acquire without waiting for a free lock: the caller decides.
@@ -263,10 +255,6 @@ impl<'a, T> TrackedGuard<'a, T> {
         condition: &Condvar,
         duration: Duration,
     ) -> (Self, WaitTimeoutResult) {
-        #[cfg(test)]
-        self.record
-            .waits
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.record.clear();
         let guard = self.inner.take().expect("a waiting guard owns its lock");
         let (guard, result) = condition
@@ -283,10 +271,6 @@ impl<'a, T> TrackedGuard<'a, T> {
         duration: Duration,
         predicate: impl FnMut(&mut T) -> bool,
     ) -> (Self, WaitTimeoutResult) {
-        #[cfg(test)]
-        self.record
-            .waits
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.record.clear();
         let guard = self.inner.take().expect("a waiting guard owns its lock");
         let (guard, result) = condition
@@ -324,5 +308,72 @@ impl<T> Drop for TrackedGuard<'_, T> {
 impl<T> fmt::Debug for TrackedGuard<'_, T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("TrackedGuard")
+    }
+}
+
+/// The rebuild record, written by the thread that actually rebuilds.
+///
+/// A reopen runs on its own worker, so the waiting caller is not the
+/// rebuilder. Each attempt writes its own record and clears only that record,
+/// on unwinding too: a late attempt can never clear a newer one.
+pub(crate) struct RebuildRecord {
+    slot: Mutex<Option<(u64, LockHolder)>>,
+    next: AtomicU64,
+}
+
+pub(crate) struct RebuildAttempt {
+    record: Arc<RebuildRecord>,
+    attempt: u64,
+}
+
+impl RebuildRecord {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            slot: Mutex::new(None),
+            next: AtomicU64::new(0),
+        })
+    }
+
+    #[track_caller]
+    pub(crate) fn begin(self: &Arc<Self>) -> RebuildAttempt {
+        let attempt = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let holder = LockHolder {
+            acquired_at: Some(std::panic::Location::caller()),
+            ..current_rebuild_holder()
+        };
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((attempt, holder));
+        RebuildAttempt {
+            record: Arc::clone(self),
+            attempt,
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Option<LockHolder> {
+        for _ in 0..100 {
+            match self.slot.try_lock() {
+                Ok(record) => return record.as_ref().map(|(_, holder)| holder.clone()),
+                Err(TryLockError::Poisoned(error)) => {
+                    return error.into_inner().as_ref().map(|(_, holder)| holder.clone());
+                }
+                Err(TryLockError::WouldBlock) => thread::yield_now(),
+            }
+        }
+        None
+    }
+}
+
+impl Drop for RebuildAttempt {
+    fn drop(&mut self) {
+        let mut slot = self
+            .record
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot
+            .as_ref()
+            .is_some_and(|(attempt, _)| *attempt == self.attempt)
+        {
+            *slot = None;
+        }
     }
 }

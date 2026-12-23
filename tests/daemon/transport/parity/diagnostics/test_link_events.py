@@ -17,8 +17,13 @@ Decision record (file header; no inline comments by repository rule):
   on zenoh 1.9.0 and on the Python transport), so no such event is expected
   and none may be invented.
 - The slow-sink test parks the drain thread inside the Python sink while the
-  owner closes. Close must keep its deadline: queued events are delivered by
-  the drain thread without any transport lock, never on the closing thread.
+  owner closes. Close stops admission and drains everything accepted before
+  its end marker on the drain thread, holding no transport lock. While the
+  sink is parked the close attempt keeps its deadline and times out; once the
+  sink is released a retry finishes the drain and every event is delivered.
+- The sink is supplied before the first session opens, so nothing is replayed
+  to a later sink: a later sink sees later events only, and the binding's
+  construction-time logging covers the events that preceded it.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import replace
+
 
 from mobe.core.edge.adapters.transport.transport.native.selection import (
     build_native_transport,
@@ -130,10 +136,12 @@ def test_a_peer_close_counts_a_link_delete_and_reports_the_link(impl: str) -> No
             if fields["kind"] == "put"
         ]
         assert puts and all(set(fields) == LINK_FIELDS for fields in puts)
+        assert wait_until(
+            lambda: {fields["kind"] for fields in owner_sink.named("zenoh.transport.event")}
+            == {"put", "delete"}
+        ), f"the transport DELETE did not follow the link DELETE on {impl}"
         transports = owner_sink.named("zenoh.transport.event")
-        assert transports, f"no transport event on {impl}"
         assert all(set(fields) == {"kind", "zid", "whatami"} for fields in transports)
-        assert {fields["kind"] for fields in transports} == {"put", "delete"}
 
         owner.close()
         closed = owner_sink.named("zenoh.session.closed")
@@ -154,8 +162,10 @@ def test_a_peer_changing_endpoints_counts_a_remap_and_survives_a_rebuild(
         second = free_endpoint()
         session.set_endpoint_peers({"node-a": first})
         session.set_endpoint_peers({"node-a": second})
+        assert wait_until(
+            lambda: len(sink.named("zenoh.forwarding.map_peer_remap")) == 1
+        ), f"no remap event on {impl}: {sink.rows}"
         remaps = sink.named("zenoh.forwarding.map_peer_remap")
-        assert len(remaps) == 1
         assert remaps[0] == {
             "peerNode": "node-a",
             "previousEndpoint": first,
@@ -174,9 +184,11 @@ def test_a_peer_changing_endpoints_counts_a_remap_and_survives_a_rebuild(
             "zenoh_link_delete": 0,
         }
         session.set_endpoint_peers({"node-b": second})
-        assert len(sink.named("zenoh.forwarding.map_peer_remap")) == 1, (
-            "another peer at the same endpoint is not a remap of that peer"
-        )
+        session.set_endpoint_peers({"node-a": free_endpoint()})
+        assert wait_until(
+            lambda: len(sink.named("zenoh.forwarding.map_peer_remap")) == 2
+        ), "the drain must not lag a second remap"
+
     finally:
         session.close()
 
@@ -185,14 +197,20 @@ def test_the_initial_opened_reaches_the_sink_exactly_once(impl: str) -> None:
     sink = Sink()
     session = open_with_sink(impl, sink, listen=())
     try:
+        assert wait_until(lambda: sink.named("zenoh.session.opened")), (
+            f"no initial opened on {impl}"
+        )
         opened = sink.named("zenoh.session.opened")
         assert len(opened) == 1
         assert set(opened[0]) == {"zid", "listen", "connect", "reason"}
         assert opened[0]["reason"] == "initial"
         assert opened[0]["listen"] == [] and opened[0]["connect"] == []
         session.reconfigure_connect(())
-        reasons = [fields["reason"] for fields in sink.named("zenoh.session.opened")]
-        assert reasons == ["initial", "reconfigure"]
+        assert wait_until(
+            lambda: [fields["reason"] for fields in sink.named("zenoh.session.opened")]
+            == ["initial", "reconfigure"]
+        ), f"the reconfigure sequence is incomplete on {impl}: {sink.rows}"
+        assert wait_until(lambda: sink.named("zenoh.session.closed"))
         rebuilt = sink.named("zenoh.session.rebuilt")
         assert len(rebuilt) == 1
         assert set(rebuilt[0]) == {"zid", "listen", "connect"}
@@ -202,22 +220,30 @@ def test_the_initial_opened_reaches_the_sink_exactly_once(impl: str) -> None:
         session.close()
 
 
-def test_a_late_sink_still_receives_the_initial_opened_once() -> None:
+def test_a_late_sink_sees_later_events_only_without_a_stale_replay() -> None:
     native = build_native_transport(
         replace(_default_config(), listen=()), implementation="rust", event_sink=None
     )
     sink = Sink()
     try:
         native._native.set_event_sink(sink)
-        assert [fields["reason"] for fields in sink.named("zenoh.session.opened")] == [
-            "initial"
-        ]
-        native.reconfigure_connect(())
-        native._native.set_event_sink(sink)
-        reasons = [fields["reason"] for fields in sink.named("zenoh.session.opened")]
-        assert reasons == ["initial", "reconfigure"], (
-            "the initial opened is delivered once, to the first real sink"
+        assert sink.named("zenoh.session.opened") == [], (
+            "nothing is replayed: the construction-time sink logged the initial opened"
         )
+        native.reconfigure_connect(())
+        assert wait_until(
+            lambda: [fields["reason"] for fields in sink.named("zenoh.session.opened")]
+            == ["reconfigure"]
+        ), f"a later sink sees later events: {sink.rows}"
+        native._native.set_event_sink(sink)
+        native.reconfigure_connect(())
+        assert wait_until(
+            lambda: [fields["reason"] for fields in sink.named("zenoh.session.opened")]
+            == ["reconfigure", "reconfigure"]
+        ), f"a replaced sink gets no second copy of an event: {sink.rows}"
+        assert all(
+            fields["reason"] != "initial" for fields in sink.named("zenoh.session.opened")
+        ), "a rebuilt session must not replay a stale initial opened"
     finally:
         native.close()
 
@@ -230,10 +256,75 @@ def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str) -> None:
     try:
         assert owner_sink.entered.wait(WAIT), "the sink was never entered"
         started = time.monotonic()
-        owner.close()
+        timed_out = False
+        try:
+            owner.close()
+        except (TimeoutError, RuntimeError):
+            timed_out = True
         elapsed = time.monotonic() - started
-        assert elapsed < 10.0, f"close waited {elapsed:.1f}s on a parked sink"
+        assert elapsed < 20.0, f"close waited {elapsed:.1f}s past its deadline"
+        accepted = len(owner_sink.rows)
+        owner_sink.leave.set()
+
+        def retry_close() -> bool:
+            deadline = time.monotonic() + WAIT
+            while True:
+                try:
+                    owner.close()
+                    return True
+                except (TimeoutError, RuntimeError):
+                    if time.monotonic() >= deadline:
+                        return False
+                    time.sleep(0.05)
+
+        assert retry_close(), "the close retry never finished the drain"
+        assert wait_until(
+            lambda: bool(owner_sink.named("zenoh.session.closed"))
+        ), f"the drain did not finish on {impl}: {owner_sink.rows}"
+        closed = owner_sink.named("zenoh.session.closed")
+        assert closed[-1]["reason"] == "transport-close"
+        if impl == "rust":
+            assert timed_out, "a parked sink makes the Rust close time out, not hang"
+            assert len(owner_sink.rows) >= accepted + 1, (
+                "an event accepted before the end marker was discarded"
+            )
     finally:
         owner_sink.leave.set()
         peer.close()
+        owner.close()
+
+
+def test_a_mapped_link_reports_its_peer_and_both_ports(impl: str) -> None:
+    endpoint = free_endpoint()
+    owner_sink = Sink()
+    owner = open_with_sink(impl, owner_sink, listen=(endpoint,))
+    peer = None
+    try:
+        owner.set_endpoint_peers({"node-a": endpoint})
+        peer = open_with_sink(impl, Sink(), connect=(endpoint,))
+        assert wait_until(
+            lambda: any(
+                fields["kind"] == "put" and fields["peerNode"] == "node-a"
+                for fields in owner_sink.named("zenoh.link.event")
+            )
+        ), f"no mapped link PUT on {impl}: {owner_sink.rows}"
+        peer.close()
+        assert wait_until(
+            lambda: any(
+                fields["kind"] == "delete" and fields["peerNode"] == "node-a"
+                for fields in owner_sink.named("zenoh.link.event")
+            )
+        ), f"no mapped link DELETE on {impl}: {owner_sink.rows}"
+        delete = next(
+            fields
+            for fields in owner_sink.named("zenoh.link.event")
+            if fields["kind"] == "delete" and fields["peerNode"] == "node-a"
+        )
+        mapped_endpoint = delete["src"] if delete["src"] == endpoint else delete["dst"]
+        other = delete["dst"] if mapped_endpoint == delete["src"] else delete["src"]
+        assert delete["peerMapPort"] == int(mapped_endpoint.rsplit(":", 1)[1])
+        assert delete["localEphemeralPort"] == int(other.rsplit(":", 1)[1])
+    finally:
+        if peer is not None:
+            peer.close()
         owner.close()

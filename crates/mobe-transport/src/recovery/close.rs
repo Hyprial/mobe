@@ -43,7 +43,7 @@ impl SessionOwner {
                 session.stop_query_admission();
             }
             self.shared.query_changed.notify_all();
-            inner.finish_foreground_rebuild(&self.shared.rebuild, Err(TransportError::Closed));
+            inner.finish_foreground_rebuild(Err(TransportError::Closed));
         }
         self.shared.recovery.cancel_and_join(end)?;
         let session = {
@@ -60,9 +60,11 @@ impl SessionOwner {
         if let Some(session) = session {
             session.mark_closing("transport-close");
             let zid = session.zid();
+            let key = super::session_key(&session);
             let result = session.close(Some(remaining(end)?));
-            if let Some(zid) = zid {
-                self.emit_closed(&zid, "transport-close");
+            if result.is_ok() {
+                let zid = zid.unwrap_or_else(|| "unavailable".to_owned());
+                self.emit_closed(&key, &zid, "transport-close");
             }
             result?;
         }
@@ -267,8 +269,8 @@ mod holder_tests {
             .spawn(move || closing.close(Some(WAIT)))
             .unwrap();
 
-        wait_until("the closer reaching its wait", || {
-            owner.shared.inner.wait_count() > 0
+        wait_until("the closer reaching its query wait", || {
+            owner.health().state == SessionState::Closing
         });
         assert!(!closer.is_finished(), "the closer is still waiting");
         assert_eq!(
@@ -336,5 +338,79 @@ mod holder_tests {
         worker.join().unwrap();
         assert_eq!(owner.lock_holder(), None);
         owner.close(Some(WAIT)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod close_event_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::{Session, SessionFactory, TransportConfig, TransportEvent};
+
+    struct FlakySession {
+        closes: AtomicUsize,
+    }
+
+    impl Session for FlakySession {
+        fn close(&self, _deadline: Option<Duration>) -> TransportResult<()> {
+            if self.closes.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(TransportError::Timeout)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct FlakyFactory;
+
+    impl SessionFactory for FlakyFactory {
+        fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+            Ok(Arc::new(FlakySession {
+                closes: AtomicUsize::new(0),
+            }))
+        }
+
+        fn close(
+            &self,
+            session: Arc<dyn Session>,
+            deadline: Option<Duration>,
+        ) -> TransportResult<()> {
+            session.close(deadline)
+        }
+    }
+
+    #[test]
+    fn closed_is_reported_once_and_only_after_a_successful_native_close() {
+        let owner =
+            SessionOwner::with_factory(TransportConfig::default(), Arc::new(FlakyFactory)).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        owner.set_event_sink(Arc::new(move |event| {
+            if let TransportEvent::Diagnostic { name, .. } = event {
+                if name == "zenoh.session.closed" {
+                    sink_seen.lock().unwrap().push(name);
+                }
+            }
+        }));
+        assert!(
+            owner.close(Some(Duration::from_millis(50))).is_err(),
+            "the injected native close failure is reported"
+        );
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "a failed native close queues no closed event: {:?}",
+            seen.lock().unwrap()
+        );
+        owner.close(Some(Duration::from_secs(5))).unwrap();
+        let diagnostics = Arc::clone(owner.diagnostics());
+        diagnostics.stop(Instant::now() + Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            ["zenoh.session.closed"],
+            "the retry reports the same session exactly once"
+        );
     }
 }

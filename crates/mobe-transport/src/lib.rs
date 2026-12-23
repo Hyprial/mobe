@@ -251,13 +251,29 @@ impl Transport {
         config.validate()?;
         let drops = Arc::new(session::CallbackDrops::default());
         factory.share_drops(Arc::clone(&drops));
-        let diagnostics = diagnostics::DiagnosticHub::new();
+        Self::with_factory_and_sink(config, factory, None)
+    }
+
+    /// Open a transport whose diagnostics hub already has its sink, so the
+    /// first session and its listeners report to it from the start.
+    pub fn with_factory_and_sink(
+        config: TransportConfig,
+        factory: Arc<dyn SessionFactory>,
+        sink: Option<EventSink>,
+    ) -> TransportResult<Self> {
+        config.validate()?;
+        let drops = Arc::new(session::CallbackDrops::default());
+        factory.share_drops(Arc::clone(&drops));
+        let diagnostics = diagnostics::DiagnosticHub::new(sink.clone())?;
         factory.share_diagnostics(Arc::clone(&diagnostics));
         let owner = recovery::SessionOwner::with_factory_and_diagnostics(
             config.clone(),
             Arc::clone(&factory),
             diagnostics,
         )?;
+        if let Some(sink) = sink {
+            owner.set_event_sink(sink);
+        }
         Ok(Self {
             initial_config: config,
             factory,
@@ -275,11 +291,10 @@ impl Transport {
         if self.closed.load(Ordering::Acquire) {
             return Ok(());
         }
-        let result = self.owner.close(deadline);
+        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        let result = self.owner.close(Some(end.saturating_duration_since(Instant::now())));
         if result.is_ok() {
-            self.owner
-                .diagnostics()
-                .stop(Instant::now() + Duration::from_millis(100));
+            self.owner.diagnostics().stop(end)?;
             self.closed.store(true, Ordering::Release);
         }
         result
@@ -473,11 +488,6 @@ impl Transport {
 
     pub fn set_event_sink(&self, sink: EventSink) {
         self.owner.set_event_sink(sink);
-    }
-
-    /// Install a logging-only sink that must not consume the initial opened.
-    pub fn set_log_sink(&self, sink: EventSink) {
-        self.owner.set_log_sink(sink);
     }
 
     pub fn event_count(&self, event: TransportEvent) -> usize {

@@ -111,13 +111,16 @@ pub(crate) struct Registration {
 
 #[pymethods]
 impl Registration {
-    fn close(&self) {
-        if let Ok(mut registration) = self.inner.lock() {
-            if let Some(registration) = registration.as_mut() {
-                registration.close();
+    fn close(&self, py: Python<'_>) {
+        label_thread(py);
+        let _ = py.detach(|| {
+            if let Ok(mut registration) = self.inner.lock() {
+                if let Some(registration) = registration.as_mut() {
+                    registration.close();
+                }
+                registration.take();
             }
-            registration.take();
-        }
+        });
     }
 }
 
@@ -167,9 +170,11 @@ impl Transport {
         shared_memory, lock_wait_seconds=TransportConfig::DEFAULT_LOCK_WAIT_SECONDS,
         put_slow_seconds=TransportConfig::DEFAULT_PUT_SLOW_SECONDS,
         callback_queue_capacity=TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY,
-        query_queue_capacity=TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY
+        query_queue_capacity=TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY,
+        event_sink=None
     ))]
     fn new(
+        py: Python<'_>,
         listen: Vec<String>,
         connect: Vec<String>,
         mode: String,
@@ -185,6 +190,7 @@ impl Transport {
         put_slow_seconds: f64,
         callback_queue_capacity: usize,
         query_queue_capacity: usize,
+        event_sink: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         let config = TransportConfig {
             listen,
@@ -203,12 +209,15 @@ impl Transport {
             callback_queue_capacity,
             query_queue_capacity,
         };
-        let inner = RustTransport::with_factory(
+        if let Some(sink) = event_sink.as_ref() {
+            validate_callable(py, sink)?;
+        }
+        let inner = RustTransport::with_factory_and_sink(
             config,
             Arc::new(mobe_transport::session::ZenohSessionFactory::default()),
+            Some(binding_event_sink(event_sink)),
         )
         .map_err(to_py_err)?;
-        inner.set_log_sink(binding_event_sink(None));
         Ok(Self {
             inner: Arc::new(inner),
         })
@@ -217,14 +226,14 @@ impl Transport {
     #[getter]
     fn listen(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         label_thread(py);
-        let config = self.inner.config();
+        let config = py.detach(|| self.inner.config());
         Ok(PyTuple::new(py, config.listen)?.unbind().into_any())
     }
 
     #[getter]
     fn connect(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         label_thread(py);
-        let config = self.inner.config();
+        let config = py.detach(|| self.inner.config());
         Ok(PyTuple::new(py, config.connect)?.unbind().into_any())
     }
 
@@ -479,8 +488,8 @@ impl Transport {
 
     fn session_health(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         label_thread(py);
+        let health = py.detach(|| self.inner.session_health());
         Python::attach(|py| {
-            let health = self.inner.session_health();
             let dict = PyDict::new(py);
             dict.set_item("state", format!("{:?}", health.state).to_lowercase())?;
             dict.set_item(
@@ -508,7 +517,7 @@ impl Transport {
 
     fn set_endpoint_peers(&self, py: Python<'_>, peers: std::collections::HashMap<String, String>) {
         label_thread(py);
-        self.inner.set_endpoint_peers(peers.into_iter().collect());
+        py.detach(|| self.inner.set_endpoint_peers(peers.into_iter().collect()));
     }
 
     fn link_diagnostic_counters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -516,21 +525,21 @@ impl Transport {
         link_counters_dict(py, py.detach(|| self.inner.link_diagnostic_counters()))
     }
 
-    fn callback_overflow_count(&self) -> u64 {
-        self.inner.callback_overflow_count()
+    fn callback_overflow_count(&self, py: Python<'_>) -> u64 {
+        py.detach(|| self.inner.callback_overflow_count())
     }
 
-    fn query_overflow_count(&self) -> u64 {
-        self.inner.query_overflow_count()
+    fn query_overflow_count(&self, py: Python<'_>) -> u64 {
+        py.detach(|| self.inner.query_overflow_count())
     }
 
     fn lock_holder(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         label_thread(py);
-        let Some(holder) = self.inner.lock_holder() else {
+        let Some(holder) = py.detach(|| self.inner.lock_holder()) else {
             return Ok(None);
         };
         let dict = PyDict::new(py);
-        dict.set_item("thread", &holder.thread)?;
+        dict.set_item("thread", current_python_name(py, &holder))?;
         dict.set_item(
             "role",
             match holder.role {
@@ -550,7 +559,7 @@ impl Transport {
 
     fn query_status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         label_thread(py);
-        let values = self.inner.query_status();
+        let values = py.detach(|| self.inner.query_status());
         let rows = values
             .into_iter()
             .map(|(active, capacity)| PyTuple::new(py, [active, capacity]))
@@ -561,7 +570,9 @@ impl Transport {
     fn set_event_sink(&self, py: Python<'_>, sink: Py<PyAny>) -> PyResult<()> {
         label_thread(py);
         validate_callable(py, &sink)?;
-        self.inner.set_event_sink(binding_event_sink(Some(sink)));
+        let transport = Arc::clone(&self.inner);
+        let sink = binding_event_sink(Some(sink));
+        py.detach(move || transport.set_event_sink(sink));
         Ok(())
     }
 }
@@ -586,11 +597,24 @@ fn query_callback_error(py: Python<'_>, key: &str, error: PyErr) -> TransportErr
     TransportError::Native(error.to_string())
 }
 
+/// Resolve the Python thread's current name at read time: a label recorded
+/// when the holder first called in would go stale if the thread was renamed.
+/// One ``threading._active`` lookup, with the recorded name as the fallback.
+fn current_python_name(py: Python<'_>, holder: &mobe_transport::LockHolder) -> String {
+    let Some(ident) = holder.python_thread else {
+        return holder.thread.clone();
+    };
+    let current = py
+        .import("threading")
+        .and_then(|threading| threading.getattr("_active"))
+        .and_then(|active| active.get_item(ident))
+        .and_then(|thread| thread.getattr("name"))
+        .and_then(|name| name.extract::<String>());
+    current.unwrap_or_else(|_| holder.thread.clone())
+}
+
 fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
     Arc::new(move |event| {
-        if sink.is_none() && !matches!(event, TransportEvent::PutSlow { .. }) {
-            return;
-        }
         let _ = Python::attach(|py| -> PyResult<()> {
             let name = event_name(&event);
             let fields = PyDict::new(py);

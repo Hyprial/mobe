@@ -474,12 +474,6 @@ impl Session for ZenohSession {
         self.events.set_sink(sink);
     }
 
-    fn set_endpoint_peers(&self, peers: Vec<(String, String)>) {
-        if let Some(hub) = self.diagnostics.as_ref() {
-            hub.set_endpoint_peers(peers);
-        }
-    }
-
     fn mark_closing(&self, reason: &str) {
         crate::diagnostics::zenoh::mark_closing(&self.closing, reason);
     }

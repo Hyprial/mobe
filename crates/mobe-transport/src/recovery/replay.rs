@@ -1,11 +1,12 @@
 // A new session always receives the current peer mapping, including an empty
 // one: an explicit empty mapping is a decision the new session must honour.
-// The diagnostics hub already holds the same mapping, so this forwarding
-// cannot produce a remap event, and no sink runs under the owner lock.
+// Only test doubles consume this forwarding. The diagnostics hub is the sole
+// mapping owner for real sessions, which share it, so no remap is generated
+// here and no sink runs under the owner lock.
 use std::mem;
 use std::sync::Arc;
 
-use super::{short_error, EventSink, Inner, SessionOwner};
+use super::{error_type, short_error, EventSink, Inner, SessionOwner};
 use crate::{Session, SessionState, TransportEvent};
 
 impl Inner {
@@ -14,7 +15,6 @@ impl Inner {
         session: Arc<dyn Session>,
         event: TransportEvent,
         sink: Option<EventSink>,
-        rebuild: &std::sync::Mutex<Option<crate::LockHolder>>,
     ) {
         if let Some(sink) = sink {
             session.set_event_sink(sink);
@@ -35,7 +35,7 @@ impl Inner {
         }
         self.events.push(event);
         self.reopen_error = None;
-        self.finish_foreground_rebuild(rebuild, Ok(()));
+        self.finish_foreground_rebuild(Ok(()));
     }
 
     pub(super) fn take_completed_replay_hooks(&mut self) -> Vec<Arc<dyn Fn() + Send + Sync>> {
@@ -61,6 +61,7 @@ impl Inner {
             }
         }
         self.recovery_last_error = first_error.as_ref().map(short_error);
+        self.recovery_error_type = first_error.as_ref().map(error_type);
         if first_error.is_none() {
             self.recovery_attempts = 0;
         }
