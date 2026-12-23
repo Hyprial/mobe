@@ -656,14 +656,6 @@ impl SessionOwner {
         inner.link_counters.clone()
     }
 
-    pub fn callback_overflow_count(&self) -> u64 {
-        lock_poison(&self.shared.inner)
-            .session
-            .as_ref()
-            .map(|session| session.callback_overflow_count())
-            .unwrap_or(0)
-    }
-
     pub fn query_status(&self) -> Vec<(usize, usize)> {
         lock_poison(&self.shared.inner)
             .session

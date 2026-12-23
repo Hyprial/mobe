@@ -146,9 +146,11 @@ mod tests {
 
     #[test]
     fn close_times_out_while_waiting_for_the_initial_state_lock() {
-        let owner =
-            SessionOwner::with_factory(TransportConfig::default(), Arc::new(ZenohSessionFactory))
-                .unwrap();
+        let owner = SessionOwner::with_factory(
+            TransportConfig::default(),
+            Arc::new(ZenohSessionFactory::default()),
+        )
+        .unwrap();
         let inner = owner.shared.inner.lock().unwrap();
         let closing = owner.clone();
         let (send, receive) = mpsc::channel();

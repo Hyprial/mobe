@@ -257,7 +257,7 @@ fn declare_handler(
     let sender = session.query_pool.sender()?;
     let admission = session.query_pool.admission.clone();
     let outstanding = Arc::new(AtomicUsize::new(0));
-    let overflow_count = Arc::clone(&session.overflow_count);
+    let drops = Arc::clone(&session.drops);
     let events = session.events.clone();
     let overflow_key = key_expr.to_owned();
     let queryable = session
@@ -282,7 +282,7 @@ fn declare_handler(
                 }
             };
             if submit() == Err(TransportError::Overloaded) {
-                overflow_count.fetch_add(1, Ordering::Relaxed);
+                drops.drop_query();
                 events.record_query_overflow(&overflow_key);
             }
         })
@@ -455,8 +455,11 @@ impl Session for ZenohSession {
     }
 
     fn callback_overflow_count(&self) -> u64 {
-        self.overflow_count
-            .load(std::sync::atomic::Ordering::Acquire)
+        self.drops.callbacks()
+    }
+
+    fn query_overflow_count(&self) -> u64 {
+        self.drops.queries()
     }
 
     fn query_status(&self) -> Vec<(usize, usize)> {

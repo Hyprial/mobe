@@ -184,7 +184,7 @@ pub(crate) fn subscribe(
     use zenoh::Wait;
 
     let sender = session.callback_lanes.sender()?;
-    let overflow_count = Arc::clone(&session.overflow_count);
+    let drops = Arc::clone(&session.drops);
     let events = session.events.clone();
     let overflow_key = key_expr.to_owned();
     let subscriber = session
@@ -198,7 +198,7 @@ pub(crate) fn subscribe(
                 events: events.clone(),
             };
             if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(message) {
-                overflow_count.fetch_add(1, Ordering::Relaxed);
+                drops.drop_callback();
                 events.record_overflow(crate::TransportEvent::SubscriberOverflow, &overflow_key);
             }
         })
@@ -278,7 +278,7 @@ pub(crate) fn observe_liveliness(
     use zenoh::Wait;
 
     let sender = session.callback_lanes.sender()?;
-    let overflow_count = Arc::clone(&session.overflow_count);
+    let drops = Arc::clone(&session.drops);
     let events = session.events.clone();
     let overflow_key = key_expr.to_owned();
     let subscriber = session
@@ -294,7 +294,7 @@ pub(crate) fn observe_liveliness(
                 events: events.clone(),
             };
             if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(message) {
-                overflow_count.fetch_add(1, Ordering::Relaxed);
+                drops.drop_callback();
                 events.record_overflow(crate::TransportEvent::SubscriberOverflow, &overflow_key);
             }
         })

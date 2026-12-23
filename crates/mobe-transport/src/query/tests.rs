@@ -21,7 +21,7 @@ fn open_session() -> ZenohSession {
     let config = zenoh::Config::from_json5(&config.to_json5().unwrap()).unwrap();
     ZenohSession {
         session: zenoh::open(config).wait().unwrap(),
-        overflow_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        drops: Arc::new(crate::session::CallbackDrops::default()),
         events: crate::events::EventRecorder::default(),
         callback_lanes: Arc::new(
             crate::lanes::CallbackLanes::new(TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY)
@@ -170,7 +170,8 @@ fn rebuild_keeps_the_old_session_open_for_running_and_queued_queries() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     );
     expect_drop(submit(&native.session, "queued"));
-    assert_eq!(native.callback_overflow_count(), 1);
+    assert_eq!(native.query_overflow_count(), 1);
+    assert_eq!(native.callback_overflow_count(), 0);
     assert_eq!(native.event_count(TransportEvent::QueryableOverflow), 1);
     held.release();
     expect_reply(queued);
@@ -314,7 +315,8 @@ fn flooded_handler_has_256_outstanding_and_leaves_room_for_another_handler() {
         .collect();
     let rejected = submit(&session.session, "flood/queued");
     let other = submit(&session.session, "other");
-    assert_eq!(session.callback_overflow_count(), 1);
+    assert_eq!(session.query_overflow_count(), 1);
+    assert_eq!(session.callback_overflow_count(), 0);
     expect_drop(rejected);
     registration.close();
     registration.close();
@@ -354,9 +356,11 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
         })
         .collect();
     assert_eq!(session.query_status(), vec![(4, 512)]);
+    assert_eq!(session.query_overflow_count(), 0);
     assert_eq!(session.callback_overflow_count(), 0);
     expect_drop(submit(&session.session, "third"));
-    assert_eq!(session.callback_overflow_count(), 1);
+    assert_eq!(session.query_overflow_count(), 1);
+    assert_eq!(session.callback_overflow_count(), 0);
     held.release();
     for reply in backlog {
         expect_reply(reply);
@@ -366,7 +370,8 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
     let retry: Vec<_> = (0..256)
         .map(|_| submit(&session.session, "third"))
         .collect();
-    assert_eq!(session.callback_overflow_count(), 1);
+    assert_eq!(session.query_overflow_count(), 1);
+    assert_eq!(session.callback_overflow_count(), 0);
     held.release();
     for reply in retry {
         expect_reply(reply);
@@ -505,6 +510,7 @@ fn error_and_panic_return_handler_places_and_leave_workers_available() {
         1024
     );
     assert_eq!(session.callback_overflow_count(), 0);
+    assert_eq!(session.query_overflow_count(), 0);
     session.close(Some(WAIT)).unwrap();
 }
 

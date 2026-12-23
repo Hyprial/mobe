@@ -195,12 +195,13 @@ pub struct Transport {
     initial_config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
     owner: recovery::SessionOwner,
+    drops: Arc<session::CallbackDrops>,
     closed: AtomicBool,
 }
 
 impl Transport {
     pub fn new(config: TransportConfig) -> Self {
-        Self::with_factory(config, Arc::new(session::ZenohSessionFactory))
+        Self::with_factory(config, Arc::new(session::ZenohSessionFactory::default()))
             .expect("the default transport configuration should open")
     }
 
@@ -209,11 +210,14 @@ impl Transport {
         factory: Arc<dyn SessionFactory>,
     ) -> TransportResult<Self> {
         config.validate()?;
+        let drops = Arc::new(session::CallbackDrops::default());
+        factory.share_drops(Arc::clone(&drops));
         let owner = recovery::SessionOwner::with_factory(config.clone(), Arc::clone(&factory))?;
         Ok(Self {
             initial_config: config,
             factory,
             owner,
+            drops,
             closed: AtomicBool::new(false),
         })
     }
@@ -392,8 +396,23 @@ impl Transport {
         self.owner.link_diagnostic_counters()
     }
 
+    /// Subscriber callbacks the hand-off lanes dropped since the transport opened.
+    ///
+    /// Read from the transport's own record, not from the current session, so
+    /// the count is the same before and after a rebuild and does not fall back
+    /// to zero while the transport is closing. The session authority compares
+    /// it with its last reading: a rise means lost inbox data.
     pub fn callback_overflow_count(&self) -> u64 {
-        self.owner.callback_overflow_count()
+        self.drops.callbacks()
+    }
+
+    /// Queries the handler queues dropped since the transport opened.
+    ///
+    /// Counted apart from ``callback_overflow_count``: the session authority
+    /// treats that count as lost inbox data and re-reads history, which a
+    /// refused query does not call for.
+    pub fn query_overflow_count(&self) -> u64 {
+        self.drops.queries()
     }
 
     pub fn lock_holder(&self) -> Option<std::collections::BTreeMap<String, String>> {

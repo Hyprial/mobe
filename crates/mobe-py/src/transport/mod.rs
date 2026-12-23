@@ -158,7 +158,7 @@ impl Transport {
         };
         let inner = RustTransport::with_factory(
             config,
-            Arc::new(mobe_transport::session::ZenohSessionFactory),
+            Arc::new(mobe_transport::session::ZenohSessionFactory::default()),
         )
         .map_err(to_py_err)?;
         inner.set_event_sink(binding_event_sink(None));
@@ -452,6 +452,10 @@ impl Transport {
 
     fn callback_overflow_count(&self) -> u64 {
         self.inner.callback_overflow_count()
+    }
+
+    fn query_overflow_count(&self) -> u64 {
+        self.inner.query_overflow_count()
     }
 
     fn lock_holder(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {

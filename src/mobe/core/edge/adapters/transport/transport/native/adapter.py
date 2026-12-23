@@ -197,6 +197,9 @@ class RustTransport:
     def link_diagnostic_counters(self):
         return self._native.link_diagnostic_counters()
 
+    def callback_overflow_count(self):
+        return self._native.callback_overflow_count()
+
     def close(self, deadline=None):
         return self._call(self._native.close, deadline)
 

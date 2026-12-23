@@ -415,6 +415,44 @@ fn full_subscriber_queue_is_reported_end_to_end() {
         delivered_rx.recv_timeout(Duration::from_millis(100)),
         Err(RecvTimeoutError::Timeout)
     );
+    assert_eq!(transport.query_overflow_count(), 0);
+
+    registration.close();
+    transport.reconfigure_connect(Vec::new()).unwrap();
+    assert_eq!(transport.health().generation, 1);
+    assert_eq!(transport.callback_overflow_count(), 1);
+
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
+    let (delivered_tx, delivered_rx) = sync_channel(8);
+    let mut registration = transport
+        .subscribe(
+            key,
+            Arc::new(ParkingOrderSink {
+                park_payload: b"start",
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+                delivered: delivered_tx,
+            }),
+            2,
+        )
+        .unwrap();
+    transport.put(key, b"start").unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    for payload in [&b"q1"[..], &b"q2"[..], &b"dropped"[..]] {
+        transport.put(key, payload).unwrap();
+    }
+    release_tx.send(()).unwrap();
+    for (expected, actual) in [
+        (&b"start"[..], delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap()),
+        (&b"q1"[..], delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap()),
+        (&b"q2"[..], delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap()),
+    ] {
+        assert_eq!(actual.as_slice(), expected);
+    }
+
+    assert_eq!(transport.callback_overflow_count(), 2);
+    assert_eq!(transport.query_overflow_count(), 0);
 
     registration.close();
     transport.close(Some(Duration::from_secs(5))).unwrap();

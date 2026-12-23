@@ -301,7 +301,8 @@ def test_query_pool_overload_emits_event_and_counter():
             thread.start()
         assert started.wait(5)
         assert overflow.wait(5)
-        assert listener.callback_overflow_count() > 0
+        assert listener.query_overflow_count() > 0
+        assert listener.callback_overflow_count() == 0
     finally:
         release.set()
         for thread in threads:
