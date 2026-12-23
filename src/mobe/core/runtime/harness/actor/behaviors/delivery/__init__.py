@@ -554,7 +554,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 return
             if not event.stopped:
                 fence.unstopped.append(
-                    (harness_id, generation, process, identity)
+                    (event.correlation_id, harness_id, generation, process, identity)
                 )
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return

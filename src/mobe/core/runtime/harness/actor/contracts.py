@@ -232,6 +232,7 @@ class _EnsureFailureFence:
     unstopped: list[
         tuple[
             str,
+            str,
             int,
             ManagedHarnessProcess,
             ProcessIdentity | None,
