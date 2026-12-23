@@ -7,12 +7,16 @@ import time
 from uuid import uuid4
 
 from mobe.core.app.application.messaging.direct_users import peer
-from mobe.core.domain.messaging.interface import RecordUnavailable
+from mobe.core.domain.messaging.interface import RecordOutcomeUnknown, RecordUnavailable
 from mobe.kernel import DaemonRequestError, is_group_id_segment
 
 FAILURES = (RecordUnavailable, DaemonRequestError, KeyError, TypeError, ValueError, OSError, RuntimeError)
 PROTOCOL = "mobe.group.v1"
 MAX_BYTES = 700000
+
+
+class PostTooLarge(Exception):
+    """A group post exceeded the channel limit before submission."""
 
 
 def _binding(route, cid, mid, body, *, incoming):
@@ -38,20 +42,30 @@ class GroupChannel:
     def close(self):
         self.registration.close()
 
-    def send(self, route, cid, action, data):
+    def send(self, route, cid, action, data, *, unknown_on_missing=False):
         body = json.dumps([PROTOCOL, time.time_ns() // 1000000, cid, action, data],
                           separators=(",", ":"), ensure_ascii=False).encode()
         if len(body) > MAX_BYTES:
+            if action == "post":
+                raise PostTooLarge
             return False
         signed = _binding(route, cid, str(uuid4()), body, incoming=False)
         sealed = self.direct._seal(route, "body", signed, body)
-        for sample in self.direct.session.query(self.key(route.peer["deviceId"]), sealed, timeout=5.0, all_replies=True):
-            try:
-                opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
-                if opened == {"binding": signed, "payload": ""} and self.direct._current(route):
-                    return True
-            except FAILURES:
-                continue
+        key = self.key(route.peer["deviceId"])
+        try:
+            for sample in self.direct.session.query(key, sealed, timeout=5.0, all_replies=True):
+                try:
+                    opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
+                    if opened == {"binding": signed, "payload": ""} and self.direct._current(route):
+                        return True
+                except FAILURES:
+                    continue
+        except Exception as error:
+            if unknown_on_missing:
+                raise RecordOutcomeUnknown("unknown") from error
+            raise
+        if unknown_on_missing:
+            raise RecordOutcomeUnknown("unknown")
         return False
 
     def answer(self, selector, payload):

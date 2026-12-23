@@ -23,10 +23,12 @@ def test_read_contracts_do_not_admit_upgrade_execution():
         assert spec.http_exposed
 
 
-def test_scheduler_read_uses_existing_handler():
-    row = {'running': False, 'active': False, 'pending': False, 'nextRunAt': None,
-           'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
-           'autoUpgradeEnabled': None, 'lastSkipReason': None, 'lastRun': None}
+@pytest.mark.parametrize('retry_at', [None, '2026-12-22T03:32:00'])
+def test_scheduler_read_uses_existing_handler(retry_at):
+    row = {'running': False, 'active': False, 'pending': False, 'nextRunAt': retry_at,
+           'retryAt': retry_at, 'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
+           'autoUpgradeEnabled': None, 'lastSkipReason': None,
+           'lastRun': {'ok': False, 'code': 'UPGRADE_INTERRUPTED'}}
     class App(_IpcDispatchMixin):
         _autoupdate = SimpleNamespace(
             schedule=((3, 17), (15, 17)),

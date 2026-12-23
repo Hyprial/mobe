@@ -384,8 +384,8 @@ def test_send_and_lookup_remain_visible_to_network_gate() -> None:
     }
 
     for method, handler, short_name in (
-        ("message.send", message_send, "_ipc_message_send"),
-        ("message.send.lookup", message_send_lookup, "_ipc_message_send_lookup"),
+        ("message.send", message_send, "submit_message"),
+        ("message.send.lookup", message_send_lookup, "lookup_sent_message"),
     ):
         assert METHOD_REGISTRY.get(method).handler is handler
         name = handler.__module__ + "." + handler.__qualname__
@@ -677,6 +677,14 @@ def _moved_name(name: str, layout: dict[str, str]) -> str:
     return layout[prefix] + name[len(prefix):]
 
 
+MOVED_ANNOUNCE_FINGERPRINTS = {
+    "e7f18c84dcc55a6989e5115fa9dce8fddc90aa7e6dc3101670b408e109f1ced9":
+        "813c595502902e4b8d4998e8841a20cfb4d79a5ba1550054791e059f5d80e991",
+    "4d5a633b09ae2d508ad74b1a208f6b9152217ae591891dee1be723696802d8c8":
+        "babc17162a1a0c7a2b8a7e53270d1f06088f3a63d18e8b22273be02762cda53f",
+}
+
+
 def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
     """Keep all 17 reviewed identities through the product rename and #163 layout move.
 
@@ -686,7 +694,9 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
     route to the forwarding sidecar and the teleport ``receiver.abort`` route
     to ``TeleportLink._ask``. Shallow runners verify the ordered fingerprints of
     the 12 surviving identities. With pre-rename history, both mappings must
-    reproduce all 17 reviewed fingerprints.
+    reproduce all 17 reviewed fingerprints.  #1846 moved the OrgFS announce from
+    ``StateSpaceSync.announce`` to ``RuntimeBinding._announce_all``: the same two
+    boundaries under a new caller, in the same places of the list.
     """
 
     rules = _rename_rules()
@@ -700,8 +710,10 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
     assert RETIRED_TYPED_RECEIVER_ALIASES <= set(REVIEWED_CORE_LAYOUT_FINGERPRINTS)
 
     assert len(PRE_RENAME_FINGERPRINTS) == len(REVIEWED_CORE_LAYOUT_FINGERPRINTS) == 17
+    assert MOVED_ANNOUNCE_FINGERPRINTS.keys() <= set(REVIEWED_CORE_LAYOUT_FINGERPRINTS)
     assert historical_fingerprints == tuple(
-        fingerprint for fingerprint in REVIEWED_CORE_LAYOUT_FINGERPRINTS
+        MOVED_ANNOUNCE_FINGERPRINTS.get(fingerprint, fingerprint)
+        for fingerprint in REVIEWED_CORE_LAYOUT_FINGERPRINTS
         if fingerprint not in retired
     )
     assert not set(current_fingerprints) & set(PRE_RENAME_FINGERPRINTS)

@@ -101,6 +101,7 @@ def test_e2e001_original_failure_survives_inspect_and_trace_loss(
     runner = _runner("run-two-machine-roundtrip.py")
     monkeypatch.setattr(sys, "argv", ["runner"])
     monkeypatch.setattr(runner, "_install_signal_handlers", dict)
+    monkeypatch.setattr(runner, "load_verified_invite_accounts", lambda *_a, **_kw: SimpleNamespace(require_reachable=lambda: None))
     monkeypatch.setattr(runner, "run_docker", lambda **_kwargs: (_ for _ in ()).throw(AssertionError("original verdict")))
     monkeypatch.setattr(runner, "docker", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("inspect unavailable")))
     monkeypatch.setattr(runner, "ALL_NODES", ())

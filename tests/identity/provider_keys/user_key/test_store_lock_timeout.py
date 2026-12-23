@@ -15,8 +15,13 @@ import time
 import pytest
 
 import mobe.identity as identity
+from mobe.kernel import (
+    harden_private_path,
+    MachineIdentity,
+    PrivateAccessUnsupported,
+    ProcessFileLock,
+)
 from mobe.core.domain.cells.kinds.user.user_key import store as store_module
-from mobe.kernel import PrivateAccessUnsupported, ProcessFileLock, harden_private_path
 from mobe.kernel.impl.manysys.fs import private_access
 
 
@@ -26,7 +31,7 @@ def _signing_store(tmp_path):
         owner="alice@example",
         subject="subject-alice",
         device_uid="device-a",
-        fingerprint="machine-a",
+        identity=MachineIdentity("known", "test", "machine-a"),
     )
 
 

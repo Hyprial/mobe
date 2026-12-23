@@ -14,7 +14,7 @@
         "DERP and STUN use only the relay IPv4 verified against its running owned container, internal bridge network ID and private IPAM subnet",
         "managed join failures retain bounded public code/error and per-step diagnostics without invite links, bearers or private address credentials",
         "private Unix backends dial reported sidecar slots without direct TCP Zenoh links",
-        "fresh task-owned device keys and normal org invite/join establish membership before traffic",
+        "four test accounts use a controlled HTTPS issuer reachable from the internal bridge, with v4 invitations over stdin before traffic",
         "each container initializes an independent persistent OS machine-id before device provisioning; restart preserves it without disabling copied-home identity protection",
         "canonical target discovery",
         "durable acceptance receipt",
@@ -637,12 +637,12 @@
       "executable": true,
       "real_environment_required": false,
       "assertions": [
-        "two disposable daemons use only loopback endpoints: no discovery, no gossip, no host tailscale, DERP pinned to the local labrelay",
-        "org create publishes the owner's device; org invite returns the mobe://join link; org join from stdin runs the full bootstrap and reports org=group-demo",
+        "three disposable accounts sign in through a controlled HTTPS issuer; the isolated data plane uses private Unix endpoints and a loopback labrelay with discovery and gossip disabled",
+        "org create publishes the owner's device; a verified v4 invitation leaves rosters unchanged at issue and joins through stdin; a third signed-in device cannot redeem it again",
         "both nodes' org network directories converge to exactly the two devices",
         "orgfs documents replicate in both directions within bounded time",
-        "bob's forwarding endpoints are sidecar-mapped tcp/127.0.0.1 ports his session dials, and alice's Zenoh listener never appears in bob's connect set",
-        "teardown stops only the owned daemons, sidecars, and labrelay; missing MOBE_TAILCAT_BINARY/LABRELAY is BLOCKED, not a skip"
+        "bob's forwarding endpoints are sidecar-mapped private Unix sockets his session dials, and alice's Zenoh listener never appears in bob's connect set",
+        "teardown stops only the owned daemons, sidecars, and labrelay; missing sidecar, relay, or controlled issuer is BLOCKED"
       ],
       "covers": [
         "src/mobe/core/domain/cells/kinds/org/**",
@@ -696,7 +696,7 @@
       "real_environment_required": false,
       "assertions": [
         "the runner builds mobe-tailcat and the labrelay from this checkout and never uses a production sidecar binary",
-        "two disposable daemons converge one org directory and acknowledge a baseline message over real sidecars and the loopback labrelay",
+        "two of three supplied accounts sign in through a controlled HTTPS issuer and join with a verified invitation and converge one org directory before the baseline message over the loopback labrelay",
         "terminating the dialer's owned sidecar drops its remote slot and the supervisor restores a different sidecar PID on the same fixed endpoint set",
         "the peer's OrgFS directory address remains byte-identical across the drop and return",
         "post-baseline zenoh.forwarding.redialed and zenoh.forwarding.changed remain empty",
@@ -826,7 +826,7 @@
       "executable": true,
       "real_environment_required": true,
       "assertions": [
-        "three distinct committed staging users and devices share a real OrgFS org and publish device encryption public-key pairs",
+        "three controlled test accounts use verified invitations, then replicate their committed device records; invitation-only acceptance is reported separately",
         "an ungranted exposure denies Bob and Carol before the real TCP echo backend",
         "Bob sees the exact effective grant and its guide before connecting, with no live mapping and keyStored and entryId identifying the matching KEY",
         "the PROXY v2 observed peer key equals Bob's persisted roster clientPublicByServer value for Alice",

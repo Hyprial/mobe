@@ -11,6 +11,7 @@
 #   retry cannot change ends the attempt at once. IDENTITY_SETTINGS_UNREADABLE
 #   caused by an OSError is a file error: the identity reader wraps it. A
 #   symlink (ELOOP) is reported with its own code and ends the attempt.
+#   An UNREADABLE machine identity (#1937) is a file error too.
 # - At least once, not exactly once: a sidecar restarted during a hand-over may
 #   get the same key twice. The sidecar submits only a changed key.
 # - No login credential is read here (rule T11).
@@ -23,7 +24,8 @@ import threading
 import time
 from typing import Any
 
-from mobe.identity import IdentityRecordError, UserKey, machine_fingerprint, read_onboarding_identity
+from mobe.identity import IdentityRecordError, UserKey, read_onboarding_identity
+from mobe.kernel import machine_identity
 
 _CYCLE_SECONDS = 10.0
 _RETRIES = 6
@@ -36,9 +38,12 @@ def hand_over(app: Any) -> tuple[str, str] | None:
     identity, _, subject = read_onboarding_identity(Path(app.mobe_home))
     if subject is None or identity.owner != app.owner:
         return None
+    reading = machine_identity()
+    if reading.fingerprint is None:
+        raise UserKey.StorageFault
     key = UserKey.Store(
         state_dir=app.state_dir, owner=app.owner, subject=subject.user_id,
-        device_uid=subject.device_uid, fingerprint=machine_fingerprint(),
+        device_uid=subject.device_uid, identity=reading,
     ).ensure_absent_only(lock_timeout=_LOCK_SECONDS)
     if key["state"] not in ("unbound", "bound"):
         return None

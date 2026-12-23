@@ -35,6 +35,7 @@ def _pair(peers: Peers):
     member = peers.add("node-member", MEMBER)
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, MEMBER, "rw")
+    owner.sync(space_id)
     member.fs.join(space_id)
     return owner, member, space_id
 

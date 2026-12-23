@@ -41,6 +41,7 @@ def test_resident_port_methods_accept_no_url_transport_or_credentials() -> None:
     for name in (
         "create_mailbox",
         "lookup_mailbox_for_org",
+        "local_mailboxes",
         "post_request",
         "read_request",
         "list_requests",

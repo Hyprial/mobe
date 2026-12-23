@@ -98,6 +98,23 @@ def test_first_failure_does_not_stop_later_scenarios(gate, capsys) -> None:  # t
     assert len(rows) == 3 and rows[0].split("\t")[1] == "E2E-001"
 
 
+def test_blocked_scenario_is_reported_and_later_scenarios_run(gate, capsys, monkeypatch) -> None:
+    module, tmp_path = gate
+    scripts = tmp_path / "scenarios"
+    monkeypatch.setattr(module, "precompile_bytecode", lambda echo: None)
+    module.SCENARIOS = (
+        ("E2E-025", stub(scripts, "a.py", "print('RESULT BLOCKED E2E-025 missing issuer')\nraise SystemExit(3)\n")),
+        ("E2E-028", stub(scripts, "b.py", "print('RESULT BLOCKED E2E-028 missing issuer')\nraise SystemExit(2)\n")),
+        ("E2E-010", stub(scripts, "c.py", "raise SystemExit(3)\n")),
+        ("E2E-011", stub(scripts, "d.py", "print('RESULT PASS E2E-011')\n")),
+    )
+    module.DEPENDS_ON = {}
+    assert module.main([]) == module.INCOMPLETE_EXIT
+    assert "E2E-025=BLOCKED E2E-028=BLOCKED E2E-010=REFUSED E2E-011=PASS" in capsys.readouterr().out
+    rows = (diag(module) / "steps.tsv").read_text(encoding="utf-8").splitlines()
+    assert [row.split("\t")[2] for row in rows] == ["2", "2", "3", "0"]
+
+
 def test_all_green_passes(gate, capsys) -> None:  # type: ignore[no-untyped-def]
     module, tmp_path = gate
     scripts = tmp_path / "scenarios"

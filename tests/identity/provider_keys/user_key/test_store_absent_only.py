@@ -9,21 +9,26 @@ import sys
 import pytest
 
 from mobe import identity
-from mobe.kernel import ProcessFileLock, atomic_json_write
+from mobe.core.domain.cells.kinds.user.user_key import store as module
+from mobe.kernel import MachineIdentity, ProcessFileLock, atomic_json_write
 
-FIELDS = {"owner": "alice@example", "subject": "subject-alice", "device_uid": "device-a", "fingerprint": "machine-a"}
+FIELDS = {"owner": "alice@example", "subject": "subject-alice", "device_uid": "device-a"}
+MACHINE = ("known", "test", "machine-a")
 PROGRAM = """
 import json, pathlib, sys, time
 from mobe import identity
-store = identity.UserKey.Store(state_dir=pathlib.Path(sys.argv[1]), **json.loads(sys.argv[2]))
+from mobe.kernel import MachineIdentity
+store = identity.UserKey.Store(state_dir=pathlib.Path(sys.argv[1]), **json.loads(sys.argv[2]),
+                               identity=MachineIdentity(*json.loads(sys.argv[3])))
 print("ready", flush=True)
 sys.stdin.readline()
-print(json.dumps(getattr(store, sys.argv[3])()), flush=True)
+print(json.dumps(getattr(store, sys.argv[4])()), flush=True)
 """
 
 
-def _store(tmp_path):
-    return identity.UserKey.Store(state_dir=tmp_path / "state", **FIELDS)
+def _store(tmp_path, machine=MACHINE, **fields):
+    return identity.UserKey.Store(state_dir=tmp_path / "state", **{**FIELDS, **fields},
+                                  identity=MachineIdentity(*machine))
 
 
 def test_an_absent_key_is_created_once(tmp_path):
@@ -76,7 +81,8 @@ def test_two_processes_leave_one_key(tmp_path, other):
     (tmp_path / "state").mkdir(mode=0o700)
     children = [
         subprocess.Popen(
-            [sys.executable, "-c", PROGRAM, str(tmp_path / "state"), json.dumps(FIELDS), operation],
+            [sys.executable, "-c", PROGRAM, str(tmp_path / "state"), json.dumps(FIELDS), json.dumps(MACHINE),
+             operation],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         for operation in ("ensure_absent_only", other)
@@ -106,8 +112,6 @@ def test_a_held_lock_is_told_apart_from_a_quarantined_key(tmp_path):
 
 
 def test_a_file_error_is_told_apart_from_a_quarantined_key(tmp_path, monkeypatch):
-    from mobe.core.domain.cells.kinds.user.user_key import store as module
-
     store = _store(tmp_path)
     store.ensure()
 
@@ -123,8 +127,27 @@ def test_a_file_error_is_told_apart_from_a_quarantined_key(tmp_path, monkeypatch
 @pytest.mark.parametrize("field", ["subject", "device_uid", "fingerprint"])
 def test_a_record_of_another_identity_is_reported_but_not_rewritten(tmp_path, field):
     _store(tmp_path).ensure()
-    other = identity.UserKey.Store(state_dir=tmp_path / "state", **{**FIELDS, field: "other"})
+    other = (_store(tmp_path, machine=("known", "test", "other")) if field == "fingerprint"
+             else _store(tmp_path, **{field: "other"}))
     path = other.root / "key.json"
     before = path.read_bytes()
     assert other.ensure_absent_only()["state"] == "quarantined"
     assert path.read_bytes() == before
+
+
+def test_the_answer_follows_the_machine_rules_of_read_without_writing(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "machine_fallback_fingerprint", lambda: "machine-a")
+    _store(tmp_path).ensure()
+    path = _store(tmp_path).root / "key.json"
+    before = path.read_bytes()
+    for machine in (("absent", "fallback-host-node", "changed-fallback"), ("known", "test", "machine-id")):
+        assert _store(tmp_path, machine=machine).ensure_absent_only()["state"] == "unbound"
+    assert path.read_bytes() == before
+    assert _store(tmp_path, machine=("known", "test", "machine-id")).load_for_signing().machine_fingerprint == "machine-id"
+
+
+def test_an_unreadable_machine_creates_nothing(tmp_path):
+    with pytest.raises(identity.UserKey.Error) as refused:
+        _store(tmp_path, machine=("unreadable", "test", None)).ensure_absent_only()
+    assert refused.value.code == "USER_KEY_ABSENT"
+    assert not (_store(tmp_path).root / "key.json").exists()

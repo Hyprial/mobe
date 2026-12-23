@@ -48,7 +48,9 @@ from mobe.kernel import ipc_errors
 from .address import normalize_wire_nodekey, validate_issuer, validate_mailbox_id, validate_nodekey
 from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
+from .invitations.upkeep import forget_closed_mailbox, maintain_public_address, mailbox_is_gone, mailbox_upkeep
 from ..authorities.polling import PollHistory
+from ..lifecycle.registry import registry_lifecycle
 from .ports import (
     InvitationProof,
     MailboxReplyTerminal,
@@ -73,7 +75,9 @@ _MAX_FIELD_LEN = 1024
 _REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
 _TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 _STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
-_TERMINAL_ISSUER_CODES = frozenset({"OPERATION_CONFLICT", "INVITE_INVALID", ipc_errors.REQUEST_EXPIRED})
+_TERMINAL_ISSUER_CODES = frozenset({
+    "OPERATION_CONFLICT", "INVITE_INVALID", "MEMBER_CONFLICT", ipc_errors.REQUEST_EXPIRED,
+})
 
 
 def _normalize_refuse_reason(code: str) -> str:
@@ -552,11 +556,11 @@ def process_org_mailbox_once(
     cancel_event: threading.Event | None = None,
     logger: Callable[..., None] | None = None,
     polls: PollHistory | None = None,
-) -> dict[str, int]:
-    """Run one non-actor poll pass for one org mailbox."""
+) -> dict[str, Any]:
+    """Run one non-actor poll pass; ``closed_mailbox`` names a public mailbox the issuer closed."""
 
     log = logger or (lambda *_a, **_k: None)
-    counts = {"approved": 0, "rejected": 0, "deferred": 0, "skipped": 0}
+    counts: dict[str, Any] = {"approved": 0, "rejected": 0, "deferred": 0, "skipped": 0}
     ts_ms = _now_ms(now_ms)
     gen_reader = account_generation or ports.account_generation
     expected_gen = gen_reader() if gen_reader is not None else None
@@ -575,7 +579,15 @@ def process_org_mailbox_once(
                 return ports.mailbox.list_requests(target.mailbox_id, cursor=target.cursor)
 
             page = read() if polls is None else polls.query("invitation" if target.invitation_only else "mailbox", read)
-        except Exception:
+        except Exception as error:
+            if mailbox_is_gone(error) and target.invitation_only:
+                try:
+                    forget_closed_mailbox(home, ports, space_id, target.mailbox_id)
+                    continue
+                except Exception:  # noqa: BLE001
+                    pass
+            elif mailbox_is_gone(error):
+                counts["closed_mailbox"] = target.mailbox_id
             if polls is None:
                 log("warn", "org", "org.request.list_failed")
             counts["list_failed"] = 1
@@ -611,8 +623,10 @@ class OrgRequestMailboxWorker:
         can_recover_generation: Callable[[object | None, object | None], bool] | None = None,
         refresh_spaces: Callable[[], set[str]] | None = None,
         logger: Callable[..., None] | None = None,
+        upkeep: Callable[[], None] | None = None,
     ) -> None:
         self._poll_org = poll_org
+        self._upkeep = upkeep or (lambda: None)
         self._interval = max(0.01, float(poll_interval_seconds))
         self._account_generation = account_generation
         self._can_recover_generation = can_recover_generation
@@ -738,6 +752,8 @@ class OrgRequestMailboxWorker:
                     retry_delay.pop(space_id, None)
                     delay = self._interval
                 next_poll[space_id] = time.monotonic() + delay
+            if not self._stop_event.is_set() and not self._generation_changed():
+                self._upkeep()
             timeout = self._interval
             if next_poll:
                 remaining = min(next_poll.values()) - time.monotonic()
@@ -882,6 +898,9 @@ def _poll_space_for_app(
     )
     if tailnet_id == space_id and not (cancel_event and cancel_event.is_set()):
         offer_to_new_device(app, space_id, fs, polls=polls)
+    closed = counts.get("closed_mailbox")
+    if (closed or not counts.get("list_failed")) and not (cancel_event and cancel_event.is_set()):
+        maintain_public_address(app, org, closed)
     return not counts.get("list_failed")
 
 
@@ -906,6 +925,17 @@ def start_org_request_mailbox_worker_for_app(
     def poll_one(space_id: str) -> bool | None:
         return _poll_space_for_app(app, space_id, cancel_event=worker.stop_event, polls=worker.polls)
 
+    sweep = mailbox_upkeep(
+        Path(app.mobe_home), ports, app._log,
+        running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
+    )
+
+    def upkeep() -> None:
+        sweep()
+        lifecycle = registry_lifecycle(app)
+        if lifecycle is not None and not worker.stop_event.is_set():
+            lifecycle.reregistration.check()
+
     worker = OrgRequestMailboxWorker(
         poll_org=poll_one,
         poll_interval_seconds=poll_interval_seconds,
@@ -913,6 +943,7 @@ def start_org_request_mailbox_worker_for_app(
         can_recover_generation=_same_account_relogin,
         refresh_spaces=lambda: _discover_active_spaces(app),
         logger=getattr(app, "_log", None),
+        upkeep=upkeep,
     )
     for space_id in _discover_active_spaces(app):
         worker.resume_org(space_id)

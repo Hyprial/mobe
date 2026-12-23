@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from mobe.kernel import MachineIdentity
 from mobe.identity import UserKey
 from mobe.core.app.user_key import UserKey as DaemonUserKey
 
@@ -140,7 +141,8 @@ def test_self_reported_public_key_is_never_a_trust_source(issuer):
 
 def test_local_signer_trust_requires_subject_device_and_public_key_match(issuer, tmp_path):
     store = UserKey.Store(state_dir=tmp_path / "state", owner="alice@test.invalid",
-                          subject="test-sub", device_uid="test-device", fingerprint="machine")
+                          subject="test-sub", device_uid="test-device",
+                          identity=MachineIdentity("known", "test", "machine"))
     status = store.ensure()
     issuer.binding.update(keyId=status["keyId"], publicKey=status["publicKey"])
     verifier = port(issuer)

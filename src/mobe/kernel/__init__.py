@@ -3,6 +3,8 @@
 from typing import TYPE_CHECKING
 
 from mobe.kernel.interface import (
+    ACCOUNT_INVITATION_PREFIXES as ACCOUNT_INVITATION_PREFIXES,
+    account_invitation_payload as account_invitation_payload,
     _candidate as _candidate,
     ADAPTER_URI_PREFIX as ADAPTER_URI_PREFIX,
     agent_uri_actor as agent_uri_actor,
@@ -24,7 +26,11 @@ from mobe.kernel.interface import (
     native_app_uses_applications_folder as native_app_uses_applications_folder,
     host_hc_release_target as host_hc_release_target,
     user_service_manager as user_service_manager,
-    host_machine_identifier as host_machine_identifier,
+    MachineIdentity as MachineIdentity,
+    log_machine_identity_change as log_machine_identity_change,
+    machine_fallback_fingerprint as machine_fallback_fingerprint,
+    machine_identity as machine_identity,
+    warn_changed_fallback as warn_changed_fallback,
     is_directory_link as is_directory_link,
     link_directory as link_directory,
     manysys as manysys,
@@ -265,6 +271,8 @@ from mobe.kernel.interface import (
     terminate_process_tree as terminate_process_tree,
     process_birth_identity as process_birth_identity,
     process_exited_unreaped as process_exited_unreaped,
+    kill_leaderless_process_group as kill_leaderless_process_group,
+    leads_own_process_group as leads_own_process_group,
     PROCESS_CPU_PROBE_TIMEOUT_SECONDS as PROCESS_CPU_PROBE_TIMEOUT_SECONDS,
     PROCESS_FORCE_KILL_SECONDS as PROCESS_FORCE_KILL_SECONDS,
     PROCESS_FORCE_TERM_SECONDS as PROCESS_FORCE_TERM_SECONDS,

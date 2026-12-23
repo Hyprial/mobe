@@ -529,6 +529,18 @@ def stp_02() -> None:
     check("STP-02 self-stop non-blocking, exactly one confirmation")
 
 
+def stop_races() -> None:
+    from stop_races import (
+        stop_during_failure,
+        stop_during_initial_build,
+        stop_during_respawn,
+        stop_from_failure_sink,
+    )
+
+    for test in (stop_during_failure, stop_during_respawn, stop_from_failure_sink, stop_during_initial_build):
+        test()
+
+
 def cus_02() -> None:
     sink = Sink()
     eng = make_engine_with({"p": (0, 60, 0.01, 0.02, 0.0)}, sink, jitter_seed=3)
@@ -797,6 +809,7 @@ def main() -> None:
         sup_10,
         stp_01_03_cus_03_05_07,
         stp_02,
+        stop_races,
         cus_02,
         cus_04,
         cus_06,

@@ -8,7 +8,6 @@
     "tests/daemon/composition/cell_delivery/test_real_port.py": 3,
     "tests/daemon/composition/cells/test_cell_runtime_wiring.py": 3,
     "tests/daemon/delivery/message/test_authenticated_message_sender.py": 1,
-    "tests/daemon/harnesses/actors/authority/turns/test_turns.py": 1,
     "tests/daemon/inbox/admission/test_inbox_dispatch_ttl_refresh.py": 6,
     "tests/daemon/inbox/idempotency/test_agent_send_idempotency.py": 1,
     "tests/daemon/ipc/cost/test_runtime_cpu_accounting.py": 4,

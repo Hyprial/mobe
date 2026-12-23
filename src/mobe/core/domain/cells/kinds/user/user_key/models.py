@@ -37,6 +37,15 @@ class StorageFault(Error):
         super().__init__(ipc_errors.USER_KEY_QUARANTINED)
 
 
+class AccountUnavailable(Error):
+    """The account or device record cannot be read, or changed meanwhile; nothing is known about the key."""
+
+    def __init__(self) -> None:
+        super().__init__(ipc_errors.USER_KEY_UNBOUND)
+        self.args = ("user key signing unavailable: this device's account or device record cannot be read now "
+                     "or has just changed; try again",)
+
+
 @dataclass(frozen=True)
 class Record:
     owner: str

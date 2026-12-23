@@ -116,9 +116,9 @@ jobs:
         run: |
           set -euo pipefail
           (cd gui && npx vitest run tests/app/mobile-boundary.test.tsx tests/app/mobile-shell.test.tsx)
-      - name: Mobile shell touch targets, safe areas, pairing-form scrolling and input zoom
+      - name: Mobile shell touch targets, safe areas, pairing-form scrolling, input zoom and pairing scan
         working-directory: gui
-        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" node --test --test-concurrency=1 tests/acceptance/shell/mobile-footer.acceptance.mjs tests/acceptance/shell/mobile-pairing-scroll.acceptance.mjs tests/acceptance/shell/mobile-input-zoom.acceptance.mjs
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" node --test --test-concurrency=1 tests/acceptance/shell/mobile-footer.acceptance.mjs tests/acceptance/shell/mobile-pairing-scroll.acceptance.mjs tests/acceptance/shell/mobile-input-zoom.acceptance.mjs tests/acceptance/shell/mobile-pairing-scan.acceptance.mjs
       - name: Mobile guard and packaging script self-tests
         run: |
           set -euo pipefail

@@ -291,6 +291,7 @@ from .transport import (
 )
 from .storage import (
     OwnerFileSnapshot,
+    PathRules,
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
@@ -535,6 +536,7 @@ __all__ = [
     "ModelProviderPort",
     "verified_local_gateway",
     "PI_CONNECTION_KEY_ENV",
+    "PathRules",
     "SpaceAdmissionSnapshot",
     "OwnerFileSnapshot",
     "SpaceMember",

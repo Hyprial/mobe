@@ -14,6 +14,7 @@ from typing import Any
 
 from mobe.kernel import DaemonRequestError, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...ports import MessagePort
 from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
 
 JsonObject = dict[str, Any]
@@ -184,7 +185,7 @@ MESSAGE_STATUS_SPEC = MethodSpec(
 
 
 def message_status(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -204,7 +205,7 @@ def message_status(
             "timeoutSeconds must be a finite number in the range (0, 10]",
         )
     try:
-        return app._ipc_message_status(
+        return app.read_message_status(
             dict(params), _trusted_message_origin=trusted_message_origin
         )
     except ValueError as error:

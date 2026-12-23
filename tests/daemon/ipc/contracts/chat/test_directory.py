@@ -1,12 +1,12 @@
 """Chat directory declarations retain deliverability and trusted scope."""
 
 from importlib import import_module
-from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import project_http_params_schema, validate_method_example_set
+from tests.support.application_port import stub_message_port
 
 
 def test_targets_preserves_hosted_ipc_scope_and_forbids_browser_identity() -> None:
@@ -15,7 +15,7 @@ def test_targets_preserves_hosted_ipc_scope_and_forbids_browser_identity() -> No
     calls: list[dict[str, object]] = []
     rows = [{"targetKind": "agent", "targetUri": "agent:alice:node:worker",
              "actor": "agent:alice:node:worker", "status": "online", "deliverable": True}]
-    app = SimpleNamespace(_ipc_targets=lambda params: calls.append(params) or {"targets": rows})
+    app = stub_message_port(list_message_targets=lambda params: calls.append(params) or {"targets": rows})
     assert registry.invoke(app, "targets", {"kind": "agent"}) == {"targets": rows}
     assert registry.invoke(app, "targets", {"kind": None}) == {"targets": rows}
     assert registry.invoke(app, "targets", {

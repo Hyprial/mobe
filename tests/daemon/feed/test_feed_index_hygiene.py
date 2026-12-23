@@ -120,13 +120,13 @@ def test_cross_principal_acl_and_zero_recap_skip_without_skipping_authority(
     assert refused(booted, "feed.blocks.get", "gamma", conversationId=with_recap, blockId=block_id).code == ipc_errors.CONVERSATION_NOT_MEMBER
 
     history_reads: list[str] = []
-    real_history = booted.app._ipc_conversations_history
+    real_history = booted.app.read_conversation_history
 
     def spy_history(method: str, params: dict[str, Any], _trusted_message_origin: str | None = None) -> dict[str, Any]:
         history_reads.append(str(params["conversationId"]))
         return real_history(method, params, _trusted_message_origin=_trusted_message_origin)
 
-    monkeypatch.setattr(booted.app, "_ipc_conversations_history", spy_history)
+    monkeypatch.setattr(booted.app, "read_conversation_history", spy_history)
 
     assert len(handle(booted, "feed.blocks.list", OWNER)["items"]) == 1
     assert with_recap in history_reads

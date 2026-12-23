@@ -2,8 +2,9 @@
 """Isolated real-daemon join through three rejected regions and a local proxy.
 
 Build the sidecar, labrelay and internal/proxyfixture first. Run this script under
-an OS sandbox denying outbound UDP and non-loopback TCP. It uses disposable homes,
-synthetic proxy authentication, and the existing E2E-025 daemon isolation runner.
+an OS sandbox denying outbound UDP and non-loopback TCP. The controlled HTTPS
+issuer must be reachable inside that sandbox. Two roles sign in with the shared
+three-account input. The proxy uses synthetic authentication and disposable homes.
 No production configuration, credentials or daemon is read or changed.
 """
 
@@ -13,6 +14,7 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import runpy
 import re
@@ -30,7 +32,12 @@ import traceback
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "contract" / "e2e"))
 
-from _daemon_runner import IsolatedDaemon, free_tcp_endpoint, mobe_executable  # noqa: E402
+from _daemon_runner import IsolatedDaemon, mobe_executable, short_temp_root  # noqa: E402
+from _org_network_membership_auth import (  # noqa: E402
+    PrerequisiteUnavailable,
+    ScenarioFailure,
+    load_verified_invite_accounts,
+)
 
 HELPERS = runpy.run_path(
     str(ROOT / "contract" / "e2e" / "run-tailcat-org-invite-join.py")
@@ -169,13 +176,15 @@ def prepend_rejected_regions(
 
 
 def run(binary: Path, relay_binary: Path, fixture: Path) -> dict:
+    accounts = load_verified_invite_accounts(os.environ)
+    accounts.require_reachable()
     for path in (binary, relay_binary, fixture):
         if not path.is_file():
             raise FileNotFoundError("explicit fixture binary missing")
     relay, local_derp = HELPERS["_start_labrelay"](str(relay_binary))
     daemons = []
     try:
-        with tempfile.TemporaryDirectory(prefix="hr-px-", dir="/tmp") as directory:
+        with tempfile.TemporaryDirectory(prefix="hr-px-", dir=short_temp_root()) as directory:
             root = Path(directory)
             with recording_proxy((local_derp["host"], local_derp["derpPort"])) as proxy:
                 derp = {
@@ -184,29 +193,17 @@ def run(binary: Path, relay_binary: Path, fixture: Path) -> dict:
                     "stunPort": local_derp["stunPort"],
                     "insecureForTests": True,
                 }
-                for node, owner in (("a", "alice"), ("b", "bob")):
-                    listen = free_tcp_endpoint()
-                    daemon = IsolatedDaemon(
-                        mobe_executable(),
-                        root / node,
-                        node,
-                        listen=listen,
-                        tailcat_forwarding=True,
-                    )
-                    HELPERS["_configure_tailcat"](
-                        daemon,
-                        owner=owner,
-                        listen=listen,
-                        binary=str(binary),
-                        derp=derp,
-                    )
-                    daemon.env.update(
-                        HTTPS_PROXY=f"http://user:secret@127.0.0.1:{proxy.server_address[1]}",
-                        NO_PROXY="127.0.0.1,localhost,::1",
-                        GOMAXPROCS="2",
-                    )
-                    daemons.append(daemon)
                 try:
+                    for index, node in enumerate(("a", "b")):
+                        daemon = IsolatedDaemon(mobe_executable(), root / node, node, tailcat_forwarding=True)
+                        daemons.append(daemon)
+                        accounts.login(daemon, index, str(binary), local_derp)
+                        daemon.env.update(
+                            MOBE_TAILCAT_DERP=json.dumps(derp),
+                            HTTPS_PROXY=f"http://user:secret@127.0.0.1:{proxy.server_address[1]}",
+                            NO_PROXY="127.0.0.1,localhost,::1",
+                            GOMAXPROCS="2",
+                        )
                     for daemon in daemons:
                         daemon.start()
                         HELPERS["_wait"](
@@ -219,11 +216,12 @@ def run(binary: Path, relay_binary: Path, fixture: Path) -> dict:
                     created = a.command("org", "create", ORG, "--json", timeout=45)
                     if not created.get("ok") or not created.get("devicePublished"):
                         raise AssertionError("authority org creation failed")
-                    prepend_rejected_regions(a, created["spaceId"], fixture)
-                    invited = a.command("org", "invite", ORG, "--json")
+                    org, space_id = created["org"], created["spaceId"]
+                    prepend_rejected_regions(a, space_id, fixture)
+                    invited = HELPERS["_invite_command"](a, "invite", org, "--verify-account")
                     link = invited.get("link")
-                    if not isinstance(link, str):
-                        raise AssertionError("missing synthetic invitation")
+                    if not isinstance(link, str) or not link.startswith("mobe://join#v4."):
+                        raise AssertionError("missing verified invitation")
                     started = time.monotonic()
                     joined = b.command(
                         "org",
@@ -235,7 +233,7 @@ def run(binary: Path, relay_binary: Path, fixture: Path) -> dict:
                         exits=(0, 1),
                     )
                     elapsed = time.monotonic() - started
-                    if not joined.get("ok") or joined.get("org") != ORG:
+                    if not joined.get("ok") or joined.get("org") != org or joined.get("spaceId") != space_id:
                         code = joined.get("code", "")
                         return {
                             "result": "FAIL",
@@ -302,6 +300,12 @@ def main() -> int:
         result = run(
             args.binary.resolve(), args.relay.resolve(), args.address_fixture.resolve()
         )
+    except PrerequisiteUnavailable as error:
+        print(f"RESULT BLOCKED tailcat_proxy_join: {error}")
+        return 2
+    except ScenarioFailure as error:
+        print(json.dumps({"result": "FAIL", "step": error.step, "code": error.code, "detail": error.detail}))
+        return 1
     except Exception as error:
         errors = []
         cause = error

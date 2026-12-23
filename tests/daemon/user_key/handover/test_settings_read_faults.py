@@ -81,3 +81,16 @@ def test_a_symlink_answer_ends_at_once_and_waits_for_a_new_mark(daemon, faults, 
     faults["left"] = 0
     _seconds(daemon, 1, 100)
     assert faults["seen"] == 1 and daemon.sidecar.calls == []
+
+
+def test_an_unreadable_machine_identity_is_a_file_error(daemon):
+    from mobe.kernel import MachineIdentity
+
+    known, daemon.reading.value = daemon.reading.value, MachineIdentity("unreadable", "test", None)
+    daemon.app._sidecar_installed()
+    _seconds(daemon, 0, 60)
+    assert daemon.sidecar.calls == [] and not (daemon.store.root / "key.json").exists()
+    daemon.reading.value = known
+    _seconds(daemon, 60, 61)
+    assert daemon.sidecar.calls == [("signing-key-set", {"deviceUid": daemon.store.device_uid,
+                                                         "publicKey": daemon.record()["publicKey"]})]

@@ -12,6 +12,10 @@
 //!   exactly like a restarting failure, then `child_quarantined` with the
 //!   same code and detail, and no `restart_scheduled`; both paths share
 //!   `emit_child_failed`.
+//! - Stop acceptance and the failure decision serialize on CellInner. A
+//!   late failure is diagnostic only. The supervisor can finish a self-stop
+//!   because the failed executor has left the drain loop. Never wait for a
+//!   concurrent confirmer or invoke a sink while holding the cell lock.
 //! - A restart build never panics into this actor: `HandlerFactory::build`
 //!   returns a caught panic as a `PanicException` error, which takes the
 //!   row-4b path like any raising factory (E-9, SUP-06).
@@ -77,7 +81,17 @@ impl ractor::Actor for SupervisorActor {
                 let ractor_id = actor_cell.get_id();
                 if let Some(cell) = self.engine.cell_for_ractor_id(ractor_id) {
                     self.engine.forget_pump(ractor_id);
+                    #[cfg(test)]
+                    let gate = lock(&self.engine.failure_gate).take();
+                    #[cfg(test)]
+                    if let Some(gate) = &gate {
+                        gate.pause();
+                    }
                     self.on_child_failure(&cell);
+                    #[cfg(test)]
+                    if let Some(gate) = gate {
+                        gate.pause();
+                    }
                 }
             }
             ractor::SupervisionEvent::ActorTerminated(actor_cell, _last_state, _reason) => {
@@ -89,49 +103,91 @@ impl ractor::Actor for SupervisorActor {
     }
 }
 
-impl SupervisorActor {
-    /// Rows 3/4b of the transition table: consume one budget slot, prune the
-    /// window, then either quarantine or schedule the next backoff.
-    fn on_child_failure(&self, cell: &Arc<Cell>) {
-        let failure = {
-            let mut inner = lock(&cell.inner);
-            // SUP-08: a report from a dead generation is discarded silently.
-            match inner.failure.take() {
-                Some(info) if info.generation == inner.generation => info,
-                Some(_) | None => return,
-            }
-        };
-
-        let outcome = {
-            let mut inner = lock(&cell.inner);
-            inner.budget.record(Instant::now())
-        };
-        match outcome {
-            BudgetOutcome::Quarantine => self.quarantine(cell, failure),
-            BudgetOutcome::Restart { attempt } => self.schedule_restart(cell, failure, attempt),
+impl crate::engine::EngineInner {
+    pub(crate) fn arm_restart(&self, cell: &Cell, generation: u64, delay: Duration) {
+        let mut inner = lock(&cell.inner);
+        if inner.restart_pending(generation) {
+            let cell_id = cell.id.clone();
+            inner.restart_timer =
+                Some(
+                    self.supervisor_ref()
+                        .send_after(delay, move || SupervisorMsg::Respawn {
+                            cell_id,
+                            generation,
+                        }),
+                );
         }
     }
+}
 
-    /// Row 5: quarantine. `child_failed` for the budget-crossing failure,
-    /// then `child_quarantined`, never `restart_scheduled` (CL-1). Mailbox
-    /// drained to dead letters with reason `quarantined`; generation
-    /// unchanged; pending timers cancelled.
-    fn quarantine(&self, cell: &Arc<Cell>, failure: FailureInfo) {
-        let (generation, items) = {
+enum FailureAction {
+    Stop,
+    Quarantine(Vec<crate::cell::QueueEntry>),
+    Restart(u64),
+}
+
+impl SupervisorActor {
+    fn on_child_failure(&self, cell: &Arc<Cell>) {
+        let (failure, action) = {
             let mut inner = lock(&cell.inner);
-            inner.state = CellState::Quarantined;
-            inner.pump = None;
-            inner.in_flight = false;
-            inner.respawning = false;
-            if let Some(handle) = inner.restart_timer.take() {
-                handle.abort();
-            }
-            (inner.generation, inner.queue.drain(..).collect::<Vec<_>>())
+            let failure = match inner.failure.take() {
+                Some(info) if info.generation == inner.generation => info,
+                Some(_) | None => return,
+            };
+            let action = if inner.stop_requested() {
+                FailureAction::Stop
+            } else {
+                match inner.budget.record(Instant::now()) {
+                    BudgetOutcome::Quarantine => {
+                        inner.state = CellState::Quarantined;
+                        inner.pump = None;
+                        if let Some(handle) = inner.restart_timer.take() {
+                            handle.abort();
+                        }
+                        FailureAction::Quarantine(inner.queue.drain(..).collect())
+                    }
+                    BudgetOutcome::Restart { attempt } => {
+                        inner.state = CellState::RestartPending;
+                        FailureAction::Restart(attempt)
+                    }
+                }
+            };
+            (failure, action)
         };
-        self.engine.timers.cancel_cell(&cell.id);
+        if matches!(action, FailureAction::Stop) {
+            cell.cv.notify_all();
+        }
+        if matches!(action, FailureAction::Quarantine(_)) {
+            self.engine.timers.cancel_cell(&cell.id);
+        }
+        crate::gate::attach(|py| emit_child_failed(py, cell, &failure));
+        match action {
+            FailureAction::Stop => {
+                crate::lifecycle::wait_stop_confirmation(&self.engine, cell, Instant::now());
+            }
+            FailureAction::Quarantine(items) => {
+                self.quarantine(cell, failure, items);
+            }
+            FailureAction::Restart(attempt) => {
+                self.schedule_restart(cell, failure.generation, attempt)
+            }
+        }
+        cell.cv.notify_all();
+        self.engine.notify_activity();
+    }
+
+    fn quarantine(
+        &self,
+        cell: &Arc<Cell>,
+        failure: FailureInfo,
+        items: Vec<crate::cell::QueueEntry>,
+    ) {
         crate::gate::attach(|py| {
-            emit_child_failed(py, cell, &failure);
             let (code, detail) = failure.code_and_detail(py);
+            if lock(&cell.inner).stop_requested() {
+                return;
+            }
+            let generation = failure.generation;
             let (group, key) = cell
                 .keyed()
                 .map_or((None, None), |(g, k)| (Some(g), Some(k)));
@@ -154,26 +210,15 @@ impl SupervisorActor {
             );
         });
         crate::lifecycle::deliver_dead_letters(&cell.dead_letter_sink, items, "quarantined");
-        cell.cv.notify_all();
-        self.engine.notify_activity();
     }
 
-    /// Row 3/4b restart branch: `child_failed` then `restart_scheduled`
-    /// (EVT-01 order), delay from the capped-backoff formula with one
-    /// jitter sample; the delay timer is a Ractor `send_after` carrying
-    /// the generation.
-    fn schedule_restart(&self, cell: &Arc<Cell>, failure: FailureInfo, attempt: u64) {
-        let sample = {
-            let mut rng = lock(&self.engine.rng);
-            rng.sample01()
-        };
+    fn schedule_restart(&self, cell: &Arc<Cell>, generation: u64, attempt: u64) {
+        let sample = lock(&self.engine.rng).sample01();
         let delay = mobe_core::restart_delay(&cell.policy, attempt, sample);
-        {
-            let mut inner = lock(&cell.inner);
-            inner.state = CellState::RestartPending;
-        }
         crate::gate::attach(|py| {
-            emit_child_failed(py, cell, &failure);
+            if !lock(&cell.inner).restart_pending(generation) {
+                return;
+            }
             let (group, key) = cell
                 .keyed()
                 .map_or((None, None), |(g, k)| (Some(g), Some(k)));
@@ -184,7 +229,7 @@ impl SupervisorActor {
                     kind: "restart_scheduled",
                     actor_id: &cell.id,
                     name: &cell.name,
-                    generation: failure.generation,
+                    generation,
                     command: None,
                     command_type_override: None,
                     code: None,
@@ -195,28 +240,9 @@ impl SupervisorActor {
                 },
             );
         });
-        let target_cell = cell.clone();
-        let handle =
-            self.engine
-                .supervisor_ref()
-                .send_after(Duration::from_secs_f64(delay), move || {
-                    SupervisorMsg::Respawn {
-                        cell_id: target_cell.id.clone(),
-                        generation: failure.generation,
-                    }
-                });
-        {
-            let mut inner = lock(&cell.inner);
-            if inner.stop.requested {
-                // Stop acceptance raced the scheduling; the fence at fire
-                // time would drop it anyway, abort eagerly (STP-03).
-                handle.abort();
-            } else {
-                inner.restart_timer = Some(handle);
-            }
-        }
-        cell.cv.notify_all();
-        self.engine.notify_activity();
+        let delay = Duration::from_secs_f64(delay);
+        self.engine
+            .with_rt_enter(|| self.engine.arm_restart(cell, generation, delay));
     }
 
     /// Rows 4a/4b: the restart delay elapsed. Re-run the factory; on
@@ -228,11 +254,7 @@ impl SupervisorActor {
         // Fence: only a still-pending restart of the same generation runs.
         {
             let mut inner = lock(&cell.inner);
-            if inner.stop.requested
-                || inner.state != CellState::RestartPending
-                || inner.generation != generation
-                || inner.respawning
-            {
+            if !inner.restart_pending(generation) || inner.respawning {
                 return;
             }
             inner.respawning = true;
@@ -267,10 +289,7 @@ impl SupervisorActor {
                     Ok((pump_ref, _handle)) => {
                         let accepted = {
                             let mut inner = lock(&cell.inner);
-                            if inner.stop.requested
-                                || inner.state != CellState::RestartPending
-                                || inner.generation != generation
-                            {
+                            if !inner.restart_pending(generation) {
                                 inner.respawning = false;
                                 false
                             } else {

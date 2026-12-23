@@ -89,7 +89,7 @@ def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     monkeypatch.setattr(
         'mobe.cli.commands.common.support._daemon_request',
-        lambda method, params=None, **_kwargs: application._handle_orgfs(
+        lambda method, params=None, **_kwargs: application.dispatch_orgfs(
             method, params or {}
         ),
     )
@@ -107,9 +107,9 @@ def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
             supplier_online=online,
             holder_candidates=lambda: ("node-a",),
         )
-        created = application._handle_orgfs("orgfs.create", {"name": "team"})
+        created = application.dispatch_orgfs("orgfs.create", {"name": "team"})
         space_id = created["space_id"]
-        application._handle_orgfs(
+        application.dispatch_orgfs(
             "orgfs.invite", {"spaceId": space_id, "user": "user:peer", "mode": "rw"}
         )
         mesh = runtime._mesh(space_id)

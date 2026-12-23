@@ -65,8 +65,9 @@ def _supervised(daemon, monkeypatch, *, capable=lambda: True):
 
         written = []
         client._send = lambda request: written.append(request) or send(request)
-        client._await_response, client._signing_key_capable = echo, capable()
-        client._process, client._admission_source = SimpleNamespace(pid=1000 + number), None
+        client._next = lambda waiter, *, deadline: echo(
+            lambda candidate: candidate.get("requestId") == waiter.request_id, deadline=deadline)
+        client._signing_key_capable, client._process = capable(), SimpleNamespace(pid=1000 + number)
         client.start = client.close = lambda *_a, **_k: None
         client.status = lambda *_a, **_k: ((), {})
         return client
@@ -333,7 +334,7 @@ def test_a_command_this_sidecar_does_not_have_keeps_the_last_health_answer(daemo
         _cycles(daemon, 1)
         assert [op for _, op in sent] == ["membership-status"] + ["signing-key-set"] * capable
         assert supervisor.last_membership_observation == healthy
-        supervisor.endpoints().controller._controller._await_response = _no_answer
+        supervisor.endpoints().controller._controller._next = _no_answer
         with pytest.raises(ForwardingSidecarError):
             supervisor.membership_request("membership-status", {})
         assert supervisor.last_membership_observation["code"] == "MEMBERSHIP_SIDECAR_TIMEOUT"
@@ -379,8 +380,8 @@ def test_a_sidecar_restart_never_leaves_the_new_sidecar_without_the_key(daemon, 
             restart()
         elif timing == "awaiting-answer":
             old = supervisor.endpoints().controller._controller
-            answer = old._await_response
-            old._await_response = lambda *a, **k: restart(wait=False) or time.sleep(0.2) or answer(*a, **k)
+            answer = old._next
+            old._next = lambda *a, **k: restart(wait=False) or time.sleep(0.2) or answer(*a, **k)
         else:
             service = daemon.app._tailnet_service
             hand = service.set_signing_key

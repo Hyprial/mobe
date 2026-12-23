@@ -1,3 +1,5 @@
+// TestMapPeerGrowthOverlappingDown stops the engine after a lazy slot opens
+// and checks that the interrupted mapping leaves no slot or client lease.
 package engine
 
 import (
@@ -27,6 +29,32 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 )
+
+func TestMapPeerGrowthOverlappingDown(t *testing.T) {
+	relay := labrelay.Start(t)
+	dir := t.TempDir()
+	keyFile, _ := writeKeyFile(t, dir, "map-down.key")
+	eng := &Engine{}
+	if _, _, err := eng.Up(t.Context(), upConfig(
+		keyFile, filepath.Join(dir, "map-down.addr"), relay, nil, false, "",
+	)); err != nil {
+		t.Fatal(err)
+	}
+	opened := false
+	eng.slotOpenedForTest = func() {
+		opened = true
+		eng.Down()
+	}
+	peer := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, RegionID: 1}
+	mapping, err := eng.MapPeer("map-down", string(peer.Addr()), 7447, tcpSlotGrowSpec)
+	eng.Down()
+	if !opened || mapping != (Mapping{}) || !errors.Is(err, ErrNotUp) {
+		t.Fatalf("MapPeer = %+v, %v (opened=%t); want no mapping and ErrNotUp after opening the slot", mapping, err, opened)
+	}
+	if len(eng.slots) != 0 || len(eng.mapped) != 0 || eng.clients != nil {
+		t.Fatalf("Down left %d slots, %d mappings, or a client pool (present=%t)", len(eng.slots), len(eng.mapped), eng.clients != nil)
+	}
+}
 
 func acquireClientLeaseForTest(engine *Engine, address string) *clientLease {
 	entry := engine.clients[address]
