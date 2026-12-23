@@ -34,7 +34,9 @@ class Repository:
 
 
 @pytest.fixture
-def repository(tmp_path):
+def repository(tmp_path, monkeypatch):
+    """A disposable remote; fetches from it are shallow, as in the review job, also outside GitHub Actions."""
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
     return Repository(tmp_path / 'remote')
 
 
