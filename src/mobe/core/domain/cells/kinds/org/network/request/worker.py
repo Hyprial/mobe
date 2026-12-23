@@ -936,12 +936,18 @@ def start_org_request_mailbox_worker_for_app(
         running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
     )
 
+    registry_due = 0.0
+
     def upkeep() -> float | None:
+        nonlocal registry_due
         delay = sweep()
         swept_at = time.monotonic()
+        if swept_at < registry_due:
+            return min(registry_due - swept_at, delay if delay is not None else float("inf"))
         lifecycle = registry_lifecycle(app)
         if lifecycle is not None and not worker.stop_event.is_set():
             lifecycle.reregistration.check()
+        registry_due = time.monotonic() + worker._interval
         return None if delay is None else max(0.0, delay - (time.monotonic() - swept_at))
 
     worker = OrgRequestMailboxWorker(

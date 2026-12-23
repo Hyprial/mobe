@@ -462,6 +462,34 @@ def test_wake_during_upkeep_runs_the_new_marker_before_the_hourly_sweep(home):
         worker.stop()
 
 
+def test_mailbox_only_rounds_keep_the_registry_check_on_its_poll_interval(home, monkeypatch):
+    mailboxes = fill(home, 2)
+    for number in (1, 2):
+        _mark_for_deletion(home, number)
+    now = 0.0
+    registry_checks = []
+    reregistration = SimpleNamespace(check=lambda: registry_checks.append(now))
+    monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: SimpleNamespace(reregistration=reregistration))
+    monkeypatch.setattr(worker_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(worker_module, "_discover_active_spaces", lambda _: set())
+    monkeypatch.setattr(OrgRequestMailboxWorker, "start", lambda _: None)
+    monkeypatch.setattr(OrgRequestMailboxWorker, "_generation_changed", lambda _: False)
+
+    worker = worker_module.start_org_request_mailbox_worker_for_app(home.app)
+    assert worker is not None
+    assert worker._upkeep() == 0
+    now = 0.25
+    worker._upkeep()
+    assert sorted(home.issuer.closes) == sorted(mailboxes)
+    assert registry_checks == [0.0]
+
+    now = 4.9
+    assert worker._upkeep() == pytest.approx(0.1)
+    now = 5.0
+    worker._upkeep()
+    assert registry_checks == [0.0, 5.0]
+
+
 def test_a_four_second_close_finishes_on_first_attempt_and_polls_between_closes(home, monkeypatch):
     from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import _markers
 
