@@ -426,8 +426,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
 
     def _run_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
         if intent.action is MemberEffectAction.STOP:
-            self._run_member_intent(intent, ordinal)
-            return
+            return self._run_member_intent(intent, ordinal)
         key = (intent.agent_id, ordinal)
         with self._lock:
             plans = getattr(getattr(self._app, "agents", None), "find_destroy_plan", None)

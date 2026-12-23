@@ -756,14 +756,15 @@ class _ProcessEventsBehavior:
         ):
             unstopped = tuple(fence.unstopped)
             fence.unstopped.clear()
-            for harness_id, generation, process, identity in unstopped:
-                self._schedule_ensure_failure_stop(
+            for previous, harness_id, generation, process, identity in unstopped:
+                retry = self._schedule_ensure_failure_stop(
                     attempt_token,
                     harness_id,
                     generation,
                     process,
                     identity,
                 )
+                self._start_stops[retry] = self._start_stops.pop(previous)
         self._maybe_finish_ensure_failure_fence(attempt_token)
 
 

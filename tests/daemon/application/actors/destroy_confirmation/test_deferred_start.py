@@ -1,5 +1,6 @@
 """Deleting an Agent whose start waits for a dependency (#1903 together with #2237)."""
 
+import time
 from pathlib import Path
 from threading import Event, Thread
 
@@ -364,3 +365,58 @@ def test_a_pending_start_that_times_out_in_the_deletion_keeps_the_folder(waiting
     wait_until(lambda: not waiting.harness._start_inflight, timeout=3)
     waiting.release = None
     waiting.finish()
+
+
+@pytest.mark.parametrize("repeated_failure", [False, True], ids=["retry-succeeds", "retries-fail"])
+def test_deletion_tracks_late_managed_start_until_stop_succeeds(waiting, repeated_failure):
+    manager = waiting.app._lifecycle_manager
+    engine = manager._effects_engine
+    harness, launcher = waiting.harness, waiting.launcher
+    waiting.monkeypatch.setattr(engine, "_completion_timeout", 0.05)
+    launched, return_process, allow_stop = Event(), Event(), Event()
+    start, stop_attempts = launcher.start, []
+    operation_id = "late-managed-start"
+
+    def hold_start(spec):
+        process = start(spec)
+        stop = process.stop
+
+        def stop_late_process():
+            stop_attempts.append(None)
+            if not allow_stop.is_set() and (repeated_failure or len(stop_attempts) == 1):
+                raise OSError("injected stop failure")
+            stop()
+
+        process.stop = stop_late_process
+        launched.set()
+        assert return_process.wait(10)
+        return process
+
+    waiting.monkeypatch.setattr(launcher, "start", hold_start)
+    operation = LifecycleOperation.create(operation_id, waiting.app._lifecycle_spec(waiting.spec))
+    try:
+        manager.submit(operation)
+        assert launched.wait(5)
+        with engine._started_lock:
+            engine._started[operation_id] = time.monotonic() - engine._operation_deadline - 1
+        wait_until(lambda: bool(harness._lifecycle_ensure_failure_fences), timeout=5)
+        return_process.set()
+        wait_until(lambda: len(stop_attempts) >= 2, timeout=15)
+        process = launcher.launches[-1][2]
+        if repeated_failure:
+            with pytest.raises(DaemonRequestError) as failure:
+                destroy_agent(waiting.app, "worker")
+            assert failure.value.code == "LIFECYCLE_OPERATION_UNSETTLED"
+            assert process.running and waiting.sentinel.is_file() and waiting.step() == "1"
+            assert harness.has_inflight_start("worker")
+            return
+        result = manager.wait(operation_id, timeout=5)
+        assert result.error_code == "LIFECYCLE_OPERATION_TIMEOUT"
+        assert not process.running and not waiting.app._state_persistence.settled_journal.pending()
+        assert waiting.record is None and not waiting.app.desired_state.load().harnesses
+        assert len(stop_attempts) == 2
+        waiting.finish()
+    finally:
+        allow_stop.set()
+        return_process.set()
+        manager.wait(operation_id, timeout=15)
