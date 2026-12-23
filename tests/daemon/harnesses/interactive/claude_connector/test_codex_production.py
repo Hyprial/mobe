@@ -89,6 +89,7 @@ def adopted_pair(rig, codex_host, tmp_path):
 
 @pytest.mark.parametrize(('harness', 'fault'), [
     ('claude', None), ('codex', None), ('codex', 'snapshot'), ('codex', 'stop'),
+    ('codex', 'stopped-row'), ('codex', 'failed-row'),
 ])
 def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_path, monkeypatch, harness, fault):
     from mobe.core.app.actor_custody import standalone_actor_host_registry
@@ -139,7 +140,7 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
         try:
             request = _request('start-before-restart', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
                 harness, 'worker', False, member=spec.member, cwd=spec.cwd, command=spec.command)))
-            token = effect(actor, events, request).resource_token
+            effect(actor, events, request)
             owned = rig.host.rows
             assert {row.key.role for row in owned} == ({'tui', 'app-server'} if harness == 'codex' else {'tui'})
             assert all(row.key.agent_id == agent.agent_id and row.evidence is TerminalEvidence.LIVE for row in owned)
@@ -157,22 +158,53 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             assert len(desired) == 1 and desired[0].status == 'running'
             monkeypatch.setattr(app, '_harnesses', SimpleNamespace(actor=actor))
             monkeypatch.setattr(app, '_member_terminal_supervisor', rig.host, raising=False)
+            if fault == 'stopped-row':
+                from mobe.core.app.terminals.members import restore_member
+
+                server, tui = owned
+                owned = (server, replace(tui, evidence=TerminalEvidence.PROGRAM_ENDED))
+                rig.host.rows = (*owned, foreign)
+
+                def interrupt_stop(*args, **kwargs):
+                    raise OSError('interrupted before removing terminal roles')
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(rig.host, 'stop_member_terminal', interrupt_stop)
+                    assert not restore_member(app, app.desired_state.load(), desired[0])
+                assert app.desired_state.load().harnesses[0].status == 'stopped'
+                assert server in rig.host.rows and server.evidence is TerminalEvidence.LIVE
+            elif fault == 'failed-row':
+                assert app.desired_state.mark_harness_failed(harness, agent.actor, spec.member)
+                assert app.desired_state.load().harnesses[0].status == 'failed'
 
             def lifecycle(operation):
                 assert sentinel.is_file() and rig.host.rows == (foreign,)
                 spec = operation.target.harness
+                resource, = app.desired_state.load().lifecycle_resources
                 request = _request('remove-after-restart', 1, RemoveHarnessCommand(
-                    'remove', spec.harness, spec.name, member=spec.member), expected=token)
+                    'remove', spec.harness, spec.name, member=spec.member), expected=resource.resource_token)
                 assert effect(actor, events, request).changed
 
             monkeypatch.setattr(app, '_run_lifecycle_operation', lifecycle)
-            if fault:
+            stop_terminal = rig.host.stop_member_terminal
+
+            def stop_role(row, *, ended_only=False):
+                assert not ended_only
+                return stop_terminal(row)
+
+            monkeypatch.setattr(rig.host, 'stop_member_terminal', stop_role)
+            if fault in ('snapshot', 'stop'):
                 with monkeypatch.context() as patch:
                     if fault == 'snapshot':
                         patch.setattr(rig.host, 'member_roles_snapshot', lambda _keys: None)
+                        expected_error = 'Cannot verify member terminal'
                     else:
-                        patch.setattr(rig.host, 'stop_member_terminal', lambda *a, **kw: None)
-                    with pytest.raises(RuntimeError, match='Cannot verify member terminal'):
+                        def fail_stop(*args, **kwargs):
+                            raise RuntimeError('Terminal stop was refused')
+
+                        patch.setattr(rig.host, 'stop_member_terminal', fail_stop)
+                        expected_error = 'Terminal stop was refused'
+                    with pytest.raises(RuntimeError, match=expected_error):
                         app._destroy_agent('worker')
                 plan, _ = app.agents.find_destroy_plan(agent.agent_id)
                 assert plan.step == '1' and plan.last_error == 'Deletion stopped at step 1'

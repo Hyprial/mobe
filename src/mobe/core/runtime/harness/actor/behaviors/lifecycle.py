@@ -156,9 +156,12 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
         fenced_noop = not provenance.changed and request.expected_resource_token is not None
-        if not provenance.changed and (
-            isinstance(payload, RemoveHarnessCommand) or runtime_satisfied or fenced_noop
-        ):
+        deleting_runtime = (isinstance(payload, RemoveHarnessCommand) and record is not None
+                            and request.expected_entity_token is not None
+                            and request.operation_id.startswith("agent-destroy-runtime:"))
+        if (deleting_runtime and record.starting) or (not provenance.changed and (
+            isinstance(payload, RemoveHarnessCommand) and not deleting_runtime or runtime_satisfied or fenced_noop
+        )):
             base = HarnessMutationCompleted(
                 request.correlation_id,
                 self._handler_generation,

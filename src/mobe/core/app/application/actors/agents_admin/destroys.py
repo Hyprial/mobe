@@ -101,8 +101,7 @@ class _AgentDestroyMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _destroy_snapshot(self, agent: Agent) -> JsonObject:
-        planned = self.agents.find_destroy_plan(agent.agent_id)
-        plan = None if planned is None else planned[0]
+        plan, _ = self.agents.find_destroy_plan(agent.agent_id) or (None, None)
         live = self.agents.current(agent.actor) is not None
         receipt = self._agent_registry.home_receipt(agent.actor, require_ready=False, validate_mirror=False) if live else None
         routines = self._destroy_routines(agent)
@@ -358,7 +357,7 @@ class _AgentDestroyMixin:
                  if (spec.name, spec.pinned_owner or self.owner) == owning}
         if (harness := getattr(self._harnesses, "actor", None)) is not None:
             for row in harness.read_harnesses():
-                if row.name != agent.actor or not (row.running or row.starting):
+                if row.name != agent.actor:
                     continue
                 if (launch := harness.projection.read_launch_spec(row.harness_id)) is None:
                     raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch identity is unknown")
@@ -371,51 +370,48 @@ class _AgentDestroyMixin:
         actor: str,
         *,
         keep: tuple[str, str] | None,
+        deleting: bool = False,
     ) -> list[str]:
         """Retire all owned launches on destroy, or just the displaced runtime on takeover."""
 
+        state = self.desired_state.load()
         destroying = self.agents.require(actor) if keep is None else None
-        desired = self.desired_state.load().harnesses_to_stop()
-        specs = self._destroy_launch_specs(destroying, desired) if destroying is not None else desired
-        harness = getattr(self._harnesses, "actor", None) if destroying is not None else None
+        specs = self._destroy_launch_specs(destroying, state.harnesses_to_stop()) if deleting else state.harnesses_to_stop()
+        harness = getattr(self._harnesses, "actor", None) if deleting else None
         stopped: list[str] = []
         for spec in specs:
-            if keep is not None and (
+            if destroying is not None:
+                if (spec.name, spec.pinned_owner or self.owner) != (destroying.actor, destroying.owner):
+                    continue
+            elif (
                 self._canonical_harness_uri(spec.name, spec) != actor
                 or keep == (spec.harness, RUNTIME_HEADLESS)
             ):
                 continue
             member = spec.member or spec.name
-            if (destroying is not None and not spec.headless and spec.status == "running"
+            if (deleting and destroying is not None and not spec.headless
                     and spec.harness in {"claude", "pi", "codex"}):
                 status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
                 if status is None or not status.running:
                     from mobe.core.app.terminals.members import member_supervisor
-                    from mobe.core.app.terminals.supervisor.pair import TerminalPair, observe_pair
+                    from mobe.core.app.terminals.supervisor.pair import observe_pair
                     from mobe.core.runtime.ports import MemberTerminalKey
-
                     supervisor = member_supervisor(self)
                     key = MemberTerminalKey(destroying.agent_id, member, "tui")
                     pair = observe_pair(supervisor, key)
-                    if pair.action == "defer":
+                    if pair.action == "defer" and not supervisor.core_absent():
                         raise RuntimeError("Cannot verify member terminal")
-                    if pair != TerminalPair("relaunch"):
-                        pair.remove(supervisor)
-                        if observe_pair(supervisor, key) != TerminalPair("relaunch"):
-                            raise RuntimeError("Cannot verify member terminal stopped")
+                    for role in (pair.tui, pair.server):
+                        if role is not None:
+                            supervisor.stop_member_terminal(role)
             target = self._lifecycle_spec(spec)
-            if destroying is not None and target.actor != actor:
+            if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)
             self._run_lifecycle_operation(
-                LifecycleOperation.deactivate(f"agent-stop-runtime:{uuid4().hex}", target)
+                LifecycleOperation.deactivate(f"{'agent-destroy-runtime' if deleting else 'agent-stop-runtime'}:{uuid4().hex}", target)
             )
-            if harness is not None:
-                status = harness.read_harness(f"{spec.harness}:{member}")
-                if spec not in desired and status is not None and (status.running or status.starting):
-                    self._harnesses.remove_runtime_member(spec, status.harness_id)
-                    status = harness.read_harness(status.harness_id)
-                if status is not None and (status.running or status.starting):
-                    raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
+            if deleting and harness is not None and harness.read_harness(f"{spec.harness}:{member}") is not None:
+                raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
             stopped.append(f"{spec.harness}:{spec.name}")
         return stopped
 
@@ -505,7 +501,6 @@ class _AgentDestroyMixin:
             if recovering:
                 self.agents.record_destroy_step(plan, step=plan.step, last_error="Automatic continuation interrupted")
                 plan = replace(plan, last_error="Automatic continuation interrupted")
-
             live = (record := self.agents.current(agent.actor)) is not None and record.entity_token == plan.entity_token
             attempt = f"plan:{agent.agent_id}"
             self.agents.record_destroy_step(plan, step="1", last_error=plan.last_error)
@@ -514,7 +509,7 @@ class _AgentDestroyMixin:
             if live:
                 mark_destroy(self, current, attempt)
                 self._settle_destroy_launches(agent)
-                stopped = self._stop_agent_runtime(actor, keep=None)
+                stopped = self._stop_agent_runtime(actor, keep=None, deleting=True)
                 self._drop_persona_route(actor)
                 self._release_agent_binding(actor)
             for step in ("2", "3", "4", "5"):
