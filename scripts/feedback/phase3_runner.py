@@ -40,7 +40,8 @@ def main(argv=None):
             run(mode, os.environ)
     except sync.Failure as error:
         code = error.public_code
-        print(code.name if isinstance(code, FailureCode) else "FEEDBACK_SYNC_ERROR", file=sys.stderr)
+        label = code.name if isinstance(code, FailureCode) else "FEEDBACK_SYNC_ERROR"
+        print(label + error.public_context, file=sys.stderr)
         return 1
     except Exception:
         print("FEEDBACK_INTERNAL_ERROR", file=sys.stderr)
