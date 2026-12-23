@@ -297,7 +297,7 @@
 | KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 核验邀请双机互发和回执通过，旧组织与发布包待复验 |
 | KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，两种入口已通过双 Pi 复验 |
 | KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 已修复（只改测试，unreleased (dev)，#1951） |
-| KP-466 | 运行中的 turn 收到排队批次后，测试首次派发计数为 0，预期为 1 | 登记观察，原因 UNKNOWN，2026-12-16 |
+| KP-466 | 两个测试的首次派发计数在 CI 中为 0，预期为 1（排队批次、headless 保留占用） | 登记观察，原因 UNKNOWN，2026-12-24；第二个用例由 #1814 跟踪 |
 | KP-467 | 脚本安装升级失败后 `mobe` 命令消失 | 修复中，已验证重跑安装脚本可恢复，2026-12-16 |
 | KP-468 | Discord 网关收到关闭码 4002 后，测试等待第二次连接超时 | 待查，原因 UNKNOWN，2026-12-17 |
 | KP-469 | macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败 | 待测，2026-12-18 |
@@ -5293,9 +5293,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定（2026-12-16）。登记观察，原因 UNKNOWN。保留原断言和超时设置。
 - 现象。`tests/daemon/delivery/providers/test_batch_claim_lifecycle.py::test_running_turn_queued_batch_steer_then_successor[True-False]` 接收两条排队消息后，第 140 行的 `bridge.on_timer().harness_deliveries` 预期为 1，实际为 0。失败发生在调用 steer 之前。
 - 依据。#1018 的 CI 作业 `153219594288`，运行 `49736911727`，测试合并提交 `26bf89b`（基线 `c59869c9e5`，PR 头提交 `f87df19e5a`）。本地使用 `reference-abi` 时，基线和 PR 头提交的该用例均通过。
-- 影响。CI 的 pytest 分片 3 出现一次失败。尚无证据确认产品投递受影响。
-- 规避。暂无。若再次出现，保留派发记录，排查本次计数为 0 的原因。
-- 负责人。未分配。
+- 第二个用例（2026-12-24 补记，#1814）。`tests/daemon/inbox/origin_custody/test_headless_lifecycle_and_restart.py::test_headless_keep_releases_origin_claim_after_turn_end` 的 `bridge._dispatch_harness_deliveries()` 预期为 1，实际为 0。#1780 的 CI 运行 `50815483362` 第 1 次尝试中，作业 `156824255720`（pytest 分片 2，提交 `4bb1ab0ec`）失败，同一提交重跑后通过。该 PR 只加了独立脚本、测试和一行说明，没有改动投递代码。
+- 两者的关系。症状相同，都是首次派发计数为 0。没有证据表明原因相同。
+- 诊断。#1911 起，第二个用例所在目录的测试在计数不符时会列出派发日志，领取消息失败也会写日志。它没有改变派发行为，也没有查明原因。第一个用例没有这项诊断。
+- 影响。两个用例各在 CI 中记录到一次失败。尚无证据确认产品投递受影响。
+- 规避。暂无。若再次出现，保留派发记录，排查本次计数为 0 的原因。第二个用例再次失败时，把诊断输出贴到 #1814。
+- 负责人。第一个用例未分配；第二个用例由 #1814 跟踪，查明原因前不关闭。
 
 ## KP-467 脚本安装升级失败后 mobe 命令消失
 
