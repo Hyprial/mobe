@@ -84257,7 +84257,10 @@
         "description": "Selected Zenoh transport implementation and runtime metadata.",
         "properties": {
          "impl": {
-          "type": "string"
+          "type": [
+           "string",
+           "null"
+          ]
          },
          "runtime": {
           "type": [
@@ -84266,7 +84269,10 @@
           ]
          },
          "source": {
-          "type": "string"
+          "type": [
+           "string",
+           "null"
+          ]
          },
          "zenohVersion": {
           "type": [
