@@ -16,6 +16,7 @@ from mobe.kernel.impl.manysys.process.owned_process import (
     bind_current_process_to_parent,
     darwin_group_has_live_members,
     darwin_process_start_time,
+    kill_leaderless_process_group,
     linux_group_has_live_members,
     parse_linux_process_stat,
     parse_process_birth_marker,
@@ -49,6 +50,7 @@ from mobe.kernel.impl.manysys.process.ports import (
 )
 from mobe.kernel.impl.manysys.process.spawn import (
     hidden_subprocess_kwargs,
+    leads_own_process_group,
     probe_process,
     spawn_detached_daemon,
     spawn_kwargs,
@@ -90,6 +92,8 @@ __all__ = [
     "process_birth_identity",
     "process_cpu_sample",
     "process_exited_unreaped",
+    "kill_leaderless_process_group",
+    "leads_own_process_group",
     "process_parent_pid",
     "sample_process_table",
     "scoped_process_birth_marker",

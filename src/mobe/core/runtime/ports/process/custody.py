@@ -54,6 +54,15 @@ class OrphanProcessPort(Protocol):
         marker: str | None,
     ) -> None: ...
 
+    def refresh_active_pid(
+        self,
+        harness_id: str,
+        process: ManagedHarnessProcess,
+        *,
+        pid: int,
+        marker: str | None,
+    ) -> None: ...
+
     def observe_stop(
         self,
         harness_id: str,
@@ -66,6 +75,8 @@ class OrphanProcessPort(Protocol):
     def retire_harness(self, harness_id: str) -> int: ...
 
     def collect_once(self) -> int: ...
+
+    def final_cleanup(self, timeout: float) -> bool: ...
 
     def status(self) -> tuple[dict[str, object], ...]: ...
 
