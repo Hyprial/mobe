@@ -20,8 +20,13 @@ from mobe.core.domain.cells.kinds.user.user_key import store as signing_store
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.core.runtime.agent.home import provisioner as home_provisioner
 from mobe.identity import (
-    DeviceRecord, EncryptionKey, IdentityTransactionBusy, IdentityTransactionLock, UserKey, write_device_record,
+    DeviceRecord,
+    EncryptionKey,
+    IdentityTransactionLock,
+    UserKey,
+    write_device_record,
 )
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import MachineIdentity, atomic_json_write, ipc_errors
 
 A = MachineIdentity("known", "test", "machine-a")

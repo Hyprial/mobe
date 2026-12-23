@@ -19,9 +19,13 @@ from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDelive
 from mobe.core.runtime.ports import StorageError
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import (
-    IdentityRecordError, IdentityTransactionBusy, IdentityTransactionLock, OIDC_IDENTITY_MODE,
-    read_identity_snapshot, read_login_generation,
+    IdentityRecordError,
+    IdentityTransactionLock,
+    OIDC_IDENTITY_MODE,
+    read_identity_snapshot,
+    read_login_generation,
 )
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors
 from .owner import local_signing_identity, signed_local_device_event
 

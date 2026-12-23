@@ -20,7 +20,7 @@ from tests.support.pac.migrations import strip_tick_v19
 from typer.testing import CliRunner
 
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_node, close_graph, create_graph
 from mobe.core.domain.pac.actors.coordinator import request_actor_stop
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor

@@ -116,8 +116,8 @@ from mobe.identity import (
     PAC_PRINCIPAL_UNVERIFIED,
     AgentError,
     InvalidAgentNameError,
-    PacError,
 )
+from mobe.error.pac import PacError
 from mobe.kernel import (
     DaemonRequestError,
     IdempotencySpec,

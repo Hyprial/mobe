@@ -25,8 +25,14 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import account_
 from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxCapabilityMissing,
+    MailboxPrincipalMismatch,
+    MailboxUnauthorized,
+)
 from mobe.identity import (
-    MailboxCapabilityMissing, MailboxClosedError, MailboxNotFound, MailboxPrincipalMismatch, MailboxUnauthorized,
+    MailboxClosedError,
+    MailboxNotFound,
     MailboxUnavailable,
 )
 from mobe.core.domain.cells.kinds.user.interface import LocalMailbox

@@ -36,7 +36,7 @@ from mobe.core.domain.pac.graphs.edits import (
 from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_EXPANSION_INVALID,
     PAC_EXPANSION_SYSTEM_NODE,
     PAC_FLAG_ALREADY_SET,

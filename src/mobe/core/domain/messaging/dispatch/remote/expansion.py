@@ -9,7 +9,7 @@ from mobe.core.domain.pac.interface import (
     MAX_EXPANSION_TEXT,
     expansion_digest,
 )
-from mobe.identity import PAC_EXPANSION_INVALID, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PacError
 
 
 def _invalid(field: str, reason: str, message: str) -> None:

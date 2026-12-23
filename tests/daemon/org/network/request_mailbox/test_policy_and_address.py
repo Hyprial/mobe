@@ -431,7 +431,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         store_lock_in_turn.clear()
         notify_in_turn.clear()
 
-        from mobe.identity import MailboxNotLoggedIn
+        from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
         def expired_session(_space_id):
             raise MailboxNotLoggedIn("relogin-required")

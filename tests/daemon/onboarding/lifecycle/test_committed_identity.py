@@ -94,9 +94,12 @@ def test_verification_cannot_cross_admitted_homes(admitted, tmp_path):
 
 def test_real_isolated_worker_commit_reconciles_under_continuous_locks(admitted):
     from mobe.identity import (
-        AuthProfile, CommitPermit, IdentityCredentialService,
-        IdentityTransactionBusy, IdentityTransactionLock,
+        AuthProfile,
+        CommitPermit,
+        IdentityCredentialService,
+        IdentityTransactionLock,
     )
+    from mobe.kernel import IdentityTransactionBusy
     from mobe.kernel import DaemonStateOwnershipFence
     from mobe.kernel import DaemonOwnershipBusy
     from tests.fixtures.network.fake_oidc import FakeOidcConfig, fake_oidc

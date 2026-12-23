@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 import mobe.core.domain.pac.graphs.authority.expansion as expansion_authority

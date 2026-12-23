@@ -16,20 +16,22 @@ from mobe.identity import (
     IdentityTransactionLock,
     write_identity_credential,
 )
-from mobe.identity.interface import (
+from mobe.core.domain.cells.kinds.user.interface import (
     MailboxCapabilityMissing,
+    MailboxNotLoggedIn,
+    MailboxPrincipalMismatch,
+    MailboxUnauthorized,
+)
+from mobe.identity.interface import (
     MailboxClosed,
     MailboxClosedError,
     MailboxConflict,
     MailboxCreated,
     MailboxNotFound,
-    MailboxNotLoggedIn,
     MailboxPrincipal,
-    MailboxPrincipalMismatch,
     MailboxRateLimited,
     MailboxRequestItem,
     MailboxRequestView,
-    MailboxUnauthorized,
     MailboxUnavailable,
 )
 

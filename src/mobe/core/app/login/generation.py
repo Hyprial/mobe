@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
-from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV
 
 IDENTITY_GENERATION_KEY = "identityGeneration"
 #: Non-secret high-water mark, ``MOBE_HOME/<this>``; survives logout.

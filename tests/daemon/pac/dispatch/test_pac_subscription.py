@@ -11,7 +11,7 @@ import pytest
 
 import mobe.core.domain.pac.graphs.subscription as subscription
 from tests.support.pac.builders import principal_uri
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, create_graph
 from mobe.core.domain.pac.graphs.projection import Projection, audit
 from mobe.core.domain.pac.graphs.reactor import PacReactor

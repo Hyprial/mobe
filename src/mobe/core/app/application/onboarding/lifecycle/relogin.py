@@ -49,13 +49,13 @@ from mobe.identity import (
     IdentityPublicState,
     IdentityRecordError,
     IdentitySnapshot,
-    IdentityTransactionBusy,
     IdentityTransactionLock,
     home_account_conflict_message,
     legacy_business_data_present,
     read_home_binding,
     read_identity_snapshot,
 )
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 

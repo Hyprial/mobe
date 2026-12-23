@@ -27,7 +27,7 @@ from typing import Any
 
 from mobe.core.domain.pac.graphs.edits  import FORWARD, canonical_edge
 from mobe.core.domain.pac.storage.journal  import activation_id
-from mobe.identity import principal_kind
+from mobe.core.domain.pac.principal import principal_kind
 from mobe.core.domain.pac.graphs.reactor  import TURN, WITHDRAW, turn_text, withdraw_text
 from mobe.core.domain.pac.storage.store  import connect
 

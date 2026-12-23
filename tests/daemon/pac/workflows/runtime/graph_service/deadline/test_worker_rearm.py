@@ -12,7 +12,7 @@ from mobe.core.domain.pac.graphs.reactor import PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.pac.workflows.graphs import compile_workflow_in_transaction, prepare_workflow_artifacts
 from mobe.core.domain.pac.workflows.runtime import WorkflowServiceError
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from tests.support.pac import load_authored_workflow
 
 from ..support import Runtime, USER, bound_message, complete, service as service, start

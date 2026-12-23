@@ -25,9 +25,9 @@ from mobe.identity import (
     legacy_business_data_present,
     node_owner_or_none,
     read_home_binding,
-    resolve_node_owner,
     resolve_node_user_id,
 )
+from mobe.kernel import resolve_node_owner
 from mobe.core.domain.cells.kinds.user.onboarding import identity_record
 from mobe.kernel.impl.configuration import home as kernel_home
 

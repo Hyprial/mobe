@@ -1,6 +1,6 @@
-"""Public identity error vocabulary for PAC expansion."""
+"""Public error vocabulary for PAC expansion."""
 
-import mobe.identity as identity
+from mobe.error import pac as pac_errors
 
 
 ERROR_CODES = {
@@ -14,15 +14,15 @@ ERROR_CODES = {
 }
 
 
-def test_pac_expansion_errors_are_exact_public_identity_literals() -> None:
+def test_pac_expansion_errors_are_exact_public_literals() -> None:
     for name in ERROR_CODES:
-        assert getattr(identity, name) == name
-        assert name in identity.__all__
+        assert getattr(pac_errors, name) == name
+        assert name in pac_errors.__all__
 
 
 def test_pac_expansion_invalid_preserves_structured_error_data() -> None:
     data = {"field": "nodes[0].kind", "reason": "kind"}
-    error = identity.PacError(identity.PAC_EXPANSION_INVALID, "invalid expansion", data)
+    error = pac_errors.PacError(pac_errors.PAC_EXPANSION_INVALID, "invalid expansion", data)
 
     assert error.code == "PAC_EXPANSION_INVALID"
     assert error.data == data

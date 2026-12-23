@@ -6,7 +6,7 @@ import json
 from typing import Any
 from uuid import uuid4
 
-from mobe.identity import PacError, WORKFLOW_WORKER_RECEIPT_MISMATCH
+from mobe.error.pac import PacError, WORKFLOW_WORKER_RECEIPT_MISMATCH
 from mobe.core.domain.pac.storage.journal  import append_event
 from mobe.core.domain.pac.graphs.reactor  import PlannedNotification, planned_to_json
 from mobe.core.domain.pac.storage.store  import NodeRow

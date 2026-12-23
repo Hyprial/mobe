@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-from mobe.identity import PAC_NODE_SHAPE_INVALID, PacError
+from mobe.error.pac import PAC_NODE_SHAPE_INVALID, PacError
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, create_graph
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
