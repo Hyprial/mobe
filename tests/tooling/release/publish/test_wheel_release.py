@@ -135,7 +135,7 @@ function {bin_dir}/mobe {{ printf 'mobe %s\\n' "$*"; }}
         cwd=tmp_path, capture_output=True, text=True, timeout=10,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.splitlines() == [f"install {interpreter}", "probe -I", "mobe version --json"]
+    assert result.stdout.splitlines() == [f"install {interpreter}", "probe -I", "probe -I", "mobe version --json"]
 
 
 @pytest.fixture
