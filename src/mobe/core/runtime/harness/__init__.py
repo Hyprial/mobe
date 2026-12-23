@@ -27,7 +27,10 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
     from mobe.core.runtime.harness.runtime.ports import HarnessFailureNotice as HarnessFailureNotice
     from mobe.core.runtime.harness.runtime.ports import HarnessMemberObservationConfirmed as HarnessMemberObservationConfirmed
+    from mobe.core.runtime.harness.runtime.ports import HarnessReplacementPrepared as HarnessReplacementPrepared
     from mobe.core.runtime.harness.runtime.ports import PrepareHarnessReplacementCommand as PrepareHarnessReplacementCommand
+    from mobe.core.runtime.harness.runtime.ports import REPLACEMENT_OVERTAKEN as REPLACEMENT_OVERTAKEN
+    from mobe.core.runtime.harness.runtime.ports import REPLACEMENT_OVERTAKEN_CODE as REPLACEMENT_OVERTAKEN_CODE
     from mobe.core.runtime.harness.runtime.launcher import is_streaming_spec as is_streaming_spec
     from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient as PiRpcClient
     from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess as PiRpcProcess
@@ -61,6 +64,9 @@ _EXPORTS = {
     'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
     'HarnessFailureNotice': ('mobe.core.runtime.harness.runtime.ports', 'HarnessFailureNotice'),
     'HarnessMemberObservationConfirmed': ('mobe.core.runtime.harness.runtime.ports', 'HarnessMemberObservationConfirmed'),
+    'HarnessReplacementPrepared': ('mobe.core.runtime.harness.runtime.ports', 'HarnessReplacementPrepared'),
+    'REPLACEMENT_OVERTAKEN': ('mobe.core.runtime.harness.runtime.ports', 'REPLACEMENT_OVERTAKEN'),
+    'REPLACEMENT_OVERTAKEN_CODE': ('mobe.core.runtime.harness.runtime.ports', 'REPLACEMENT_OVERTAKEN_CODE'),
     'PrepareHarnessReplacementCommand': ('mobe.core.runtime.harness.runtime.ports', 'PrepareHarnessReplacementCommand'),
     'is_streaming_spec': ('mobe.core.runtime.harness.runtime.launcher', 'is_streaming_spec'),
     'PiRpcClient': ('mobe.core.edge.adapters.harness.pi.rpc_client', 'PiRpcClient'),
@@ -84,6 +90,7 @@ __all__ = [
     "HarnessFailureNotice",
     "HarnessLauncher",
     "HarnessMemberObservationConfirmed",
+    "HarnessReplacementPrepared",
     "PLUGIN_KINDS",
     "PiRpcClient",
     "PiRpcProcess",
@@ -91,6 +98,8 @@ __all__ = [
     "ProbeRun",
     "ProbeRunner",
     "PythonHarnessProcess",
+    "REPLACEMENT_OVERTAKEN",
+    "REPLACEMENT_OVERTAKEN_CODE",
     "RuntimeProber",
     "SequentialTurnProcess",
     "StreamingTurnProcess",

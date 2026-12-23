@@ -15,6 +15,7 @@ from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
+    REPLACEMENT_OVERTAKEN_CODE,
     HarnessFailureNotice,
     EnsureHarnessCommand,
     HarnessMutationCompleted,
@@ -698,10 +699,11 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         deferred_start = None
+        overtaken = code == REPLACEMENT_OVERTAKEN_CODE
         if owns_custody:
-            waiting = self._awaits_dependency(request)
+            waiting = self._awaits_dependency(request) and not overtaken
             record = self._records.get(key)
-            if record is not None and not self._kept_its_process(record, request):
+            if record is not None and not overtaken and not self._kept_its_process(record, request):
                 self._records.pop(key)
             if waiting and record is not None:
                 if self._keep_desired_start(key, record, desired):

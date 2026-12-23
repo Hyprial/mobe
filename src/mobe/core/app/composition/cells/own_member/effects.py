@@ -113,6 +113,7 @@ from mobe.core.app.composition.cells.member_rows import (
     _agent_for_id,
     _matching_desired_spec,
 )
+from mobe.core.runtime.harness import REPLACEMENT_OVERTAKEN_CODE
 from mobe.core.app.composition.cells.own_member.self_starting import (
     SelfStartingMembers,
     _error_code,
@@ -136,6 +137,7 @@ class _OwnHarness:
     spec: Any
     running_spec: Any
     key: PolicyKey
+    replaces: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,8 +336,10 @@ class OwnMemberEffects(SelfStartingMembers):
         before: _Before,
     ) -> MemberEffectCompletion:
         action = "apply" if intent.action is MemberEffectAction.POLICY_APPLY else "ensure"
-        refusal = self._own_preflight(harnesses, own)
-        if refusal is not None:
+        refusal, replaces = self._own_preflight(harnesses, own)
+        if refusal is None:
+            own = replace(own, replaces=replaces)
+        else:
             code, detail = refusal
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec, previous=previous,
                                code=code, detail=detail, rolledBack=False, action=action,
@@ -350,6 +354,11 @@ class OwnMemberEffects(SelfStartingMembers):
                 )
             digest = self._live_digest(intent, spec, harnesses, own.harness_id)
             return self._completion(intent, digest, None, None)
+        if own.replaces is not None and code == REPLACEMENT_OVERTAKEN_CODE:
+            policies.release(own.key)
+            self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec, previous=previous,
+                               code=code, detail=detail, rolledBack=False, action=action)
+            return self._own_kept(intent, previous, harnesses, own, before, code, detail)
         if previous is not None:
             back_code, back_detail = self._own_launch(
                 intent, previous, harnesses, own, policies, restore=True
@@ -475,7 +484,7 @@ class OwnMemberEffects(SelfStartingMembers):
         params["provider"] = launch_spec.harness
         token = _OWN_LAUNCH.set(own.actor)
         try:
-            return self._app._ipc_lifecycle_start("lifecycle.start", params)
+            return self._app._ipc_lifecycle_start("lifecycle.start", params, **self._credential(own))
         finally:
             _OWN_LAUNCH.reset(token)
 
@@ -488,29 +497,40 @@ class OwnMemberEffects(SelfStartingMembers):
             return "MEMBER_NOT_RUNNING", f"{own.harness_id} is not running after start"
         return None, None
 
-    def _own_preflight(self, harnesses: Any, own: _OwnHarness) -> tuple[str, str] | None:
+    @staticmethod
+    def _credential(own: _OwnHarness) -> dict[str, str]:
+        return {} if own.replaces is None else {"replaces": own.replaces}
+
+    def _own_preflight(
+        self, harnesses: Any, own: _OwnHarness
+    ) -> tuple[tuple[str, str] | None, str | None]:
         """Refuse a restart that cannot succeed, before it stops anything.
 
         That is a session that cannot be resumed, or a dependency of the new
-        process that is still being downloaded (#2279).
+        process that is still being downloaded (#2279).  Without a refusal the
+        second value is the credential for replacing what runs now: every stop
+        and start of this restart shows it, so none of them undoes a stop, a
+        removal or a start by somebody else.
         """
 
         session_ref = getattr(own.spec, "session_ref", None)
         check = getattr(self._app, "_require_resumable_session", None)
         prepare = getattr(harnesses, "prepare_replacement", None)
+        replaces = None
         try:
             if session_ref and callable(check):
                 check(own.spec, session_ref)
             if callable(prepare):
-                prepare(own.spec, restart=True)
+                replaces = prepare(own.spec, restart=True)
         except Exception as error:  # noqa: BLE001 - a refusal stops nothing
-            return _error_code(error), str(error)[:300]
-        return None
+            return (_error_code(error), str(error)[:300]), None
+        return None, replaces if isinstance(replaces, str) else None
 
     def _own_down(self, own: _OwnHarness, *, keep_intent: bool = False) -> None:
         self._app.lifecycle_down(
             {"target": own.actor, "provider": own.spec.harness, "agentsOnly": True},
             keep_intent=keep_intent,
+            **self._credential(own),
         )
 
     @staticmethod

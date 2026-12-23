@@ -94,6 +94,7 @@ class EnsureHarnessCommand:
     spec: HarnessLaunchProjection
     retained_stopped: HarnessLaunchSpec | None = None
     defer_handover: bool = False
+    replaces: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +109,7 @@ class RemoveHarnessCommand:
     expected_launch_attempt: str | None = None
     stop_owned_runtime: bool = False
     retire_observed_harness: bool = False
+    replaces: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +156,7 @@ class ConfirmHarnessMemberObservationCommand:
 class PrepareHarnessReplacementCommand:
     """Prepare what ``spec`` needs while the process it replaces keeps running.
 
-    Answered with ``HarnessMutationCompleted`` when the replacement may be
+    Answered with ``HarnessReplacementPrepared`` when the replacement may be
     started, and at once when nothing that runs would be replaced.  With
     ``restart`` an unchanged spec counts as a replacement too.
     """
@@ -477,6 +479,28 @@ class HarnessMutationCompleted:
 
 
 @dataclass(frozen=True, slots=True)
+class HarnessReplacementPrepared:
+    """The replacement may start; ``replaces`` is its credential.
+
+    It stands for the process that ran when the preparation ended.  The
+    lifecycle ensure of the replacement, and a removal that belongs to it,
+    carry it in their own ``replaces``; they are refused once that process has
+    exited or another command has acted on the harness.  ``None`` when nothing
+    that runs would be replaced.
+    """
+
+    correlation_id: str
+    generation: int
+    version: int
+    harness_id: str
+    replaces: str | None = None
+
+
+REPLACEMENT_OVERTAKEN_CODE = "HARNESS_START_SUPERSEDED"
+REPLACEMENT_OVERTAKEN = "启动期间 agent 被停止或替换，新的进程没有启动；请重新启动"
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessRestoreCompleted:
     correlation_id: str
     generation: int
@@ -723,6 +747,7 @@ class HarnessesStopped:
 
 HarnessEvent: TypeAlias = (
     HarnessMutationCompleted
+    | HarnessReplacementPrepared
     | HarnessRestoreCompleted
     | HarnessTimerCompleted
     | HarnessFailedDrained

@@ -34,6 +34,7 @@ from mobe.core.domain.cells.reconcile import (
 from mobe.core.app.composition.cells import agents as cell_agents
 from mobe.core.app.composition.cells import reconcile as effects_module
 from mobe.core.app.composition.cells import close_cell_runtime
+from mobe.core.app.composition import AgentIdentityProjectionView
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
@@ -75,7 +76,7 @@ def real_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[
     app = application(tmp_path)
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     app._harnesses = client  # type: ignore[assignment]
     app._lifecycle_manager = None  # type: ignore[assignment]

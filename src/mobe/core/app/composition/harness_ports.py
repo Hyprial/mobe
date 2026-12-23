@@ -33,6 +33,7 @@ from mobe.core.runtime.harness import (
     ConfirmHarnessMemberObservationCommand,
     HarnessFailureNotice,
     HarnessMemberObservationConfirmed,
+    HarnessReplacementPrepared,
     PrepareHarnessReplacementCommand,
 )
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
@@ -247,21 +248,24 @@ class HarnessPortClient:
             HarnessMutationCompleted,
         ).changed
 
-    def prepare_replacement(self, spec: HarnessLaunchSpec, *, restart: bool = False) -> None:
+    def prepare_replacement(
+        self, spec: HarnessLaunchSpec, *, restart: bool = False
+    ) -> str | None:
         """Wait until ``spec`` can replace the process that runs, and leave that alone.
 
-        Returns at once when nothing would be replaced; with ``restart`` an
-        unchanged spec counts as a replacement too.
+        Returns the credential that the replacement has to show, or ``None`` at
+        once when nothing would be replaced; with ``restart`` an unchanged spec
+        counts as a replacement too.
         """
 
-        self.call(
+        return self.call(
             PrepareHarnessReplacementCommand(
                 f"harness:prepare-replacement:{uuid.uuid4().hex}",
                 harness_launch_projection(spec),
                 restart,
             ),
-            HarnessMutationCompleted,
-        )
+            HarnessReplacementPrepared,
+        ).replaces
 
     def remove(self, harness: str, name: str, member: str | None = None) -> bool:
         return self.call(

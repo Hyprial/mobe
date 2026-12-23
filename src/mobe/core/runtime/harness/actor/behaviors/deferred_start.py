@@ -8,16 +8,19 @@ old process and its record stay as they are until the dependency is ready
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 from mobe.core.runtime.harness.runtime.ports import (
+    REPLACEMENT_OVERTAKEN,
+    REPLACEMENT_OVERTAKEN_CODE,
     EnsureHarnessCommand,
-    HarnessMutationCompleted,
+    HarnessReplacementPrepared,
     HarnessStartPreparedCommand,
     PrepareHarnessReplacementCommand,
 )
 from mobe.kernel import HarnessLaunchSpec, ipc_errors
 
-from ..contracts import _launch_spec, _Record, _Replacement
+from ..contracts import _Handover, _launch_spec, _Record, _Replacement
 
 _EXPLICIT_PREPARE_WAIT_SECONDS = 50.0
 _EXPLICIT_PREPARE_WAIT_SHARE = 5 / 6
@@ -144,6 +147,41 @@ class _DeferredStartBehavior:
     def _init_replacements(self) -> None:
         self._replacements: dict[str, _Replacement] = {}
         self._ended_replacements: set[str] = set()
+        self._handovers: dict[str, _Handover] = {}
+
+
+    def _may_hand_over(self, key: str, replaces: str | None) -> bool:
+        """Whether a command may still act for the replacement it belongs to."""
+
+        if replaces is None:
+            return True
+        handover = self._handovers.get(key)
+        if handover is None or handover.token != replaces or self._closing:
+            return False
+        record = self._records.get(key)
+        return handover.begun or (
+            self._runs(record) and record.generation == handover.generation
+        )
+
+
+    def _begin_handover(self, key: str, replaces: str | None) -> None:
+        handover = self._handovers.get(key)
+        if handover is not None and handover.token == replaces:
+            self._handovers[key] = replace(handover, begun=True)
+
+
+    def _refuse_handover(self, request: object, provenance: object) -> None:
+        """End an ensure that came too late, and undo what it has stored.
+
+        It takes no custody of the harness: whoever overtook it may be at work.
+        """
+
+        correlation_id = f"{request.correlation_id}:io:{uuid.uuid4().hex}"
+        self._lifecycle_pending[correlation_id] = (request, provenance)
+        self._ended_replacements.add(correlation_id)
+        self._reject_correlation(
+            correlation_id, REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN
+        )
 
 
     @staticmethod
@@ -175,8 +213,8 @@ class _DeferredStartBehavior:
             or not self._io.prepares_starts
         ):
             self._emit_event(
-                HarnessMutationCompleted(
-                    command.correlation_id, self._handler_generation, self._version, key, False
+                HarnessReplacementPrepared(
+                    command.correlation_id, self._handler_generation, self._version, key
                 )
             )
             return
@@ -254,10 +292,12 @@ class _DeferredStartBehavior:
             return
         self._forget_replacement(key)
         if not replacement.launch:
+            handover = _Handover(f"{key}@{uuid.uuid4().hex}", record.generation)
+            self._handovers[key] = handover
             self._emit_event(
-                HarnessMutationCompleted(
+                HarnessReplacementPrepared(
                     replacement.correlation_id,
-                    self._handler_generation, self._version, key, False,
+                    self._handler_generation, self._version, key, handover.token,
                 )
             )
             return
@@ -302,7 +342,12 @@ class _DeferredStartBehavior:
         self._reject_correlation(replacement.correlation_id, code, detail)
 
 
-    def _supersede_replacement(self, key: str) -> None:
+    def _supersede_replacement(self, key: str, replaces: str | None = None) -> None:
+        """A command takes over ``key``; only its own credential survives that."""
+
+        handover = self._handovers.get(key)
+        if handover is not None and handover.token != replaces:
+            del self._handovers[key]
         self._end_replacement(
             key, "HARNESS_START_SUPERSEDED", "harness start superseded by a newer command"
         )

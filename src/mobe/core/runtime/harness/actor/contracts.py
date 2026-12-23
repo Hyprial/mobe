@@ -331,6 +331,20 @@ class _Replacement:
 
 
 @dataclass(frozen=True, slots=True)
+class _Handover:
+    """The right to replace the process of ``generation`` (#2279).
+
+    It ends with the first command of anybody else and, until its holder has
+    ``begun``, with that process.  Afterwards the holder's own stop, a repeated
+    attempt and the return to the previous settings still belong to it.
+    """
+
+    token: str
+    generation: int
+    begun: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class _StopAllOutcome:
     stopped: tuple[str, ...]
     bindings_closed: tuple[str, ...]

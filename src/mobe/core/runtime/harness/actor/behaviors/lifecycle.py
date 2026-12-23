@@ -20,6 +20,8 @@ from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
+    REPLACEMENT_OVERTAKEN,
+    REPLACEMENT_OVERTAKEN_CODE,
     EnsureHarnessCommand,
     HarnessMutationCompleted,
     HarnessRestoreCompleted,
@@ -79,6 +81,9 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
             request = replace(request, payload=replace(payload, stop_owned_runtime=record is not None))
+        if request.expected_resource_token is None and not self._may_hand_over(key, payload.replaces):
+            self._reject(request, REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN)
+            return
         self._persist_desired(
             DesiredStateOperation.APPLY_HARNESS_LIFECYCLE,
             request,
@@ -157,9 +162,18 @@ class _LifecycleBehavior:
         if isinstance(payload, RemoveHarnessCommand) and payload.restore_stopped is not None:
             if self._reject_stale_resume(request, record):
                 return
-        fenced_noop = not provenance.changed and request.expected_resource_token is not None
+        fenced = request.expected_resource_token is not None
+        fenced_noop = not provenance.changed and fenced
+        if (
+            isinstance(payload, EnsureHarnessCommand)
+            and not fenced
+            and not self._may_hand_over(harness_id, payload.replaces)
+        ):
+            self._refuse_handover(request, provenance)
+            return
+        self._begin_handover(harness_id, payload.replaces)
         if not (same_attempt or fenced_noop):
-            self._supersede_replacement(harness_id)
+            self._supersede_replacement(harness_id, payload.replaces)
         if not provenance.changed and (
             isinstance(payload, RemoveHarnessCommand) or runtime_satisfied or fenced_noop
         ):
@@ -294,7 +308,7 @@ class _LifecycleBehavior:
         self._restore_eligibility.pop(command.member or command.name, None)
         self._restore_eligibility.pop(command.name, None)
         harness_id = f"{command.harness}:{command.member or command.name}"
-        self._supersede_replacement(harness_id)
+        self._supersede_replacement(harness_id, command.replaces)
         record = self._records.get(harness_id)
         if record is None:
             self._emit_event(
@@ -519,6 +533,7 @@ class _LifecycleBehavior:
         desired_specs = tuple(_launch_spec(spec) for spec in command.specs)
         desired = {self._key(spec): spec for spec in desired_specs}
         self._records = {key: _Record(spec=spec) for key, spec in desired.items()}
+        self._handovers.clear()
         if not desired:
             self._emit_event(
                 HarnessRestoreCompleted(
@@ -645,7 +660,7 @@ class _LifecycleBehavior:
                 f"{key} is owned by an incomplete lifecycle effect",
             )
             return
-        self._supersede_replacement(key)
+        self._supersede_replacement(key, command.replaces)
         record = self._records.get(key)
         if record is not None:
             self._harvest_automatic_start(key, record)

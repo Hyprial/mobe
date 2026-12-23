@@ -47,6 +47,7 @@ from mobe.core.edge.adapters.transport.transport import (
 )
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.kernel import DECLARED_HARNESSES, HarnessLaunchSpec
+from mobe.core.runtime.harness import REPLACEMENT_OVERTAKEN, REPLACEMENT_OVERTAKEN_CODE
 from mobe.core.app.composition.cells import (
     nudge_member_reconcile,
     seed_launch_policy,
@@ -105,6 +106,11 @@ from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleM
 #: longer wait would delay every successful start, while this window keeps a
 #: visible refusal from being reported as success.
 START_FAILURE_OBSERVATION_SECONDS = 1.0
+_AGENT_CHANGED = frozenset({
+    ipc_errors.AGENT_INCARNATION_MISMATCH,
+    ipc_errors.AGENT_NOT_FOUND,
+    ipc_errors.TRANSFER_CUSTODY_UNAVAILABLE,
+})
 
 
 def _visible_start_failure(
@@ -610,24 +616,26 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 )
         return spec
 
-    def _prepare_replacement(self, spec: HarnessLaunchSpec) -> None:
+    def _prepare_replacement(self, spec: HarnessLaunchSpec) -> str | None:
         """Let the process that this start replaces work until ``spec`` can run (#2279).
 
         This comes before the lifecycle operation: until then nothing durable
         has changed, no resource is held, and a stop or a removal acts on the
         old process at once.  The refusal names no waiting start, because
-        nothing will start by itself.
+        nothing will start by itself.  The answer is the credential with which
+        the lifecycle operation replaces exactly that process, if any runs.
         """
 
         prepare = getattr(self._harnesses, "prepare_replacement", None)
         if not callable(prepare):
-            return
+            return None
         try:
-            prepare(spec)
+            replaces = prepare(spec)
         except DomainCommandError as error:
             raise DaemonRequestError(error.code, str(error)) from error
         except TimeoutError as error:
             raise DaemonRequestError(ipc_errors.HARNESS_START_TIMEOUT, str(error)) from error
+        return replaces if isinstance(replaces, str) else None
 
     def _ipc_lifecycle_start(
         self, method, params, *, expected_entity_token: str | None = None,
@@ -635,6 +643,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         exclude_stored_pi_approval: bool = False,
         handover_sources: tuple[tuple[str, str | None], ...] = (),
         handover_entity_token: str | None = None,
+        replaces: str | None = None,
     ) -> Any:
         if params.get("executionRuntime") is not None:
             raise DaemonRequestError(
@@ -726,12 +735,17 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             from .agent_start.preflight import check_codex_launch
 
             check_codex_launch(self, spec, registered_agent, home_receipt)
-        self._prepare_replacement(spec)
+        if replaces is None:
+            replaces = self._prepare_replacement(spec)
+        elif registered_agent is None:
+            raise DaemonRequestError(REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN)
         if "sessionRef" not in params:
             spec = self._with_learned_session(spec)
         self._create_record_before_start(
-            spec, fenced=expected_entity_token is not None
+            spec, fenced=expected_entity_token is not None or replaces is not None
         )
+        if replaces is not None and not self._still_registered(name, registered_agent):
+            raise DaemonRequestError(REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN)
         seed_launch_policy(self, spec.name, spec.harness)
         actor_uri = self._canonical_harness_uri(spec.name, spec)
         named_member = spec.member not in (None, spec.name)
@@ -761,8 +775,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
                 retained_stopped=retained_stopped_launch, defer_handover=bool(handover_sources),
+                replaces=replaces,
             )
             if expected_entity_token is None:
+                if replaces is not None and registered_agent is not None:
+                    target = replace(target, expected_entity_token=registered_agent.entity_token)
                 operation = LifecycleOperation.create(operation_id, target)
             else:
                 operation = LifecycleOperation.resume(operation_id, target)
@@ -771,6 +788,14 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ))
             result = self._run_lifecycle_operation(operation)
         except DaemonRequestError as start_error:
+            if (
+                replaces is not None
+                and expected_entity_token is None
+                and start_error.code in _AGENT_CHANGED
+            ):
+                raise DaemonRequestError(
+                    REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN
+                ) from start_error
             failure = self._start_failure_with_harness_error(spec, start_error)
             failure.deferred_start = start_error.deferred_start
             raise failure from start_error
@@ -853,6 +878,12 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ),
         }
 
+    def _still_registered(self, name: str, agent: Any) -> bool:
+        current = self.agents.get(name)
+        if agent is None:
+            return current is None
+        return current is not None and current.entity_token == agent.entity_token
+
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.
 
@@ -891,7 +922,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             time.sleep(0.05)
         return False
 
-    def lifecycle_down(self, params, *, keep_intent: bool = False) -> Any:
+    def lifecycle_down(
+        self, params, *, keep_intent: bool = False, replaces: str | None = None
+    ) -> Any:
         state = self.desired_state.load()
         agents_only = params.get("agentsOnly") is True
         removed: list[str] = []
@@ -932,7 +965,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     and (named or target == f"{spec.harness}:{spec.name}")
                 ) or (harness == spec.harness and named):
                     operation_id = f"lifecycle-down:{uuid4().hex}"
-                    target_spec = replace(self._lifecycle_spec(spec), keep_intent=keep_intent)
+                    target_spec = replace(
+                        self._lifecycle_spec(spec), keep_intent=keep_intent, replaces=replaces
+                    )
                     self._run_lifecycle_operation(
                         LifecycleOperation.deactivate(operation_id, target_spec)
                     )

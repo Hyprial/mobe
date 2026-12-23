@@ -149,7 +149,15 @@ def _resume_steps(spec: LifecycleSpec) -> tuple[_Step, ...]:
 
 
 def _plan(operation: LifecycleOperation) -> tuple[_Step, ...]:
+    """The steps of an operation.
+
+    A create that replaces a running process must not bring back an Agent that
+    is removed meanwhile, so it leaves the Agent and its persona route alone.
+    """
+
     if operation.kind is LifecycleKind.CREATE:
+        if operation.target.replaces is not None:
+            return _resume_steps(operation.target)
         return _create_steps(operation.target)
     if operation.kind is LifecycleKind.RESUME:
         return _resume_steps(operation.target)
@@ -203,7 +211,9 @@ def _command(
         return ReleaseAgentCommand(correlation, spec.actor)
     if step.domain == "harness":
         if operation == "ensure":
-            return EnsureHarnessCommand(correlation, spec.harness, spec.retained_stopped, spec.defer_handover)
+            return EnsureHarnessCommand(
+                correlation, spec.harness, spec.retained_stopped, spec.defer_handover, spec.replaces
+            )
         return RemoveHarnessCommand(
             correlation,
             spec.harness.harness,
@@ -214,6 +224,7 @@ def _command(
             restore_stopped=spec.retained_stopped,
             expected_launch_attempt=spec.expected_launch_attempt,
             retire_observed_harness=spec.retire_observed_harness,
+            replaces=spec.replaces,
         )
     if operation == "ensure":
         return EnsureRouteCommand(
@@ -287,6 +298,7 @@ def _spec_payload(spec: LifecycleSpec) -> dict[str, object]:
         **({"deactivateFences": spec.deactivate_fences} if spec.deactivate_fences else {}),
         **({"retireObservedHarness": True} if spec.retire_observed_harness else {}),
         **({"deferHandover": True} if spec.defer_handover else {}),
+        **({"replaces": spec.replaces} if spec.replaces is not None else {}),
         **({"expectedLaunchAttempt": spec.expected_launch_attempt} if spec.expected_launch_attempt is not None else {}),
     }
 
@@ -378,6 +390,7 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
         deactivate_fences=tuple((name, token) for name, token in raw.get("deactivateFences", ())),
         retire_observed_harness=raw.get("retireObservedHarness") is True,
         defer_handover=raw.get("deferHandover") is True,
+        replaces=_optional_str(raw.get("replaces")),
         expected_launch_attempt=_optional_str(raw.get("expectedLaunchAttempt")),
     )
 
