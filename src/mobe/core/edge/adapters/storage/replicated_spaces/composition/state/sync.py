@@ -357,11 +357,8 @@ class StateLifecycle:
         for sample in samples:
             if not sample.key.startswith(prefix):
                 continue
-            try:
-                node = KeySpace.decode_identity(sample.key[len(prefix):])
-            except ValueError:
-                continue
-            if node != self.node_id and self._is_host_peer(node):
+            node = KeySpace().announced_identity(sample.key[len(prefix):])
+            if node is not None and node != self.node_id and self._is_host_peer(node):
                 candidates.add(node)
         return tuple(sorted(candidates))
 

@@ -25,6 +25,8 @@
  *   module no longer creates the provider-accounts port (the device settings route keeps its own).
  * - (P1 layer C) Until the viewed-organisation selector is exported, recap publishing uses the same shell
  *   organisation choice as the feed page; without an explicit choice the daemon selects the destination.
+ * - (#2241, 2026-12-23) The chat page reports its own moves within a direct conversation as `moveChat`, which keeps
+ *   the object panel. A group's other conversation is another panel subject, so it goes through `navigate`.
  */
 import {
   ChatNewView,
@@ -45,7 +47,7 @@ import {
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
 import { useJoinOrCreate } from '../../features/org';
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { unavailableNotice } from '../../components/notifications';
 import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
@@ -65,10 +67,17 @@ function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx
 }
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
+  const open = useConversationNavigation(ctx);
+  const { moveChat } = ctx.shell;
+  const inGroup = useRef(false);
+  const navigate = useCallback((next: GuiRoute) => {
+    if (next.page === 'chat' && (next.conversationId || next.draftId) && !inGroup.current) moveChat(next);
+    else open(next);
+  }, [moveChat, open]);
   const chat = useChatController({
     capabilities: ctx.capabilities,
     route,
-    navigate: useConversationNavigation(ctx),
+    navigate,
     openPanel: ctx.shell.openPanel,
     avatar: ctx.ports?.avatar,
     recap: ctx.ports?.recap,
@@ -76,6 +85,7 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     findConversation: ctx.ports?.find,
     toast: ctx.shell.toast,
   });
+  inGroup.current = chat.model.subject?.kind === 'group';
   return <ChatView {...chat} />;
 }
 

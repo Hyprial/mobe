@@ -90,9 +90,9 @@ def feed_dispatch(
 
 
 class _FeedMixin:
-    """Application cluster mixin exposing ``_ipc_feed_request`` on DaemonApplication."""
+    """Application cluster mixin exposing ``dispatch_feed_request`` on DaemonApplication."""
 
-    def _ipc_feed_request(
+    def dispatch_feed_request(
         self,
         method: str,
         params: Mapping[str, Any],
