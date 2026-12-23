@@ -156,6 +156,27 @@ def test_prune_writes_the_minimum_and_refuses_growth(repo: Path) -> None:
     assert gate.write_pruned(repo, repo / gate.BASELINE_RELATIVE_PATH, base) == 1
 
 
+def test_prune_to_empty_still_rejects_a_fresh_private_access(repo: Path) -> None:
+    handler = f"{API}/handler.py"
+    baseline = repo / gate.BASELINE_RELATIVE_PATH
+    write(repo, handler, "def f(app):\n    app._a()\n")
+    ledger(repo, Counter({key("_a"): 1}))
+    base = commit(repo)
+
+    write(repo, handler, "def f(app):\n    app.public()\n")
+    assert gate.write_pruned(repo, baseline, base) == 0
+    assert json.loads(baseline.read_text(encoding="utf-8"))["entries"] == []
+    assert gate.check(repo, baseline, base)["status"] == "PASS"
+    empty_base = commit(repo)
+
+    write(repo, handler, "def f(app):\n    app._fresh()\n")
+    report = gate.check(repo, baseline, empty_base)
+    assert kinds(report) == ["new-access"]
+    assert report["violations"][0]["name"] == "_fresh"
+    assert gate.write_pruned(repo, baseline, empty_base) == 1
+    assert gate.load_ledger(baseline) == Counter()
+
+
 @pytest.mark.parametrize("ref", ["origin/dev", "HEAD", "abc123", "0" * 39])
 def test_base_ref_must_be_a_full_sha(repo: Path, ref: str) -> None:
     with pytest.raises(ValueError):

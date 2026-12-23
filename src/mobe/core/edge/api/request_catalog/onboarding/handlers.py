@@ -28,6 +28,7 @@ from mobe.kernel import DaemonRequestError, OnboardingGatewayError, ipc_errors, 
 
 from mobe.core.edge.api.request_catalog.onboarding.state import CallContext
 
+from ...ports import OnboardingApplicationPort, RequestFailureLogPort
 from .specs import (
     AUTH_LOGOUT_SPEC,
     AUTH_OPERATION_CANCEL_SPEC,
@@ -42,7 +43,7 @@ from .specs import (
 PortCall = Callable[[Any, CallContext], dict[str, Any]]
 
 
-def _port(app: Any) -> Any:
+def _port(app: OnboardingApplicationPort) -> Any:
     try:
         port = app.onboarding
     except AttributeError as error:
@@ -58,14 +59,8 @@ def _port(app: Any) -> Any:
     return port
 
 
-def _context(app: Any, trusted_message_origin: str | None) -> CallContext:
-    getter = getattr(app, "onboarding_context", None)
-    if not callable(getter):
-        raise DaemonRequestError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
-            "no admitted control frame is attached to this request",
-        )
-    context = getter(trusted_message_origin=trusted_message_origin)
+def _context(app: OnboardingApplicationPort, trusted_message_origin: str | None) -> CallContext:
+    context = app.onboarding_context(trusted_message_origin=trusted_message_origin)
     if not isinstance(context, CallContext):
         raise DaemonRequestError(
             ipc_errors.CALLER_NOT_AUTHORIZED,
@@ -130,36 +125,34 @@ def _failure_chain(error: BaseException) -> list[dict[str, str]]:
 
 
 def _log_failure(
-    app: Any,
+    app: RequestFailureLogPort,
     spec: Any,
     error: BaseException,
     *,
     code: str | None = None,
 ) -> None:
-    logger = getattr(app, "_log", None)
-    if logger is None:
-        return
-    chain = _failure_chain(error)
-    fields: dict[str, Any] = {
-        "method": _safe_text(spec.name),
-        "errorType": _safe_text(type(error).__name__, 128),
-        "detail": "onboarding handler failed",
-        "errorChain": chain,
-    }
-    if chain and "failureSite" in chain[0]:
-        fields["failureSite"] = chain[0]["failureSite"]
-    if isinstance(error, OnboardingGatewayError) and code is None:
-        code = error.code
-    if isinstance(code, str) and code:
-        fields["code"] = _safe_text(code, 128)
     try:
-        logger("error", "daemon", "onboarding.handler_failed", **fields)
+        record_request_failure = app.record_request_failure
+        chain = _failure_chain(error)
+        fields: dict[str, Any] = {
+            "method": _safe_text(spec.name),
+            "errorType": _safe_text(type(error).__name__, 128),
+            "detail": "onboarding handler failed",
+            "errorChain": chain,
+        }
+        if chain and "failureSite" in chain[0]:
+            fields["failureSite"] = chain[0]["failureSite"]
+        if isinstance(error, OnboardingGatewayError) and code is None:
+            code = error.code
+        if isinstance(code, str) and code:
+            fields["code"] = _safe_text(code, 128)
+        record_request_failure("error", "onboarding.handler_failed", **fields)
     except Exception:
         return
 
 
 def _invoke(
-    app: Any,
+    app: OnboardingApplicationPort,
     spec: Any,
     action: PortCall,
     trusted_message_origin: str | None,
@@ -205,7 +198,7 @@ def _invoke(
 
 
 def onboarding_status(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -219,7 +212,7 @@ def onboarding_status(
     )
 
 
-def _require_bootstrap(app: Any, trusted_message_origin: str | None) -> None:
+def _require_bootstrap(app: OnboardingApplicationPort, trusted_message_origin: str | None) -> None:
     """Refuse a first login anywhere but on an ownerless (bootstrap) daemon.
 
     Checked before the port is acquired, so a daemon with no onboarding port at
@@ -239,7 +232,7 @@ def _require_bootstrap(app: Any, trusted_message_origin: str | None) -> None:
 
 
 def auth_login_begin(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -270,7 +263,7 @@ def auth_login_begin(
 
 
 def auth_operation_get(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -298,7 +291,7 @@ def auth_operation_get(
 
 
 def auth_operation_cancel(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -314,7 +307,7 @@ def auth_operation_cancel(
 
 
 def onboarding_device_ensure(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -330,7 +323,7 @@ def onboarding_device_ensure(
 
 
 def onboarding_initialize(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -346,7 +339,7 @@ def onboarding_initialize(
 
 
 def auth_logout(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -366,7 +359,7 @@ def auth_logout(
 
 
 def auth_relogin(
-    app: Any,
+    app: OnboardingApplicationPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,

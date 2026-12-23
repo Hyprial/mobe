@@ -9,6 +9,8 @@ from .daemon import (
     DaemonProxyPort,
     DaemonProxyService,
     DaemonServiceReadinessPort,
+    OnboardingApplicationPort,
+    RequestFailureLogPort,
 )
 from .messaging.conversations import ConversationsPort
 from .messaging.feed import FeedPort
@@ -53,9 +55,11 @@ __all__ = [
     "ModelConfigurationPort",
     "NetworkPort",
     "NotificationsPort",
+    "OnboardingApplicationPort",
     "OrgPort",
     "OrgRequestService",
     "PacControlPort",
+    "RequestFailureLogPort",
     "RoutinePort",
     "RoutineWorkflowPort",
     "SecretCatalogPort",
