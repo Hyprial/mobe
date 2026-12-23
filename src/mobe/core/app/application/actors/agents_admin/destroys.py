@@ -377,6 +377,7 @@ class _AgentDestroyMixin:
         destroying = self.agents.require(actor) if keep is None else None
         desired = self.desired_state.load().harnesses_to_stop()
         specs = self._destroy_launch_specs(destroying, desired) if destroying is not None else desired
+        harness = getattr(self._harnesses, "actor", None) if destroying is not None else None
         stopped: list[str] = []
         for spec in specs:
             if keep is not None and (
@@ -384,14 +385,32 @@ class _AgentDestroyMixin:
                 or keep == (spec.harness, RUNTIME_HEADLESS)
             ):
                 continue
+            member = spec.member or spec.name
+            if (destroying is not None and not spec.headless and spec.status == "running"
+                    and spec.harness in {"claude", "pi", "codex"}):
+                status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
+                if status is None or not status.running:
+                    from mobe.core.app.terminals.members import member_supervisor
+                    from mobe.core.app.terminals.supervisor.pair import TerminalPair, observe_pair
+                    from mobe.core.runtime.ports import MemberTerminalKey
+
+                    supervisor = member_supervisor(self)
+                    key = MemberTerminalKey(destroying.agent_id, member, "tui")
+                    pair = observe_pair(supervisor, key)
+                    if pair.action == "defer":
+                        raise RuntimeError("Cannot verify member terminal")
+                    if pair != TerminalPair("relaunch"):
+                        pair.remove(supervisor)
+                        if observe_pair(supervisor, key) != TerminalPair("relaunch"):
+                            raise RuntimeError("Cannot verify member terminal stopped")
             target = self._lifecycle_spec(spec)
             if destroying is not None and target.actor != actor:
                 target = replace(target, expected_entity_token=destroying.entity_token)
             self._run_lifecycle_operation(
                 LifecycleOperation.deactivate(f"agent-stop-runtime:{uuid4().hex}", target)
             )
-            if destroying is not None and (harness := getattr(self._harnesses, "actor", None)) is not None:
-                status = harness.read_harness(f"{spec.harness}:{spec.member or spec.name}")
+            if harness is not None:
+                status = harness.read_harness(f"{spec.harness}:{member}")
                 if spec not in desired and status is not None and (status.running or status.starting):
                     self._harnesses.remove_runtime_member(spec, status.harness_id)
                     status = harness.read_harness(status.harness_id)

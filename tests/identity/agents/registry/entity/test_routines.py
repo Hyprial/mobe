@@ -77,6 +77,63 @@ def test_destroy_completes_after_five_definite_routine_failures(tmp_path, monkey
     assert app.agents.find_destroy_plan("foo") is None
 
 
+@pytest.mark.parametrize("fenced", [True, False], ids=["agent-deletion", "plain-removal"])
+def test_pause_failure_releases_routine_removal(tmp_path, monkeypatch, fenced):
+    from mobe.core.domain.pac.interface import render_template
+    from mobe.error.routine import RoutinePortError
+    from tests.support.identity.cell_runtime import registry_cell_runtime
+    from tests.support.pac import TIER_LAUNCHES
+
+    app = application(tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    registry_cell_runtime(app)
+    app.handle("agent.create", {"name": "foo"})
+    agent = app.agents.require("foo")
+    app.handle("agent.create", {"name": "other"})
+    add_bound_routine(app, "second", "other")
+    port = app._routine_coordinator
+    service = app._routine_service.service
+    text = render_template("selfdrive", owner=agent.uri, escalate_to="user:op", tier_launches=TIER_LAUNCHES)
+    service.add(yaml_text=text, owner="user:op")
+    row = service.status(name="selfdrive")
+    assert row["enabled"] and row["produces"] == agent.uri
+    app._restore_done.set()
+    app._cell_reconcile_barrier.open()
+    pause, wait = service.pause, port.wait
+    restored = []
+
+    def fail_once(**kwargs):
+        monkeypatch.setattr(service, "pause", pause)
+        raise OSError("transient pause failure")
+
+    def ensure(routine):
+        restored.append(routine["name"])
+        return app._ensure_added_routine_coordinator(routine)
+
+    def bounded_wait(operation_id, *, timeout):
+        return wait(operation_id, timeout=min(timeout, 3.0))
+
+    monkeypatch.setattr(service, "pause", fail_once)
+    monkeypatch.setattr(port.coordinator, "ensure_coordinator", ensure)
+    monkeypatch.setattr(port, "wait", bounded_wait)
+    if fenced:
+        with pytest.raises(RoutinePortError, match="transient pause failure"):
+            app._destroy_agent("foo")
+        assert app.agents.find_destroy_plan("foo")[0].step == "2"
+        assert restored == []
+        assert service._projection.removal_reservation("selfdrive") is None
+        assert app._destroy_agent("foo")["removedRoutines"] == ["selfdrive"]
+        assert restored == []
+    else:
+        params = {"operationId": "remove-first", "name": "selfdrive", "actor": "user:op"}
+        with pytest.raises(DaemonRequestError, match="transient pause failure"):
+            app.routine_remove(params)
+        assert restored == ["selfdrive"]
+        assert service.status(name="selfdrive")["enabled"] is True
+        assert service._projection.removal_reservation("selfdrive") is None
+        assert app.handle("routine.remove", params | {"operationId": "remove-second"})["removed"]
+
+
 def test_unknown_fresh_routine_removal_fences_another_attempt(tmp_path, monkeypatch):
     from threading import Event
 

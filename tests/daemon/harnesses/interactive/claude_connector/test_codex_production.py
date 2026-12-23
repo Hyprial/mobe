@@ -87,6 +87,114 @@ def adopted_pair(rig, codex_host, tmp_path):
     return adopted, replacement, durable
 
 
+@pytest.mark.parametrize(('harness', 'fault'), [
+    ('claude', None), ('codex', None), ('codex', 'snapshot'), ('codex', 'stop'),
+])
+def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_path, monkeypatch, harness, fault):
+    from mobe.core.app.actor_custody import standalone_actor_host_registry
+    from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+    from mobe.core.app.processes.process_owner import own_process
+    from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
+    from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+    from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
+    from mobe.core.runtime.harness.runtime.ports import RemoveHarnessCommand
+    from mobe.core.runtime.ports import LifecycleMutationFailed
+    from mobe.kernel import LifecycleMutationCompleted, PortAdmission
+    from tests.daemon.lifecycle.lifecycle.ports.support import _Events
+    from tests.identity.agents.registry.entity.support import _TEST_APPLICATIONS, application
+
+    app = application(tmp_path / 'daemon')
+    original_harnesses = app._harnesses
+    app.handle('agent.create', {'name': 'worker'})
+    agent = app.agents.require('worker')
+    sentinel = Path(app.agents.resolve_workspace_path('worker')) / 'keep-until-stopped'
+    sentinel.write_text('workspace contents', encoding='utf-8')
+    spec = replace(rig.spec, harness=harness, command=(str(tmp_path / harness),))
+    context = codex_host[0] if harness == 'codex' else None
+
+    def boot():
+        connector, launcher = rig.boot(harness, context)
+        connector.app.agents = app.agents
+        connector.app.desired_state = app.desired_state
+        connector.desired = app.desired_state
+        connector.app._logger = SimpleNamespace(bind=lambda **fields: fields)
+        events = _Events()
+        actor = HarnessRuntimeActor(
+            launcher, event_sink=events, desired_state=app.desired_state,
+            automatic_restore_allowed=connector.automatic_restore_allowed,
+            actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort,
+            orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
+        )
+        return connector, actor, HarnessRuntimeFacade(actor), events
+
+    def effect(actor, events, request):
+        assert actor.submit(request) is PortAdmission.ACCEPTED
+        result = events._wait_for((LifecycleMutationCompleted, LifecycleMutationFailed),
+                                  request.correlation_id, 4, 'lifecycle outcome')
+        assert isinstance(result, LifecycleMutationCompleted), result
+        return result.provenance
+
+    try:
+        connector, actor, facade, events = boot()
+        try:
+            request = _request('start-before-restart', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
+                harness, 'worker', False, member=spec.member, cwd=spec.cwd, command=spec.command)))
+            token = effect(actor, events, request).resource_token
+            owned = rig.host.rows
+            assert {row.key.role for row in owned} == ({'tui', 'app-server'} if harness == 'codex' else {'tui'})
+            assert all(row.key.agent_id == agent.agent_id and row.evidence is TerminalEvidence.LIVE for row in owned)
+        finally:
+            facade.stop()
+            connector.close()
+        assert rig.host.rows == owned and not rig.host.removed
+
+        foreign = replace(owned[0], key=replace(owned[0].key, agent_id='another-agent'), ref='foreign')
+        rig.host.rows = (*owned, foreign)
+        connector, actor, facade, events = boot()
+        try:
+            assert actor.read_harness(f'{harness}:{spec.member}') is None
+            desired = app.desired_state.load().harnesses
+            assert len(desired) == 1 and desired[0].status == 'running'
+            monkeypatch.setattr(app, '_harnesses', SimpleNamespace(actor=actor))
+            monkeypatch.setattr(app, '_member_terminal_supervisor', rig.host, raising=False)
+
+            def lifecycle(operation):
+                assert sentinel.is_file() and rig.host.rows == (foreign,)
+                spec = operation.target.harness
+                request = _request('remove-after-restart', 1, RemoveHarnessCommand(
+                    'remove', spec.harness, spec.name, member=spec.member), expected=token)
+                assert effect(actor, events, request).changed
+
+            monkeypatch.setattr(app, '_run_lifecycle_operation', lifecycle)
+            if fault:
+                with monkeypatch.context() as patch:
+                    if fault == 'snapshot':
+                        patch.setattr(rig.host, 'member_roles_snapshot', lambda _keys: None)
+                    else:
+                        patch.setattr(rig.host, 'stop_member_terminal', lambda *a, **kw: None)
+                    with pytest.raises(RuntimeError, match='Cannot verify member terminal'):
+                        app._destroy_agent('worker')
+                plan, _ = app.agents.find_destroy_plan(agent.agent_id)
+                assert plan.step == '1' and plan.last_error == 'Deletion stopped at step 1'
+                assert sentinel.is_file() and app.desired_state.load().harnesses == desired
+                assert rig.host.rows == (*owned, foreign) and not rig.host.removed
+
+            assert app._destroy_agent('worker')['destroyed']
+            assert rig.host.rows == (foreign,)
+            assert set(rig.host.removed) == set(owned)
+            assert not sentinel.exists() and not app.desired_state.load().harnesses
+            assert app.agents.find_destroy_plan(agent.agent_id) is None
+        finally:
+            facade.stop()
+            connector.close()
+    finally:
+        app._harnesses = original_harnesses
+        app._member_terminal_supervisor = None
+        app._close()
+        app._close_home_lease()
+        _TEST_APPLICATIONS.remove(app)
+
+
 @pytest.mark.parametrize(('change', 'refusal'), [
     ('same', None), ('revision', None), ('policy', 'binding differs'), ('model', 'configuration differs'),
     ('stale', 'revision-mismatch'), ('saved-row', 'configuration differs'), ('member', 'lifecycle resource'),
