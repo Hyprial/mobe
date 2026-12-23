@@ -736,6 +736,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/transport/transport/interface/__init__.py": ("binding", ("new-module: native transport implementation-selection public face",)),
     "core/app/application/messaging/orgfs_binding.py": ("resident", ("new-module: space order and transport limits the daemon hands to the OrgFS binding (#1808)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/binding.py": ("resident", ("new-module: bind stored spaces within the transport room and announce them once (#1808)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/node_queries/__init__.py": ("resident", ("new-module: one node-level OrgFS sync and blob query handler pair for all spaces (#1833)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/state/holders.py": ("resident", ("new-module: OrgFS join rounds over the space's holders and the callers' deadline (#1833)",)),
     "core/domain/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
 }
