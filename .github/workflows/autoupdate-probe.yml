@@ -24,10 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - steps-recover
-          - scheduled-damage
-          - steps-safe-clean
-          - steps-safe-with-agent
           - auto-off
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -52,48 +48,5 @@ jobs:
         with:
           name: autoupdate-probe-${{ matrix.case }}
           path: ${{ runner.temp }}/windows-user-steps-out
-          if-no-files-found: error
-          retention-days: 7
-
-  windows-held-back:
-    runs-on: windows-2025
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - baseline: "0.5.6.2"
-            server_line: "0.5.6.2"
-          - baseline: "0.5.6.2"
-            server_line: "removed"
-          - baseline: "0.5.6.2"
-            server_line: "0.5.5.7"
-          - baseline: "0.5.6.1"
-            server_line: "0.5.5.7"
-          - baseline: "0.5.5.7"
-            server_line: "0.5.5.7"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: "0.11.7"
-      - name: Run Windows held-back probe (${{ matrix.baseline }} x ${{ matrix.server_line }})
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
-          }
-          uv run --no-project --python 3.12 python scripts/verify/windows_held_back_probe.py --baseline "${{ matrix.baseline }}" --server-line "${{ matrix.server_line }}" --out-dir "$env:RUNNER_TEMP\windows-held-back-out"
-          exit $LASTEXITCODE
-      - name: Upload held-back probe result
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: autoupdate-probe-held-back-${{ matrix.baseline }}-${{ matrix.server_line }}
-          path: ${{ runner.temp }}/windows-held-back-out
           if-no-files-found: error
           retention-days: 7

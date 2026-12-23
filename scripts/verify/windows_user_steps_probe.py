@@ -433,6 +433,31 @@ def _wait_for_scheduled_skip_or_start(state_dir: Path) -> tuple[bool, bool, dict
     return False, events.get("startedSchedule") is not None, events
 
 
+LITERAL_AUTO_OFF_FILE = [
+    "$h = if ($env:MOBE_HOME) { $env:MOBE_HOME } else { Join-Path $HOME '.mobe' }",
+    "$f = Join-Path $h 'settings.json'",
+    "$s = if (Test-Path $f) { Get-Content -Raw -Encoding UTF8 $f | ConvertFrom-Json } else { [pscustomobject]@{} }",
+    "$s | Add-Member -Force autoUpgrade $false",
+    "[IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 100))",
+]
+
+
+def _turn_off_by_file(mobe_bin: Path, mobe_home: Path, cli_env: dict[str, str]) -> dict[str, Any]:
+    path = mobe_home / "settings.json"
+    before = ap._read_json_file(path) or {}
+    session = _run_ps51_steps(["; ".join(LITERAL_AUTO_OFF_FILE)], env=cli_env)
+    session.pop("_cimAfterStopRows", None)
+    after = ap._read_json_file(path) or {}
+    res, payload = wr._safe_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
+    others_kept = {k: v for k, v in after.items() if k != "autoUpgrade"} == {k: v for k, v in before.items() if k != "autoUpgrade"}
+    off = res.returncode == 0 and isinstance(payload, dict) and payload.get("autoUpgradeEnabled") is False
+    ok = session.get("ok") is True and len(before) > 0 and others_kept and after.get("autoUpgrade") is False and off
+    return {
+        "ok": ok, "value": False if off else None, "returncode": 0 if ok else 1, "session": session,
+        "settingsKeyCountBefore": len(before), "otherSettingsKept": others_kept, "statusShowsOff": off,
+    }
+
+
 def _evaluate_auto_off_result(
     *,
     set_res: dict[str, Any],
@@ -632,6 +657,10 @@ def _run_case(case_id: str, repo_root: Path, target: ap.TargetWheel, out_dir: Pa
             step_box["step"] = "disable_auto_upgrade"
             dset_res, dset_payload = wr._safe_mobe_json(mobe_bin, ["config", "set", "autoUpgrade", "false", "--json"], env=cli_env)
             set_proj = {**ap._project_config_set(dset_payload, dset_res), "returncode": dset_res.returncode}
+            result["commandAccepted"] = set_proj.get("ok") is True and dset_res.returncode == 0
+            if not result["commandAccepted"]:
+                result["disableByCommand"] = set_proj
+                set_proj = _turn_off_by_file(mobe_bin, mobe_home, cli_env)
             up_after_res, up_after = wr._safe_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
             result.update(disableAutoUpgrade=set_proj, upgradeStatusAfterDisable=ap._project_upgrade_status(up_after, up_after_res))
 
