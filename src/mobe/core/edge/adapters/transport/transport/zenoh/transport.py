@@ -5,8 +5,8 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self
 
@@ -268,49 +268,6 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         return TransportLockTimeout(
             f"{what} {key}: waited {waited:.1f}s for the zenoh transport; {detail}"
         )
-
-    @contextmanager
-    def _settled(self, what: str, key: str) -> Iterator[None]:
-        """Hold the lock with no rebuild in flight, or fail within the budget."""
-
-        started = time.monotonic()
-        if not self._lock.acquire(timeout=self._lock_wait):
-            raise self._wait_failed(what, key, started)
-        try:
-            while self._rebuilding is not None:
-                remaining = self._lock_wait - (time.monotonic() - started)
-                if remaining <= 0:
-                    raise self._wait_failed(what, key, started)
-                self._rebuilt.wait(remaining)
-            if self._session is None:
-                raise RuntimeError(
-                    "transport session is degraded; a bounded recovery is running"
-                )
-            yield
-        finally:
-            self._lock.release()
-
-    def _current_session(self, what: str, key: str) -> Any:
-        with self._settled(what, key):
-            return self._session
-
-    def _with_session(self, what: str, key: str, action: Callable[[Any], Any]) -> Any:
-        """Run one native action; on session closed, reopen once and retry.
-
-        ``failed`` carries the session that raised so the reopen primitive can
-        compare-and-swap: if another thread already installed a new session,
-        this caller retries on it instead of closing it again.
-        """
-
-        session = self._current_session(what, key)
-        try:
-            return action(session)
-        except Exception as error:  # noqa: BLE001 - re-raised when not retryable
-            if not session_closed(error) or not reopen_native_once(
-                self, failed=session
-            ):
-                raise
-            return action(self._current_session(what, key))
 
     def callback_overflow_count(self) -> int:
         """Copy the #891 native hand-off lane's loss counter for its owner.
@@ -679,18 +636,24 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
             if registration in self._registrations:
                 self._registrations.remove(registration)
 
-    def put(self, key: str, payload: bytes) -> None:
-        # Only the reference is read under the lock; the send runs outside it,
-        # so one slow put can no longer queue every other publisher behind it.
+    def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
+        """Read the session under the lock and send synchronously outside it."""
         started = time.monotonic()
-        self._with_session(
-            "put",
-            key,
-            lambda session: session.put(
-                key, payload, encoding="application/octet-stream"
-            ),
-        )
-        elapsed = time.monotonic() - started
+        deadline = None
+        if timeout is not None:
+            if not timeout > 0:
+                raise TimeoutError("transport put budget expired before native execution")
+            deadline = started + timeout
+
+        def send(session):
+            put = session.put
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("transport put expired before native execution")
+            put(key, payload, encoding="application/octet-stream")
+
+        self._with_session("put", key, send, deadline=deadline)
+        finished = time.monotonic()
+        elapsed = finished - started
         if elapsed > self._put_slow:
             logger.warning(
                 "zenoh.put.slow %s took %.1fs (threshold %.1fs)",
@@ -699,6 +662,8 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
                 self._put_slow,
                 extra={"event": "zenoh.put.slow"},
             )
+        if deadline is not None and finished >= deadline:
+            raise TimeoutError("transport put timed out; outcome unknown, send may have gone out")
 
     def get(
         self,

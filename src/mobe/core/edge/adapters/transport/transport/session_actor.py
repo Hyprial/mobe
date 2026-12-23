@@ -24,13 +24,17 @@ from mobe.kernel import EffectCompleted, EffectRequest
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, GenerationScheduler
 from mobe.core.edge.adapters.transport.transport.api  import TransportSample
-from mobe.core.edge.adapters.transport.transport.session_recovery import SessionRecoveryMixin
+from mobe.core.edge.adapters.transport.transport.session_recovery import (
+    CallbackObserved,
+    SessionRecoveryMixin,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Publish:
     key: str
     payload: bytes
+    deadline: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,12 +125,6 @@ class SessionProjection:
     stale_callbacks: int
     closed: bool
     callbacks_complete: bool = True
-
-
-@dataclass(frozen=True, slots=True)
-class CallbackObserved:
-    generation: int
-    sample: TransportSample
 
 
 @dataclass
@@ -573,7 +571,13 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         category = self._category(command.payload)
         reply = _Reply(category)
         limit = 1 if category == "close" else self._capacity
-        with self._guard:
+        deadline = command.payload.deadline if isinstance(command.payload, Publish) else None
+        lock_timeout = -1 if deadline is None else max(0.0, deadline - time.monotonic())
+        if not self._guard.acquire(timeout=lock_timeout):
+            raise TimeoutError("transport put expired before admission")
+        try:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("transport put expired before admission")
             self._reserve_registration(command.payload, callback)
             if (self._closing and not close_retry) or self._pending_by_category[category] >= limit:
                 self._discard_failed_registration(command.payload)
@@ -589,13 +593,18 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             if isinstance(command.payload, CloseSession):
                 self._closing = True
                 self._close_command = (command, reply)
+        finally:
+            self._guard.release()
         return reply
 
-    def _wait(self, command, reply, timeout):
-        if not reply.ready.wait(timeout):
-            raise TimeoutError(
-                f"transport operation {command.operation_id} remains accepted"
-            )
+    def _wait(self, command, reply, timeout, *, deadline=None):
+        if not reply.ready.wait(timeout) or (deadline is not None and time.monotonic() >= deadline):
+            if deadline is not None:
+                raise TimeoutError(
+                    f"transport put {command.operation_id} timed out; outcome unknown, "
+                    "a put already in native execution may still be sent"
+                )
+            raise TimeoutError(f"transport operation {command.operation_id} remains accepted")
         if reply.error is not None:
             raise reply.error
         return reply.result
@@ -737,76 +746,6 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             self._generation_rejected = True
         self._schedule_recovery()
 
-    def _declare_native(self, payload, generation):
-        token, key = payload.token, payload.key
-        if payload.kind in {"subscribe", "liveliness"}:
-
-            def observed(sample):
-                if self._current_callback(token, generation) is None:
-                    return
-                result = self._callback_pool.admit(
-                    token,
-                    CallbackObserved(
-                        generation,
-                        TransportSample(
-                            str(sample.key),
-                            bytes(sample.payload),
-                            str(sample.kind),
-                            generation,
-                        ),
-                    ),
-                )
-                if result is not AdmissionResult.ACCEPTED:
-                    with self._guard:
-                        # Retire/close can fence the pool after the first
-                        # current-callback check. That late native invocation
-                        # never transferred custody and needs no replay.
-                        if (
-                            self._closing
-                            or self._closed
-                            or generation != self._generation
-                            or token not in self._callbacks
-                        ):
-                            return
-                        self._rejected += 1
-                        self._callbacks_complete = False
-                        self._generation_rejected = True
-                    self._schedule_recovery()
-
-            if payload.kind == "subscribe":
-                return self._native.subscribe(key, observed)
-            return self._native.observe_liveliness(
-                key, observed, history=payload.history
-            )
-        if payload.kind == "queryable":
-
-            def answer(selector):
-                callback = self._current_callback(token, generation)
-                if callback is None:
-                    return None
-                result = callback(selector)
-                return (
-                    result
-                    if self._current_callback(token, generation) is not None
-                    else None
-                )
-
-            return self._native.declare_queryable(key, answer)
-        if payload.kind == "query_handler":
-
-            def answer_many(selector, value):
-                callback = self._current_callback(token, generation)
-                if callback is not None:
-                    for item in callback(selector, value):
-                        if self._current_callback(token, generation) is None:
-                            return
-                        yield item
-
-            return self._native.declare_query_handler(key, answer_many)
-        if payload.kind == "token":
-            return self._native.declare_liveliness(key)
-        raise TypeError("unsupported declaration kind")
-
     def _execute(self, effect):
         try:
             return self._operate(effect)
@@ -819,7 +758,14 @@ class TransportSessionAuthority(SessionRecoveryMixin):
     def _operate(self, effect):
         payload = effect.command.payload
         if isinstance(payload, Publish):
-            self._native.put(payload.key, payload.payload)
+            put = self._native.put
+            if payload.deadline is None:
+                put(payload.key, payload.payload)
+            else:
+                remaining = payload.deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("transport put expired before native execution")
+                put(payload.key, payload.payload, timeout=remaining)
         elif isinstance(payload, Query):
             errors = []
             if payload.liveliness:
@@ -878,8 +824,17 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         else:
             raise TypeError("unsupported transport effect")
 
-    def put(self, key, payload):
-        return self._call(Publish(str(key), bytes(payload)))
+    def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
+        if timeout is None:
+            self._call(Publish(str(key), bytes(payload)))
+            return
+        timeout = min(timeout, self._timeout)
+        if not timeout > 0:
+            raise TimeoutError("transport put budget expired before admission")
+        deadline = time.monotonic() + timeout
+        command = SessionCommand(uuid4().hex, Publish(str(key), bytes(payload), deadline))
+        reply = self._admit(command)
+        self._wait(command, reply, max(0.0, deadline - time.monotonic()), deadline=deadline)
 
     def get(self, key_expr, *, timeout=3.0, errors=None, all_replies=False):
         return self._query(Query(str(key_expr), None, timeout, all_replies), errors)

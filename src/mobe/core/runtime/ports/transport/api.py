@@ -32,7 +32,13 @@ class Registration(Protocol):
 class TransportSession(Protocol):
     """Minimal Zenoh-shaped API used outside ``mobe.transport``."""
 
-    def put(self, key: str, payload: bytes) -> None: ...
+    def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
+        """Publish bytes, optionally bounding admission, queuing, and the reply.
+
+        A nonpositive timeout refuses admission. An expired queued send never
+        starts. If the caller receives TimeoutError, delivery is unknown.
+        """
+        ...
 
     def get_liveliness(
         self, key_expr: str, *, timeout: float = 1.0

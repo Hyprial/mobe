@@ -220,6 +220,45 @@ def test_put_releases_the_lock_while_the_network_send_runs(opener: _Opener) -> N
     assert session.puts == [("k/one", b"x")]
 
 
+def test_put_deadline_includes_waiting_for_the_native_session_lock(opener: _Opener) -> None:
+    transport = ZenohTransport(ZenohConfig())
+    try:
+        with transport._lock:
+            thread, errors = _run(
+                lambda: transport.put("k/expired", b"body", timeout=0.05),
+                name="bounded-put",
+            )
+            thread.join(1)
+            assert not thread.is_alive()
+            assert len(errors) == 1 and isinstance(errors[0], TimeoutError)
+        assert opener.sessions[0].puts == []
+        transport.put("k/later", b"body", timeout=1)
+        assert opener.sessions[0].puts == [("k/later", b"body")]
+    finally:
+        transport.close()
+
+
+def test_put_checks_deadline_again_after_selecting_native_session(opener, monkeypatch):
+    transport = ZenohTransport(ZenohConfig())
+    clock = SimpleNamespace(now=time.monotonic())
+    current_session = transport._current_session
+
+    def delayed_session(*args):
+        selected = current_session(*args)
+        clock.now += 20
+        return selected
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(transport_module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            patch.setattr(transport, "_current_session", delayed_session)
+            with pytest.raises(TimeoutError, match="before native execution"):
+                transport.put("k/expired", b"body", timeout=10)
+        assert opener.sessions[0].puts == []
+    finally:
+        transport.close()
+
+
 def test_reconfigure_releases_the_lock_while_the_session_reopens(opener: _Opener) -> None:
     transport = ZenohTransport(ZenohConfig())
     opener.block_on = 1  # the reopen inside reconfigure_connect

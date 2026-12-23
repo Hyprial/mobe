@@ -46,7 +46,7 @@ class Native:
         self.reconfigured = []
         self.closes = 0
 
-    def put(self, key, payload):
+    def put(self, key, payload, *, timeout=None):
         self.sent.append((key, payload))
 
     def get(self, key, **_kwargs):
@@ -87,10 +87,10 @@ class Rig:
         self.threads = []
         self.pairs = []
 
-    def open(self, **kwargs):
+    def open(self, *, timeout=WAIT, **kwargs):
         self.owner = session.TransportSessionAuthority(
             self.native,
-            timeout=WAIT,
+            timeout=timeout,
             scheduler=self.scheduler,
             actor_host_fallback=standalone_actor_host_registry,
             **kwargs,
@@ -102,12 +102,12 @@ class Rig:
         self.gates.append(gate)
         return gate
 
-    def call(self, fn, *args):
+    def call(self, fn, *args, **kwargs):
         future = Future()
 
         def run():
             try:
-                future.set_result(fn(*args))
+                future.set_result(fn(*args, **kwargs))
             except BaseException as error:
                 future.set_exception(error)
 
@@ -154,10 +154,10 @@ class Rig:
         gates = [self.gate() for _ in range(4)]
         original = self.native.put
 
-        def put(key, payload):
+        def put(key, payload, *, timeout=None):
             if key.startswith("send/") and int(key[5:]) < len(gates):
                 gates[int(key[5:])].hold()
-            return original(key, payload)
+            return original(key, payload, timeout=timeout)
 
         self.native.put = put
         running = self.fill(publish, count)
@@ -614,6 +614,151 @@ def test_four_send_workers_and_independent_query(rig):
     assert rig.native.sent == [("send/0", b"payload"), ("send/4", b"payload")]
     release_all(gates)
     rig.wait_all(sends)
+
+
+@pytest.mark.parametrize("timeout", [None, 0.1], ids=["default", "bounded"])
+def test_put_deadline_while_queued_behind_four_sends(rig, timeout):
+    owner = rig.open(timeout=0.2)
+    sends, gates = rig.block_sends(4)
+    message = "remains accepted" if timeout is None else "outcome unknown"
+    with pytest.raises(TimeoutError, match=message):
+        owner.put("queued", b"body", timeout=timeout)
+    assert owner._pending_by_category["send"] == 5
+    release_all(gates)
+    rig.wait_all(sends)
+    owner.reconfigure_connect(())
+    owner.put("later", b"body", timeout=WAIT)
+    assert (("queued", b"body") in rig.native.sent) == (timeout is None)
+    assert rig.native.sent[-1] == ("later", b"body")
+    assert owner._pending_by_category["send"] == owner._send.snapshot().outstanding == 0
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_nonpositive_put_timeout_never_admits(rig, monkeypatch, timeout):
+    owner = rig.open()
+    admitted = []
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "_admit", admitted.append)
+        with pytest.raises(TimeoutError):
+            owner.put("expired", b"body", timeout=timeout)
+    assert not admitted
+
+
+def test_put_deadline_includes_waiting_for_admission_guard(rig):
+    owner = rig.open()
+    with owner._guard:
+        waiting = rig.call(owner.put, "expired", b"body", timeout=0.05)
+        with pytest.raises(TimeoutError, match="put"):
+            waiting.result(1)
+    owner.put("later", b"body", timeout=WAIT)
+    assert rig.native.sent == [("later", b"body")]
+    assert owner.projection().pending == 0
+
+
+def test_put_expired_before_admission_never_reserves_a_place(rig, monkeypatch):
+    owner = rig.open(capacity=1)
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=lambda: clock.now))
+
+    class Key:
+        def __str__(self):
+            clock.now += 2
+            return "expired"
+
+    with pytest.raises(TimeoutError):
+        owner.put(Key(), b"body", timeout=1)
+    assert owner._cell.snapshot().queued == 0
+    assert owner.projection().pending == 0
+    assert rig.native.sent == []
+
+
+@pytest.mark.parametrize("control_kind", ["reconfigure", "refresh"])
+def test_put_expires_while_control_barrier_is_active(rig, monkeypatch, control_kind):
+    owner = rig.open(capacity=8)
+    gate = rig.gate()
+    original = owner._operate
+    control_type = session.Reconfigure if control_kind == "reconfigure" else session.RefreshCallbacks
+
+    def operate(effect):
+        if isinstance(effect.command.payload, control_type):
+            gate.hold()
+        return original(effect)
+
+    monkeypatch.setattr(owner, "_operate", operate)
+    command = session.Reconfigure(()) if control_kind == "reconfigure" else session.RefreshCallbacks()
+    barrier = rig.admit(command)
+    gate.wait()
+    for index in range(8):
+        with pytest.raises(TimeoutError, match="outcome unknown"):
+            owner.put(f"expired/{index}", b"body", timeout=0.025)
+    with pytest.raises(RuntimeError, match=FULL):
+        owner.put("overloaded", b"body", timeout=WAIT)
+    closing = rig.admit(session.CloseSession(), close_retry=True)
+    gate.release.set()
+    rig.wait_all([barrier, closing])
+    assert rig.native.sent == []
+    assert rig.native.closes == 1
+    assert not any(owner._pending_by_category.values())
+    assert owner._send.snapshot().outstanding == 0
+
+
+def test_put_deadline_requires_native_timeout_support(rig, monkeypatch):
+    owner = rig.open()
+
+    def legacy_put(key, payload):
+        rig.native.sent.append((key, payload))
+
+    monkeypatch.setattr(rig.native, "put", legacy_put)
+    with pytest.raises(TypeError, match="timeout"):
+        owner.put("bounded", b"body", timeout=WAIT)
+    owner.put("default", b"body")
+    assert rig.native.sent == [("default", b"body")]
+    assert owner._pending_by_category["send"] == owner._send.snapshot().outstanding == 0
+
+
+@pytest.mark.parametrize("native_error", [None, TimeoutError("late native timeout")])
+def test_put_long_timeout_is_capped_and_native_custody_blocks_reconfigure(rig, monkeypatch, native_error):
+    owner = rig.open(timeout=0.25)
+    gate = rig.gate()
+    before = owner._cell.snapshot()
+    settled = []
+    budgets = []
+    original = rig.native.put
+    settle = owner._settle_reply
+
+    def put(key, payload, *, timeout=None):
+        budgets.append(timeout)
+        gate.hold()
+        original(key, payload)
+        if native_error is not None:
+            raise native_error
+
+    def settle_reply(command, result=None, error=None):
+        if isinstance(command.payload, session.Publish):
+            settled.append(error)
+        settle(command, result, error)
+
+    monkeypatch.setattr(owner, "_settle_reply", settle_reply)
+    monkeypatch.setattr(rig.native, "put", put)
+    sending = rig.call(owner.put, "blocked", b"body", timeout=WAIT)
+    gate.wait()
+    with pytest.raises(TimeoutError, match="outcome unknown.*may still be sent"):
+        sending.result(1)
+    assert owner._pending_by_category["send"] == owner._send.snapshot().outstanding == 1
+    rebuild = rig.admit(session.Reconfigure(("new",)))
+    owner._cell.ask(session.RecoverCallbacks(), timeout=WAIT)
+    assert not rebuild[1].ready.is_set()
+    assert rig.native.reconfigured == []
+    gate.release.set()
+    rig.wait(rebuild)
+    assert rig.native.sent == [("blocked", b"body")]
+    assert rig.native.reconfigured == [("new",)]
+    assert len(budgets) == 1 and 0 < budgets[0] <= 0.25
+    assert settled == [native_error]
+    assert owner._pending_by_category["send"] == owner._send.snapshot().outstanding == 0
+    assert not owner._errors and not rig.timers.started
+    assert owner._cell.snapshot().failures_in_window == before.failures_in_window
+    assert owner.projection().callbacks_complete
 
 
 def test_same_caller_send_overtakes_timed_out_same_key_query(rig):
