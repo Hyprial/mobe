@@ -12,7 +12,7 @@
 #   the startup scan refused for its layout answers ``ORGFS_LAYOUT_UNSUPPORTED``
 #   with its data, like every other space lookup (design §2.7), instead of the
 #   silent ``purged: false`` of an unknown space; its directory is left as is.
-#   Only that code is passed through: an unknown space keeps the no-op answer.
+#   An unknown space keeps the no-op answer.
 """Crash-resumable, local-only removal of one OrgFS space replica."""
 
 from __future__ import annotations
@@ -173,13 +173,6 @@ class RuntimeSpacePurge:
             (item for item in self.facade.spaces() if item.space_id == space_id),
             None,
         )
-
-    def _raise_layout_refusal(self, space_id: str) -> None:
-        try:
-            self.facade.space_meta(space_id)
-        except OrgFsError as exc:
-            if exc.code == ipc_errors.ORGFS_LAYOUT_UNSUPPORTED:
-                raise
 
     def _record_deleted_org(self, org: str) -> None:
         self._validate_space_id(org)
@@ -487,8 +480,11 @@ class RuntimeSpacePurge:
         except OrgFsError as error:
             with self.facade._lock:
                 refused = space_id in self.facade._refused_spaces
+            unusable = error.details.get("reason") in (
+                "undecodable-update", "invalid-admission-record", "join-incomplete",
+            )
             if error.code not in {"unknown-space", ipc_errors.ORGFS_LAYOUT_UNSUPPORTED} and not (
-                error.code == "unavailable" and refused
+                error.code == "unavailable" and (refused or unusable)
             ):
                 raise
             self._log_unreadable_purge_projection(space_id, error.code)
@@ -528,12 +524,14 @@ class RuntimeSpacePurge:
             self._fsync_directory(intent.parent)
         self._retry_blob_reclaims()
 
-    def _resume_space_purges(self) -> None:
+    def _resume_space_purges(self) -> frozenset[str]:
+        completed = set()
         for space_id in self._pending_space_purge_ids():
             try:
                 intent_state = self._read_space_purge_intent(space_id)
                 if intent_state is not None:
                     self._finish_space_purge(space_id, intent_state)
+                    completed.add(space_id)
             except Exception as error:
                 if self.logger is not None:
                     self.logger(
@@ -542,13 +540,14 @@ class RuntimeSpacePurge:
                         spaceId=space_id,
                         detail=str(error),
                     )
+        return frozenset(completed)
 
     def _discard_member_replica(self, space_id: str) -> None:
         """Use the deletion fence after member departure has validated the binding."""
         intent = self._read_space_purge_intent(space_id)
         if intent is None:
             if self._space_info(space_id) is None:
-                self._raise_layout_refusal(space_id)
+                self.facade._raise_space_refusal(space_id)
                 self._space_purge_readback(space_id)
                 return
             self._validate_space_storage_paths(space_id)
@@ -574,7 +573,7 @@ class RuntimeSpacePurge:
             return {"spaceId": space_id, "purged": True, "localOnly": True}
         info = self._space_info(space_id)
         if info is None:
-            self._raise_layout_refusal(space_id)
+            self.facade._raise_space_refusal(space_id)
             return {"spaceId": space_id, "purged": False, "localOnly": True}
         self._validate_space_storage_paths(space_id)
         self._validate_space_purge_policy(space_id, info)

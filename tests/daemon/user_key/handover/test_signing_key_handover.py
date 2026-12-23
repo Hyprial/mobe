@@ -162,7 +162,7 @@ def test_after_the_hand_over_a_hundred_cycles_never_touch_the_key_store(daemon, 
     assert len(daemon.sidecar.calls) == 1
     opened = []
     prepare = UserKey.Store.prepare
-    monkeypatch.setattr(UserKey.Store, "prepare", lambda self: opened.append(self) or prepare(self))
+    monkeypatch.setattr(UserKey.Store, "prepare", lambda self, **kwargs: opened.append(self) or prepare(self, **kwargs))
     _cycles(daemon, 100, CYCLE)
     assert opened == [] and len(daemon.sidecar.calls) == 1
     daemon.app._sidecar_installed()

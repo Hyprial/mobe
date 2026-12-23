@@ -26,7 +26,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import stat
 from threading import Lock
 from typing import Literal
 
@@ -37,7 +39,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state import (
 )
 
 JOIN_MARKER = "join.pending"
-ScanVerdict = Literal["open", "refuse", "discard", "invalid-name", "skip"]
+ScanVerdict = Literal["open", "refuse", "discard", "invalid-name", "skip", "unavailable"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,33 +88,40 @@ class StateStoreRegistry:
             self._stores.clear()
 
 
+def _classify_space(path: Path, purging: set[str]) -> ScanEntry:
+    if path.name in purging or not stat.S_ISDIR(path.lstat().st_mode):
+        return ScanEntry(path, "skip")
+    if not is_space_directory_name(path.name):
+        return ScanEntry(path, "invalid-name")
+    with os.scandir(path) as children:
+        next(children, None)
+    if (path / JOIN_MARKER).exists():
+        return ScanEntry(path, "discard", "join-in-progress")
+    kind = space_directory_kind(path)
+    if kind == "v3":
+        return ScanEntry(path, "open")
+    if kind == "legacy":
+        return ScanEntry(path, "refuse", "legacy-journal")
+    if kind == "invalid":
+        return ScanEntry(path, "refuse", "unknown-space-json")
+    return ScanEntry(path, "discard", "uninitialized")
+
+
 def classify_spaces(spaces_root: Path, purging: set[str]) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
-    if not spaces_root.is_dir():
+    try:
+        paths = sorted(spaces_root.iterdir())
+    except FileNotFoundError:
         return ()
     entries: list[ScanEntry] = []
-    for path in sorted(spaces_root.iterdir()):
-        if not path.is_dir() or path.is_symlink():
-            continue
-        if path.name in purging:
-            entries.append(ScanEntry(path, "skip"))
-            continue
-        if not is_space_directory_name(path.name):
-            entries.append(ScanEntry(path, "invalid-name"))
-            continue
-        if (path / JOIN_MARKER).exists():
-            entries.append(ScanEntry(path, "discard", "join-in-progress"))
-            continue
-        kind = space_directory_kind(path)
-        if kind == "v3":
-            entries.append(ScanEntry(path, "open"))
-        elif kind == "legacy":
-            entries.append(ScanEntry(path, "refuse", "legacy-journal"))
-        elif kind == "invalid":
-            entries.append(ScanEntry(path, "refuse", "unknown-space-json"))
-        else:
-            entries.append(ScanEntry(path, "discard", "uninitialized"))
+    for path in paths:
+        try:
+            entries.append(_classify_space(path, purging))
+        except OSError as error:
+            if not is_space_directory_name(path.name):
+                raise
+            entries.append(ScanEntry(path, "unavailable", str(error)))
     return tuple(entries)
 
 

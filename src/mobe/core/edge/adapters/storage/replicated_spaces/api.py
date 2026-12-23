@@ -178,6 +178,10 @@ class OrgFs(Protocol):
 
     def spaces(self) -> tuple[SpaceInfo, ...]: ...
 
+    def has_refused_space(self, space_id: str | None = None) -> bool:
+        """Check an exact startup refusal, or any refusal that could hold current data."""
+        ...
+
     def space_meta(self, space_id: str) -> Mapping[str, object]: ...
 
     def update_space_meta(
