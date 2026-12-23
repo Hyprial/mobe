@@ -120,7 +120,7 @@ test('the bell count sits on the top right corner of the bell without covering i
               covered: Math.max(0, Math.min(b.right, icon.right) - Math.max(b.left, icon.left)) * Math.max(0, Math.min(b.bottom, icon.bottom) - Math.max(b.top, icon.top)),
               above: b.top + b.height / 2 < icon.top + icon.height / 2, right: b.right > icon.right, near: b.bottom >= icon.top - 4,
               clipped, inWindow: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight,
-              clearOfNext: !next || b.right <= next.left || b.bottom <= next.top, overflow: document.documentElement.scrollWidth - innerWidth,
+              clearOfNext: !next || b.right <= next.left || b.bottom <= next.top, overflow: document.documentElement.scrollWidth - innerWidth, inner: el.scrollWidth - el.clientWidth,
             };
           }, count);
           const name = `${colorScheme}-${width}${collapsed ? '-collapsed' : ''}-${count.replace('+', 'plus')}`;
@@ -128,7 +128,7 @@ test('the bell count sits on the top right corner of the bell without covering i
             const box = await bell.boundingBox();
             await page.screenshot({ path: `${shots}/${name}.png`, clip: { x: Math.max(0, box.x - 60), y: Math.max(0, box.y - 20), width: 260, height: 76 } });
           }
-          const ok = place.covered === 0 && place.above && place.right && place.near && !place.clipped.length && place.inWindow && place.clearOfNext && place.overflow === 0;
+          const ok = place.covered === 0 && place.above && place.right && place.near && !place.clipped.length && place.inWindow && place.clearOfNext && place.overflow === 0 && place.inner === 0;
           if (!ok) wrong[name] = place;
         }
         await page.close();

@@ -215,7 +215,7 @@
 
 .app-sidebar__round .ui-icon-button__badge {
   top: calc(-1 * var(--ui-space-1));
-  right: calc(-1 * var(--ui-space-1));
+  right: 0;
 }
 
 .app-anchored {
