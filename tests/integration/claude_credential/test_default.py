@@ -65,6 +65,7 @@ def test_pac_default_missing_and_resident_native():
     fake_site = root / "fake-sdk-site"
     fake_site.mkdir()
     (fake_site / "claude_agent_sdk.py").write_text("")
+    fake_path = f"import sys; sys.path.insert(0, {str(fake_site)!r}); "
     python = (uv, "run", "--no-project", "--python", sys.executable, "python")
     bootstrap = root / "daemon.py"
     bootstrap.write_text(audit +
@@ -72,7 +73,7 @@ def test_pac_default_missing_and_resident_native():
         "def fake_sdk_command(*, program=None, **_kw):\n"
         f" if program is None: return {(*python, str(fake))!r}\n"
         " flag, source = program\n"
-        f" return (*{python!r}, flag, 'import sys; sys.path.insert(0, {str(fake_site)!r}); ' + source)\n"
+        f" return (*{python!r}, flag, {fake_path!r} + source)\n"
         "agent_sdk.sdk_worker_command = fake_sdk_command\n"
         "from mobe.cli.runtime.entry import main\nmain()\n"
     )
