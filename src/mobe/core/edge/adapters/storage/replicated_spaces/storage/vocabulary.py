@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from typing import Any
+from typing import Any, Final
 
 DOCUMENT_FILE_PREFIX = "h-"
+SYNC_BLOB_REASON: Final[str] = "sync"
 
 
 class StoreError(RuntimeError):
@@ -39,4 +40,4 @@ def document_file_stem(doc_id: str) -> str:
     return DOCUMENT_FILE_PREFIX + token[:32]
 
 
-__all__ = ["DOCUMENT_FILE_PREFIX", "StoreError", "document_file_stem"]
+__all__ = ["DOCUMENT_FILE_PREFIX", "SYNC_BLOB_REASON", "StoreError", "document_file_stem"]
