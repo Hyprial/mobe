@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import stat
 import threading
+import time
 
 import pytest
 
@@ -118,6 +119,8 @@ def test_checkout_files_are_read_only(tmp_path: Path) -> None:
 def test_apply_events_converges_with_atomic_replace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A reader never sees a partial file; on Windows the replacement waits for the reader."""
+
     facade, _blobs, space_id, checkout = _checkout(tmp_path)
     original = b"a" * 500_000
     replacement = b"b" * 500_000
@@ -152,7 +155,14 @@ def test_apply_events_converges_with_atomic_replace(
         nonlocal target_replacements
         if Path(destination) == target:
             target_replacements += 1
-        real_replace(source, destination)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                return real_replace(source, destination)
+            except PermissionError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.001)
 
     reader.start()
     try:
