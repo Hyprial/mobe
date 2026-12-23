@@ -81,6 +81,7 @@ def _joined_with_a_failed_tree(peers: Peers, monkeypatch: pytest.MonkeyPatch) ->
         owner.fs.mkdir(space_id, f"folder-{index:03}")
         owner.fs.write_text(space_id, f"folder-{index:03}/doc-{index:03}.md", f"body {index}")
     owner.fs.invite(space_id, MEMBER, "rw")
+    owner.sync(space_id)
     failing = Event()
     failing.set()
     timeouts = _blob_queries(member, failing)

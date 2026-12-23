@@ -644,7 +644,7 @@ def test_perform_upgrade_maps_uv_timeout_to_stable_cli_error(
     with pytest.raises(_cli_get_services().CliError) as caught:
         _cli_get_services()._perform_upgrade(force=False)
     assert caught.value.code == "UPGRADE_FAILED"
-    assert "timed out after 300s" in str(caught.value)
+    assert "timed out after 900s" in str(caught.value)
     assert caught.value.data == _resolved()
     assert f"track=nightly wheel={channel_wheel('0.4.0.dev2').name}" in str(caught.value)
     assert channel.receipts_written == []
