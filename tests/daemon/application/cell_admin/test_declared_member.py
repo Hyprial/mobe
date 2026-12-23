@@ -8,7 +8,6 @@ the cause and a command, and that command works.
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Callable
 from typing import Any
 
@@ -35,17 +34,9 @@ from tests.daemon.harnesses.agent_sdk.dependency.replacement.test_application im
     real_rig as real_rig,
 )
 
-_COMMAND = "mobe agent start claude --name foo --member w1 --headless"
-_FAILED = (
-    "成员 w1 已停止：下载依赖 claude-agent-sdk 失败（没有权限）。"
-    f"请处理后运行 `{_COMMAND}`"
-)
-_FAILED_UNKNOWN = (
-    f"成员 w1 已停止：下载依赖 claude-agent-sdk 失败。请处理后运行 `{_COMMAND}`"
-)
-_INTERRUPTED = (
-    f"成员 w1 已停止：上次启动时依赖 claude-agent-sdk 没有下载完。请运行 `{_COMMAND}`"
-)
+_FAILED = "成员 w1 已停止：下载依赖 claude-agent-sdk 失败（没有权限）"
+_FAILED_UNKNOWN = "成员 w1 已停止：下载依赖 claude-agent-sdk 失败"
+_INTERRUPTED = "成员 w1 已停止：上次启动时依赖 claude-agent-sdk 没有下载完"
 
 
 def _declare(app: Any, **member: Any) -> int:
@@ -101,20 +92,9 @@ def _until(app: Any, reached: Callable[[], bool]) -> None:
     wait_until(tick, timeout=40.0)
 
 
-def _run_the_command(app: Any, sentence: str) -> None:
-    """What the CLI sends for the command the sentence names."""
-
-    words = shlex.split(sentence.split("`")[1])
-    assert words[:3] == ["mobe", "agent", "start"] and words[-1] == "--headless"
-    options = dict(zip(words[4:-1:2], words[5:-1:2], strict=True))
+def _start_member(app: Any) -> None:
     answer = app.handle(
-        "agent.start",
-        {
-            "name": options["--name"],
-            "harness": words[3],
-            "mode": "headless",
-            "member": options["--member"],
-        },
+        "agent.start", {"name": "foo", "harness": "claude", "mode": "headless", "member": "w1"}
     )
     assert answer["ok"] is True
 
@@ -196,7 +176,7 @@ def test_a_member_that_waits_is_starting_and_not_failed(member: tuple[_Download,
     _assert_runs(download.app, download.launcher, revision)
 
 
-def test_the_named_command_starts_the_member(
+def test_a_terminal_download_failure_shows_the_cause_and_leaves_the_member_stopped(
     member: tuple[_Download, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     download, revision = member
@@ -212,12 +192,12 @@ def test_the_named_command_starts_the_member(
     assert len(launcher.launches) == launches
     _assert_stopped(app, _FAILED, revision)
 
-    _run_the_command(app, _listed(app)["startupFailure"]["message"])
+    _start_member(app)
     _assert_runs(app, launcher, revision)
 
 
 @pytest.mark.parametrize("interrupted", [False, True], ids=["failed", "interrupted"])
-def test_the_named_command_starts_the_member_in_a_new_daemon(
+def test_the_stopped_member_keeps_its_download_reason_after_daemon_restart(
     member: tuple[_Download, int], monkeypatch: pytest.MonkeyPatch, interrupted: bool
 ) -> None:
     download, revision = member
@@ -232,7 +212,7 @@ def test_the_named_command_starts_the_member_in_a_new_daemon(
         _assert_stopped(app, sentence, revision)
         assert _launched(launcher) == []
 
-        _run_the_command(app, _in_cell(app)[0]["reason"])
+        _start_member(app)
         _assert_runs(app, launcher, revision)
     finally:
         close()

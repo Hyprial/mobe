@@ -25,7 +25,8 @@ const INTERRUPTED = '上次启动时依赖 claude-agent-sdk 没有下载完，�
 const GAVE_UP = '下载依赖 claude-agent-sdk 失败，请手动启动：网络错误';
 const OLD_WHILE_DOWNLOADING = '新设置还没生效，仍在使用旧设置：正在下载依赖 claude-agent-sdk，下载完成后会自动应用';
 const OLD_AFTER_FAILURE = '新设置未生效，仍在使用旧设置：下载依赖 claude-agent-sdk 失败（网络错误）。请处理后停止并重新启动该 Agent';
-const STOPPED_MEMBER = '成员 w1 已停止：下载依赖 claude-agent-sdk 失败（没有权限）。请处理后运行 `mobe agent start claude --name foo --member w1 --headless`';
+const STOPPED_MEMBER = '成员 w1 已停止：下载依赖 claude-agent-sdk 失败（没有权限）';
+const INTERRUPTED_MEMBER = '成员 w1 已停止：上次启动时依赖 claude-agent-sdk 没有下载完';
 const GENERAL = '启动失败：运行程序未就绪，请检查配置后重新启动。';
 const STARTING = { state: 'starting', certainty: 'observed', observationHealth: 'current' };
 const STOPPED = { state: 'not-running', certainty: 'observed', observationHealth: 'current' };
@@ -165,7 +166,8 @@ describe('the sentence', () => {
     [`${GAVE_UP}；https://user:secret@index.test/simple /home/alice/.cache`, GAVE_UP],
     ['下载依赖 claude-agent-sdk 失败，请手动启动：https://user:secret@index.test/simple', '下载依赖 claude-agent-sdk 失败，请手动启动'],
     ['下载依赖 claude-agent-sdk 失败，请手动启动：/home/alice/.cache/uv 网络错误', '下载依赖 claude-agent-sdk 失败，请手动启动'],
-    [`${STOPPED_MEMBER}`, STOPPED_MEMBER],
+    [STOPPED_MEMBER, STOPPED_MEMBER],
+    [INTERRUPTED_MEMBER, INTERRUPTED_MEMBER],
     ['uv: error at https://user:secret@index.test/simple', null],
     [undefined, null],
   ])('passes no address, path or credential: %s', (text, note) => {

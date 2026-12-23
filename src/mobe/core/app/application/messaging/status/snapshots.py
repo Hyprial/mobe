@@ -5,7 +5,6 @@ from __future__ import annotations
 from __future__ import annotations
 import contextlib
 import re
-import shlex
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from collections import defaultdict
@@ -140,21 +139,15 @@ def download_note(spec: HarnessLaunchSpec, message: str, state: object, error: o
 
 
 def _stopped_member_note(spec: HarnessLaunchSpec, message: str) -> str:
-    """Why a declared member stays stopped, and the command that starts it (#2237).
+    """Why a separately declared member stays stopped after a download (#2237)."""
 
-    Nothing starts such a member again by itself, nor does a start of its Agent.
-    """
-
-    command = ["mobe", "agent", "start", spec.harness, "--name", spec.name, "--member", str(spec.member)]
-    if spec.headless:
-        command.append("--headless")
     state, _, reason = message.partition("：")
     if state.startswith(_INTERRUPTED_DOWNLOAD):
-        cause, first = "上次启动时依赖 claude-agent-sdk 没有下载完", "请"
+        cause = "上次启动时依赖 claude-agent-sdk 没有下载完"
     else:
         known = f"（{reason}）" if _REASON_CATEGORY.fullmatch(reason) else ""
-        cause, first = f"下载依赖 claude-agent-sdk 失败{known}", "请处理后"
-    return f"成员 {spec.member} 已停止：{cause}。{first}运行 `{shlex.join(command)}`"
+        cause = f"下载依赖 claude-agent-sdk 失败{known}"
+    return f"成员 {spec.member} 已停止：{cause}"
 
 
 class _WorkerSnapshotMixin:

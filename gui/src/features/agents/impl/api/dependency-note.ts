@@ -7,7 +7,7 @@
  * - Whether an Agent is starting is told by `runState.starting`, that of a member by its phase, never by a sentence.
  * - A refused `agent.start` has only its sentence. `goesOn` reads there whether the download goes on, and decides only
  *   the tone of the answer: with other words the refusal is shown as a failed start.
- * - A stopped member is named before the sentence, with the command that starts it after it.
+ * - The sentence about a stopped member includes its name and the reason it stopped.
  * - Only this cause has its own words. Every other start failure keeps the general sentence (#2238).
  */
 import type { AgentDirectoryRow } from '.';
