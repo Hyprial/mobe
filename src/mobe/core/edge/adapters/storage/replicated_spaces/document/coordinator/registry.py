@@ -233,6 +233,7 @@ class DocRegistry:
     def load_directory(self) -> None:
         """(Re)load meta and tree from the store and rebuild both staged copies."""
 
+        self.doc_index = None
         self.admission_snapshot = load_snapshot(self.store, self.space_id)
         meta = Doc(client_id=self.client_id)
         meta_state = self.store.load("meta")
@@ -245,7 +246,6 @@ class DocRegistry:
         self.staged_tree.reset(self.tree.doc.get_update())
         self.contents.clear()
         self.pinned.clear()
-        self.doc_index = None
         self.vectors = VectorTable({"meta": meta.get_state(), "tree": self.tree.doc.get_state()})
         self.snapshots = {}
         self.touched = {"meta", "tree"}
@@ -523,6 +523,7 @@ class NodeIndex:
 
     def __init__(self, nodes: Mapping[str, Any]) -> None:
         self.nodes = nodes
+        self.committed_root = False
         self._children: dict[tuple[str | None, str], dict[str, None]] = {}
         self._docs: dict[str, dict[str, None]] = {}
         self._blobs: dict[str, int] = {}

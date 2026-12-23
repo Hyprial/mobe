@@ -83,8 +83,8 @@ class SyncHost(Protocol):
 
     def requester_removed(self, author: str) -> bool: ...
 
-    def blob_node_snapshot(self, digest: str) -> tuple[bool, object]:
-        """Return digest membership and a projection token compared by identity."""
+    def blob_node_snapshot(self, digest: str, *, allow_cached_hit: bool = False) -> tuple[bool, object]:
+        """Return digest membership and a projection token compared by identity for misses."""
         ...
 
     def supplier_allowed(self, node: str) -> bool: ...

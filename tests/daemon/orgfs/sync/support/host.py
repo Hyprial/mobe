@@ -294,7 +294,7 @@ class MemoryHost:
             self._call("requester_removed")
             return not self.left and author in self.removed and author not in self.members
 
-    def blob_node_snapshot(self, _digest: str) -> tuple[bool, object]:
+    def blob_node_snapshot(self, _digest: str, *, allow_cached_hit: bool = False) -> tuple[bool, object]:
         return False, self
 
     def supplier_allowed(self, node: str) -> bool:

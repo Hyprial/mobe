@@ -25,6 +25,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import NodeIndex
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import (
     ORGFS_BLOB_CHUNK_BYTES,
+    BlobMissing,
     assemble,
     decode_chunk,
     encode_request,
@@ -220,6 +221,7 @@ def test_block_node_lookup_defers_while_another_space_is_creating(peers, monkeyp
     if cutpoint == "before-space-lock":
         monkeypatch.setattr(runtime.blobs, "get_referenced_chunk", observe_read)
     else:
+        facade._registry(space).doc_index = None
         monkeypatch.setitem(facade._space_locks, space, ObserveLock())
     with ThreadPoolExecutor(max_workers=2) as pool:
         creation = pool.submit(create_space)
@@ -255,6 +257,7 @@ def test_a_block_lookup_returns_busy_when_the_space_lock_is_held(peers: Peers) -
     member, space, local, digest = _catalog_blob(peers)
     pinned = member.fs.write_bytes(space, "another.bin", b"stored locally").blob_hash
     assert pinned is not None
+    member.fs._registry(space).doc_index = None
     lock = member.fs._space_lock(space)
     with ThreadPoolExecutor(max_workers=1) as worker, lock:
         reply = worker.submit(_block_reply, member, space, digest).result(timeout=3)
@@ -267,10 +270,95 @@ def test_a_block_lookup_returns_busy_when_the_space_lock_is_held(peers: Peers) -
         assert json.loads(refused)["code"] == "not-a-member"
 
 
-def test_an_unready_node_projection_returns_unavailable(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unrelated_write_does_not_restart_a_block_transfer(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
+    chunk_size = ORGFS_BLOB_CHUNK_BYTES
+    payload = b"a" * (2 * chunk_size + 17)
+    holder, space, _local, digest = _catalog_blob(peers, payload)
+    owner = peers.nodes[0]
+    reader_author = "user:reader@example"
+    owner.fs.invite(space, reader_author, "rw")
+    reader = peers.add("node-reader", reader_author)
+    eventually(lambda: reader.fs.join(space))
+    peers.pull_all(space)
+    node_id = reader.fs.stat(space, "image.bin").node_id
+    assert reader.runtime is not None and holder.runtime is not None
+    assert not reader.runtime.blobs.contains(digest)
+    assert holder.runtime.blobs.references(space, digest) == ()
+    owner.close()
+
+    session = reader.sync(space).session
+    query = session.query
+    store = holder.fs._registry(space).store
+    commit = store.commit
+    writing, release = Event(), Event()
+    replies: list[tuple[int, list[str]]] = []
+
+    def paused_commit(batch):
+        writing.set()
+        assert release.wait(5)
+        return commit(batch)
+
+    monkeypatch.setattr(store, "commit", paused_commit)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        write = None
+
+        def observe_query(key, request, **kwargs):
+            nonlocal write
+            if not key.endswith(digest):
+                return query(key, request, **kwargs)
+            offset = json.loads(request).get("offset", 0)
+            second_chunk = offset == chunk_size and write is None
+            if second_chunk:
+                write = worker.submit(holder.fs.write_text, space, "notes.md", "unrelated update")
+            try:
+                if second_chunk:
+                    assert writing.wait(5)
+                frames = query(key, request, **kwargs)
+                bodies = [json.loads(frame.payload) for frame in frames]
+                replies.append((offset, [body.get("code", body["type"]) for body in bodies]))
+                return frames
+            finally:
+                if second_chunk:
+                    release.set()
+
+        monkeypatch.setattr(session, "query", observe_query)
+        try:
+            arrived = reader.runtime.await_content(space, node_id, deadline_monotonic=time.monotonic() + 8)
+        finally:
+            release.set()
+        assert write is not None
+        write.result(timeout=5)
+
+    first_second_chunk = next(codes for offset, codes in replies if offset == chunk_size)
+    assert "orgfs-blob-chunk" in first_second_chunk, replies
+    assert sum(offset == 0 for offset, _codes in replies) == 1, replies
+    assert arrived and reader.fs.read_bytes(space, "image.bin") == payload
+
+
+@pytest.mark.parametrize("health_flag", ["broken", "suspect"])
+def test_an_unready_node_projection_returns_unavailable(peers: Peers, monkeypatch: pytest.MonkeyPatch, health_flag: str) -> None:
     member, space, _local, digest = _catalog_blob(peers)
-    monkeypatch.setattr(member.fs._registry(space), "broken", True)
+    assert assemble(digest, [_block_reply(member, space, digest)]) == PAYLOAD
+    monkeypatch.setattr(member.fs._registry(space), health_flag, True)
     assert json.loads(_block_reply(member, space, digest))["code"] == "unavailable"
+
+
+def test_a_missing_local_block_requires_a_locked_recheck(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
+    member, space, _local, digest = _catalog_blob(peers)
+    assert member.runtime is not None
+    assert assemble(digest, [_block_reply(member, space, digest)]) == PAYLOAD
+    reads = Event()
+
+    def missing(_request):
+        reads.set()
+        raise BlobMissing(digest)
+
+    monkeypatch.setattr(member.runtime.blobs, "get_chunk", missing)
+    with ThreadPoolExecutor(max_workers=1) as worker, member.fs._space_lock(space):
+        reply = worker.submit(_block_reply, member, space, digest).result(timeout=3)
+        assert reads.is_set()
+        assert json.loads(reply)["code"] == "busy"
+    assert json.loads(_block_reply(member, space, digest))["code"] == "unknown-blob"
 
 
 @pytest.mark.parametrize("catalog", [False, True], ids=["written", "catalog"])
@@ -289,8 +377,12 @@ def test_permanent_file_removal_keeps_the_other_space_serving(
         assert member.fs.write_bytes(local, "image.bin", PAYLOAD).blob_hash == digest
     for held in (space, local):
         assert decode_chunk(_block_reply(member, held, digest))["length"] == len(PAYLOAD)
+    registry = member.fs._registry(space)
+    old_index = registry.doc_index
+    assert old_index is not None and old_index.has_blob(digest)
     owner.fs.remove(space, "image.bin", permanent=True)
     eventually(lambda: _equal(member.fs.listdir(space, ""), ()))
+    assert registry.doc_index is not old_index
     assert member.runtime is not None
     assert member.runtime.blobs.references(space, digest) == ()
     assert decode_chunk(_block_reply(member, local, digest))["length"] == len(PAYLOAD)
@@ -300,6 +392,42 @@ def test_permanent_file_removal_keeps_the_other_space_serving(
 
     monkeypatch.setattr(member.runtime.blobs, "get_chunk", unexpected_read)
     assert json.loads(_block_reply(member, space, digest))["code"] == "unknown-blob"
+
+
+def test_block_lookup_pins_todays_projection_after_two_failures(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
+    member, space, _local, digest = _catalog_blob(peers)
+    owner = peers.nodes[0]
+    peers.disconnect(owner)
+    tree = owner.fs._registry(space).tree.doc
+    before = tree.get_state()
+    owner.fs.remove(space, "image.bin", permanent=True)
+    tree = owner.fs._registry(space).tree.doc
+    owner.close()
+
+    failures = 0
+
+    def fail_projection(*_args):
+        nonlocal failures
+        failures += 1
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(member.fs, "_project_remote_tree", fail_projection)
+        with pytest.raises(OrgFsError) as raised:
+            member.fs.apply_remote(space, "tree", tree.get_update(before), tree.get_state(), owner.node_id)
+    assert raised.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+    assert failures == 2
+
+    registry = member.fs._registry(space)
+    assert not registry.suspect and not registry.broken
+    assert registry.tree.row(member.fs.stat(space, "image.bin").node_id) is None
+    assert registry.doc_index is not None and registry.doc_index.has_blob(digest)
+    assert member.runtime is not None and member.runtime.blobs.references(space, digest) == ()
+    from_bound_index = _block_reply(member, space, digest)
+    registry.doc_index = None
+    from_strict_lookup = _block_reply(member, space, digest)
+    assert from_bound_index == from_strict_lookup
+    assert assemble(digest, [from_strict_lookup]) == PAYLOAD
 
 
 def test_many_chunks_reuse_the_catalog_index(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:

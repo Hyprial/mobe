@@ -172,6 +172,7 @@ decides:
 | The author was never a member | `not-a-member` | `not-a-member` |
 | The author is a removed member | served, `meta` only | `not-a-member` |
 | Two requests of this space are being answered, or one has taken more than 0.5 s | `busy` | `busy` |
+| A block request needs a node lookup and the lookup cannot acquire its locks, or the projection changes during the reference check | — | `busy` |
 | Any failure while answering, or the space was removed meanwhile | `unavailable` | `unavailable` |
 
 - Membership is checked before `busy`, against the member table of the space

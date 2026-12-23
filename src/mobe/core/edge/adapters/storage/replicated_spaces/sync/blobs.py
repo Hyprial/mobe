@@ -103,7 +103,7 @@ class SyncBlobMixin:
                     chunk = store.get_referenced_chunk(request)
                     if chunk is not None:
                         return chunk
-                    found, version = self.host.blob_node_snapshot(digest)
+                    found, version = self.host.blob_node_snapshot(digest, allow_cached_hit=True)
                     if found:
                         return store.get_chunk(request)
                     chunk = store.get_referenced_chunk(request)
