@@ -452,6 +452,8 @@ class CellRuntime:
                     spaces = self._read_spaces()
                 if spaces is not None:
                     changed = self._refresh(writer_of, spaces)
+                if self._agents is not None:
+                    self._agents.publication.finish()
                 self._observe_user_replica()
             except Exception as error:  # noqa: BLE001 - a pass never kills the runtime
                 self._log("warn", "cell.pass_failed", errorType=type(error).__name__,
@@ -666,10 +668,8 @@ class CellRuntime:
                     )
                     if failed and agents is not None:
                         scan_failed = True
-                        agents.deferred.update((cid, space.space_id) for cid in failed)
                         for cid, error_type in failed.items():
-                            self._log("warn", "cell.scan_failed", space=space.space_id, kind=kind,
-                                      cell=cid, errorType=error_type)
+                            agents.defer_read(cid, space.space_id, error_type)
                 except Exception as error:  # noqa: BLE001 - one space never blocks others
                     self._log("warn", "cell.scan_failed", space=space.space_id, kind=kind,
                               errorType=type(error).__name__)

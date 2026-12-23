@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 from mobe.core.domain.cells.model import Cell, CellError, CellScope
 from mobe.core.domain.cells.ports import SpaceRef
 from mobe.core.domain.cells.runtime.mirror import (
+    DocumentDeferred,
     ReadResult,
     Rejection,
     RemoteCopy,
@@ -67,6 +68,8 @@ class AgentCopies:
         self.membership: dict[str, bool | None] = {}
         self.unreadable: set[str] = set()
         self.deferred: set[tuple[str, str]] = set()
+        self._read_failures: set[tuple[str, str]] = set()
+        self._previous_failures: set[tuple[str, str]] = set()
         self._targets: dict[CellScope, tuple[SpaceRef, ...]] = {}
         self._repair_unavailable: set[CellScope] = set()
 
@@ -75,6 +78,7 @@ class AgentCopies:
         self.membership.clear()
         self.unreadable.clear()
         self.deferred.clear()
+        self._previous_failures, self._read_failures = self._read_failures, set()
         self._targets.clear()
         self._repair_unavailable.clear()
         snapshot = getattr(self.registry, "begin_pass", None)
@@ -259,6 +263,21 @@ class AgentCopies:
         elif row in (Row.A1, Row.B1, Row.B10):
             self.deferred.add((cell.cell_id, sid))
 
+    def defer_read(self, cid: str, sid: str, error_type: str) -> None:
+        """Warn once across flush and scan until a pass without this failure."""
+        key = cid, sid
+        self.deferred.add(key)
+        if key not in self._read_failures and key not in self._previous_failures:
+            self.rt._log(
+                "warn",
+                "cell.scan_failed",
+                space=sid,
+                kind="agent",
+                cell=cid,
+                errorType=error_type,
+            )
+        self._read_failures.add(key)
+
     def _excluded_ready(
         self, space: SpaceRef, cell: Cell, writer_of: WriterOf | None = None
     ) -> bool:
@@ -271,6 +290,9 @@ class AgentCopies:
                 present, found = rt._mirror.documents(space, cid, writer_of)
             else:
                 present = rt._mirror.stat(space, cell.kind, cid) is not None
+        except DocumentDeferred as error:
+            self.defer_read(cid, sid, str(error))
+            return False
         except Exception:
             self._stat_failed(cell, sid)
             return False

@@ -5,12 +5,13 @@ from dataclasses import replace
 
 import pytest
 
-from mobe.core.domain.cells.codec import encode
+from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import CellBinding
 from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.domain.cells.runtime.mirror import RemoteCopy
 from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_space_name
+from mobe.kernel import subject_cell_id
 from tests.daemon.cells.runtime.cell_runtime_support import write_as_older_release
 from tests.daemon.cells.runtime.holder.test_rows import AID, CID, SPEC, PowerLoss
 from tests.daemon.cells.runtime.holder.test_rows import world as world
@@ -793,6 +794,190 @@ def test_old_document_vanished_at_author_check(pub, monkeypatch, blank):
     assert (CID, w.space) not in rt._agents.deferred
     assert "cell.scan_failed" not in w.log.names()
     assert w.read() == cell
+
+
+class PairHolder(Holder):
+    def __init__(self, subjects):
+        super().__init__()
+        self.subjects = subjects
+        self.retired = None
+        self.spaces = {}
+
+    def __call__(self, aid):
+        return aid != self.retired
+
+    def exclusion_snapshot(self):
+        return self.spaces.copy()
+
+    def excluded_spaces(self, aid):
+        return self.spaces.get(aid, set())
+
+    def agent_for_cell(self, cid):
+        return self.subjects.get(cid)
+
+
+def _retiring_first(w, layout, orphan=False):
+    subjects = {subject_cell_id("agent", aid): aid for aid in (AID, "a.worker02")}
+    first, second = sorted(subjects)
+    w.policy = PairHolder(subjects)
+    rt = w.open()
+    cell = rt.ensure(replace(SPEC, binding=CellBinding.subject(subjects[first])))
+    if not orphan:
+        rt.ensure(replace(SPEC, binding=CellBinding.subject(subjects[second])))
+    rt.run_once()
+    assert not rt.dirty()
+    path = cell_path("agent", first, w.fs.author)
+    if layout == "old":
+        w.fs.remove(w.space, path)
+        path = cell_path("agent", first)
+        write_as_older_release(w.fs, w.space, path, encode(cell), w.fs.author)
+    rt.retire(first)
+    w.policy.retired = subjects[first]
+    w.policy.spaces[subjects[first]] = {w.space}
+    return rt, first, second, path
+
+
+@contextmanager
+def _retirement_fault(w, monkeypatch, path, fault):
+    node = w.fs.stat(w.space, path)
+    read, listing = w.fs.read_text_snapshot, w.fs.listdir
+    hits = []
+    calls = 0
+
+    def fail_read(sid, ref):
+        if ref == f"id:{node.node_id}":
+            hits.append(ref)
+            if fault == "oserror":
+                raise OSError("offline")
+            raise StorageError("content_pending")
+        return read(sid, ref)
+
+    def change_listing(sid, ref, **kwargs):
+        nonlocal calls
+        rows = listing(sid, ref, **kwargs)
+        if kwargs.get("recursive") and any(r.node_id == node.node_id for r in rows):
+            calls += 1
+            if fault == "first" or calls % 2 == 0:
+                hits.append(ref)
+                if fault == "changed":
+                    return tuple(r for r in rows if r.node_id != node.node_id)
+                raise StorageError("content_pending")
+        return rows
+
+    with monkeypatch.context() as patch:
+        if fault in ("read", "oserror"):
+            patch.setattr(w.fs, "read_text_snapshot", fail_read)
+        else:
+            patch.setattr(w.fs, "listdir", change_listing)
+        yield
+    assert len(hits) >= 3
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+@pytest.mark.parametrize("fault", ["read", "oserror", "changed"])
+@pytest.mark.parametrize("operation", ["edit", "adopt", "repair", "withdraw", "blank"])
+def test_retirement_isolates_document_fault(pub, monkeypatch, layout, fault, operation):
+    w = pub
+    rt, first, second, path = _retiring_first(w, layout, operation == "blank")
+    other = cell_path("agent", second, w.fs.author)
+    with _retirement_fault(w, monkeypatch, path, fault):
+        for _ in range(2):
+            rt.run_once()
+            assert first in rt.dirty() and w.fs.stat(w.space, path)
+        expected = rt.lookup(second)
+        if operation == "edit":
+            expected = rt.update(second, name="published")
+        elif operation == "adopt":
+            expected = replace(expected, revision=expected.revision + 3)
+            node = w.fs.stat(w.space, other)
+            w.fs.write_text(
+                w.space, other, encode(expected), expect_version=node.version
+            )
+        elif operation == "repair":
+            w.now += 6000
+            w.fs.remove(w.space, other)
+        elif operation == "withdraw":
+            w.policy.spaces[expected.binding.value] = {w.space}
+        else:
+            assert expected is None and not w.cache.withdrawals()
+            blank = cell_path("agent", second) if layout == "old" else other
+            write_as_older_release(w.fs, w.space, blank, "{}", w.fs.author)
+        rt.run_once()
+        if operation in ("withdraw", "blank"):
+            absent(w, blank if operation == "blank" else other)
+            assert not w.cache.withdrawals() and not w.cache.copies(second)
+        else:
+            assert (
+                rt.lookup(second)
+                == decode(w.fs.read_text(w.space, other)[0])
+                == expected
+            )
+        assert rt.dirty() == {first} and w.fs.stat(w.space, path)
+        assert (first, w.space) in rt._agents.deferred
+        assert w.space not in rt._agents.unreadable
+        warnings = [
+            fields
+            for level, _, fields in w.log.events
+            if level == "warn"
+            and fields.get("cell") == first
+            and fields.get("space") == w.space
+        ]
+        assert len(warnings) == 1
+    rt.run_once()
+    absent(w, path)
+    rt.run_once()
+    assert not rt.dirty() and not w.cache.withdrawals() and not w.cache.copies(first)
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+@pytest.mark.parametrize("fault", ["first", "second"])
+def test_retirement_listing_failure_blocks_space(pub, monkeypatch, layout, fault):
+    w = pub
+    rt, first, second, path = _retiring_first(w, layout)
+    other = cell_path("agent", second, w.fs.author)
+    original = rt.lookup(second)
+    edit = rt.update(second, name="pending")
+    with _retirement_fault(w, monkeypatch, path, fault):
+        for _ in range(3):
+            rt.run_once()
+            assert w.space in rt._agents.unreadable and rt.dirty() == {first, second}
+            assert decode(w.fs.read_text(w.space, other)[0]) == original
+            assert w.fs.stat(w.space, path)
+    rt.run_once()
+    absent(w, path)
+    assert decode(w.fs.read_text(w.space, other)[0]) == edit
+    rt.run_once()
+    assert not rt.dirty()
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+def test_retirement_isolates_one_failed_live_exclusion(pub, monkeypatch, layout):
+    w = pub
+    rt, first, second, path = _retiring_first(w, layout)
+    other = cell_path("agent", second, w.fs.author)
+    calls = []
+
+    def lookup(aid):
+        if aid == w.policy.retired:
+            calls.append(aid)
+            raise OSError("one Agent unavailable")
+        return w.policy.excluded_spaces(aid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rt._agents.publication, "exclusions", lookup)
+        for i in range(3):
+            edit = rt.update(second, name=f"edit-{i}")
+            rt.run_once()
+            assert decode(w.fs.read_text(w.space, other)[0]) == edit
+            assert rt.dirty() == {first} and w.fs.stat(w.space, path)
+    assert len(calls) == 3
+    assert w.log.names().count("cell.agent_exclusions_failed") == 1
+    assert "cell.agent_exclusions_recovered" not in w.log.names()
+    rt.run_once()
+    absent(w, path)
+    rt.run_once()
+    assert not rt.dirty()
+    assert w.log.names().count("cell.agent_exclusions_recovered") == 1
 
 
 def test_another_writers_old_blank_is_silent(pub):

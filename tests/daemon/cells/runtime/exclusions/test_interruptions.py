@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from mobe.core.domain.cells.codec import encode
+from mobe.core.domain.cells.model import CellBinding
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node
 from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_space_name
@@ -14,6 +15,43 @@ from tests.daemon.cells.runtime.holder.test_rows import world as world
 
 from .test_publication import absent, interrupted
 from .test_publication import pub as pub
+
+
+@pytest.mark.parametrize("fault", ["current-blank", "old-blank", "unchanged"])
+def test_one_failed_agent_lookup_does_not_stop_adoption(pub, monkeypatch, fault):
+    w = pub
+    rt = w.open()
+    if fault == "unchanged":
+        w.seed(rt)
+    peer = w.start("peer")
+    other = w.seed(peer, replace(SPEC, binding=CellBinding.subject("a.worker02")))
+    calls = []
+
+    def fail_one(cid):
+        calls.append(cid)
+        raise OSError("one Agent unavailable")
+
+    with monkeypatch.context() as patch:
+        if fault == "unchanged":
+            patch.setattr(
+                rt._agents, "unchanged", lambda cell, sid: fail_one(cell.cell_id)
+            )
+        else:
+            path = w.old if fault == "old-blank" else w.path
+            write_as_older_release(w.fs, w.space, path, "{}", w.fs.author)
+            patch.setattr(w.policy, "agent_for_cell", fail_one)
+        rt.run_once()
+        assert calls == [CID]
+        assert rt.lookup(other.cell_id) == other
+        assert (CID, w.space) in rt._agents.deferred
+        assert w.space not in rt._agents.unreadable
+        if fault != "unchanged":
+            assert w.fs.read_text(w.space, path)[0] == "{}"
+    rt.run_once()
+    if fault != "unchanged":
+        absent(w, path)
+    else:
+        assert (CID, w.space) not in rt._agents.deferred
 
 
 STEPS = [

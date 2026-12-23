@@ -105,6 +105,10 @@ class WithdrawalBlank:
 ReadResult = RemoteCopy | Rejection
 
 
+class DocumentDeferred(Exception):
+    """One retirement could not get a stable read of its listed documents."""
+
+
 def copy_rank(cell: Cell, node_id: str) -> tuple[int, int, str, str]:
     """The order in which every device picks one of several documents of a cell."""
 
@@ -192,9 +196,11 @@ class CellMirror:
             raise
         copies: list[ReadResult] = []
         for cell_id, rows in current.items():
-            if len(rows) == 1 and unchanged(cell_id, str(rows[0].node_id), str(rows[0].version)):
-                continue
             try:
+                if len(rows) == 1 and unchanged(
+                    cell_id, str(rows[0].node_id), str(rows[0].version)
+                ):
+                    continue
                 copy = self._best(space, kind, rows, cell_id, writer_of, blanks)
             except Exception as error:
                 if failed is None:
@@ -286,20 +292,23 @@ class CellMirror:
         found: list[ReadResult] = []
         for node_id, location in listed.items():
             old = location[0] == legacy
-            copy = self._read_node(
-                space,
-                "agent",
-                node_id,
-                cell_id,
-                writer_of,
-                old=old,
-                strict=True,
-                listed=location,
-            )
+            try:
+                copy = self._read_node(
+                    space,
+                    "agent",
+                    node_id,
+                    cell_id,
+                    writer_of,
+                    old=old,
+                    strict=True,
+                    listed=location,
+                )
+            except Exception as error:
+                raise DocumentDeferred(type(error).__name__) from error
             if copy is not None:
                 found.append(replace(copy, old_layout=old))
         if listing() != listed:
-            raise StorageError("publication-deferred")
+            raise DocumentDeferred("listing-changed")
         return any(path == current for path, _ in listed.values()), tuple(found)
 
     def stat(self, space: SpaceRef, kind: str, cell_id: str) -> tuple[str, str] | None:

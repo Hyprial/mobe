@@ -43,6 +43,7 @@ class Publication:
         self._spaces: dict[str, set[str]] = {}
         self._loaded = False
         self._failed = False
+        self._failed_agents: set[str] = set()
 
     def begin(self) -> None:
         """Load lazily so non-holders and carried Agents never need settings."""
@@ -50,7 +51,15 @@ class Publication:
         self._spaces.clear()
         self._loaded = False
         self._failed = False
+        self._failed_agents.clear()
         self.resume()
+
+    def finish(self) -> None:
+        """A successful lookup for a different Agent cannot prove recovery."""
+        if self._outage and not self._failed and not self._failed_agents:
+            if self._loaded or self._spaces:
+                self._outage = False
+                self.rt._log("info", "cell.agent_exclusions_recovered")
 
     def _carried(self, cid: str, aid: str, live: bool) -> bool | None:
         if live or aid not in self._landing:
@@ -71,7 +80,7 @@ class Publication:
         return self._landing[aid]
 
     def _excluded(self, aid: str, sid: str, live: bool) -> bool | None:
-        if self._failed:
+        if self._failed or aid in self._failed_agents:
             return None
         try:
             if self.snapshot is not None and not self._loaded:
@@ -80,7 +89,10 @@ class Publication:
             if live or (self.snapshot is None and aid not in self._spaces):
                 self._spaces[aid] = set(self.exclusions(aid))
         except Exception as error:
-            self._failed = True
+            if self.snapshot is not None and not self._loaded:
+                self._failed = True
+            else:
+                self._failed_agents.add(aid)
             if not self._outage:
                 self._outage = True
                 self.rt._log(
@@ -89,9 +101,6 @@ class Publication:
                     errorType=type(error).__name__,
                 )
             return None
-        if self._outage:
-            self._outage = False
-            self.rt._log("info", "cell.agent_exclusions_recovered")
         return sid in self._spaces.get(aid, ())
 
     def row(
@@ -170,7 +179,11 @@ class Publication:
             aid = cell.binding.value
         else:
             lookup = getattr(self.copies.registry, "agent_for_cell", None)
-            aid = lookup(cid) if lookup is not None else None
+            try:
+                aid = lookup(cid) if lookup is not None else None
+            except Exception as error:
+                self.copies.defer_read(cid, sid, type(error).__name__)
+                return
         if aid is None or self.copies.membership_for(aid, cell) is not True:
             return
         self._run(
