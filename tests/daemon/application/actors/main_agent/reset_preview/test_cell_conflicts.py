@@ -45,6 +45,7 @@ def edit_responsibility(app, write, text="Reviews notes."):
 @pytest.mark.parametrize("step", ["check", "write"])
 def test_an_edit_that_removes_nothing_new_does_not_refuse_the_reset(app, monkeypatch, edit, step):
     call(app, "agent.create", {"name": "worker"})
+    device = app.agents.require("worker").machine
     arrange(app, {"allow": list(reversed(ALLOW)), "deny": list(reversed(DENY))})
     write, check, edits = app.agent_cell_update, reset_module.check_agent_cell_update, []
 
@@ -70,7 +71,10 @@ def test_an_edit_that_removes_nothing_new_does_not_refuse_the_reset(app, monkeyp
     assert edits and result["reset"] is True and result["cleared"] == preview["clears"]
     cell = cell_of(app)
     assert cell["members"] == [{"ref": preview["actor"], "role": "harness"}]
-    assert cell["params"] == ({"responsibility": "Reviews notes."} if edit is edit_responsibility else {})
+    kept = {"agent.device": device}
+    if edit is edit_responsibility:
+        kept["responsibility"] = "Reviews notes."
+    assert cell["params"] == kept
 
 
 def test_a_member_added_during_the_early_check_is_refused_before_the_agent_stops(app, monkeypatch):
