@@ -711,7 +711,7 @@ def test_identity_retry_respects_the_failure_receipt_limit(tmp_path, monkeypatch
         for _ in range(limit):
             assert recovery.run() == "device-failed"
         assert home.device_states() == ["failed"] * limit
-        recovery._schedule_identity_retry()
+        recovery._schedule_identity_retry("startup-provisioning")
         scheduler.run_next()
         assert home.provisioner.calls == limit + 1
         assert home.device_states() == ["failed"] * limit

@@ -263,11 +263,14 @@ class _WiringServicesMixin:
             bind_body_retention_params,
         )
         from mobe.core.app.application.actors import stored_agent_uris
-        from mobe.identity import id_form_minting
+        from mobe.identity import UserKey, id_form_minting
 
         from mobe.core.app.user_key.ipc import compose as compose_user_key
 
-        compose_user_key(self)  # U1: default-off, no binding/publication network I/O.
+        try:
+            compose_user_key(self)
+        except UserKey.Error:
+            self._log("warn", "identity", "identity.signing_store_unavailable")
 
         # H5: one publisher over the same HookBus DaemonHookService owns, so
         # PAC graph/worker facts and turn facts share one bus and one daemon

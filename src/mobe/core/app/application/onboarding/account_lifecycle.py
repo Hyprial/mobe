@@ -38,7 +38,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -973,11 +973,11 @@ class ServingOnboardingGateway:
 
         return None
 
-    def on_daemon_ready(self) -> None:
+    def on_daemon_ready(self, *, borrow_identity: Callable[[], AbstractContextManager[bool]] | None = None) -> None:
         finalizer = self._finalizer
         if finalizer is not None:
             finalizer.mark_daemon_ready()
-        self._recovery.start()
+        self._recovery.start(borrow_identity=borrow_identity)
 
     def close(self) -> None:
         """Release a live reauthentication worker and any recovery attempt."""

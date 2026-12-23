@@ -80,6 +80,29 @@ def _clock(review, monkeypatch, *ticks):
     monkeypatch.setattr(review, 'time', SimpleNamespace(monotonic=lambda: next(values)))
 
 
+@pytest.mark.parametrize('ci', [None, 'true'])
+def test_replay_child_environment_is_an_exact_allowlist(monkeypatch, ci):
+    review = _review()
+    expected = {key: f'fixture-{key}' for key in ('PATH', 'LANG', 'HOME', 'TMPDIR')}
+    for key, value in expected.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv('GH_TOKEN', 'fixture-token')
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'fixture-key')
+    if ci is None:
+        monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
+    else:
+        monkeypatch.setenv('GITHUB_ACTIONS', ci)
+        expected['GITHUB_ACTIONS'] = ci
+    expected['GIT_TERMINAL_PROMPT'] = '0'
+
+    def run(*_args, env, **_kwargs):
+        assert env == expected
+        return SimpleNamespace(stdout='{"summary": {}}')
+
+    monkeypatch.setattr(review.subprocess, 'run', run)
+    assert review.run_replay('m.json', PULL, []) == {'summary': {}}
+
+
 def test_a_completed_replay_reports_its_wall_time(monkeypatch, capsys):
     review = _review()
     _clock(review, monkeypatch, 10.0, 13.25)

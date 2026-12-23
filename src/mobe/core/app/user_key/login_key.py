@@ -9,14 +9,11 @@
 #   of its own: the subject is read through ``read_onboarding_subject``).
 # - The answer is a secret-free ``{state, code}`` pair.  The key id and the
 #   public key stay in the store; they never travel in a login projection.
-# - ``bound`` on disk is reported ``unbound`` with ``USER_KEY_UNBOUND``: trusted
-#   binding issuance is not available yet, so a bound bit alone is not evidence.
-#   This is the same rule the shell's login stage applies; the shell copy stays
-#   until the owned re-login route moves.
-# - The caller fences a concurrent login.  In bootstrap the daemon already holds
-#   the identity transaction lock continuously; serving recovery takes it with a
-#   bounded wait and skips on busy.  This module takes no lock of its own beyond
-#   the store's.
+# - This local step projects a usable signing key as ``unbound`` with
+#   ``USER_KEY_UNBOUND``. Login has a separate path for trusted binding issuance.
+# - The caller holds the home identity transaction to fence concurrent login.
+#   Startup offline recovery can borrow the existing transaction or acquire it
+#   with a bounded wait. This module acquires only the store lock.
 """The login user-key step, run by the daemon over the public identity face."""
 
 from __future__ import annotations
@@ -40,12 +37,13 @@ def ensure_login_user_key(
     owner: str,
     device: Any,
     identity: MachineIdentity | None = None,
+    *,
+    existing_only: bool = False,
 ) -> dict[str, str]:
     """Create or confirm the local user key for ``owner`` and ``device``.
 
-    Never raises for a missing prerequisite or a store refusal: those are
-    answers (``unavailable`` plus the store's own code).  Missing prerequisites
-    never mint substitutes.
+    Missing prerequisites and store refusals return ``unavailable``.
+    Offline recovery lets identity-record I/O failures reach the retry caller.
     """
 
     if not UserKey.Store.supported():
@@ -60,8 +58,13 @@ def ensure_login_user_key(
         return _unavailable(ipc_errors.USER_KEY_ABSENT)
     try:
         subject = read_onboarding_subject(Path(home))
-        if subject is None:
-            return _unavailable(ipc_errors.USER_KEY_ABSENT)
+    except (IdentityRecordError, OSError, ValueError, TypeError, AttributeError) as error:
+        if existing_only and (isinstance(error, OSError) or isinstance(error.__cause__, OSError)):
+            raise
+        return _unavailable(ipc_errors.USER_KEY_ABSENT)
+    if subject is None:
+        return _unavailable(ipc_errors.USER_KEY_ABSENT)
+    try:
         store = UserKey.Store(
             state_dir=Path(state_dir),
             owner=owner,
@@ -69,7 +72,11 @@ def ensure_login_user_key(
             device_uid=device_uid,
             identity=identity if identity is not None else machine_identity(),
         )
-        result = store.ensure()
+        from .issuer.state import IssuerState
+
+        revoked = IssuerState(state_dir=Path(state_dir), owner=owner, subject=subject.user_id,
+                              issuer=subject.issuer).recovery_revocations()
+        result = store.ensure(revoked_key_ids=revoked, existing_only=existing_only)
     except UserKey.Error as error:
         return _unavailable(error.code)
     except (IdentityRecordError, OSError, ValueError, TypeError, AttributeError):
