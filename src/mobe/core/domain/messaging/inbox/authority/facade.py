@@ -46,6 +46,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     RetryMemberDelivery,
     CompleteReplyReminderCommand,
     MemberTurnsCompleted,
+    DiscardRetriesCommand,
     DismissSystemNoticeCommand,
     DrainSystemNoticesCommand,
     EmitAlarmCommand,
@@ -113,10 +114,7 @@ class DeliveryCustodyFacade:
     """Compatibility/system-edge API; every mutation is an actor command."""
 
     def __init__(
-        self,
-        coordinator: DeliveryCustodyCoordinator,
-        database: Path,
-        *,
+        self, coordinator: DeliveryCustodyCoordinator, database: Path, *,
         timeout: float = DELIVERY_CUSTODY_CALL_TIMEOUT_SECONDS,
     ) -> None:
         self._coordinator = coordinator
@@ -687,6 +685,8 @@ class DeliveryCustodyFacade:
         )
         assert isinstance(event, InboxPruneCompleted)
         return event.items
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+        self._bool(DiscardRetriesCommand(self._correlation("discard-retries"), owner, machine, name, display, agent_id))
 
     def prune_outbox(
         self,

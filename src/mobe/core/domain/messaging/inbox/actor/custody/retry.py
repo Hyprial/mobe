@@ -330,6 +330,10 @@ class DeliveryCustodyRetryMixin:
         outcomes = {outcome.message_id: outcome for outcome in event.outcomes}
         results: list[SubmissionResult] = list(pending.pre_results)
         for item in pending.request.items:
+            discarded = self._discarded_outcome(item, pending, event.completed_at_ms)
+            if discarded is not None:
+                results.append(discarded)
+                continue
             if item.message.message_id not in outcomes:
                 results.append(
                     self._defer_after_failure(
@@ -414,12 +418,14 @@ class DeliveryCustodyRetryMixin:
             return True
         if pending.completion_kind == "custody_retry":
             deferred = tuple(
-                self._defer_custody_after_failure(item, now)
+                self._discarded_outcome(item, pending, now)
+                or self._defer_custody_after_failure(item, now)
                 for item in pending.request.items
             )
         else:
             deferred = tuple(
-                self._defer_after_failure(
+                self._discarded_outcome(item, pending, now)
+                or self._defer_after_failure(
                     item,
                     now,
                     receipt_correlation_id=(

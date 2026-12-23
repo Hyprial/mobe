@@ -13,6 +13,7 @@ import textwrap
 from types import SimpleNamespace
 
 from mobe.core.app.application import DaemonApplication
+from mobe.core.domain.cells.kinds.agent import addressing
 from mobe.kernel import canonical_agent_uri
 from tests.daemon.routing.failloud.conftest import name_uri
 
@@ -56,6 +57,46 @@ def test_switch_on_claims_no_name_uri_of_a_live_agent(flipped) -> None:
 
     assert claimed(name_uri("worker")) is False
     assert claimed(name_uri("builder")) is False
+
+
+def test_delivery_claim_lookup_preserves_verdicts(flipped, monkeypatch) -> None:
+    worker = flipped.agents.rename("worker", "builder")
+    claimed = flipped._local_recipient_claimed
+    unknown_id = name_uri("a.aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    for target, expected in (
+        (worker.uri, True),
+        (name_uri(worker.actor), False),
+        (name_uri(worker.display_name), False),
+        (worker.display_name, True),
+        (canonical_agent_uri("someone", worker.machine, worker.agent_id), True),
+        (canonical_agent_uri(worker.owner, "far-node", worker.agent_id), True),
+        (unknown_id, False),
+        (name_uri("pac-expansion"), True),
+    ):
+        assert claimed(target) is expected, target
+
+    with monkeypatch.context() as patch:
+        patch.setattr(addressing, "ID_FORM_MINTING", False)
+        assert claimed(unknown_id) is True
+
+    def unavailable(*_):
+        raise RuntimeError("registry unavailable")
+
+    view = type(flipped.agents)
+    monkeypatch.setattr(view, "list", unavailable)
+    monkeypatch.setattr(view, "get", unavailable)
+    assert claimed(unknown_id) is True
+
+
+def test_delivery_claim_does_not_list_agents(flipped, monkeypatch) -> None:
+    worker = flipped.agents.require("worker")
+    calls = []
+    view = type(flipped.agents)
+    read, list_agents = view.get, view.list
+    monkeypatch.setattr(view, "get", lambda self, key: (calls.append(key), read(self, key))[1])
+    monkeypatch.setattr(view, "list", lambda self: (calls.append("list"), list_agents(self))[1])
+    assert flipped._local_recipient_claimed(worker.uri) is True
+    assert calls == [worker.uri]
 
 
 def _calls(function, name: str) -> list[ast.Call]:
