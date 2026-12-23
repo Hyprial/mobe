@@ -310,6 +310,12 @@ class StateSpaces:
             raise OrgFsError(refused[0], dict(refused[1]))
         raise OrgFsError("unknown-space", {"spaceId": space_id})
 
+    def _readable_space(self, space_id: str) -> _Space:
+        """Projection space, refused while broken; membership and metadata keep using ``_space``."""
+        space = self._space(space_id)
+        self._registry(space_id)
+        return space
+
     def _raise_space_refusal(self, space_id: str, *, code: str | None = None) -> None:
         with self._lock:
             refused = self._refused_spaces.get(space_id)

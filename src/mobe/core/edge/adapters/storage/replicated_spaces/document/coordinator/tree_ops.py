@@ -520,7 +520,7 @@ class StateTreeOps:
     def change_cursor(self, space_id: str) -> str:
         """An opaque ``changes_since`` cursor for the events seen so far."""
 
-        self._space(space_id)
+        self._readable_space(space_id)
         with self._lock:
             count = len(self._events.get(space_id, ()))
         return f"{CURSOR_PREFIX}{self._process_token}:{count}"
@@ -543,7 +543,7 @@ class StateTreeOps:
     ) -> tuple[ChangeEvent, ...]:
         """The polling watch projection after a cursor or a version (design §9 R2)."""
 
-        self._space(space_id)
+        self._readable_space(space_id)
         with self._lock:
             events = tuple(self._events.get(space_id, ()))
         start = self._cursor_start(events, since_version) if since_version is not None else 0

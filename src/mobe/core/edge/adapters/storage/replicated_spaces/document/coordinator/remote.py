@@ -277,8 +277,10 @@ class StateRemote:
             except BaseException as exc:
                 del self._effect_context.pending[staged:]
                 if last:
-                    raise
+                    registry.suspect = True
                 self._log_after_commit(space, "projection", exc)
+                if last:
+                    raise
                 self._require_rebuild(space, registry)
         return Accepted() if failure is None else Pending("dependency")
 
