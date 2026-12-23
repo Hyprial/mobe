@@ -107,7 +107,10 @@ def _run_ps51_steps(
                 )
         script_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         res = wr._safe_run_cmd([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_path)], env=_normal_user_ps_env(env), timeout=timeout)
-        rc_doc = ap._read_json_file(rc_path)
+        try:
+            rc_doc = json.loads(rc_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            rc_doc = None
         cim_raw: list[Any] = []
         if cim_after_step_index is not None and cim_path.is_file():
             try:
