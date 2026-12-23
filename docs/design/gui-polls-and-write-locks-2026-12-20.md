@@ -534,7 +534,7 @@
   - `tests/daemon/golden/snapshots/*` 的声明快照与摘要。
 - **边界：**
   - 新的回调端口放在被调方所在层的 `ports`，由 `core/app` 组合根注入；
-  - `scripts/ci/module-boundary-baseline.json` 与 `scripts/ci/application-port-baseline.json` 只能剪除，不能新增行。
+  - `scripts/ci/module-boundary-baseline.json` 只能剪除，不能新增行；应用端口门禁 `scripts/ci/check_application_port.py` 不允许任何违规。
 - **测试：**
   - GUI 解码器接受恰好四字段的 `agents`，拒绝五字段；
   - request_http 逐帧 schema 校验接受 `agents`；
