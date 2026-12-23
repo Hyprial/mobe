@@ -412,7 +412,7 @@ def test_permanent_file_removal_keeps_the_other_space_serving(
     assert json.loads(_block_reply(member, space, digest))["code"] == "unknown-blob"
 
 
-def test_block_lookup_pins_todays_projection_after_two_failures(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_block_lookup_uses_the_rebuilt_projection_after_two_failures(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
     member, space, _local, digest = _catalog_blob(peers)
     owner = peers.nodes[0]
     peers.disconnect(owner)
@@ -438,14 +438,20 @@ def test_block_lookup_pins_todays_projection_after_two_failures(peers: Peers, mo
 
     registry = member.fs._registry(space)
     assert not registry.suspect and not registry.broken
-    assert registry.tree.row(member.fs.stat(space, "image.bin").node_id) is None
-    assert registry.doc_index is not None and registry.doc_index.has_blob(digest)
+    with pytest.raises(OrgFsError) as removed_lookup:
+        member.fs.stat(space, "image.bin")
+    assert removed_lookup.value.code == "unknown-doc"
+    assert registry.doc_index is None or not registry.doc_index.has_blob(digest)
     assert member.runtime is not None and member.runtime.blobs.references(space, digest) == ()
-    from_bound_index = _block_reply(member, space, digest)
+
+    def unexpected_read(_request: object) -> bytes:
+        pytest.fail("a block without a reference should not be read")
+
+    monkeypatch.setattr(member.runtime.blobs, "get_chunk", unexpected_read)
+    from_bound_index = json.loads(_block_reply(member, space, digest))["code"]
     registry.doc_index = None
-    from_strict_lookup = _block_reply(member, space, digest)
-    assert from_bound_index == from_strict_lookup
-    assert assemble(digest, [from_strict_lookup]) == PAYLOAD
+    from_strict_lookup = json.loads(_block_reply(member, space, digest))["code"]
+    assert from_bound_index == from_strict_lookup == "unknown-blob"
 
 
 def test_many_chunks_reuse_the_catalog_index(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
