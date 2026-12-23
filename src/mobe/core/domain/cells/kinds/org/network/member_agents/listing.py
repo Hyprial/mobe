@@ -7,11 +7,18 @@ from typing import Any
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.domain.cells.kinds.org.network.ipc import _org_actors
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from mobe.core.runtime.ports import StorageError
 from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri
 
-from . import chat_directory_for_app
+from . import _chat_directory_for_listing as chat_directory_for_app
 from .exclusions import OrgAgentExclusionStore
+
+
+def _directory_unavailable() -> DaemonRequestError:
+    return DaemonRequestError(
+        ipc_errors.SERVICE_UNAVAILABLE, "The Agent directory is unavailable. Try again.", {"retryable": True},
+    )
 
 
 def _local_agent(app: Any, name: str) -> Any:
@@ -19,8 +26,13 @@ def _local_agent(app: Any, name: str) -> Any:
     if agent is not None and (agent.owner, agent.machine) == (app.owner, app.node_id):
         return agent
 
+    try:
+        directory = chat_directory_for_app(app)
+    except (DaemonRequestError, StorageError, RuntimeError, OSError, ValueError) as error:
+        raise _directory_unavailable() from error
+
     devices: set[str] = set()
-    for row in chat_directory_for_app(app)["targets"]:
+    for row in directory["targets"]:
         uri = row["targetUri"]
         address = parse_agent_uri(uri)
         if address is None:
@@ -29,6 +41,8 @@ def _local_agent(app: Any, name: str) -> Any:
         if owner == app.owner and device != app.node_id and name in (uri, row["agentId"], row["displayName"]):
             devices.add(device)
     if not devices:
+        if "unavailable" in directory.get("orgDirectoryStatus", {}).values():
+            raise _directory_unavailable()
         raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, f"Agent {name!r} was not found.")
     device = next(iter(devices)) if len(devices) == 1 else None
     message = (
@@ -40,11 +54,15 @@ def _local_agent(app: Any, name: str) -> Any:
     )
 
 
+def _org_label(org: dict[str, Any]) -> str:
+    return org.get("name") or org["org"]
+
+
 def _select(rows: list[dict[str, Any]], selector: str) -> dict[str, Any]:
     by_space_id = next((row for row in rows if row["spaceId"] == selector), None)
     if by_space_id is not None:
         return by_space_id
-    matches = [row for row in rows if row.get("name") == selector]
+    matches = [row for row in rows if _org_label(row) == selector]
     if len(matches) > 1:
         candidates = sorted(row["spaceId"] for row in matches)
         raise DaemonRequestError(
@@ -58,7 +76,7 @@ def _select(rows: list[dict[str, Any]], selector: str) -> dict[str, Any]:
 
 
 def _row(org: dict[str, Any], listed: bool) -> dict[str, Any]:
-    return {"org": org.get("name") or org["org"], "spaceId": org["spaceId"], "listed": listed}
+    return {"org": _org_label(org), "spaceId": org["spaceId"], "listed": listed}
 
 
 def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
@@ -78,7 +96,7 @@ def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | Non
             raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Carried Agent settings are awaiting adoption.")
         active = for_app(app, repair_current=False).active
         rows = [row for row in active.values() if row.get("role") is not None]
-        rows.sort(key=lambda row: (row.get("name") or row["org"], row["spaceId"]))
+        rows.sort(key=lambda row: (_org_label(row), row["spaceId"]))
         if listed is None:
             return {"agentId": agent.agent_id, "orgs": _read(app, rows, store, agent.agent_id)}
         org = _select(rows, selector)

@@ -9,7 +9,9 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.cell_actor import close_org_cell_actors
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
-from mobe.core.domain.cells.kinds.org.network import ipc
+from mobe.core.domain.cells.kinds.org.network import ipc, member_agents
+from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     TRANSFER_EXCLUSIONS_RELPATH,
@@ -154,9 +156,97 @@ def test_unjoined_or_ambiguous_org_is_refused_without_writes(listing, action):
     assert call(action, org=ALPHA)["spaceId"] == ALPHA
 
 
-def test_local_agent_wins_over_a_remote_namesake(listing, monkeypatch):
-    from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
+def test_nameless_organization_uses_its_displayed_slug_as_a_selector(listing):
+    _, join, call, store = listing
+    slug = f"group-{ALPHA}"
+    join(ALPHA, None)
+    assert call("list")["orgs"] == [{"org": slug, "spaceId": ALPHA, "listed": True}]
+    assert call("remove", org=slug)["spaceId"] == ALPHA
+    assert store.excluded_spaces(AGENT_A) == {ALPHA}
+    assert call("add", org=slug)["changed"] is True
 
+    join(BETA, slug)
+    saved = store.path.read_bytes()
+    with pytest.raises(DaemonRequestError) as ambiguous:
+        call("remove", org=slug)
+    assert (ambiguous.value.code, ambiguous.value.data) == ("INVALID_ARGUMENT", {"candidates": [ALPHA, BETA]})
+    assert store.path.read_bytes() == saved
+    assert call("remove", org=ALPHA)["spaceId"] == ALPHA
+
+
+@pytest.mark.parametrize("action", ["list", "remove", "add"])
+@pytest.mark.parametrize("failure", ["runtime", "membership", "unavailable", "oserror"])
+def test_missing_local_agent_reports_directory_failure_without_leaking_details(listing, monkeypatch, action, failure):
+    app, join, call, store = listing
+    join(ALPHA, "Alpha")
+    store.exclude(AGENT_B, ALPHA)
+    saved = store.path.read_bytes()
+    if failure == "runtime":
+        def unavailable_runtime():
+            raise OrgFsError("unavailable", {"message": "private owner and device"})
+
+        monkeypatch.setattr(app, "_require_orgfs_runtime", unavailable_runtime)
+    elif failure == "membership":
+        def unavailable_membership(_app, _params):
+            raise DaemonRequestError("SERVICE_UNAVAILABLE", "private owner and device")
+
+        monkeypatch.setattr(ipc, "ipc_org_list", unavailable_membership)
+    elif failure == "unavailable":
+        monkeypatch.setattr(listing_service, "chat_directory_for_app", lambda _app: {
+            "targets": [], "orgDirectoryStatus": {f"group-{ALPHA}": "unavailable"},
+        })
+    else:
+        def unreadable_directory(_app):
+            raise OSError("private owner and device")
+
+        monkeypatch.setattr(listing_service, "chat_directory_for_app", unreadable_directory)
+    with pytest.raises(DaemonRequestError) as refused:
+        call(action, "missing", None if action == "list" else ALPHA)
+    assert (refused.value.code, refused.value.data) == ("SERVICE_UNAVAILABLE", {"retryable": True})
+    assert "private owner and device" not in str(refused.value)
+    assert store.path.read_bytes() == saved
+
+
+def test_missing_local_agent_without_memberships_does_not_require_a_directory(listing, monkeypatch):
+    app, _, call, _ = listing
+
+    def unexpected_directory_read():
+        pytest.fail("no joined organizations need a directory read")
+
+    monkeypatch.setattr(app, "_require_orgfs_runtime", unexpected_directory_read)
+    with pytest.raises(DaemonRequestError) as refused:
+        call("list", "missing")
+    assert (refused.value.code, refused.value.data) == ("AGENT_NOT_FOUND", None)
+
+
+def test_remote_agent_match_survives_another_organizations_io_error(listing, monkeypatch):
+    app, join, call, _ = listing
+    join(ALPHA, "Alpha")
+    join(BETA, "Beta")
+    runtime = app._require_orgfs_runtime()
+    facade = runtime.facade
+    facade.active_users.add(OWNER)
+    remote = f"agent:{OWNER}:other-device:{AGENT_B}"
+    monkeypatch.setattr(member_agents, "devices_for_app", lambda _app, _org: [
+        SimpleNamespace(owner=OWNER, device_id="other-device"),
+    ])
+
+    def inventories(_directory, space, _members):
+        if space.space_id == ALPHA:
+            raise OSError("the first organization cannot be read")
+        return {(OWNER, "other-device"): [{
+            "agentId": AGENT_B, "agent": remote, "name": "remote", "owner": OWNER, "deviceId": "other-device",
+        }]}, False
+
+    monkeypatch.setattr(member_agents.MemberAgentDirectory, "_inventories", inventories)
+    with pytest.raises(DaemonRequestError) as found:
+        call("list", "remote")
+    assert (found.value.code, found.value.data) == ("AGENT_NOT_ON_THIS_DEVICE", {"deviceName": "other-device"})
+    with pytest.raises(OSError):
+        member_agents.chat_directory_for_app(app)
+
+
+def test_local_agent_wins_over_a_remote_namesake(listing, monkeypatch):
     _, join, call, store = listing
     join(ALPHA, "Alpha")
     monkeypatch.setattr(listing_service, "chat_directory_for_app", lambda _app: {

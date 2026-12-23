@@ -661,9 +661,10 @@ class _ForwardingOpsMixin:
     def _publish_org_directory_if_address_changed(self) -> None:
         """Refresh directory address and per-server client-key projections.
 
-        When the sidecar's address appears or rotates, or a listing setting
-        changes, publish without waiting for the regular key refresh interval.
-        Failed updates are retried on maintenance ticks.
+        Retry a new sidecar address on every maintenance tick until published.
+        A saved listing change also publishes immediately and gets one quick
+        retry on failure, then follows the regular 10-second interval. An
+        unpublished address takes priority when both are pending.
         """
 
         try:
@@ -676,21 +677,33 @@ class _ForwardingOpsMixin:
         now = time.monotonic()
         address_changed = digest != getattr(self, "_org_directory_address_digest", None)
         refresh_pending = self._org_inventory_refresh_pending
-        last = getattr(self, "_org_directory_keys_checked_at", None)
+        listing_refresh = refresh_pending.is_set()
+        quick_retry = getattr(self, "_org_inventory_quick_retry", False)
+        listing_attempted_at = getattr(self, "_org_inventory_retry_attempted_at", None)
+        last = listing_attempted_at
+        if last is None:
+            last = getattr(self, "_org_directory_keys_checked_at", None)
         if (
             not address_changed
-            and not refresh_pending.is_set()
+            and not listing_refresh
+            and not quick_retry
             and last is not None
             and now - last < _ORG_KEY_PUBLICATION_INTERVAL_SECONDS
         ):
             return
         from mobe.core.domain.cells.kinds.org.network import publish_self_for_app
 
-        refresh_pending.clear()
+        if listing_refresh:
+            refresh_pending.clear()
+        if listing_refresh or listing_attempted_at is not None:
+            self._org_inventory_retry_attempted_at = now
+        self._org_inventory_quick_retry = listing_refresh
         outcome = publish_self_for_app(self)
         self._org_directory_keys_checked_at = now
         if not outcome.get("skipped") and not outcome.get("errors"):
             self._org_directory_address_digest = digest
+            self._org_inventory_quick_retry = False
+            self._org_inventory_retry_attempted_at = None
 
     def _redial_forwarding(self, current: tuple[str, ...]) -> None:
         """Rebuild the session to dial ``current`` when it names a new endpoint.
