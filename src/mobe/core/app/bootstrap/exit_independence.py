@@ -167,10 +167,12 @@ def exit_guards_wanted(application: object) -> bool:
     )
 
 
-def release_exit_guards_for_logout(application: object) -> None:
+def release_exit_guards_for_logout(application: object, *, owned: bool | None = None) -> None:
     """After a pure logout returned control to the loop, stop the timers that would hit the next phase."""
 
-    if process_exit_owned(application) or not exit_guards_wanted(application):
+    if owned is None:
+        owned = process_exit_owned(application)
+    if owned or not exit_guards_wanted(application):
         return
     cancel = getattr(application, "_exit_backstop_cancel", None)
     if cancel is not None:

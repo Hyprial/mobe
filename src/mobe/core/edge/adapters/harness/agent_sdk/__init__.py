@@ -330,6 +330,16 @@ def _startup_stderr_tail(raw: bytes) -> str:
     )
 
 
+class _SdkCreationObserverError(RuntimeError):
+    """Carry a failed creation observer through the SDK readiness thread."""
+
+    permanent_start_failure = True
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
 class IsolatedAgentSdkClient:
     """Agent SDK client facade backed by a dependency-isolated worker process."""
 
@@ -347,6 +357,7 @@ class IsolatedAgentSdkClient:
         resume: str | None = None,
         last_session_id: str | None = None,
         on_session_established: Callable[[str], None] | None = None,
+        on_created: Callable[[], None] | None = None,
         process_group: OwnedProcessGroup | None = None,
         complete_launch: "ChildEnvironmentLaunch | None" = None,
         runtime_launch_custody: (
@@ -360,6 +371,7 @@ class IsolatedAgentSdkClient:
             process_group if process_group is not None else _sdk_process_group()
         )
         self._on_session_established = on_session_established
+        self._on_created = on_created
         self._last_session_id = last_session_id
         sdk_cache = (
             worker_channel.mobe_home / "state" / "xdg" / "cache" / "uv"
@@ -503,10 +515,20 @@ class IsolatedAgentSdkClient:
                 logger=self._logger,
                 stage="worker-spawn",
             )
-        if self._process_group is not None and (
-            job_owned or self._process.returncode is None
-        ):
-            self._process_group.register(self._process.pid)
+            if self._process_group is not None and (
+                job_owned or self._process.returncode is None
+            ):
+                self._process_group.register(self._process.pid)
+            try:
+                if self._on_created is not None:
+                    self._on_created()
+            except BaseException as error:
+                try:
+                    await self._close_process()
+                except BaseException as stop_error:
+                    original = error.error if isinstance(error, _SdkCreationObserverError) else error
+                    original.add_note(f"Could not stop the SDK worker after observation failed: {stop_error}")
+                raise
         self._expected_stop = False
         self._exit_logged = False
         if self._logger is not None:
@@ -753,6 +775,7 @@ def create_claude_sdk_client(
     resume: str | None = None,
     last_session_id: str | None = None,
     on_session_established: Callable[[str], None] | None = None,
+    on_created: Callable[[], None] | None = None,
     process_group: OwnedProcessGroup | None = None,
     complete_launch: "ChildEnvironmentLaunch | None" = None,
     runtime_launch_custody: (
@@ -773,6 +796,7 @@ def create_claude_sdk_client(
         resume=resume,
         last_session_id=last_session_id,
         on_session_established=on_session_established,
+        on_created=on_created,
         process_group=process_group,
         complete_launch=complete_launch,
         runtime_launch_custody=runtime_launch_custody,
@@ -799,6 +823,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         ) = None,
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
+        on_created: Callable[[Any], None] | None = None,
     ) -> None:
         if spec.harness != "claude" or not spec.headless:
             raise ValueError("Claude Agent SDK requires a managed headless spec")
@@ -809,6 +834,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._env = env
         self._complete_launch = complete_launch
         self._runtime_launch_custody = runtime_launch_custody
+        self._on_created = on_created
         _validated_claude_launch_environment(
             spec,
             env=env,
@@ -879,6 +905,18 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._session_id = session_id
         self._established = True
 
+    @property
+    def creation_observer_error(self) -> BaseException | None:
+        error = self.last_failure
+        return error.error if isinstance(error, _SdkCreationObserverError) else None
+
+    def _observe_worker_creation(self) -> None:
+        if self._on_created is not None:
+            try:
+                self._on_created(self)
+            except BaseException as error:
+                raise _SdkCreationObserverError(error) from error
+
     def _build_client(self) -> AgentSdkClient:
         return create_claude_sdk_client(
             self.spec,
@@ -888,6 +926,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             resume=self._session_id if self._established else None,
             last_session_id=self._last_session_id,
             on_session_established=self._session_established,
+            on_created=self._observe_worker_creation if self._on_created is not None else None,
             process_group=self._process_group,
             complete_launch=self._complete_launch,
             runtime_launch_custody=self._runtime_launch_custody,
