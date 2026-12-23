@@ -221,12 +221,16 @@ def test_a_running_unit_with_another_entry_of_this_installation_is_not_kept(
 def test_service_install_records_absolute_uv_path_in_unit(
     tmp_path: Path, platform: str
 ) -> None:
+    uv_real = tmp_path / "toolcache" / "uv-real" / "uv"
+    uv_real.parent.mkdir(parents=True)
+    uv_real.write_text("#!/bin/sh\n", encoding="utf-8")
+    uv_real.chmod(0o755)
     uv_bin = tmp_path / "toolcache" / "uv" / "uv"
     uv_bin.parent.mkdir(parents=True)
-    uv_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    uv_bin.chmod(0o755)
+    uv_bin.symlink_to(uv_real)
     detected = ServiceConfig.detect_uv_path({"PATH": str(uv_bin.parent)})
-    assert detected == str(uv_bin.resolve())
+    assert detected == str(uv_bin)
+    assert detected != str(uv_real)
 
     supervisor = Supervisor(platform)
     manager = ServiceManager(

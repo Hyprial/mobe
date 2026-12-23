@@ -60,6 +60,7 @@ from .installation import (  # noqa: F401
     auto_upgrade_enabled,
     current_install_kind,
     explicit_auto_upgrade,
+    find_uv,
     installation_kind,
     installation_origin,
     locate_uv,

@@ -378,6 +378,8 @@ def test_human_status_on_the_platform_path_is_the_summary_not_a_dict(
 def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    import mobe.cli.commands.daemon.service as service_module
+
     _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
     last_run = {
@@ -391,14 +393,14 @@ def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     )
     hint_line = "               uv was not found; run: mobe daemon service install --yes"
 
-    monkeypatch.setattr(_cli_owner_1, "_daemon_service_installed", lambda: True)
+    monkeypatch.setattr(service_module, "installed_supervisor", lambda: (object(), object()))
     human_installed = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
     assert human_installed.exit_code == 0, human_installed.output
     assert "failed: UPGRADE_UV_NOT_FOUND:" in human_installed.output
     assert hint_line in human_installed.output.splitlines()
     assert len(hint_line) <= 80
 
-    monkeypatch.setattr(_cli_owner_1, "_daemon_service_installed", lambda: False)
+    monkeypatch.setattr(service_module, "installed_supervisor", lambda: None)
     human_unsupervised = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
     assert human_unsupervised.exit_code == 0, human_unsupervised.output
     assert "failed: UPGRADE_UV_NOT_FOUND:" in human_unsupervised.output
@@ -410,6 +412,23 @@ def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     assert payload["lastRun"]["ok"] is False
     assert payload["lastRun"]["code"] == "UPGRADE_UV_NOT_FOUND"
     assert "uv was not found" in payload["lastRun"]["error"]
+
+
+def test_upgrade_status_skips_service_check_when_last_run_is_not_uv_not_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mobe.cli.commands.daemon.service as service_module
+
+    _platform_home(monkeypatch, tmp_path, daemon=_NEW_DAEMON)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+
+    def must_not_query() -> None:
+        raise AssertionError("installed_supervisor must not run for ordinary status")
+
+    monkeypatch.setattr(service_module, "installed_supervisor", must_not_query)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert result.exit_code == 0, result.output
+    assert "mobe daemon service install" not in result.output
 
 
 def test_upgrade_status_on_unsupported_service_platform_succeeds_without_hint(

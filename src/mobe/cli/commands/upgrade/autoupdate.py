@@ -97,12 +97,7 @@ def autoupdate_status(
         }
 
     def operation() -> CliResult:
-        return CliResult(
-            collect(),
-            render=lambda data: _render_autoupdate_status(
-                data, service_installed=_daemon_service_installed()
-            ),
-        )
+        return CliResult(collect(), render=_render_status_for_cli)
 
     services.runtime.execute(operation, json_output=json_output, ensure_daemon=False)
 
@@ -215,15 +210,20 @@ def _local_minute(value: object) -> str:
 
 
 def _daemon_service_installed() -> bool:
-    from mobe.cli.commands.daemon.service import (
-        ServicePlatformUnsupported,
-        _service_manager,
-    )
+    from mobe.cli.commands.daemon.service import installed_supervisor
 
-    try:
-        return _service_manager().unit_path.is_file()
-    except (ServicePlatformUnsupported, OSError):
-        return False
+    return installed_supervisor() is not None
+
+
+def _render_status_for_cli(status: JsonObject) -> str:
+    last = status.get("lastRun")
+    needs_service_check = (
+        isinstance(last, dict)
+        and last.get("ok") is not True
+        and last.get("code") == "UPGRADE_UV_NOT_FOUND"
+    )
+    service_installed = _daemon_service_installed() if needs_service_check else False
+    return _render_autoupdate_status(status, service_installed=service_installed)
 
 
 def _render_autoupdate_status(

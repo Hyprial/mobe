@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
+from mobe.core.app.updates import find_uv
+
 
 LAUNCHD_LABEL = "com.hyprial.mobe.daemon"
 DEFAULT_SYSTEMD_UNIT = "mobe.service"
@@ -146,16 +148,5 @@ class ServiceConfig:
     ) -> str | None:
         """Absolute path of ``uv`` visible at service install time, or None."""
 
-        source = os.environ if environ is None else environ
-        install_dir = source.get("UV_INSTALL_DIR") or str(Path.home() / ".local" / "bin")
-        directories = [*source.get("PATH", "").split(os.pathsep), install_dir]
-        for directory in directories:
-            if not directory:
-                continue
-            candidate = Path(directory) / "uv"
-            try:
-                if candidate.is_file() and os.access(candidate, os.X_OK):
-                    return os.path.abspath(candidate)
-            except OSError:
-                continue
-        return None
+        found = find_uv(environ, include_service_record=False)
+        return os.path.abspath(found) if found else None

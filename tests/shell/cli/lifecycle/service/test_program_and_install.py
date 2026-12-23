@@ -188,7 +188,11 @@ def launchd_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, venvs: dict
     commands = []
 
     def manager(console):
-        monkeypatch.setattr(service_module.shutil, "which", lambda _: str(script) if console else None)
+        monkeypatch.setattr(
+            service_module.shutil,
+            "which",
+            lambda name, **_kwargs: str(script) if (name == "mobe" and console) else None,
+        )
         instance = service_module._service_manager()
 
         def run(command, *, timeout=None):
