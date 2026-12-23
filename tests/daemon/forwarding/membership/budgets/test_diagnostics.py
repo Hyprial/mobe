@@ -43,6 +43,14 @@ def response_error(data, code):
     return caught.value
 
 
+@pytest.mark.parametrize(("code", "cause"), [
+    ("FORWARD_PROTOCOL", "remote-error"), ("AUTHORITY_UNREACHABLE", None),
+])
+def test_a_membership_refusal_without_a_specific_code_is_marked_remote(code, cause):
+    error = response_error(None, code)
+    assert (error.code, error.cause) == (code, cause)
+
+
 def domain_data(code):
     return {"operation": "invite-redeem", "leg": "invite-redeem", "budgetSeconds": 65} if code == "MEMBERSHIP_SIDECAR_TIMEOUT" else {}
 

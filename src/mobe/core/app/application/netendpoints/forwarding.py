@@ -211,7 +211,7 @@ class _ForwardingOpsMixin:
         except ForwardingSidecarError:
             raise
         except _AdmitFailure as error:
-            raise ForwardingSidecarError("Unverified DM roster.", code=error.code) from error
+            raise ForwardingSidecarError("Unverified DM roster.", code=error.code, cause="roster-unverified") from error
         except Exception as error:
             raise ForwardingSidecarError("DM roster unavailable.", code="AUTHORITY_UNREACHABLE") from error
 
@@ -936,6 +936,7 @@ class _ForwardingOpsMixin:
             raise ForwardingSidecarError(
                 f"forwarding detach failed: {waiter.detail}",
                 code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+                cause="reconcile-failed",
             )
         return waiter.result
 
@@ -963,5 +964,6 @@ class _ForwardingOpsMixin:
             raise ForwardingSidecarError(
                 f"forwarding reconcile for {reason} failed: {waiter.detail}",
                 code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+                cause="reconcile-failed",
                 details=None if waiter.code else {"reason": reason},
             )
