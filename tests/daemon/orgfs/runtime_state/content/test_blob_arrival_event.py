@@ -95,12 +95,24 @@ def _catalog_blob(peers: Peers, payload: bytes = PAYLOAD) -> tuple[Peer, str, st
     return member, space, local, digest
 
 
-def _block_reply(
+def _first_reply(
     peer: Peer, space: str, digest: str, *, offset: int = 0, author: str = MEMBER,
 ) -> bytes:
     assert peer.runtime is not None
     request = encode_request(space, digest, offset, requester_node="node-reader", requester_author=author)
     return peer.runtime._node_queries._answer_blob("", request, True)  # noqa: SLF001
+
+
+def _block_reply(
+    peer: Peer, space: str, digest: str, *, offset: int = 0, author: str = MEMBER,
+) -> bytes:
+    """The answer after asking again on ``busy``, as a requester does."""
+    deadline = time.monotonic() + 5.0
+    while True:
+        reply = _first_reply(peer, space, digest, offset=offset, author=author)
+        if json.loads(reply).get("code") != "busy" or time.monotonic() >= deadline:
+            return reply
+        time.sleep(0.01)
 
 
 @pytest.mark.parametrize("second_read", ["ledger", "catalog", "ledger-again"])
@@ -144,7 +156,7 @@ def test_block_request_during_reference_transition(peers, monkeypatch, second_re
     def answer():
         nonlocal reader
         reader = get_ident()
-        return _block_reply(member, space, digest)
+        return _first_reply(member, space, digest)
 
     monkeypatch.setattr(store, "get_referenced_chunk", observe)
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -215,7 +227,7 @@ def test_block_node_lookup_defers_while_another_space_is_creating(peers, monkeyp
     def answer():
         nonlocal reader
         reader = get_ident()
-        return _block_reply(member, space, digest)
+        return _first_reply(member, space, digest)
 
     monkeypatch.setattr(facade, "_store_factory", paused_open)
     if cutpoint == "before-space-lock":
@@ -260,7 +272,7 @@ def test_a_block_lookup_returns_busy_when_the_space_lock_is_held(peers: Peers) -
     member.fs._registry(space).doc_index = None
     lock = member.fs._space_lock(space)
     with ThreadPoolExecutor(max_workers=1) as worker, lock:
-        reply = worker.submit(_block_reply, member, space, digest).result(timeout=3)
+        reply = worker.submit(_first_reply, member, space, digest).result(timeout=3)
         assert json.loads(reply)["code"] == "busy"
         other = worker.submit(_block_reply, member, local, digest).result(timeout=3)
         assert assemble(digest, [other]) == PAYLOAD
@@ -373,7 +385,7 @@ def test_a_missing_local_block_requires_a_locked_recheck(peers: Peers, monkeypat
 
     monkeypatch.setattr(member.runtime.blobs, "get_chunk", missing)
     with ThreadPoolExecutor(max_workers=1) as worker, member.fs._space_lock(space):
-        reply = worker.submit(_block_reply, member, space, digest).result(timeout=3)
+        reply = worker.submit(_first_reply, member, space, digest).result(timeout=3)
         assert reads.is_set()
         assert json.loads(reply)["code"] == "busy"
     assert json.loads(_block_reply(member, space, digest))["code"] == "unknown-blob"
