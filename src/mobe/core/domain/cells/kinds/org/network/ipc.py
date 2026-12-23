@@ -408,6 +408,13 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
+def _join_with_errors(app: Any, link: str, *, declared_errors: tuple[MethodError, ...]) -> dict:
+    try:
+        return _join_and_settle(app, link)
+    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
+        raise _translate(error, declared_errors=declared_errors) from error
+
+
 def ipc_checked_invite(app, params, *, confirm):
     from .preview.session import _invalid, _unavailable, preview, take
 
@@ -462,10 +469,7 @@ def ipc_org_join(
         return port.accept_invitation(
             link, deadline_seconds=deadline_seconds, declared_errors=declared_errors,
         )
-    try:
-        return _join_and_settle(app, link)
-    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error, declared_errors=declared_errors) from error
+    return _join_with_errors(app, link, declared_errors=declared_errors)
 
 
 def ipc_org_leave(app: Any, params: JsonObject) -> dict:

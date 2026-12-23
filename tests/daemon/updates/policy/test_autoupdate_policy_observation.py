@@ -96,7 +96,7 @@ def test_timed_out_policy_read_releases_credit_after_effect_refusal(tmp_path, mo
         assert release.wait(3)
         return AdmissionResult.OVERLOADED
 
-    monkeypatch.setattr(actor._effects, "submit", held_refusal)
+    monkeypatch.setattr(actor._policy_effects, "submit", held_refusal)
     try:
         with pytest.raises(TimeoutError, match="accepted auto-update policy read"):
             actor._auto_upgrade_enabled(timeout=0.1)

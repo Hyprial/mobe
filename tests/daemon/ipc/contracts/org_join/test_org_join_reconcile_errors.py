@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
+from mobe.core.domain.cells.kinds.org.network.request.operations import join_approved_request
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC, ORG_REQUEST_SPEC
@@ -65,6 +66,7 @@ def test_the_redial_error_passes_the_declared_error_check(
 _METRICS = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 500}
 
 
+@pytest.mark.parametrize("approved", [False, True], ids=["public-join", "approved-request"])
 @pytest.mark.parametrize(
     ("code", "public"),
     [
@@ -77,7 +79,7 @@ _METRICS = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 5
         (ipc_errors.INVALID_ARGUMENT, None),
     ],
 )
-def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, code, public) -> None:
+def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, code, public, approved) -> None:
     from mobe.core.domain.cells.kinds.org.network import ipc
 
     details = {**(public or {}), **_METRICS, "supplier": "node-a", "message": "join refused"}
@@ -86,8 +88,12 @@ def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, c
         raise OrgFsError(code, details)
 
     monkeypatch.setattr(ipc, "_join_and_settle", refuse)
+    app, link = SimpleNamespace(), "mobe://join/example"
     with pytest.raises(DaemonRequestError) as caught:
-        METHOD_REGISTRY.invoke(SimpleNamespace(), "org.join", {"link": "mobe://join/example"})
+        if approved:
+            join_approved_request(app, link, declared_errors=ORG_REQUEST_SPEC.errors)
+        else:
+            METHOD_REGISTRY.invoke(app, "org.join", {"link": link})
 
     assert (caught.value.code, caught.value.data) == (code, public)
     assert "join refused" in str(caught.value)
