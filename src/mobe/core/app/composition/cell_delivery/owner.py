@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.app.user_key.ipc import signer_for
@@ -26,9 +29,13 @@ from mobe.identity import read_device_record, read_login_generation
 from mobe.kernel import ipc_errors, subject_cell_id
 
 
-def local_signing_identity(app):
+_GROUP_ENTRY_PREFIX = b"mobe-group-entry-v1\0"
+_GROUP_ENTRY_LOCK_SECONDS = 0.25
+
+
+def local_signing_identity(app, *, lock_timeout: float = 15.0):
     device = read_device_record(app.mobe_home)
-    record = signer_for(app).store.load_for_signing()
+    record = signer_for(app).store.load_for_signing(lock_timeout=lock_timeout)
     if (
         device is None
         or device.owner != app.owner
@@ -42,6 +49,21 @@ def local_signing_identity(app):
         record.public_key,
         record.private_key,
     )
+
+
+def sign_group_entry(app, header: bytes) -> tuple[str, str]:
+    """Sign one group entry header; return this device's public key and the signature.
+
+    The purpose prefix is added here and cannot be chosen, so the signature is
+    worthless for any other record. The private key stays inside this call.
+    ``UserKey.Busy`` means the key file is locked: try again later. Never call
+    this inside an actor turn; it may wait for that lock.
+    """
+    if not isinstance(header, bytes) or not header:
+        raise TypeError("a group entry header must be non-empty bytes")
+    _, (_, public, private) = local_signing_identity(app, lock_timeout=_GROUP_ENTRY_LOCK_SECONDS)
+    key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(private, validate=True))
+    return public, base64.b64encode(key.sign(_GROUP_ENTRY_PREFIX + header)).decode("ascii")
 
 
 def signed_local_device_event(app, identity, nomination):

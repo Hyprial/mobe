@@ -206,8 +206,8 @@ def agent_reset(
 
     Stops the agent, then clears its 默认 harness and any other harness
     choice, models, launch settings, harness args and working directory.
-    Its address, name, avatar, memory, conversations and groups are kept;
-    afterwards pick a harness again.  This is how the 主 Agent, which cannot
+    Its address, name, avatar, memory, conversations, groups and connected
+    platforms are kept; afterwards pick a harness again.  This is how the 主 Agent, which cannot
     be destroyed, returns to the unconfigured state.  The daemon shows what
     is cleared and kept before you confirm; non-interactive callers must
     pass --yes.
@@ -235,7 +235,16 @@ def agent_reset(
             f"重置 agent {name!r}？", preview=render_reset_preview(preview)
         ):
             raise services.CliError("CANCELLED", "agent reset cancelled")
-        result = services.runtime.request("agent.reset", {"operationId": operation_id})
+        try:
+            result = services.runtime.request("agent.reset", {"operationId": operation_id})
+        except services.CliError as error:
+            if error.code != codes.PREVIEW_STALE:
+                raise
+            raise services.CliError(
+                error.code,
+                "预览之后内容有变化，请重新运行命令查看并确认。重置没有完成，Agent 可能已经停止运行。",
+                error.data,
+            ) from error
         return CliResult(result, render=render_agent_reset)
 
     services.runtime.execute(operation, json_output=json_output)

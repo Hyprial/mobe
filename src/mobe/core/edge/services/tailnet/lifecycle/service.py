@@ -455,6 +455,11 @@ class TailnetService:
             deadline=deadline,
         )
 
+    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None:
+        params = {"deviceUid": device_uid, "publicKey": public_key}
+        if self._rpc.request("signing-key-set", params, deadline=deadline) != params:
+            raise ForwardingSidecarError("Invalid signing key response.", code="BAD_REQUEST")
+
     def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
         return self._rpc.request("dm-seal", params, deadline=deadline)
 

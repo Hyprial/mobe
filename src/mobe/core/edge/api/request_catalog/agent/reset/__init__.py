@@ -12,10 +12,10 @@ from __future__ import annotations
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from ..entity import translated_agent_errors
-from .specs import ERROR_CODES, EXECUTE, PREVIEW
+from .specs import ERROR_CODES, EXECUTE, PREVIEW, REFUSAL_CODES
 from ...preview import confirmation_caller as _caller
 
-_DECLARED = frozenset((*ERROR_CODES, ipc_errors.USER_AGENT_IMMUTABLE))
+_DECLARED = frozenset((*ERROR_CODES, *REFUSAL_CODES, ipc_errors.USER_AGENT_IMMUTABLE))
 
 
 def admit(app, params, *, trusted_message_origin=None):

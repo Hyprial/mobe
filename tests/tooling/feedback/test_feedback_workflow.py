@@ -3,7 +3,7 @@ import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from scripts.feedback import phase3_runner as runner, sync
 from scripts.feedback.phase3_cloud import PhaseCloud
@@ -63,7 +63,7 @@ class Workflow(unittest.TestCase):
         cloud.assert_called_once_with(check=False)
         github_plan.assert_called_once_with(cloud.return_value, check=False, phase3=True)
         phase_plan.assert_called_once_with(phase_cloud.return_value, check=False, allow_creates=False)
-        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True)
+        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True, started_at=ANY)
 
     def test_check_runs_both_read_only_plans_without_writes_enabled(self):
         with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
@@ -73,7 +73,7 @@ class Workflow(unittest.TestCase):
         cloud.assert_called_once_with(check=True)
         github_plan.assert_called_once_with(cloud.return_value, check=True, phase3=True)
         phase_plan.assert_called_once_with(phase_cloud.return_value, check=True, allow_creates=True)
-        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=False)
+        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=False, started_at=ANY)
 
 
 class PrivateReview(unittest.TestCase):

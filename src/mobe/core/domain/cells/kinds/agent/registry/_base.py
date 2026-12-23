@@ -224,6 +224,16 @@ RUNTIME_FACT_KEYS = frozenset({
 
 
 @dataclass(frozen=True, slots=True)
+class DestroyPlan:
+    agent_id: str
+    entity_token: str
+    name: str
+    registration_ids: tuple[str, ...]
+    step: str
+    last_error: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Agent:
     """The durable "who is this agent, how is it configured" record (design §3).
 
@@ -549,6 +559,14 @@ _SCHEMA = "\n".join(
     entity_token TEXT NOT NULL,
     reason TEXT NOT NULL,
     blocked_at_ms INTEGER NOT NULL
+);""",
+        """CREATE TABLE IF NOT EXISTS agent_destroy_plans (
+    agent_id TEXT PRIMARY KEY NOT NULL,
+    entity_token TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    registration_ids TEXT NOT NULL,
+    step TEXT NOT NULL,
+    last_error TEXT
 );""",
         """CREATE TABLE IF NOT EXISTS retired_session_refs (
     actor TEXT NOT NULL,
