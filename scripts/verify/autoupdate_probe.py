@@ -13,8 +13,8 @@
 #   running `mobe` cannot lock files being replaced on Windows. Once
 #   autoupdate-last.json appears, polls `mobe` at most once every 10 seconds.
 # - Checks `nextRunAt` right after start (must be 15:17 of the same local day,
-#   else VOID) and re-reads SHA256SUMS at the end (if the target moved mid-run,
-#   VOID with both versions).
+#   else VOID) and re-reads SHA256SUMS at the end (if the target moved and the
+#   case did not already pass on the recorded target, VOID with both versions).
 # - Second target: set CANDIDATE_DL_BASE (loopback http:// URL) or
 #   CANDIDATE_WHEEL_DIR (directory containing a candidate stable wheel, served
 #   over loopback HTTP) at the top of this file or via CLI flags to repeat the
@@ -876,7 +876,7 @@ def _run_case(
             result["targetAfterError"] = type(error).__name__
         else:
             result["targetAfter"] = {"version": end_target.version, "wheel": end_target.name, "sha256": end_target.sha256}
-            if end_target.version != target.version or end_target.sha256 != target.sha256:
+            if result["status"] != "PASS" and (end_target.version, end_target.sha256) != (target.version, target.sha256):
                 return _stop("VOID", f"target changed during run: {target.version} -> {end_target.version}", step="target_recheck")
 
         if result["status"] != "PASS" and not result["reason"]:
