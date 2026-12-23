@@ -10486,7 +10486,7 @@
                   }
                 },
                 "routines-unreadable": {
-                  "description": "Unreadable scheduled tasks stop the confirmed deletion instead of looking like none.",
+                  "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
                   "summary": "routines-unreadable",
                   "value": {
                     "operationId": "example-destroy-operation"
@@ -11108,7 +11108,7 @@
             }
           },
           {
-            "description": "Unreadable scheduled tasks stop the confirmed deletion instead of looking like none.",
+            "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
             "error": {
               "code": "ROUTINE_UNAVAILABLE",
               "message": "Scheduled tasks cannot be read."
@@ -11168,7 +11168,7 @@
                   }
                 },
                 "routines-unreadable": {
-                  "description": "Unreadable scheduled tasks stop the preview instead of looking like none.",
+                  "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
                   "summary": "routines-unreadable",
                   "value": {
                     "name": "worker"
@@ -11855,7 +11855,7 @@
             }
           },
           {
-            "description": "Unreadable scheduled tasks stop the preview instead of looking like none.",
+            "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
             "error": {
               "code": "ROUTINE_UNAVAILABLE",
               "message": "Scheduled tasks cannot be read."
@@ -127591,7 +127591,7 @@
           }
         },
         {
-          "description": "Unreadable scheduled tasks stop the confirmed deletion instead of looking like none.",
+          "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
           "error": {
             "code": "ROUTINE_UNAVAILABLE",
             "message": "Scheduled tasks cannot be read."
@@ -127993,7 +127993,7 @@
           }
         },
         {
-          "description": "Unreadable scheduled tasks stop the preview instead of looking like none.",
+          "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
           "error": {
             "code": "ROUTINE_UNAVAILABLE",
             "message": "Scheduled tasks cannot be read."

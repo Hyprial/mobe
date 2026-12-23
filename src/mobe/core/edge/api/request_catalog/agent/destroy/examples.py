@@ -20,12 +20,12 @@ EXAMPLES = (
         MethodExample(name="missing-agent", kind="domain-error", description="The target no longer exists.", params={"name": "missing"}, error=MethodExampleError(ipc_errors.AGENT_NOT_FOUND, "Agent missing.")),
         MethodExample(name="main-agent", kind="domain-error", description="The device's main Agent is never deleted; reset it instead.", params={"name": "mobe"}, error=MethodExampleError(ipc_errors.MAIN_AGENT_UNDELETABLE, "The main Agent cannot be deleted.")),
         MethodExample(name="main-agent-by-agent-id", kind="domain-error", description="The main Agent named by the agentId agent.list reports is refused the same way.", params={"name": "a.mobe" + "a" * 22}, error=MethodExampleError(ipc_errors.MAIN_AGENT_UNDELETABLE, "The main Agent cannot be deleted.")),
-        MethodExample(name="routines-unreadable", kind="domain-error", description="Unreadable scheduled tasks stop the preview instead of looking like none.", params={"name": "worker"}, error=MethodExampleError(ipc_errors.ROUTINE_UNAVAILABLE, "Scheduled tasks cannot be read.")),
+        MethodExample(name="routines-unreadable", kind="domain-error", description="Unreadable scheduled tasks refuse the preview instead of looking like none.", params={"name": "worker"}, error=MethodExampleError(ipc_errors.ROUTINE_UNAVAILABLE, "Scheduled tasks cannot be read.")),
     )),
     MethodExampleSet(method="agent.destroy", empty_not_applicable="Confirmation must identify an existing preview operation.", cases=(
         MethodExample(name="deleted", kind="success", description="Confirmed deletion completed.", params={"operationId": _PREVIEW["operationId"]}, result=_EXECUTE),
         MethodExample(name="name-refused", kind="invalid-params", description="Direct name execution is refused.", params={"name": "worker"}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Preview required.")),
         MethodExample(name="expired", kind="domain-error", description="An expired preview requires fresh confirmation.", params={"operationId": "expired"}, error=MethodExampleError(ipc_errors.PREVIEW_EXPIRED, "Preview expired.")),
-        MethodExample(name="routines-unreadable", kind="domain-error", description="Unreadable scheduled tasks stop the confirmed deletion instead of looking like none.", params={"operationId": _PREVIEW["operationId"]}, error=MethodExampleError(ipc_errors.ROUTINE_UNAVAILABLE, "Scheduled tasks cannot be read.")),
+        MethodExample(name="routines-unreadable", kind="domain-error", description="Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.", params={"operationId": _PREVIEW["operationId"]}, error=MethodExampleError(ipc_errors.ROUTINE_UNAVAILABLE, "Scheduled tasks cannot be read.")),
     )),
 )
