@@ -239,6 +239,7 @@ def test_interrupt_at_reclaim_cleanup_preserves_remote_commit_order(peers, monke
             finally:
                 sys.settrace(None)
 
+        monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
         monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 0.25)
         monkeypatch.setattr(Path, "unlink", pause_unlink)
         monkeypatch.setattr(store, "commit", observe_commit)
@@ -357,6 +358,10 @@ def test_a_missing_spaces_directory_keeps_pending_blobs(peers, running):
         (root / other / "journal.sqlite3").unlink()
         (root / other).rmdir()
         kept.rename(root / other)
-    local.reopen()
+    mark = len(local.events.seen)
+    runtime = local.reopen()
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
-    assert local.runtime.blobs.pending_reclaim_count() == 0
+    if runtime.blobs.pending_reclaim_count():
+        assert "orgfs.blob.reclaim-deferred" in local.events.names()[mark:]
+        reclaim_until(runtime, lambda: runtime.blobs.pending_reclaim_count() == 0)
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
