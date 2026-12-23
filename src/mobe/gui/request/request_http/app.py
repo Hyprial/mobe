@@ -170,7 +170,7 @@ def _safe_body(payload: dict[str, Any]) -> bytes:
     try:
         return json.dumps(
             payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode("utf-8")
+        ).encode("utf-8", "replace")
     except (TypeError, ValueError):
         return b""
 

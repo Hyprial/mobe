@@ -10,36 +10,11 @@ assert SPEC and SPEC.loader
 review = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(review)
 SHA = 'a' * 40
-REAL_ACTOR_TURN = review.actor_turn
 
 
 @pytest.fixture(autouse=True)
 def untouched_actor_turn(monkeypatch):
     monkeypatch.setattr(review, 'actor_turn', lambda *_: review.actor_check.Verdict())
-
-
-@pytest.mark.parametrize('problems', [[], ['new wait']])
-def test_wait_status_publishes_only_the_required_context_on_the_pr_head(monkeypatch, problems):
-    pull = {'state': 'open', 'number': 7, 'head': {'sha': SHA}, 'base': {'sha': 'b' * 40, 'ref': 'dev'}}
-    posted = []
-
-    def api(path, *, data=None):
-        if path == 'pulls/7':
-            return pull
-        assert path == 'statuses/' + SHA
-        posted.append(data)
-
-    verdict = review.actor_check.Verdict(touched=True, problems=problems, overrides=['row'])
-    monkeypatch.setenv('GITHUB_REPOSITORY', 'org/repo')
-    monkeypatch.setenv('GITHUB_RUN_ID', '42')
-    monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review.actor_check, 'check', lambda *args, **kwargs: verdict)
-    assert REAL_ACTOR_TURN(pull, [], []) is verdict
-    state, description = verdict.status()
-    assert posted == [{
-        'context': 'no-new-blocking-waits', 'state': state, 'description': description,
-        'target_url': 'https://github.com/org/repo/actions/runs/42',
-    }]
 
 
 def test_explanation_is_from_author_for_reviewed_head_only():
@@ -131,7 +106,7 @@ def test_truncated_rename_with_edits_is_incomplete(monkeypatch):
 def test_pr_adding_an_empty_package_marker_reaches_the_model(monkeypatch):
     import json
 
-    pull = {'base': {'sha': 'b' * 40}, 'title': 'Add package', 'body': ''}
+    pull = {'base': {'sha': 'b' * 40}, 'title': 'Add package', 'body': SECTION_BODY}
     marker = dict(filename='src/mobe/core/app/pkg/__init__.py', status='added', additions=0, deletions=0,
                   sha=EMPTY_BLOB)
     module = dict(filename='src/mobe/core/app/pkg/a.py', status='added', additions=1, deletions=0,
@@ -163,9 +138,9 @@ def test_workflow_never_executes_the_pr_or_uses_its_workflow_artifacts():
     workflow = yaml.safe_load((ROOT / '.github/workflows/architecture-review.yml').read_text())
     events = workflow.get('on', workflow.get(True))
     assert set(events) == {'workflow_run', 'issue_comment', 'workflow_dispatch'}
-    assert events['workflow_run'] == {'workflows': ['gate'], 'types': ['completed']}
+    assert events['workflow_run'] == {'workflows': ['gate'], 'types': ['requested']}
     job = workflow['jobs']['evaluate']
-    assert job['permissions'] == {'actions': 'read', 'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'}
+    assert job['permissions'] == {'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'}
     checkout, setup, execute = job['steps']
     assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
     assert setup['with']['enable-cache'] is False
@@ -180,7 +155,8 @@ def test_workflow_never_executes_the_pr_or_uses_its_workflow_artifacts():
 def test_review_publishes_to_head_and_only_architecture_findings_are_waivable(monkeypatch, tmp_path, capsys, status, expected):
     import json
 
-    pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA}, 'number': 1}
+    pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA}, 'number': 1,
+            'mergeable': True, 'merge_commit_sha': 'c' * 40}
     event = tmp_path / 'event'
     event.write_text(json.dumps({'inputs': {'pr': '1'}}))
     for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(tmp_path / 'summary'),
@@ -191,10 +167,13 @@ def test_review_publishes_to_head_and_only_architecture_findings_are_waivable(mo
     def api(path, **kwargs):
         if path == 'pulls/1':
             return pull
+        if path == 'git/commits/' + pull.get('merge_commit_sha', ''):
+            return {'parents': [{'sha': pull['base']['sha']}, {'sha': SHA}]}
         assert path == 'statuses/' + SHA
         posted.append(kwargs['data'])
 
-    def report(_, __):
+    def report(_, __, *, actor_done):
+        actor_done(review.actor_check.Verdict())
         if status == 'unavailable':
             raise ValueError('unavailable')
         return {'status': status, 'summary': 'example', 'findings': [] if status == 'aligned' else ['src/a.py:1 example']}
@@ -202,12 +181,8 @@ def test_review_publishes_to_head_and_only_architecture_findings_are_waivable(mo
     monkeypatch.setattr(review, 'api', api)
     monkeypatch.setattr(review, 'changed_files', lambda _: [{'filename': 'src/mobe/core/app/a.py'}])
     monkeypatch.setattr(review, 'report_for', report)
-    if status == 'unavailable':
-        with pytest.raises(ValueError):
-            review.main()
-    else:
-        assert review.main() == int(status != 'aligned')
-    assert [p['state'] for p in posted] == ['pending', expected]
+    assert review.main() == int(status != 'aligned')
+    assert [p['state'] for p in posted if p['context'] == review.CONTEXT] == ['pending', expected]
     assert posted[-1]['description'].endswith('explanation requested') == (status == 'new-decision')
     if status != 'unavailable':
         logged = capsys.readouterr().out
@@ -228,7 +203,8 @@ def test_only_product_source_changes_need_review(paths, expected):
 def test_pr_without_product_change_passes_without_calling_the_model(monkeypatch, tmp_path):
     import json
 
-    pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA}, 'number': 1}
+    pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA}, 'number': 1,
+            'mergeable': True, 'merge_commit_sha': 'c' * 40}
     event = tmp_path / 'event'
     event.write_text(json.dumps({'inputs': {'pr': '1'}}))
     for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(tmp_path / 'summary'),
@@ -239,6 +215,8 @@ def test_pr_without_product_change_passes_without_calling_the_model(monkeypatch,
     def api(path, **kwargs):
         if path == 'pulls/1':
             return pull
+        if path == 'git/commits/' + pull.get('merge_commit_sha', ''):
+            return {'parents': [{'sha': pull['base']['sha']}, {'sha': SHA}]}
         assert path == 'statuses/' + SHA
         posted.append(kwargs['data'])
 
@@ -250,8 +228,8 @@ def test_pr_without_product_change_passes_without_calling_the_model(monkeypatch,
                                                                  additions=1, deletions=0, patch='+new')])
     monkeypatch.setattr(review, 'ask', no_model)
     assert review.main() == 0
-    assert [p['state'] for p in posted] == ['success']
-    assert 'review not needed' in posted[0]['description']
+    assert [p['state'] for p in posted if p['context'] == review.CONTEXT] == ['pending', 'success']
+    assert 'review not needed' in posted[-1]['description']
 
 
 ARCHITECTURE = '\n'.join(f'- {key}：无' for key in ('模块与公共面', '边界账本', '生成物', '契约影响', 'actor turn 等待'))
@@ -262,7 +240,7 @@ def run_main(monkeypatch, tmp_path, files, ask, body=''):
     import json
 
     pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA},
-            'number': 1, 'changed_files': len(files), 'title': 'example', 'body': body}
+            'mergeable': True, 'merge_commit_sha': 'c' * 40, 'number': 1, 'changed_files': len(files), 'title': 'example', 'body': body}
     event = tmp_path / 'event'
     event.write_text(json.dumps({'inputs': {'pr': '1'}}))
     for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(tmp_path / 'summary'),
@@ -273,6 +251,8 @@ def run_main(monkeypatch, tmp_path, files, ask, body=''):
     def api(path, **kwargs):
         if path == 'pulls/1':
             return pull
+        if path == 'git/commits/' + pull.get('merge_commit_sha', ''):
+            return {'parents': [{'sha': pull['base']['sha']}, {'sha': SHA}]}
         if path == 'pulls/1/files?per_page=100':
             return files
         if kwargs.get('raw'):
@@ -299,11 +279,12 @@ def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, 
 
     result, posted = run_main(monkeypatch, tmp_path, files, no_model)
     assert result == 1
-    assert [entry['state'] for entry in posted] == ['pending', 'failure']
+    assert [entry['state'] for entry in posted if entry['context'] == review.CONTEXT] == ['pending', 'failure']
     assert posted[-1]['description'] == 'incomplete'
     summary = (tmp_path / 'summary').read_text()
     assert summary in capsys.readouterr().out
-    report = json.loads('\n'.join(line[4:] for line in summary.splitlines() if line.startswith('    ')))
+    _, _, report_text = summary.partition('### PR #')
+    report = json.loads('\n'.join(line[4:] for line in report_text.splitlines() if line.startswith('    ')))
     assert report['status'] == 'incomplete'
     assert report['findings'] == [
         'Missing text diff: src/mobe/core/app/a.py',
@@ -332,7 +313,7 @@ def test_over_budget_diff_is_reviewed_against_the_declared_section(monkeypatch, 
 
     result, posted = run_main(monkeypatch, tmp_path, files, ask, SECTION_BODY)
     assert result == 0
-    assert [entry['state'] for entry in posted] == ['pending', 'success']
+    assert [entry['state'] for entry in posted if entry['context'] == review.CONTEXT] == ['pending', 'success']
     assert posted[-1]['description'] == 'aligned'
     [content] = seen
     assert 'changes' not in content
@@ -384,10 +365,11 @@ def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
     import json
 
     base = 'b' * 40
-    pull = {'base': {'sha': base}, 'title': '重命名', 'body': ''}
+    pull = {'base': {'sha': base}, 'title': '重命名', 'body': SECTION_BODY}
     file = RENAMED
     change = json.dumps(['src/mobe/old.py', 'src/mobe/new.py', 'renamed', ''])
-    expected = json.dumps({'title': pull['title'], 'body': '', 'architecture': '', 'changes': [change]}, ensure_ascii=False)
+    expected = json.dumps({'title': pull['title'], 'body': SECTION_BODY, 'architecture': ARCHITECTURE,
+                           'changes': [change]}, ensure_ascii=False)
     aligned = {'status': 'aligned', 'summary': 'Pure rename.', 'findings': []}
 
     def api(path, *, raw=False):
@@ -408,34 +390,27 @@ def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
     assert review.report_for(pull, [file]) == aligned
 
 
-@pytest.mark.parametrize('verified', [True, False])
-def test_declared_generated_patch_uses_reproduction_evidence(monkeypatch, verified):
+def test_declared_generated_patch_uses_trusted_reproduction_inputs(monkeypatch):
     import json
 
     base = 'b' * 40
-    pull = {'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'number': 1,
-            'title': 'Contract change', 'body': ''}
+    pull = {'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'number': 1, 'merge_commit_sha': 'c' * 40,
+            'title': 'Contract change', 'body': SECTION_BODY}
     source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
                   additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
     generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
     aligned = {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
 
     def model(_policy, content, **_):
-        assert verified
         assert [json.loads(change)[1] for change in json.loads(content)['changes']] == [source['filename']]
         return aligned
 
     monkeypatch.setattr(review, 'LIMIT', 200)
-    monkeypatch.setattr(review, 'verified_generated', lambda _: verified, raising=False)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda _: [])
     monkeypatch.setattr(review, 'api', lambda *_, **__: 'policy')
     monkeypatch.setattr(review, 'ask', model)
     report = review.report_for(pull, [source, generated])
-    if verified:
-        assert report == aligned
-    else:
-        assert report['status'] == 'incomplete'
-        assert any(generated['filename'] in finding for finding in report['findings'])
-        assert 'reproduc' in report['summary'].lower()
+    assert report == aligned
 
 
 @pytest.mark.parametrize('matches', [True, False])
@@ -467,105 +442,6 @@ def test_gate_regenerates_and_compares_output_bytes(monkeypatch, tmp_path, match
             review.verify_generated_worktree(SHA)
 
 
-@pytest.mark.parametrize('problem', [None, 'different-base', 'different-merge', 'untrusted-check', 'skipped-step'])
-def test_generated_gate_evidence_is_bound_to_the_reviewed_pair(monkeypatch, problem):
-    base, merge = 'b' * 40, 'c' * 40
-    pull = {'number': 8, 'base': {'ref': 'feat/stack-1', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge}
-    associated = pull if problem != 'different-base' else pull | {'base': pull['base'] | {'sha': 'd' * 40}}
-    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [associated]}
-    checked_merge = 'e' * 40 if problem == 'different-merge' else merge
-    step = {'name': f'Verify generated architecture review inputs ({checked_merge})',
-            'conclusion': 'skipped' if problem == 'skipped-step' else 'success'}
-
-    def api(path):
-        if path.startswith('actions/workflows/gate.yml/runs?'):
-            return {'workflow_runs': [gate]}
-        if path == 'git/commits/' + merge:
-            return {'parents': [{'sha': base}, {'sha': SHA}]}
-        assert path == 'actions/runs/55/jobs?per_page=100'
-        return {'total_count': 1, 'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [step]}]}
-
-    monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review, 'changed_reproduction_inputs',
-                        lambda candidate: [review.GATE_WORKFLOW] if candidate != merge or problem == 'untrusted-check' else [])
-    if problem == 'untrusted-check':
-        with pytest.raises(review.StaleReproductionInputs):
-            review.verified_generated(pull)
-    else:
-        assert review.verified_generated(pull) is (problem is None)
-
-
-STALE_BASE, FIRST_PARENT, BASE_TIP, MOVED_MERGE = '1' * 40, '2' * 40, '3' * 40, '4' * 40
-MOVED_PULL = {'number': 475, 'base': {'ref': 'feat/stack-1', 'sha': STALE_BASE}, 'head': {'sha': SHA},
-              'merge_commit_sha': MOVED_MERGE}
-AHEAD = {'status': 'ahead', 'ahead_by': 15, 'behind_by': 0}
-
-
-def moved_base_api(monkeypatch, *, parents, compare=AHEAD, failing=None, step_merge=MOVED_MERGE):
-    import subprocess
-
-    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [MOVED_PULL]}
-    answers = {
-        'git/commits/' + MOVED_MERGE: {'parents': [{'sha': sha} for sha in parents]},
-        'git/ref/heads/feat/stack-1': {'ref': 'refs/heads/feat/stack-1', 'object': {'type': 'commit', 'sha': BASE_TIP}},
-        f'compare/{parents[0]}...{BASE_TIP}': compare,
-        'actions/runs/55/jobs?per_page=100': {'total_count': 1, 'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [
-            {'name': f'{review.GENERATED_STEP} ({step_merge})', 'conclusion': 'success'}]}]},
-    }
-    calls = []
-
-    def api(path, **_):
-        calls.append(path)
-        if path.startswith('actions/workflows/gate.yml/runs?'):
-            return {'workflow_runs': [gate]}
-        if failing and path.startswith(failing):
-            raise subprocess.CalledProcessError(1, ['gh', 'api', path])
-        assert path in answers, path
-        return answers[path]
-
-    monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda _: [])
-    return gate, calls
-
-
-MOVED_BASE_CASES = {
-    'first parent in the moved base history': ((FIRST_PARENT, SHA), AHEAD, None, True),
-    'first parent is the base tip': ((FIRST_PARENT, SHA), {'status': 'identical', 'ahead_by': 0, 'behind_by': 0}, None, True),
-    'first parent diverged from the base tip': ((FIRST_PARENT, SHA), {'status': 'diverged', 'ahead_by': 3, 'behind_by': 2},
-                                               None, False),
-    'first parent ahead of the base tip': ((FIRST_PARENT, SHA), {'status': 'behind', 'ahead_by': 0, 'behind_by': 3},
-                                          None, False),
-    'ahead status with commits behind': ((FIRST_PARENT, SHA), {'status': 'ahead', 'ahead_by': 1, 'behind_by': 1}, None, False),
-    'compare without a status': ((FIRST_PARENT, SHA), {'behind_by': 0}, None, False),
-    'second parent is not the head': ((FIRST_PARENT, 'e' * 40), AHEAD, None, False),
-    'single parent': ((STALE_BASE,), AHEAD, None, False),
-    'three parents': ((STALE_BASE, SHA, FIRST_PARENT), AHEAD, None, False),
-    'base ref lookup fails': ((FIRST_PARENT, SHA), AHEAD, 'git/ref/', False),
-    'compare fails': ((FIRST_PARENT, SHA), AHEAD, 'compare/', False),
-}
-
-
-@pytest.mark.parametrize('case', list(MOVED_BASE_CASES))
-def test_gate_run_accepts_a_merge_whose_base_branch_moved_only_through_its_history(monkeypatch, case):
-    parents, compare, failing, found = MOVED_BASE_CASES[case]
-    gate, calls = moved_base_api(monkeypatch, parents=parents, compare=compare, failing=failing)
-    assert review.gate_run(MOVED_PULL) == ((gate, MOVED_MERGE) if found else None)
-    if len(parents) != 2 or parents[1] != SHA:
-        assert not [call for call in calls if call.startswith(('git/ref/', 'compare/'))]
-
-
-def test_gate_run_on_the_exact_base_needs_no_history_lookup(monkeypatch):
-    gate, calls = moved_base_api(monkeypatch, parents=(STALE_BASE, SHA), failing='compare/')
-    assert review.gate_run(MOVED_PULL) == (gate, MOVED_MERGE)
-    assert not [call for call in calls if call.startswith(('git/ref/', 'compare/'))]
-
-
-@pytest.mark.parametrize(('step_merge', 'verified'), [(MOVED_MERGE, True), (STALE_BASE, False), (FIRST_PARENT, False)])
-def test_generated_evidence_after_a_base_move_stays_bound_to_the_current_merge(monkeypatch, step_merge, verified):
-    moved_base_api(monkeypatch, parents=(FIRST_PARENT, SHA), step_merge=step_merge)
-    assert review.verified_generated(MOVED_PULL) is verified
-
-
 def test_changed_reproduction_inputs_lists_every_changed_input(monkeypatch):
     import hashlib
 
@@ -586,20 +462,11 @@ def test_changed_reproduction_inputs_lists_every_changed_input(monkeypatch):
 def test_changed_reproduction_inputs_get_their_own_finding(monkeypatch):
     base, merge = 'b' * 40, 'c' * 40
     pull = {'number': 8, 'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge,
-            'title': 'Contract change', 'body': ''}
+            'title': 'Contract change', 'body': SECTION_BODY}
     source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
                   additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
     generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
-    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [pull]}
-
-    def api(path, **_):
-        if path.startswith('actions/workflows/gate.yml/runs?'):
-            return {'workflow_runs': [gate]}
-        assert path == 'git/commits/' + merge
-        return {'parents': [{'sha': base}, {'sha': SHA}]}
-
     changed = [review.GATE_WORKFLOW, 'scripts/ci/architecture_review.py']
-    monkeypatch.setattr(review, 'api', api)
     monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda candidate: changed if candidate == merge else [])
     report = review.report_for(pull, [source, generated])
     assert report['status'] == 'incomplete'
@@ -613,16 +480,13 @@ def test_an_unreadable_reproduction_input_reports_the_rebase_finding(monkeypatch
 
     base, merge = 'b' * 40, 'c' * 40
     pull = {'number': 8, 'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge,
-            'title': 'Contract change', 'body': ''}
+            'title': 'Contract change', 'body': SECTION_BODY}
     source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
                   additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
     generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
-    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [pull]}
     absent = 'scripts/ci/absent_reproduction_input.py'
 
     def api(path, **_):
-        if path.startswith('actions/workflows/gate.yml/runs?'):
-            return {'workflow_runs': [gate]}
         if path.startswith('contents/'):
             data = (ROOT / path.removeprefix('contents/').split('?ref=')[0]).read_bytes()
             return {'sha': hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()}
@@ -674,7 +538,7 @@ def test_documentation_diff_does_not_reach_the_model_at_any_size(monkeypatch):
 
 
 def test_stack_policy_is_from_the_trusted_checkout(monkeypatch):
-    pull = {'title': 'Upper layer', 'body': '', 'base': {'ref': 'feat/stack-1', 'sha': 'b' * 40}}
+    pull = {'title': 'Upper layer', 'body': SECTION_BODY, 'base': {'ref': 'feat/stack-1', 'sha': 'b' * 40}}
     file = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=0, patch='+new')
     aligned = {'status': 'aligned', 'summary': 'Reviewed.', 'findings': []}
 

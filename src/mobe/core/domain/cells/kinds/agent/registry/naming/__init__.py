@@ -91,9 +91,15 @@ class _RegistryNamingMixin:
             ).fetchone()
         return name if row is None else str(row["actor"])
 
-    def _refuse_taken_name_locked(self, agent: Agent) -> None:
-        """Creation gate: the name is a live agent's display name."""
+    def _refuse_planned_names(self, *names: str) -> None:
+        for plan, agent in self.list_destroy_plans():
+            if plan.name in names or agent.display in names:
+                raise AgentExistsError(f"Agent {plan.name!r} holds its names while deleting")
 
+    def _refuse_taken_name_locked(self, agent: Agent) -> None:
+        """Creation gate for live display names and deletion plans."""
+
+        self._refuse_planned_names(agent.actor, agent.display)
         holder = self._db.execute(
             "SELECT actor FROM agents WHERE display_name = ? AND actor != ?",
             (agent.actor, agent.actor),
@@ -121,6 +127,7 @@ class _RegistryNamingMixin:
             if row is None:
                 raise AgentNotFoundError(f"no agent named {actor!r} on this machine")
             agent = self._row_agent(row)
+            self._refuse_planned_names(agent.actor, new)
             if new == agent.display:
                 return agent
             holder = self._db.execute(
