@@ -22,6 +22,7 @@ PORTS = {name: op for op, names in {
     'org-admission-read': '_admission_source set_admission_description_source _serve_org_admission serve_org_admission',
 }.items() for name in names.split()}
 OPS = set(PORTS.values()) | {'dm-roster-description', 'org-admission-description'}
+LOCAL_ROSTER = {'org-roster-evidence', 'org-roster-seal', 'org-roster-open'}
 
 def sources(root, sha):
     def git(*args, data=None):
@@ -105,6 +106,20 @@ def scan(files):
         raise ValueError('incomplete Go manifest')
     for path, text in files.items():
         def add(scope, op, purpose, site):
+            function = scope.split('/', 1)[0]
+            if op in LOCAL_ROSTER and (path not in go or (
+                path.startswith(f'{GO}/internal/proto/') and purpose in {'switch', 'compare', 'frame', 'assign'}
+                and function in {'ParseCommand', 'parseOrgRead', 'OrgReadPrefix', 'Command.OrgReadResult', 'validMembershipResult'}
+            )):
+                return
+            if op == '<local-roster>' and (
+                (path == f'{GO}/internal/serve/serve.go' and function == 'handle' and purpose == 'OrgRead')
+                or (path == f'{GO}/internal/engine/clients.go' and function == '*Engine.OrgRead'
+                    and purpose in {'RosterEvidence', 'WithRosterPeer', 'SealRoster', 'OpenRoster'})
+                or (path == f'{GO}/internal/membership/runtime.go' and function == '*Manager.WithRosterPeer'
+                    and purpose == 'RosterEvidence')
+            ):
+                return
             if op not in NETWORK:
                 direction = 'callback' if op.endswith(('-read', '-description', '<callback>')) else 'request'
                 rows[path, scope, op, direction, purpose, site] += 1

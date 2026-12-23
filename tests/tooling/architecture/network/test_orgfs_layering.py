@@ -75,6 +75,11 @@ def test_network(tree):
     (GO, 'package p\nfunc x(){ op := "status"; if flag { op = config() }; m.exchange(ctx,pin,Request{Op:op},s) }'),
     (GO, 'package p\nfunc x(){ switch r.Op { case "new-business": run() } }'),
     (GO, 'package p\nfunc x(){ client.DialTCPPort(ctx, port) }'),
+    (GO, GO_CALL + 'func remote(){ eng.OrgRead(ctx, cmd) }'),
+    (GO, GO_CALL + 'func remote(){ m.RosterEvidence(scope, peer) }'),
+    (GO, GO_CALL + 'func remote(){ m.WithRosterPeer(scope, peer, pin, apply) }'),
+    (GO, GO_CALL + 'func remote(){ k.SealRoster(self, peer) }'),
+    (GO, GO_CALL + 'func remote(){ k.OpenRoster(self, peer) }'),
 ])
 def test_new_site(tree, path, code):
     root, base = tree
@@ -82,6 +87,15 @@ def test_new_site(tree, path, code):
     output = check(root, base, 1)
     if 'config()' in code:
         assert '<dynamic>' in output
+
+@pytest.mark.parametrize('op', ['org-roster-evidence', 'org-roster-seal', 'org-roster-open'])
+def test_local_roster_actions_do_not_permit_remote_dispatch(tree, op):
+    root, base = tree
+    (root / PY).write_text(CALL + f'def local(rpc):\n    rpc.request("{op}", {{}})\n')
+    check(root, base)
+    (root / GO).write_text(GO_CALL + f'func remote() {{ switch r.Op {{ case "{op}": run() }} }}')
+    assert op in check(root, base, 1)
+
 
 def test_signing_key_set_is_a_local_action(tree):
     root, base = tree
