@@ -56,8 +56,7 @@ HEADER_PATTERN = re.compile(
 BASELINE_FIELDS = frozenset({"path", "line", "method", "call", "reason"})
 IDENTITY_LOCK = "mobe.identity.IdentityTransactionLock"
 FILE_LOCK = "mobe.kernel.ProcessFileLock"
-RUNTIME_LOCK = "mobe.gui.request.request_http.config.RuntimeLock"
-LOCK_CLASSES = frozenset({IDENTITY_LOCK, FILE_LOCK, RUNTIME_LOCK})
+LOCK_CLASSES = frozenset({IDENTITY_LOCK, FILE_LOCK})
 FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 NESTED_SCOPES = (
     *FUNCTION_SCOPES, ast.ClassDef, ast.Lambda, ast.ListComp,
@@ -180,10 +179,10 @@ def _name_bindings(scope: ast.AST, name: str) -> list[ast.AST]:
 
 
 class _LockReceivers:
-    """Use the three lock APIs only for proven local receivers.
+    """Use the two lock APIs only for proven local receivers.
 
     IdentityTransactionLock has a finite default. ProcessFileLock takes a
-    timeout as its first positional argument. RuntimeLock always tries once.
+    timeout as its first positional argument.
     The focused suite checks these contracts against the actual implementations.
 
     An instance attribute written outside its owning class anywhere in the
@@ -303,8 +302,6 @@ class _LockReceivers:
                     lock_class = self._constructor_class(bindings[0], scope)
         elif isinstance(receiver, ast.Attribute) and isinstance(scope, FUNCTION_SCOPES):
             lock_class = self._instance_attribute(receiver, scope)
-        if lock_class == RUNTIME_LOCK:
-            return not call.args and not call.keywords
         if lock_class == FILE_LOCK and len(call.args) == 1 and not call.keywords:
             timeout = call.args[0]
             return (

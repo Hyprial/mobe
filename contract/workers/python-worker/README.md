@@ -16,9 +16,17 @@ Wire state is linear per child generation:
 Only `call` is accepted in `accepting`; `stop` changes the state to `draining`,
 rejects further input, waits for accepted calls, and exits zero. A frame before
 `ready`, duplicate ready, duplicate live id, unknown terminal id, duplicate
-terminal, CRLF, non-finite JSON, duplicate object keys, or an oversized frame is
-a protocol failure. The parent has one stdout reader and correlates every frame
-by delivery id; the child never owns an inbox row or a second unbounded queue.
+terminal, CRLF, an oversized or unterminated frame, or a duplicate key or
+non-finite number found while parsing is a protocol failure. The
+parent has one stdout reader and correlates every frame by delivery id; the
+child never owns an inbox row or a second unbounded queue.
+
+If the content of a call cannot be parsed in full but its delivery id can be
+recognized, the content is handled as text and that call is answered. For a
+fresh, valid delivery id the answer is `PROVIDER_INVALID_REQUEST` and the
+generation continues. A frame that cannot be parsed in full and names no
+recognizable call stops the generation, as does a protocol failure found while
+parsing.
 
 Metric timing is monotonic and segment-local: `decode` covers parent-frame
 decode plus payload validation, `call` covers SDK submission through terminal
@@ -37,14 +45,16 @@ The state table is normative for the negative corpus:
 | `accepting` | fresh `call` with active count `==10` | reject and stop generation | `HARNESS_TRANSIENT_FAILURE` |
 | `accepting` | terminal for a reserved id | release execution slot; retain id until drain | duplicate/unknown terminal: `HARNESS_TRANSIENT_FAILURE` |
 | `draining` | terminal accepted calls then EOF | exit zero after drain | new call/duplicate stop: `HARNESS_TRANSIENT_FAILURE` |
-| any live state | CRLF, duplicate key, non-finite number, oversized/no-LF frame | stop generation | `HARNESS_TRANSIENT_FAILURE` |
+| `ready` or `accepting` | fresh `call` whose content cannot be parsed in full, delivery id recognized | answer the call and keep the generation running | `PROVIDER_INVALID_REQUEST` |
+| any live state | CRLF, oversized/no-LF frame, duplicate key or non-finite number found while parsing, or a frame that cannot be parsed in full and names no recognizable call | stop generation | `HARNESS_TRANSIENT_FAILURE` |
 
-The negative fixture and validator exercise every row and malformed-frame class:
-ready-before-call, duplicate ready, duplicate live id, unknown terminal id,
-duplicate terminal, CRLF, non-finite JSON, duplicate object keys, the 8 MiB
-byte/LF limit, the eleventh call, stop followed by call, and EOF before ready or
-with an active call. This table supplements the missing S:650-654 detail; if a
-later spec revision conflicts, the review decision supersedes it.
+The negative fixture and validator cover ready-before-call, duplicate ready,
+duplicate live id, unknown terminal id, duplicate terminal, CRLF, non-finite
+JSON, duplicate object keys, the 8 MiB byte/LF limit, the eleventh call, stop
+followed by call, and EOF before ready or with an active call. The Python worker
+child tests cover content that cannot be parsed in full. This table supplements
+the missing S:650-654 detail. If a later spec revision conflicts, the review
+decision supersedes it.
 
 ## Bound model
 

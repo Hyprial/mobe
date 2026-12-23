@@ -38,10 +38,18 @@ _ADDRESS = {
     "description": "Canonical v2 organization address containing the directory UUID, issuer, mailbox ID and authority key.",
 }
 _STEP_PHASES = ("derive-key", "discovery", "token", "mailbox-post", "mailbox-read", "open-reply")
+_EARLIER_REQUEST = {
+    "description": "an earlier join request of this device is still being answered; join again with the same link "
+                   "after the delay, at most once",
+}
 
 
 def _record(**properties: dict[str, Any]) -> dict[str, Any]:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
+def _with_optional(record: dict[str, Any], **properties: dict[str, Any]) -> dict[str, Any]:
+    return {**record, "properties": {**record["properties"], **properties}}
 
 
 ORG_REQUEST_PARAMS = _record(address=_ADDRESS)
@@ -94,10 +102,15 @@ ACCOUNT_INVITE_ERRORS = (
 ACCOUNT_JOIN_ERRORS = (
     _IDENTITY, _REQUEST_FAILED, _LIMIT,
     MethodError(ipc_errors.ORG_REQUESTS_CLOSED, description="the invitation mailbox is closed"),
+    MethodError(ipc_errors.INVITE_SUPERSEDED, description="this device is using a newer invitation"),
     MethodError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, description="the invitation authority changed"),
     MethodError(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED, description="the signed owner cannot join this organization"),
-    MethodError(ipc_errors.REQUEST_PENDING, _record(requestId=_TEXT, retryAfterMs=_DELAY),
-                "check this same invitation with org.join after the indicated delay"),
+    MethodError(ipc_errors.REQUEST_PENDING, _with_optional(
+                    _record(requestId=_TEXT, retryAfterMs=_DELAY),
+                    earlierRequest={"type": "boolean", **_EARLIER_REQUEST}),
+                "check this same invitation with org.join after the indicated delay; with earlierRequest an earlier "
+                "request of this device is still being answered, wait that long and then join with the same link "
+                "once more"),
     MethodError("MEMBER_REVOKED", description="the requesting device's membership was revoked"),
     MethodError("MEMBER_UNKNOWN", description="joining the child organization requires active parent membership"),
 )

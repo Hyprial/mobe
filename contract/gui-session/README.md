@@ -1,17 +1,16 @@
-# GUI session contract v1
+# GUI session contract v2
 
 The browser session contract between the GUI client (`gui/src/app/backend/browser-session.ts`)
-and the same-origin host that serves it. Two parties, possibly built from different commits:
-a JavaScript client and a host (the Python session host in
-`src/mobe/gui/host/`; the Node host that predates it was deleted on
-2026-11-16). This file is normative prose; `gui-session.v1.json` is the machine corpus
-(routes, headers, cookies, limits, check order, the closed error table, the session body
-schema). It is tested from both sides: the conformance suite in
+and the same-origin Python host (`src/mobe/gui/host/`). Release packages ship the
+host and page together. Development combinations from different commits are unsupported.
+Version 2 may be tightened until the HTTP consolidation is complete without a version 3 bump.
+This file is normative prose. `gui-session.v2.json` is the machine corpus for routes, headers,
+limits, check order, errors and response schemas. It is tested from both sides: the conformance suite in
 `gui/tests/daemon-request-host/` drives the Python host over HTTP, `session-contract.test.ts`
 checks the corpus itself and the client, and `tests/shell/gui/host/` checks the host's
 constants against the corpus. There is no `contract/run-all.sh` step.
 
-Purpose: a host written from this document and `gui-session.v1.json` alone must be
+Purpose: a host written from this document and `gui-session.v2.json` alone must be
 indistinguishable from the reference host for every statement below, and the shared suite is
 the test of that. Anything not stated here is implementation-defined (section 15.2).
 
@@ -29,7 +28,7 @@ ready line. Those are launcher-to-host details shipped from one wheel at one com
 |---|---|---|
 | launcher (`mobe gui`) | trusted | names the driver and the one-time grant; with the Contract Mock also the principal, the upstream endpoint and its bearer |
 | host | trusted | owns browser sessions, same-origin admission, bounded framing; relays method calls as bytes |
-| browser view | untrusted | holds cookies and a view proof; never chooses an endpoint, a principal or a catalog |
+| browser view | untrusted | holds a view credential and its own session; never chooses an endpoint, a principal or a catalog |
 | upstream | trusted by the host only | `request_http` in the host's process (daemon driver) or the Contract Mock over loopback; a bearer the browser never sees |
 
 A native shell is a browser and nothing more: it opens the same origin and has no IPC to it.
@@ -77,14 +76,8 @@ as absent (section 6).
   storage or a log.
 - It is valid once. Its TTL (default 60 s) starts when the launcher publishes the readiness
   marker (`launch.ready`) if one is named, otherwise at host construction.
-- A grant presented while the launcher names a marker that does not exist yet is expired: 401
-  `LAUNCH_GRANT_EXPIRED`. It becomes usable, with its TTL starting then, once the marker
-  appears.
-- Grant check order on a presented grant: **invalid** (not the launcher's grant, compared in
-  constant time) is 403 `LAUNCH_GRANT_INVALID`; then **used** (already consumed) is 409
-  `LAUNCH_GRANT_USED`; then **expired** (TTL passed, or marker not yet published) is 401
-  `LAUNCH_GRANT_EXPIRED`. A grant that was used and whose TTL has also passed is therefore
-  reported as used.
+- The host compares the grant in constant time. An incorrect, used, expired or unpublished
+  grant returns 403 `LAUNCH_GRANT_INVALID` with the same instruction to reopen the link.
 - The grant is consumed only by a successful mint. A request that is refused for any other
   reason, including a failed upstream probe (503, 502), does not consume it and the same grant
   may be presented again. Consumption happens after the probe and the authority re-check
@@ -97,48 +90,39 @@ as absent (section 6).
 
 ## 4. Session model
 
-| Value | Carrier | Rotates |
+| Value | Carrier | Issued |
 |---|---|---|
-| control id | cookie `mobe_gui_control` | never during a view; revoked on logout |
-| business session id | cookie `mobe_gui_session` | every handshake |
-| view proof | header `x-mobe-view`; browser `sessionStorage` | never; a refresh must return the same view |
-| generation | header `x-mobe-generation` | every handshake |
-| CSRF | header `x-mobe-csrf` | every handshake |
+| View credential | `x-mobe-view`, stored in browser `sessionStorage` | once per successful launch |
+| Generation | `x-mobe-generation` | every handshake |
+| CSRF | `x-mobe-csrf` | every handshake |
 
-Both cookies: `Path=/daemon; HttpOnly; SameSite=Strict`, no `Secure` (loopback HTTP), no
-`Domain`, no `Max-Age` and no `Expires` (see Lifetime). Values are percent-encoded; tokens are 32 random bytes,
-base64url, compared in constant time. Cookie parsing: the `Cookie` header is split on `;`,
-each pair on its first `=`; a pair without a name, or with an empty value, is skipped; for a
-duplicated name the first non-skipped value wins (a later duplicate is never decoded); an
-undecodable first value is 400 `INVALID_REQUEST`.
+The view credential and CSRF are 32 random bytes encoded as base64url.
+The generation combines the current binding sequence with an independent 32-byte
+base64url random value. The browser treats the entire generation as opaque. The host uses constant-time
+comparison for the view credential and CSRF. It ignores incoming cookies, strips cookies
+from upstream requests and responses, and never emits `Set-Cookie`.
 
-- A copied business cookie without the view proof is not a session (401 `SESSION_REQUIRED`).
-  A control cookie can only refresh the view it was minted for.
-- Refresh revokes this control's earlier business sessions and issues a new one with the same
-  view, a new generation and a new CSRF value. A refresh that is refused (for example because
-  the upstream probe fails) changes nothing: the earlier business session stays live.
-- Sessions are in memory. A host restart ends them; durable state stays in the daemon.
-- Logout revokes the session and the control and clears both cookies: `Max-Age=0`, empty
-  value, same `Path`, `HttpOnly` and `SameSite` attributes.
-- Capacity (default 32) is defensive: one host has one grant and so one control, and refresh
-  revokes before it issues, so 429 `SESSION_CAPACITY` is unreachable over HTTP. It is pinned by
-  unit tests, not by the HTTP suite.
-
-**Lifetime.** Sessions do not expire by time. A control and its business sessions live until
-one of these happens:
-
-- the host process exits or restarts (sessions are in memory);
-- the user logs out of the view (`POST /daemon/session/logout`), which ends both.
-
-A refresh or an authority change (section 11) retires a business session but keeps the control,
-so the view refreshes and goes on, however long ago it was minted. There is no idle limit and no
-renewal.
-
-- `expiresAt` is a required v1 field, so it stays in `sessionResponse` and `attachResponse`. Its
-  value is always `9007199254740991` (the largest integer a JSON client reads exactly), which
-  means "never". A client MUST NOT schedule anything from it.
-- Both cookies are session cookies: no `Max-Age` and no `Expires`. The view proof lives in
-  `sessionStorage`, so a cookie that outlived the browser session could not be used anyway.
+- A refresh with the view credential issues a new generation and CSRF while keeping the
+  credential and its earlier sessions. A refused refresh leaves those sessions unchanged.
+- Each view holds at most eight sessions. The ninth issuance evicts the least recently used
+  session and closes its subscription. Successfully validating a generation counts as use,
+  including for a status request or subscription admission. Internal checks on an open
+  subscription do not affect recency.
+- For a valid view and an absent session, status reports `evicted` when the generation
+  names the current binding sequence. Older, missing or unrecognized sequences have no
+  reason. A supplied sequence affects the status hint only. Authorization requires
+  an exact live generation under the view credential.
+- The host holds views and sessions in memory. Logout revokes the view credential and all
+  its sessions. An authority change (section 11) invalidates every session while retaining
+  view credentials and increments the binding sequence. Restart discards all state.
+- Sessions have no time limit. A tab with an evicted session attempts at most one refresh
+  per foreground return or trusted action after eviction is known. A stale session without
+  an eviction reason uses normal recovery, including in the background. A transient status
+  failure is checked again before recovery. With the same driver, phase, view, principal,
+  backend epoch and both catalog digests, recovery replaces only the request credentials
+  and reopens the subscription. The existing page and its pending operations remain live.
+  The client never replays a write rejected
+  for eviction or a write whose outcome is unknown.
 
 ## 5. Routes
 
@@ -146,15 +130,14 @@ All `/daemon/*` routes first run the checks of section 5.1.
 
 | Route | Needs | Result |
 |---|---|---|
-| `POST /daemon/session` body `{"grant":"..."}` | Origin | check the grant, probe the upstream, consume the grant, remove launch files, mint control and business sessions. Body: `sessionResponse` (see corpus). Two `Set-Cookie`. |
-| `POST /daemon/session` body `{}` | Origin, control cookie, `x-mobe-view` | probe the upstream, refresh as in section 4. Same body and cookies. |
-| `POST /daemon/session/status` body `{}` | Origin, control cookie, `x-mobe-view` | `{"current": bool}`: is the presented session cookie and generation the live one for this control. Read-only: it does not contact the upstream. `false` when the session cookie is absent or retired; 401 when the control proof is missing or wrong. |
-| `POST /daemon/session/logout` | Origin, session cookie, `x-mobe-view`, `x-mobe-generation`, `x-mobe-csrf` | revoke session and control, clear both cookies, `{"revoked": true}` |
-| `GET /daemon/readyz` | session cookie, view, generation; optional digest pin | the upstream's readiness, relayed (the Contract Mock driver synthesises it from the session pin) |
+| `POST /daemon/session` body `{"grant":"..."}` | Origin, version 2 header | check the grant, probe the upstream, mint the view and session, consume the grant, remove launch files. Body: `sessionResponse`. |
+| `POST /daemon/session` body `{}` | Origin, version 2 header, `x-mobe-view` | probe the upstream, issue a new session under the same view. Body: `sessionResponse`. |
+| `POST /daemon/session/status` body `{}` | Origin, `x-mobe-view` | `{"current":true}` for a live generation, `{"current":false,"reason":"evicted"}` when an absent session names the current binding sequence, `{"current":false}` otherwise. A missing or invalid view yields 401. No upstream call. |
+| `POST /daemon/session/logout` | Origin, `x-mobe-view`, `x-mobe-generation`, `x-mobe-csrf` | revoke the view and all its sessions, `{"revoked":true}` |
+| `GET /daemon/readyz` | view, generation, optional digest pin | the upstream's readiness, relayed (the Contract Mock driver synthesises it from the session pin) |
 | `GET /daemon/request` | same | the upstream's catalog, query preserved (the Contract Mock driver synthesises it from the pin) |
 | `POST /daemon/request/{method}` | same, plus CSRF when the pinned catalog says `mutates` | the method call, relayed as bytes, query preserved |
-| `POST /daemon/session/attach` body `{}` (only with developer tools, section 12) | Origin, control cookie, session cookie, `x-mobe-view` | `{generation, csrf, expiresAt}` of the live business session of that control (`attachResponse`). It contacts no upstream, rotates nothing and sets no cookie. 401 `SESSION_REQUIRED` when the control proof is missing or wrong, or the session cookie is absent, retired or not of that control. |
-| `GET /daemon/openapi.json` (only with developer tools and the daemon driver) | session cookie, view, generation | the upstream's request schema, projected: only the paths `/daemon/request` and `/daemon/request/*`; no `security`, no `servers`, no `components.securitySchemes`. The query is dropped. A non-200 upstream answer is reported like a failed probe (section 10). |
+| `GET /daemon/openapi.json` (only with developer tools and the daemon driver) | view, generation | the upstream's request schema, projected to `/daemon/request` and `/daemon/request/*` without `security`, `servers` or `components.securitySchemes`. The query is dropped. Non-200 answers use section 10. |
 | any other `/daemon/{anything else}` | none | 404 `METHOD_NOT_FOUND` |
 
 **Request target.** The host routes by the path of the request target parsed with WHATWG URL
@@ -169,18 +152,18 @@ through a conforming HTTP/1.1 stack, and a target not starting with `/daemon/` a
 (including one starting with `//`) is not a `/daemon/*` request at all.
 
 **Subscriptions.** The session advertises `mode: server-stream` only for a read-only stream.
-`POST /daemon/request/daemon.subscribe` requires the session cookie, view, generation,
+`POST /daemon/request/daemon.subscribe` requires the view, generation,
 `X-Mobe-Catalog-Digest` and `Accept: text/event-stream`. Missing stream headers yield
-400 `INVALID_ARGUMENT`. The session host admits one stream per view and four per host.
-During a scope switch, one replacement per view can wait up to 500 ms for the previous
+400 `INVALID_ARGUMENT`. The session host admits one stream per generation and four per host.
+During a scope switch, one replacement per generation can wait up to 500 ms for the previous
 stream to release its slot. This wait opens no upstream connection. The host returns
 429 `HTTP_BUSY` if capacity is still unavailable or another replacement is already waiting.
 It rechecks the session before forwarding each event and closes
-on disconnect, logout, rotation or authority change. Only errors before the first validated
+on disconnect, logout, eviction or authority change. Only errors before the first validated
 frame use JSON. Stream responses carry no content length and use `Cache-Control: no-store`.
 A browser may send `agents: true` to receive `agents` notices. The host relays them like any
 other notice and never adds the parameter. The host's own internal stream, which is outside
-the per-view and per-host limits above, does not ask for them.
+the per-generation and per-host limits above, does not ask for them.
 See the [subscription contract](../daemon-request/README.md).
 
 **Query strings.** `GET /daemon/readyz` drops the query: the upstream sees `GET /readyz`.
@@ -224,21 +207,20 @@ request: Host, Origin, Fetch Metadata (section 2); then read the current authori
 
 | Route | Order |
 |---|---|
-| `POST /daemon/session` | 405 → body (415, 413, 400 JSON, 400 object) → body shape (400) → **contract version** (409, section 13) → grant form: grant check (403, 409, 401) → probe (section 10) → authority re-check (409 `GUI_SESSION_CHANGED`) → consume → mint; refresh form: control cookie and view present (401) → control valid (401) → probe → authority re-check → refresh |
-| `POST /daemon/session/status` | 405 → body (415, 413, 400, 400 object) → body is `{}` (400) → control valid (401) |
-| `POST /daemon/session/logout` | 405 → body (415, 413, 400, 400 object) → authenticate (401 `SESSION_REQUIRED`, then 403 `GENERATION_REJECTED`) → CSRF (403) → revoke |
-| `GET /daemon/readyz`, `GET /daemon/request` | 405 → authenticate → digest pin (409 `CATALOG_MISMATCH`) → relay or synthesise → authority re-check |
-| `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → consume checked invitation for `org.join.confirm` (409 on refusal) → relay → authority re-check (409, `unknown` after a write) → bind successful `org.join.preview` (409 if expired) |
+| `POST /daemon/session` | 405 → body (415, 413, 400 JSON, 400 object) → body shape (400) → **contract version** (409, section 13) → grant form: grant check (403) → probe (section 10) → authority re-check (409 `GUI_SESSION_CHANGED`) → mint and consume; refresh form: view credential valid (401) → probe → authority re-check → refresh |
+| `POST /daemon/session/status` | 405 → body (415, 413, 400, 400 object) → body is `{}` (400) → view credential valid (401) → check generation |
+| `POST /daemon/session/logout` | 405 → body (415, 413, 400, 400 object) → authenticate (401 `SESSION_REQUIRED`) → CSRF (403) → revoke |
+| `GET /daemon/readyz`, `GET /daemon/request` | 405 → authenticate → digest pin (409 `CATALOG_MISMATCH`) → relay or synthesise → authority and session re-check |
+| `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → consume checked invitation for `org.join.confirm` (409 on refusal) → relay → authority and session re-check (409 or 401, `unknown` after a write) → bind successful `org.join.preview` (409 if expired) |
 
 Consequences that the suite pins: session, status and logout read the body before they
 authenticate (an unauthenticated `text/plain` call is 415, not 401); a method call
 authenticates before it looks at the body (the same call is 401); an unknown method with a
 wrong digest is 404; a non-callable one with a wrong digest is 409 `METHOD_NOT_CALLABLE`; a
 wrong digest on a mutating method without CSRF is `CATALOG_MISMATCH`; a missing CSRF on a call
-with a `text/plain` body is `CSRF_REJECTED`. Authenticate means: a session cookie, view and
-generation (section 4): unknown, revoked or view-mismatched session is 401
-`SESSION_REQUIRED`, a live session with a different generation is 403 `GENERATION_REJECTED`;
-a wrong view together with a wrong generation is 401. Logout does not look at the catalog
+with a `text/plain` body is `CSRF_REJECTED`. Authenticate means checking the view credential and its generation (section 4).
+Missing, wrong, revoked, evicted or view-mismatched combinations all return 401
+`SESSION_REQUIRED`. Logout does not look at the catalog
 digest.
 
 A successful `org.join.preview` binds the returned operation to the authenticated session.
@@ -321,10 +303,10 @@ bump (section 13). Upstream envelopes that pass through are opaque bytes governe
 | Status | Codes |
 |---|---|
 | 400 | `INVALID_REQUEST` |
-| 401 | `SESSION_REQUIRED`, `LAUNCH_GRANT_EXPIRED` |
-| 403 | `HTTP_HOST_DENIED`, `ORIGIN_REQUIRED`, `ORIGIN_REJECTED`, `LAUNCH_GRANT_INVALID`, `GENERATION_REJECTED`, `CSRF_REJECTED` |
-| 404, 405, 413, 415, 429 | `METHOD_NOT_FOUND`, `HTTP_METHOD_NOT_ALLOWED`, `HTTP_REQUEST_TOO_LARGE`, `HTTP_UNSUPPORTED_MEDIA_TYPE`, `SESSION_CAPACITY` |
-| 409 | `INVITE_INVALID`, `LAUNCH_GRANT_USED`, `METHOD_NOT_CALLABLE`, `GUI_SESSION_CHANGED`, `SESSION_CONTRACT_UNSUPPORTED`, `CATALOG_MISMATCH` (browser digest) |
+| 401 | `SESSION_REQUIRED` |
+| 403 | `HTTP_HOST_DENIED`, `ORIGIN_REQUIRED`, `ORIGIN_REJECTED`, `LAUNCH_GRANT_INVALID`, `CSRF_REJECTED` |
+| 404, 405, 413, 415, 429 | `METHOD_NOT_FOUND`, `HTTP_METHOD_NOT_ALLOWED`, `HTTP_REQUEST_TOO_LARGE`, `HTTP_UNSUPPORTED_MEDIA_TYPE`, `HTTP_BUSY` |
+| 409 | `INVITE_INVALID`, `METHOD_NOT_CALLABLE`, `GUI_SESSION_CHANGED`, `SESSION_CONTRACT_UNSUPPORTED`, `CATALOG_MISMATCH` (browser digest) |
 | 500 | `HOST_INTERNAL_ERROR` |
 | 502 | `UPSTREAM_AUTH_REJECTED`, `PRINCIPAL_MISMATCH`, `UPSTREAM_CONTRACT_MISMATCH`, `CATALOG_MISMATCH` (upstream digests), `UPSTREAM_UNAVAILABLE`, `UPSTREAM_INVALID_RESPONSE`, `UPSTREAM_RESPONSE_TOO_LARGE`, `UPSTREAM_NOT_READY` |
 | 503 | `GUI_AUTHORITY_UNAVAILABLE`, `HTTP_NOT_READY`, `UPSTREAM_UNAVAILABLE` (probe) |
@@ -451,7 +433,7 @@ The host reads its current authority at the start of every `/daemon/*` request (
 origin checks):
 
 - The same authority object: nothing happens.
-- A new authority object revokes every business session (the control proofs stay) and becomes
+- A new authority object revokes every business session (view credentials stay) and becomes
   the current authority: the upstream endpoint and bearer, and the principal (a bootstrap view
   or a serving one). A changed principal flips the phase at the next refresh (bootstrap to
   ready).
@@ -459,8 +441,7 @@ origin checks):
   `GUI_AUTHORITY_UNAVAILABLE`, revokes the business sessions, and keeps being 503 on every
   request.
 - A request in flight when the authority changes is 409 `GUI_SESSION_CHANGED` (`unknown` if a
-  write was already sent, else `not-dispatched`). The view then refreshes with its control
-  cookie and view proof; it never replays the interrupted call.
+  write was already sent, else `not-dispatched`). The view then refreshes with its view credential; it never replays the interrupted call.
 
 ## 12. Static resources
 
@@ -482,7 +463,7 @@ ready line carries `devTools: bool` and `apiDocs: bool`. `apiDocs` is
 | `dev-tools/*` | 404 `NOT_FOUND`, never the single-page fallback, whatever the tree contains | the file, `Cache-Control: no-store`; a missing file is 404 |
 | `/docs-assets/*` | 404 `NOT_FOUND` | with `apiDocs`: `mobe-docs.js`, `swagger-ui-bundle.js`, `swagger-ui.css`; anything else 404 |
 | `/docs` | the single-page fallback; 404 `NOT_FOUND` in front of a live source | with `apiDocs`: the host's API docs document; otherwise as without the flag |
-| `POST /daemon/session/attach`, `GET /daemon/openapi.json` | 404 `METHOD_NOT_FOUND`, before the method check | section 5 |
+| `GET /daemon/openapi.json` | 404 `METHOD_NOT_FOUND`, before the method check | section 5 |
 
 The prefix test is made on the path after one percent-decoding with the first segment
 compared case-folded, and again on the file an explicit root resolved to, so a symbolic link
@@ -495,30 +476,31 @@ the flag it relays `dev-tools/*` like any other source path.
 
 The API docs document is a static shell with no schema, session value or credential, sent
 with a `Content-Security-Policy` that allows scripts and connections from this origin only,
-`X-Frame-Options: DENY`, `nosniff` and `no-store`. Cookies are `Path=/daemon`, so the
-document cannot be cookie-gated; its script reads the per-view proof from the
-`sessionStorage` key `mobe.gui.session-view`, which a tab opened from the page with its
-opener kept inherits, calls `POST /daemon/session/attach`, then `GET /daemon/openapi.json`,
-and attaches again before each call it makes to `/daemon/request/{method}`. Without the proof,
-or when attach is refused, it navigates to `/` and shows no text. The upstream bearer never
+`X-Frame-Options: DENY`, `nosniff` and `no-store`. The script reads the view credential from
+`sessionStorage` (`mobe.gui.session-view`), inherited when the GUI opens the new tab. It
+then clears `window.opener`, refreshes with `POST /daemon/session {}` and uses the new
+generation for the schema and method calls. The opener keeps its session and subscription
+under the same LRU rules as other tabs. Both documents receive the same principal, method
+projection and CSRF requirements. If the credential is absent or refresh fails, the docs
+page returns to `/`. The upstream bearer never
 reaches a browser: the document has no credential field and removes any `Authorization`
 header before a request is sent.
 
 ## 13. Versioning
 
-An integer `sessionContractVersion`, 1 for this document, independent of any commit. The host
+The integer `sessionContractVersion` is 2. The host
 declares the range it serves, the client declares the version it speaks, and the host applies
 one version to the session it mints.
 
 | Rule | Text |
 |---|---|
-| Host declares | the session body gains `sessionContract: {version, min, max}`. A body without it means `{1, 1, 1}`. `min` and `max` are the range the host serves; `version` is the version the host applied to this session: the client's declared version, 1 when the client declared none. |
-| Client declares | request header `x-mobe-session-contract: <n>` on `POST /daemon/session`, both the grant and the refresh form. Absent means 1, so older GUI builds keep working. |
+| Host declares | the session body includes `sessionContract: {version: 2, min: 2, max: 2}`. |
+| Client declares | request header `x-mobe-session-contract: <n>` on `POST /daemon/session`, both the grant and the refresh form. An absent header means version 1 and is refused. |
 | Header value | a decimal integer `>= 1` written as digits only, no sign, no leading zero, no fraction, no whitespace: `1`, `2`, `17` (corpus pattern `^[1-9][0-9]*$`). `abc`, `1.0`, `-1`, `+1`, `0`, `01`, the empty value and a header that appears more than once (more than one field line, whatever the values) are malformed and are refused like an out-of-range version. |
-| Refusal | a malformed value, or a version outside `[min, max]`, is 409 `SESSION_CONTRACT_UNSUPPORTED`, `not-dispatched`, `data: {min, max}` (integers). The client shows its bootstrap error page; it does not guess. |
-| Check order | the version check is the first step after the method and body checks of `POST /daemon/session` (section 5.1): before the grant check, the upstream probe, the control check and the consumption. A refused version therefore never consumes the grant and never contacts the upstream; a wrong grant sent with an unsupported version is reported as the version. |
+| Refusal | a malformed value, or a version outside `[min, max]`, is 409 `SESSION_CONTRACT_UNSUPPORTED`, `not-dispatched`, `data: {min, max}` (integers). The host message asks the user to update both sides to the same commit. The client displays `页面和服务不是同一版本，请更新到同一提交。` without an automatic retry. |
+| Check order | the version check is the first step after the method and body checks of `POST /daemon/session` (section 5.1): before the grant check, the upstream probe, the view credential check and the consumption. A refused version therefore never consumes the grant and never contacts the upstream; a wrong grant sent with an unsupported version is reported as the version. |
 | Compatible | adding a response field, an error code inside an existing status class, a route. Both sides ignore what they do not know. An additive change is a revision of this contract: it lands in the corpus (a new route is added to `routes`) and in section 16, the integer version stays, and a client built before it is unaffected because it never calls a route its corpus does not list and ignores fields it does not know. |
-| Breaking | removing or renaming a field, header or cookie; changing a status or dispatch value; changing who supplies a value. Needs a new version, and the host serves `[min, max]`. |
+| Breaking | removing or renaming a field or header; changing a status or dispatch value; changing who supplies a value. Normally requires a new version. The HTTP consolidation exception is stated above. |
 
 ## 14. Not in the contract
 
@@ -551,19 +533,18 @@ states only the contract.
 ### 15.2 Implementation-defined
 
 The following are deliberately not pinned, each for the stated reason. Everything else in this
-document is pinned, in particular dot segments, empty header values and duplicate cookies:
+document is pinned, in particular dot segments and empty header values:
 the reference host's choice there is the contract, so that a later host does not drift.
 
 | Left open | Why |
 |---|---|
 | the text of `message` (it MUST be non-empty); key order in JSON; HTTP status text | no client branches on them; `code` is the identifier |
 | the bytes of a token beyond "32 random bytes, base64url" | opaque to every party |
-| a repeated single-valued request header (`Origin`, `Host`, `x-mobe-view`, ...) other than `Cookie` and the version header | HTTP stacks join or keep one value differently; a browser never sends one twice |
+| a repeated single-valued request header (`Origin`, `Host`, `x-mobe-view`, ...) other than the version header | HTTP stacks join or keep one value differently; a browser never sends one twice |
 | IPv4 shorthand or non-decimal Host spellings of loopback (`127.1`, `0x7f.1`): WHATWG parsing turns them into `127.0.0.1`; a host MAY refuse them | no browser sends them for a `http://127.0.0.1:<port>` page |
 | a `Host` with a `?` or `#` suffix | a browser never sends one; the origin comparison still decides |
 | `//...` request targets and anything else outside `/daemon/*` | those are the static server's, not the host's |
 | requests an HTTP stack rejects before the host runs (HTTP/1.1 without `Host`, an unparseable request line, an over-long header section) | the stack answers with its own error page; the host is never called |
-| capacity beyond the HTTP-unreachable 429 | defensive only |
 | logging, thread or event-loop model, keep-alive | invisible on the wire |
 
 ## 16. Decisions
@@ -619,3 +600,6 @@ the reference host's choice there is the contract, so that a later host does not
   `Max-Age`. `expiresAt` keeps its name, type and place with one fixed value, because removing a
   field is breaking (section 13); a client built before this change reads it as a far-future
   time. No route, header, status or code changed, so the integer version stays 1.
+
+- 2026-12-23, version 2: per-tab sessions, view credentials, bounded LRU eviction and an
+  independent developer documentation session replace the v1 cookie scheme.

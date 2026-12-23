@@ -178,7 +178,7 @@ class FacadeProjection:
 
     @_facade_locked
     def resolve(self, space_id: str, path: str) -> tuple[NodeInfo, ...]:
-        space = self._space(space_id)
+        space = self._readable_space(space_id)
         return tuple(
             self._node_info(space, node_id)
             for node_id in self._resolve_ids(space, path)
@@ -186,6 +186,12 @@ class FacadeProjection:
 
     def _one(
         self, space: _Space, node: NodeRef, *, include_deleted: bool = False
+    ) -> _Node:
+        self._registry(space.info.space_id)
+        return self._one_in_projection(space, node, include_deleted=include_deleted)
+
+    def _one_in_projection(
+        self, space: _Space, node: NodeRef, *, include_deleted: bool = False,
     ) -> _Node:
         ids = self._resolve_ids(space, node, include_deleted=include_deleted)
         if len(ids) > 1:

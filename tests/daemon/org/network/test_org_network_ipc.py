@@ -16,6 +16,14 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from tests.support.org_keys.service import OrgNetworkApp
+from tests.support.runtime.parked_calls import (
+    ParkedCall,
+    assert_reached,
+    assert_still_parked,
+    release,
+    returns_while_parked,
+)
 from tests.support.tailnet_membership import confirm_ipc_removal
 
 from mobe.identity import DirectoryDevice
@@ -25,6 +33,9 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo, OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+from mobe.core.domain.cells.kinds.org.network.status.view import (
+    NETWORK_PANE_TIMEOUT_SECONDS,
+)
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_create,
     ipc_org_delete,
@@ -48,7 +59,7 @@ OWNER = "owner@example"
 NODE_ID = "node-a"
 
 
-class _FakeApp:
+class _FakeApp(OrgNetworkApp):
     """The application surface org.network.ipc touches, nothing more."""
 
     def current_cell_runtime(self):
@@ -247,19 +258,39 @@ def test_directory_discovery_quarantines_invalid_version_across_service_builds(
 def test_ipc_org_network_keeps_sidecar_when_directory_scan_hangs(
     app: _FakeApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The directory pane has its own bound: a hung scan yields "timeout".
+
+    #1975: the bound is judged by events, not by a stopwatch.  The scan is
+    parked until this test releases it, so it cannot end on its own, and the
+    call must return while it is still parked.  A slower machine therefore
+    changes only when the call returns, never the verdict.  A product that
+    waits for the scan would not return within the guard's bound, which fails
+    with the scan's state instead of hanging the run.
+    """
+
     ipc_org_create(app, create_params(org_key("acme")))
+    scan = ParkedCall()
 
     def hung_scan(
         _store: OrgFsDirectoryStore, _org: str
     ) -> tuple[list[Any], dict[str, Any]]:
-        time.sleep(2.0)
+        scan()
         return [], {"contentPending": []}
 
     monkeypatch.setattr(OrgFsDirectoryStore, "scan_devices", hung_scan)
-    started = time.monotonic()
-    view = ipc_org_network(app, {})
-
-    assert time.monotonic() - started < 1.5
+    try:
+        view = returns_while_parked(
+            ipc_org_network,
+            app,
+            {},
+            parked=scan,
+            patience=NETWORK_PANE_TIMEOUT_SECONDS,
+            patience_name="NETWORK_PANE_TIMEOUT_SECONDS",
+        )
+        assert_still_parked(scan, "directory scan")
+    finally:
+        release(scan)
+    assert_reached(scan, "directory scan")
     assert view["mappedPeers"] == []
     assert view["paneStatus"]["directory"] == {
         "available": False, "reason": "timeout"

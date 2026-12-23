@@ -63,6 +63,7 @@ from .inbox import (
     decode_delivery_frame, encode_delivery_frame,
 )
 from .inbox.authority.read import delivery_pending
+from .inbox.contracts.content import InboxContentInvalid, validate_message_content
 from .inbox.contracts.settlement import settle_hint_for
 from .inbox.contracts.summary import check_summary, summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
@@ -96,6 +97,8 @@ __all__ = [
     "DeliveryLifecycle",
     "DispatchDiagnostics",
     "InboxAuthorityUnavailable",
+    "InboxContentInvalid",
+    "validate_message_content",
     "InboxMessage",
     "InboxPort",
     "InboxService",

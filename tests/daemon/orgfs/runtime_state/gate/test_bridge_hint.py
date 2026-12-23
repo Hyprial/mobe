@@ -131,7 +131,7 @@ def test_failed_roster_reads_back_off_and_do_not_log_or_dispatch_during_the_wind
     clock = _Clock()
     reads: list[int] = []
     events: list[tuple[str, dict[str, object]]] = []
-    error = ForwardingSidecarError("sidecar down")
+    error = ForwardingSidecarError("sidecar down", code="FORWARD_PROTOCOL")
     error.cause = "pipe-closed"
 
     def status() -> dict[str, Any]:

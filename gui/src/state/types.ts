@@ -17,7 +17,7 @@ import type {
   SessionAgent,
   SessionTarget,
 } from './gui-view-model';
-import type { GuiRoute, ObjectPanelSubject, ShellPopover, ShellState } from './routes';
+import type { ChatRoute, GuiRoute, ObjectPanelSubject, ShellPopover, ShellState } from './routes';
 
 /** Toast severity; also decides whether a toast is dismissed on its own. */
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
@@ -151,6 +151,7 @@ export interface StateSeed {
 
 export type AppAction =
   | ({ readonly type: 'navigate' } & GuiRoute)
+  | { readonly type: 'move-chat'; readonly route: ChatRoute }
   | { readonly type: 'shell-popover'; readonly popover: ShellPopover | null }
   | { readonly type: 'shell-panel'; readonly subject: ObjectPanelSubject | null }
   | { readonly type: 'shell-sidebar-collapsed'; readonly collapsed: boolean }

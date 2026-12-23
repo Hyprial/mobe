@@ -37,7 +37,6 @@ from urllib.parse import urlsplit
 DRIVERS = ("daemon", "contract-mock")
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_LAUNCH_TTL_MS = 60_000
-DEFAULT_MAX_SESSIONS = 32
 MIN_DURATION_MS = 1_000
 MAX_DURATION_MS = 86_400_000
 UPSTREAM_REQUEST_SECONDS = 15.0
@@ -73,7 +72,6 @@ class HostConfig:
     handoff_path: str | None
     publication_path: str | None
     launch_ttl_ms: int
-    max_sessions: int
     upstream_request_seconds: float = UPSTREAM_REQUEST_SECONDS
 
 
@@ -154,9 +152,6 @@ def _launch_fields(env: Mapping[str, str], grant: str) -> dict[str, Any]:
         "launch_ttl_ms": _integer(
             env.get("MOBE_GUI_LAUNCH_TTL_MS"), DEFAULT_LAUNCH_TTL_MS, MIN_DURATION_MS, MAX_DURATION_MS,
             "MOBE_GUI_LAUNCH_TTL_MS",
-        ),
-        "max_sessions": _integer(
-            env.get("MOBE_GUI_MAX_SESSIONS"), DEFAULT_MAX_SESSIONS, 1, 1_024, "MOBE_GUI_MAX_SESSIONS"
         ),
     }
 

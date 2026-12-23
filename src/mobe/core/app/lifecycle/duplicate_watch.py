@@ -79,8 +79,8 @@ class DuplicateInstanceWatch:
             # _reported so a flapping peer does not re-alert on every
             # reconnect of the same process.
             return
-        peer_generation = self._keys.decode_identity(sample.key.rsplit("/", 1)[-1])
-        if peer_generation == self._generation:
+        peer_generation = self._keys.announced_identity(sample.key.rsplit("/", 1)[-1])
+        if peer_generation is None or peer_generation == self._generation:
             # Our own token (history replay) or a same-process reconnect:
             # same node identity AND same generation is not a duplicate.
             return

@@ -65,6 +65,7 @@ import {
 } from '../../features/agents';
 import { prepareTrialChat, useSharedConnectedChat } from '../../features/chat';
 import { useAccountSettings } from '../../features/account';
+import { AgentOrgPanel } from '../../features/org';
 import {
   AvatarPageView,
   avatarFailureMessage,
@@ -338,7 +339,16 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   });
   return (
     <>
-      <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} resetDialog={resetDialog} />
+      <AgentPanelView
+        agentId={agentId}
+        model={model}
+        actions={actions}
+        deleteDialog={deleteDialog}
+        resetDialog={resetDialog}
+        orgSections={ctx.capabilities.orgSource ? (
+          <AgentOrgPanel agentId={agentId} agentName={model.title} dispatch={ctx.dispatch} onListingSaved={shell.toast} />
+        ) : null}
+      />
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
     </>
   );

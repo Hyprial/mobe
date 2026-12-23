@@ -59,6 +59,7 @@ from mobe.kernel import (
 from .relations import RELATIONS_EXAMPLES
 from ..destroy.examples import EXAMPLES as DESTROY_EXAMPLES
 from ..reset.examples import EXAMPLES as RESET_EXAMPLES
+from ..org.examples import EXAMPLES as ORG_LISTING_EXAMPLES
 
 __all__ = ["REQUEST_EXAMPLES"]
 
@@ -678,4 +679,5 @@ REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     _PROVIDER_DEFAULT, _PROVIDER_LOGIN, _AGENT_RENAME,
     *DESTROY_EXAMPLES,
     *RESET_EXAMPLES,
+    *ORG_LISTING_EXAMPLES,
 )

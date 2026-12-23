@@ -139,7 +139,7 @@ class FacadeTreeHistory:
 
     @_facade_locked
     def trash(self, space_id: str, limit: int = 100) -> tuple[NodeInfo, ...]:
-        space = self._space(space_id)
+        space = self._readable_space(space_id)
         removed = [node for node in space.nodes.values() if node.deleted]
         return tuple(
             self._node_info(space, node.node_id) for node in removed[: max(0, limit)]

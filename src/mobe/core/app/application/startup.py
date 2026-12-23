@@ -29,7 +29,8 @@ from mobe.core.app.bootstrap.exit_independence import (
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import DaemonStartupPhase
@@ -136,8 +137,46 @@ class _ContextBoundProviderAuthRunner:
             return self._runner(model_vendor, on_device_code, stop=stop)
 
 
+class _StartupIdentityTransaction:
+    """Keep a launch-owned lock alive through any recovery step already using it."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._guard = threading.Lock()
+        self._borrows = 0
+        self._closing = False
+
+    @contextmanager
+    def borrow(self) -> Iterator[bool]:
+        with self._guard:
+            held = not self._closing
+            if held:
+                self._borrows += 1
+        try:
+            yield held
+        finally:
+            if held:
+                with self._guard:
+                    self._borrows -= 1
+                    if self._closing and not self._borrows:
+                        self._stream.close()
+
+    def close(self) -> None:
+        with self._guard:
+            if self._closing:
+                return
+            self._closing = True
+            if not self._borrows:
+                self._stream.close()
+
+
 class _StartupMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _on_org_invitation_issued(self, org: str, space_id: str, mailbox_id: str, issued_at_ms: int) -> None:
+        from mobe.core.domain.cells.kinds.org.interface import notify_org_request_policy_changed_for_app
+
+        notify_org_request_policy_changed_for_app(self, org, space_id, True, invitation=(mailbox_id, issued_at_ms))
 
     def _on_startup_duplicate_detected(self, detail: dict[str, Any]) -> None:
         """Home guard's copied-home verdict: log it and keep it for ps/doctor."""
@@ -200,9 +239,13 @@ class _StartupMixin:
             # before the home guard is claimed.  A guard failure must release
             # that descriptor, but must not run the broad partial-runtime
             # shutdown path used after startup has begun.
-            if ownership_stream is not None and self._lock_stream is not None:
-                self._lock_stream.close()
-                self._lock_stream = None
+            try:
+                if ownership_stream is not None and self._lock_stream is not None:
+                    self._lock_stream.close()
+                    self._lock_stream = None
+            finally:
+                if identity_transaction_stream is not None:
+                    identity_transaction_stream.close()
             raise
         # Startup announces each phase for the same reason shutdown does, and
         # for a sharper one: everything between resolving endpoints and
@@ -226,6 +269,11 @@ class _StartupMixin:
                 )
                 raise
 
+        startup_identity = (
+            _StartupIdentityTransaction(identity_transaction_stream)
+            if identity_transaction_stream is not None else None
+        )
+        self._startup_identity_transaction = startup_identity
         run_failed = False
         failure_type: str | None = None
         failure_site: str | None = None
@@ -313,9 +361,9 @@ class _StartupMixin:
             # once this generation is ready to accept ping/shutdown, so a
             # login cannot commit into the construction window; every
             # launch path (CLI, supervisor, manual) goes through here.
-            if identity_transaction_stream is not None:
-                identity_transaction_stream.close()
-                identity_transaction_stream = None
+            self._startup_identity_transaction = None
+            if startup_identity is not None:
+                startup_identity.close()
             if endpoint := getattr(self, "_owner_device_endpoint", None):
                 endpoint.restore_selected()
             from mobe.core.domain.cells.kinds.org.interface import start_org_request_mailbox_worker_for_app
@@ -346,9 +394,9 @@ class _StartupMixin:
             frame = None
             raise
         finally:
-            if identity_transaction_stream is not None:
-                identity_transaction_stream.close()
-                identity_transaction_stream = None
+            self._startup_identity_transaction = None
+            if startup_identity is not None:
+                startup_identity.close()
             close_final = process_exit_owned(self)
             close_errors: tuple[BaseException, ...] = ()
             try:

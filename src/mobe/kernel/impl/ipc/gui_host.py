@@ -209,7 +209,6 @@ class GuiRuntimeHost:
         home: Path,
         *,
         state_dir: Path | None = None,
-        runtime_dir: Path | None = None,
         actor: str | None = None,
         attach_only: bool = False,
     ) -> None:
@@ -230,11 +229,6 @@ class GuiRuntimeHost:
         self._lock = threading.RLock()
         self._closed = False
         self._identity_revision = 0
-        # Retained for call-site compatibility: the request-http config still
-        # names the supervisor runtime directory, and this host reads nothing
-        # from it — the supervisor logout-custody file has no reader anymore
-        # since logout became daemon-owned.
-        self._runtime_dir = None if runtime_dir is None else Path(runtime_dir)
         # The canonical actor admission derived from the verified owner and node.
         # It is only published in the serving catalog principal; no request input
         # can supply or override it.

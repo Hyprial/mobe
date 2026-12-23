@@ -198,10 +198,10 @@ async function openBrowserSession(
   options: { heartbeatMs?: number; streamFrameDelayMs?: number; writeTimeoutMs?: number } = {},
 ) {
   const mock = createContractMock(table, selection, { presets: EMPTY_PRESETS });
-  const mockFetch = createContractMockFetch(mock, options);
+  const mockFetch = createContractMockFetch(mock, { ...options, launchGrant: GRANT });
   const opened = await mockFetch(`${MOCK_ORIGIN}/daemon/session`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-mobe-session-contract': '2' },
     body: JSON.stringify({ grant: GRANT }),
   });
   const session = (await opened.json()) as Record<string, unknown>;

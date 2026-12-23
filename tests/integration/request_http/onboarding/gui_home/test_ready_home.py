@@ -242,16 +242,14 @@ def test_prepared_home_projects_ready_on_real_daemon(
     home = isolated_root / "home"
     state = isolated_root / "state"
     user = isolated_root / "user"
-    runtime = isolated_root / "runtime"
     user.mkdir(mode=0o700)
-    runtime.mkdir(mode=0o700)
 
     ready = prepare_ready_home(home, owner=OWNER, state_dir=state)
     assert ready.marker_path.is_file()
     assert not (ready.operations_root / "first-run.json").exists()
 
     env = _isolated_env_for(isolated_root, home, state, user)
-    isolation = Isolation(isolated_root, home, state, user, runtime, env)
+    isolation = Isolation(isolated_root, home, state, user, env)
     daemon = DaemonProcess(isolation)
     daemon.start()
     try:

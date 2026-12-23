@@ -15,14 +15,17 @@ the opt-out it bypasses the manager and keeps today's detached spawn.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 import mobe
 from mobe.core.app.operations.service import ServiceOwnershipError
@@ -33,6 +36,7 @@ from mobe.core.app.operations.service import (
 from mobe.kernel import DaemonLaunchResult, ipc_errors
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.pending_restart import restart_daemon
+from mobe.cli.commands.common.root import app
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.daemon import service as service_module
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -69,7 +73,7 @@ class FakeServiceManager:
         self.install_error = install_error
         self.revert_error = revert_error
         self.install_calls = 0
-        self.install_preserve_priority: list[bool] = []
+        self.install_preserve_existing: list[bool] = []
         self.reverts: list[tuple[str | None, bool]] = []
         self.unit = "com.hyprial.mobe.daemon"
         self.unit_path = (
@@ -88,9 +92,9 @@ class FakeServiceManager:
             attributed=installed,
         )
 
-    def install(self, *, preserve_priority: bool) -> ServiceStatus:
+    def install(self, *, preserve_existing: bool) -> ServiceStatus:
         self.install_calls += 1
-        self.install_preserve_priority.append(preserve_priority)
+        self.install_preserve_existing.append(preserve_existing)
         if self.install_error is not None:
             raise self.install_error
         self.unit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +117,9 @@ class FakeServiceManager:
 
     def inspect(self) -> ServiceStatus:
         return self._status(loaded=False)
+
+    def wait_for_custody(self, _serving_pid: Any) -> ServiceStatus:
+        return replace(self._status(loaded=True), running=True, supervision="supervised")
 
 
 @pytest.fixture
@@ -176,6 +183,69 @@ def _opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MOBE_DAEMON_AUTOSTART", "1")
     monkeypatch.setenv("HOME", str(real_account_home()))
     monkeypatch.setenv("PATH", "")
+
+
+@pytest.mark.parametrize(
+    ("flags", "installed", "install_count", "manager_starts"),
+    [
+        pytest.param(["--no-service"], False, 0, False, id="no-service-fresh"),
+        pytest.param([], False, 2, True, id="default"),
+        pytest.param(["--service"], False, 2, True, id="explicit-service"),
+        pytest.param(["--no-service"], True, 0, True, id="no-service-installed"),
+    ],
+)
+def test_init_service_launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    services: Any,
+    flags: list[str],
+    installed: bool,
+    install_count: int,
+    manager_starts: bool,
+) -> None:
+    pwd = pytest.importorskip("pwd")
+    home = Path.home()
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_dir=str(home)))
+    monkeypatch.setenv("MOBE_SERVICE_AUTOINSTALL", "1")
+    monkeypatch.setenv("MOBE_DAEMON_AUTOSTART", "1")
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "bin" / "mobe")])
+    monkeypatch.setenv("PATH", "")
+    manager = FakeServiceManager(tmp_path)
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+    monkeypatch.setattr(service_module, "_service_platform", lambda: manager.platform)
+    if installed:
+        manager.unit_path.parent.mkdir(parents=True)
+        manager.unit_path.write_text("existing-unit", encoding="utf-8")
+    monkeypatch.setattr(services, "_initialize_org_context", lambda: None)
+    monkeypatch.setattr(services, "_socket_path", lambda: Path("daemon.sock"))
+    _patch_supervised_start(monkeypatch, services)
+    spawned = _patch_detached_spawn(monkeypatch, services)
+
+    def forbid_process(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("init must use the fake manager and fake daemon launcher")
+
+    monkeypatch.setattr(subprocess, "Popen", forbid_process)
+    result = CliRunner().invoke(app, ["init", *flags, "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert manager.install_calls == install_count
+    assert manager.runner.commands == (
+        [("launchctl", "bootstrap", "gui/501", str(manager.unit_path))]
+        if manager_starts else []
+    )
+    assert len(spawned) == (0 if manager_starts else 1)
+    payload = json.loads(result.stdout)
+    assert payload["running"] is True
+    assert payload["started"] is True
+    if install_count:
+        assert payload["service"]["supervision"] == "supervised"
+    else:
+        assert "service" not in payload
+    if installed:
+        assert manager.unit_path.read_text(encoding="utf-8") == "existing-unit"
+    elif not install_count:
+        assert not manager.unit_path.exists()
 
 
 def test_in_process_fixture_pins_both_service_opt_outs() -> None:
@@ -253,7 +323,7 @@ def test_autoinstall_installs_once_and_starts_supervised(
     launched = services._launch_daemon_process(ready_timeout=3.0)
 
     assert manager.install_calls == 1
-    assert manager.install_preserve_priority == [True]
+    assert manager.install_preserve_existing == [True]
     assert manager.runner.commands == [
         ("launchctl", "bootstrap", "gui/501", str(manager.unit_path))
     ]

@@ -323,7 +323,7 @@ class _IpcDispatchMixin:
             "forwarding": self._forwarding_status_json(),
         }
 
-    def _ipc_worker_channel_request(self, params) -> Any:
+    def dispatch_worker_relay(self, params: Mapping[str, Any]) -> Any:
         from mobe.kernel import WorkerBinding, bound_request
 
         if set(params) != {"actor", "sessionRef", "daemonEpoch", "request"}:
@@ -447,12 +447,15 @@ class _IpcDispatchMixin:
             )
             if existing is not None and existing != record:
                 raise ForwardingSidecarError(
-                    f"port {port} is already exposed; unexpose it before changing the target"
+                    f"port {port} is already exposed; unexpose it before changing the target",
+                    code="FORWARD_PROTOCOL", cause="conflict",
                 )
             self._start_forwarding_supervisor()
             supervisor = self._forwarding_supervisor
             if supervisor is None:
-                raise ForwardingSidecarError("forwarding sidecar is not configured")
+                raise ForwardingSidecarError(
+                    "forwarding sidecar is not configured", code="FORWARD_PROTOCOL", cause="not-configured",
+                )
             if existing is None:
                 applied = supervisor.expose(exposure, admission=ADMISSION_KEYS, keys=())
             else:
@@ -461,7 +464,9 @@ class _IpcDispatchMixin:
                     return {"exposure": existing}
             try:
                 if controlled and applied != exposure:
-                    raise ForwardingSidecarError("unexpected model gateway exposure")
+                    raise ForwardingSidecarError(
+                        "unexpected model gateway exposure", code="FORWARD_PROTOCOL", cause="invalid-reply",
+                    )
                 if "kind" in record:
                     applied = {**applied, "kind": record["kind"]}
                 self._exposure_store.set(applied)
@@ -580,7 +585,7 @@ class _IpcDispatchMixin:
             )
             raise DaemonRequestError(code, str(error)) from error
 
-    def _ipc_pac_gc_preview(self) -> Any:
+    def preview_pac_gc(self) -> JsonObject:
         """Serve the read-only PAC GC preview behind ``workflow gc --dry-run``.
 
         The only handler sat inside the ``agent.*`` family, which a ``pac.*``

@@ -45,7 +45,7 @@ def _query_entry(message: InboxMessage, *, kind: str) -> JsonObject:
 
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         body = {}
     text = body.get("message", "") if isinstance(body, dict) else ""
     entry: JsonObject = {

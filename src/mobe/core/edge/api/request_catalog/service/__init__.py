@@ -2,10 +2,10 @@
 
 from functools import partial
 
-from mobe.core.edge.services.service_connect import ServiceConnectError
-from mobe.core.domain.cells.service_grants import handle_service_grants
+from mobe.core.edge.services.interface import ServiceConnectError
 from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...ports import ServiceConnectPort
 from .schemas import GRANT_PARAMS, MAPPING_ERRORS, NAME, RESULTS
 from ..daemon.declared import outcome_unknown_error
 
@@ -94,15 +94,27 @@ def _grant_spec(name):
     )
 
 
-def _handle(app, params, *, method, trusted_message_origin=None):
+def _handle(
+    app: ServiceConnectPort,
+    params: dict[str, object],
+    *,
+    method: str,
+    trusted_message_origin: str | None = None,
+) -> dict[str, object]:
     try:
-        return app._handle_service_connect(method, params)
+        return app.dispatch_service_connect(method, params)
     except ServiceConnectError as error:
         raise DaemonRequestError(error.code, str(error)) from error
 
 
-def _handle_grant(app, params, *, method, trusted_message_origin=None):
-    return handle_service_grants(app, method, params)
+def _handle_grant(
+    app: ServiceConnectPort,
+    params: dict[str, object],
+    *,
+    method: str,
+    trusted_message_origin: str | None = None,
+) -> dict[str, object]:
+    return app.dispatch_service_grants(method, params)
 
 
 SERVICE_BINDINGS = (

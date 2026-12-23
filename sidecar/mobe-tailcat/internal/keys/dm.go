@@ -67,8 +67,12 @@ func (c DMContext) Valid() bool {
 		c.TailnetRevision == 0 || c.TailnetRevision > uint64(maxSafeJSONInt) || (c.Purpose != "body" && c.Purpose != "receipt") {
 		return false
 	}
+	return validDeviceKeys(c.SelfMasterPublic, c.SelfServerPublic, c.PeerMasterPublic, c.PeerServerPublic)
+}
+
+func validDeviceKeys(keys ...string) bool {
 	seen := map[string]bool{}
-	for _, s := range []string{c.SelfMasterPublic, c.SelfServerPublic, c.PeerMasterPublic, c.PeerServerPublic} {
+	for _, s := range keys {
 		pub, ok := parseNodePublicStrict(s)
 		if !ok || seen[s] {
 			return false
@@ -199,19 +203,23 @@ func (m Material) dmAEAD(self string, c DMContext, salt []byte) (cipher.AEAD, er
 		c.SelfMasterPublic != m.ClientPublic().String() || c.SelfServerPublic != m.ServerPublic().String() {
 		return nil, errDM
 	}
-	master, err := dmSecret(m.ClientPrivate, c.PeerMasterPublic)
+	return m.deviceAEAD(c.PeerMasterPublic, c.PeerServerPublic, salt, "mobe-tailcat/dm/v1/"+c.Purpose)
+}
+
+func (m Material) deviceAEAD(peerMaster, peerServer string, salt []byte, domain string) (cipher.AEAD, error) {
+	master, err := dmSecret(m.ClientPrivate, peerMaster)
 	if err != nil {
 		return nil, errDM
 	}
 	defer clear(master)
-	server, err := dmSecret(m.ServerPrivate, c.PeerServerPublic)
+	server, err := dmSecret(m.ServerPrivate, peerServer)
 	if err != nil {
 		return nil, errDM
 	}
 	defer clear(server)
 	secret := append(master, server...)
 	defer clear(secret)
-	k, err := hkdf.Key(sha256.New, secret, salt, "mobe-tailcat/dm/v1/"+c.Purpose, 32)
+	k, err := hkdf.Key(sha256.New, secret, salt, domain, 32)
 	if err != nil {
 		return nil, errDM
 	}

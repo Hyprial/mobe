@@ -28,9 +28,12 @@ from mobe.core.domain.messaging.inbox import (
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.app.operations.top import read_worker_turn_stats
+from mobe.core.edge.adapters.harness import python_worker
 from mobe.core.edge.adapters.harness.python_worker import PythonHarnessProcess
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 
+
+from tests.daemon.inbox.authority.full_writer.support import PARSED_PAYLOAD, stop_parsing
 
 from .support import BINDING, bound_spec, child_launch
 
@@ -164,7 +167,7 @@ def test_python_worker_prompts_a_system_notice_without_an_inbox_row(
         lambda *_args, **_kwargs: pytest.fail("notice consulted inbox projection"),
     )
     writer = process._write_frame  # noqa: SLF001 - pre-write admission probe
-    written: list[object] = []
+    written: list[bytes] = []
     process._write_frame = written.append  # type: ignore[method-assign]  # noqa: SLF001
     notice = HarnessDelivery(
         "python-notice",
@@ -176,7 +179,7 @@ def test_python_worker_prompts_a_system_notice_without_an_inbox_row(
     )
     try:
         assert process.enqueue(notice)
-        assert written == [
+        assert [json.loads(line) for line in written] == [
             {
                 "v": 1,
                 "op": "call",
@@ -199,7 +202,7 @@ def test_python_worker_warns_once_per_projection_failure_kind(tmp_path: Path) ->
         state_dir=state_dir,
     )
     writer = process._write_frame  # noqa: SLF001 - pre-write admission probe
-    written: list[dict] = []
+    written: list[bytes] = []
     process._write_frame = written.append  # type: ignore[method-assign]  # noqa: SLF001
     try:
         for index in range(2):
@@ -227,7 +230,8 @@ def test_python_worker_warns_once_per_projection_failure_kind(tmp_path: Path) ->
         ("warn", "FileNotFoundError")
     ]
     # UNKNOWN (an unreadable inbox) runs the turn: every call frame is written.
-    assert [frame.get("id") for frame in written if frame.get("op") == "call"] == [
+    frames = [json.loads(line) for line in written]
+    assert [frame.get("id") for frame in frames if frame.get("op") == "call"] == [
         "python-unknown-0",
         "python-unknown-1",
     ]
@@ -244,6 +248,160 @@ def _string_values(value: object):
     elif isinstance(value, list):
         for nested in value:
             yield from _string_values(nested)
+
+
+class _Input:
+    """Worker input that keeps the written frames, or raises instead."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.lines: list[bytes] = []
+
+    def write(self, line: bytes) -> None:
+        if self.error is not None:
+            raise self.error
+        self.lines.append(line)
+
+    def flush(self) -> None:
+        pass
+
+
+@pytest.fixture
+def reserving(tmp_path: Path):
+    """A ready process and a way to replace its input until the test ends."""
+
+    process = _process(tmp_path)
+    child = process._process  # noqa: SLF001 - admission-only control
+    stdin = child.stdin
+
+    def use(worker_input: _Input) -> _Input:
+        child.stdin = worker_input
+        return worker_input
+
+    try:
+        yield process, use
+    finally:
+        child.stdin = stdin
+        process.stop()
+
+
+def _call(delivery_id: str, text: str = '{"message":"next"}') -> HarnessDelivery:
+    return HarnessDelivery(delivery_id, "conversation", "sender", "route-chooser", text)
+
+
+def _payloads(worker_input: _Input) -> list[object]:
+    return [json.loads(line)["payload"] for line in worker_input.lines]
+
+
+def test_text_that_is_not_parsed_is_written_as_text(reserving, monkeypatch) -> None:
+    process, use = reserving
+    written = use(_Input())
+    text = PARSED_PAYLOAD.decode()
+    with monkeypatch.context() as patch:
+        stop_parsing(patch, PARSED_PAYLOAD)
+        assert process.enqueue(_call("opaque", text))
+    assert _payloads(written) == [text]
+
+
+@pytest.mark.parametrize("error", [RecursionError, ValueError])
+def test_text_that_is_not_encoded_as_json_is_written_as_text(reserving, monkeypatch, error) -> None:
+    process, use = reserving
+    written = use(_Input())
+    text = PARSED_PAYLOAD.decode()
+    encode = json.dumps
+
+    def refuse(value, *args, **kwargs):
+        if isinstance(value, dict) and value.get("payload") == json.loads(text):
+            raise error("sample payload")
+        return encode(value, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "dumps", refuse)
+        assert process.enqueue(_call("opaque", text))
+        assert process.in_flight == 1
+    assert process.enqueue(_call("next"))
+    assert process.in_flight == 2
+    assert _payloads(written) == [text, {"message": "next"}]
+
+
+@pytest.mark.parametrize("text", ['{"state":NaN}', '{"state":1e999}'])
+def test_content_that_is_not_parsed_is_passed_as_text(reserving, text) -> None:
+    process, use = reserving
+    written = use(_Input())
+    assert process.enqueue(_call("opaque", text))
+    assert process.enqueue(_call("next"))
+    assert _payloads(written) == [text, {"message": "next"}]
+
+
+def _settled(process: PythonHarnessProcess, count: int) -> dict[str, tuple[object, str | None]]:
+    results: dict[str, tuple[object, str | None]] = {}
+    deadline = time.monotonic() + 10
+    while len(results) < count and time.monotonic() < deadline:
+        results.update((item.delivery_id, (item.status, item.failure_code)) for item in process.drain_results())
+        time.sleep(0.01)
+    return results
+
+
+@pytest.mark.parametrize("text", ['{"state":NaN}', '{"state":"","\\ud800":""}'])
+def test_the_worker_answers_every_call_and_keeps_running(tmp_path: Path, text: str) -> None:
+    process = _process(tmp_path)
+    try:
+        assert process.enqueue(_call("opaque", text))
+        first = _settled(process, 1)
+        assert process.enqueue(_call("next"))
+        refused = (HarnessResultStatus.FAILED, "PROVIDER_INVALID_REQUEST")
+        assert first | _settled(process, 1) == {"opaque": refused, "next": refused}
+        assert process.running
+        assert process.last_error is None
+    finally:
+        process.stop()
+
+
+def test_a_frame_that_is_not_read_is_a_protocol_failure(tmp_path: Path, monkeypatch) -> None:
+    process = _process(tmp_path)
+    parse = json.loads
+
+    def refuse(value, *args, **kwargs):
+        if '"type":"error"' in value:
+            raise RecursionError("sample frame")
+        return parse(value, *args, **kwargs)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(json, "loads", refuse)
+            assert process.enqueue(_call("opaque"))
+            results = _settled(process, 1)
+        assert results == {"opaque": (HarnessResultStatus.FAILED, "HARNESS_TRANSIENT_FAILURE")}
+        assert process.last_error == "worker protocol failure: worker output failed: RecursionError"
+    finally:
+        process.stop()
+
+
+@pytest.mark.parametrize("error", [ValueError, RuntimeError, MemoryError])
+def test_a_call_that_is_not_written_is_not_reserved(reserving, error) -> None:
+    process, use = reserving
+    use(_Input(error("sample input")))
+    for index in range(process.max_in_flight + 1):
+        with pytest.raises(error, match="sample input"):
+            process.enqueue(_call(f"refused-{index}"))
+        assert process.in_flight == 0
+    written = use(_Input())
+    assert process.enqueue(_call("refused-0"))
+    assert process.in_flight == 1
+    assert _payloads(written) == [{"message": "next"}]
+
+
+def test_a_call_over_the_frame_limit_is_not_reserved(reserving, monkeypatch) -> None:
+    process, use = reserving
+    written = use(_Input())
+    with monkeypatch.context() as patch:
+        patch.setattr(python_worker, "_MAX_LINE_BYTES", 256)
+        with pytest.raises(ValueError, match="worker frame exceeds"):
+            process.enqueue(_call("large", "x" * 256))
+        assert process.in_flight == 0
+        assert process.enqueue(_call("next"))
+    assert process.in_flight == 1
+    assert _payloads(written) == [{"message": "next"}]
 
 
 def test_parent_rejects_the_eleventh_reserved_call(tmp_path: Path) -> None:

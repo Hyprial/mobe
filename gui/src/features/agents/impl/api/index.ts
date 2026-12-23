@@ -119,6 +119,8 @@ export interface AgentDirectoryRow {
   readonly main?: boolean;
   /** Only curated product capabilities belong in visible badges. */
   readonly capabilities: readonly string[];
+  /** `agent.list` 的 `status=deleting`：删除进行中；只在为真时给出，展示「正在删除」并先于运行状态。 */
+  readonly deleting?: true;
   readonly runState: AgentRunStateFacts;
   readonly startupFailure?: { readonly operationId: string; readonly message: string };
   /** agent.list 本线消费的 home / 活动事实；未提供时为 null（不推测）。 */
@@ -440,6 +442,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     ...(row.lastHarness === null || typeof row.lastHarness === 'string' ? { lastHarness: row.lastHarness } : {}),
     main: row.main === true,
     capabilities: [],
+    ...(row.status === 'deleting' ? { deleting: true as const } : {}),
     runState: runStateFactsOf(row.runState),
     ...(row.startupFailure && typeof row.startupFailure === 'object'
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
@@ -845,6 +848,7 @@ export function directoryRowToView(row: AgentDirectoryRow): ManagedAgentView {
     organizationLabel: ORG_UNKNOWN,
     ownerLabel: row.owner,
     host: row.host,
+    ...(row.deleting ? { deleting: true } : {}),
     availability:
       row.runState.runtime === 'online'
         ? 'available'

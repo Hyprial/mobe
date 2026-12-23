@@ -219,7 +219,7 @@ def test_next_returns_a_reply_already_queued_after_deadline() -> None:
 def test_next_preserves_internal_cause_when_cloning_a_fatal_error() -> None:
     controller = object.__new__(ForwardingSidecarController)
     waiter = ReplyDispatcher().register("request")
-    waiter.mailbox.put(ForwardingSidecarError("closed", cause="pipe-closed"))
+    waiter.mailbox.put(ForwardingSidecarError("closed", code="FORWARD_PROTOCOL", cause="pipe-closed"))
 
     with pytest.raises(ForwardingSidecarError) as caught:
         controller._next(waiter, deadline=time.monotonic() + 1)
@@ -287,7 +287,7 @@ def test_fatal_error_wakes_all_waiters_and_is_sticky() -> None:
     assert dispatcher.fail(fatal) is fatal
     assert first.mailbox.get_nowait() is fatal
     assert second.mailbox.get_nowait() is fatal
-    assert dispatcher.fail(ForwardingSidecarError("other")) is fatal
+    assert dispatcher.fail(ForwardingSidecarError("other", code="FORWARD_PROTOCOL")) is fatal
 
     later = dispatcher.register("later")
     assert later.mailbox.get_nowait() is fatal
@@ -301,7 +301,7 @@ def test_failed_send_unregisters_request_waiter() -> None:
     controller._forwarding_request_ids = True
 
     def send(_payload):
-        raise ForwardingSidecarError("send failed")
+        raise ForwardingSidecarError("send failed", code="FORWARD_PROTOCOL")
 
     controller._send = send
     with pytest.raises(ForwardingSidecarError, match="send failed"):
@@ -331,27 +331,67 @@ def test_cancel_unregisters_request_waiter() -> None:
     assert controller._replies._untagged_waiter is None
 
 
-def test_selected_forwarding_default_errors_have_internal_causes() -> None:
-    root = Path(__file__).resolve().parents[4] / "src/mobe/core/edge/services/forwarding"
-    allowed = {
-        "response-timeout", "queue-full", "sidecar-exited", "pipe-closed", "shutdown",
-        "protocol-mismatch", "invalid-reply", "remote-error", "invalid-request",
-    }
+def test_an_error_without_a_code_is_refused() -> None:
+    with pytest.raises(TypeError, match="code"):
+        ForwardingSidecarError("missing code")
+
+
+_CAUSES = {
+    "response-timeout", "queue-full", "sidecar-exited", "pipe-closed", "shutdown",
+    "protocol-mismatch", "invalid-reply", "remote-error", "invalid-request",
+    "invalid-record", "conflict", "not-configured", "reconcile-failed", "roster-unverified",
+}
+
+
+def _unexplained(call: ast.Call) -> bool:
+    given = {keyword.arg: keyword.value for keyword in call.keywords}
+    code, cause = given.get("code"), given.get("cause")
+    if code is None:
+        return True
+    named = code.value if isinstance(code, ast.Constant) else getattr(code, "attr", getattr(code, "id", ""))
+    if named != "FORWARD_PROTOCOL" and (isinstance(code, ast.Constant) or named.isupper()):
+        return False
+    values = (cause.body, cause.orelse) if isinstance(cause, ast.IfExp) else (cause,)
+    return any(
+        value is None or (isinstance(value, ast.Constant) and value.value not in _CAUSES) for value in values
+    )
+
+
+@pytest.mark.parametrize(("source", "unexplained"), [
+    ('E("m")', True),
+    ('E("m", code="FORWARD_PROTOCOL")', True),
+    ('E("m", code="FORWARD_PROTOCOL", cause="typo")', True),
+    ('E("m", code=code)', True),
+    ('E("m", code=error.code)', True),
+    ('E("m", code=code, cause=None)', True),
+    ('E("m", code=code, cause="typo")', True),
+    ('E("m", code=ipc_errors.FORWARD_PROTOCOL)', True),
+    ('E("m", code="FORWARD_PROTOCOL", cause="queue-full")', False),
+    ('E("m", code=code, cause=remote_cause(code))', False),
+    ('E("m", code="BAD_REQUEST")', False),
+    ('E("m", code=ipc_errors.SERVICE_UNAVAILABLE)', False),
+])
+def test_the_cause_rule_itself(source, unexplained) -> None:
+    assert _unexplained(ast.parse(source, mode="eval").body) is unexplained
+
+
+def test_every_sidecar_error_that_can_be_forward_protocol_names_a_cause() -> None:
+    root = Path(__file__).resolve().parents[4]
+    checked = 0
     missing: list[str] = []
-    for name in ("controller.py", "authority.py", "supervisor.py"):
-        tree = ast.parse((root / name).read_text())
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+    for path in sorted([*root.glob("src/mobe/**/*.py"), *root.glob("scripts/**/*.py")]):
+        source = path.read_text(encoding="utf-8")
+        if "ForwardingSidecarError(" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Call):
                 continue
-            if node.func.id != "ForwardingSidecarError":
+            if getattr(node.func, "id", getattr(node.func, "attr", None)) != "ForwardingSidecarError":
                 continue
-            code = next((kw.value for kw in node.keywords if kw.arg == "code"), None)
-            if code is not None and not (isinstance(code, ast.Constant) and code.value == "FORWARD_PROTOCOL"):
-                continue
-            cause = next((kw.value for kw in node.keywords if kw.arg == "cause"), None)
-            values = (cause.body, cause.orelse) if isinstance(cause, ast.IfExp) else (cause,)
-            if not all(isinstance(value, ast.Constant) and value.value in allowed for value in values):
-                missing.append(f"{name}:{node.lineno}")
+            checked += 1
+            if _unexplained(node):
+                missing.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert checked > 100
     assert not missing, missing
 
 
@@ -365,7 +405,7 @@ def test_fatal_error_wakes_waiters_blocked_in_queue_get() -> None:
 
     thread = threading.Thread(target=receive)
     thread.start()
-    dispatcher.fail(ForwardingSidecarError("closed"))
+    dispatcher.fail(ForwardingSidecarError("closed", code="FORWARD_PROTOCOL"))
     thread.join(1)
 
     assert not thread.is_alive()

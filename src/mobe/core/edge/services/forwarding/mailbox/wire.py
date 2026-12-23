@@ -21,6 +21,7 @@ from ..policy import (
     FORWARD_PROTOCOL_VERSION,
     ZERO_NODEKEY,
     ForwardingSidecarError,
+    remote_cause,
 )
 from ..replies import ReplyWaiter
 
@@ -253,7 +254,7 @@ class MailboxWireMixin:
             self._unregister_reply(waiter)
         if event.get("event") == "error":
             code = str(event.get("code") or "BAD_REQUEST")
-            raise ForwardingSidecarError("Derive client key failed.", code=code)
+            raise ForwardingSidecarError("Derive client key failed.", code=code, cause=remote_cause(code))
         if (
             event.get("event") != "client-key-derived"
             or event.get("serverPublic") != server_public
@@ -315,7 +316,7 @@ class MailboxWireMixin:
             self._unregister_reply(waiter)
         if event.get("event") == "error":
             code = str(event.get("code") or "BAD_REQUEST")
-            raise ForwardingSidecarError("Mailbox seal failed.", code=code)
+            raise ForwardingSidecarError("Mailbox seal failed.", code=code, cause=remote_cause(code))
         if (
             event.get("event") != "mailbox-sealed"
             or set(event) != _SEALED_EVENT_KEYS
@@ -386,7 +387,7 @@ class MailboxWireMixin:
             self._unregister_reply(waiter)
         if event.get("event") == "error":
             code = str(event.get("code") or "BAD_REQUEST")
-            raise ForwardingSidecarError("Mailbox open failed.", code=code)
+            raise ForwardingSidecarError("Mailbox open failed.", code=code, cause=remote_cause(code))
         opened_len = _utf8_byte_len(event.get("payload"))
         if (
             event.get("event") != "mailbox-opened"

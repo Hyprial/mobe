@@ -239,6 +239,7 @@ def _build_service(
 
     state_dir = getattr(app, "state_dir", None)
     service = OrgNetworkService(
+        attach=app._attach_org_peers,
         fs=fs,
         home=Path(app.mobe_home),
         node_id=app.node_id,
@@ -447,6 +448,10 @@ def ipc_checked_invite(app, params, *, confirm):
     except DaemonRequestError as error:
         if error.code == "INVITE_INVALID":
             raise _invalid() from None
+        raise _unavailable() from None
+    except OrgNetworkError as error:
+        if error.code == "INVITE_WITHDRAWN":
+            raise DaemonRequestError(error.code, str(error)) from error
         raise _unavailable() from None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         raise _unavailable() from None

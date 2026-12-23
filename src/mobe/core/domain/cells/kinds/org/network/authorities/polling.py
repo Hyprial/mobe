@@ -1,8 +1,8 @@
 """Report one recovery per failed poll, scoped to a login, space and operation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
-from mobe.identity import MailboxError, OrgRegistryError
+from mobe.identity import MailboxError, MailboxRateLimited, OrgRegistryError
 from mobe.kernel import ipc_errors
 
 _STEPS = {"token", "discovery", "mailbox", "org-registry"}
@@ -39,6 +39,9 @@ class PollHistory:
         self.clock = clock
         self.serial = 0
         self.pending: dict[str, dict[str, tuple[int, str]]] = {}
+        self.mailbox_started_at: float | None = None
+        self.mailbox_refusal: tuple[float, int | None] | None = None
+        self.latest_request_ms: int | None = None
         self._outcomes: dict[str, str] = {}
         self._errors: dict[str, dict[str, str]] = {}
         self._durations: dict[str, int] = {}
@@ -57,13 +60,27 @@ class PollHistory:
         self._outcomes[operation] = "executed"
         return result
 
+    def mailbox_query[T](self, operation: str, call: Callable[[], T]) -> T:
+        self.mailbox_started_at = self.clock()
+        try:
+            return self.query(operation, call)
+        except MailboxRateLimited as error:
+            self.mailbox_refusal = self.clock(), error.retry_after_ms
+            raise
+
+    def note_requests(self, created_at: Iterable[int | None]) -> None:
+        self.latest_request_ms = max((value for value in created_at if value is not None), default=None)
+
     def _elapsed(self, start: float) -> int:
         return max(0, round((self.clock() - start) * 1000))
 
     def not_due(self) -> None:
         self._outcomes["registry"] = "not-due"
 
-    def run(self, space: str, call: Callable[[str], bool | None]) -> bool | None:
+    def run(self, space: str, call: Callable[[str], bool | None], *, mailbox_operation: str = "") -> bool | None:
+        self.mailbox_started_at = None
+        self.mailbox_refusal = None
+        self.latest_request_ms = None
         self._outcomes.clear()
         self._errors.clear()
         self._durations.clear()
@@ -80,24 +97,51 @@ class PollHistory:
             self._outcomes["worker"] = "executed"
         if self._errors or space in self.pending:
             self._durations["worker"] = self._elapsed(start)
-            self._report(space)
+            self._report(space, mailbox_operation)
         return result
 
-    def _report(self, space: str) -> None:
+    def discover[T](self, space: str, call: Callable[[str], T]) -> T | None:
+        start = self.clock()
+        try:
+            result = call(space)
+        except Exception as error:
+            unresolved = self.pending.setdefault(space, {})
+            if "discovery" not in unresolved:
+                self._report_failure(unresolved, "discovery", _failure(error), self._elapsed(start))
+            return None
+        unresolved = self.pending.get(space)
+        if unresolved is not None and "discovery" in unresolved:
+            incident, _ = unresolved.pop("discovery")
+            self._report_outcome("org.request.worker_poll_recovered", "discovery", incident, "executed", self._elapsed(start))
+            if not unresolved:
+                del self.pending[space]
+        return result
+
+    def _report_failure(
+        self, unresolved: dict[str, tuple[int, str]], operation: str, failure: dict[str, str], elapsed: int,
+    ) -> None:
+        if operation not in unresolved:
+            self.serial += 1
+            unresolved[operation] = self.serial, "failed"
+        incident = unresolved[operation][0]
+        self.log(
+            "warn", "org", "org.request.worker_poll_failed",
+            incident=incident, operation=operation, elapsedMs=elapsed,
+            reloginRequired=failure["code"] == "NOT_LOGGED_IN", **failure,
+        )
+        unresolved[operation] = incident, "failed"
+
+    def _report_outcome(self, event: str, operation: str, incident: int, outcome: str, elapsed: int) -> None:
+        self.log("info", "org", event, incident=incident, operation=operation, outcome=outcome, elapsedMs=elapsed)
+
+    def _report(self, space: str, mailbox_operation: str) -> None:
         unresolved = self.pending.setdefault(space, {})
         for operation, failure in self._errors.items():
-            if operation not in unresolved:
-                self.serial += 1
-                unresolved[operation] = self.serial, "failed"
-            incident = unresolved[operation][0]
-            self.log(
-                "warn", "org", "org.request.worker_poll_failed",
-                incident=incident, operation=operation, elapsedMs=self._durations[operation],
-                reloginRequired=failure["code"] == "NOT_LOGGED_IN", **failure,
-            )
-            unresolved[operation] = incident, "failed"
+            self._report_failure(unresolved, operation, failure, self._durations[operation])
         for operation, (incident, previous) in list(unresolved.items()):
-            if operation in self._errors:
+            if operation in self._errors or operation == "discovery":
+                continue
+            if mailbox_operation and operation in {"mailbox", "invitation", "device-sync"} and operation != mailbox_operation:
                 continue
             outcome = self._outcomes.get(operation, "no-target")
             if outcome == previous:
@@ -108,9 +152,6 @@ class PollHistory:
             else:
                 unresolved[operation] = incident, outcome
                 event = "org.request.worker_poll_skipped"
-            self.log(
-                "info", "org", event, incident=incident, operation=operation,
-                outcome=outcome, elapsedMs=self._durations.get(operation, 0),
-            )
+            self._report_outcome(event, operation, incident, outcome, self._durations.get(operation, 0))
         if not unresolved:
             del self.pending[space]

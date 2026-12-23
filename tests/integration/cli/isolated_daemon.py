@@ -74,10 +74,12 @@ def ipc(socket_path: Path, method: str, params: dict[str, Any]) -> dict[str, Any
     return json.loads(response.partition(b"\n")[0])
 
 
-def start_daemon(root: Path, env: dict[str, str]) -> tuple[subprocess.Popen[str], Any]:
+def start_daemon(
+    root: Path, env: dict[str, str], *, cli_entrypoint: tuple[str, ...] = ("-m", "mobe.cli"),
+) -> tuple[subprocess.Popen[str], Any]:
     log = (root / "daemon.log").open("w", encoding="utf-8")
     process = subprocess.Popen(
-        [sys.executable, "-m", "mobe.cli", "daemon", "run"],
+        [sys.executable, *cli_entrypoint, "daemon", "run"],
         cwd=root,
         env=env,
         stdout=log,

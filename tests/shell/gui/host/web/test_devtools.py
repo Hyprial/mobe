@@ -19,7 +19,6 @@ import pytest
 
 from mobe.gui.host.web.assets import AssetTree
 from mobe.gui.host.web.devtools import (
-    ATTACH_PATH,
     DOCS_CSP,
     SCHEMA_PATH,
     VIEW_STORAGE_KEY,
@@ -75,13 +74,13 @@ def test_the_docs_page_is_a_static_shell_under_a_same_origin_policy(tmp_path: Pa
     assert "mobe</title>" not in reply.raw
 
 
-def test_the_docs_script_attaches_and_never_names_a_credential(tmp_path: Path) -> None:
+def test_the_docs_script_refreshes_without_exposing_the_upstream_bearer(tmp_path: Path) -> None:
     reply = get(tmp_path, "/docs-assets/mobe-docs.js", DevTools(docs=DOCS))
     assert reply.status == 200
     assert reply.headers["content-type"] == "text/javascript; charset=utf-8"
     assert reply.headers["cache-control"] == "no-store"
     assert reply.headers["x-content-type-options"] == "nosniff"
-    for needle in (ATTACH_PATH, SCHEMA_PATH, VIEW_STORAGE_KEY, "x-mobe-view", "x-mobe-generation", "x-mobe-csrf"):
+    for needle in ("/daemon/session", SCHEMA_PATH, VIEW_STORAGE_KEY, "x-mobe-view", "x-mobe-generation", "x-mobe-csrf"):
         assert needle in reply.raw, needle
     assert "delete headers.Authorization" in reply.raw
     assert "Bearer" not in reply.raw and "token" not in reply.raw.lower()

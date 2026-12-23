@@ -99,8 +99,15 @@ for (const [name, event, eventName] of [
   ['new branch', { before: '0'.repeat(40), after: 'a'.repeat(40) }, 'push'],
   ['missing commit objects', { before: 'b'.repeat(40), after: 'a'.repeat(40) }, 'push'],
   ['invalid revision argument', { before: '--help', after: 'a'.repeat(40) }, 'push'],
-]) test(`${name} runs all checks`, () => {
-  const result = select(event, eventName, 'gui', process.cwd(), false);
+]) test(`${name} runs all checks`, t => {
+  const r = repository(t);
+  assert.equal(r.git('rev-parse', '--is-inside-work-tree'), 'true');
+  if (name === 'missing commit objects') {
+    assert.throws(() => r.git('cat-file', '-e', event.before));
+    assert.throws(() => r.git('cat-file', '-e', event.after));
+    assert.throws(() => changedPaths(event, eventName, r.cwd, false), /comparison diff failed/);
+  }
+  const result = select(event, eventName, 'gui', r.cwd, false);
   assert.equal(result.unit, true); assert.equal(result.browser, true);
 });
 
@@ -112,7 +119,7 @@ test('CLI emits explicit false outputs for documentation-only push', t => {
   const payload = join(r.cwd, 'event.json'), output = join(r.cwd, 'output'), summary = join(r.cwd, 'summary');
   writeFileSync(payload, JSON.stringify({ before, after }));
   execFileSync(process.execPath, [new URL('./ci-scope.mjs', import.meta.url).pathname, 'gui'], {
-    cwd: r.cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: payload,
+    cwd: r.cwd, env: { ...process.env, GITHUB_ACTIONS: 'false', GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: payload,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
   });
   assert.equal(readFileSync(output, 'utf8'), 'unit=false\nbrowser=false\n');
@@ -236,12 +243,24 @@ test('lane tier label follows the intg/gui* prefix, not one exact branch name', 
   const onMain = { pull_request: { base: { sha: base, ref: 'main' }, head: { sha: head } } };
   assert.doesNotMatch(select(onMain, 'pull_request', 'gui', r.cwd, false).reason, /integration tier/);
 });
-test('integration missing history remains full', () => {
-  const event = { pull_request: { base: { ref: 'intg/gui', sha: 'a'.repeat(40) }, head: { sha: 'b'.repeat(40) } } };
-  assert.equal(select(event, 'pull_request', 'all', process.cwd(), false).python, true);
+test('integration missing history remains full', t => {
+  const r = repository(t);
+  const base = r.commit('README.md', 'base');
+  const head = 'b'.repeat(40);
+  const event = { pull_request: { base: { ref: 'intg/gui', sha: base }, head: { sha: head } } };
+  assert.equal(r.git('cat-file', '-t', base), 'commit');
+  assert.throws(() => r.git('cat-file', '-e', head));
+  assert.throws(() => changedPaths(event, 'pull_request', r.cwd, false), /comparison merge-base failed/);
+  assert.equal(select(event, 'pull_request', 'all', r.cwd, false).python, true);
 });
 
 test('shallow PR history deepens to a real diff instead of failing comparison', t => {
+  const previous = process.env.GITHUB_ACTIONS;
+  process.env.GITHUB_ACTIONS = 'true';
+  t.after(() => {
+    if (previous === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = previous;
+  });
   const r = repository(t);
   r.git('config', 'uploadpack.allowReachableSHA1InWant', 'true');
   const base = r.commit('README.md', 'base');

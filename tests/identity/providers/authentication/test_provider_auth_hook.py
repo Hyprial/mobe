@@ -38,6 +38,7 @@ from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
 from mobe.core.runtime.harness.worker_channel import WorkerChannel
 from mobe.core.edge.adapters.provider.provider_auth.actor._authority import ProviderAuthAuthority
 from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome
+from tests.identity.providers.authentication.episodes.support import _await_event
 from mobe.identity import RuntimeCapabilityStore
 
 from tests.daemon.harnesses.pi.rpc.process.support import FAKE_PI, delivery
@@ -221,7 +222,7 @@ def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
     try:
         assert process.enqueue(delivery("codex-auth", "synthetic"))
         assert _drain_until(process)
-        assert completed.wait(1.0)
+        _await_event(process, completed, "the turn failure observer was called")
         assert observed == [
             (
                 CLAUDE_AUTH_ERROR,
@@ -412,7 +413,7 @@ def test_auth_overload_retains_observation_without_blocking_turn_result():
     actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("retry-observation", "synthetic"))
-        assert overloaded.wait(1)
+        _await_event(process, overloaded, "the observer reported the overloaded admission")
         results = _drain_until(process)
         assert results and not admitted.is_set()
         release.set()
@@ -462,7 +463,7 @@ def test_production_auth_overload_settles_before_shutdown_closes_owner(
         model="k3",
         worker="first",
     ) is AdmissionResult.ACCEPTED
-    assert decision_entered.wait(1.0)
+    _await_event(authority, decision_entered, "the first decision was entered")
 
     admissions = []
     accepted = threading.Event()
@@ -564,7 +565,7 @@ def test_full_observer_queue_drains_and_exits_after_process_stop(monkeypatch):
     actor_host_fallback=standalone_actor_host_registry)
     try:
         process._dispatch_turn_failure("first")
-        assert entered.wait(1)
+        _await_event(process, entered, "the first observer call was entered")
         process._dispatch_turn_failure("second")
         assert process._observer_queue.full()
         with pytest.raises(RuntimeError, match="failure observer did not drain"):

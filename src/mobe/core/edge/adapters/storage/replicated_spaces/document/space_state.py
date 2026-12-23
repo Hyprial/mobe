@@ -105,6 +105,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state import UndecodableUpdate
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.runtime.ports import StoredWrite, StoredWrites
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
@@ -325,9 +326,18 @@ class FacadeSpaceState(StoredWrites):
             owner = self._batch_owner(space_id, command)
             if owner is not None:
                 return self._execute_batch(space_id, command, owner)
-            authority_lock = self._lock if space_id == "__directory__" else self._space_lock(space_id)
-            with authority_lock, self._space_command_scope(space_id, command.operation):
-                outcome, effects = self._run_command(space_id, command)
+            with ExitStack() as locks:
+                operation = command.operation
+                if isinstance(operation, _CreateSpace) and isinstance(operation.space_id, str):
+                    try:
+                        target_id = str(uuid.UUID(operation.space_id))
+                    except ValueError:
+                        pass
+                    else:
+                        locks.enter_context(self._space_lock(target_id))
+                locks.enter_context(self._lock if space_id == "__directory__" else self._space_lock(space_id))
+                with self._space_command_scope(space_id, operation):
+                    outcome, effects = self._run_command(space_id, command)
             self._submit_command_effects(command, effects)
             return outcome
         except BaseException:
@@ -377,8 +387,13 @@ class FacadeSpaceState(StoredWrites):
 
     def _frozen_failure(self, error: BaseException) -> _SpaceStateFailure:
         details = getattr(error, "details", {})
+        kind = type(error).__name__
+        if isinstance(error, OSError) and kind not in {"FileNotFoundError", "PermissionError"}:
+            kind = "OSError"
+        elif isinstance(error, UndecodableUpdate):
+            kind = "ValueError"
         return _SpaceStateFailure(
-            type(error).__name__,
+            kind,
             str(getattr(error, "code", "internal")),
             str(error.message if isinstance(error, (OrgFsError, StoreError)) else error),
             tuple(

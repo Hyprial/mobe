@@ -121,7 +121,7 @@ func TestLifecycle(t *testing.T) {
 		"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 		"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
-		"member-signing-key-v1",
+		"member-signing-key-v1", "org-read-local-v1",
 	}
 	got := slices.Clone(hello.Capabilities)
 	slices.Sort(got)
@@ -186,6 +186,89 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestOrgReadResultLimit(t *testing.T) {
+	e := proto.Event{V: proto.Version, Event: "membership-result", Op: "org-roster-evidence", RequestID: "<&>"}
+	encode := func(n int) []byte {
+		e.Data = json.RawMessage(`{"members":["` + strings.Repeat("x", n) + `"]}`)
+		var buf bytes.Buffer
+		if err := proto.NewWriter(&buf).Write(e); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	n := maxRequestLine - len(encode(0))
+	if len(encode(n)) != maxRequestLine || boundedOrgResult(e).Event != "membership-result" {
+		t.Fatal("rejected exact result limit")
+	}
+	if len(encode(n+1)) != maxRequestLine+1 {
+		t.Fatal("bad fixture")
+	}
+	got := boundedOrgResult(e)
+	if got.Event != "error" || got.Code != "MEMBERSHIP_LIMIT_EXCEEDED" || got.RequestID != e.RequestID || got.Op != e.Op || got.Data != nil {
+		t.Fatal("oversized response must preserve correlation only")
+	}
+}
+
+func TestLegacyLineLimitOpenPipe(t *testing.T) {
+	s := startSession(t)
+	s.expect(t, "hello")
+	line := vFrame(`"op":"status","requestId":"legacy"`)
+	line += strings.Repeat(" ", maxRequestLine-1-len(line))
+	s.send(t, line)
+	if s.expect(t, "state").RequestID != "legacy" {
+		t.Fatal("lost exact-limit status")
+	}
+	if _, err := io.WriteString(s.cmdW, line+" "); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-s.events:
+		if e.Event != "error" || e.Code != proto.CodeBadRequest {
+			t.Fatal("legacy full pipe", e.Event, e.Code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("full legacy line waited for another byte or EOF")
+	}
+	s.finish(t)
+}
+
+func TestLegacyLineLimit(t *testing.T) {
+	line := vFrame(`"op":"status","requestId":"org-roster-evidence"`)
+	line += strings.Repeat(" ", maxRequestLine-len(line))
+	input := strings.NewReader(line + "\n" + vFrame(`"op":"status"`) + "\n")
+	var output bytes.Buffer
+	if err := Run(context.Background(), input, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	de := json.NewDecoder(&output)
+	for _, name := range []string{"hello", "error", "exited"} {
+		var event proto.Event
+		if de.Decode(&event) != nil || event.Event != name || (name == "error" && event.Code != proto.CodeBadRequest) {
+			t.Fatal("legacy oversized command", event.Event, event.Code)
+		}
+	}
+}
+
+func TestOrgReadLineLimit(t *testing.T) {
+	s := startSession(t)
+	s.expect(t, "hello")
+	line := vFrame(`"op":"org-roster-evidence","requestId":"e","params":{"tailnetId":"root","spaceId":"root"}`)
+	line += strings.Repeat(" ", maxRequestLine-1-len(line))
+	s.send(t, line)
+	s.expectError(t, proto.CodeNotUp)
+	for _, suffix := range []string{" ", "\r", strings.Repeat(" ", maxRequestLine)} {
+		s.send(t, line+suffix)
+		s.expectError(t, "MEMBERSHIP_LIMIT_EXCEEDED")
+		s.send(t, vFrame(`"op":"status","requestId":"next"`))
+		if s.expect(t, "state").RequestID != "next" {
+			t.Fatal("lost next command")
+		}
+	}
+	s.send(t, vFrame(`"op":"down"`))
+	s.finish(t)
+}
+
 func TestBadRequests(t *testing.T) {
 	s := startSession(t)
 	s.expect(t, "hello")

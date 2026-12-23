@@ -86,6 +86,24 @@ PYTHON_WORKER_STARTUP_TIMEOUT_SECONDS_DEFAULT = 60.0
 PYTHON_WORKER_KINDS = frozenset({"jev"})
 
 
+def _encode_frame(frame: dict[str, object]) -> bytes:
+    encoded = json.dumps(frame, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return encoded.encode("utf-8") + b"\n"
+
+
+def _encode_call(delivery: HarnessDelivery) -> bytes:
+    """Encode one call. A message that is not read and encoded as JSON is sent as text."""
+
+    frame: dict[str, object] = {"v": 1, "op": "call", "id": delivery.delivery_id}
+    try:
+        line = _encode_frame({**frame, "payload": json.loads(delivery.message)})
+    except (TypeError, ValueError, RecursionError):
+        line = _encode_frame({**frame, "payload": delivery.message})
+    if len(line) > _MAX_LINE_BYTES:
+        raise ValueError("worker frame exceeds 8 MiB")
+    return line
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -289,24 +307,21 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                             reason=reason,
                         )
                     return True
-            payload: object
-            try:
-                payload = json.loads(delivery.message)
-            except (TypeError, ValueError):
-                payload = delivery.message
+            line = _encode_call(delivery)
             self._records[delivery.delivery_id] = _DeliveryState(
                 delivery,
                 time.monotonic(),
                 time.time_ns() // 1_000_000,
             )
             try:
-                self._write_frame(
-                    {"v": 1, "op": "call", "id": delivery.delivery_id, "payload": payload}
-                )
+                self._write_frame(line)
             except (BrokenPipeError, OSError) as error:
                 self._records.pop(delivery.delivery_id, None)
                 self._protocol_failure(f"worker input failed: {type(error).__name__}")
                 return False
+            except BaseException:
+                self._records.pop(delivery.delivery_id, None)
+                raise
         self._log_turn("worker.turn.started", delivery)
         return True
 
@@ -355,7 +370,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             return
         try:
             if process.poll() is None:
-                self._write_frame({"v": 1, "op": "stop"})
+                self._write_frame(_encode_frame({"v": 1, "op": "stop"}))
                 process.wait(timeout=self._stop_timeout_seconds)
         except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
             if process.poll() is None:
@@ -439,15 +454,12 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                 stderr_tail=summarize_stderr(bytes(self._stderr)),
             )
 
-    def _write_frame(self, frame: dict[str, object]) -> None:
+    def _write_frame(self, line: bytes) -> None:
         process = self._process
         if process is None or process.stdin is None:
             raise BrokenPipeError("worker stdin is unavailable")
-        payload = json.dumps(frame, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
-        if len(payload) > _MAX_LINE_BYTES:
-            raise ValueError("worker frame exceeds 8 MiB")
         with self._write_lock:
-            process.stdin.write(payload)
+            process.stdin.write(line)
             process.stdin.flush()
 
     def _read_stderr(self) -> None:
@@ -489,7 +501,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                     self._protocol_failure("worker emitted an unsupported protocol frame")
                     return
                 self._handle_frame(frame)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             self._protocol_failure(f"worker output failed: {type(error).__name__}")
 
     def _handle_frame(self, frame: dict[str, object]) -> None:

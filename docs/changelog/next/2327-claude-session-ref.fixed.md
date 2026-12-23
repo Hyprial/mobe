@@ -1,0 +1,1 @@
+- 修复 Claude 交互终端里 `mobe message send` 等命令因「会话引用冲突」被拒。已在运行的 Claude 终端需重新启动后生效（#2329）。

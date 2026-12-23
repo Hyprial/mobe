@@ -71,6 +71,7 @@ import {
   isShellModal,
   landingRoute,
   pageRoute,
+  type ChatRoute,
   type GuiPage,
   type GuiPageWithoutRequiredParams,
   type GuiRoute,
@@ -238,12 +239,14 @@ function ShellBody({
   useLoginLanding(account, capabilities, route, can('chat'), navigate);
   const openPopover = useCallback((popover: ShellPopover | null) => dispatch({ type: 'shell-popover', popover }), [dispatch]);
   const closePopover = useCallback(() => dispatch({ type: 'shell-popover', popover: null }), [dispatch]);
+  const moveChat = useCallback((next: ChatRoute) => dispatch({ type: 'move-chat', route: next }), [dispatch]);
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
   const notify = useCallback((input: Parameters<ShellApi['notify']>[0]) => dispatch({ type: 'push-notice', ...input }), [dispatch]);
 
   const shell = useMemo<ShellApi>(() => ({
     route,
     navigate,
+    moveChat,
     backToChat: () => navigate(backToChatRoute(shellState.lastChat)),
     lastChat: shellState.lastChat,
     openPanel,
@@ -261,7 +264,7 @@ function ShellBody({
     currentOrgId: shellState.currentOrgId,
     setCurrentOrgId: (orgId) => dispatch({ type: 'shell-current-org', orgId }),
     ...(capabilities.beginTransition ? { beginTransition: capabilities.beginTransition } : {}),
-  }), [route, navigate, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
+  }), [route, navigate, moveChat, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
 
   const contextFor = (module: RouteModule): RouteContext => ({
     shell,

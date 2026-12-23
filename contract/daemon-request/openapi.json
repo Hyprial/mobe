@@ -9295,6 +9295,7 @@
                           "type": "object"
                         },
                         "status": {
+                          "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -10484,6 +10485,13 @@
                   "value": {
                     "operationId": "expired"
                   }
+                },
+                "routines-unreadable": {
+                  "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+                  "summary": "routines-unreadable",
+                  "value": {
+                    "operationId": "example-destroy-operation"
+                  }
                 }
               },
               "schema": {
@@ -10494,6 +10502,9 @@
                   },
                   {
                     "operationId": "expired"
+                  },
+                  {
+                    "operationId": "example-destroy-operation"
                   }
                 ],
                 "properties": {
@@ -10973,6 +10984,54 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ROUTINE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_EXISTS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_UNRESOLVED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -11048,6 +11107,18 @@
             "params": {
               "operationId": "expired"
             }
+          },
+          {
+            "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+            "error": {
+              "code": "ROUTINE_UNAVAILABLE",
+              "message": "Scheduled tasks cannot be read."
+            },
+            "kind": "domain-error",
+            "name": "routines-unreadable",
+            "params": {
+              "operationId": "example-destroy-operation"
+            }
           }
         ],
         "x-mobe-http-binding": {
@@ -11096,6 +11167,13 @@
                   "value": {
                     "name": "worker"
                   }
+                },
+                "routines-unreadable": {
+                  "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+                  "summary": "routines-unreadable",
+                  "value": {
+                    "name": "worker"
+                  }
                 }
               },
               "schema": {
@@ -11112,6 +11190,9 @@
                   },
                   {
                     "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "name": "worker"
                   }
                 ],
                 "properties": {
@@ -11617,6 +11698,54 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "ROUTINE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_EXISTS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_UNRESOLVED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "USER_AGENT_IMMUTABLE"
                         },
                         "message": {
@@ -11724,6 +11853,18 @@
             "name": "main-agent-by-agent-id",
             "params": {
               "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+            "error": {
+              "code": "ROUTINE_UNAVAILABLE",
+              "message": "Scheduled tasks cannot be read."
+            },
+            "kind": "domain-error",
+            "name": "routines-unreadable",
+            "params": {
+              "name": "worker"
             }
           }
         ],
@@ -13550,6 +13691,7 @@
                             "type": "object"
                           },
                           "status": {
+                            "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                             "minLength": 1,
                             "type": "string"
                           },
@@ -17157,6 +17299,1282 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/agent.org.add": {
+      "post": {
+        "operationId": "agent.org.add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "already-set": {
+                  "description": "A repeat finds the requested preference already set.",
+                  "summary": "already-set",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  }
+                },
+                "ambiguous-name": {
+                  "description": "Select one of the matching organizations by spaceId.",
+                  "summary": "ambiguous-name",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  }
+                },
+                "not-joined": {
+                  "description": "The owner has no active membership for that organization.",
+                  "summary": "not-joined",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "Other team"
+                  }
+                },
+                "pending-adoption": {
+                  "description": "The Agent's transferred settings still await adoption.",
+                  "summary": "pending-adoption",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  }
+                },
+                "saved": {
+                  "description": "The local setting was saved and will be published asynchronously.",
+                  "summary": "saved",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "Other team"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  }
+                ],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "org"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "changed": true,
+                      "listed": true,
+                      "org": "Build team",
+                      "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                    },
+                    {
+                      "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "changed": false,
+                      "listed": true,
+                      "org": "Build team",
+                      "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                    }
+                  ],
+                  "properties": {
+                    "agentId": {
+                      "pattern": "^a\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "listed": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "org": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "spaceId": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "agentId",
+                    "org",
+                    "spaceId",
+                    "listed",
+                    "changed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "agent.org.add result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "candidates"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_ON_THIS_DEVICE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "deviceId": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "deviceId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_SPACE_NOT_JOINED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retryable": {
+                              "const": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "retryable"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTOR_TIMEOUT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.agent: agent.org.add",
+        "tags": [
+          "daemon.agent"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A preference change always reports the organization and whether the setting changed."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "An Agent selector is required.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Missing required parameter 'name'."
+            },
+            "kind": "invalid-params",
+            "name": "missing-name",
+            "params": {}
+          },
+          {
+            "description": "The local setting was saved and will be published asynchronously.",
+            "kind": "success",
+            "name": "saved",
+            "params": {
+              "name": "release-bot",
+              "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            },
+            "result": {
+              "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "changed": true,
+              "listed": true,
+              "org": "Build team",
+              "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            }
+          },
+          {
+            "description": "A repeat finds the requested preference already set.",
+            "kind": "success",
+            "name": "already-set",
+            "params": {
+              "name": "release-bot",
+              "org": "Build team"
+            },
+            "result": {
+              "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "changed": false,
+              "listed": true,
+              "org": "Build team",
+              "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            }
+          },
+          {
+            "description": "Select one of the matching organizations by spaceId.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "data": {
+                "candidates": [
+                  "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                  "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+                ]
+              },
+              "message": "Organization name 'Build team' is ambiguous."
+            },
+            "kind": "domain-error",
+            "name": "ambiguous-name",
+            "params": {
+              "name": "release-bot",
+              "org": "Build team"
+            }
+          },
+          {
+            "description": "The owner has no active membership for that organization.",
+            "error": {
+              "code": "ORG_SPACE_NOT_JOINED",
+              "message": "Organization membership is not active."
+            },
+            "kind": "domain-error",
+            "name": "not-joined",
+            "params": {
+              "name": "release-bot",
+              "org": "Other team"
+            }
+          },
+          {
+            "description": "The Agent's transferred settings still await adoption.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "retryable": true
+              },
+              "message": "Carried Agent settings are awaiting adoption."
+            },
+            "kind": "domain-error",
+            "name": "pending-adoption",
+            "params": {
+              "name": "release-bot",
+              "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/agent.org.list": {
+      "post": {
+        "operationId": "agent.org.list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "agent-on-another-device": {
+                  "description": "Direct the owner to the device with the Agent.",
+                  "summary": "agent-on-another-device",
+                  "value": {
+                    "name": "release-bot"
+                  }
+                },
+                "agent-unknown": {
+                  "description": "No Agent matches the selector.",
+                  "summary": "agent-unknown",
+                  "value": {
+                    "name": "missing"
+                  }
+                },
+                "joined-organizations": {
+                  "description": "Report the local listing preferences for joined organizations.",
+                  "summary": "joined-organizations",
+                  "value": {
+                    "name": "release-bot"
+                  }
+                },
+                "no-organizations": {
+                  "description": "The owner has no joined organizations.",
+                  "summary": "no-organizations",
+                  "value": {
+                    "name": "release-bot"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "name": "release-bot"
+                  },
+                  {
+                    "name": "release-bot"
+                  },
+                  {
+                    "name": "missing"
+                  },
+                  {
+                    "name": "release-bot"
+                  }
+                ],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "orgs": [
+                        {
+                          "listed": true,
+                          "org": "Build team",
+                          "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                        }
+                      ]
+                    },
+                    {
+                      "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "orgs": []
+                    }
+                  ],
+                  "properties": {
+                    "agentId": {
+                      "pattern": "^a\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    },
+                    "orgs": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "listed": {
+                            "type": "boolean"
+                          },
+                          "org": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "spaceId": {
+                            "format": "uuid",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "org",
+                          "spaceId",
+                          "listed"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "agentId",
+                    "orgs"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "agent.org.list result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_ON_THIS_DEVICE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "deviceId": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "deviceId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_SPACE_NOT_JOINED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retryable": {
+                              "const": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "retryable"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTOR_TIMEOUT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.agent: agent.org.list",
+        "tags": [
+          "daemon.agent"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "An Agent selector is required.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Missing required parameter 'name'."
+            },
+            "kind": "invalid-params",
+            "name": "missing-name",
+            "params": {}
+          },
+          {
+            "description": "Report the local listing preferences for joined organizations.",
+            "kind": "success",
+            "name": "joined-organizations",
+            "params": {
+              "name": "release-bot"
+            },
+            "result": {
+              "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "orgs": [
+                {
+                  "listed": true,
+                  "org": "Build team",
+                  "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                }
+              ]
+            }
+          },
+          {
+            "description": "The owner has no joined organizations.",
+            "kind": "empty",
+            "name": "no-organizations",
+            "params": {
+              "name": "release-bot"
+            },
+            "reason": "A local Agent can exist before its owner joins an organization.",
+            "result": {
+              "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "orgs": []
+            }
+          },
+          {
+            "description": "No Agent matches the selector.",
+            "error": {
+              "code": "AGENT_NOT_FOUND",
+              "message": "Agent 'missing' was not found."
+            },
+            "kind": "domain-error",
+            "name": "agent-unknown",
+            "params": {
+              "name": "missing"
+            }
+          },
+          {
+            "description": "Direct the owner to the device with the Agent.",
+            "error": {
+              "code": "AGENT_NOT_ON_THIS_DEVICE",
+              "data": {
+                "deviceId": "other-device"
+              },
+              "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
+            },
+            "kind": "domain-error",
+            "name": "agent-on-another-device",
+            "params": {
+              "name": "release-bot"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/agent.org.remove": {
+      "post": {
+        "operationId": "agent.org.remove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "already-set": {
+                  "description": "A repeat finds the requested preference already set.",
+                  "summary": "already-set",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  }
+                },
+                "ambiguous-name": {
+                  "description": "Select one of the matching organizations by spaceId.",
+                  "summary": "ambiguous-name",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  }
+                },
+                "not-joined": {
+                  "description": "The owner has no active membership for that organization.",
+                  "summary": "not-joined",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "Other team"
+                  }
+                },
+                "pending-adoption": {
+                  "description": "The Agent's transferred settings still await adoption.",
+                  "summary": "pending-adoption",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  }
+                },
+                "saved": {
+                  "description": "The local setting was saved and will be published asynchronously.",
+                  "summary": "saved",
+                  "value": {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "Build team"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "Other team"
+                  },
+                  {
+                    "name": "release-bot",
+                    "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                  }
+                ],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "org"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "changed": true,
+                      "listed": false,
+                      "org": "Build team",
+                      "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                    },
+                    {
+                      "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "changed": false,
+                      "listed": false,
+                      "org": "Build team",
+                      "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+                    }
+                  ],
+                  "properties": {
+                    "agentId": {
+                      "pattern": "^a\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "listed": {
+                      "const": false,
+                      "type": "boolean"
+                    },
+                    "org": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "spaceId": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "agentId",
+                    "org",
+                    "spaceId",
+                    "listed",
+                    "changed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "agent.org.remove result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "candidates"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_ON_THIS_DEVICE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "deviceId": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "deviceId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_SPACE_NOT_JOINED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retryable": {
+                              "const": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "retryable"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTOR_TIMEOUT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.agent: agent.org.remove",
+        "tags": [
+          "daemon.agent"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A preference change always reports the organization and whether the setting changed."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "An Agent selector is required.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Missing required parameter 'name'."
+            },
+            "kind": "invalid-params",
+            "name": "missing-name",
+            "params": {}
+          },
+          {
+            "description": "The local setting was saved and will be published asynchronously.",
+            "kind": "success",
+            "name": "saved",
+            "params": {
+              "name": "release-bot",
+              "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            },
+            "result": {
+              "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "changed": true,
+              "listed": false,
+              "org": "Build team",
+              "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            }
+          },
+          {
+            "description": "A repeat finds the requested preference already set.",
+            "kind": "success",
+            "name": "already-set",
+            "params": {
+              "name": "release-bot",
+              "org": "Build team"
+            },
+            "result": {
+              "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "changed": false,
+              "listed": false,
+              "org": "Build team",
+              "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            }
+          },
+          {
+            "description": "Select one of the matching organizations by spaceId.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "data": {
+                "candidates": [
+                  "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                  "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+                ]
+              },
+              "message": "Organization name 'Build team' is ambiguous."
+            },
+            "kind": "domain-error",
+            "name": "ambiguous-name",
+            "params": {
+              "name": "release-bot",
+              "org": "Build team"
+            }
+          },
+          {
+            "description": "The owner has no active membership for that organization.",
+            "error": {
+              "code": "ORG_SPACE_NOT_JOINED",
+              "message": "Organization membership is not active."
+            },
+            "kind": "domain-error",
+            "name": "not-joined",
+            "params": {
+              "name": "release-bot",
+              "org": "Other team"
+            }
+          },
+          {
+            "description": "The Agent's transferred settings still await adoption.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "retryable": true
+              },
+              "message": "Carried Agent settings are awaiting adoption."
+            },
+            "kind": "domain-error",
+            "name": "pending-adoption",
+            "params": {
+              "name": "release-bot",
+              "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/agent.provider.default": {
       "post": {
         "operationId": "agent.provider.default",
@@ -18830,6 +20248,7 @@
                           "type": "object"
                         },
                         "status": {
+                          "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -44338,6 +45757,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "INBOX_CONTENT_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "SUBMIT_OUTCOME_UNKNOWN"
                         },
                         "data": {
@@ -60274,6 +61709,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "INBOX_CONTENT_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "SENDER_UNRESOLVED"
                         },
                         "data": {
@@ -71518,6 +72969,13 @@
                     "link": "mobe://join#v3.example-payload"
                   }
                 },
+                "earlier-request": {
+                  "description": "an earlier join request of this device is still being answered",
+                  "summary": "earlier-request",
+                  "value": {
+                    "link": "mobe://join#v3.example-payload"
+                  }
+                },
                 "expired-link": {
                   "description": "an otherwise valid link whose expiry passed",
                   "summary": "expired-link",
@@ -71551,6 +73009,9 @@
                   },
                   {
                     "link": "mobe://join#v3.expired-payload"
+                  },
+                  {
+                    "link": "mobe://join#v3.example-payload"
                   },
                   {
                     "link": "mobe://join#v3.example-payload"
@@ -71754,6 +73215,22 @@
                       "properties": {
                         "code": {
                           "const": "INVITE_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVITE_WITHDRAWN"
                         },
                         "message": {
                           "type": "string"
@@ -72402,6 +73879,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "INVITE_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "ORG_REQUEST_AUTHORITY_CHANGED"
                         },
                         "message": {
@@ -72439,6 +73932,10 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "earlierRequest": {
+                              "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+                              "type": "boolean"
+                            },
                             "requestId": {
                               "minLength": 1,
                               "type": "string"
@@ -72623,6 +74120,23 @@
             },
             "kind": "domain-error",
             "name": "holder-offline",
+            "params": {
+              "link": "mobe://join#v3.example-payload"
+            }
+          },
+          {
+            "description": "an earlier join request of this device is still being answered",
+            "error": {
+              "code": "REQUEST_PENDING",
+              "data": {
+                "earlierRequest": true,
+                "requestId": "AgICAgICAgICAgICAgICAg",
+                "retryAfterMs": 65000
+              },
+              "message": "an earlier request of this device is still being answered"
+            },
+            "kind": "domain-error",
+            "name": "earlier-request",
             "params": {
               "link": "mobe://join#v3.example-payload"
             }
@@ -72814,6 +74328,22 @@
                       "properties": {
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVITE_WITHDRAWN"
                         },
                         "message": {
                           "type": "string"
@@ -82065,7 +83595,7 @@
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
-          "empty": "A successful create returns the complete new SpaceInfo; a blank name is refused."
+          "empty": "A successful request returns the complete new SpaceInfo. The request accepts only a name, not a space ID; repeating it with the same name allocates a new UUID. A blank name is refused. When org.create retries its internally reserved UUID, it can continue a complete local space only if the name and verified owner match, returning the original creation time. Deleted, purging, or locally departed spaces are not reused."
         },
         "x-mobe-examples": [
           {
@@ -126445,6 +127975,7 @@
                 "type": "object"
               },
               "status": {
+                "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -127242,6 +128773,21 @@
           "code": "MAIN_AGENT_UNDELETABLE",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "ROUTINE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_EXISTS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
         }
       ],
       "httpBinding": {
@@ -127432,6 +128978,18 @@
           "params": {
             "operationId": "expired"
           }
+        },
+        {
+          "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "operationId": "example-destroy-operation"
+          }
         }
       ]
     },
@@ -127556,6 +129114,21 @@
         },
         {
           "code": "MAIN_AGENT_UNDELETABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_EXISTS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
           "dataSchema": null,
           "description": ""
         },
@@ -127806,6 +129379,18 @@
           "name": "main-agent-by-agent-id",
           "params": {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "name": "worker"
           }
         }
       ]
@@ -128572,6 +130157,7 @@
                 "type": "object"
               },
               "status": {
+                "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -130259,6 +131845,7 @@
                 "type": "object"
               },
               "status": {
+                "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -130958,6 +132545,7 @@
                 "type": "object"
               },
               "status": {
+                "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -131890,6 +133478,7 @@
                 "type": "object"
               },
               "status": {
+                "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -133397,6 +134986,7 @@
                   "type": "object"
                 },
                 "status": {
+                  "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -136469,6 +138059,718 @@
     },
     {
       "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": "Invalid input or ambiguous organization name."
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "The Agent is unknown."
+        },
+        {
+          "code": "AGENT_NOT_ON_THIS_DEVICE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "deviceId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "deviceId"
+            ],
+            "type": "object"
+          },
+          "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+        },
+        {
+          "code": "ORG_SPACE_NOT_JOINED",
+          "dataSchema": null,
+          "description": "Organization membership is not active."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "retryable": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "retryable"
+            ],
+            "type": "object"
+          },
+          "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+        },
+        {
+          "code": "ORG_ACTOR_TIMEOUT",
+          "dataSchema": null,
+          "description": "The organization actor did not reply in time."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "This operation requires local IPC."
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": "The local Agent registry could not be read."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-org-listing"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.org.add",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "org"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "pattern": "^a\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "listed": {
+            "const": true,
+            "type": "boolean"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "spaceId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentId",
+          "org",
+          "spaceId",
+          "listed",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A preference change always reports the organization and whether the setting changed."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The local setting was saved and will be published asynchronously.",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": true,
+            "listed": true,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "A repeat finds the requested preference already set.",
+          "kind": "success",
+          "name": "already-set",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": false,
+            "listed": true,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "Select one of the matching organizations by spaceId.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "candidates": [
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+              ]
+            },
+            "message": "Organization name 'Build team' is ambiguous."
+          },
+          "kind": "domain-error",
+          "name": "ambiguous-name",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          }
+        },
+        {
+          "description": "The owner has no active membership for that organization.",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "message": "Organization membership is not active."
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "name": "release-bot",
+            "org": "Other team"
+          }
+        },
+        {
+          "description": "The Agent's transferred settings still await adoption.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "retryable": true
+            },
+            "message": "Carried Agent settings are awaiting adoption."
+          },
+          "kind": "domain-error",
+          "name": "pending-adoption",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "Invalid input or ambiguous organization name."
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "The Agent is unknown."
+        },
+        {
+          "code": "AGENT_NOT_ON_THIS_DEVICE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "deviceId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "deviceId"
+            ],
+            "type": "object"
+          },
+          "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+        },
+        {
+          "code": "ORG_SPACE_NOT_JOINED",
+          "dataSchema": null,
+          "description": "Organization membership is not active."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "retryable": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "retryable"
+            ],
+            "type": "object"
+          },
+          "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+        },
+        {
+          "code": "ORG_ACTOR_TIMEOUT",
+          "dataSchema": null,
+          "description": "The organization actor did not reply in time."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "This operation requires local IPC."
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": "The local Agent registry could not be read."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-org-listing"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.org.list",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "pattern": "^a\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "orgs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "listed": {
+                  "type": "boolean"
+                },
+                "org": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "spaceId": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "org",
+                "spaceId",
+                "listed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agentId",
+          "orgs"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "Report the local listing preferences for joined organizations.",
+          "kind": "success",
+          "name": "joined-organizations",
+          "params": {
+            "name": "release-bot"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "orgs": [
+              {
+                "listed": true,
+                "org": "Build team",
+                "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+              }
+            ]
+          }
+        },
+        {
+          "description": "The owner has no joined organizations.",
+          "kind": "empty",
+          "name": "no-organizations",
+          "params": {
+            "name": "release-bot"
+          },
+          "reason": "A local Agent can exist before its owner joins an organization.",
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "orgs": []
+          }
+        },
+        {
+          "description": "No Agent matches the selector.",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "Agent 'missing' was not found."
+          },
+          "kind": "domain-error",
+          "name": "agent-unknown",
+          "params": {
+            "name": "missing"
+          }
+        },
+        {
+          "description": "Direct the owner to the device with the Agent.",
+          "error": {
+            "code": "AGENT_NOT_ON_THIS_DEVICE",
+            "data": {
+              "deviceId": "other-device"
+            },
+            "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
+          },
+          "kind": "domain-error",
+          "name": "agent-on-another-device",
+          "params": {
+            "name": "release-bot"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": "Invalid input or ambiguous organization name."
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "The Agent is unknown."
+        },
+        {
+          "code": "AGENT_NOT_ON_THIS_DEVICE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "deviceId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "deviceId"
+            ],
+            "type": "object"
+          },
+          "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+        },
+        {
+          "code": "ORG_SPACE_NOT_JOINED",
+          "dataSchema": null,
+          "description": "Organization membership is not active."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "retryable": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "retryable"
+            ],
+            "type": "object"
+          },
+          "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+        },
+        {
+          "code": "ORG_ACTOR_TIMEOUT",
+          "dataSchema": null,
+          "description": "The organization actor did not reply in time."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "This operation requires local IPC."
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": "The local Agent registry could not be read."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-org-listing"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.org.remove",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "org"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "pattern": "^a\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "listed": {
+            "const": false,
+            "type": "boolean"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "spaceId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentId",
+          "org",
+          "spaceId",
+          "listed",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A preference change always reports the organization and whether the setting changed."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The local setting was saved and will be published asynchronously.",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": true,
+            "listed": false,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "A repeat finds the requested preference already set.",
+          "kind": "success",
+          "name": "already-set",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": false,
+            "listed": false,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "Select one of the matching organizations by spaceId.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "candidates": [
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+              ]
+            },
+            "message": "Organization name 'Build team' is ambiguous."
+          },
+          "kind": "domain-error",
+          "name": "ambiguous-name",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          }
+        },
+        {
+          "description": "The owner has no active membership for that organization.",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "message": "Organization membership is not active."
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "name": "release-bot",
+            "org": "Other team"
+          }
+        },
+        {
+          "description": "The Agent's transferred settings still await adoption.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "retryable": true
+            },
+            "message": "Carried Agent settings are awaiting adoption."
+          },
+          "kind": "domain-error",
+          "name": "pending-adoption",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
         "local-operator",
         "bound-agent"
       ],
@@ -137974,6 +140276,7 @@
                 "type": "object"
               },
               "status": {
+                "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -155120,6 +157423,11 @@
           "description": "the group document cannot be read or written now; retry the same call"
         },
         {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
           "dataSchema": {
             "additionalProperties": false,
@@ -166013,6 +168321,11 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": ""
         }
       ],
       "httpBinding": null,
@@ -166132,6 +168445,11 @@
           "description": ""
         },
         {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
@@ -166236,6 +168554,11 @@
         },
         {
           "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
           "dataSchema": null,
           "description": ""
         },
@@ -166743,6 +169066,11 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": ""
         }
       ],
       "httpBinding": null,
@@ -167050,6 +169378,11 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
           "dataSchema": null,
           "description": ""
         }
@@ -167679,6 +170012,11 @@
           "description": ""
         },
         {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MESSAGE_BODY_UNAVAILABLE",
           "dataSchema": {
             "additionalProperties": false,
@@ -167985,6 +170323,11 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
           "dataSchema": null,
           "description": ""
         },
@@ -168374,6 +170717,11 @@
             "type": "object"
           },
           "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": "the command was refused during content validation"
         },
         {
           "code": "SENDER_UNRESOLVED",
@@ -171953,7 +174301,7 @@
         {
           "code": "FORWARD_PROTOCOL",
           "dataSchema": null,
-          "description": ""
+          "description": "the saved network exposures cannot be read or have an unsupported format"
         }
       ],
       "httpBinding": {
@@ -172121,7 +174469,7 @@
         {
           "code": "FORWARD_PROTOCOL",
           "dataSchema": null,
-          "description": ""
+          "description": "the saved network exposures cannot be read or have an unsupported format"
         }
       ],
       "httpBinding": {
@@ -176457,7 +178805,7 @@
         {
           "code": "FORWARD_PROTOCOL",
           "dataSchema": null,
-          "description": "the forwarding sidecar exited or closed its pipe"
+          "description": "the forwarding sidecar was overloaded, exited, closed its pipe, sent an invalid reply or reported an unspecified failure"
         },
         {
           "code": "SIDECAR_PROTOCOL_MISMATCH",
@@ -177626,6 +179974,11 @@
           "description": "the link or its tailnet invite expired"
         },
         {
+          "code": "INVITE_WITHDRAWN",
+          "dataSchema": null,
+          "description": "the device approval was withdrawn and a new link is needed"
+        },
+        {
           "code": "INVITE_INVALID",
           "dataSchema": null,
           "description": "the invitation is invalid or was issued with a recipient on v2"
@@ -178007,6 +180360,11 @@
           "description": "the invitation mailbox is closed"
         },
         {
+          "code": "INVITE_SUPERSEDED",
+          "dataSchema": null,
+          "description": "this device is using a newer invitation"
+        },
+        {
           "code": "ORG_REQUEST_AUTHORITY_CHANGED",
           "dataSchema": null,
           "description": "the invitation authority changed"
@@ -178021,6 +180379,10 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "earlierRequest": {
+                "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+                "type": "boolean"
+              },
               "requestId": {
                 "minLength": 1,
                 "type": "string"
@@ -178036,7 +180398,7 @@
             ],
             "type": "object"
           },
-          "description": "check this same invitation with org.join after the indicated delay"
+          "description": "check this same invitation with org.join after the indicated delay; with earlierRequest an earlier request of this device is still being answered, wait that long and then join with the same link once more"
         },
         {
           "code": "MEMBER_REVOKED",
@@ -178232,6 +180594,23 @@
           "params": {
             "link": "mobe://join#v3.example-payload"
           }
+        },
+        {
+          "description": "an earlier join request of this device is still being answered",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "earlierRequest": true,
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 65000
+            },
+            "message": "an earlier request of this device is still being answered"
+          },
+          "kind": "domain-error",
+          "name": "earlier-request",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          }
         }
       ]
     },
@@ -178255,6 +180634,11 @@
           "code": "SERVICE_UNAVAILABLE",
           "dataSchema": null,
           "description": "invitation service unavailable"
+        },
+        {
+          "code": "INVITE_WITHDRAWN",
+          "dataSchema": null,
+          "description": "the device approval was withdrawn and a new link is needed"
         }
       ],
       "httpBinding": {
@@ -184475,7 +186859,7 @@
       },
       "retry": "never",
       "x-mobe-example-gaps": {
-        "empty": "A successful create returns the complete new SpaceInfo; a blank name is refused."
+        "empty": "A successful request returns the complete new SpaceInfo. The request accepts only a name, not a space ID; repeating it with the same name allocates a new UUID. A blank name is refused. When org.create retries its internally reserved UUID, it can continue a complete local space only if the name and verified owner match, returning the original creation time. Deleted, purging, or locally departed spaces are not reused."
       },
       "x-mobe-examples": [
         {
@@ -219756,6 +222140,11 @@
           "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "INBOX_CONTENT_INVALID",
+          "dataSchema": null,
+          "description": "the command was refused during content validation"
         },
         {
           "code": "INVALID_AGENT_NAME",

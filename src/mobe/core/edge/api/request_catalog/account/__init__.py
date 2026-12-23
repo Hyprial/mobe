@@ -22,8 +22,12 @@ confirmed by the GUI rework line 2026-12-08):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...ports import UserAccountPort
 from ..daemon.declared import (
     NO_IDENTITY_HTTP,
     AT_MS,
@@ -97,8 +101,10 @@ def _profile_spec(*, write: bool) -> MethodSpec:
     )
 
 
-def _profile(app, params, *, trusted_message_origin=None):
-    return app._ipc_user_profile(params, trusted_message_origin)
+def _profile(
+    app: UserAccountPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.owner_user_profile(params, trusted_message_origin)
 
 
 PROFILE_GET_SPEC = _profile_spec(write=False)

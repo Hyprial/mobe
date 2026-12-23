@@ -275,7 +275,7 @@ class GroupEntry:
             if require_summary:
                 json.dumps(document, ensure_ascii=False).encode("utf-8")
             return cls._from_json(_mapping(document), require_summary=require_summary)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
 
     @classmethod

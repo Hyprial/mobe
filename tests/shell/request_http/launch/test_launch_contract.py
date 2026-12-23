@@ -1,4 +1,4 @@
-"""Launch surface of the request-http child: what it no longer accepts or publishes."""
+"""Embedded HTTP request package and catalog surface."""
 
 from __future__ import annotations
 
@@ -13,9 +13,7 @@ from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.gui.request.request_http import (
     RequestHttpConfig,
     RequestHttpServer,
-    serve,
 )
-from mobe.gui.request.request_http import __main__ as main_module
 from mobe.gui.request.request_http.config import Budgets
 
 OWNER = "native-host-owner"
@@ -29,36 +27,9 @@ def _config(tmp_path: Path) -> RequestHttpConfig:
         socket_path=Path("/tmp/daemon.sock"),
         owner=OWNER,
         actor=ACTOR,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=tmp_path / "runtime",
-        source=tmp_path / "config.json",
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
-
-
-def _write_config(tmp_path: Path) -> Path:
-    state = tmp_path / "state"
-    runtime = tmp_path / "runtime"
-    for directory in (state, runtime):
-        directory.mkdir(mode=0o700, exist_ok=True)
-    path = tmp_path / "request-http.json"
-    path.write_text(
-        json.dumps(
-            {
-                "schemaVersion": 1,
-                "backend": {"kind": "local-daemon", "socket": str(state / "daemon.sock")},
-                "principal": {"kind": "local-operator", "owner": OWNER, "actor": ACTOR},
-                "listen": {"host": "127.0.0.1", "port": 0},
-                "runtime": {"dir": str(runtime)},
-            }
-        ),
-        encoding="utf-8",
-    )
-    path.chmod(0o600)
-    return path
 
 
 def _entries() -> list[dict]:
@@ -95,65 +66,15 @@ def _fake():
     return request_once
 
 
-def _read_server_json(tmp_path: Path) -> dict:
-    return json.loads(
-        (tmp_path / "runtime" / "server.json").read_text(encoding="utf-8")
-    )
-
-
-def test_server_json_omits_launch_nonce_without_launch_ownership(tmp_path: Path) -> None:
-    server = RequestHttpServer(_config(tmp_path), request_once=_fake())
-    server.start()
-    try:
-        document = _read_server_json(tmp_path)
-    finally:
-        server.shutdown()
-    assert "launchNonce" not in document
-
-
-def test_serve_builds_one_server_without_a_host_for_a_operator_config(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    constructor: dict = {}
-    served: dict = {}
-
-    class FakeServer:
-        def __init__(self, config, **kwargs):
-            constructor.update(kwargs=kwargs)
-
-    def fake_serve_server(server):
-        served["server"] = server
-        return 0
-
-    monkeypatch.setattr("mobe.gui.request.request_http.RequestHttpServer", FakeServer)
-    monkeypatch.setattr("mobe.gui.request.request_http._serve_server", fake_serve_server)
-    assert serve(_write_config(tmp_path)) == 0
-    assert constructor == {"kwargs": {}}
-    assert isinstance(served["server"], FakeServer)
-
-
-def test_native_host_key_is_refused_as_unknown(tmp_path: Path) -> None:
-    from mobe.gui.request.request_http.config import ConfigFailure, load_config
-
-    path = _write_config(tmp_path)
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["nativeHost"] = {"promotion": "external", "contractVersion": 1}
-    path.write_text(json.dumps(document), encoding="utf-8")
-    with pytest.raises(ConfigFailure, match="unknown keys"):
-        load_config(path)
-
-
 def test_catalog_has_no_host_contract(tmp_path: Path) -> None:
     server = RequestHttpServer(_config(tmp_path), request_once=_fake())
     server.start()
     try:
-        document = _read_server_json(tmp_path)
         envelope = server._catalog("no-host-contract", time.monotonic())
     finally:
         server.shutdown()
-    for payload in (document, envelope.payload):
-        assert "hostContract" not in payload
-        assert "hostContractVersion" not in payload
+    assert "hostContract" not in envelope.payload
+    assert "hostContractVersion" not in envelope.payload
     contract = json.loads(
         (ROOT / "contract" / "http-request" / "http-contract.v1.json").read_text(
             encoding="utf-8"
@@ -174,33 +95,12 @@ def test_external_promotion_modules_are_gone() -> None:
         importlib.import_module("mobe.gui.request.request_http.catalog"),
         "host_contract_document",
     )
-    assert "nativeHost" not in importlib.import_module(
-        "mobe.gui.request.request_http.config"
-    ).CONFIG_KEYS
-
-
-def test_launch_nonce_flag_is_an_argparse_error(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as usage:
-        main_module.main(
-            ["serve", "--config", str(_write_config(tmp_path)), "--launch-nonce-stdin"]
-        )
-    assert usage.value.code == 2
 
 
 def test_the_launch_nonce_and_owner_stop_channel_are_gone(tmp_path: Path) -> None:
-    import inspect
-
-    assert not hasattr(main_module, "watch_launch_channel")
-    assert list(inspect.signature(serve).parameters) == ["config_path"]
     with pytest.raises(TypeError):
         RequestHttpServer(_config(tmp_path), request_once=_fake(), launch_nonce=NONCE)
     assert not hasattr(RequestHttpServer(_config(tmp_path), request_once=_fake()), "launch_nonce")
-
-
-def test_bootstrap_subcommand_is_a_usage_error(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as usage:
-        main_module.main(["bootstrap", "--home", str(tmp_path / "home")])
-    assert usage.value.code == 2
 
 
 def test_a_local_bootstrap_principal_is_refused(tmp_path: Path) -> None:
@@ -252,14 +152,11 @@ def test_every_face_name_resolves_without_loading_bootstrap_gui() -> None:
     assert result.returncode == 0, result.stderr
     names = [
         "CatalogProblem",
-        "ConfigFailure",
         "Rebound",
         "RequestHttpConfig",
         "RequestHttpServer",
         "StartupRefusal",
         "build_view",
-        "load_config",
-        "serve",
     ]
     assert json.loads(result.stdout) == {
         "names": names,
@@ -267,6 +164,20 @@ def test_every_face_name_resolves_without_loading_bootstrap_gui() -> None:
         "same": [True] * 3,
         "gui_loaded": False,
     }
+
+
+def test_request_http_has_no_standalone_entry() -> None:
+    import subprocess
+    import sys
+
+    from mobe.gui.request import request_http
+
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", request_http.__name__],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert (result.returncode, hasattr(request_http, "serve")) == (1, False)
+    assert "cannot be directly executed" in result.stderr
 
 
 def test_the_http_post_reply_response_is_gone() -> None:

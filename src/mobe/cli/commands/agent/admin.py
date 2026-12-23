@@ -68,7 +68,8 @@ def agent_list(
 
     Missing runState means unsupported, not idle. Permission coverage=false
     means the carrier cannot report permission waits, not that none exist.
-    The 主 Agent row is labelled; --main shows only that row.
+    The 主 Agent row is labelled; --main shows only that row. An agent being
+    destroyed shows the status 正在删除 ahead of its run state.
     """
     services = get_services()
 
@@ -162,7 +163,8 @@ def agent_destroy(
     Destroying an agent stops its connectors, deletes its record, and discards
     its undelivered messages. There is no tombstone and no revival: messages
     already sent to this agent lose a resolvable recipient, and recreating the
-    same name later gives you a new, empty agent -- not this one back.
+    same name later gives you a new, empty agent -- not this one back. While
+    the deletion is in progress the agent is listed with the status 正在删除.
     Interactive terminals may confirm after seeing the workspace inventory;
     non-interactive callers must pass --yes.
     """

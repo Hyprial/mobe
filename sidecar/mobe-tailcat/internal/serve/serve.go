@@ -75,6 +75,13 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 			}
 			return shutdown()
 		case line := <-lines:
+			if line == nil {
+				if err := writer.Write(proto.Error("MEMBERSHIP_LIMIT_EXCEEDED", "Request line too large.")); err != nil {
+					eng.Down()
+					return err
+				}
+				continue
+			}
 			command, err := proto.ParseCommand(line)
 			if err != nil {
 				logf("rejected malformed request")
@@ -126,6 +133,10 @@ func parseErrorRequestID(line []byte) string {
 // handle executes one parsed command and writes its success or error
 // event. A nil return means the loop continues.
 func handle(ctx context.Context, eng *engine.Engine, command proto.Command, writer *proto.Writer) error {
+	if command.OrgRead != nil {
+		data, err := eng.OrgRead(ctx, *command.OrgRead)
+		return writer.Write(boundedOrgResult(membershipResult(command.OrgReadResult(data), err)))
+	}
 	if command.Membership != nil || command.DM != nil {
 		var data json.RawMessage
 		var err error
@@ -135,12 +146,7 @@ func handle(ctx context.Context, eng *engine.Engine, command proto.Command, writ
 			data, err = eng.Membership(ctx, *command.Membership)
 		}
 		event := proto.Event{V: proto.Version, Event: "membership-result", RequestID: command.RequestID, Op: command.Op, Data: data}
-		if err != nil {
-			event.Event = "error"
-			event.Data, event.Message = membership.Diagnostic(err)
-			event.Code = codeFor(err, proto.CodeInternal)
-		}
-		return writer.Write(event)
+		return writer.Write(membershipResult(event, err))
 	}
 	switch command.Op {
 	case "up":
@@ -354,19 +360,54 @@ func writeResponse(writer *proto.Writer, event proto.Event, requestID string) er
 	return writer.Write(event)
 }
 
+func membershipResult(event proto.Event, err error) proto.Event {
+	if err != nil {
+		event.Event = "error"
+		event.Data, event.Message = membership.Diagnostic(err)
+		event.Code = codeFor(err, proto.CodeInternal)
+	}
+	return event
+}
+
+func boundedOrgResult(event proto.Event) proto.Event {
+	encoded, err := json.Marshal(event)
+	if err != nil || len(encoded)+1 > membership.MaxFrame {
+		event.Event, event.Data = "error", nil
+		event.Code, event.Message = "MEMBERSHIP_LIMIT_EXCEEDED", "Roster result too large."
+	}
+	return event
+}
+
 func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error, consume func([]byte) bool) {
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 64*1024), maxRequestLine)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 || consume(line) {
-			continue
+	reader := bufio.NewReaderSize(struct{ io.Reader }{input}, maxRequestLine)
+	for {
+		line, err := reader.ReadSlice('\n')
+		if len(line) == maxRequestLine && err != nil {
+			if !proto.OrgReadPrefix(line) {
+				scanErr <- bufio.ErrBufferFull
+				return
+			}
+			for err == bufio.ErrBufferFull {
+				_, err = reader.ReadSlice('\n')
+			}
+			lines <- nil
+		} else if len(line) != 0 {
+			if err == nil {
+				line = line[:len(line)-1]
+			}
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			if len(line) != 0 && !consume(line) {
+				lines <- append([]byte(nil), line...)
+			}
 		}
-		lines <- append([]byte(nil), line...)
+		if err != nil {
+			if err == io.EOF {
+				err = nil
+			}
+			scanErr <- err
+			return
+		}
 	}
-	if err := scanner.Err(); err != nil {
-		scanErr <- err
-		return
-	}
-	scanErr <- nil
 }

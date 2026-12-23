@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 import stat
 import threading
-import time
 
 import pytest
 
@@ -47,11 +46,14 @@ from .support import (
     UID,
     FakeBetterAuthMailboxServer,
     FakeMailboxWireContract,
+    MailboxAnswerGate,
     RedirectTrapServer,
     decode_test_jwt_claims,
     make_mailbox_port,
     seed_bound_home,
 )
+
+RACE_WAIT_SECONDS = 30.0
 
 
 def _assert_no_secrets(
@@ -345,26 +347,53 @@ def test_generation_owner_uid_and_jwt_claims_required_without_assuming_literal_e
             nonce=REQUEST_NONCE,
         )
 
-        server.state.delay_seconds["/_fake/mailbox/request-read"] = 0.25
+        gate = MailboxAnswerGate()
+        server.state.answer_gates["/_fake/mailbox/request-read"] = gate
+        mutation_errors: list[BaseException] = []
 
         def mutate_generation() -> None:
-            time.sleep(0.05)
-            write_identity_credential(
-                IdentityCredential(
-                    version=1,
-                    issuer=server.issuer,
-                    refresh_token=server.state.active_refresh,
-                    obtained_at="2026-12-09T00:00:00+00:00",
-                    identity_generation=6,
-                ),
-                home / "secrets" / "login.json",
-            )
+            """Change the sign-in generation once the read is in flight.
+
+            #1975: this used to sleep 0.05s against a 0.25s answer delay, so a
+            busy machine could answer before the change and the expected
+            mismatch never happened.  Now the server reports the request and
+            holds its answer until this change has been written, so the order
+            is certain however slow either side is.  The answer is released in
+            the ``finally`` here and again in the caller's, and the caller
+            joins this thread.
+            """
+
+            try:
+                assert gate.received.wait(RACE_WAIT_SECONDS), (
+                    "the read request never reached the fake mailbox server"
+                )
+                write_identity_credential(
+                    IdentityCredential(
+                        version=1,
+                        issuer=server.issuer,
+                        refresh_token=server.state.active_refresh,
+                        obtained_at="2026-12-09T00:00:00+00:00",
+                        identity_generation=6,
+                    ),
+                    home / "secrets" / "login.json",
+                )
+            except BaseException as error:
+                mutation_errors.append(error)
+            finally:
+                gate.answer.set()
 
         mutator = threading.Thread(target=mutate_generation, daemon=True)
         mutator.start()
-        with pytest.raises(MailboxPrincipalMismatch) as changed:
-            port.read_request(created.mailbox_id, posted.request_id, timeout=2.0)
-        mutator.join(timeout=2.0)
+        try:
+            with pytest.raises(MailboxPrincipalMismatch) as changed:
+                port.read_request(
+                    created.mailbox_id, posted.request_id, timeout=RACE_WAIT_SECONDS
+                )
+        finally:
+            gate.answer.set()
+            mutator.join(timeout=RACE_WAIT_SECONDS)
+        assert not mutator.is_alive(), "the generation mutator did not finish"
+        assert not mutation_errors, mutation_errors
         assert changed.value.detail == "identity-changed"
 
 

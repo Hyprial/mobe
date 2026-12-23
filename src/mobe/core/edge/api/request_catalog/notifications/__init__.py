@@ -23,7 +23,11 @@ rework line 2026-12-08):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from mobe.kernel import IdempotencySpec, MethodSpec
+from ...ports import NotificationsPort
 
 from ..daemon.declared import (
     AT_MS,
@@ -76,8 +80,10 @@ def _spec(name: str, params: dict, result: dict, *, mutates: bool = False):
 
 
 def _handler(method: str):
-    def handle(app, params, *, trusted_message_origin=None):
-        return app._ipc_notifications(method, params)
+    def handle(
+        app: NotificationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    ) -> dict[str, Any]:
+        return app.dispatch_notification(method, params)
 
     return handle
 

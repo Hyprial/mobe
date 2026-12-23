@@ -37,6 +37,11 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from tests.support.runtime.parked_calls import (
+    ParkedGroup,
+    assert_overlapped,
+    run_bounded,
+)
 
 
 class _FakePresence:
@@ -441,12 +446,24 @@ def test_slow_request_does_not_block_maintenance_scheduler(
 
 
 def test_restore_runs_starts_concurrently() -> None:
-    """Restore wall time is the slowest single start, not the sum (three
-    20s-scale codex timeouts must cost one timeout, not three)."""
+    """Restore starts overlap: all three are in flight at the same time.
+
+    Restore wall time is the slowest single start, not the sum (three
+    20s-scale codex timeouts must cost one timeout, not three).
+
+    #1975: judged by the overlap itself, not by "three 0.5s starts finished in
+    under 1s".  Every start parks until this test has seen all of them, so a
+    serial product never reaches the last start and fails with the in-flight
+    counts, while a slower machine changes only how long the wait for them
+    takes.  The starts are released and the restore is settled in the
+    ``finally`` so the batch's threads are always joined and stopped.
+    """
+
+    starts = ParkedGroup(3)
 
     class _SlowLauncher:
         def start(self, spec: Any) -> Any:
-            time.sleep(0.5)
+            starts()
             return _HungProcess()
 
     supervisor = ManagedHarnessRuntime(
@@ -456,14 +473,19 @@ def test_restore_runs_starts_concurrently() -> None:
     specs = tuple(
         HarnessLaunchSpec("codex", f"slow-{index}", True) for index in range(3)
     )
-    started_at = time.monotonic()
-    summary = supervisor.restore(specs)
-    elapsed = time.monotonic() - started_at
+    restore = run_bounded(
+        supervisor.restore,
+        specs,
+        patience=10.0,
+        patience_name="start_timeout_seconds",
+    )
     try:
-        assert summary.restored == 3
-        assert elapsed < 1.0, f"restore took {elapsed:.2f}s (serial would be 1.5s)"
+        assert_overlapped(starts, "harness starts")
     finally:
+        starts.release.set()
+        summary = restore.result()
         supervisor.stop()
+    assert summary.restored == 3
 
 
 def test_overrun_tick_names_the_top_offenders_not_just_the_slowest(

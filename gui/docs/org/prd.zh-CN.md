@@ -121,7 +121,7 @@ GUI 按推荐值设计，并标“待确认”。
 | F07 | 用邀请链接加入 | `org join <链接>`：四步（连接邀请人、加入组织、注册设备、连接成员），75 秒超时 | — | J5 加入表单（未接通） | 已实现 |
 | F08 | 移除成员 | `org remove --yes`：两段确认（预览 → 确认），带阶段与冲突处理；只能在 authority 节点执行 | S2 改名为 `org member remove` | 没有 | 已实现 |
 | F09 | 组织内 agent 列表 | agent 没有组织字段；org-context 的 members/residents 是描述性记录 | S2：`<org>/agents/<agentId>.json`、`agent org ls` | 组织页没有；Agent 详情显示“所属组织” | 在途 |
-| F10 | agent 归属：加入、移出组织（含审批） | 未实现 | S2：`agent org add/remove/ls`；审批规则见待决 3，状态未设计 | Agent 表单有“所属组织”下拉（默认“不加入组织”） | 在途 |
+| F10 | 管理 Agent 在所属组织清单中的可见性 | daemon 保存并同步清单偏好 | `agent org ls/remove/add` | Agent 详情“所属组织”显示列出状态，提供“移出清单”和“放回清单” | 已接通 |
 | F11 | 在组织下新建 agent | `agent create` 没有 `--org` | S2：`agent create --org`，默认当前组织 | Agent 表单“所属组织”下拉（未接通） | 在途 |
 | F12 | 组织内机器：列表、在线状态、第二台电脑加入 | `org network` 的 directory、directoryPending（同步中，不是待审批）；`host list` 给出 online/unknown | S2：online/offline/dormant、`org network retry`；S6 健康探测 | J6 机器列表（在线、离线；未接通） | 部分 |
 | F13 | 拓扑：结构与通信 | org-context `routing` 有 kind、to、scope（scope 无语义定义，没有代码读取）；link 列表 `link list` | S6：本机节点子图拓扑；S8 WP2 | J7 拓扑（结构/通信视图、Inspect；未接通） | 部分 |

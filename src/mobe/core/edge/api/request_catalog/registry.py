@@ -12,7 +12,7 @@ the opposite case for a family that is still open: its named methods are
 migrated and every other member keeps the legacy branch.
 
 ``legacy_params`` bindings keep their historical IPC parameter domain and
-error order.  The HTTP listener still validates its own declared projection
+error order.  The embedded HTTP app validates its own declared projection
 before dispatch, so this is not a browser-side relaxation.
 
 Start-path cost decision: assembling the process-wide registry runs only the
@@ -47,10 +47,13 @@ from mobe.kernel import (
     DaemonRequestError,
     MethodSpec,
     MethodSpecError,
+    RequestPortError,
     SchemaValidator,
     ipc_errors,
     validate_method_specs,
 )
+
+from ..ports import RequestFailureLogPort
 
 JsonObject = dict[str, Any]
 
@@ -80,7 +83,11 @@ class BoundMethod:
 
 
 def _folded(
-    app: Any, binding: BoundMethod, error: DaemonRequestError, fold: str, message: str
+    app: RequestFailureLogPort | None,
+    binding: BoundMethod,
+    error: DaemonRequestError,
+    fold: str,
+    message: str,
 ) -> DaemonRequestError:
     """Record the code a handler raised before the wire folds it to DAEMON_ERROR.
 
@@ -89,12 +96,11 @@ def _folded(
     distinguishable afterwards (KP-370).
     """
 
-    log = getattr(app, "_log", None)
-    if callable(log):
+    if app is not None:
         cause = error.__cause__
         try:
-            log(
-                "warn", "daemon", "daemon.request.error_folded",
+            app.record_request_failure(
+                "warn", "daemon.request.error_folded",
                 method=binding.spec.name, code=error.code, fold=fold,
                 causeType=type(cause).__name__ if cause is not None else None,
             )
@@ -289,6 +295,12 @@ class MethodRegistry:
         except DaemonRequestError as error:
             self._check_declared_error(binding, error, app)
             raise
+        except RequestPortError as error:
+            if error.code != ipc_errors.INBOX_CONTENT_INVALID:
+                raise
+            refusal = DaemonRequestError(error.code, str(error))
+            self._check_declared_error(binding, refusal, app)
+            raise refusal from None
         self._refuse_invalid(
             self._results_validator(method),
             result,
@@ -316,7 +328,9 @@ class MethodRegistry:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
 
     @staticmethod
-    def _check_declared_error(binding: BoundMethod, error: DaemonRequestError, app: Any = None) -> None:
+    def _check_declared_error(
+        binding: BoundMethod, error: DaemonRequestError, app: RequestFailureLogPort | None = None
+    ) -> None:
         declared = {item.code: item for item in binding.spec.errors}
         spec_error = declared.get(error.code)
         if spec_error is None:

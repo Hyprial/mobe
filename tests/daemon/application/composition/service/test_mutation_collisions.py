@@ -163,7 +163,7 @@ def test_install_refuses_from_loaded_daemon_process_tree(tmp_path, monkeypatch) 
     monkeypatch.setattr(service_manager.os, "getpid", lambda: 6000)
 
     with pytest.raises(ServiceOwnershipError, match="bootout would terminate the caller"):
-        manager.install(preserve_priority=False)
+        manager.install(preserve_existing=False)
 
     assert not any(command[:2] == ("launchctl", "bootout") for command in runner.commands)
 

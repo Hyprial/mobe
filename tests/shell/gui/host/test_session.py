@@ -1,4 +1,4 @@
-"""Session store, cookies and the same-origin rule (ports of the Node host cases)."""
+"""Session store, eviction and the same-origin rule (ports of the Node host cases)."""
 
 from __future__ import annotations
 
@@ -16,15 +16,13 @@ from mobe.gui.host.envelope import (
     success_reply,
 )
 from mobe.gui.host.session import (
-    CONTROL_COOKIE,
-    SESSION_COOKIE,
+    MAX_SESSIONS_PER_VIEW,
+    GuiSession,
     SessionAuthority,
     SessionMethod,
     SessionStore,
-    expire_cookies,
-    parse_cookies,
+    View,
     require_same_origin,
-    session_cookies,
 )
 from tests.shell.gui.host.support import GRANT, FakeClock, host_config
 
@@ -59,142 +57,96 @@ def failure_of(call) -> HostFailure:
     return caught.value
 
 
-def test_a_bootstrap_session_rejects_the_superseded_generation_after_refresh() -> None:
+def mint(sessions: SessionStore, phase: str = "ready") -> GuiSession:
+    status, issued = sessions.mint(GRANT, authority(phase))
+    assert status == "ok" and issued is not None
+    return issued
+
+
+def test_refresh_keeps_bootstrap_sessions_independent() -> None:
     sessions, _ = store()
-    first = sessions.mint(authority("bootstrap"))
-    assert first.session.phase == "bootstrap"
-
-    refreshed = sessions.refresh(first.control.id, first.control.view, authority("bootstrap"))
-    assert refreshed.session.phase == "bootstrap"
-    assert refreshed.session.view == first.session.view
-
-    stale = failure_of(
-        lambda: sessions.validate(first.session.id, first.session.view, first.session.generation)
-    )
-    assert (stale.status, stale.code) == (401, "SESSION_REQUIRED")
-    wrong_generation = failure_of(
-        lambda: sessions.validate(refreshed.session.id, refreshed.session.view, first.session.generation)
-    )
-    assert (wrong_generation.status, wrong_generation.code) == (403, "GENERATION_REJECTED")
-    assert (
-        sessions.validate(refreshed.session.id, refreshed.session.view, refreshed.session.generation)
-        is refreshed.session
-    )
+    first = mint(sessions, "bootstrap")
+    following = sessions.refresh(first.view, authority("bootstrap"))
+    assert first.phase == following.phase == "bootstrap"
+    assert first.view == following.view
+    assert first.generation != following.generation and first.csrf != following.csrf
+    for issued in (first, following):
+        assert sessions.validate(issued.view, issued.generation) is issued
+        assert sessions.status(issued.view, issued.generation) == {"current": True}
+        assert sessions.csrf_matches(issued, issued.csrf)
+        assert not sessions.csrf_matches(issued, None)
+    assert not sessions.csrf_matches(following, first.csrf)
+    assert not sessions.csrf_matches(first, following.csrf)
 
 
-def test_a_refresh_rotates_generation_and_csrf_but_keeps_the_view() -> None:
+def test_mismatched_credentials_and_generations_have_the_same_refusal() -> None:
     sessions, _ = store()
-    first = sessions.mint(authority())
-    refreshed = sessions.refresh(first.control.id, first.control.view, authority())
-    assert refreshed.session.generation != first.session.generation
-    assert refreshed.session.csrf != first.session.csrf
-    assert refreshed.session.id != first.session.id
-    assert refreshed.session.view == first.session.view
+    first = mint(sessions)
+    sessions._views.append(View("second-view"))
+    second = sessions.refresh("second-view", authority())
+    for view, generation in (
+        (None, first.generation), ("wrong", first.generation), (first.view, None),
+        (first.view, "wrong"), (first.view, second.generation), (second.view, first.generation),
+    ):
+        refused = failure_of(lambda: sessions.validate(view, generation))
+        assert (refused.status, refused.code, refused.message, refused.dispatch) == (
+            401, "SESSION_REQUIRED", "a live GUI session is required", "not-dispatched",
+        )
+    assert sessions.status(second.view, first.generation) == {"current": False, "reason": "evicted"}
+    assert failure_of(lambda: sessions.status("wrong", first.generation)).code == "SESSION_REQUIRED"
 
 
-def test_a_revoked_session_is_refused() -> None:
+def test_binding_sequence_classifies_eviction_without_authorizing_a_generation() -> None:
     sessions, _ = store()
-    rotated = sessions.mint(authority())
-    sessions.revoke(rotated.session.id)
-    refused = failure_of(
-        lambda: sessions.validate(rotated.session.id, rotated.session.view, rotated.session.generation)
-    )
-    assert refused.code == "SESSION_REQUIRED"
+    first = mint(sessions)
+    latest = first
+    for _ in range(79):
+        latest = sessions.refresh(first.view, authority())
+    assert sessions.active_count == MAX_SESSIONS_PER_VIEW
+    assert sessions.status(first.view, first.generation) == {"current": False, "reason": "evicted"}
+    prefix, _, _ = first.generation.partition(".")
+    forged = f"{prefix}.unissued"
+    assert sessions.status(first.view, forged) == {"current": False, "reason": "evicted"}
+    assert failure_of(lambda: sessions.validate(first.view, forged)).code == "SESSION_REQUIRED"
+    assert failure_of(lambda: sessions.status("wrong", forged)).code == "SESSION_REQUIRED"
+    sessions.invalidate_business_sessions()
+    assert sessions.status(first.view, first.generation) == {"current": False}
+    assert sessions.status(first.view, latest.generation) == {"current": False}
+    renewed = sessions.refresh(first.view, authority())
+    assert renewed.view == first.view
+    assert renewed.generation.partition(".")[0] != prefix
+    sessions.revoke_view(renewed)
+    assert failure_of(lambda: sessions.status(first.view, forged)).code == "SESSION_REQUIRED"
 
 
-def test_logout_revocation_can_take_the_control_session_with_it() -> None:
-    sessions, _ = store()
-    rotated = sessions.mint(authority())
-    sessions.revoke(rotated.session.id, include_control=True)
-    refused = failure_of(lambda: sessions.require_control(rotated.control.id, rotated.control.view))
-    assert refused.code == "SESSION_REQUIRED"
-
-
-def test_a_session_outlives_any_length_of_time() -> None:
+def test_sessions_and_view_outlive_the_old_time_limit_but_do_not_survive_restart() -> None:
     sessions, clock = store()
-    first = sessions.mint(authority())
+    first = mint(sessions)
     for _ in range(30):
         clock.advance(24 * HOUR_MS)
-        assert sessions.is_current(
-            first.control.id, first.control.view, first.session.id, first.session.generation
-        )
-    assert sessions.validate(first.session.id, first.session.view, first.session.generation) is first.session
-    assert sessions.active_count == 1
-    refreshed = sessions.refresh(first.control.id, first.control.view, authority())
-    assert refreshed.session.view == first.session.view
-
-
-def test_a_revoked_business_session_can_still_be_refreshed_after_the_old_limit() -> None:
-    sessions, clock = store()
-    first = sessions.mint(authority())
-    clock.advance(13 * HOUR_MS)
+        assert sessions.status(first.view, first.generation) == {"current": True}
     sessions.invalidate_business_sessions()
-    clock.advance(13 * HOUR_MS)
-    refreshed = sessions.refresh(first.control.id, first.control.view, authority())
-    assert refreshed.session.view == first.session.view
-
-
-def test_a_new_store_knows_no_session_of_the_previous_one() -> None:
-    before, _ = store()
-    rotated = before.mint(authority())
-    after, _ = store()
-    refused = failure_of(lambda: after.require_control(rotated.control.id, rotated.control.view))
-    assert (refused.status, refused.code) == (401, "SESSION_REQUIRED")
-
-
-def test_the_view_proof_is_compared_not_assumed() -> None:
-    sessions, _ = store()
-    rotated = sessions.mint(authority())
-    wrong = failure_of(lambda: sessions.require_control(rotated.control.id, "wrong"))
-    assert wrong.code == "SESSION_REQUIRED"
-    assert failure_of(lambda: sessions.require_control(None, rotated.control.view)).code == "SESSION_REQUIRED"
-    assert failure_of(lambda: sessions.validate(rotated.session.id, None, None)).code == "SESSION_REQUIRED"
-
-
-def test_capacity_is_enforced_for_mint_and_refresh() -> None:
-    sessions, _ = store(max_sessions=1)
-    first = sessions.mint(authority())
-    full = failure_of(lambda: sessions.mint(authority()))
-    assert (full.status, full.code, full.dispatch) == (429, "SESSION_CAPACITY", "not-dispatched")
-    refreshed = sessions.refresh(first.control.id, first.control.view, authority())
-    assert refreshed.session.id != first.session.id
-
-
-def test_is_current_follows_the_control_the_generation_and_revocation() -> None:
-    sessions, _ = store()
-    first = sessions.mint(authority())
-    args = (first.control.id, first.control.view, first.session.id, first.session.generation)
-    assert sessions.is_current(*args) is True
-    assert sessions.is_current(first.control.id, first.control.view, first.session.id, "other") is False
-    sessions.invalidate_business_sessions()
-    assert sessions.is_current(*args) is False
-    assert failure_of(lambda: sessions.is_current(None, None, None, None)).code == "SESSION_REQUIRED"
-
-
-def test_csrf_comparison_is_exact() -> None:
-    sessions, _ = store()
-    rotated = sessions.mint(authority())
-    assert sessions.csrf_matches(rotated.session, rotated.session.csrf)
-    assert not sessions.csrf_matches(rotated.session, None)
-    assert not sessions.csrf_matches(rotated.session, "other")
+    clock.advance(24 * HOUR_MS)
+    assert sessions.refresh(first.view, authority()).view == first.view
+    restarted, _ = store()
+    assert failure_of(lambda: restarted.refresh(first.view, authority())).code == "SESSION_REQUIRED"
 
 
 def test_a_session_pins_the_method_list_it_was_minted_with() -> None:
     sessions, _ = store()
-    rotated = sessions.mint(authority())
-    assert list(rotated.session.methods) == ["onboarding.status"]
-    assert rotated.session.methods["onboarding.status"].mutates is False
+    issued = mint(sessions)
+    assert list(issued.methods) == ["onboarding.status"]
+    assert issued.methods["onboarding.status"].mutates is False
 
 
 def test_the_launch_grant_is_exact_one_use_and_expires() -> None:
-    sessions, clock = store(launch_ttl_ms=1_000)
-    assert sessions.grant_status("wrong") == "invalid"
-    assert sessions.grant_status(GRANT) == "ok"
-    assert sessions.consume_grant(GRANT) == "ok"
-    assert sessions.consume_grant(GRANT) == "used"
+    sessions, _ = store(launch_ttl_ms=1_000)
+    assert sessions.mint("wrong", authority()) == ("invalid", None)
+    mint(sessions)
+    assert sessions.mint(GRANT, authority()) == ("used", None)
     fresh, clock = store(launch_ttl_ms=1_000)
     clock.advance(1_001)
-    assert fresh.grant_status(GRANT) == "expired"
+    assert fresh.mint(GRANT, authority()) == ("expired", None)
 
 
 def test_slow_start_grant_expiry_begins_only_when_publication_appears(tmp_path) -> None:
@@ -219,39 +171,6 @@ def test_activation_reports_the_expiry_only_once_publication_exists(tmp_path) ->
     assert sessions.activate_launch_grant() == clock.now_ms() + 1_000
     clock.advance(500)
     assert sessions.activate_launch_grant() == clock.now_ms() + 500
-
-
-def test_cookie_headers_are_path_scoped_http_only_and_strict() -> None:
-    sessions, _ = store()
-    rotated = sessions.mint(authority())
-    control, business = session_cookies(rotated)
-    for line, name, value in (
-        (control, CONTROL_COOKIE, rotated.control.id),
-        (business, SESSION_COOKIE, rotated.session.id),
-    ):
-        assert line == f"{name}={value}; Path=/daemon; HttpOnly; SameSite=Strict"
-        assert "Secure" not in line
-    assert expire_cookies() == (
-        f"{CONTROL_COOKIE}=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict",
-        f"{SESSION_COOKIE}=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict",
-    )
-
-
-def test_cookie_parsing_takes_the_first_value_and_ignores_unnamed_or_empty_parts() -> None:
-    parsed = parse_cookies("a=1; a=2; =x; b=; c=%41%20; hostile=value; novalue")
-    assert parsed == {"a": "1", "c": "A ", "hostile": "value"}
-    assert parse_cookies(None) == {}
-    assert parse_cookies("") == {}
-
-
-@pytest.mark.parametrize("header", ["a=%zz", "a=%", "a=%E0%A4%A", "a=%ff"])
-def test_an_undecodable_cookie_value_is_a_400(header: str) -> None:
-    refused = failure_of(lambda: parse_cookies(header))
-    assert (refused.status, refused.code) == (400, "INVALID_REQUEST")
-
-
-def test_a_bad_duplicate_cookie_value_never_replaces_the_first() -> None:
-    assert parse_cookies("a=1; a=%zz") == {"a": "1"}
 
 
 def origin_check(host: str | None, origin: str | None = None, site: str | None = None, *,
@@ -414,9 +333,9 @@ def test_failure_and_success_envelopes_have_the_published_shape() -> None:
     bare = json.loads(failure_reply("gui-2", HostFailure(500, "HOST_INTERNAL_ERROR", "x")).body)
     assert "method" not in bare and "data" not in bare
 
-    ok = success_reply("gui-3", {"revoked": True}, cookies=["a=b"])
+    ok = success_reply("gui-3", {"revoked": True})
     assert json.loads(ok.body) == {"schemaVersion": 1, "ok": True, "requestId": "gui-3", "revoked": True}
-    assert ok.cookies == ("a=b",)
+    assert "set-cookie" not in dict(ok.headers)
 
 
 def test_host_request_ids_are_prefixed_and_unique() -> None:

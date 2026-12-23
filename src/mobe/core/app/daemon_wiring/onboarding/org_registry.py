@@ -276,9 +276,32 @@ class OrgRegistryLifecycle:
             self.require_current(principal)
             return activate_authority(self.admission, registry, row, principal, replica)
 
+        fs = self.app._require_orgfs_runtime().facade
+
+        def require_default_storage(org_id: str) -> None:
+            refused_id = org_id if fs.has_refused_space(org_id) else None
+            if refused_id is None and org_id in local:
+                acl_id = fs.space_meta(org_id).get("aclSpaceId")
+                if isinstance(acl_id, str) and fs.has_refused_space(acl_id):
+                    refused_id = acl_id
+            if refused_id is not None:
+                raise DaemonRequestError(
+                    ipc_errors.ORG_STORAGE_UNAVAILABLE,
+                    "repair the storage and restart the daemon to recover the default organization. "
+                    "To find a refused replica, run `mobe log --event orgfs.space`, then "
+                    "`mobe org fs purge run <uuid>` if the local copy is no longer needed",
+                    {"spaceId": refused_id},
+                )
+
         default_name = self._default_creation_name(principal.uid)
         if default is None and undecided:
-            pass
+            if fs.has_refused_space():
+                raise DaemonRequestError(
+                    ipc_errors.ORG_STORAGE_UNAVAILABLE,
+                    "repair the storage and restart the daemon to identify the default organization. "
+                    "To find a refused replica, run `mobe log --event orgfs.space`, then "
+                    "`mobe org fs purge run <uuid>` if the local copy is no longer needed",
+                )
         elif default is None:
             outcome = claim(default_name)
             if outcome.created is not None:
@@ -288,6 +311,7 @@ class OrgRegistryLifecycle:
                 default = outcome.winning_org
                 if default is None or default.org_id != outcome.org_id:
                     raise OrgRegistryUnavailable("response-mismatch")
+                require_default_storage(default.org_id)
                 if before_join is not None:
                     before_join(default.org_id)
                 try:
@@ -307,6 +331,8 @@ class OrgRegistryLifecycle:
                             pending=pending,
                         )
         elif not self._reconcile_teardown(default, local, registry):
+            if default.org_id not in left:
+                require_default_storage(default.org_id)
             replica = local.get(default.org_id)
             creating = default_create_intent(self.app, org_key_for_space_id(default.org_id), default.org_id)
             if not creating and automatic(default):

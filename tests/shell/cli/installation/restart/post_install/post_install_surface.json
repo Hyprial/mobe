@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 510,
+  "primedModuleCount": 511,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -176,6 +176,7 @@
     "mobe.cli.commands.agent.harness_args",
     "mobe.cli.commands.agent.home",
     "mobe.cli.commands.agent.model",
+    "mobe.cli.commands.agent.org",
     "mobe.cli.commands.agent.provider",
     "mobe.cli.commands.agent.provider.commands",
     "mobe.cli.commands.agent.restore",

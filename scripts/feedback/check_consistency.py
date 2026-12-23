@@ -32,7 +32,9 @@ def empty_report():
     }
 
 
-def scan(records, issues, board, plan):
+def scan(records, issues, board, plan, *, states=None, new=(), changed=None):
+    from .phase3 import _changed_after, _timestamp
+
     by_id = {issue["id"]: issue for issue in issues}
     by_number = {issue["number"]: issue for issue in issues}
     old_ids = {value[1] for value in plan.values() if value[1]}
@@ -47,12 +49,17 @@ def scan(records, issues, board, plan):
         item = s.cell(row.get(s.ITEM))
         num_id = int(num) if num.isdigit() else None
         ref = s.issue_ref(url)
+        planned_state = (states or {}).get(rid)
+        if planned_state and planned_state[1] != url:
+            report["3_key_mismatches"].append(key)
         issue = None
         if ref and ref[0] == "mobe":
             issue = by_number.get(ref[1])
         if issue is None and num_id is not None:
             issue = by_id.get(num_id)
         if issue is None:
+            if ref in new:
+                continue
             if ref and ref[0] == "mobe" and s.cell(row.get(s.GH_STATE)) == "已删除":
                 report["2_links_to_deleted"].append(key or rid)
             elif ref and ref[0] == "mobe-feedback":
@@ -82,24 +89,27 @@ def scan(records, issues, board, plan):
             report["3_key_mismatches"].append(f"{key}#{issue['number']}:id")
         elif num_id is None:
             report["3_key_mismatches"].append(f"{key}#{issue['number']}:missing-id")
-        expected = s.state_value(issue.get("state"), issue.get("stateReason"))
-        guarded = (
-            bool(item)
-            and s.cell(row.get(s.STATUS)) == "已加入看板"
-            and ref is not None
-            and ref[0] == "mobe"
-        )
-        if expected is not None and guarded:
+        latest = (changed or {}).get(issue["number"], {})
+        latest_state = s.state_value(latest.get("state"), latest.get("state_reason"))
+        expected, _, version = planned_state or (None, None, None)
+        if states is None:
+            expected = s.state_value(issue.get("state"), issue.get("state_reason", issue.get("stateReason")))
+        guarded = item and s.cell(row.get(s.STATUS)) == "已加入看板" and ref and ref[0] == "mobe"
+        if expected is not None and (states is not None or guarded):
             actual = s.cell(row.get(s.GH_STATE))
             if actual != expected:
-                report["4_state_mismatches"].append(
-                    f"{key}#{issue['number']}:{actual or 'empty'}!={expected}"
-                    f"@{issue.get('updated_at')}"
-                )
-        if key.startswith(s.GH_PREFIX) and s.cell(row.get(s.PUBLIC[0])) != issue[
-            "title"
-        ]:
-            report["5_title_mismatches"].append(str(issue["number"]))
+                if actual and actual == latest_state and version and _changed_after(latest, _timestamp(version)):
+                    report.setdefault("deferred_legacy", []).append(str(issue["number"]))
+                else:
+                    report["4_state_mismatches"].append(
+                        f"{key}#{issue['number']}:{actual or 'empty'}!={expected}@{issue.get('updated_at')}"
+                    )
+        title = s.cell(row.get(s.PUBLIC[0]))
+        if key.startswith(s.GH_PREFIX) and title != issue["title"]:
+            version = issue.get("updated_at")
+            newer = title and title == latest.get("title") and version and _changed_after(latest, _timestamp(version))
+            bucket = "deferred_legacy" if newer else "5_title_mismatches"
+            report.setdefault(bucket, []).append(str(issue["number"]))
         expected_item = board.get(issue["html_url"])
         if expected_item and item != expected_item:
             report["6_board_item_mismatches"].append(str(issue["number"]))
@@ -120,8 +130,8 @@ def scan(records, issues, board, plan):
     return report, keys
 
 
-def build(records, issues, board, plan):
-    report, keys = scan(records, issues, board, plan)
+def build(records, issues, board, plan, *, states=None, new=(), changed=None):
+    report, keys = scan(records, issues, board, plan, states=states, new=new, changed=changed)
     counts = {"issues_total": len(issues), "records_total": len(records)}
     counts.update({name: len(items) for name, items in report.items()})
     prefixes = {
@@ -168,53 +178,47 @@ def summary(data):
     return "\n".join(lines)
 
 
-
-def audit(api, phase_api, *, gate=False, started_at=None):
+def audit(api, phase_api, *, gate=False, legacy=None, planned=None):
     from . import phase3
 
-    repaired = False
-    while True:
-        records = list(api.records())
-        issues = api.mobe_issues()
-        board = api.board_items()
-        data = build(records, issues, board, {})
-        findings = phase3.audit(phase_api)
-        if set(findings) != set(phase3.AUDIT_CATEGORIES):
+    records, current, board = list(api.records()), api.mobe_issues(), api.board_items()
+    missing_rows = set()
+    if gate:
+        if legacy is None or planned is None:
             raise s.Failure(FailureCode.FEEDBACK_AUDIT_SCHEMA_ERROR)
-        data["counts"].update({name: len(items) for name, items in findings.items()})
-        text = summary(data)
-        print(text)
-        s.write_step_summary(text)
-        baseline = json.loads(Path(__file__).with_name("baseline.json").read_text(encoding="utf-8")) if gate else {}
-        failures = regressions(data, baseline) if gate else []
-        labels = findings["9_dev_status_mismatches"]
-        only_changed_status = (
-            failures and all(item.startswith("9_dev_status_mismatches:") for item in failures)
-            and not any(
-                count and name != "9_dev_status_mismatches" and name.startswith(STRICT_PREFIXES)
-                and name not in PHASE3_INFORMATIONAL
-                for name, count in data["counts"].items()
-            )
-        )
-        if labels and started_at is not None and (not gate or (
-            not repaired and only_changed_status and len(labels) <= 5
-        )):
-            changed = phase3.dev_status_changes_during_run(
-                phase_api, [int(label) for label in labels], started_at
-            )
-            if not gate:
-                if changed:
-                    print("Development status changed during run: " + " ".join(map(str, changed)))
-                return
-            if len(changed) == len(labels):
-                print(
-                    "Development status changed during run; targeted reconciliation: "
-                    + " ".join(map(str, changed)), flush=True,
-                )
-                for number in changed:
-                    phase3.issue_change(phase_api, number, check=False)
-                repaired = True
-                continue
-        if failures:
+        issues, legacy_states, read_started_at = legacy
+        known = {issue["number"] for issue in issues}
+        outside = {("mobe", issue["number"]): issue for issue in current if issue["number"] not in known}
+        if known - {issue["number"] for issue in current} or any(
+            not phase3._changed_after({"created_at": issue.get("created_at")}, read_started_at)
+            for issue in outside.values()
+        ):
             raise s.Failure(FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
-        return
+        states = dict(legacy_states)
+        phase_issues = {issue["html_url"]: issue for issue in planned.issues}
+        for rid, row in planned.records:
+            link = s.cell(row.get(s.URL))
+            if link in phase_issues and s.cell(row.get(s.ITEM)) and (rid in planned.repaired_links or rid not in states):
+                states[rid] = (s.cell(row.get(s.GH_STATE)) or None, link, phase_issues[link].get("updated_at"))
+        missing_rows = states.keys() - {rid for rid, _ in records}
+        planned_links = {link for _, link, _ in states.values()}
+        scoped = [*issues, *(issue for url, issue in phase_issues.items()
+                             if issue["number"] not in known and url in planned_links)]
+        changed = {issue["number"]: issue for issue in current if phase3._changed_after(issue, read_started_at)}
+        data = build(records, scoped, board, {}, states=states, new=outside, changed=changed)
+        data["counts"]["new_since_legacy_plan"] = len(outside)
+        if deferred := data["lists"].get("deferred_legacy"):
+            print("Deferred feedback changes: " + " ".join(sorted(set(deferred))), flush=True)
+    else:
+        data = build(records, current, board, {})
+    findings = phase3.audit(phase_api, planned, check=not gate)
+    if set(findings) != set(phase3.AUDIT_CATEGORIES):
+        raise s.Failure(FailureCode.FEEDBACK_AUDIT_SCHEMA_ERROR)
+    data["counts"].update({name: len(items) for name, items in findings.items()})
+    text = summary(data)
+    print(text)
+    s.write_step_summary(text)
+    if gate:
+        baseline = json.loads(Path(__file__).with_name("baseline.json").read_text(encoding="utf-8"))
+        if missing_rows or data["counts"]["1_issues_without_record"] or regressions(data, baseline):
+            raise s.Failure(FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)

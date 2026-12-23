@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "55dab267a1020fdc8b96bda5fd14dcbee508b05f",
+  "rules": [
+    {
+      "rule_id": "port-model-notifications.member-rename.dispatch_model_action",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Expose agent model operations through the model configuration application port (#1357).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_agent_model_action",
+      "new_name": "dispatch_model_action",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/model/__init__.py",
+        "tests/daemon/application/actors/model_configuration/test_coordinator.py"
+      ]
+    },
+    {
+      "rule_id": "port-model-notifications.member-rename.dispatch_notification",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Expose owner notifications through the notifications application port (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/notifications.py",
+      "class_name": "_NotificationsMixin",
+      "old_name": "_ipc_notifications",
+      "new_name": "dispatch_notification",
+      "paths": [
+        "src/mobe/core/app/application/messaging/notifications.py",
+        "src/mobe/core/edge/api/request_catalog/notifications/__init__.py"
+      ]
+    }
+  ]
+}

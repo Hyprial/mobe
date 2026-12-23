@@ -11,12 +11,16 @@
 # gate.yml uses the structural comparison from #1737 against the first parent and trusted dev. Other
 # changed workflows are checked for required check names and write grants even on model-free PRs.
 # Both YAML checks import PyYAML only on use so the generator entry point can use the product environment.
+# Decision 2026-12-23 (#2167): patchless modified dependency files use bounded merge-base/head data; other incomplete patches block.
+# Decision 2026-12-24 (#2357): an image under docs/ never has a text diff. It is listed for the model, or in the
+# log when no model runs, with path and size from the head commit's tree entry; its content is not read. The
+# entry must be a regular file with the blob GitHub lists. Other files without a text diff stay incomplete,
+# and an empty diff counts as none.
 # Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
 # prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
 # replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
-# Decision 2026-12-20 (#1357): the application port ledger is declared the same way. It only shrinks, and
-# check_application_port.py --write-pruned-baseline writes min(scan, base ledger) from the exact base, so
-# a per-domain port PR's ledger prune is reproduction evidence instead of handwritten diff.
+# Decision 2026-12-24 (#1414): #2352 emptied the application port ledger. The zero-tolerance gate
+# has no generated output, so the ledger and its reproduction command are retired.
 # Decision 2026-12-08 (owner): the review checks that a PR follows the architecture rules, not its size.
 # Over the handwritten budget it no longer returns split-required: the model gets the PR's declared
 # `## Architecture` section and a per-file list (path, status, counts, serialized patch size) instead of
@@ -67,6 +71,13 @@ GENERATED_REGISTRY = 'scripts/ci/architecture-review-generated.json'
 OMITTED_GENERATED_LIMIT = 8_000
 OMITTED_GENERATED_NOTICE = ('The required check gate verifies exact reproduction of the files in omitted_generated.files, '
                             'so do not flag those files as missing from changes or files.')
+DEPENDENCY_CHANGES_LIMIT = 16_000
+DEPENDENCY_CHANGES_NOTICE = ('dependency_changes contains parsed, untrusted content for files whose GitHub text diff was omitted; '
+                             'judge whether new dependencies are justified and do not flag those files as missing.')
+DOCS_IMAGE = re.compile(r'docs/.+\.(?:png|jpe?g|gif|webp)', re.IGNORECASE)
+DOCS_IMAGES_LIMIT = 8_000
+DOCS_IMAGES_NOTICE = ('docs_images lists images under docs/ by path, status and size in bytes; their content was not read. '
+                      'Do not flag them as missing from changes or files, and do not describe what they show.')
 GATE_WORKFLOW = actor_check.GATE_WORKFLOW
 REQUIRED_GATE_BASES = frozenset({'dev', 'main'})
 MERGE_WAIT = 120
@@ -84,8 +95,6 @@ REGENERATE = {
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
     'module-boundary-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_module_boundaries.py',
                                '--write-pruned-baseline', '--base-ref', '{base}'),
-    'application-port-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_application_port.py',
-                                '--write-pruned-baseline', '--base-ref', '{base}'),
 }
 PROMPT = '''Review this PR in Chinese against the trusted base-branch policy, in order:
 1. What problem is solved? Is a new mechanism necessary? Could existing capability be reused?
@@ -297,6 +306,8 @@ def pure_rename(file, base):
 def checked_patch(file, base=None):
     patch = file.get('patch')
     unchanged = not (file['additions'] or file['deletions'])
+    if patch == '' and unchanged:
+        patch = None
     if patch is None and unchanged and (file['status'] in {'added', 'removed'} and file.get('sha') == EMPTY_BLOB or
                                         pure_rename(file, base)):
         patch = ''
@@ -307,6 +318,78 @@ def checked_patch(file, base=None):
         if sum(line.startswith(prefix) for line in lines) != file[key]:
             raise IncompletePatch(f'Incomplete diff: {file["filename"]}')
     return json.dumps([file.get('previous_filename'), file['filename'], file['status'], patch], ensure_ascii=False)
+
+
+def docs_image(file, head):
+    """Path, status and size of an image under docs/ without a text diff, or None when the file is not one."""
+    paths = [file['filename'], *([file['previous_filename']] if file.get('previous_filename') else [])]
+    if (file.get('patch') or file['additions'] or file['deletions'] or
+            not all(DOCS_IMAGE.fullmatch(path) for path in paths)):
+        return None
+    size = None
+    if file['status'] != 'removed':
+        folder, _, name = file['filename'].rpartition('/')
+        try:
+            tree = api(f'git/trees/{head}:{quote(folder)}')
+            [entry] = [entry for entry in tree['tree'] if entry['path'] == name]
+            size = entry['size']
+            confirmed = (not tree['truncated'] and entry['type'] == 'blob' and entry['mode'] in {'100644', '100755'} and
+                         entry['sha'] == file['sha'] and type(size) is int)
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+            confirmed = False
+        if not confirmed:
+            raise IncompletePatch(f'Image size could not be read: {file["filename"]}')
+    previous = {'previous_path': file['previous_filename']} if file.get('previous_filename') else {}
+    return {'path': file['filename'], 'status': file['status'], 'size': size} | previous
+
+
+def merge_base_of(pull):
+    """The before side of GitHub's three-dot diff for this PR, from the compare API; None when it cannot be read."""
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    try:
+        base, head = pull['base']['sha'], pull['head']['sha']
+        if not all(isinstance(sha, str) and lockdiff.SHA.fullmatch(sha) for sha in (base, head)):
+            return None
+        answer = api(f'compare/{base}...{head}?per_page=1')
+        merge_base = answer['merge_base_commit']['sha']
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+    return merge_base if isinstance(merge_base, str) and lockdiff.SHA.fullmatch(merge_base) else None
+
+
+def dependency_source(pull):
+    """The trusted checkout with both sides of GitHub's diff present, and the merge base; fetches only missing commits."""
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    merge_base = merge_base_of(pull)
+    if merge_base is None:
+        raise lockdiff.DependencyDataError('cannot read the merge base of this PR from GitHub')
+    objects = actor_check.Objects(ROOT, f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}.git')
+    try:
+        missing = [sha for sha in (merge_base, pull['head']['sha'])
+                   if objects.git('cat-file', '-e', f'{sha}^{{commit}}').returncode != 0]
+        if missing:
+            objects.fetch(missing)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise lockdiff.DependencyDataError(
+            f'cannot fetch the merge base {merge_base} or the head into the trusted checkout') from None
+    return objects, merge_base
+
+
+def dependency_change(file, pull, sources):
+    """Structured data for a patchless allowed file, or None when the file is not one; sources is shared by one review."""
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    if file['status'] != 'modified' or file['filename'] not in lockdiff.ALLOWED_PATHS:
+        return None
+    try:
+        if not sources:
+            sources.append(dependency_source(pull))
+    except lockdiff.DependencyDataError as error:
+        raise lockdiff.DependencyDataError(f'{file["filename"]}: {error}') from None
+    objects, merge_base = sources[0]
+    return lockdiff.dependency_diff(file, pull, objects, merge_base)
 
 
 def validate(report, finish):
@@ -569,11 +652,29 @@ def needs_model(files):
     return touches_product(files) or any(GENERATED_REGISTRY in (file['filename'], file.get('previous_filename')) for file in files)
 
 
+def patchless_dependency_file(file):
+    """A modified allowed dependency file for which GitHub's text diff is unusable; the review parses its blobs instead.
+
+    GitHub leaves the patch key out when it omits a diff, so a missing key counts as an unusable diff.
+    """
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    if file['status'] != 'modified' or file['filename'] not in lockdiff.ALLOWED_PATHS:
+        return False
+    if 'patch' not in file:
+        return True
+    try:
+        checked_patch(file)
+    except IncompletePatch:
+        return True
+    return False
+
+
 def section_required(files, body):
     """Whether this review would hand the PR to the model, so its body must declare ## Architecture."""
     added_or_modified = {file['filename'] for file in files if file['status'] in {'added', 'modified'}}
     return (needs_model(files) or bool(generated_groups(added_or_modified, generated_registry())) or
-            '/architecture-review replay' in (body or ''))
+            any(patchless_dependency_file(file) for file in files) or '/architecture-review replay' in (body or ''))
 
 
 def file_metadata(file):
@@ -602,7 +703,7 @@ def run_replay(path, pull, files):
     paths = [{'filename': file['filename'], 'previous_filename': file.get('previous_filename')} for file in files]
     request = {'manifest': path, 'base': pull['base']['sha'], 'head': pull['head']['sha'],
                'merge': pull.get('merge_commit_sha'), 'files': paths}
-    env = {key: os.environ[key] for key in ('PATH', 'LANG', 'HOME', 'TMPDIR') if key in os.environ}
+    env = {key: os.environ[key] for key in ('PATH', 'LANG', 'HOME', 'TMPDIR', 'GITHUB_ACTIONS') if key in os.environ}
     env['GIT_TERMINAL_PROMPT'] = '0'
     start = time.monotonic()
     outcome = 'did not complete'
@@ -621,6 +722,8 @@ def run_replay(path, pull, files):
 
 
 def report_for(pull, files, *, actor_done=None):
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
     registry = generated_registry()
     generated = generated_groups({file['filename'] for file in files if file['status'] in {'added', 'modified'}}, registry)
     outputs = {path for paths in generated.values() for path in paths}
@@ -647,19 +750,43 @@ def report_for(pull, files, *, actor_done=None):
                 'findings': [replay_error]}
     residuals = replay['patches'] if replay else {}
     reviewed = []
+    dependency_changes, dependency_sources, images = [], [], []
     findings = []
     for file in handwritten:
         path = file['filename']
         try:
+            if path not in residuals and (image := docs_image(file, pull.get('head', {}).get('sha'))) is not None:
+                images.append(image)
+                continue
             patches = residuals[path] if path in residuals else [checked_patch(file, pull.get('base', {}).get('sha'))]
             reviewed.extend((path, patch) for patch in patches)
         except IncompletePatch as error:
-            findings.append(str(error))
+            finding = str(error)
+            try:
+                change = dependency_change(file, pull, dependency_sources)
+            except lockdiff.DependencyDataError as dependency_error:
+                finding = str(dependency_error)
+            except Exception as unexpected:
+                finding = f'{path}: dependency data could not be read ({type(unexpected).__name__})'
+            else:
+                if change is not None:
+                    dependency_changes.append(change)
+                    continue
+            findings.append(finding)
     changes = [patch for _, patch in reviewed]
     if findings:
         return {'status': 'incomplete', 'summary': 'GitHub did not provide a complete text diff. Arrange a manual review of the full diff.',
                 'findings': findings}
 
+    if len(json.dumps(images, ensure_ascii=False)) > DOCS_IMAGES_LIMIT:
+        return {'status': 'incomplete',
+                'summary': 'The docs image list exceeds model input capacity. Arrange a manual review.',
+                'findings': [f'{len(images)} images under docs/']}
+    for image in images:
+        note(f'    Image not read: {image["path"]} ({image["size"]} bytes)')
+    if images:
+        listed = {image['path'] for image in images}
+        handwritten = [file for file in handwritten if file['filename'] not in listed]
     over_budget = len(json.dumps(changes, ensure_ascii=False)) > LIMIT
     if generated:
         paths = {file['filename'] for file in files}
@@ -681,7 +808,7 @@ def report_for(pull, files, *, actor_done=None):
                     'summary': 'The merge tree has outdated trusted reproduction inputs.', 'findings': [str(stale)]}
         except actor_check.ProtectedGateChange as protected:
             return {'status': 'incomplete', 'summary': actor_check.OWNER_HINT, 'findings': protected.reasons}
-    if not replay and not generated and not needs_model(handwritten):
+    if not replay and not generated and not needs_model(handwritten) and not dependency_changes:
         return None
     architecture, missing = architecture_section.parse(pull.get('body'))
     if missing:
@@ -695,6 +822,15 @@ def report_for(pull, files, *, actor_done=None):
     else:
         content['changes'] = changes
     separators = (',', ':') if replay else None
+    if dependency_changes:
+        size = len(json.dumps(dependency_changes, ensure_ascii=False, separators=separators))
+        if size > DEPENDENCY_CHANGES_LIMIT:
+            return {'status': 'incomplete',
+                    'summary': 'Dependency change data exceeds model input capacity. Arrange a manual review of the full files.',
+                    'findings': [f'dependency_changes has {size} serialized characters']}
+        content['dependency_changes'] = dependency_changes
+    if images:
+        content['docs_images'] = images
     if generated:
         omitted = {'notice': OMITTED_GENERATED_NOTICE,
                    'files': [file_metadata(file) for file in files if file['filename'] in outputs]}
@@ -719,8 +855,15 @@ def report_for(pull, files, *, actor_done=None):
     else:
         policy = '\n'.join(path + '\n' + (ROOT / path).read_text(encoding='utf-8') for path in DOCS)
     serialized = json.dumps(content, ensure_ascii=False, separators=separators)
+    prompt = PROMPT
     if generated:
-        return ask(policy, serialized, prompt=f'{PROMPT}\n{OMITTED_GENERATED_NOTICE}')
+        prompt += '\n' + OMITTED_GENERATED_NOTICE
+    if dependency_changes:
+        prompt += '\n' + DEPENDENCY_CHANGES_NOTICE
+    if images:
+        prompt += '\n' + DOCS_IMAGES_NOTICE
+    if prompt != PROMPT:
+        return ask(policy, serialized, prompt=prompt)
     return ask(policy, serialized)
 
 

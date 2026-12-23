@@ -69,6 +69,8 @@ class AgentPort(Protocol):
 
     def detach_agent(self, name: str) -> dict[str, Any]: ...
 
+    def agent_org_listing(self, params: Any, *, listed: bool | None) -> dict[str, Any]: ...
+
     def agent_cell_get(self, params: Any, *, trusted_message_origin: str | None = None) -> dict[str, Any]: ...
 
     def agent_cell_update(self, params: Any, *, trusted_message_origin: str | None = None) -> dict[str, Any]: ...
@@ -90,4 +92,12 @@ class AgentPort(Protocol):
     def renamed_agent_status(self, agent: Any) -> dict[str, Any]: ...
 
 
-__all__ = ["AgentDirectory", "AgentPort"]
+@runtime_checkable
+class TeleportPort(Protocol):
+    """The agent directory used by the source-side teleport refusal checks."""
+
+    @property
+    def agents(self) -> AgentDirectory: ...
+
+
+__all__ = ["AgentDirectory", "AgentPort", "TeleportPort"]

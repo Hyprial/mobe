@@ -1572,6 +1572,18 @@
     "params": {
      "operationId": "expired"
     }
+   },
+   {
+    "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+    "error": {
+     "code": "ROUTINE_UNAVAILABLE",
+     "message": "Scheduled tasks cannot be read."
+    },
+    "kind": "domain-error",
+    "name": "routines-unreadable",
+    "params": {
+     "operationId": "example-destroy-operation"
+    }
    }
   ],
   "agent.destroy.preview": [
@@ -1650,6 +1662,18 @@
     "name": "main-agent-by-agent-id",
     "params": {
      "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   {
+    "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+    "error": {
+     "code": "ROUTINE_UNAVAILABLE",
+     "message": "Scheduled tasks cannot be read."
+    },
+    "kind": "domain-error",
+    "name": "routines-unreadable",
+    "params": {
+     "name": "worker"
     }
    }
   ],
@@ -2456,6 +2480,260 @@
       "resultBindingRevision": 1
      },
      "runtime": "not-verified"
+    }
+   }
+  ],
+  "agent.org.add": [
+   {
+    "description": "An Agent selector is required.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required parameter 'name'."
+    },
+    "kind": "invalid-params",
+    "name": "missing-name",
+    "params": {}
+   },
+   {
+    "description": "The local setting was saved and will be published asynchronously.",
+    "kind": "success",
+    "name": "saved",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": true,
+     "listed": true,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "A repeat finds the requested preference already set.",
+    "kind": "success",
+    "name": "already-set",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": false,
+     "listed": true,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "Select one of the matching organizations by spaceId.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "candidates": [
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+      ]
+     },
+     "message": "Organization name 'Build team' is ambiguous."
+    },
+    "kind": "domain-error",
+    "name": "ambiguous-name",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    }
+   },
+   {
+    "description": "The owner has no active membership for that organization.",
+    "error": {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "message": "Organization membership is not active."
+    },
+    "kind": "domain-error",
+    "name": "not-joined",
+    "params": {
+     "name": "release-bot",
+     "org": "Other team"
+    }
+   },
+   {
+    "description": "The Agent's transferred settings still await adoption.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "retryable": true
+     },
+     "message": "Carried Agent settings are awaiting adoption."
+    },
+    "kind": "domain-error",
+    "name": "pending-adoption",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   }
+  ],
+  "agent.org.list": [
+   {
+    "description": "An Agent selector is required.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required parameter 'name'."
+    },
+    "kind": "invalid-params",
+    "name": "missing-name",
+    "params": {}
+   },
+   {
+    "description": "Report the local listing preferences for joined organizations.",
+    "kind": "success",
+    "name": "joined-organizations",
+    "params": {
+     "name": "release-bot"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "orgs": [
+      {
+       "listed": true,
+       "org": "Build team",
+       "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+      }
+     ]
+    }
+   },
+   {
+    "description": "The owner has no joined organizations.",
+    "kind": "empty",
+    "name": "no-organizations",
+    "params": {
+     "name": "release-bot"
+    },
+    "reason": "A local Agent can exist before its owner joins an organization.",
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "orgs": []
+    }
+   },
+   {
+    "description": "No Agent matches the selector.",
+    "error": {
+     "code": "AGENT_NOT_FOUND",
+     "message": "Agent 'missing' was not found."
+    },
+    "kind": "domain-error",
+    "name": "agent-unknown",
+    "params": {
+     "name": "missing"
+    }
+   },
+   {
+    "description": "Direct the owner to the device with the Agent.",
+    "error": {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "data": {
+      "deviceId": "other-device"
+     },
+     "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
+    },
+    "kind": "domain-error",
+    "name": "agent-on-another-device",
+    "params": {
+     "name": "release-bot"
+    }
+   }
+  ],
+  "agent.org.remove": [
+   {
+    "description": "An Agent selector is required.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required parameter 'name'."
+    },
+    "kind": "invalid-params",
+    "name": "missing-name",
+    "params": {}
+   },
+   {
+    "description": "The local setting was saved and will be published asynchronously.",
+    "kind": "success",
+    "name": "saved",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": true,
+     "listed": false,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "A repeat finds the requested preference already set.",
+    "kind": "success",
+    "name": "already-set",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": false,
+     "listed": false,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "Select one of the matching organizations by spaceId.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "candidates": [
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+      ]
+     },
+     "message": "Organization name 'Build team' is ambiguous."
+    },
+    "kind": "domain-error",
+    "name": "ambiguous-name",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    }
+   },
+   {
+    "description": "The owner has no active membership for that organization.",
+    "error": {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "message": "Organization membership is not active."
+    },
+    "kind": "domain-error",
+    "name": "not-joined",
+    "params": {
+     "name": "release-bot",
+     "org": "Other team"
+    }
+   },
+   {
+    "description": "The Agent's transferred settings still await adoption.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "retryable": true
+     },
+     "message": "Carried Agent settings are awaiting adoption."
+    },
+    "kind": "domain-error",
+    "name": "pending-adoption",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
     }
    }
   ],
@@ -10230,6 +10508,23 @@
     },
     "kind": "domain-error",
     "name": "holder-offline",
+    "params": {
+     "link": "mobe://join#v3.example-payload"
+    }
+   },
+   {
+    "description": "an earlier join request of this device is still being answered",
+    "error": {
+     "code": "REQUEST_PENDING",
+     "data": {
+      "earlierRequest": true,
+      "requestId": "AgICAgICAgICAgICAgICAg",
+      "retryAfterMs": 65000
+     },
+     "message": "an earlier request of this device is still being answered"
+    },
+    "kind": "domain-error",
+    "name": "earlier-request",
     "params": {
      "link": "mobe://join#v3.example-payload"
     }
@@ -21296,6 +21591,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -21918,6 +22214,21 @@
      "code": "MAIN_AGENT_UNDELETABLE",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "ROUTINE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": {
@@ -22167,6 +22478,21 @@
     },
     {
      "code": "MAIN_AGENT_UNDELETABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ROUTINE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
      "dataSchema": null,
      "description": ""
     },
@@ -23086,6 +23412,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -24546,6 +24873,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -25240,6 +25568,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -26167,6 +26496,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -27426,6 +27756,7 @@
          "type": "object"
         },
         "status": {
+         "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
          "minLength": 1,
          "type": "string"
         },
@@ -29884,6 +30215,443 @@
   },
   {
    "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "candidates"
+      ],
+      "type": "object"
+     },
+     "description": "Invalid input or ambiguous organization name."
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": "The Agent is unknown."
+    },
+    {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "deviceId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "deviceId"
+      ],
+      "type": "object"
+     },
+     "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+    },
+    {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "dataSchema": null,
+     "description": "Organization membership is not active."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryable": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "retryable"
+      ],
+      "type": "object"
+     },
+     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": null,
+     "description": "The organization actor did not reply in time."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "This operation requires local IPC."
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": "The local Agent registry could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.org.add",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "org"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agentId": {
+      "pattern": "^a\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "changed": {
+      "type": "boolean"
+     },
+     "listed": {
+      "const": true,
+      "type": "boolean"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "format": "uuid",
+      "type": "string"
+     }
+    },
+    "required": [
+     "agentId",
+     "org",
+     "spaceId",
+     "listed",
+     "changed"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "Invalid input or ambiguous organization name."
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": "The Agent is unknown."
+    },
+    {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "deviceId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "deviceId"
+      ],
+      "type": "object"
+     },
+     "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+    },
+    {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "dataSchema": null,
+     "description": "Organization membership is not active."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryable": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "retryable"
+      ],
+      "type": "object"
+     },
+     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": null,
+     "description": "The organization actor did not reply in time."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "This operation requires local IPC."
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": "The local Agent registry could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "agent.org.list",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agentId": {
+      "pattern": "^a\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "orgs": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "listed": {
+         "type": "boolean"
+        },
+        "org": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "spaceId": {
+         "format": "uuid",
+         "type": "string"
+        }
+       },
+       "required": [
+        "org",
+        "spaceId",
+        "listed"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "agentId",
+     "orgs"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "candidates"
+      ],
+      "type": "object"
+     },
+     "description": "Invalid input or ambiguous organization name."
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": "The Agent is unknown."
+    },
+    {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "deviceId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "deviceId"
+      ],
+      "type": "object"
+     },
+     "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+    },
+    {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "dataSchema": null,
+     "description": "Organization membership is not active."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryable": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "retryable"
+      ],
+      "type": "object"
+     },
+     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": null,
+     "description": "The organization actor did not reply in time."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "This operation requires local IPC."
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": "The local Agent registry could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.org.remove",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "org"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agentId": {
+      "pattern": "^a\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "changed": {
+      "type": "boolean"
+     },
+     "listed": {
+      "const": false,
+      "type": "boolean"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "format": "uuid",
+      "type": "string"
+     }
+    },
+    "required": [
+     "agentId",
+     "org",
+     "spaceId",
+     "listed",
+     "changed"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],
@@ -31234,6 +32002,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -44342,6 +45111,11 @@
      "description": "the group document cannot be read or written now; retry the same call"
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
      "dataSchema": {
       "additionalProperties": false,
@@ -52619,6 +53393,11 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -52733,6 +53512,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,
@@ -52832,6 +53616,11 @@
     },
     {
      "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     },
@@ -53334,6 +54123,11 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -53636,6 +54430,11 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     }
@@ -54161,6 +54960,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MESSAGE_BODY_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
@@ -54462,6 +55266,11 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     },
@@ -54846,6 +55655,11 @@
       "type": "object"
      },
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": "the command was refused during content validation"
     },
     {
      "code": "SENDER_UNRESOLVED",
@@ -57918,7 +58732,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": ""
+     "description": "the saved network exposures cannot be read or have an unsupported format"
     }
    ],
    "httpBinding": {
@@ -58037,7 +58851,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": ""
+     "description": "the saved network exposures cannot be read or have an unsupported format"
     }
    ],
    "httpBinding": {
@@ -61370,7 +62184,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": "the forwarding sidecar exited or closed its pipe"
+     "description": "the forwarding sidecar was overloaded, exited, closed its pipe, sent an invalid reply or reported an unspecified failure"
     },
     {
      "code": "SIDECAR_PROTOCOL_MISMATCH",
@@ -62205,6 +63019,11 @@
      "description": "the link or its tailnet invite expired"
     },
     {
+     "code": "INVITE_WITHDRAWN",
+     "dataSchema": null,
+     "description": "the device approval was withdrawn and a new link is needed"
+    },
+    {
      "code": "INVITE_INVALID",
      "dataSchema": null,
      "description": "the invitation is invalid or was issued with a recipient on v2"
@@ -62586,6 +63405,11 @@
      "description": "the invitation mailbox is closed"
     },
     {
+     "code": "INVITE_SUPERSEDED",
+     "dataSchema": null,
+     "description": "this device is using a newer invitation"
+    },
+    {
      "code": "ORG_REQUEST_AUTHORITY_CHANGED",
      "dataSchema": null,
      "description": "the invitation authority changed"
@@ -62600,6 +63424,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "earlierRequest": {
+        "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+        "type": "boolean"
+       },
        "requestId": {
         "minLength": 1,
         "type": "string"
@@ -62615,7 +63443,7 @@
       ],
       "type": "object"
      },
-     "description": "check this same invitation with org.join after the indicated delay"
+     "description": "check this same invitation with org.join after the indicated delay; with earlierRequest an earlier request of this device is still being answered, wait that long and then join with the same link once more"
     },
     {
      "code": "MEMBER_REVOKED",
@@ -62741,6 +63569,11 @@
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": null,
      "description": "invitation service unavailable"
+    },
+    {
+     "code": "INVITE_WITHDRAWN",
+     "dataSchema": null,
+     "description": "the device approval was withdrawn and a new link is needed"
     }
    ],
    "httpBinding": {
@@ -97619,6 +98452,11 @@
      "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": "the command was refused during content validation"
     },
     {
      "code": "INVALID_AGENT_NAME",

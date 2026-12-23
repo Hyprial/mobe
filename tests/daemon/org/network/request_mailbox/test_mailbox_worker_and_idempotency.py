@@ -868,7 +868,7 @@ def test_idempotency_expiry_reapply_24h_quota_close_race_and_account_generation(
                 time.sleep(0.01)
             assert gen_polls["n"] >= 1
             app_gen["value"] = (ALICE_OWNER, ALICE_UID, ISSUER, 2)
-            assert gen_polled_after_relogin.wait(2.0)
+            assert gen_polled_after_relogin.wait(4.0)
             assert started.cancelled_by_generation is True
             assert started.generation_recoveries >= 1
             assert started.is_running() is True

@@ -1,5 +1,7 @@
 """OrgFS state store: per-document Yjs state and delta files (design section 2)."""
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import UndecodableUpdate as UndecodableUpdate
+from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import apply_stored_update as apply_stored_update
 from mobe.core.edge.adapters.storage.replicated_spaces.state.files import FileStateStore as FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps as FileOps
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import CommitNotWritten as CommitNotWritten
@@ -15,6 +17,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import Ba
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import StateStore as StateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import StateStoreBroken as StateStoreBroken
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import SpaceDirectoryKind as SpaceDirectoryKind
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import has_document_payload as has_document_payload
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import is_space_directory_name as is_space_directory_name
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import space_directory_kind as space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.state.memory import MemoryBacking as MemoryBacking

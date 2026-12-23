@@ -8,9 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime, reclaims
+from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import encode_record
 from mobe.core.edge.adapters.storage.replicated_spaces.storage import blob_authority, blobs
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import outcome_kind
+from mobe.kernel import ipc_errors
 from tests.daemon.orgfs.lifecycle.test_shared_blob_reclamation import (
     OWNER,
     PAYLOAD,
@@ -18,6 +21,141 @@ from tests.daemon.orgfs.lifecycle.test_shared_blob_reclamation import (
     offline_runtime as offline_runtime,
     peers as peers,
 )
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims, reclaim_until
+
+
+@pytest.mark.parametrize("restart", [True, False], ids=["restart", "reload"])
+def test_repaired_space_catalog_allows_unused_blob_reclamation(peers, restart):
+    local = peers.add("local", OWNER)
+    target = local.fs.create_space("cleanup").space_id
+    digest = local.fs.write_bytes(target, "local.bin", PAYLOAD).blob_hash
+    other = local.fs.create_space("repairable").space_id
+    local.close()
+    admission = local.spaces_root / other / "admission.json"
+    admission.write_bytes(b"{")
+    runtime = local.reopen()
+    assert local.fs.has_refused_space(other)
+    assert runtime.purge_space(target)["purged"]
+    assert pending_reclaims(runtime.blobs) == (digest,)
+    assert runtime.blobs.contains(digest)
+    admission.unlink()
+    if restart:
+        runtime = local.reopen()
+    else:
+        assert local.fs.load_space(other).space_id == other
+    assert not local.fs.has_refused_space(other)
+    assert not runtime.blobs.contains(digest)
+    assert pending_reclaims(runtime.blobs) == ()
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("admission", "invalid-admission-record"),
+    ("tree", "undecodable-update"),
+    ("meta", "undecodable-update"),
+    ("header", "corrupt-file"),
+    ("legacy", "legacy-journal"),
+])
+def test_moving_a_refused_catalog_keeps_shared_and_unused_bytes_until_restart(peers, damage, reason):
+    local = peers.add("local", OWNER)
+    source = peers.add("source", OWNER)
+    target = local.fs.create_space("cleanup").space_id
+    shared = local.fs.write_bytes(target, "shared.bin", PAYLOAD).blob_hash
+    unused = local.fs.write_bytes(target, "unused.bin", b"unreferenced bytes").blob_hash
+    other = source.fs.create_space("shared").space_id
+    source.fs.write_bytes(other, "shared.bin", PAYLOAD)
+    _join(source, local, other)
+    source.close()
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+    assert local.runtime.blobs.references(digest=shared) == ((target, shared, "own-write"),)
+
+    local.close()
+    directory = local.spaces_root / other
+    away = local.spaces_root.with_name("repair")
+    if damage == "admission":
+        filename = "admission.json"
+        original = None
+        (directory / filename).write_bytes(b"{")
+    elif damage == "legacy":
+        filename = "space.json"
+        original = (directory / filename).read_bytes()
+        (directory / filename).unlink()
+        (directory / "journal.sqlite3").write_bytes(b"SQLite format 3\x00")
+    else:
+        filename = f"{'tree' if damage == 'header' else damage}.delta"
+        original = (directory / filename).read_bytes()
+        (directory / filename).write_bytes(
+            b"foreign header data" if damage == "header" else original + encode_record(b"\xff")
+        )
+    runtime = local.reopen()
+    with pytest.raises(OrgFsError) as refusal:
+        local.fs.space_meta(other)
+    assert refusal.value.details["reason"] == reason
+    directory.rename(away)
+    assert runtime.purge_space(target)["purged"]
+    seen = []
+    reclaim_until(runtime, lambda: "space-refused" in seen, attempt=lambda: runtime._maintain_spaces(0), reasons=seen)
+    assert runtime.blobs.references(digest=shared) == ()
+    assert runtime.blobs.contains(shared)
+    assert runtime.blobs.contains(unused)
+    assert set(pending_reclaims(runtime.blobs)) == {shared, unused}
+    assert local.fs.has_refused_space(other)
+
+    if original is None:
+        (away / filename).unlink()
+    else:
+        (away / filename).write_bytes(original)
+    if damage == "legacy":
+        (away / "journal.sqlite3").unlink()
+    away.rename(directory)
+    runtime = local.reopen()
+    assert not local.fs.has_refused_space(other)
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+    assert runtime.blobs.references(digest=shared) == ()
+    assert not runtime.blobs.contains(unused)
+    assert pending_reclaims(runtime.blobs) == ()
+
+
+@pytest.mark.parametrize("operation", ["create", "join"])
+@pytest.mark.parametrize("damage", ["admission", "legacy"])
+def test_moved_refused_id_cannot_be_created_or_joined_until_restart(peers, operation, damage):
+    local = peers.add("local", OWNER)
+    source = peers.add("source", OWNER)
+    other = source.fs.create_space("shared").space_id
+    _join(source, local, other)
+    target = local.fs.create_space("cleanup").space_id
+    local.fs.write_bytes(target, "unused.bin", PAYLOAD)
+    local.close()
+    directory = local.spaces_root / other
+    if damage == "admission":
+        (directory / "admission.json").write_bytes(b"{")
+        code, reason = "unavailable", "invalid-admission-record"
+    else:
+        (directory / "space.json").unlink()
+        (directory / "journal.sqlite3").write_bytes(b"SQLite format 3\x00")
+        code, reason = ipc_errors.ORGFS_LAYOUT_UNSUPPORTED, "legacy-journal"
+    runtime = local.reopen()
+    assert local.fs.has_refused_space(other)
+    directory.rename(local.spaces_root.with_name("removed"))
+    assert runtime.purge_space(target)["purged"]
+    runtime._maintain_spaces(0)
+
+    def allocate():
+        if operation == "create":
+            return local.fs.create_space("new", space_id=other)
+        return local.fs.join(other, timeout=6)
+
+    with pytest.raises(OrgFsError) as refusal:
+        allocate()
+    assert (refusal.value.code, refusal.value.details["reason"]) == (code, reason)
+    if damage == "legacy":
+        assert refusal.value.message.endswith("; restart the daemon after migration")
+        assert "remov" not in refusal.value.message
+    else:
+        assert "put it back, and then restart the daemon" in refusal.value.message
+        assert refusal.value.message.endswith("do not remove it unless this copy is no longer needed")
+    assert not directory.exists()
+    local.reopen()
+    assert allocate().space_id == other
 
 
 def test_interrupt_at_reclaim_cleanup_preserves_remote_commit_order(peers, monkeypatch):
@@ -101,6 +239,7 @@ def test_interrupt_at_reclaim_cleanup_preserves_remote_commit_order(peers, monke
             finally:
                 sys.settrace(None)
 
+        monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
         monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 0.25)
         monkeypatch.setattr(Path, "unlink", pause_unlink)
         monkeypatch.setattr(store, "commit", observe_commit)
@@ -146,6 +285,8 @@ def test_slow_unlink_failure_does_not_starve_its_neighbours(offline_runtime, mon
         return unlink(path, *args, **kwargs)
 
     clock = SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed)
+    monkeypatch.setattr(reclaims, "_RECLAIM_DURABILITY_WAIT", 1)
+    monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
     with monkeypatch.context() as patch:
         patch.setattr(reclaims, "_RECLAIM_WINDOW", 1)
         for module in (reclaims, blob_authority, blobs):
@@ -161,10 +302,10 @@ def test_slow_unlink_failure_does_not_starve_its_neighbours(offline_runtime, mon
             runtime._retry_blob_reclaims()
         assert failed_path.exists()
         assert not later_path.exists()
-        assert runtime.blobs.reclaim_candidates() == (failed,)
+        assert pending_reclaims(runtime.blobs) == (failed,)
     runtime._retry_blob_reclaims()
     assert not failed_path.exists()
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtime, monkeypatch):
@@ -174,9 +315,11 @@ def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtim
     runtime.blobs.queue_reclaims(space, candidates)
     monkeypatch.setattr(reclaims, "_RECLAIM_BATCH", 2)
     monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 1)
+    monkeypatch.setattr(reclaims, "_RECLAIM_DURABILITY_WAIT", 1)
+    monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
     runtime._retry_blob_reclaims()
     assert not any(runtime.blobs._path(digest).exists() for digest in candidates)
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 @pytest.mark.parametrize("running", [False, True], ids=["at-start", "while-running"])
@@ -215,6 +358,10 @@ def test_a_missing_spaces_directory_keeps_pending_blobs(peers, running):
         (root / other / "journal.sqlite3").unlink()
         (root / other).rmdir()
         kept.rename(root / other)
-    local.reopen()
+    mark = len(local.events.seen)
+    runtime = local.reopen()
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
-    assert local.runtime.blobs.pending_reclaim_count() == 0
+    if runtime.blobs.pending_reclaim_count():
+        assert "orgfs.blob.reclaim-deferred" in local.events.names()[mark:]
+        reclaim_until(runtime, lambda: runtime.blobs.pending_reclaim_count() == 0)
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD

@@ -365,7 +365,7 @@ class _MessageHistoryMixin:
 
         return set_member_publish(self, dict(params), trusted_origin=_trusted_message_origin)
 
-    def _ipc_feed_blocks_publish(
+    def publish_feed_block(
         self, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
         from ..blocks import publish_block

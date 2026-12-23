@@ -89,10 +89,15 @@ def _list_label(row: Mapping[str, Any]) -> str:
 
 
 def render_agent_list(data: Mapping[str, Any]) -> str:
-    """Keep the generic status detail, with a shared human-only run summary."""
+    """Keep the generic status detail, with a shared human-only run summary.
+
+    A row being deleted shows ``正在删除`` for its status ahead of any run
+    state; the daemon's answer is unchanged and ``--json`` keeps ``deleting``.
+    """
     visible = dict(data)
     visible["agents"] = [
-        {"agent": _list_label(row), **row, "runState": format_run_state(row.get("runState"))}
+        {"agent": _list_label(row), **row, "runState": format_run_state(row.get("runState")),
+         **({"status": "正在删除"} if row.get("status") == "deleting" else {})}
         for row in data["agents"]
     ]
     return render_generic(visible)

@@ -464,7 +464,12 @@ def fs_checkout(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Manage the read-only checkout projection."""
+    """Manage the read-only checkout projection.
+
+    The checkout only shows the space. Files you change or add in it are
+    replaced or removed by the space's content. To change content, use
+    `mobe org fs write` or `mobe org fs import`.
+    """
     _fs_run(
         "orgfs.checkout",
         {"spaceId": space_id, "enabled": enabled},
@@ -488,11 +493,13 @@ def fs_purge(
     services = get_services()
 
     def render(result: Mapping[str, Any]) -> str:
+        local_only = "This local-only purge did not broadcast deletion to peers."
         if result.get("purged"):
-            outcome = f"Purged local replica {space_id!r}."
-        else:
-            outcome = f"Local replica {space_id!r} was already absent."
-        return outcome + " This local-only purge did not broadcast deletion to peers."
+            return (
+                f"Purged local replica {space_id!r}. {local_only} "
+                "Joining again may require a new invitation."
+            )
+        return f"Local replica {space_id!r} was already absent. {local_only}"
 
     def operation() -> CliResult:
         if not yes:

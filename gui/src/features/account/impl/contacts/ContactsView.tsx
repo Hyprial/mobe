@@ -112,7 +112,12 @@ function LocalUsers({ state, onReload }: {
   );
 }
 
-export function ContactsView({ controller }: { readonly controller: ContactsController }) {
+type RenderRemoteAgentDetails = (agent: Pick<ContactRow, 'id' | 'name'> & { readonly owner: string }) => ReactNode;
+
+export function ContactsView({ controller, renderRemoteAgentDetails }: {
+  readonly controller: ContactsController;
+  readonly renderRemoteAgentDetails?: RenderRemoteAgentDetails;
+}) {
   const { model, avatars, addLocalUser, onOpen } = controller;
   const [openedFor, setOpenedFor] = useState<AddLocalUser | null>(null);
   const [remoteId, setRemoteId] = useState<string | null>(null);
@@ -181,6 +186,7 @@ export function ContactsView({ controller }: { readonly controller: ContactsCont
         <Dialog open title={selectedAgent.name} onClose={() => setRemoteId(null)}>
           <p>所属账号 · {selectedAgent.remote.owner}</p>
           <p>设备 · {selectedAgent.remote.device}</p>
+          {renderRemoteAgentDetails?.({ id: selectedAgent.id, name: selectedAgent.name, owner: selectedAgent.remote.owner })}
         </Dialog>
       )}
       {openedFor && addLocalUser === openedFor && (
@@ -193,8 +199,9 @@ export function ContactsView({ controller }: { readonly controller: ContactsCont
 export interface ContactsScreenProps extends ContactsSources {
   readonly shell: ContactsShell;
   readonly access: ContactsAccess;
+  readonly renderRemoteAgentDetails?: RenderRemoteAgentDetails;
 }
 
-export function ContactsScreen({ shell, access, ...sources }: ContactsScreenProps) {
-  return <ContactsView controller={useContactsController(shell, sources, access)} />;
+export function ContactsScreen({ shell, access, renderRemoteAgentDetails, ...sources }: ContactsScreenProps) {
+  return <ContactsView controller={useContactsController(shell, sources, access)} renderRemoteAgentDetails={renderRemoteAgentDetails} />;
 }

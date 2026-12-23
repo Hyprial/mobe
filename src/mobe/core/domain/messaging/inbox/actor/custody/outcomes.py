@@ -26,6 +26,12 @@ from ..internal import (
 )
 
 class DeliveryCustodyOutcomesMixin:
+    def _discarded_outcome(self, item: DispatchItem, pending: _PendingDispatch, now_ms: int) -> SubmissionResult | None:
+        result = self._service._retry_discarded(item.message)
+        if result is not None and pending.completion_kind == "submit":
+            self._persist_submission_receipt(pending.request.correlation_id, item.message, result, now_ms)
+        return result
+
     def _apply_outcome(
         self,
         item: DispatchItem,

@@ -368,14 +368,15 @@ class RoutineFacade:
         return event.result.to_payload()
 
     def reserve_remove(
-        self, *, name: str, reservation_id: str, enforce_last: bool = False
+        self, *, name: str, reservation_id: str, enforce_last: bool = False,
+        expected_registration_id: str | None = None,
     ) -> dict[str, object]:
         from mobe.core.domain.pac.routine.contracts.ports  import ReserveRoutineRemovalCommand
 
         correlation = self._correlation()
         self._submit_wait(
             ReserveRoutineRemovalCommand(
-                correlation, name, reservation_id, enforce_last
+                correlation, name, reservation_id, enforce_last, expected_registration_id
             ),
             correlation,
             RoutineMutationCompleted,

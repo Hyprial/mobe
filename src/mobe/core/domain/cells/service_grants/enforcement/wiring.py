@@ -247,10 +247,11 @@ def unexpose_port(app: Any, port: int, remove: Callable[[], Any]) -> list[dict[s
     try:
         free = enforcer.begin_removal(port)
     except ValueError as error:
-        raise ForwardingSidecarError(str(error)) from error
+        raise ForwardingSidecarError(str(error), code="FORWARD_PROTOCOL", cause="conflict") from error
     if not free:
         raise ForwardingSidecarError(
-            f"port {port} is being pushed to the sidecar; unexpose it again"
+            f"port {port} is being pushed to the sidecar; unexpose it again",
+            code="FORWARD_PROTOCOL", cause="conflict",
         )
     try:
         remove()

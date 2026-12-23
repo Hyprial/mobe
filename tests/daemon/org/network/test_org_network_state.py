@@ -21,6 +21,22 @@ def test_directory_bootstrap_operations_are_retired() -> None:
     assert not hasattr(state, 'read_bootstrap_peers')
 
 
+def test_left_org_reader_preserves_existing_files(tmp_path: Path) -> None:
+    from mobe.core.domain.cells.kinds.org.network import state
+    from mobe.core.edge.services import tailnet
+
+    path = tmp_path / 'state/tailcat/left-orgs.json'
+    assert state.left_orgs_path(tmp_path) == tailnet.left_orgs_path(tmp_path) == path
+    assert state.LEFT_ORGS_RELPATH == tailnet.LEFT_ORGS_RELPATH == 'state/tailcat/left-orgs.json'
+    assert state.read_left_orgs(tmp_path) == tailnet.read_left_orgs(tmp_path) == []
+    assert not path.exists()
+    path.parent.mkdir(parents=True)
+    for raw, expected in [(b'{', []), (b'{}', []), (b'["z", 3, "a", "z"]', ['a', 'z'])]:
+        path.write_bytes(raw)
+        assert state.read_left_orgs(tmp_path) == tailnet.read_left_orgs(tmp_path) == expected
+        assert path.read_bytes() == raw
+
+
 def test_a_left_org_can_be_cleared_again(tmp_path: Path) -> None:
     add_left_org(tmp_path, "group-acme")
     add_left_org(tmp_path, "group-zeta")

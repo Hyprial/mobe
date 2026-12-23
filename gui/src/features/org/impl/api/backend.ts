@@ -5,6 +5,7 @@
  * 不自行创建 transport，也不读取 URL、token 或 principal。
  */
 import type { GeneratedClient } from '../../../../client/generated';
+import type { AgentOrgListingClient } from './agent-org-listing';
 
 /** 组织生命周期读取/写入使用的方法组。 */
 export type OrgRequestClient = Pick<GeneratedClient, 'org' | 'hosts' | 'top'>;
@@ -16,4 +17,4 @@ export type OrgfsRequestClient = Pick<GeneratedClient, 'orgfs'>;
 export type OrgBackendClient = Pick<
   GeneratedClient,
   'org' | 'orgfs' | 'hosts' | 'top' | 'targets'
->;
+> & AgentOrgListingClient;

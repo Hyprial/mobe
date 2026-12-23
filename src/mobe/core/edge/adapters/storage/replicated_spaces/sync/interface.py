@@ -66,6 +66,16 @@ AnnouncementSource = Callable[[], Iterable[Mapping[str, object]]]
 HolderDiscovery = set[str] | Callable[[], Iterable[str]]
 
 
+@dataclass(frozen=True, slots=True)
+class SupplierGate:
+    """A local gate with a refusal reason from the same admission check."""
+
+    refusal: Callable[[str], str | None]
+
+    def __call__(self, node: str) -> bool:
+        return self.refusal(node) is None
+
+
 class SyncHost(Protocol):
     """Implemented by the facade's commit coordinator; SpaceSync calls back."""
 
@@ -82,6 +92,10 @@ class SyncHost(Protocol):
     def requester_allowed(self, author: str) -> bool: ...
 
     def requester_removed(self, author: str) -> bool: ...
+
+    def blob_node_snapshot(self, digest: str, *, allow_cached_hit: bool = False) -> tuple[bool, object]:
+        """Return digest membership and a projection token compared by identity for misses."""
+        ...
 
     def supplier_allowed(self, node: str) -> bool: ...
 
@@ -183,6 +197,7 @@ __all__ = [
     "SYNC_SPACE_QUERY_LIMIT",
     "SYNC_SPACE_QUERY_SLOW_SECONDS",
     "SpaceSync",
+    "SupplierGate",
     "SyncError",
     "SyncHost",
     "SyncLogger",

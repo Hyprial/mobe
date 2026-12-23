@@ -70,7 +70,7 @@ def _canonical(value: object) -> bytes:
 def _object(payload: bytes) -> dict[str, Any] | None:
     try:
         value = json.loads(payload)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -113,6 +113,13 @@ def split_payload(payload: bytes) -> tuple[bytes, Mapping[str, Any] | None]:
     payload = bytes(payload)
     if _SUFFIX_HEAD not in payload:
         return payload, None
+    try:
+        return _split(payload)
+    except RecursionError:
+        return payload, None
+
+
+def _split(payload: bytes) -> tuple[bytes, Mapping[str, Any] | None]:
     body = _object(payload)
     value = None if body is None else body.get(PAYLOAD_ENVELOPE_KEY)
     if body is None or not isinstance(value, dict):
