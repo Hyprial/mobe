@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
 
-from ..envelope import Reply
+from fastapi import Response
 
 TOOL_PREFIX = "dev-tools"
 DOCS_TREE_DIRECTORY = f"{TOOL_PREFIX}/docs"
@@ -191,18 +191,13 @@ def read_docs_directory(directory: Path) -> dict[str, bytes]:
     return found
 
 
-def _reply(media: str, body: bytes, extra: tuple[tuple[str, str], ...] = ()) -> Reply:
-    return Reply(
-        200,
-        (
-            ("content-type", media),
-            ("x-content-type-options", "nosniff"),
-            ("cache-control", "no-store"),
-            *extra,
-            ("content-length", str(len(body))),
-        ),
-        body,
-    )
+def _reply(media: str, body: bytes, extra: tuple[tuple[str, str], ...] = ()) -> Response:
+    return Response(body, headers={
+        "content-type": media,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        **dict(extra),
+    })
 
 
 @dataclass(frozen=True)
@@ -218,7 +213,7 @@ class DevTools:
         """The ``devTools`` value of a session response."""
         return {"apiDocs": self.api_docs(driver)}
 
-    def page(self) -> Reply:
+    def page(self) -> Response:
         return _reply(
             "text/html; charset=utf-8",
             _PAGE,
@@ -229,7 +224,7 @@ class DevTools:
             ),
         )
 
-    def asset(self, name: str) -> Reply | None:
+    def asset(self, name: str) -> Response | None:
         """The docs script or one Swagger UI file; ``None`` for any other name."""
         if name == SCRIPT_NAME:
             return _reply(_MEDIA[name], _SCRIPT)

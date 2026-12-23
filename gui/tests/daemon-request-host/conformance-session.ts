@@ -244,35 +244,53 @@ export function registerSessionConformance(): void {
       expect(target.captured).toHaveLength(seen);
     });
 
-    it('reads and validates the body before it authenticates on session routes', async () => {
+    it('authenticates status and logout before reading the body', async () => {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
-      for (const path of ['/daemon/session', '/daemon/session/status', '/daemon/session/logout']) {
-        const media = await call(gateway.origin, path, {
-          method: 'POST', body: {}, headers: { 'content-type': 'text/plain' },
-        });
-        expect(media.status, path).toBe(415);
-        expect(media.json).toMatchObject({ code: 'HTTP_UNSUPPORTED_MEDIA_TYPE', dispatch: 'not-dispatched' });
-        expect(media.json?.method).toBeUndefined();
-        const scalar = await call(gateway.origin, path, { method: 'POST', body: [] });
-        expect(scalar.status, path).toBe(400);
-        expect(scalar.json).toMatchObject({ code: 'INVALID_REQUEST' });
-        const large = await call(gateway.origin, path, { method: 'POST', body: 'x'.repeat(8_193) });
-        expect(large.status, path).toBe(413);
-        expect(large.json).toMatchObject({ code: 'HTTP_REQUEST_TOO_LARGE' });
+      const openPath = '/daemon/session';
+      const statusPath = '/daemon/session/status';
+      const logoutPath = '/daemon/session/logout';
+      const malformed: { body: unknown; headers: Record<string, string>; status: number; code: string }[] = [
+        { body: {}, headers: { 'content-type': 'text/plain' }, status: 415, code: 'HTTP_UNSUPPORTED_MEDIA_TYPE' },
+        { body: [], headers: {}, status: 400, code: 'INVALID_REQUEST' },
+        { body: 'x'.repeat(8_193), headers: {}, status: 413, code: 'HTTP_REQUEST_TOO_LARGE' },
+      ];
+      for (const path of [openPath, statusPath, logoutPath]) {
+        for (const { body, headers, status, code } of malformed) {
+          const response = await call(gateway.origin, path, { method: 'POST', body, headers });
+          expect(response.status, path).toBe(path === openPath ? status : 401);
+          expect(response.json).toMatchObject({ code: path === openPath ? code : 'SESSION_REQUIRED', dispatch: 'not-dispatched' });
+          expect(response.json?.method).toBeUndefined();
+        }
         const wrong = await call(gateway.origin, path, { method: 'GET' });
         expect(wrong.status, path).toBe(405);
+        expect(wrong.headers.allow).toBe('POST');
         expect(wrong.json).toMatchObject({ code: 'HTTP_METHOD_NOT_ALLOWED' });
       }
       const empty = await rawCall(gateway.origin, 'POST /daemon/session/status', {
         host: new URL(gateway.origin).host, origin: gateway.origin, 'content-type': 'application/json',
       });
-      expect(empty.status).toBe(400);
-      expect(empty.json).toMatchObject({ code: 'INVALID_REQUEST' });
-      const authenticated = await call(gateway.origin, '/daemon/session/logout', { method: 'POST', body: {} });
-      expect(authenticated.status).toBe(401);
-      expect(authenticated.json).toMatchObject({ code: 'SESSION_REQUIRED' });
+      expect(empty.status).toBe(401);
+      expect(empty.json).toMatchObject({ code: 'SESSION_REQUIRED' });
       expect(target.captured).toHaveLength(0);
+      const opened = await open(gateway.origin);
+      const session = browserHeaders(opened.session);
+      const { 'x-mobe-csrf': _csrf, ...withoutCsrf } = session;
+      for (const { body, headers, status, code } of malformed) {
+        const denied = await call(gateway.origin, logoutPath, { method: 'POST', body, headers: { ...withoutCsrf, ...headers } });
+        expect(denied.status).toBe(403);
+        expect(denied.json).toMatchObject({ code: 'CSRF_REJECTED' });
+        for (const path of [statusPath, logoutPath]) {
+          const admitted = await call(gateway.origin, path, { method: 'POST', body, headers: { ...session, ...headers } });
+          expect(admitted.status, path).toBe(status);
+          expect(admitted.json).toMatchObject({ code, dispatch: 'not-dispatched' });
+        }
+      }
+      const proof = await rawCall(gateway.origin, 'POST /daemon/session/status', {
+        host: new URL(gateway.origin).host, origin: gateway.origin, 'content-type': 'application/json', ...session,
+      });
+      expect(proof.status).toBe(400);
+      expect(proof.json).toMatchObject({ code: 'INVALID_REQUEST' });
     });
 
     it('accepts a case-insensitive application/json media type with parameters', async () => {

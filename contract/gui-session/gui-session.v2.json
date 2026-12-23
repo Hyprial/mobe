@@ -29,7 +29,7 @@
     "hostPortMustEqualListenerPort": true,
     "hostMayCarryUserinfoOrPath": false,
     "originMustEqual": "http://<Host>",
-    "originMayBeAbsentOnlyOn": ["GET"],
+    "missingOrigin": { "daemonMethods": ["GET"], "ordinaryResources": true, "websocket": false },
     "fetchSiteAccepted": ["same-origin", "none"],
     "hostnameNormalisation": "WHATWG URL: hostname case-folded, port leading zeros dropped, no port or default port 80 is refused",
     "originComparison": "exact string against the normalised origin of Host; an empty Origin is present and refused",
@@ -47,6 +47,7 @@
   "headers": {
     "namesAreCaseInsensitive": true,
     "emptyRequestHeaderValueMeansAbsent": true,
+    "repeatedMobeRequestHeaderMeansAbsent": true,
     "toUpstream": ["accept", "content-type (with a body)", "x-mobe-catalog-digest (the pin)", "x-mobe-request-id (browser's when non-empty, else the host's)", "authorization"],
     "hostFailureHasNoDispatchHeader": true,
     "request": [
@@ -145,7 +146,7 @@
       "response": "logoutResponse",
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
-        "SESSION_REQUIRED", "CSRF_REJECTED"
+        "SESSION_REQUIRED", "CSRF_REJECTED", "GUI_SESSION_CHANGED"
       ]
     },
     {
@@ -215,7 +216,7 @@
       "origin": "required-unless-GET",
       "csrf": "never",
       "response": "hostError",
-      "emits": ["METHOD_NOT_FOUND", "INVALID_REQUEST"]
+      "emits": ["METHOD_NOT_FOUND"]
     }
   ],
   "queryStrings": {
@@ -224,19 +225,19 @@
     "daemon.catalog": "forwarded verbatim", "daemon.method": "forwarded verbatim",
     "daemon.openapi": "dropped before the upstream read (the upstream sees /openapi.json)"
   },
-  "requestTarget": "WHATWG URL parse of origin-form or absolute-form; dot segments (incl. %2e) normalised not rejected; %2F not a separator; trailing slash is another path; no other percent-decoding",
+  "requestTarget": "Match the literal path from the HTTP parser; dot segments and backslashes, including once-percent-decoded forms, return 404 NOT_FOUND before routing. Escaped or extra-leading-slash daemon paths do not alias routes or reach the development server. A trailing slash is a distinct path.",
   "routeCheckOrder": {
     "session.open": ["method", "content-type", "size", "json", "object", "shape", "contract version", "grant validity or view credential validity", "probe", "authority re-check", "mint and consume (grant only)"],
-    "session.status": ["method", "content-type", "size", "json", "object", "empty object", "view credential valid", "generation status"],
-    "session.logout": ["method", "content-type", "size", "json", "object", "authenticate", "csrf"],
+    "session.status": ["method", "view credential valid", "content-type", "size", "json", "object", "empty object", "authority and view re-check", "generation status"],
+    "session.logout": ["method", "authenticate", "csrf", "content-type", "size", "json", "object", "authority and session re-check", "revoke view"],
     "daemon.readyz": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check", "authenticate before returning a relay"],
     "daemon.catalog": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check", "authenticate before returning a relay"],
     "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "relay", "authority re-check", "authenticate", "bind successful org.join.preview"],
     "daemon.openapi": ["flag and driver", "method", "authenticate", "upstream read", "projection", "authority re-check", "authenticate"]
   },
   "everyDaemonRoute": {
-    "checksInOrder": ["route classification", "Host", "Origin", "Fetch Metadata", "host authority", "route"],
-    "emits": ["HTTP_HOST_DENIED", "ORIGIN_REQUIRED", "ORIGIN_REJECTED", "GUI_AUTHORITY_UNAVAILABLE", "HOST_INTERNAL_ERROR"]
+    "checksInOrder": ["Host", "Origin", "Fetch Metadata", "request-target guard", "route and method selection", "host authority on matched handlers only", "handler"],
+    "emits": ["HTTP_HOST_DENIED", "ORIGIN_REQUIRED", "ORIGIN_REJECTED", "NOT_FOUND", "GUI_AUTHORITY_UNAVAILABLE", "HOST_INTERNAL_ERROR"]
   },
   "mockDriver": {
     "phase": "ready",
@@ -255,6 +256,7 @@
       "sessionField": {"name": "devTools", "value": {"apiDocs": "<bool>"}, "absentMeans": "no developer tools"},
       "apiDocs": "true only for the daemon driver with the API docs files present",
       "gatedPrefix": "dev-tools/* (first path segment compared case-folded after one percent-decoding)",
+      "docsAssetsPrefix": "Detect /docs-assets/* after one percent-decoding and collapsing leading slashes. Reject nonliteral aliases and all upgrades before fallback; never resolve an alias to a file.",
       "withoutFlag": {
         "dev-tools/*": "404 NOT_FOUND, never the single-page fallback",
         "/docs-assets/*": "404 NOT_FOUND",
@@ -272,7 +274,7 @@
     },
     "healthz": {
       "path": "/__gui/healthz",
-      "method": "GET",
+      "methods": ["GET", "HEAD"],
       "requiredFields": ["ok", "service", "mode", "dataMode", "driver", "backendConfigured", "session"],
       "carriesBusinessData": false
     }
@@ -285,7 +287,7 @@
     "dispatchValues": ["not-dispatched", "dispatched", "unknown"],
     "relayedEnvelopes": "opaque bytes, governed by contract/http-request and contract/daemon-request",
     "relayedMethodEnvelopeChecks": "schemaVersion 1, ok boolean, requestId non-empty, dispatch in dispatchValues, method equals the requested name; else 502 UPSTREAM_INVALID_RESPONSE",
-    "methodFieldOnFailure": "every failure on /daemon/request/<x> (non-empty x) carries method x; no other route does",
+    "methodFieldOnFailure": "Every failure on /daemon/request/<x> (non-empty x) carries method x except a request-target NOT_FOUND for dot segments or backslashes. No other route carries it.",
     "relayedResponseHeaders": ["content-type", "cache-control", "x-content-type-options", "x-mobe-request-id", "x-mobe-catalog-digest", "x-mobe-dispatch", "x-mobe-backend-epoch", "x-mobe-backend-phase"]
   },
   "errors": [
@@ -294,18 +296,19 @@
     { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body or request target" },
     { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched", "unknown"], "when": "invalid view or missing, evicted, revoked or view-mismatched generation; unknown after a write was sent" },
     { "code": "HTTP_HOST_DENIED", "status": [403], "dispatch": ["not-dispatched"], "when": "Host is absent or does not name this loopback listener" },
-    { "code": "ORIGIN_REQUIRED", "status": [403], "dispatch": ["not-dispatched"], "when": "a non-GET request without Origin" },
+    { "code": "ORIGIN_REQUIRED", "status": [403], "dispatch": ["not-dispatched"], "when": "a non-GET daemon request without Origin; upgrades without Origin are refused before acceptance" },
     { "code": "ORIGIN_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "Origin differs from the listener or Sec-Fetch-Site is cross-site" },
     { "code": "LAUNCH_GRANT_INVALID", "status": [403], "dispatch": ["not-dispatched"], "when": "the grant is invalid, already used, expired or presented before publication" },
     { "code": "CSRF_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "missing or retired CSRF value on a mutating call or logout" },
     { "code": "METHOD_NOT_FOUND", "status": [404], "dispatch": ["not-dispatched"], "when": "the method is not in the pinned catalog, or an unknown /daemon path" },
+    { "code": "NOT_FOUND", "status": [404], "dispatch": ["not-dispatched"], "when": "a dot segment or backslash in the path, a refused docs-assets alias, or an unavailable resource outside /daemon/*" },
     { "code": "HTTP_METHOD_NOT_ALLOWED", "status": [405], "dispatch": ["not-dispatched"], "when": "wrong HTTP method for the route" },
     { "code": "METHOD_NOT_CALLABLE", "status": [409], "dispatch": ["not-dispatched"], "when": "present in the pinned catalog but not callable" },
     { "code": "GUI_SESSION_CHANGED", "status": [409], "dispatch": ["not-dispatched", "unknown"], "when": "the host authority changed while the request was in flight; unknown after a write was sent" },
     { "code": "SESSION_CONTRACT_UNSUPPORTED", "status": [409], "dispatch": ["not-dispatched"], "when": "the client's contract version header is malformed (abc, 1.0, empty, repeated, sign or leading zero) or outside [min, max]; data carries min and max" },
     { "code": "HTTP_UNSUPPORTED_MEDIA_TYPE", "status": [415], "dispatch": ["not-dispatched"], "when": "Content-Type is not application/json" },
     { "code": "HTTP_REQUEST_TOO_LARGE", "status": [413], "dispatch": ["not-dispatched"], "when": "the body exceeds the route's limit" },
-    { "code": "HOST_INTERNAL_ERROR", "status": [500], "dispatch": ["not-dispatched"], "when": "an unexpected host fault" },
+    { "code": "HOST_INTERNAL_ERROR", "status": [500], "dispatch": ["not-dispatched", "unknown"], "when": "an unexpected host fault before response start; unknown after a write was handed to the upstream transport" },
     { "code": "UPSTREAM_AUTH_REJECTED", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the host's credential" },
     { "code": "PRINCIPAL_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream identity differs from the launcher's principal" },
     { "code": "UPSTREAM_CONTRACT_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream readiness or catalog payload is not the served contract, or the backend hint pair is malformed or differs between probes or from the body epoch" },

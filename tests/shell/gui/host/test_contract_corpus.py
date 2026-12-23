@@ -5,8 +5,7 @@
 #   it; none of its values is copied here.
 # - Error codes are checked from source (ast) because the table is closed: every
 #   literal (status, code) pair the host raises must be a pair the corpus lists,
-#   and every corpus code must be reachable from the host source. The two codes
-#   the static file layer answers outside /daemon/* are the only exemption.
+#   and every corpus code must be reachable from the host source.
 # - Schema validation uses jsonschema (already a product dependency), Draft 2020-12.
 """The Python host equals the GUI session contract corpus."""
 
@@ -15,6 +14,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +30,6 @@ from tests.shell.gui.host.support import EPOCH, GRANT, FakeUpstream, catalog_pay
 ROOT = Path(__file__).resolve().parents[4]
 CORPUS: dict[str, Any] = json.loads((ROOT / "contract/gui-session/gui-session.v2.json").read_text())
 HOST_SOURCE = ROOT / "src/mobe/gui/host"
-STATIC_ONLY = {(404, "NOT_FOUND")}
 
 
 def _failure_pairs() -> tuple[set[tuple[int, str]], set[str]]:
@@ -87,40 +86,44 @@ def test_the_defaults_and_ranges_equal_the_corpus() -> None:
     assert set(config.DRIVERS) == {"daemon", "contract-mock"}
 
 
-def test_the_route_paths_and_methods_equal_the_corpus() -> None:
+@pytest.mark.parametrize("driver,tools", [("daemon", False), ("daemon", True), ("contract-mock", True)])
+def test_the_route_paths_and_methods_equal_the_corpus(driver: str, tools: bool) -> None:
     by_id = {route["id"]: route for route in CORPUS["routes"]}
-    assert set(app.ROUTE_IDS.values()) == set(by_id)
-    assert by_id["session.open"]["path"] == app.SESSION_PATH
-    assert by_id["session.status"]["path"] == f"{app.SESSION_PATH}/status"
-    assert by_id["session.logout"]["path"] == f"{app.SESSION_PATH}/logout"
-    assert by_id["daemon.catalog"]["path"] == app.REQUEST_PREFIX
-    assert by_id["daemon.method"]["path"] == f"{app.REQUEST_PREFIX}/{{method}}"
-    assert by_id["daemon.readyz"]["path"] == "/daemon/readyz"
-    assert by_id["daemon.openapi"]["path"] == devtools.SCHEMA_PATH
+    assert len(by_id) == len(CORPUS["routes"])
+    fallback = by_id.pop("daemon.other")
+    assert (fallback["path"], fallback["methods"], fallback["emits"]) == (
+        "/daemon/{anything else}", ["*"], ["METHOD_NOT_FOUND"],
+    )
     flagged = {route_id for route_id, route in by_id.items() if route.get("flag") == "devTools"}
     assert flagged == {"daemon.openapi"}
-    assert set(by_id) - flagged == {
-        "session.open", "session.status", "session.logout", "daemon.readyz", "daemon.catalog", "daemon.method",
-        "daemon.other",
+    enabled = {
+        route_id for route_id, route in by_id.items()
+        if route_id not in flagged or (tools and route["driver"] == driver)
     }
 
-    async def scenario(gateway: Any) -> dict[str, tuple[int, str]]:
-        seen: dict[str, tuple[int, str]] = {}
+    async def scenario(gateway: Any) -> None:
+        registered = {
+            (route.name, route.path, frozenset(route.methods))
+            for route in gateway.app.routes if route.path.startswith("/daemon/")
+        }
+        expected = {
+            (route_id, by_id[route_id]["path"], frozenset(by_id[route_id]["methods"]))
+            for route_id in enabled
+        }
+        assert registered == expected
+        missing = await gateway.call(fallback["path"].replace("{anything else}", "other"))
+        assert (missing.status, missing.json["code"], missing.headers.get("allow")) == (404, "METHOD_NOT_FOUND", None)
         for route_id, route in by_id.items():
-            if route_id == "daemon.other":
-                continue
             wrong = "GET" if "GET" not in route["methods"] else "DELETE"
             path = route["path"].replace("{method}", "agent.list")
-            reply = await gateway.call(path, method=wrong, headers={"origin": gateway_origin})
-            seen[route_id] = (reply.status, reply.json.get("code", ""))
-        return seen
+            reply = await gateway.call(path, method=wrong)
+            result = (reply.status, reply.json.get("code", ""), reply.headers.get("allow"))
+            if route_id in enabled:
+                assert result == (405, "HTTP_METHOD_NOT_ALLOWED", ", ".join(route["methods"])), route_id
+            else:
+                assert result == (404, "METHOD_NOT_FOUND", None), route_id
 
-    gateway_origin = "http://127.0.0.1:4173"
-    for route_id, (status, code) in run_gateway(scenario).items():
-        expected = (404, "METHOD_NOT_FOUND") if route_id in flagged else (405, "HTTP_METHOD_NOT_ALLOWED")
-        assert (status, code) == expected, route_id
-    for status, code in run_gateway(scenario, dev_tools=devtools.DevTools()).values():
-        assert (status, code) == (405, "HTTP_METHOD_NOT_ALLOWED")
+    run_gateway(scenario, config=host_config(driver=driver), dev_tools=devtools.DevTools() if tools else None)
 
 
 def test_the_fetch_site_set_equals_the_corpus() -> None:
@@ -139,6 +142,22 @@ def test_the_fetch_site_set_equals_the_corpus() -> None:
         assert refused is (value not in accepted), value
 
 
+def test_ordinary_resources_use_methods_not_origin_to_refuse_unadmitted_verbs() -> None:
+    rules = CORPUS["origin"]["missingOrigin"]
+    assert rules == {"daemonMethods": ["GET"], "ordinaryResources": True, "websocket": False}
+
+    async def scenario(gateway: Any) -> None:
+        path = CORPUS["static"]["healthz"]["path"]
+        head = await gateway.call(path, method="HEAD", omit_origin=True)
+        assert head.status == 200 and head.raw == ""
+        options = await gateway.call(path, method="OPTIONS", omit_origin=True)
+        assert (options.status, set(options.headers["allow"].split(", "))) == (405, {"GET", "HEAD"})
+        denied = await gateway.call("/daemon/session/logout", method="POST", omit_origin=True)
+        assert (denied.status, denied.json["code"]) == (403, "ORIGIN_REQUIRED")
+
+    run_gateway(scenario)
+
+
 def test_the_version_range_and_the_response_value_equal_the_corpus() -> None:
     value = CORPUS["versioning"]["responseValue"]
     assert app.SESSION_CONTRACT == value
@@ -149,14 +168,56 @@ def test_the_version_range_and_the_response_value_equal_the_corpus() -> None:
 
 def test_every_literal_failure_the_host_raises_is_a_corpus_pair() -> None:
     pairs, _ = _failure_pairs()
-    unknown = pairs - _corpus_pairs() - STATIC_ONLY
-    assert unknown == set()
+    assert pairs - _corpus_pairs() == set()
+
+
+def test_path_guard_failure_is_in_the_corpus_and_does_not_name_a_method() -> None:
+    async def scenario(gateway: Any) -> None:
+        status, _, body = await gateway.raw(b"/daemon/request/agent.list/%2E%2e")
+        failure = json.loads(body)
+        assert (status, failure["code"]) == (404, "NOT_FOUND")
+        assert (status, failure["code"]) in _corpus_pairs()
+        assert "method" not in failure
+
+    run_gateway(scenario)
+
+
+def test_logout_authority_change_during_the_body_is_declared() -> None:
+    initial = current = host_config()
+
+    async def scenario(gateway: Any) -> None:
+        opened = await gateway.open()
+        assert opened.reply.status == 200
+
+        async def body():
+            nonlocal current
+            yield b"{"
+            current = replace(initial, endpoint="http://127.0.0.1:8792")
+            yield b"}"
+
+        reply = await gateway.client.post("/daemon/session/logout", content=body(), headers={
+            **opened.headers(), "origin": gateway.origin, "content-type": "application/json",
+        })
+        payload = reply.json()
+        assert (reply.status_code, payload["code"], payload["dispatch"]) == (409, "GUI_SESSION_CHANGED", "not-dispatched")
+        logout = next(route for route in CORPUS["routes"] if route["id"] == "session.logout")
+        assert payload["code"] in logout["emits"]
+        order = CORPUS["routeCheckOrder"]["session.logout"]
+        assert order[:4] == ["method", "authenticate", "csrf", "content-type"]
+        assert order[-2:] == ["authority and session re-check", "revoke view"]
+
+    run_gateway(scenario, config=initial, authority=lambda: current)
 
 
 def test_every_corpus_code_is_reachable_from_the_host_source() -> None:
     _, strings = _failure_pairs()
     missing = {row["code"] for row in CORPUS["errors"]} - strings
     assert missing == set()
+
+
+def test_an_unexpected_host_failure_may_leave_a_write_unknown() -> None:
+    row = next(row for row in CORPUS["errors"] if row["code"] == "HOST_INTERNAL_ERROR")
+    assert set(row["dispatch"]) == {"not-dispatched", "unknown"}
 
 
 def test_every_corpus_error_row_has_a_known_dispatch_value() -> None:

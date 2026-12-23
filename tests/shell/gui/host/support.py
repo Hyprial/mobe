@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from typing import Any, Callable
@@ -195,6 +196,7 @@ class Gateway:
 
     def __init__(self, client: httpx.AsyncClient, app: Any) -> None:
         self.client, self.app = client, app
+        self.origin = str(client.base_url).rstrip("/")
 
     async def call(
         self,
@@ -211,7 +213,7 @@ class Gateway:
     ) -> Reply:
         sent: dict[str, str] = {}
         if not omit_origin:
-            sent["origin"] = origin or ORIGIN
+            sent["origin"] = origin or self.origin
         if host is not None:
             sent["host"] = host
         content = raw_body
@@ -240,8 +242,11 @@ class Gateway:
         }
         messages: list[dict[str, Any]] = []
 
+        incoming: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        incoming.put_nowait({"type": "http.request", "body": body, "more_body": False})
+
         async def receive() -> dict[str, Any]:
-            return {"type": "http.request", "body": body, "more_body": False}
+            return await incoming.get()
 
         async def send(message: dict[str, Any]) -> None:
             messages.append(message)
@@ -289,7 +294,6 @@ def run_gateway(
     authority: Callable[[], HostConfig] | None = None,
 ) -> Any:
     """Run ``scenario`` against a freshly built host and always shut it down."""
-    import asyncio
     from http.cookiejar import DefaultCookiePolicy
 
     from mobe.gui.host.app import build_app
@@ -312,12 +316,9 @@ def run_gateway(
             dev_tools=dev_tools,
             authority=authority,
         )
-        await app.startup()
-        try:
+        async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
                 client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
                 return await scenario(Gateway(client, app))
-        finally:
-            await app.shutdown()
 
     return asyncio.run(main())

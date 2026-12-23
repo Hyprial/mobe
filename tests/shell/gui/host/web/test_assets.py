@@ -240,17 +240,15 @@ def test_a_assets_fault_is_a_500_host_envelope_without_detail() -> None:
     assert "synthetic" not in reply.raw
 
 
-def test_dot_segments_are_normalised_and_cannot_climb_above_the_root(tmp_path: Path) -> None:
+def test_dot_segments_are_not_found_and_cannot_climb_above_the_root(tmp_path: Path) -> None:
     (tmp_path / "x.js").write_text("secret")
     holder = assets(tmp_path)
 
     async def scenario(gateway):
         return [await gateway.raw(raw) for raw in (b"/../etc/passwd", b"/assets/../../x.js", b"/./index.html", b"/assets/../index.html")]
 
-    first, climbing, dotted, parent = run_gateway(scenario, assets=holder)
-    assert first[0] == 200 and b"mobe" in first[2]
-    assert climbing[0] == 404 and b"secret" not in climbing[2]
-    assert dotted[0] == 200 and parent[0] == 200
+    for status, _, body in run_gateway(scenario, assets=holder):
+        assert status == 404 and b'"code":"NOT_FOUND"' in body and b"secret" not in body
 
 
 TOOL_FILES = {

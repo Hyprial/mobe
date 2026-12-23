@@ -46,7 +46,7 @@ def test_dotfiles_and_dot_directories_in_the_asset_root_are_not_served(tmp_path:
         assert status == 404 and "SECRET" not in body and "core" not in body and "hidden" not in body
 
 
-def test_a_dot_segment_that_leaves_daemon_is_a_static_request_that_passes_the_host_check_first(
+def test_a_dot_segment_that_leaves_daemon_is_refused_after_the_host_check(
     tmp_path: Path,
 ) -> None:
     holder = explicit_tree(tmp_path)
@@ -58,6 +58,6 @@ def test_a_dot_segment_that_leaves_daemon_is_a_static_request_that_passes_the_ho
         return (served[0], served[2].decode()), (denied[0], denied[2].decode()), (session[0], session[2].decode())
 
     served, denied, session = run_gateway(scenario, assets=holder)
-    assert served[0] == 200 and "<title>mobe</title>" in served[1]
+    assert served[0] == 404 and '"code":"NOT_FOUND"' in served[1]
     assert denied[0] == 403 and '"code":"HTTP_HOST_DENIED"' in denied[1]
     assert session[0] == 403 and '"code":"HTTP_HOST_DENIED"' in session[1]
