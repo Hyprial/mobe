@@ -19,7 +19,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsErr
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import EncryptionKey, UserKey
 from mobe.kernel import (
-    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, is_agent_id_segment, is_group_id_segment,
+    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, check_summary, is_agent_id_segment, is_group_id_segment,
     machine_identity, parse_agent_uri, reply_message_id,
 )
 
@@ -112,6 +112,7 @@ def _check_question(app, link, item):
 
 
 def _check_reply(link, item, reply):
+    check_summary(reply.summary, required=False)
     payload = json.loads(reply.payload)
     require(
         reply.message_id == item["messageId"] == reply_message_id(item["original"])
