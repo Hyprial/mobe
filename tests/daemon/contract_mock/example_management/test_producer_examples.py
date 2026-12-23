@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from tests.support.tailnet_membership import make_tailnet_service
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -221,6 +222,8 @@ def test_removal_authority_refusal_is_real_journal_error(tmp_path):
     table = {
         "tailnetId": "space-mobe-dev",
         "authorityDeviceId": "node-authority",
+        "revision": 0,
+        "role": "member",
         "members": [{"owner": "alex", "deviceId": "node-authority", "state": "active"}],
     }
     service = _removal_service(tmp_path, "node-1", table)
@@ -245,20 +248,14 @@ def test_leave_authority_refusal_is_real_local_departure_error(tmp_path):
 
 
 def _removal_service(home, local, table):
-    service = object.__new__(OrgNetworkService)
-    service._home = home
-    service._node_id = local
-    service._network_isolated = False
-    service._owner = "alice"
-    service._fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    service = make_org_network_service(
+        fs=fs, store=OrgFsDirectoryStore(fs), home=home, node_id=local, owner="alice",
+        tailnet=make_tailnet_service(home, rpc=lambda op, params: {"tailnets": [table]}),
+    )
     service._require_allows = lambda **kwargs: None
     service._require_space = lambda org: SimpleNamespace(space_id=table["tailnetId"])
     service._org_state = lambda org: "active"
-    service._org_cell_bound = None
-    service._tailnet = make_tailnet_service(home, rpc=lambda op, params: {"tailnets": [table]})
-    service._start_tailnet = None
-    service._membership_timeout = None
-    service._join_budget = None
     return service
 
 

@@ -60,6 +60,7 @@ from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarSupervisor,
 )
 from mobe.core.edge.services.forwarding.membership import attach
+from mobe.core.edge.services.tailnet import RemovalJournal
 from mobe.core.edge.services.forwarding.slots import (
     ensure_slots_dir,
     reconcile_slot_bindings,
@@ -106,6 +107,7 @@ class _ForwardingOpsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     _attach_org_peers = staticmethod(attach)
+    _removal_journal = RemovalJournal
 
     def _start_forwarding_supervisor(self) -> ForwardingSidecarError | None:
         if (

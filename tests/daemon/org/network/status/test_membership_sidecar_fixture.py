@@ -5,7 +5,7 @@ import pytest
 from tests.support.tailnet_membership import confirmation, confirm_removal
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
-from mobe.core.edge.services.tailnet import TailnetService
+from mobe.core.edge.services.tailnet import RemovalJournal, TailnetService
 from mobe.core.runtime.ports import RevokeRequest, Scope
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
@@ -157,7 +157,8 @@ def _run_port_remove(
     device_ids: list[str] | None = None,
 ):
     target = service.bind(Scope(local_scope_id=tailnet_id))
-    plan = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    plan = log.prepare_revoke(
         target,
         RevokeRequest(owner=owner),
         confirmed=confirmed,
@@ -171,7 +172,7 @@ def _run_port_remove(
         return plan.to_public_dict()
     if plan.phase == "orgfs-pending" and plan.needs_upper_write:
         upper()
-    return service.commit_revoke(
+    return log.commit_revoke(
         target,
         plan,
         upper_receipt="committed",

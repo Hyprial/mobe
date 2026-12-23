@@ -78958,6 +78958,22 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_STATUS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -183466,6 +183482,11 @@
           "code": "ORG_NETWORK_ERROR",
           "dataSchema": null,
           "description": "an unexpected org-network failure"
+        },
+        {
+          "code": "INVALID_STATUS",
+          "dataSchema": null,
+          "description": "the membership status is incomplete or malformed"
         }
       ],
       "httpBinding": {

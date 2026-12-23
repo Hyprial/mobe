@@ -1,10 +1,4 @@
-# Decision record (tailnet-module-unification slice 3, 2026-12-13):
-# - Exercises the callback-free TailnetRevokePort four-stage journal transitions
-#   (prepare_revoke -> upper -> commit_revoke) preserving every original
-#   revision-conflict, target-freeze, replacement-incarnation, lost-reply,
-#   OrgFS-failure, empty-target, and non-authority proof after RemovalJournal
-#   retirement.
-"""Focused removal journal state-machine tests over TailnetRevokePort."""
+"""Exercise removal recovery across prepare, upper-layer writes, and commit."""
 
 from __future__ import annotations
 
@@ -16,7 +10,7 @@ from typing import Any
 import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
-from mobe.core.edge.services.tailnet import TailnetService
+from mobe.core.edge.services.tailnet import RemovalJournal, TailnetService
 from mobe.core.runtime.ports import RevokeRequest, Scope
 from mobe.identity import InviteError, decode_invite
 from tests.support.tailnet_membership import confirmation, confirm_removal
@@ -26,6 +20,7 @@ class _PortRemovalDriver:
     def __init__(self, home: Path, rpc: Any, *, local_device: str, operator: str | None = None) -> None:
         self.root = Path(home) / "tailnet" / "removals"
         self.service = TailnetService(home=home, rpc=rpc)
+        self.log = RemovalJournal(home, self.service)
         self.local_device = local_device
         self.operator = operator or local_device
 
@@ -40,7 +35,7 @@ class _PortRemovalDriver:
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         target = self.service.bind(Scope(local_scope_id=tailnet_id))
-        plan = self.service.prepare_revoke(
+        plan = self.log.prepare_revoke(
             target,
             RevokeRequest(owner=owner),
             confirmed=confirmed,
@@ -54,7 +49,7 @@ class _PortRemovalDriver:
             return plan.to_public_dict()
         if plan.phase == "orgfs-pending" and plan.needs_upper_write:
             upper()
-        receipt = self.service.commit_revoke(
+        receipt = self.log.commit_revoke(
             target,
             plan,
             upper_receipt="committed",

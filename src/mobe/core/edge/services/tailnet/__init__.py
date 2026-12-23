@@ -29,6 +29,7 @@ from .credentials import (
     TailnetMembership,
 )
 from .lifecycle import (
+    RemovalJournal,
     TailnetService,
     active_members,
     bind,
@@ -90,6 +91,7 @@ __all__ = [
     "TailnetMember",
     "TailnetMembership",
     "TailnetRepinEngine",
+    "RemovalJournal",
     "TailnetService",
     "active_members",
     "bind",
