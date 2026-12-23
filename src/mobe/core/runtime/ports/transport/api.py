@@ -35,8 +35,11 @@ class TransportSession(Protocol):
     def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
         """Publish bytes, optionally bounding admission, queuing, and the reply.
 
-        A nonpositive timeout refuses admission. An expired queued send never
-        starts. If the caller receives TimeoutError, delivery is unknown.
+        A nonpositive timeout refuses admission. The session authority fixes an
+        absolute monotonic deadline before admission and passes it to the native
+        port. A send starts at the last successful deadline check immediately
+        before the native call. No further wait may intervene. If the caller
+        receives TimeoutError, delivery is unknown.
         """
         ...
 

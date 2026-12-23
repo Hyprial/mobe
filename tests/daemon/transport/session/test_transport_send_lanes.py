@@ -46,7 +46,7 @@ class Native:
         self.reconfigured = []
         self.closes = 0
 
-    def put(self, key, payload, *, timeout=None):
+    def put(self, key, payload, *, deadline=None):
         self.sent.append((key, payload))
 
     def get(self, key, **_kwargs):
@@ -154,10 +154,10 @@ class Rig:
         gates = [self.gate() for _ in range(4)]
         original = self.native.put
 
-        def put(key, payload, *, timeout=None):
+        def put(key, payload, *, deadline=None):
             if key.startswith("send/") and int(key[5:]) < len(gates):
                 gates[int(key[5:])].hold()
-            return original(key, payload, timeout=timeout)
+            return original(key, payload, deadline=deadline)
 
         self.native.put = put
         running = self.fill(publish, count)
@@ -644,12 +644,23 @@ def test_nonpositive_put_timeout_never_admits(rig, monkeypatch, timeout):
     assert not admitted
 
 
-def test_put_deadline_includes_waiting_for_admission_guard(rig):
+def test_put_deadline_includes_waiting_for_admission_guard(rig, monkeypatch):
     owner = rig.open()
+    clock = SimpleNamespace(now=100.0)
+    waiting_for_guard = Event()
+    monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=lambda: clock.now))
+
+    class Key(str):
+        def __str__(self):
+            waiting_for_guard.set()
+            return super().__str__()
+
     with owner._guard:
-        waiting = rig.call(owner.put, "expired", b"body", timeout=0.05)
-        with pytest.raises(TimeoutError, match="put"):
-            waiting.result(1)
+        waiting = rig.call(owner.put, Key("expired"), b"body", timeout=1)
+        assert waiting_for_guard.wait(WAIT)
+        clock.now += 2
+    with pytest.raises(TimeoutError, match="before admission"):
+        waiting.result(WAIT)
     owner.put("later", b"body", timeout=WAIT)
     assert rig.native.sent == [("later", b"body")]
     assert owner.projection().pending == 0
@@ -702,14 +713,14 @@ def test_put_expires_while_control_barrier_is_active(rig, monkeypatch, control_k
     assert owner._send.snapshot().outstanding == 0
 
 
-def test_put_deadline_requires_native_timeout_support(rig, monkeypatch):
+def test_put_requires_native_deadline_support(rig, monkeypatch):
     owner = rig.open()
 
     def legacy_put(key, payload):
         rig.native.sent.append((key, payload))
 
     monkeypatch.setattr(rig.native, "put", legacy_put)
-    with pytest.raises(TypeError, match="timeout"):
+    with pytest.raises(TypeError, match="deadline"):
         owner.put("bounded", b"body", timeout=WAIT)
     owner.put("default", b"body")
     assert rig.native.sent == [("default", b"body")]
@@ -722,12 +733,13 @@ def test_put_long_timeout_is_capped_and_native_custody_blocks_reconfigure(rig, m
     gate = rig.gate()
     before = owner._cell.snapshot()
     settled = []
-    budgets = []
+    deadlines = []
     original = rig.native.put
     settle = owner._settle_reply
+    monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=lambda: 100.0))
 
-    def put(key, payload, *, timeout=None):
-        budgets.append(timeout)
+    def put(key, payload, *, deadline=None):
+        deadlines.append(deadline)
         gate.hold()
         original(key, payload)
         if native_error is not None:
@@ -753,7 +765,7 @@ def test_put_long_timeout_is_capped_and_native_custody_blocks_reconfigure(rig, m
     rig.wait(rebuild)
     assert rig.native.sent == [("blocked", b"body")]
     assert rig.native.reconfigured == [("new",)]
-    assert len(budgets) == 1 and 0 < budgets[0] <= 0.25
+    assert deadlines == [100.25]
     assert settled == [native_error]
     assert owner._pending_by_category["send"] == owner._send.snapshot().outstanding == 0
     assert not owner._errors and not rig.timers.started

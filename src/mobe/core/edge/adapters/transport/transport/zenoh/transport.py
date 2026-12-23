@@ -636,14 +636,9 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
             if registration in self._registrations:
                 self._registrations.remove(registration)
 
-    def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
-        """Read the session under the lock and send synchronously outside it."""
+    def put(self, key: str, payload: bytes, *, deadline: float | None = None) -> None:
+        """Send outside the session lock using an absolute monotonic deadline."""
         started = time.monotonic()
-        deadline = None
-        if timeout is not None:
-            if not timeout > 0:
-                raise TimeoutError("transport put budget expired before native execution")
-            deadline = started + timeout
 
         def send(session):
             put = session.put

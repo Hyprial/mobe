@@ -572,10 +572,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         reply = _Reply(category)
         limit = 1 if category == "close" else self._capacity
         deadline = command.payload.deadline if isinstance(command.payload, Publish) else None
-        lock_timeout = -1 if deadline is None else max(0.0, deadline - time.monotonic())
-        if not self._guard.acquire(timeout=lock_timeout):
-            raise TimeoutError("transport put expired before admission")
-        try:
+        with self._guard:
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("transport put expired before admission")
             self._reserve_registration(command.payload, callback)
@@ -593,8 +590,6 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             if isinstance(command.payload, CloseSession):
                 self._closing = True
                 self._close_command = (command, reply)
-        finally:
-            self._guard.release()
         return reply
 
     def _wait(self, command, reply, timeout, *, deadline=None):
@@ -762,10 +757,9 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             if payload.deadline is None:
                 put(payload.key, payload.payload)
             else:
-                remaining = payload.deadline - time.monotonic()
-                if remaining <= 0:
+                if time.monotonic() >= payload.deadline:
                     raise TimeoutError("transport put expired before native execution")
-                put(payload.key, payload.payload, timeout=remaining)
+                put(payload.key, payload.payload, deadline=payload.deadline)
         elif isinstance(payload, Query):
             errors = []
             if payload.liveliness:

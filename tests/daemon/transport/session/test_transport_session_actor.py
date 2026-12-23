@@ -1,5 +1,6 @@
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
+import sys
 import threading
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -122,6 +123,39 @@ def test_rebuild_completion_hook_observes_callbacks_complete_once():
         owner.reconfigure_connect(("tcp/changed:2",))
         assert observed == [True]
     finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("timeout", [None, 1.0], ids=["default", "bounded"])
+def test_admission_interrupt_leaves_guard_unlocked(timeout):
+    native = Native()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+    admit_code = TransportSessionAuthority._admit.__code__
+
+    def interrupt_at_first_locked_line(frame, event, _arg):
+        if frame.f_code is admit_code and event == "line" and owner._guard.locked():
+            raise KeyboardInterrupt
+        return interrupt_at_first_locked_line
+
+    try:
+        previous_trace = sys.gettrace()
+        try:
+            sys.settrace(interrupt_at_first_locked_line)
+            with pytest.raises(KeyboardInterrupt):
+                owner.put("interrupted", b"body", timeout=timeout)
+        finally:
+            sys.settrace(previous_trace)
+        assert not owner._guard.locked()
+        owner.put("next", b"body")
+        assert native.events == ["next"]
+        assert owner.projection().pending == 0
+    finally:
+        if owner._guard.locked():
+            owner._guard.release()
         owner.close()
 
 

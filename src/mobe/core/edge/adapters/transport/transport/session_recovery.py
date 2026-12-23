@@ -77,7 +77,7 @@ def rebuild_failure(
     return error
 
 
-def reopen_native_once(native, *, failed=None) -> bool:
+def reopen_native_once(native, *, failed=None, deadline: float | None = None) -> bool:
     """Reopen the native session at its current connect set, once.
 
     ``failed`` is the session object that raised ``session closed``.  Under
@@ -95,6 +95,8 @@ def reopen_native_once(native, *, failed=None) -> bool:
             return True
         config = getattr(native, "config", None)
         connect = tuple(getattr(config, "connect", ()) or ())
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("transport put expired before native reopen; outcome unknown")
         try:
             native.reconfigure_connect(connect)
         except BaseException:  # noqa: BLE001 - the caller owns the retry policy
@@ -490,7 +492,7 @@ class TransportRecoveryMixin:
                 raise
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("transport put expired before native retry; outcome unknown") from error
-            if not reopen_native_once(self, failed=session):
+            if not reopen_native_once(self, failed=session, deadline=deadline):
                 raise
             return action(self._current_session(*args))
 
