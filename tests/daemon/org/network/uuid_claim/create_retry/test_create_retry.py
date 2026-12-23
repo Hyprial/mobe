@@ -9,7 +9,6 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.create.claim import run_org_create
 from mobe.core.domain.cells.kinds.org.network.create.handler import claim_and_create_default_org, ipc_org_create
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org, org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import spaces
@@ -17,6 +16,7 @@ from mobe.identity import ORG_META_DOC
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.network.uuid_claim.support import FakeOrgRegistryBackend, IsolatedOrgApp
 from tests.daemon.orgfs.create_retry.support import FIRST, SECOND, fail_create_and_cleanup, space_path
+from tests.support.org_keys.service import make_org_network_service
 
 
 @pytest.mark.parametrize("default", [False, True])
@@ -110,7 +110,7 @@ def test_run_org_create_checks_inactive_state_without_claim_preparation(tmp_path
     app = IsolatedOrgApp(tmp_path, node_id="node-test")
     try:
         fs = app._runtime.facade
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=fs, home=app.mobe_home, node_id=app.node_id, owner=app.owner,
             invalid_devices=InvalidDeviceQuarantine(), network_isolated=True,
         )

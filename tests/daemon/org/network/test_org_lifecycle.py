@@ -38,6 +38,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 )
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_delete, ipc_org_list
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import OrgNetworkApp, make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.state import left_orgs_path, read_left_orgs
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.identity import protected_directory_doc_id, protected_directory_node_id
@@ -91,7 +92,7 @@ class Peers:
         self.unmapped.append(peer)
 
 
-class _IpcApp:
+class _IpcApp(OrgNetworkApp):
     """The application surface needed by the org IPC handlers in this module."""
 
     def current_cell_runtime(self):
@@ -162,7 +163,7 @@ def _service(
             rpc=membership_rpc,
             own_address=defaults.get("read_own_address"),
         )
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=runtime.facade,
         home=home,
         node_id=node_id,

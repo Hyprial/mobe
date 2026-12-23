@@ -239,6 +239,7 @@ def _build_service(
 
     state_dir = getattr(app, "state_dir", None)
     service = OrgNetworkService(
+        attach=app._attach_org_peers,
         fs=fs,
         home=Path(app.mobe_home),
         node_id=app.node_id,

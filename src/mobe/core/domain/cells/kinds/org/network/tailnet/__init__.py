@@ -30,7 +30,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from mobe.core.edge.services.forwarding.membership import attach
 from mobe.core.runtime.ports import (
     AllLocal,
     AuthoritySeed,
@@ -296,7 +295,7 @@ class TailnetLifecycle:
 
         reader = peers_reader if peers_reader is not None else self._tailnet_candidates
         try:
-            return attach(
+            return self._attach(
                 target,
                 peers=reader,
                 map_peer=lambda peer, address: self._require_map_peer()(peer, address),

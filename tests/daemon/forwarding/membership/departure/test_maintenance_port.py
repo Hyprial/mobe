@@ -23,11 +23,11 @@ from mobe.core.edge.services.tailnet import (
     TailnetRepinEngine,
     offline_rows,
     private_inbound,
-    read_left_orgs,
+    read_left_orgs as legacy_read_left_orgs,
     space_skip_reason,
     tailnet_settings,
 )
-from mobe.core.runtime.ports import TailnetPort
+from mobe.core.runtime.ports import TailnetPort, read_left_orgs
 from mobe.daemon import OfflineMembership as DaemonOfflineMembership
 from mobe.daemon import TailnetMaintenance as DaemonTailnetMaintenance
 
@@ -43,6 +43,7 @@ def test_maintenance_exports_and_online_port_isolation() -> None:
     assert callable(tailnet_settings)
     assert callable(private_inbound)
     assert callable(read_left_orgs)
+    assert callable(legacy_read_left_orgs)
     assert callable(offline_rows)
     assert callable(space_skip_reason)
 

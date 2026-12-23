@@ -25,6 +25,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     BOB_DEVICE_UID,
     _OrgApp,
 )
+from tests.support.org_keys.service import OrgNetworkApp
 from tests.support.tailnet_membership import confirm_ipc_removal
 
 from mobe.core.domain.cells.kinds.org.network.ipc import (
@@ -56,7 +57,7 @@ _redemption_pair = partial(
 )
 
 
-class _App:
+class _App(OrgNetworkApp):
 
     def current_cell_runtime(self):
         return getattr(self, "_cell_runtime", None)
