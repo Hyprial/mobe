@@ -89,6 +89,55 @@ test('notification contrast, keyboard focus and feedback motion follow the theme
   }
 });
 
+test('the bell count sits on the top right corner of the bell without covering it or being clipped', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  const cases = { 'onboarding.status': 'first-run-recorded', 'notifications.list': 'three-kinds', 'org.list': 'multi-org-with-sub-org' };
+  const shots = process.env.MOBE_BELL_SHOTS;
+  const wrong = {};
+  for (const colorScheme of ['light', 'dark']) {
+    for (const [width, collapsed] of [[1440, false], [1440, true], [390, false], [320, false]]) {
+      await withContractMockView({ cases }, async view => {
+        const page = await browser.newPage({ colorScheme, viewport: { width, height: 800 }, deviceScaleFactor: 2 });
+        page.setDefaultTimeout(8000);
+        await page.goto(view.launchUrl());
+        const bell = page.getByRole('button', { name: /^通知，/ }).first();
+        await bell.locator('.ui-icon-button__badge').waitFor();
+        if (collapsed) await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
+        await bell.locator('.ui-icon-button__badge').waitFor();
+        for (const count of ['3', '12', '99+']) {
+          const place = await bell.evaluate((el, text) => {
+            const badge = el.querySelector('.ui-icon-button__badge');
+            badge.textContent = text;
+            const b = badge.getBoundingClientRect(), icon = el.querySelector('svg').getBoundingClientRect();
+            const clipped = [];
+            for (let node = el.parentElement; node; node = node.parentElement) {
+              const box = node.getBoundingClientRect();
+              if (getComputedStyle(node).overflow !== 'visible' && (b.left < box.left || b.top < box.top || b.right > box.right || b.bottom > box.bottom)) clipped.push(node.className);
+            }
+            const next = el.closest('.app-anchored').nextElementSibling?.getBoundingClientRect();
+            return {
+              covered: Math.max(0, Math.min(b.right, icon.right) - Math.max(b.left, icon.left)) * Math.max(0, Math.min(b.bottom, icon.bottom) - Math.max(b.top, icon.top)),
+              above: b.top + b.height / 2 < icon.top + icon.height / 2, right: b.right > icon.right, near: b.bottom >= icon.top - 4,
+              clipped, inWindow: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight,
+              clearOfNext: !next || b.right <= next.left || b.bottom <= next.top, overflow: document.documentElement.scrollWidth - innerWidth, inner: el.scrollWidth - el.clientWidth,
+            };
+          }, count);
+          const name = `${colorScheme}-${width}${collapsed ? '-collapsed' : ''}-${count.replace('+', 'plus')}`;
+          if (shots) {
+            const box = await bell.boundingBox();
+            await page.screenshot({ path: `${shots}/${name}.png`, clip: { x: Math.max(0, box.x - 60), y: Math.max(0, box.y - 20), width: 260, height: 76 } });
+          }
+          const ok = place.covered === 0 && place.above && place.right && place.near && !place.clipped.length && place.inWindow && place.clearOfNext && place.overflow === 0 && place.inner === 0;
+          if (!ok) wrong[name] = place;
+        }
+        await page.close();
+      });
+    }
+  }
+  assert.deepEqual(wrong, {});
+});
+
 async function switcherColumns(list) {
   await document.fonts.ready;
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
