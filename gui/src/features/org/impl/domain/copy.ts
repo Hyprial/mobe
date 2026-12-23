@@ -481,6 +481,11 @@ export const JOIN_FAILURES: Readonly<
     next: '请邀请人重新生成邀请链接',
     retry: false,
   },
+  INVITE_WITHDRAWN: {
+    reason: '这条邀请的设备批准已撤回',
+    next: '请让组织所有者重新生成邀请链接',
+    retry: false,
+  },
   INVITE_INVALID: {
     reason: '无法核对邀请，链接可能无效，也可能是账号或设备与原记录冲突。',
     next: '请核对账号并联系所有者。',
