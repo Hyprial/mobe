@@ -2,6 +2,17 @@
 # Reads wheel/<track>/SHA256SUMS.v2 first and falls back to SHA256SUMS only on
 # HTTP 404 (tracks not yet republished); any other HTTP or transport error fails
 # closed without touching SHA256SUMS.
+# Before running uv tool install --force, checks uv's actual mobe tool folder
+# (from `uv tool dir`, never a hardcoded `tools\mobe` name) for both running
+# processes referencing that folder (via ExecutablePath or CommandLine) and
+# exclusive-open tests on every .exe, .dll, and .pyd below it (read+write for
+# writable files, read only for ReadOnly files so unused read-only files do not
+# count as in use). If anything is in use, runs `mobe daemon stop --json` once
+# with a timeout and retests for a few seconds; if still in use or mobe fails
+# (including an already-damaged install), exits 1 before touching any installed
+# file, distinguishes whether the daemon was stopped, and distinguishes matched
+# processes (name and PID only, plus a stop command from the actual tool dir)
+# from file-only locks such as uv hard links held by another program.
 # Native wheels pin CPython 3.12 (`--python 3.12`).  A `cpython>=3.12` request
 # can resolve to a free-threaded 3.14t build, which rejects abi3 wheels; 3.12
 # has no free-threaded variant, so the module always gets a GIL interpreter.
@@ -101,6 +112,170 @@ try {
     if ($actual -ne $candidates[0].Hash) {
         throw "SHA-256 mismatch: $wheel (nothing installed)"
     }
+    $getToolDir = {
+        $dirOutput = @(& uv tool dir)
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot read uv tool dir' }
+        if ($dirOutput.Count -ne 1) { throw 'uv tool dir must return exactly one absolute path' }
+        $dirValue = [string]$dirOutput[0]
+        if ([string]::IsNullOrEmpty($dirValue) -or $dirValue -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') {
+            throw 'uv tool dir must return exactly one absolute path'
+        }
+        return $dirValue
+    }
+    $formatDirRegex = {
+        param([string]$dir)
+        $fullDir = ([IO.Path]::GetFullPath($dir)).TrimEnd('\', '/')
+        return (($fullDir -split '[\\/]') | ForEach-Object { [Regex]::Escape($_) }) -join '[\\/]'
+    }
+    $inspectMobeInUse = {
+        param([string]$dir)
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+            return [PSCustomObject]@{ InUse = $false; Processes = @(); FileLocked = $false }
+        }
+        $fullDir = ([IO.Path]::GetFullPath($dir)).TrimEnd('\', '/')
+        $dirPrefix = $fullDir + '\'
+        $dirRegex = & $formatDirRegex $dir
+        $cmdPattern = "$dirRegex(?:[\\/]|$)"
+        $processes = @()
+        try {
+            $processes = @(
+                Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+                    if ($_.ProcessId -eq $PID) { return $false }
+                    $exe = $_.ExecutablePath
+                    if ($exe -and ($exe -replace '/', '\').StartsWith($dirPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                        return $true
+                    }
+                    $cmdLine = $_.CommandLine
+                    if ($_.Name -in 'python.exe', 'pythonw.exe', 'mobe.exe' -and $cmdLine -and $cmdLine -imatch $cmdPattern) {
+                        return $true
+                    }
+                    return $false
+                } | ForEach-Object {
+                    [PSCustomObject]@{ Name = [string]$_.Name; ProcessId = [int]$_.ProcessId }
+                }
+            )
+        } catch {
+            $processes = @()
+        }
+        if ($processes.Count -gt 0) {
+            return [PSCustomObject]@{ InUse = $true; Processes = @($processes); FileLocked = $false }
+        }
+        try {
+            $files = @(
+                Get-ChildItem -LiteralPath $dir -Recurse -File -Force |
+                    Where-Object { $_.Extension -in '.exe', '.dll', '.pyd' }
+            )
+        } catch [System.UnauthorizedAccessException], [System.IO.IOException] {
+            return [PSCustomObject]@{ InUse = $true; Processes = @(); FileLocked = $true }
+        }
+        foreach ($file in $files) {
+            $stream = $null
+            try {
+                $access = if ($file.Attributes -band [IO.FileAttributes]::ReadOnly) {
+                    [IO.FileAccess]::Read
+                } else {
+                    [IO.FileAccess]::ReadWrite
+                }
+                $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, $access, [IO.FileShare]::None)
+            } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+                continue
+            } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+                return [PSCustomObject]@{ InUse = $true; Processes = @(); FileLocked = $true }
+            } finally {
+                if ($null -ne $stream) {
+                    $stream.Dispose()
+                }
+            }
+        }
+        return [PSCustomObject]@{ InUse = $false; Processes = @(); FileLocked = $false }
+    }
+    $stopMobeDaemon = {
+        param([string]$dir)
+        $mobeCmd = Join-Path $dir 'Scripts\mobe.exe'
+        if (-not (Test-Path -LiteralPath $mobeCmd -PathType Leaf)) {
+            $found = Get-Command mobe -ErrorAction SilentlyContinue
+            if (-not $found) {
+                return $false
+            }
+            $mobeCmd = $found.Source
+        }
+        $proc = $null
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            if ($mobeCmd -match '\.(?:cmd|bat)$') {
+                $psi.FileName = 'cmd.exe'
+                $psi.Arguments = '/c ""' + $mobeCmd + '" daemon stop --json"'
+            } else {
+                $psi.FileName = $mobeCmd
+                $psi.Arguments = 'daemon stop --json'
+            }
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if ($null -eq $proc) {
+                return $false
+            }
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(15000)) {
+                try { $proc.Kill() } catch {}
+                return $false
+            }
+            try { $null = $outTask.Wait(2000); $null = $errTask.Wait(2000) } catch {}
+            return ($proc.ExitCode -eq 0)
+        } catch {
+            return $false
+        } finally {
+            if ($null -ne $proc) {
+                $proc.Dispose()
+            }
+        }
+    }
+    $daemonStopped = $false
+    $stopSucceeded = $false
+    $existingToolDir = & $getToolDir
+    $existingMobeDir = Join-Path $existingToolDir 'mobe'
+    $inUseState = & $inspectMobeInUse $existingMobeDir
+    if ($inUseState.InUse) {
+        if (& $stopMobeDaemon $existingMobeDir) {
+            $stopSucceeded = $true
+            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                $inUseState = & $inspectMobeInUse $existingMobeDir
+                if (-not $inUseState.InUse) {
+                    $daemonStopped = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        if (-not $daemonStopped) {
+            $inUseState = & $inspectMobeInUse $existingMobeDir
+        }
+        if (-not $daemonStopped -and $inUseState.InUse) {
+            $lead = if ($stopSucceeded) {
+                'Installed files were not changed, but the mobe daemon was stopped.'
+            } elseif ($inUseState.Processes.Count -gt 0) {
+                'mobe is still running; nothing was changed.'
+            } else {
+                'A file in the mobe tool folder is in use; nothing was changed.'
+            }
+            $resume = if ($stopSucceeded) {
+                ' or run "mobe daemon start" to resume.'
+            } else {
+                '.'
+            }
+            if ($inUseState.Processes.Count -gt 0) {
+                $procList = (@($inUseState.Processes) | ForEach-Object { "$($_.Name) (PID $($_.ProcessId))" }) -join ', '
+                $mobeDirRegex = & $formatDirRegex $existingMobeDir
+                $escapedMatch = ("mobe\.cli|$mobeDirRegex(?:[\\/]|$)") -replace "'", "''"
+                $stopCmd = 'Get-CimInstance Win32_Process | Where-Object { $_.Name -in ''python.exe'',''pythonw.exe'',''mobe.exe'' -and ($_.ExecutablePath -match ''' + $escapedMatch + ''' -or $_.CommandLine -match ''' + $escapedMatch + ''') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
+                throw "$lead Still running: $procList. Close agents and the mobe window, run:`n  $stopCmd`nthen run the installer again$resume"
+            }
+            throw "$lead Another program may be using the same file. Restart the computer, do not start mobe first, and run the installer again$resume"
+        }
+    }
     Write-Output "Installing verified $wheel from track $track with uv tool install --force"
     if ($wheel -cmatch '-cp312-abi3-') {
         & uv tool install --force --python 3.12 $wheelPath
@@ -116,13 +291,7 @@ try {
     if ($installed -cne $version) {
         throw "Installed version mismatch: selected $version, installed $installed"
     }
-    $toolDirOutput = @(& uv tool dir)
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot read uv tool dir' }
-    if ($toolDirOutput.Count -ne 1) { throw 'uv tool dir must return exactly one absolute path' }
-    $toolDir = [string]$toolDirOutput[0]
-    if ([string]::IsNullOrEmpty($toolDir) -or $toolDir -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') {
-        throw 'uv tool dir must return exactly one absolute path'
-    }
+    $toolDir = & $getToolDir
     $toolPython = Join-Path $toolDir 'mobe/Scripts/python.exe'
     if (-not (Test-Path -LiteralPath $toolPython -PathType Leaf)) {
         throw "Missing tool interpreter: $toolPython"
@@ -144,6 +313,9 @@ try {
     Move-Item -LiteralPath $receiptTemp -Destination $receiptPath -Force
     Write-Output "Installed mobe $installed"
     Write-Output "Receipt: $receiptPath"
+    if ($daemonStopped) {
+        Write-Output 'The running mobe daemon was stopped before updating. Start it again with: mobe daemon start'
+    }
     Write-Output 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.'
     Write-Output 'Next: run "mobe init", then "mobe login".'
 } catch {
