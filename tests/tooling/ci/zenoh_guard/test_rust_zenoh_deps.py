@@ -141,6 +141,21 @@ def test_successful_cargo_metadata_uses_workspace_members_only() -> None:
     assert packages[0]["dependencies"][0]["req"] == "=1.9.0"
 
 
+def test_gate_wires_all_three_checks_into_the_static_job() -> None:
+    workflow = (ROOT / ".github/workflows/gate.yml").read_text(encoding="utf-8")
+    static = workflow.split("\n  pytest:\n", 1)[0]
+    for command in (
+        "gen_transport_families.py --check",
+        "check_no_python_zenoh.py",
+        "check_rust_zenoh_deps.py",
+    ):
+        assert command in static
+    assert static.index("check_windows_portability") < static.index("gen_transport_families.py --check")
+    assert static.index("gen_transport_families.py --check") < static.index("Install the locked environment")
+    assert 'check_no_python_zenoh.py \\\n            --base-ref "${ZENOH_BASE_SHA}"' in static
+    assert "github.event.pull_request.base.sha || github.event.before" in static
+
+
 def test_restricted_visibility_is_not_public_api() -> None:
     restricted = (
         "pub(crate) fn sample(sample: zenoh::sample::Sample) {}\n"
