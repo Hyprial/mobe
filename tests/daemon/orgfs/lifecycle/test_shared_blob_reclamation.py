@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import outcome_kind
-from tests.daemon.orgfs.runtime_state.support import Peers, eventually, pending_reclaims, reclaim_until
+from tests.daemon.orgfs.runtime_state.support import Peers, eventually, pending_reclaims, reclaim_until, reopen_and_reclaim
 
 
 PAYLOAD = b"\x00shared file"
@@ -460,9 +460,7 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
             assert not runtime.blobs.references(space, digest)
             assert pending_reclaims(runtime.blobs) == (digest,)
         assert path.exists() is (stop != "directory-fsync")
-    resumed = local.reopen()
-    reclaim_until(resumed, lambda: not path.exists())
-    assert pending_reclaims(resumed.blobs) == ()
+    resumed = reopen_and_reclaim(local, path)
     assert not resumed._intent_path(space).exists()
 
 
@@ -563,7 +561,8 @@ def test_reclaim_does_not_unlink_after_queued_work_is_cancelled(peers, monkeypat
     monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 0.2)
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
         patch.setattr(authority, "_execute_reclaim", pause_before_unlink)
-        attempt = pool.submit(reclaim_until, runtime, entered.is_set)
+        attempt = pool.submit(reclaim_until, runtime, entered.is_set, timeout=4)
+        attempt.add_done_callback(lambda _: entered.set())
         try:
             assert entered.wait(5)
             attempt.result(timeout=2)

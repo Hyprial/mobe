@@ -14,6 +14,9 @@
 # - ``pending_reclaims`` reads the pending list again only while the read
 #   answers None (busy lane or a list slower than its 50 ms read); the first
 #   real answer is returned as it is, so a wrong list still fails at once.
+# - ``reopen_and_reclaim`` proves that the start of a reopened runtime made
+#   its own reclaim attempt (finished, or logged a deferral after the old
+#   runtime closed) before it waits for the bytes and the pending row.
 """In-process network helpers for the state runtime tests."""
 
 from __future__ import annotations
@@ -245,6 +248,20 @@ def pending_reclaims(blobs: Any, *, timeout: float = 5.0) -> tuple[str, ...]:
         time.sleep(0.02)
 
 
+def reopen_and_reclaim(peer: Peer, path: Path) -> OrgFsRuntime:
+    """Reopen ``peer``, require the start's own reclaim attempt, then wait until ``path`` and its row are gone."""
+
+    peer.close()
+    mark = len(peer.events.seen)
+    runtime = peer.open()
+    done = not path.exists() and pending_reclaims(runtime.blobs) == ()
+    deferred = any(event == "orgfs.blob.reclaim-deferred" for event, _fields in peer.events.seen[mark:])
+    if not (done or deferred):
+        raise AssertionError("the reopened runtime's start neither finished the pending reclaim nor logged a deferral")
+    reclaim_until(runtime, lambda: not path.exists() and pending_reclaims(runtime.blobs) == ())
+    return runtime
+
+
 def text(fs: Any, space_id: str, ref: str) -> str:
     return fs.read_text(space_id, ref)[0]
 
@@ -273,6 +290,7 @@ __all__ = [
     "json_bytes",
     "pending_reclaims",
     "reclaim_until",
+    "reopen_and_reclaim",
     "snapshot",
     "text",
     "tree",
