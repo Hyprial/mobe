@@ -102,7 +102,12 @@ from mobe.kernel import (
 
 from . import identity
 from .supervisor import SupervisorCommands
-from .templates import ServiceTemplates, same_daemon_target
+from .templates import (
+    ServiceTemplates,
+    resolve_install_uv_path,
+    same_daemon_target,
+    templates_match_ignoring_uv,
+)
 from .types import (
     ServiceCommandError,
     ServiceCommandRunner,
@@ -332,14 +337,10 @@ class ServiceManager(SupervisorCommands):
             and ownership_reason is None
         )
         expected = self._rendered_or_none()
-        without_uv = self._rendered_without_uv()
         template_matches = (
             existing is not None
             and expected is not None
-            and (
-                existing == expected
-                or (without_uv is not None and existing == without_uv)
-            )
+            and templates_match_ignoring_uv(self.platform, existing, expected)
         )
         if not base.installed:
             supervision: SupervisionState = "lost" if base.loaded else "unsupervised"
@@ -652,20 +653,16 @@ class ServiceManager(SupervisorCommands):
             raise ServiceOwnershipError(
                 f"refusing to replace foreign service file {self.unit_path}"
             )
+        effective_uv = resolve_install_uv_path(
+            self.platform, self.config.uv_path, existing
+        )
         rendered = self._rendered_for_install(
-            self._rendered(), existing, preserve_existing=preserve_existing
+            self._render_config(replace(self.config, uv_path=effective_uv)),
+            existing,
+            preserve_existing=preserve_existing,
         )
         if preserve_existing and existing is not None:
-            without_uv = self._rendered_without_uv()
-            if (
-                without_uv is not None
-                and self._rendered_for_install(
-                    without_uv, existing, preserve_existing=True
-                )
-                == existing
-            ):
-                rendered = existing
-            elif (
+            if templates_match_ignoring_uv(self.platform, existing, rendered) or (
                 before.loaded
                 and before.running
                 and same_daemon_target(self.platform, existing, rendered)
@@ -801,14 +798,6 @@ class ServiceManager(SupervisorCommands):
 
     def _rendered(self) -> str:
         return self._render_config(self.config)
-
-    def _rendered_without_uv(self) -> str | None:
-        if self.config.uv_path is None:
-            return None
-        try:
-            return self._render_config(replace(self.config, uv_path=None))
-        except ServiceUnitPathError:
-            return None
 
     def _rendered_or_none(self) -> str | None:
         """The unit this config would write, or ``None`` when it cannot be written.

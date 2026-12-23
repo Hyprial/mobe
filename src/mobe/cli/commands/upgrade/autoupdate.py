@@ -97,7 +97,12 @@ def autoupdate_status(
         }
 
     def operation() -> CliResult:
-        return CliResult(collect(), render=_render_autoupdate_status)
+        return CliResult(
+            collect(),
+            render=lambda data: _render_autoupdate_status(
+                data, service_installed=_daemon_service_installed()
+            ),
+        )
 
     services.runtime.execute(operation, json_output=json_output, ensure_daemon=False)
 
@@ -209,7 +214,20 @@ def _local_minute(value: object) -> str:
     return moment.strftime("%Y-%m-%d %H:%M")
 
 
-def _render_autoupdate_status(status: JsonObject) -> str:
+def _daemon_service_installed() -> bool:
+    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        return False
+    try:
+        from mobe.cli.commands.daemon.service import _service_manager
+
+        return _service_manager().unit_path.is_file()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _render_autoupdate_status(
+    status: JsonObject, *, service_installed: bool = False
+) -> str:
     """``mobe daemon upgrade status`` for a person: what is on, when it runs, what
     it last did, and the one command that acts on it.
 
@@ -262,7 +280,7 @@ def _render_autoupdate_status(status: JsonObject) -> str:
         if last.get("ok") is not True:
             code = f"{last['code']}: " if last.get("code") else ""
             lines.append(f"  last run     {when}  failed: {code}{last.get('error', 'no detail')}")
-            if last.get("code") == "UPGRADE_UV_NOT_FOUND":
+            if service_installed and last.get("code") == "UPGRADE_UV_NOT_FOUND":
                 lines.append("               uv was not found; run: mobe daemon service install --yes")
         elif last.get("skipped"):
             lines.append(f"  last run     {when}  skipped: {last.get('skipReason', 'no reason recorded')}")

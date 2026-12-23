@@ -378,6 +378,8 @@ def test_human_status_on_the_platform_path_is_the_summary_not_a_dict(
 def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    import sys
+
     _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
     last_run = {
@@ -389,13 +391,20 @@ def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     (tmp_path / "state" / "autoupdate-last.json").write_text(
         json.dumps(last_run), encoding="utf-8"
     )
-
-    human = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
-    assert human.exit_code == 0, human.output
-    assert "failed: UPGRADE_UV_NOT_FOUND:" in human.output
     hint_line = "               uv was not found; run: mobe daemon service install --yes"
-    assert hint_line in human.output.splitlines()
+
+    monkeypatch.setattr(_cli_owner_1, "_daemon_service_installed", lambda: True)
+    human_installed = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert human_installed.exit_code == 0, human_installed.output
+    assert "failed: UPGRADE_UV_NOT_FOUND:" in human_installed.output
+    assert hint_line in human_installed.output.splitlines()
     assert len(hint_line) <= 80
+
+    monkeypatch.setattr(_cli_owner_1, "_daemon_service_installed", lambda: False)
+    human_unsupervised = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert human_unsupervised.exit_code == 0, human_unsupervised.output
+    assert "failed: UPGRADE_UV_NOT_FOUND:" in human_unsupervised.output
+    assert "mobe daemon service install" not in human_unsupervised.output
 
     as_json = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
     assert as_json.exit_code == 0, as_json.output
@@ -403,6 +412,10 @@ def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     assert payload["lastRun"]["ok"] is False
     assert payload["lastRun"]["code"] == "UPGRADE_UV_NOT_FOUND"
     assert "uv was not found" in payload["lastRun"]["error"]
+
+    monkeypatch.undo()
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert _cli_owner_1._daemon_service_installed() is False
 
 
 def test_scheduled_autoupdate_run_uses_recorded_uv_or_records_uv_not_found(

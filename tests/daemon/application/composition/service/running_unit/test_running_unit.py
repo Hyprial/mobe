@@ -304,3 +304,105 @@ def test_existing_service_without_uv_path_is_not_rewritten_only_for_uv_path(
     explicit = with_uv.install(preserve_existing=False)
     assert explicit.changed is True
     assert "/opt/custom/bin/uv" in with_uv.unit_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("platform", ["launchd", "systemd"])
+def test_recorded_uv_path_survives_missing_or_different_uv_and_updates_on_reinstall(
+    tmp_path: Path, platform: str
+) -> None:
+    uv_a = tmp_path / "uv-a" / "uv"
+    uv_b = tmp_path / "uv-b" / "uv"
+    for candidate in (uv_a, uv_b):
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text("#!/bin/sh\n", encoding="utf-8")
+        candidate.chmod(0o755)
+
+    def make_mgr(sup: Supervisor, uv_path: str | None) -> ServiceManager:
+        mgr = ServiceManager(
+            ServiceConfig(
+                executable=Path("/opt/mobe/bin/mobe"),
+                home=tmp_path,
+                mobe_home=tmp_path / ".mobe",
+                state_dir=tmp_path / "state",
+                proxy_env={},
+                uv_path=uv_path,
+            ),
+            platform=platform,  # type: ignore[arg-type]
+            service_home=tmp_path,
+            runner=sup,
+            uid=501,
+            username="tester",
+            sleep=lambda _seconds: None,
+        )
+        sup.unit_path = mgr.unit_path
+        return mgr
+
+    supervisor = Supervisor(platform)
+    make_mgr(supervisor, str(uv_a)).install(preserve_existing=False)
+    unit_with_a = supervisor.unit_path.read_bytes()
+    assert str(uv_a) in unit_with_a.decode("utf-8")
+
+    for alt_uv in (None, str(uv_b)):
+        mgr = make_mgr(supervisor, alt_uv)
+        inspected = mgr.inspect(serving_pid=supervisor.pid)
+        assert inspected.template_matches is True
+        assert inspected.supervision == "supervised"
+
+        starts_before = supervisor.starts
+        assert mgr.install(preserve_existing=True).changed is False
+        assert mgr.unit_path.read_bytes() == unit_with_a
+        assert supervisor.starts == starts_before
+
+        reconciled = mgr.reconcile(lambda: supervisor.pid, stop_stray=lambda _pid: None)
+        assert reconciled.template_matches is True
+        assert mgr.unit_path.read_bytes() == unit_with_a
+        assert supervisor.starts == starts_before
+
+        supervisor.loaded = False
+        mgr.install(preserve_existing=True)
+        assert mgr.unit_path.read_bytes() == unit_with_a
+
+    mgr_b = make_mgr(supervisor, str(uv_b))
+    updated = mgr_b.install(preserve_existing=False)
+    assert updated.changed is True
+    unit_with_b = mgr_b.unit_path.read_text(encoding="utf-8")
+    assert str(uv_b) in unit_with_b
+    assert str(uv_a) not in unit_with_b
+
+    mgr_none = make_mgr(supervisor, None)
+    kept_on_reinstall = mgr_none.install(preserve_existing=False)
+    assert kept_on_reinstall.changed is False
+    assert mgr_none.unit_path.read_text(encoding="utf-8") == unit_with_b
+
+    uv_b.unlink()
+    dropped_gone = mgr_none.install(preserve_existing=False)
+    assert dropped_gone.changed is True
+    assert "MOBE_SERVICE_UV_PATH" not in mgr_none.unit_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("platform", ["launchd", "systemd"])
+def test_unrepresentable_uv_path_is_skipped_without_failing_install(
+    tmp_path: Path, platform: str
+) -> None:
+    supervisor = Supervisor(platform)
+    manager = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+            proxy_env={},
+            uv_path="/bad/path\nwith-newline/uv",
+        ),
+        platform=platform,  # type: ignore[arg-type]
+        service_home=tmp_path,
+        runner=supervisor,
+        uid=501,
+        username="tester",
+        sleep=lambda _seconds: None,
+    )
+    supervisor.unit_path = manager.unit_path
+
+    installed = manager.install(preserve_existing=False)
+    assert installed.changed is True
+    assert "MOBE_SERVICE_UV_PATH" not in manager.unit_path.read_text(encoding="utf-8")
