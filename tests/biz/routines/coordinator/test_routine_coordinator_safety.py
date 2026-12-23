@@ -10,7 +10,7 @@ import pytest
 from mobe.kernel import ipc_errors
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.composition.cells.member_rows.rows import CellReconcileStartBarrier
-from mobe.core.domain.pac.routine.execution.service import RoutineFacade, RoutineService
+from mobe.core.domain.pac.routine.execution.service import RoutineFacade, RoutineService, RoutineServiceError
 from mobe.core.domain.pac.routine.storage.store import RoutineRow, RoutineSnapshot
 from mobe.core.domain.pac.routine.templates import render_template
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine
@@ -110,6 +110,108 @@ def test_corrupt_projection_is_explicit_instead_of_aborting_the_read() -> None:
     assert projection["readable"] is False
     assert "canonical agent URI" in str(projection["schemaError"])
     assert projection["produces"] == "not-an-agent"
+
+
+class _Pac:
+    """The two calls a reserve, a pause and a resume need from PAC."""
+
+    def rearm_boundary(self, *, routine_name: str) -> int:
+        return 0
+
+    def status(self, *, graph_id: str) -> dict[str, object]:
+        return {"state": "running"}
+
+
+def _reserved_service(tmp_path) -> RoutineService:
+    return RoutineService(
+        pac=_Pac(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+
+
+_SELFDRIVE = dict(
+    owner="agent:test:isolated:coordinator", escalate_to="user:test",
+    tier_launches=TIER_LAUNCHES,
+)
+
+
+def test_reserve_refuses_a_registration_the_caller_did_not_confirm(tmp_path) -> None:
+    """A removal is reserved for the registration the caller confirmed, or not at all."""
+    service = _reserved_service(tmp_path)
+    text = render_template("selfdrive", **_SELFDRIVE)
+    try:
+        service.add(yaml_text=text, owner="user:test")
+        confirmed = service.status(name="selfdrive")["registrationId"]
+        service.remove(name="selfdrive")
+        service.add(yaml_text=text, owner="user:test")
+        replacement = service.status(name="selfdrive")["registrationId"]
+        assert replacement != confirmed
+
+        with pytest.raises(RoutineServiceError) as refused:
+            service.reserve_remove(
+                name="selfdrive", reservation_id="remove-1",
+                expected_registration_id=confirmed,
+            )
+        assert refused.value.code == "ROUTINE_COORDINATOR_CONFLICT"
+        assert service._projection.removal_reservation("selfdrive") is None
+        with pytest.raises(RoutineServiceError) as not_reserved:
+            service.remove(name="selfdrive", reservation_id="remove-1")
+        assert not_reserved.value.code == "ROUTINE_COORDINATOR_CONFLICT"
+
+        reserved = service.reserve_remove(
+            name="selfdrive", reservation_id="remove-2",
+            expected_registration_id=replacement,
+        )
+        assert reserved["registrationId"] == replacement
+        reservation = service._projection.removal_reservation("selfdrive")
+        assert reservation is not None and reservation.registration_id == replacement
+    finally:
+        service.close()
+
+
+def test_reserved_row_cannot_be_replaced_before_the_delete(tmp_path) -> None:
+    """Between reserve and delete no path puts another task of the same name in the row."""
+    service = _reserved_service(tmp_path)
+    text = render_template("selfdrive", **_SELFDRIVE)
+    try:
+        service.add(yaml_text=text, owner="user:test", enabled=True)
+        confirmed = service.status(name="selfdrive")["registrationId"]
+        service.reserve_remove(
+            name="selfdrive", reservation_id="remove-1", expected_registration_id=confirmed,
+        )
+
+        def still_confirmed() -> bool:
+            reservation = service._projection.removal_reservation("selfdrive")
+            return (
+                service.status(name="selfdrive")["registrationId"] == confirmed
+                and reservation is not None
+                and reservation.reservation_id == "remove-1"
+                and reservation.registration_id == confirmed
+            )
+
+        answers: dict[str, str] = {}
+        for label, attempt in (
+            ("add", lambda: service.add(yaml_text=text, owner="user:test", enabled=True)),
+            ("set", lambda: service.set(name="selfdrive", yaml_text=text)),
+            ("resume", lambda: service.resume(name="selfdrive")),
+            ("pause", lambda: service.pause(name="selfdrive")),
+            ("remove", lambda: service.remove(name="selfdrive")),
+        ):
+            try:
+                attempt()
+            except RoutineServiceError as refused:
+                answers[label] = refused.code
+            else:
+                answers[label] = "accepted"
+            assert still_confirmed(), f"{label} ({answers[label]}) replaced the reserved row"
+
+        assert answers["add"] == "ROUTINE_EXISTS"
+        assert answers["set"] == "ROUTINE_BUSY"
+        assert answers["remove"] == "ROUTINE_BUSY"
+        assert service.remove(name="selfdrive", reservation_id="remove-1")["removed"] is True
+        assert service.list() == {"routines": []}
+    finally:
+        service.close()
 
 
 def test_invalid_stored_routine_is_visible_removable_and_does_not_hide_siblings(

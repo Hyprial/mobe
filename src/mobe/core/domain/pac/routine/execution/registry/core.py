@@ -261,6 +261,15 @@ class _RegistryCore:
             )
             return
         existing = self._store.removal_reservation(command.name)
+        if command.expected_registration_id is not None and (
+            row.registration_id != command.expected_registration_id
+        ):
+            self._reject(
+                command.correlation_id,
+                "ROUTINE_COORDINATOR_CONFLICT",
+                f"routine {command.name!r} is no longer the confirmed registration",
+            )
+            return
         if (
             existing is not None
             and existing.reservation_id == command.reservation_id
