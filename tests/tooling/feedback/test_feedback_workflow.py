@@ -59,11 +59,13 @@ class Workflow(unittest.TestCase):
         with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
                 patch.object(sync, 'main') as github_plan, patch.object(runner.phase3, 'reconcile') as phase_plan, \
                 patch.object(runner.check_consistency, 'audit') as audit:
+            phase_plan.side_effect = lambda api, *, capture, **options: capture('phase snapshot')
             runner.run('sync', env)
         cloud.assert_called_once_with(check=False)
         github_plan.assert_called_once_with(cloud.return_value, check=False, phase3=True)
-        phase_plan.assert_called_once_with(phase_cloud.return_value, check=False, allow_creates=False)
-        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True, started_at=ANY)
+        phase_plan.assert_called_once_with(phase_cloud.return_value, check=False, allow_creates=False, capture=ANY)
+        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True,
+                                      legacy=github_plan.return_value, planned='phase snapshot')
 
     def test_check_runs_both_read_only_plans_without_writes_enabled(self):
         with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
@@ -72,8 +74,9 @@ class Workflow(unittest.TestCase):
             runner.run('check', {'PHASE3_PUBLIC_CREATES': 'true'})
         cloud.assert_called_once_with(check=True)
         github_plan.assert_called_once_with(cloud.return_value, check=True, phase3=True)
-        phase_plan.assert_called_once_with(phase_cloud.return_value, check=True, allow_creates=True)
-        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=False, started_at=ANY)
+        phase_plan.assert_called_once_with(phase_cloud.return_value, check=True, allow_creates=True, capture=ANY)
+        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=False,
+                                      legacy=github_plan.return_value, planned=None)
 
 
 class PrivateReview(unittest.TestCase):
