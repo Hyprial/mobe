@@ -1,3 +1,7 @@
+// A new session always receives the current peer mapping, including an empty
+// one: an explicit empty mapping is a decision the new session must honour.
+// The diagnostics hub already holds the same mapping, so this forwarding
+// cannot produce a remap event, and no sink runs under the owner lock.
 use std::mem;
 use std::sync::Arc;
 
@@ -15,9 +19,7 @@ impl Inner {
         if let Some(sink) = sink {
             session.set_event_sink(sink);
         }
-        if !self.endpoint_peers.is_empty() {
-            session.set_endpoint_peers(self.endpoint_peers.clone());
-        }
+        session.set_endpoint_peers(self.endpoint_peers.clone());
         for declaration in &mut self.declarations {
             if let Some(mut registration) = declaration.registration.take() {
                 registration.disarm();

@@ -141,6 +141,24 @@ pub enum TransportEvent {
         elapsed_seconds: f64,
         threshold_seconds: f64,
     },
+    /// One diagnostic event with the fields the Python transport reports.
+    ///
+    /// ``name`` is the Python event name, for instance ``zenoh.link.event``.
+    /// The unit variants above stay what the recovery bookkeeping counts;
+    /// this variant is what a sink receives when an event carries fields.
+    Diagnostic {
+        name: &'static str,
+        fields: Vec<(&'static str, DiagnosticValue)>,
+    },
+}
+
+/// One field of a diagnostic event: text, a count or port, or Python's None.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiagnosticValue {
+    Text(String),
+    Strings(Vec<String>),
+    Integer(i64),
+    Missing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,7 +251,13 @@ impl Transport {
         config.validate()?;
         let drops = Arc::new(session::CallbackDrops::default());
         factory.share_drops(Arc::clone(&drops));
-        let owner = recovery::SessionOwner::with_factory(config.clone(), Arc::clone(&factory))?;
+        let diagnostics = diagnostics::DiagnosticHub::new();
+        factory.share_diagnostics(Arc::clone(&diagnostics));
+        let owner = recovery::SessionOwner::with_factory_and_diagnostics(
+            config.clone(),
+            Arc::clone(&factory),
+            diagnostics,
+        )?;
         Ok(Self {
             initial_config: config,
             factory,
@@ -253,6 +277,9 @@ impl Transport {
         }
         let result = self.owner.close(deadline);
         if result.is_ok() {
+            self.owner
+                .diagnostics()
+                .stop(Instant::now() + Duration::from_millis(100));
             self.closed.store(true, Ordering::Release);
         }
         result
@@ -446,6 +473,11 @@ impl Transport {
 
     pub fn set_event_sink(&self, sink: EventSink) {
         self.owner.set_event_sink(sink);
+    }
+
+    /// Install a logging-only sink that must not consume the initial opened.
+    pub fn set_log_sink(&self, sink: EventSink) {
+        self.owner.set_log_sink(sink);
     }
 
     pub fn event_count(&self, event: TransportEvent) -> usize {

@@ -208,7 +208,7 @@ impl Transport {
             Arc::new(mobe_transport::session::ZenohSessionFactory::default()),
         )
         .map_err(to_py_err)?;
-        inner.set_event_sink(binding_event_sink(None));
+        inner.set_log_sink(binding_event_sink(None));
         Ok(Self {
             inner: Arc::new(inner),
         })
@@ -499,7 +499,9 @@ impl Transport {
             dict.set_item("recoveryAttempts", health.recovery_attempts)?;
             dict.set_item("recoveryLastError", health.recovery_last_error)?;
             dict.set_item("generation", health.generation)?;
-            dict.set_item("counters", link_counters_dict(py, health.counters)?)?;
+            let counters = PyDict::new(py);
+            counters.set_item("zenoh_link_delete", health.counters.zenoh_link_delete)?;
+            dict.set_item("counters", counters)?;
             Ok(dict.into_any().unbind())
         })
     }
@@ -592,6 +594,29 @@ fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
         let _ = Python::attach(|py| -> PyResult<()> {
             let name = event_name(&event);
             let fields = PyDict::new(py);
+            if let TransportEvent::Diagnostic {
+                fields: diagnostic_fields,
+                ..
+            } = &event
+            {
+                for (key, value) in diagnostic_fields {
+                    match value {
+                        mobe_transport::DiagnosticValue::Text(text) => {
+                            fields.set_item(*key, text)?
+                        }
+                        mobe_transport::DiagnosticValue::Strings(items) => {
+                            fields.set_item(*key, items)?
+                        }
+                        mobe_transport::DiagnosticValue::Integer(number) => {
+                            fields.set_item(*key, number)?
+                        }
+                        mobe_transport::DiagnosticValue::Missing => {
+                            fields.set_item(*key, py.None())?
+                        }
+                    }
+                }
+                log_diagnostic(py, name, &fields);
+            }
             if let TransportEvent::PutSlow {
                 key,
                 elapsed_seconds,
@@ -685,7 +710,72 @@ fn event_name(event: &TransportEvent) -> &'static str {
         TransportEvent::QueryableRetireFailed => "zenoh.queryable.retire_failed",
         TransportEvent::LockWaitExceeded => "zenoh.lock.wait_exceeded",
         TransportEvent::PutSlow { .. } => "zenoh.put.slow",
+        TransportEvent::Diagnostic { name, .. } => name,
     }
+}
+
+/// Log a diagnostic event the way the Python transport logs it, then let the
+/// sink see the same fields. Logging must never break event delivery.
+fn log_diagnostic(py: Python<'_>, name: &str, fields: &Bound<'_, PyDict>) {
+    let text = |key: &str| -> String {
+        fields
+            .get_item(key)
+            .ok()
+            .flatten()
+            .and_then(|value| value.str().ok().map(|text| text.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    };
+    let message = match name {
+        "zenoh.session.opened" => format!(
+            "zenoh.session.opened zid={} listen={} connect={}",
+            text("zid"),
+            text("listen"),
+            text("connect")
+        ),
+        "zenoh.session.closed" => format!(
+            "zenoh.session.closed zid={} reason={}",
+            text("zid"),
+            text("reason")
+        ),
+        "zenoh.session.rebuilt" => format!(
+            "zenoh.session.rebuilt zid={} listen={} connect={}",
+            text("zid"),
+            text("listen"),
+            text("connect")
+        ),
+        "zenoh.link.event" | "zenoh.transport.event" => format!(
+            "{name} kind={} zid={} src={} dst={}",
+            text("kind"),
+            text("zid"),
+            text("src"),
+            text("dst")
+        ),
+        "zenoh.forwarding.map_peer_remap" => format!(
+            "zenoh.forwarding.map_peer_remap peer={} previous={} current={} count={}",
+            text("peerNode"),
+            text("previousEndpoint"),
+            text("currentEndpoint"),
+            text("mapPeerRemapCount")
+        ),
+        "zenoh.diagnostic.dropped" => {
+            format!("zenoh.diagnostic.dropped count={}", text("count"))
+        }
+        "zenoh.diagnostic.unavailable" => format!(
+            "zenoh.diagnostic.unavailable reason={} error={}",
+            text("reason"),
+            text("error")
+        ),
+        _ => return,
+    };
+    let logged = (|| -> PyResult<()> {
+        let extra = fields.copy()?;
+        extra.set_item("event", name)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("extra", extra)?;
+        transport_logger(py)?.call_method("info", (message,), Some(&kwargs))?;
+        Ok(())
+    })();
+    let _ = logged;
 }
 
 fn to_py_err(error: TransportError) -> PyErr {

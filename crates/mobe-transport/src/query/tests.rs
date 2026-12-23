@@ -32,6 +32,9 @@ fn open_session() -> ZenohSession {
         ),
         link_counters: Mutex::new(crate::LinkCounters::default()),
         native_close: Mutex::new(crate::session::NativeClose::Ready),
+        diagnostics: None,
+        closing: crate::diagnostics::zenoh::close_reason(),
+        listeners: None,
     }
 }
 

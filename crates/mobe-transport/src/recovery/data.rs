@@ -227,7 +227,7 @@ impl SessionOwner {
                 return;
             }
         };
-        let _ = self.install_session(session, config, TransportEvent::SessionReopened, generation);
+        let _ = self.install_session(session, config, TransportEvent::SessionReopened, generation, None);
     }
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {

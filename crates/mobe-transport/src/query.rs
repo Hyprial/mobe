@@ -474,9 +474,24 @@ impl Session for ZenohSession {
         self.events.set_sink(sink);
     }
 
-    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
+    fn set_endpoint_peers(&self, peers: Vec<(String, String)>) {
+        if let Some(hub) = self.diagnostics.as_ref() {
+            hub.set_endpoint_peers(peers);
+        }
+    }
+
+    fn mark_closing(&self, reason: &str) {
+        crate::diagnostics::zenoh::mark_closing(&self.closing, reason);
+    }
+
+    fn zid(&self) -> Option<String> {
+        Some(crate::diagnostics::zenoh::zid(&self.session))
+    }
 
     fn link_diagnostic_counters(&self) -> crate::LinkCounters {
+        if let Some(hub) = self.diagnostics.as_ref() {
+            return hub.counters();
+        }
         self.link_counters
             .lock()
             .map(|counters| counters.clone())

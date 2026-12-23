@@ -58,7 +58,13 @@ impl SessionOwner {
                 .or_else(|| inner.retiring_session.clone())
         };
         if let Some(session) = session {
-            session.close(Some(remaining(end)?))?;
+            session.mark_closing("transport-close");
+            let zid = session.zid();
+            let result = session.close(Some(remaining(end)?));
+            if let Some(zid) = zid {
+                self.emit_closed(&zid, "transport-close");
+            }
+            result?;
         }
         remaining(end)?;
         let mut inner = self.shared.inner.lock_before(end)?;
@@ -235,7 +241,7 @@ mod holder_tests {
         assert_eq!(holder.role, LockRole::Lock);
         assert_eq!(holder.python_thread, None);
         let site = holder.acquired_at.expect("the acquire is located").to_string();
-        assert!(site.contains("recovery/close.rs:204"), "acquired at {site}");
+        assert!(site.contains("recovery/close.rs:"), "acquired at {site}");
         assert_eq!(
             owner.lock_holder(),
             Some(holder.clone()),

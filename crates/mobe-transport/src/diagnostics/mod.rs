@@ -1,6 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
+mod hub;
+pub(crate) mod zenoh;
+
+pub use hub::DiagnosticHub;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LinkIdentity {
     pub zid: String,
@@ -232,5 +237,34 @@ impl LinkDiagnostics {
 }
 
 fn locator_port(locator: &str) -> Option<u16> {
-    locator.rsplit(':').next()?.parse().ok()
+    let address = locator
+        .split_once('/')
+        .map(|(_, rest)| rest)
+        .unwrap_or_default()
+        .split('?')
+        .next()
+        .unwrap_or_default();
+    let (host, port) = address.rsplit_once(':')?;
+    if host.is_empty() || port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    port.parse().ok()
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::locator_port;
+
+    #[test]
+    fn the_locator_grammar_matches_the_python_transport() {
+        assert_eq!(locator_port("tcp/127.0.0.1:7447"), Some(7447));
+        assert_eq!(locator_port("tcp/127.0.0.1:7447?timeout=1"), Some(7447));
+        assert_eq!(locator_port("tls/host.example:7447"), Some(7447));
+        assert_eq!(locator_port("tcp/127.0.0.1"), None);
+        assert_eq!(locator_port("tcp/127.0.0.1:notaport"), None);
+        assert_eq!(locator_port("tcp/:7447"), None);
+        assert_eq!(locator_port("tcp/127.0.0.1:"), None);
+        assert_eq!(locator_port("unixsock-stream//run/zenoh.sock"), None);
+        assert_eq!(locator_port(""), None);
+    }
 }

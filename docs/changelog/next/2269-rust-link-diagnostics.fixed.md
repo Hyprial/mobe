@@ -1,0 +1,1 @@
+- Rust Zenoh transport 的链路诊断接到真实会话：对端断开会增加 `zenoh_link_delete` 并发出带端点、对端标识、原因与存活时长的 `zenoh.link.event`，同时发出 `zenoh.transport.event`；端点换对端会发出 `zenoh.forwarding.map_peer_remap` 并计数，计数在会话重建后保留。`zenoh.session.opened/closed/rebuilt` 现在带齐字段，首次打开的事件在设置事件接收器后恰好送达一次；事件由独立线程投递，慢接收器不会拖住关闭（#2269）。

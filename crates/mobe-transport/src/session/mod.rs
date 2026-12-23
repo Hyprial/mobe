@@ -83,6 +83,14 @@ pub trait Session: Send + Sync {
 
     fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
 
+    /// Record why this session is being closed, for link DELETEs that arrive
+    /// afterwards. Called before the native close starts.
+    fn mark_closing(&self, _reason: &str) {}
+
+    fn zid(&self) -> Option<String> {
+        None
+    }
+
     fn link_diagnostic_counters(&self) -> crate::LinkCounters {
         crate::LinkCounters::default()
     }
@@ -212,6 +220,11 @@ pub trait SessionFactory: Send + Sync {
     /// factory, before the first session is opened. A factory that does not
     /// implement it opens sessions that each count their own drops.
     fn share_drops(&self, _drops: Arc<CallbackDrops>) {}
+
+    /// Hand every session this factory opens the transport's diagnostics hub.
+    /// Called once by the transport that owns the factory, before the first
+    /// session is opened; without it a session reports no link diagnostics.
+    fn share_diagnostics(&self, _diagnostics: Arc<crate::diagnostics::DiagnosticHub>) {}
 }
 
 pub struct Registration {
@@ -251,6 +264,7 @@ impl Drop for Registration {
 #[derive(Default)]
 pub struct ZenohSessionFactory {
     drops: Mutex<Option<Arc<CallbackDrops>>>,
+    diagnostics: Mutex<Option<Arc<crate::diagnostics::DiagnosticHub>>>,
 }
 
 impl SessionFactory for ZenohSessionFactory {
@@ -273,6 +287,15 @@ impl SessionFactory for ZenohSessionFactory {
             config.callback_queue_capacity,
         )?);
         let query_pool = Arc::new(crate::query::QueryPool::new(config.query_queue_capacity)?);
+        let diagnostics = self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let closing = crate::diagnostics::zenoh::close_reason();
+        let listeners = diagnostics
+            .as_ref()
+            .map(|hub| crate::diagnostics::zenoh::declare(&session, hub, Arc::clone(&closing)));
         Ok(Arc::new(ZenohSession {
             session,
             drops,
@@ -281,6 +304,9 @@ impl SessionFactory for ZenohSessionFactory {
             query_pool,
             link_counters: Mutex::new(crate::LinkCounters::default()),
             native_close: Mutex::new(NativeClose::Ready),
+            diagnostics,
+            closing,
+            listeners,
         }))
     }
 
@@ -289,6 +315,13 @@ impl SessionFactory for ZenohSessionFactory {
             .drops
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(drops);
+    }
+
+    fn share_diagnostics(&self, diagnostics: Arc<crate::diagnostics::DiagnosticHub>) {
+        *self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(diagnostics);
     }
 
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
@@ -310,6 +343,10 @@ pub(crate) struct ZenohSession {
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
     pub(crate) link_counters: Mutex<crate::LinkCounters>,
     pub(crate) native_close: Mutex<NativeClose>,
+    pub(crate) diagnostics: Option<Arc<crate::diagnostics::DiagnosticHub>>,
+    pub(crate) closing: crate::diagnostics::zenoh::CloseReason,
+    #[allow(dead_code)]
+    pub(crate) listeners: Option<crate::diagnostics::zenoh::Listeners>,
 }
 
 impl ZenohSession {
