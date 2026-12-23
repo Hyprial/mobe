@@ -10,7 +10,8 @@ from typing import Any
 
 import httpx
 
-from mobe.gui.host.session import SESSION_COOKIE, SessionStore, random_token
+from mobe.gui.host.session import SessionStore, random_token
+from tests.shell.gui.host.test_session import authority
 from tests.shell.gui.host.support import (
     GRANT,
     FakeClock,
@@ -46,10 +47,10 @@ def test_concurrent_requests_with_one_grant_yield_exactly_one_session() -> None:
         barrier = asyncio.Event()
         return await asyncio.gather(*(gateway.open() for _ in range(RACERS)))
 
-    opened = run_gateway(scenario, upstream=Rendezvous(), config=host_config(max_sessions=RACERS * 2))
+    opened = run_gateway(scenario, upstream=Rendezvous())
     statuses = sorted(o.reply.status for o in opened)
-    assert statuses == [200] + [409] * (RACERS - 1)
-    assert {o.reply.json["code"] for o in opened if o.reply.status != 200} == {"LAUNCH_GRANT_USED"}
+    assert statuses == [200] + [403] * (RACERS - 1)
+    assert {o.reply.json["code"] for o in opened if o.reply.status != 200} == {"LAUNCH_GRANT_INVALID"}
 
 
 def test_grant_consumption_is_atomic_across_threads() -> None:
@@ -64,7 +65,7 @@ def test_grant_consumption_is_atomic_across_threads() -> None:
 
     def consume() -> None:
         start.wait()
-        results.append(store.consume_grant(GRANT))
+        results.append(store.mint(GRANT, authority())[0])
 
     threads = [threading.Thread(target=consume) for _ in range(RACERS)]
     for thread in threads:
@@ -84,8 +85,7 @@ def test_every_secret_the_host_mints_is_32_random_bytes() -> None:
 
     opened = run_gateway(scenario)
     session = opened.session
-    cookie_ids = [pair.split("=", 1)[1] for pair in opened.cookies.split("; ")]
-    for value in (session["view"], session["generation"], session["csrf"], *cookie_ids):
+    for value in (session["view"], session["generation"].split(".", 1)[1], session["csrf"]):
         assert decoded_length(value) == 32, value
 
 
@@ -94,7 +94,6 @@ def test_a_session_revoked_while_the_body_is_read_is_never_relayed() -> None:
 
     async def scenario(gateway) -> tuple[int, dict[str, Any]]:
         opened = await gateway.open()
-        session_id = dict(p.split("=", 1) for p in opened.cookies.split("; "))[SESSION_COOKIE]
         sent = {"host": "127.0.0.1:4173", "origin": "http://127.0.0.1:4173", "content-type": "application/json"}
         sent.update(opened.headers())
         scope = {
@@ -109,7 +108,7 @@ def test_a_session_revoked_while_the_body_is_read_is_never_relayed() -> None:
         messages: list[dict[str, Any]] = []
 
         async def receive() -> dict[str, Any]:
-            gateway.app.store.revoke(session_id)
+            gateway.app.store.invalidate_business_sessions()
             return {"type": "http.request", "body": b"{}", "more_body": False}
 
         async def send(message: dict[str, Any]) -> None:
@@ -127,18 +126,18 @@ def test_a_session_revoked_while_the_body_is_read_is_never_relayed() -> None:
     assert upstream.posts() == []
 
 
-def test_refresh_checks_the_control_cookie_before_it_probes_the_upstream() -> None:
+def test_refresh_checks_the_view_credential_before_it_probes_the_upstream() -> None:
     upstream = FakeUpstream()
 
     async def scenario(gateway) -> list[tuple[int, str]]:
-        opened = await gateway.open()
+        await gateway.open()
         seen = len(upstream.captured)
         upstream.ready_status = 503
         outcomes = []
         for headers in (
             {},
-            {"cookie": "mobe_gui_control=" + "x" * 43, "x-mobe-view": str(opened.session["view"])},
-            {"cookie": opened.cookies, "x-mobe-view": "wrong"},
+            {"cookie": "mobe_gui_control=legacy"},
+            {"x-mobe-view": "wrong"},
         ):
             reply = await gateway.call("/daemon/session", method="POST", body={}, headers=headers)
             outcomes.append((reply.status, reply.json["code"]))

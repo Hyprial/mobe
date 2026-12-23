@@ -50,6 +50,7 @@ async function call(
   const target = new URL(path, origin);
   const requestHeaders: Record<string, string> = {
     host: target.host,
+    ...(path === '/daemon/session' ? { 'x-mobe-session-contract': '2' } : {}),
     origin,
     ...(bytes === undefined ? {} : {
       'content-type': 'application/json',
@@ -75,18 +76,11 @@ async function call(
   });
 }
 
-function cookiesFrom(headers: IncomingMessage['headers']): string {
-  const values = headers['set-cookie'];
-  const list = Array.isArray(values) ? values : values === undefined ? [] : [values];
-  return list.map((value) => value.split(';', 1)[0]).join('; ');
-}
-
 function browserTransport(origin: string): {
   readonly fetch: typeof fetch;
   readonly requests: string[];
   readonly authorizationHeaders: Array<string | null>;
 } {
-  const cookies = new Map<string, string>();
   const requests: string[] = [];
   const authorizationHeaders: Array<string | null> = [];
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -95,18 +89,7 @@ function browserTransport(origin: string): {
     const headers = new Headers(init?.headers);
     headers.set('origin', origin);
     authorizationHeaders.push(headers.get('authorization'));
-    if (cookies.size > 0) headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '));
     const response = await fetch(url, { ...init, headers, redirect: 'error' });
-    const setCookie = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
-    for (const line of setCookie) {
-      const [pair, ...attributes] = line.split(';');
-      const separator = pair.indexOf('=');
-      if (separator <= 0) continue;
-      const name = pair.slice(0, separator);
-      const value = pair.slice(separator + 1);
-      if (attributes.some((attribute) => attribute.trim().toLowerCase() === 'max-age=0')) cookies.delete(name);
-      else cookies.set(name, value);
-    }
     return response;
   };
   return { fetch: fetcher as typeof fetch, requests, authorizationHeaders };
@@ -122,14 +105,11 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      maxSessions: 8,
     });
 
     const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });
     expect(opened.status).toBe(200);
-    const cookies = cookiesFrom(opened.headers);
     const sessionHeaders = {
-      cookie: cookies,
       'x-mobe-view': String(opened.json.view),
       'x-mobe-generation': String(opened.json.generation),
     };
@@ -171,7 +151,6 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      maxSessions: 8,
     });
     const transport = browserTransport(origin);
     const storage = new Map<string, string>();
@@ -288,12 +267,10 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      maxSessions: 8,
     });
     const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });
     expect(opened.status).toBe(200);
     const sessionHeaders = {
-      cookie: cookiesFrom(opened.headers),
       'x-mobe-view': String(opened.json.view),
       'x-mobe-generation': String(opened.json.generation),
     };
@@ -336,7 +313,6 @@ describe('real Contract Mock loopback', () => {
       method: 'POST',
       headers: {
         origin,
-        cookie: sessionHeaders.cookie,
         'x-mobe-view': sessionHeaders['x-mobe-view'],
         'x-mobe-generation': sessionHeaders['x-mobe-generation'],
         'content-type': 'application/json',
@@ -390,16 +366,13 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      maxSessions: 8,
     });
     const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });
     expect(opened.status).toBe(200);
-    const cookies = cookiesFrom(opened.headers);
     const response = await fetch(`${origin}/daemon/request/daemon.subscribe`, {
       method: 'POST',
       headers: {
         origin,
-        cookie: cookies,
         'x-mobe-view': String(opened.json.view),
         'x-mobe-generation': String(opened.json.generation),
         'content-type': 'application/json',

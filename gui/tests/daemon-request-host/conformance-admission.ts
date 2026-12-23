@@ -134,7 +134,7 @@ export function registerAdmissionConformance(): void {
   describe('request target and check order (README sections 5 and 5.1)', () => {
     it('normalises dot segments and absolute-form targets and decodes nothing else', async () => {
       const { gateway, port } = await started();
-      const headers = { host: `127.0.0.1:${port}`, origin: gateway.origin, 'content-type': 'application/json' };
+      const headers = { host: `127.0.0.1:${port}`, origin: gateway.origin, 'content-type': 'application/json', 'x-mobe-session-contract': '2' };
       const body = JSON.stringify({ grant: 'wrong-grant' });
       for (const target of [
         'POST /daemon/x/../session',

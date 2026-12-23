@@ -29,7 +29,6 @@ def host_config(**overrides: Any) -> HostConfig:
         handoff_path=None,
         publication_path=None,
         launch_ttl_ms=60_000,
-        max_sessions=8,
     )
     return replace(base, **overrides)
 
@@ -190,9 +189,6 @@ class Reply:
             parsed = None
         self.json: dict[str, Any] = parsed if isinstance(parsed, dict) else {}
 
-    def cookies(self) -> str:
-        return "; ".join(value.split(";", 1)[0] for value in self.headers.get_list("set-cookie"))
-
 
 class Gateway:
     """Drives the ASGI host in process through ``httpx.ASGITransport``."""
@@ -208,6 +204,7 @@ class Gateway:
         body: Any = None,
         headers: dict[str, str] | None = None,
         omit_origin: bool = False,
+        omit_version: bool = False,
         origin: str | None = None,
         host: str | None = None,
         raw_body: bytes | None = None,
@@ -222,6 +219,8 @@ class Gateway:
             content = json.dumps(body).encode()
         if content is not None:
             sent["content-type"] = "application/json"
+        if path == "/daemon/session" and not omit_version:
+            sent["x-mobe-session-contract"] = "2"
         sent.update(headers or {})
         return Reply(await self.client.request(method, path, content=content, headers=sent))
 
@@ -261,17 +260,15 @@ class Opened:
     def __init__(self, reply: Reply) -> None:
         self.reply = reply
         self.session = reply.json
-        self.cookies = reply.cookies()
 
-    def headers(self, *, csrf: str | None = None, digest: str | None = None, cookies: str | None = None) -> dict[str, str]:
-        return browser_headers(self.session, self.cookies if cookies is None else cookies, csrf, digest)
+    def headers(self, *, csrf: str | None = None, digest: str | None = None) -> dict[str, str]:
+        return browser_headers(self.session, csrf, digest)
 
 
 def browser_headers(
-    session: dict[str, Any], cookies: str, csrf: str | None = None, digest: str | None = None
+    session: dict[str, Any], csrf: str | None = None, digest: str | None = None
 ) -> dict[str, str]:
     return {
-        "cookie": cookies,
         "x-mobe-view": str(session.get("view")),
         "x-mobe-generation": str(session.get("generation")),
         "x-mobe-csrf": str(session.get("csrf") if csrf is None else csrf),

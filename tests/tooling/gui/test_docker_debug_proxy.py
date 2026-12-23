@@ -61,7 +61,7 @@ def test_proxy_keeps_static_and_session_requests_on_one_public_origin():
 
     class StaticHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            seen.append(("static", self.path, self.headers.get("Cookie")))
+            seen.append(("static", self.path, self.headers.get("Cookie"), self.headers.get("x-mobe-view")))
             self.send_response(200)
             self.send_header("Set-Cookie", "untrusted=1")
             self.end_headers()
@@ -73,7 +73,7 @@ def test_proxy_keeps_static_and_session_requests_on_one_public_origin():
     class SessionHandler(BaseHTTPRequestHandler):
         def do_POST(self):
             drain_request_body(self)
-            seen.append(("session", self.path, self.headers.get("Origin"), self.headers.get("Cookie")))
+            seen.append(("session", self.path, self.headers.get("Origin"), self.headers.get("Cookie"), self.headers.get("x-mobe-view")))
             self.send_response(200)
             self.send_header("Set-Cookie", "mobe_session=opaque; HttpOnly; SameSite=Strict")
             self.end_headers()
@@ -96,7 +96,7 @@ def test_proxy_keeps_static_and_session_requests_on_one_public_origin():
         thread.start()
         public = f"http://127.0.0.1:{proxy.server_port}"
         status, body, static_headers = fetch(
-            proxy.server_port, "GET", "/assets/app.js", headers={"Cookie": "view=opaque"}
+            proxy.server_port, "GET", "/assets/app.js", headers={"Cookie": "view=opaque", "X-Mobe-View": "test-view"}
         )
         assert (status, body) == (200, b"GUI-ASSET")
         assert not any(name.lower() == "set-cookie" for name, _ in static_headers)
@@ -104,14 +104,14 @@ def test_proxy_keeps_static_and_session_requests_on_one_public_origin():
             proxy.server_port,
             "POST",
             "/daemon/session",
-            headers={"Host": f"127.0.0.1:{proxy.server_port}", "Origin": public, "Cookie": "view=opaque"},
+            headers={"Host": f"127.0.0.1:{proxy.server_port}", "Origin": public, "Cookie": "view=opaque", "X-Mobe-View": "test-view"},
             body=b"{}",
         )
         assert (status, body) == (200, b'{"ok":true}')
-        assert ("Set-Cookie", "mobe_session=opaque; HttpOnly; SameSite=Strict") in headers
+        assert not any(name.lower() == "set-cookie" for name, _ in headers)
         assert seen == [
-            ("static", "/assets/app.js", None),
-            ("session", "/daemon/session", f"http://127.0.0.1:{session.server_port}", "view=opaque"),
+            ("static", "/assets/app.js", None, None),
+            ("session", "/daemon/session", f"http://127.0.0.1:{session.server_port}", None, "test-view"),
         ]
         status, _, _ = fetch(
             proxy.server_port,

@@ -129,7 +129,7 @@ def test_a_phase_change_is_session_changed_and_a_refresh_follows_on_the_same_ori
                 "/daemon/request/conversations.list",
                 method="POST",
                 body={},
-                headers=fresh.headers(cookies=fresh.cookies or opened.cookies),
+                headers=fresh.headers(),
             )
             assert listed.status == 200, listed.raw
 

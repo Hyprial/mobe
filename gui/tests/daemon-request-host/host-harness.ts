@@ -53,7 +53,6 @@ export function config(endpoint: string, overrides: Partial<PythonHostOptions> =
     upstreamToken: UPSTREAM_TOKEN,
     launchGrant: GRANT,
     launchTtlMs: 60_000,
-    maxSessions: 8,
     ...overrides,
   };
 }
@@ -202,6 +201,7 @@ export interface CallOptions {
   readonly body?: unknown;
   readonly headers?: Record<string, string | string[]>;
   readonly omitOrigin?: boolean;
+  readonly omitVersion?: boolean;
   readonly origin?: string;
   readonly host?: string;
 }
@@ -216,6 +216,7 @@ export async function call(origin: string, path: string, options: CallOptions = 
   const body = options.body === undefined ? undefined : JSON.stringify(options.body);
   const headers: Record<string, string | string[]> = {
     host: options.host ?? target.host,
+    ...(target.pathname === '/daemon/session' && !options.omitVersion ? { 'x-mobe-session-contract': '2' } : {}),
     ...(options.omitOrigin ? {} : { origin: options.origin ?? origin }),
     ...(body === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }),
     ...(options.headers ?? {}),
@@ -237,15 +238,8 @@ export async function call(origin: string, path: string, options: CallOptions = 
   });
 }
 
-export function cookiesFrom(response: { headers: IncomingMessage['headers'] }): string {
-  const values = response.headers['set-cookie'];
-  const list = Array.isArray(values) ? values : values === undefined ? [] : [values];
-  return list.map((value) => value.split(';', 1)[0]).join('; ');
-}
-
 export async function open(origin: string, options: CallOptions = {}): Promise<{
   response: Awaited<ReturnType<typeof call>>;
-  cookies: string;
   session: Record<string, unknown>;
 }> {
   const response = await call(origin, '/daemon/session', {
@@ -255,14 +249,12 @@ export async function open(origin: string, options: CallOptions = {}): Promise<{
   });
   return {
     response,
-    cookies: cookiesFrom(response),
     session: response.json ?? {},
   };
 }
 
-export function browserHeaders(session: Record<string, unknown>, cookies: string, csrf = session.csrf): Record<string, string> {
+export function browserHeaders(session: Record<string, unknown>, csrf = session.csrf): Record<string, string> {
   return {
-    cookie: cookies,
     'x-mobe-view': String(session.view),
     'x-mobe-generation': String(session.generation),
     'x-mobe-csrf': String(csrf),
@@ -341,8 +333,4 @@ export async function mockUpstream(
     return sendJson(response, 404, { ok: false });
   });
   return { endpoint, captured };
-}
-
-export function cookieOf(cookies: string, name: string): string {
-  return cookies.split('; ').find((part) => part.startsWith(`${name}=`)) ?? '';
 }
