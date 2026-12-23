@@ -33,7 +33,7 @@ def fake_wire(monkeypatch, durations):
         for duration in legs:
             clock[0] += duration
             if clock[0] >= deadline:
-                raise ForwardingSidecarError("No response")
+                raise ForwardingSidecarError("No response", code="FORWARD_PROTOCOL")
         response = {"v": FORWARD_PROTOCOL_VERSION, "event": "membership-result", "requestId": request["requestId"],
                     "op": request["op"], "data": {"ok": True}}
         assert match(response)

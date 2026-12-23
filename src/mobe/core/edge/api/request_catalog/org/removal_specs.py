@@ -419,7 +419,13 @@ ORG_DELETE_SPEC = MethodSpec(
         _error("OPERATION_CONFLICT", description="the sidecar holds a different receipt for this operation"),
         _error("MEMBERSHIP_LIMIT_EXCEEDED", description="the membership frame exceeds the sidecar limit"),
         _error("BAD_REQUEST", description="the sidecar rejected the membership request"),
-        _error("FORWARD_PROTOCOL", description="the forwarding sidecar exited or closed its pipe"),
+        _error(
+            "FORWARD_PROTOCOL",
+            description=(
+                "the forwarding sidecar was overloaded, exited, closed its pipe, sent an invalid reply "
+                "or reported an unspecified failure"
+            ),
+        ),
         _error(
             "SIDECAR_PROTOCOL_MISMATCH",
             description="the sidecar speaks an unsupported protocol version",

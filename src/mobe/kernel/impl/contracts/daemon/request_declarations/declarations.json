@@ -57979,7 +57979,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": ""
+     "description": "the saved network exposures cannot be read or have an unsupported format"
     }
    ],
    "httpBinding": {
@@ -58098,7 +58098,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": ""
+     "description": "the saved network exposures cannot be read or have an unsupported format"
     }
    ],
    "httpBinding": {
@@ -61431,7 +61431,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": "the forwarding sidecar exited or closed its pipe"
+     "description": "the forwarding sidecar was overloaded, exited, closed its pipe, sent an invalid reply or reported an unspecified failure"
     },
     {
      "code": "SIDECAR_PROTOCOL_MISMATCH",

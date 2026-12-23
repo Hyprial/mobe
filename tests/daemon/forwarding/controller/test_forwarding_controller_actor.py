@@ -146,7 +146,7 @@ def test_membership_operations_log_durations_and_outcomes(actor_host) -> None:
         def membership_request(self, op: str, params: dict, *, timeout=None) -> dict:  # type: ignore[type-arg]
             actor_threads.add(threading.get_ident())
             raise ForwardingSidecarError(
-                f"{op} failed with {params}", cause="remote-error"
+                f"{op} failed with {params}", code="FORWARD_PROTOCOL", cause="remote-error"
             )
 
         def close(self) -> None:
@@ -199,9 +199,15 @@ def test_duration_logging_suppresses_repeated_outcomes_and_reports_the_count() -
         "operation": "membership-status", "totalDurationMs": 2500.0, "queueDurationMs": 500.0,
         "leg": "membership-status", "outcome": "success", "suppressed": 0,
     }
-    owner._log_operation(command, reply, ForwardingSidecarError("failed", cause="remote-error"), 3.0)
-    owner._log_operation(command, reply, ForwardingSidecarError("closed", cause="pipe-closed"), 4.0)
-    owner._log_operation(command, reply, ForwardingSidecarError("failed", cause="remote-error"), 14.0)
+    owner._log_operation(command, reply, ForwardingSidecarError(
+        "failed", code="FORWARD_PROTOCOL", cause="remote-error",
+    ), 3.0)
+    owner._log_operation(command, reply, ForwardingSidecarError(
+        "closed", code="FORWARD_PROTOCOL", cause="pipe-closed",
+    ), 4.0)
+    owner._log_operation(command, reply, ForwardingSidecarError(
+        "failed", code="FORWARD_PROTOCOL", cause="remote-error",
+    ), 14.0)
 
     assert len(events) == 3
     assert events[-1][1]["suppressed"] == 1
