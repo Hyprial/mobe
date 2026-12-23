@@ -537,6 +537,8 @@ def test_powershell_in_use_guard_static_contract():
         "Restart the computer, do not start mobe first",
         "Close agents and the mobe window",
         "PID $($_.ProcessId)",
+        "[Console]::Error.WriteLine($stopCmd)",
+        'Write-Error "mobe install: $($_.Exception.Message)" -ErrorAction Continue',
         "mobe daemon start",
     ):
         assert token in text, token
@@ -612,7 +614,7 @@ def test_powershell_in_use_guard_runtime(tmp_path, case):
         shells = [s for s in dict.fromkeys((shutil.which("powershell"), shutil.which("pwsh"))) if s]
         assert shells
         for idx, shell in enumerate(shells):
-            run_dir = tmp_path / f"run-{idx}"
+            run_dir = (tmp_path / f"run-{idx}").resolve()
             tool_dir = run_dir / "custom-uv-dir"
             mobe_dir = tool_dir / "mobe"
             bin_dir = run_dir / "bin"
@@ -754,9 +756,14 @@ def test_powershell_in_use_guard_runtime(tmp_path, case):
                 else:
                     assert f"(PID {holder_pid})" in result.stderr
                     assert "ready.flag" not in result.stderr
-                    assert "Get-CimInstance Win32_Process" in result.stderr
-                    assert "custom-uv-dir" in result.stderr
-                    assert "ExecutablePath" in result.stderr
+                    cmd_lines = [
+                        line for line in result.stderr.splitlines()
+                        if line.startswith("Get-CimInstance Win32_Process")
+                    ]
+                    assert len(cmd_lines) == 1
+                    assert cmd_lines[0].endswith("-ErrorAction SilentlyContinue }")
+                    assert "custom-uv-dir" in cmd_lines[0]
+                    assert "ExecutablePath" in cmd_lines[0]
             else:
                 assert result.returncode == 0, result.stderr
                 assert "tool install" in uv_log.read_text()
@@ -770,6 +777,123 @@ def test_powershell_in_use_guard_runtime(tmp_path, case):
     finally:
         if holder is not None:
             holder.kill()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
+def test_powershell_printed_stop_command_frees_install_and_rerun_succeeds(tmp_path):
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    web = tmp_path / "web"
+    version = "0.5.6.3"
+    whl_name, whl_line = wheel(web, "win_amd64", track="stable", version=version, abi="cp312-abi3")
+    whl_body = (web / "wheel/stable" / whl_name).read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path in ("/wheel/stable/SHA256SUMS.v2", "/wheel/stable/SHA256SUMS"):
+                body = whl_line.encode()
+            elif self.path == f"/wheel/stable/{whl_name}":
+                body = whl_body
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    holder = None
+    unrelated = None
+    try:
+        shell = shutil.which("powershell") or shutil.which("pwsh")
+        assert shell
+        run_dir = (tmp_path / "ps51-recover").resolve()
+        tool_dir = run_dir / "custom-uv-dir"
+        mobe_dir = tool_dir / "mobe"
+        bin_dir = run_dir / "bin"
+        bin_dir.mkdir(parents=True)
+        (mobe_dir / "Scripts").mkdir(parents=True)
+        (mobe_dir / "Lib").mkdir(parents=True)
+        (mobe_dir / "Scripts" / "python.exe").write_bytes(b"old-python")
+        held_file = mobe_dir / "Lib" / "native.pyd"
+        held_file.write_bytes(b"old-pyd")
+        uv_log = run_dir / "uv.log"
+        ready_flag = run_dir / "ready.flag"
+        (bin_dir / "uv.cmd").write_text(
+            f'@echo off\r\necho %*>>"{uv_log}"\r\n'
+            f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
+            f'if "%2"=="list" (echo mobe v{version}& exit /b 0)\r\n'
+            f'if "%2"=="install" (echo new-python>"{mobe_dir}\\Scripts\\python.exe"& exit /b 0)\r\n'
+            f'exit /b 0\r\n'
+        )
+        holder = subprocess.Popen([
+            sys.executable, "-c",
+            "import pathlib, time; "
+            f"f = open(r'{held_file}', 'rb'); "
+            f"pathlib.Path(r'{ready_flag}').write_text('ok'); "
+            "time.sleep(60); f.close()",
+        ])
+        unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        deadline = time.monotonic() + 10
+        while not ready_flag.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready_flag.exists()
+
+        before = _snapshot_tree(mobe_dir)
+        home = run_dir / "home"
+        home.mkdir()
+        clean_path = os.pathsep.join(
+            p for p in os.environ["PATH"].split(os.pathsep)
+            if p and not (Path(p) / "mobe.exe").exists() and not (Path(p) / "mobe.cmd").exists()
+        )
+        env = {
+            **os.environ,
+            "HOME": str(home), "USERPROFILE": str(home),
+            "XDG_CONFIG_HOME": str(run_dir / "config"), "TEMP": str(run_dir), "TMP": str(run_dir),
+            "MOBE_TRACK": "stable", "MOBE_DL_BASE": f"http://127.0.0.1:{server.server_port}",
+            "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+            "PATH": str(bin_dir) + os.pathsep + clean_path,
+        }
+        first = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                "Bypass", "-File", str(ROOT / "install.ps1")],
+                               capture_output=True, text=True, env=env, timeout=45)
+        assert first.returncode == 1
+        assert _snapshot_tree(mobe_dir) == before
+        cmd_lines = [line for line in first.stderr.splitlines() if line.startswith("Get-CimInstance Win32_Process")]
+        assert len(cmd_lines) == 1, first.stderr
+        stop_command = cmd_lines[0]
+        assert stop_command.endswith("-ErrorAction SilentlyContinue }")
+
+        subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", stop_command],
+                       check=True, capture_output=True, text=True, timeout=30)
+        holder.wait(timeout=10)
+        assert holder.poll() is not None
+        assert unrelated.poll() is None
+
+        second = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                 "Bypass", "-File", str(ROOT / "install.ps1")],
+                                capture_output=True, text=True, env=env, timeout=45)
+        assert second.returncode == 0, second.stderr
+        assert "tool install" in uv_log.read_text()
+        receipt = json.loads((run_dir / "config/mobe/install.json").read_text())["install"]
+        assert receipt["installed_version"] == version
+    finally:
+        for proc in (holder, unrelated):
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)

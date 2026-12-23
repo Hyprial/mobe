@@ -12,7 +12,10 @@
 # (including an already-damaged install), exits 1 before touching any installed
 # file, distinguishes whether the daemon was stopped, and distinguishes matched
 # processes (name and PID only, plus a stop command from the actual tool dir)
-# from file-only locks such as uv hard links held by another program.
+# from file-only locks such as uv hard links held by another program. In-use
+# stop notices and the standalone stop command are written via
+# [Console]::Error.WriteLine so Windows PowerShell 5.1 Write-Error does not
+# hard-wrap long lines or break copy-paste; all other errors keep Write-Error.
 # Native wheels pin CPython 3.12 (`--python 3.12`).  A `cpython>=3.12` request
 # can resolve to a free-threaded 3.14t build, which rejects abi3 wheels; 3.12
 # has no free-threaded variant, so the module always gets a GIL interpreter.
@@ -22,6 +25,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $temp = $null
 $receiptTemp = $null
+$alreadyReported = $false
 $oldUnmanagedInstall = $env:UV_UNMANAGED_INSTALL
 try {
     $track = $env:MOBE_TRACK
@@ -266,14 +270,20 @@ try {
             } else {
                 '.'
             }
+            [Console]::Error.WriteLine("mobe install: $lead")
             if ($inUseState.Processes.Count -gt 0) {
                 $procList = (@($inUseState.Processes) | ForEach-Object { "$($_.Name) (PID $($_.ProcessId))" }) -join ', '
                 $mobeDirRegex = & $formatDirRegex $existingMobeDir
                 $escapedMatch = ("mobe\.cli|$mobeDirRegex(?:[\\/]|$)") -replace "'", "''"
                 $stopCmd = 'Get-CimInstance Win32_Process | Where-Object { $_.Name -in ''python.exe'',''pythonw.exe'',''mobe.exe'' -and ($_.ExecutablePath -match ''' + $escapedMatch + ''' -or $_.CommandLine -match ''' + $escapedMatch + ''') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
-                throw "$lead Still running: $procList. Close agents and the mobe window, run:`n  $stopCmd`nthen run the installer again$resume"
+                [Console]::Error.WriteLine("Still running: $procList. Close agents and the mobe window, run:")
+                [Console]::Error.WriteLine($stopCmd)
+                [Console]::Error.WriteLine("Then run the installer again$resume")
+            } else {
+                [Console]::Error.WriteLine("Another program may be using the same file. Restart the computer, do not start mobe first, and run the installer again$resume")
             }
-            throw "$lead Another program may be using the same file. Restart the computer, do not start mobe first, and run the installer again$resume"
+            $alreadyReported = $true
+            throw 'mobe is still in use'
         }
     }
     Write-Output "Installing verified $wheel from track $track with uv tool install --force"
@@ -319,7 +329,9 @@ try {
     Write-Output 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.'
     Write-Output 'Next: run "mobe init", then "mobe login".'
 } catch {
-    Write-Error "mobe install: $($_.Exception.Message)" -ErrorAction Continue
+    if (-not $alreadyReported) {
+        Write-Error "mobe install: $($_.Exception.Message)" -ErrorAction Continue
+    }
     exit 1
 } finally {
     $env:UV_UNMANAGED_INSTALL = $oldUnmanagedInstall
