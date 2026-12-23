@@ -22,6 +22,8 @@ import mobe.core.edge.adapters.harness.agent_sdk as agent_sdk_module
 from mobe.kernel import HarnessLaunchSpec, OwnedProcessGroup
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess, IsolatedAgentSdkClient
 from mobe.core.edge.adapters.harness.codex.process import PROCESS_FORCE_JOIN_SECONDS, _OwnedProcessGroup
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 
 # Emits the ready handshake, then exits cleanly when told to stop -- the normal
 # path, used to prove the client owns and registers its worker group without
@@ -137,6 +139,64 @@ async def test_sdk_client_uses_job_group_and_portable_spawn_without_windows_refu
     monkeypatch.setattr(agent_sdk_module, "os", _WindowsOs())
     async with fallback_client:
         assert fallback_client.pid is not None
+
+
+def test_sdk_launcher_propagates_the_original_creation_error(monkeypatch) -> None:
+    monkeypatch.setattr(agent_sdk_module, "sdk_worker_command", lambda **_: (sys.executable, "-c", _READY_WORKER))
+    launcher = HarnessLauncher(
+        actor_host_fallback=standalone_actor_host_registry,
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    failure = RuntimeError("creation observer failed")
+    observed = []
+
+    def observe(process) -> None:
+        observed.append((process, process.pid))
+        raise failure
+
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            launcher.start_with_observer(_spec(), observe)
+        assert caught.value is failure
+        (process, pid), = observed
+        assert pid is not None
+        assert process.pid is None
+        assert process.running is False
+        assert process._process_group.stopped()
+    finally:
+        for process, _ in observed:
+            if process.running:
+                process.stop()
+
+
+@pytest.mark.anyio
+async def test_sdk_client_reaps_its_worker_if_creation_observation_fails() -> None:
+    group = _OwnedProcessGroup()
+    failure = RuntimeError("creation observer failed")
+
+    def observe() -> None:
+        nonlocal spawned
+        spawned = client._process
+        raise failure
+
+    spawned = None
+    client = IsolatedAgentSdkClient(
+        _spec(),
+        worker_command=(sys.executable, "-c", _READY_WORKER),
+        startup_timeout_seconds=5.0,
+        process_group=group,
+        on_created=observe,
+    )
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            async with client:
+                pytest.fail("creation failed")
+        assert caught.value is failure
+        assert spawned is not None and spawned.returncode is not None
+        assert group.stopped()
+    finally:
+        await client._close_process()
 
 
 @pytest.mark.anyio
