@@ -422,3 +422,24 @@ def test_a_running_checkout_follows_later_changes(tmp_path: Path) -> None:
         assert not (manager.root / "note.txt").stat().st_mode & stat.S_IWUSR
     finally:
         assert authority.close()
+
+
+def test_an_interrupted_replacement_is_finished_by_the_next_pass(tmp_path: Path) -> None:
+    """Issue #2361: the old file was already writable and the new one still under its temporary name."""
+
+    facade, _blobs, space_id, checkout = _checkout(tmp_path)
+    facade.write_text(space_id, "note.txt", "one")
+    checkout.materialize()
+    checkout.root.chmod(0o755)
+    target = checkout.root / "note.txt"
+    target.chmod(0o600)
+    leftover = checkout.root / ".note.txt.abcdefgh"
+    leftover.write_text("two")
+    leftover.chmod(0o444)
+    facade.write_text(space_id, "note.txt", "two")
+
+    CheckoutManager(facade, checkout.blobs, space_id, checkout.root).materialize()
+
+    assert target.read_text() == "two"
+    assert not target.stat().st_mode & stat.S_IWUSR
+    assert not leftover.exists()
