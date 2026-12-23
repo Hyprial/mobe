@@ -263,12 +263,13 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
         child.wait(timeout=3)
 
 
-@pytest.mark.parametrize("restart", ["failed", "succeeded"])
+@pytest.mark.parametrize("restart", ["failed", "deferred", "succeeded"])
 @pytest.mark.parametrize("command", [
     "agent.stop", "member-removal", "changed-start", "managed-start", "failed-removal", "failed-ensure",
 ])
 def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch, command, restart):
     from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.edge.adapters.harness.agent_sdk.interface import AgentSdkDependencyPending
     from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, RemoveHarnessCommand
     from mobe.core.runtime.ports import LifecycleMutationFailed
     from mobe.kernel import LifecycleMutationRequest
@@ -312,8 +313,13 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
         returned.append(process)
         return process
 
+    def not_ready(_spec, _wait_seconds):
+        raise AgentSdkDependencyPending("still downloading")
+
     with monkeypatch.context() as fault:
         fault.setattr(launcher, "start", restarted)
+        if restart == "deferred":
+            fault.setattr(launcher, "prepare_start", not_ready, raising=False)
         now += 11.0
         client.reconcile()
         wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
@@ -341,7 +347,7 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
     wait_until(lambda: not harness._start_inflight and all(p.running is (p in adopted) for p in returned), timeout=3)
     assert stops == ([] if adopted else returned)
     if command in {"changed-start", "managed-start"}:
-        assert harness.read_harness(key).running
+        assert harness.read_harness(key).running and not harness._records[key].start_deferred
         assert [p for _, _, p in launcher.launches if p.running] == [launcher.launches[-1][2]]
         assert len(launcher.launches) == (2 if command == "managed-start" else 2 + len(returned))
     else:
