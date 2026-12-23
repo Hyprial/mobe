@@ -1,15 +1,14 @@
 {
   "contract": "mobe.gui-session",
-  "sessionContractVersion": 1,
+  "sessionContractVersion": 2,
   "description": "Machine corpus of the browser session contract between the GUI client and its same-origin host. README.md is the normative prose; this file is the single source for the vitest conformance suite, the pytest unit tests and the client test. Method names, catalog contents and upstream envelopes are not part of it.",
   "versioning": {
     "requestHeader": "x-mobe-session-contract",
     "requestHeaderAppliesTo": "POST /daemon/session",
     "absentMeans": 1,
     "responseField": "sessionContract",
-    "responseValue": { "version": 1, "min": 1, "max": 1 },
-    "responseFieldAbsentMeans": { "version": 1, "min": 1, "max": 1 },
-    "responseVersionMeans": "the version the host applied to this session: the client's declared version, 1 when none",
+    "responseValue": { "version": 2, "min": 2, "max": 2 },
+    "responseVersionMeans": "the only supported session contract version",
     "headerValue": {
       "wellFormed": "^[1-9][0-9]*$",
       "malformed": ["abc", "1.0", "-1", "0", "", "a repeated header"],
@@ -36,22 +35,14 @@
     "originComparison": "exact string against the normalised origin of Host; an empty Origin is present and refused",
     "emitsCorsHeaders": false,
     "mustBindLoopbackOnly": true,
-    "scope": "every path the origin serves; the Node reference host applies it to /daemon/* only because Vite serves the other paths"
+    "scope": "every path the origin serves"
   },
   "lifetime": {
-    "endsWhen": ["the host process exits or restarts", "the user logs out of the view"],
-    "refreshExtendsOrShortens": false,
-    "expiresAt": 9007199254740991,
-    "expiresAtMeans": "never; the field is required in version 1 and carries no time",
-    "cookieLifetime": "browser session: no Max-Age and no Expires, except the Max-Age=0 that clears both on logout"
-  },
-  "cookies": {
-    "control": { "name": "mobe_gui_control" },
-    "session": { "name": "mobe_gui_session" },
-    "attributes": ["Path=/daemon", "HttpOnly", "SameSite=Strict"],
-    "forbiddenAttributes": ["Secure", "Domain", "Max-Age", "Expires"],
-    "valueEncoding": "percent-encoded; the first value of a duplicated name wins; an undecodable value is 400 INVALID_REQUEST",
-    "expiry": "Max-Age=0 with an empty value, both cookies, on logout"
+    "viewEndsWhen": ["the host process exits or restarts", "the user logs out of the view"],
+    "sessionAlsoEndsWhen": ["the authority changes", "eviction"],
+    "maxSessionsPerView": 8,
+    "evictionOrder": "least recently validated request, including status and subscription admission",
+    "persistsAcrossRefresh": ["view credential", "earlier sessions up to the per-view limit"]
   },
   "headers": {
     "namesAreCaseInsensitive": true,
@@ -59,8 +50,8 @@
     "toUpstream": ["accept", "content-type (with a body)", "x-mobe-catalog-digest (the pin)", "x-mobe-request-id (browser's when non-empty, else the host's)", "authorization"],
     "hostFailureHasNoDispatchHeader": true,
     "request": [
-      { "name": "x-mobe-view", "meaning": "per-view proof, kept by the browser across reloads" },
-      { "name": "x-mobe-generation", "meaning": "generation rotated by every handshake" },
+      { "name": "x-mobe-view", "meaning": "view credential stored in sessionStorage across reloads" },
+      { "name": "x-mobe-generation", "meaning": "generation identifying one session under the view credential" },
       { "name": "x-mobe-csrf", "meaning": "CSRF value rotated with the generation; required for mutating methods and logout" },
       { "name": "x-mobe-catalog-digest", "meaning": "the digest the session pinned; a different value is 409 CATALOG_MISMATCH" },
       { "name": "x-mobe-request-id", "meaning": "browser request id, forwarded upstream when present" },
@@ -89,15 +80,13 @@
   "hostDefaults": {
     "launchGrantTtlMilliseconds": 60000,
     "ttlMillisecondsRange": [1000, 86400000],
-    "maxSessions": 32,
-    "maxSessionsRange": [1, 1024],
     "launchGrantMinimumLength": 32
   },
   "launch": {
     "grantCarrier": "url fragment #grant=<one-time grant>",
     "grantUses": 1,
-    "checkOrder": ["invalid 403 LAUNCH_GRANT_INVALID", "used 409 LAUNCH_GRANT_USED", "expired 401 LAUNCH_GRANT_EXPIRED"],
-    "beforePublicationMarker": "expired: 401 LAUNCH_GRANT_EXPIRED",
+    "refusal": "403 LAUNCH_GRANT_INVALID for invalid, used or expired grants",
+    "beforePublicationMarker": "403 LAUNCH_GRANT_INVALID until publication",
     "consumedBy": "a successful mint only; any refusal, including a failed upstream probe, leaves the grant usable",
     "ttlStartsAt": "publication marker (launch.ready) when the launcher names one, otherwise host construction",
     "removedAt": ["grant consumption", "grant expiry", "host close"],
@@ -116,16 +105,15 @@
       "methods": ["POST"],
       "forms": [
         { "id": "grant", "body": { "grant": "<one-time grant>" }, "requires": [] },
-        { "id": "refresh", "body": {}, "requires": ["control cookie", "x-mobe-view"] }
+        { "id": "refresh", "body": {}, "requires": ["x-mobe-view"] }
       ],
       "origin": "required",
       "csrf": "never",
       "bodyLimit": "sessionBodyBytes",
       "response": "sessionResponse",
-      "setsCookies": ["control", "session"],
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
-        "LAUNCH_GRANT_INVALID", "LAUNCH_GRANT_USED", "LAUNCH_GRANT_EXPIRED", "SESSION_REQUIRED", "SESSION_CAPACITY",
+        "LAUNCH_GRANT_INVALID", "SESSION_REQUIRED",
         "SESSION_CONTRACT_UNSUPPORTED", "HTTP_NOT_READY", "UPSTREAM_AUTH_REJECTED", "PRINCIPAL_MISMATCH",
         "UPSTREAM_CONTRACT_MISMATCH", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE",
         "UPSTREAM_RESPONSE_TOO_LARGE", "UPSTREAM_NOT_READY", "GUI_SESSION_CHANGED"
@@ -135,12 +123,11 @@
       "id": "session.status",
       "path": "/daemon/session/status",
       "methods": ["POST"],
-      "forms": [{ "id": "status", "body": {}, "requires": ["control cookie", "x-mobe-view"] }],
+      "forms": [{ "id": "status", "body": {}, "requires": ["x-mobe-view"] }],
       "origin": "required",
       "csrf": "never",
       "bodyLimit": "sessionBodyBytes",
       "response": "sessionStatusResponse",
-      "setsCookies": [],
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST", "SESSION_REQUIRED"
       ]
@@ -150,29 +137,27 @@
       "path": "/daemon/session/logout",
       "methods": ["POST"],
       "forms": [
-        { "id": "logout", "body": {}, "requires": ["session cookie", "x-mobe-view", "x-mobe-generation", "x-mobe-csrf"] }
+        { "id": "logout", "body": {}, "requires": ["x-mobe-view", "x-mobe-generation", "x-mobe-csrf"] }
       ],
       "origin": "required",
       "csrf": "always",
       "bodyLimit": "sessionBodyBytes",
       "response": "logoutResponse",
-      "setsCookies": ["control", "session"],
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
-        "SESSION_REQUIRED", "GENERATION_REJECTED", "CSRF_REJECTED"
+        "SESSION_REQUIRED", "CSRF_REJECTED"
       ]
     },
     {
       "id": "daemon.readyz",
       "path": "/daemon/readyz",
       "methods": ["GET"],
-      "forms": [{ "id": "read", "requires": ["session cookie", "x-mobe-view", "x-mobe-generation"] }],
+      "forms": [{ "id": "read", "requires": ["x-mobe-view", "x-mobe-generation"] }],
       "origin": "optional",
       "csrf": "never",
       "response": "relayed",
-      "setsCookies": [],
       "emits": [
-        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "GENERATION_REJECTED", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE",
+        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE",
         "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE", "GUI_SESSION_CHANGED"
       ]
     },
@@ -180,13 +165,12 @@
       "id": "daemon.catalog",
       "path": "/daemon/request",
       "methods": ["GET"],
-      "forms": [{ "id": "read", "requires": ["session cookie", "x-mobe-view", "x-mobe-generation"] }],
+      "forms": [{ "id": "read", "requires": ["x-mobe-view", "x-mobe-generation"] }],
       "origin": "optional",
       "csrf": "never",
       "response": "relayed",
-      "setsCookies": [],
       "emits": [
-        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "GENERATION_REJECTED", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE",
+        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE",
         "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE", "GUI_SESSION_CHANGED"
       ]
     },
@@ -194,34 +178,17 @@
       "id": "daemon.method",
       "path": "/daemon/request/{method}",
       "methods": ["POST"],
-      "forms": [{ "id": "call", "requires": ["session cookie", "x-mobe-view", "x-mobe-generation", "x-mobe-csrf when the pinned catalog says mutates"] }],
+      "forms": [{ "id": "call", "requires": ["x-mobe-view", "x-mobe-generation", "x-mobe-csrf when the pinned catalog says mutates"] }],
       "origin": "required",
       "csrf": "mutating",
       "bodyLimit": "methodBodyBytes",
       "response": "relayed",
-      "setsCookies": [],
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
-        "SESSION_REQUIRED", "GENERATION_REJECTED", "METHOD_NOT_FOUND", "METHOD_NOT_CALLABLE", "CATALOG_MISMATCH", "INVITE_INVALID",
+        "SESSION_REQUIRED", "METHOD_NOT_FOUND", "METHOD_NOT_CALLABLE", "CATALOG_MISMATCH", "INVITE_INVALID",
         "INVALID_ARGUMENT", "HTTP_BUSY",
         "CSRF_REJECTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE",
         "GUI_SESSION_CHANGED"
-      ]
-    },
-    {
-      "id": "session.attach",
-      "flag": "devTools",
-      "path": "/daemon/session/attach",
-      "methods": ["POST"],
-      "forms": [{"id": "attach", "body": {}, "requires": ["control cookie", "session cookie", "x-mobe-view"]}],
-      "origin": "required",
-      "csrf": "never",
-      "bodyLimit": "sessionBodyBytes",
-      "response": "attachResponse",
-      "setsCookies": [],
-      "emits": [
-        "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
-        "SESSION_REQUIRED", "METHOD_NOT_FOUND"
       ]
     },
     {
@@ -230,13 +197,12 @@
       "driver": "daemon",
       "path": "/daemon/openapi.json",
       "methods": ["GET"],
-      "forms": [{"id": "read", "requires": ["session cookie", "x-mobe-view", "x-mobe-generation"]}],
+      "forms": [{"id": "read", "requires": ["x-mobe-view", "x-mobe-generation"]}],
       "origin": "optional",
       "csrf": "never",
       "response": "projected upstream schema",
-      "setsCookies": [],
       "emits": [
-        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "GENERATION_REJECTED", "METHOD_NOT_FOUND", "HTTP_NOT_READY",
+        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "METHOD_NOT_FOUND", "HTTP_NOT_READY",
         "UPSTREAM_AUTH_REJECTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE",
         "UPSTREAM_NOT_READY", "GUI_SESSION_CHANGED"
       ]
@@ -249,7 +215,6 @@
       "origin": "required-unless-GET",
       "csrf": "never",
       "response": "hostError",
-      "setsCookies": [],
       "emits": ["METHOD_NOT_FOUND", "INVALID_REQUEST"]
     }
   ],
@@ -257,18 +222,17 @@
     "session.open": "ignored", "session.status": "ignored", "session.logout": "ignored",
     "daemon.readyz": "dropped before relay (the upstream sees /readyz)",
     "daemon.catalog": "forwarded verbatim", "daemon.method": "forwarded verbatim",
-    "session.attach": "ignored", "daemon.openapi": "dropped before the upstream read (the upstream sees /openapi.json)"
+    "daemon.openapi": "dropped before the upstream read (the upstream sees /openapi.json)"
   },
   "requestTarget": "WHATWG URL parse of origin-form or absolute-form; dot segments (incl. %2e) normalised not rejected; %2F not a separator; trailing slash is another path; no other percent-decoding",
   "routeCheckOrder": {
-    "session.open": ["method", "content-type", "size", "json", "object", "shape", "contract version", "grant: invalid, used, expired | refresh: control cookie and view present, control valid", "probe", "authority re-check", "consume", "mint"],
-    "session.status": ["method", "content-type", "size", "json", "object", "empty object", "control valid"],
+    "session.open": ["method", "content-type", "size", "json", "object", "shape", "contract version", "grant validity or view credential validity", "probe", "authority re-check", "mint and consume (grant only)"],
+    "session.status": ["method", "content-type", "size", "json", "object", "empty object", "view credential valid", "generation status"],
     "session.logout": ["method", "content-type", "size", "json", "object", "authenticate", "csrf"],
-    "daemon.readyz": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check"],
-    "daemon.catalog": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check"],
-    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "relay", "authority re-check", "bind successful org.join.preview"],
-    "session.attach": ["flag", "method", "content-type", "size", "json", "object", "empty object", "control valid", "session of that control"],
-    "daemon.openapi": ["flag and driver", "method", "authenticate", "upstream read", "projection", "authority re-check"]
+    "daemon.readyz": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check", "authenticate before returning a relay"],
+    "daemon.catalog": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check", "authenticate before returning a relay"],
+    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "relay", "authority re-check", "authenticate", "bind successful org.join.preview"],
+    "daemon.openapi": ["flag and driver", "method", "authenticate", "upstream read", "projection", "authority re-check", "authenticate"]
   },
   "everyDaemonRoute": {
     "checksInOrder": ["route classification", "Host", "Origin", "Fetch Metadata", "host authority", "route"],
@@ -326,25 +290,21 @@
   },
   "errors": [
     { "code": "INVALID_ARGUMENT", "status": [400], "dispatch": ["not-dispatched"], "when": "a stream is missing its digest or event-stream Accept header" },
-    { "code": "HTTP_BUSY", "status": [429], "dispatch": ["not-dispatched"], "when": "one active subscription per view or four per host exceeded" },
-    { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body, cookie encoding or request target" },
-    { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "missing, revoked or view-mismatched session" },
-    { "code": "LAUNCH_GRANT_EXPIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "the one-time grant outlived its TTL" },
+    { "code": "HTTP_BUSY", "status": [429], "dispatch": ["not-dispatched"], "when": "one active subscription per session or four per host exceeded" },
+    { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body or request target" },
+    { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched", "unknown"], "when": "invalid view or missing, evicted, revoked or view-mismatched generation; unknown after a write was sent" },
     { "code": "HTTP_HOST_DENIED", "status": [403], "dispatch": ["not-dispatched"], "when": "Host is absent or does not name this loopback listener" },
     { "code": "ORIGIN_REQUIRED", "status": [403], "dispatch": ["not-dispatched"], "when": "a non-GET request without Origin" },
     { "code": "ORIGIN_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "Origin differs from the listener or Sec-Fetch-Site is cross-site" },
-    { "code": "LAUNCH_GRANT_INVALID", "status": [403], "dispatch": ["not-dispatched"], "when": "the grant is not the launcher's" },
-    { "code": "GENERATION_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "a retired generation" },
+    { "code": "LAUNCH_GRANT_INVALID", "status": [403], "dispatch": ["not-dispatched"], "when": "the grant is invalid, already used, expired or presented before publication" },
     { "code": "CSRF_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "missing or retired CSRF value on a mutating call or logout" },
     { "code": "METHOD_NOT_FOUND", "status": [404], "dispatch": ["not-dispatched"], "when": "the method is not in the pinned catalog, or an unknown /daemon path" },
     { "code": "HTTP_METHOD_NOT_ALLOWED", "status": [405], "dispatch": ["not-dispatched"], "when": "wrong HTTP method for the route" },
-    { "code": "LAUNCH_GRANT_USED", "status": [409], "dispatch": ["not-dispatched"], "when": "the one-time grant was already consumed" },
     { "code": "METHOD_NOT_CALLABLE", "status": [409], "dispatch": ["not-dispatched"], "when": "present in the pinned catalog but not callable" },
     { "code": "GUI_SESSION_CHANGED", "status": [409], "dispatch": ["not-dispatched", "unknown"], "when": "the host authority changed while the request was in flight; unknown after a write was sent" },
     { "code": "SESSION_CONTRACT_UNSUPPORTED", "status": [409], "dispatch": ["not-dispatched"], "when": "the client's contract version header is malformed (abc, 1.0, empty, repeated, sign or leading zero) or outside [min, max]; data carries min and max" },
     { "code": "HTTP_UNSUPPORTED_MEDIA_TYPE", "status": [415], "dispatch": ["not-dispatched"], "when": "Content-Type is not application/json" },
     { "code": "HTTP_REQUEST_TOO_LARGE", "status": [413], "dispatch": ["not-dispatched"], "when": "the body exceeds the route's limit" },
-    { "code": "SESSION_CAPACITY", "status": [429], "dispatch": ["not-dispatched"], "when": "defensive: the host session capacity is exhausted" },
     { "code": "HOST_INTERNAL_ERROR", "status": [500], "dispatch": ["not-dispatched"], "when": "an unexpected host fault" },
     { "code": "UPSTREAM_AUTH_REJECTED", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the host's credential" },
     { "code": "PRINCIPAL_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream identity differs from the launcher's principal" },
@@ -362,7 +322,7 @@
     "sessionResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
-      "required": ["schemaVersion", "ok", "requestId", "driver", "phase", "view", "generation", "csrf", "expiresAt", "principal", "catalog"],
+      "required": ["schemaVersion", "ok", "requestId", "driver", "phase", "view", "generation", "csrf", "principal", "catalog", "sessionContract"],
       "properties": {
         "schemaVersion": { "const": 1 },
         "ok": { "const": true },
@@ -372,7 +332,6 @@
         "view": { "$ref": "#/$defs/text" },
         "generation": { "$ref": "#/$defs/text" },
         "csrf": { "$ref": "#/$defs/text" },
-        "expiresAt": { "const": 9007199254740991 },
         "principal": { "oneOf": [{ "$ref": "#/$defs/anonymousPrincipal" }, { "$ref": "#/$defs/servingPrincipal" }] },
         "catalog": { "$ref": "#/$defs/catalog" },
         "sessionContract": { "$ref": "#/$defs/sessionContract" },
@@ -443,24 +402,11 @@
           "type": "object",
           "required": ["version", "min", "max"],
           "properties": {
-            "version": { "type": "integer", "minimum": 1 },
-            "min": { "type": "integer", "minimum": 1 },
-            "max": { "type": "integer", "minimum": 1 }
+            "version": { "const": 2 },
+            "min": { "const": 2 },
+            "max": { "const": 2 }
           }
         }
-      }
-    },
-    "attachResponse": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "required": ["schemaVersion", "ok", "requestId", "generation", "csrf", "expiresAt"],
-      "properties": {
-        "schemaVersion": { "const": 1 },
-        "ok": { "const": true },
-        "requestId": { "type": "string", "minLength": 1 },
-        "generation": { "type": "string", "minLength": 1 },
-        "csrf": { "type": "string", "minLength": 1 },
-        "expiresAt": { "const": 9007199254740991 }
       }
     },
     "sessionStatusResponse": {
@@ -471,8 +417,11 @@
         "schemaVersion": { "const": 1 },
         "ok": { "const": true },
         "requestId": { "type": "string", "minLength": 1 },
-        "current": { "type": "boolean" }
-      }
+        "current": { "type": "boolean" },
+        "reason": { "const": "evicted" }
+      },
+      "if": { "required": ["reason"] },
+      "then": { "properties": { "current": { "const": false } } }
     },
     "logoutResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -510,7 +459,6 @@
       "view": "view-proof",
       "generation": "generation-1",
       "csrf": "csrf-1",
-      "expiresAt": 9007199254740991,
       "principal": { "kind": "serving", "owner": "owner", "node": "node", "actor": "user:owner" },
       "catalog": {
         "digest": "sha256:catalog",
@@ -524,7 +472,7 @@
           { "name": "agent.create", "callable": true, "state": "available", "mutates": true }
         ]
       },
-      "sessionContract": { "version": 1, "min": 1, "max": 1 }
+      "sessionContract": { "version": 2, "min": 2, "max": 2 }
     },
     "sessionResponseBootstrap": {
       "schemaVersion": 1,
@@ -535,7 +483,6 @@
       "view": "view-proof",
       "generation": "generation-1",
       "csrf": "csrf-1",
-      "expiresAt": 9007199254740991,
       "principal": { "kind": "anonymous-bootstrap", "owner": null, "node": null, "actor": null },
       "catalog": {
         "digest": "sha256:catalog",
@@ -545,7 +492,8 @@
         "catalogVersion": "1",
         "methodCount": 0,
         "methods": []
-      }
+      },
+      "sessionContract": { "version": 2, "min": 2, "max": 2 }
     },
     "sessionStatusResponse": {
       "schemaVersion": 1,
@@ -553,19 +501,18 @@
       "requestId": "gui-00000000-0000-4000-8000-000000000003",
       "current": true
     },
+    "evictedSessionStatusResponse": {
+      "schemaVersion": 1,
+      "ok": true,
+      "requestId": "gui-00000000-0000-4000-8000-000000000006",
+      "current": false,
+      "reason": "evicted"
+    },
     "logoutResponse": {
       "schemaVersion": 1,
       "ok": true,
       "requestId": "gui-00000000-0000-4000-8000-000000000004",
       "revoked": true
-    },
-    "attachResponse": {
-      "schemaVersion": 1,
-      "ok": true,
-      "requestId": "gui-00000000-0000-4000-8000-000000000006",
-      "generation": "generation-1",
-      "csrf": "csrf-1",
-      "expiresAt": 9007199254740991
     },
     "hostError": {
       "schemaVersion": 1,

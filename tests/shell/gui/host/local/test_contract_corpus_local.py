@@ -47,9 +47,9 @@ def test_the_session_flow_over_the_local_daemon_transport_validates_against_the_
     try:
 
         async def scenario(gateway: Any) -> None:
-            opened = await gateway.open(headers={"x-mobe-session-contract": "1"})
+            opened = await gateway.open(headers={"x-mobe-session-contract": "2"})
             assert list(_validator("sessionResponse").iter_errors(opened.session)) == []
-            assert opened.session["sessionContract"] == {"version": 1, "min": 1, "max": 1}
+            assert opened.session["sessionContract"] == {"version": 2, "min": 2, "max": 2}
             headers = opened.headers()
             relayed = await gateway.call(
                 "/daemon/request/onboarding.status", method="POST", body={}, headers=headers

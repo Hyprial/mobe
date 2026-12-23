@@ -1,24 +1,14 @@
 # Decision record (developer tools on the session host, PR 4b-H, 2026-11-16):
 # - Everything here exists only behind the host's --dev-tools argument. Without
 #   it the host builds no DevTools record: the dev-tools/ prefix of the asset
-#   tree, /docs-assets/* and the two developer /daemon routes are 404 and /docs
+#   tree, /docs-assets/* and the developer /daemon route is 404 and /docs
 #   is whatever the page source answers (the single-page fallback).
 # - The prefix test is made on the decoded relative path and compares the first
 #   segment case-folded: an explicit root on a case-insensitive file system
 #   would otherwise serve DEV-TOOLS/x for a gate that only knows dev-tools/x.
-# - The API docs page is a second document on the host origin. Cookies are
-#   Path=/daemon, so the page itself cannot be cookie-gated; it is a static
-#   shell with no schema, no session value and no credential. Its script reads
-#   the per-view proof the opener tab left in sessionStorage, asks
-#   POST /daemon/session/attach for the live generation and CSRF value, and
-#   loads the schema from GET /daemon/openapi.json. A tab that has no proof, or
-#   whose attach is refused, is sent to / and shows no explanation. The proof
-#   is already in this tab's own sessionStorage when the script starts, so the
-#   script drops window.opener first: Swagger UI is third-party code and gets
-#   no handle on the main tab.
-# - The script attaches again before every "Try it out" call instead of
-#   retrying after a refusal: a refresh in the main tab rotates the generation,
-#   and attach is a read of the live values that rotates nothing.
+# - The API docs shell carries no schema or credential. Its script drops
+#   window.opener and refreshes the inherited view credential once for its
+#   own session. Without a session or a schema the document returns to /.
 # - The upstream bearer is not known to this module. The script deletes any
 #   Authorization header Swagger UI would add.
 # - Swagger UI runs only in this document, under a policy that allows scripts
@@ -42,7 +32,6 @@ TOOL_PREFIX = "dev-tools"
 DOCS_TREE_DIRECTORY = f"{TOOL_PREFIX}/docs"
 DOCS_PATH = "/docs"
 DOCS_ASSETS_PREFIX = "/docs-assets/"
-ATTACH_PATH = "/daemon/session/attach"
 SCHEMA_PATH = "/daemon/openapi.json"
 VIEW_STORAGE_KEY = "mobe.gui.session-view"
 SCRIPT_NAME = "mobe-docs.js"
@@ -98,21 +87,22 @@ _SCRIPT = (
     leave();
     return;
   }
-  function attach() {
-    return fetch("__ATTACH__", {
+  function openSession() {
+    return fetch("/daemon/session", {
       method: "POST",
       headers: {
         "Accept": "application/json",
         "Content-Type": "application/json",
+        "x-mobe-session-contract": "2",
         "x-mobe-view": view
       },
       body: "{}",
-      credentials: "same-origin",
+      credentials: "omit",
       cache: "no-store",
       redirect: "error"
     }).then(function (response) {
       if (!response.ok) {
-        throw new Error("attach refused");
+        throw new Error("session refused");
       }
       return response.json();
     });
@@ -125,11 +115,13 @@ _SCRIPT = (
     delete headers.authorization;
     return headers;
   }
-  attach().then(function (live) {
+  var live;
+  openSession().then(function (session) {
+    live = session;
     return fetch("__SCHEMA__", {
       method: "GET",
       headers: withSession({ "Accept": "application/json" }, live),
-      credentials: "same-origin",
+      credentials: "omit",
       cache: "no-store",
       redirect: "error"
     });
@@ -145,19 +137,17 @@ _SCRIPT = (
       deepLinking: false,
       displayRequestDuration: true,
       persistAuthorization: false,
+      showMutatedRequest: false,
       filter: true,
       requestInterceptor: function (request) {
-        return attach().then(function (live) {
-          request.headers = withSession(request.headers || {}, live);
-          request.credentials = "same-origin";
-          return request;
-        });
+        request.headers = withSession(request.headers || {}, live);
+        request.credentials = "omit";
+        return request;
       }
     });
   }).catch(leave);
 })();
 """.replace("__VIEW_KEY__", VIEW_STORAGE_KEY)
-    .replace("__ATTACH__", ATTACH_PATH)
     .replace("__SCHEMA__", SCHEMA_PATH)
     .encode("utf-8")
 )

@@ -18,16 +18,16 @@ function section(corpus: JsonObject, name: string): JsonObject {
   return corpus[name] as JsonObject;
 }
 
-describe('GUI session contract v1 corpus', () => {
+describe('GUI session contract v2 corpus', () => {
   it('is published next to its README at contract/gui-session/', () => {
     expect(existsSync(CORPUS_PATH)).toBe(true);
     expect(existsSync(README_PATH)).toBe(true);
     const corpus = loadSessionContract();
     expect(corpus.contract).toBe('mobe.gui-session');
-    expect(corpus.sessionContractVersion).toBe(1);
+    expect(corpus.sessionContractVersion).toBe(2);
   });
 
-  it('keeps the README within its line budget and names every route, header, cookie and error code', () => {
+  it('keeps the README within its line budget and names every route, header and error code', () => {
     const corpus = loadSessionContract();
     const readme = readFileSync(README_PATH, 'utf8');
     expect(readme.split('\n').length).toBeLessThanOrEqual(1000);
@@ -38,8 +38,6 @@ describe('GUI session contract v1 corpus', () => {
     for (const list of [headers.request, headers.response] as JsonObject[][]) {
       for (const entry of list) names.push(entry.name as string);
     }
-    const cookies = section(corpus, 'cookies');
-    names.push((cookies.control as JsonObject).name as string, (cookies.session as JsonObject).name as string);
     for (const error of corpus.errors as JsonObject[]) names.push(error.code as string);
     names.push(section(section(corpus, 'static'), 'healthz').path as string);
     const missing = names.filter((name) => !readme.includes(name));
@@ -75,7 +73,7 @@ describe('GUI session contract v1 corpus', () => {
       ['sessionResponse', 'sessionResponseBootstrap'],
       ['sessionStatusResponse', 'sessionStatusResponse'],
       ['logoutResponse', 'logoutResponse'],
-      ['attachResponse', 'attachResponse'],
+      ['sessionStatusResponse', 'evictedSessionStatusResponse'],
       ['hostError', 'hostError'],
     ];
     for (const [schema, example] of pairs) {

@@ -23,7 +23,7 @@ export interface Observed {
   digest: string | null;
 }
 
-export const SESSION_VOLATILE = ['view', 'generation', 'csrf', 'expiresAt', 'requestId', 'sessionContract'] as const;
+export const SESSION_VOLATILE = ['view', 'generation', 'csrf', 'requestId'] as const;
 
 export function strip(value: unknown, keys: readonly string[] = ['requestId']): unknown {
   if (Array.isArray(value)) return value.map((item) => strip(item, keys));

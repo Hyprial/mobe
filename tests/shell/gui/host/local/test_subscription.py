@@ -23,7 +23,7 @@ def test_stream_is_pinned_scoped_and_released(tmp_path, monkeypatch, retire):
         assert opened.reply.status == 200
         headers = {**opened.headers(), "accept": "text/event-stream"}
         for invalid, status in [({"x-mobe-catalog-digest": "stale"}, 409),
-                                ({"x-mobe-generation": "old"}, 403), ({"accept": "application/json"}, 400)]:
+                                ({"x-mobe-generation": "old"}, 401), ({"accept": "application/json"}, 400)]:
             reply = await gateway.call(PATH, method="POST", body={}, headers={**headers, **invalid})
             assert reply.status == status
         assert not peer.sent
@@ -52,8 +52,9 @@ def test_stream_is_pinned_scoped_and_released(tmp_path, monkeypatch, retire):
             assert ready.status == 200
             assert not peer.closed.is_set()
             if retire:
-                renewed = await gateway.call("/daemon/session", method="POST", headers=opened.headers(), body={})
-                assert renewed.status == 200
+                for _ in range(8):
+                    renewed = await gateway.call("/daemon/session", method="POST", headers=opened.headers(), body={})
+                    assert renewed.status == 200
             else:
                 await queue.put({"type": "http.disconnect"})
             released_at = len(messages)
@@ -114,7 +115,7 @@ def test_scope_switch_waits_for_teardown_without_opening_two_peers(tmp_path, mon
             first = tasks.create_task(serve(0, b"{}"))
             await ready[0].wait()
             replacement = tasks.create_task(serve(1, b'{"conversationId":"g.aaaaaaaaaaaaaaaaaaaaaaaaaa"}'))
-            while not next(iter(gateway.app.stream_views.values())).waiting:
+            while not next(iter(gateway.app.streams.values())).waiting:
                 await asyncio.sleep(0)
             assert len(peers) == 1
             duplicate = await gateway.call(PATH, method="POST", body={}, headers=headers)
@@ -125,7 +126,7 @@ def test_scope_switch_waits_for_teardown_without_opening_two_peers(tmp_path, mon
             assert len(peers) == 2 and peers[0].closed.is_set()
             await queues[1].put({"type": "http.disconnect"})
             await replacement
-        assert not gateway.app.stream_views and peers[1].closed.is_set()
+        assert not gateway.app.streams and peers[1].closed.is_set()
 
     try:
         drive(local, scenario)

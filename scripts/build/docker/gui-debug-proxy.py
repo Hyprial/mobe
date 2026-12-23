@@ -14,11 +14,13 @@ HOP_HEADERS = frozenset(
     {
         "connection",
         "content-length",
+        "cookie",
         "host",
         "keep-alive",
         "origin",
         "proxy-authenticate",
         "proxy-authorization",
+        "set-cookie",
         "te",
         "trailer",
         "transfer-encoding",
@@ -112,7 +114,7 @@ def create_proxy(
                 name: value
                 for name, value in self.headers.items()
                 if name.lower() not in HOP_HEADERS and not name.lower().startswith("x-forwarded-")
-                and (session_route or name.lower() != "cookie")
+                and (session_route or not name.lower().startswith("x-mobe-"))
             }
             headers["Host"] = f"{host}:{upstream_port}"
             if origin is not None:
@@ -124,9 +126,7 @@ def create_proxy(
                 payload = response.read()
                 self.send_response_only(response.status, response.reason)
                 for name, value in response.getheaders():
-                    if name.lower() not in HOP_HEADERS and (
-                        session_route or name.lower() != "set-cookie"
-                    ):
+                    if name.lower() not in HOP_HEADERS:
                         self.send_header(name, value)
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
