@@ -84,6 +84,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.app.composition.cells.documents import sole_authority
+from mobe.core.domain.cells.kinds.org.interface import OrgAgentExclusionStore
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
@@ -106,7 +107,7 @@ from mobe.core.domain.cells.interface import (
     OrgBindings,
     open_identity_cache,
 )
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import canonical_user_uri, subject_cell_id
 
 CELL_RUNTIME_CLOSE_TIMEOUT_S = 5.0
 COMPOSE_WAIT_S = 5.0
@@ -207,11 +208,38 @@ class _RegistryHolder:
     Keep the holder check installed so composition fails closed.
     """
 
-    def __init__(self, agents: Any) -> None:
+    def __init__(self, agents: Any, home: Path | None = None) -> None:
         self._agents = agents
         self._ids: set[str] | None = None
+        self._subjects: dict[str, str] | None = None
+        if home is not None:
+            store = OrgAgentExclusionStore(home)
+            self.excluded_spaces = store.excluded_spaces
+            self.exclusion_snapshot = lambda: self._snapshot(store)
+            self.carried = lambda aid: self._carried(store, aid)
+
+    @staticmethod
+    def _snapshot(store: OrgAgentExclusionStore) -> dict[str, set[str]]:
+        spaces: dict[str, set[str]] = {}
+        for row in store.list():
+            spaces.setdefault(row.agent_id, set()).add(row.directory_space)
+        return spaces
+
+    def _carried(self, store: OrgAgentExclusionStore, aid: str) -> bool:
+        lookup = getattr(self._agents, "by_agent_id", None)
+        agent = lookup(aid) if callable(lookup) else next(
+            (a for a in self._agents.list() if a.agent_id == aid), None
+        )
+        return agent is not None and store.carried(agent.actor)
+
+    def agent_for_cell(self, cell_id: str) -> str | None:
+        """A blank contains no binding. Recover it only from the registry projection."""
+        if self._subjects is None:
+            self._subjects = {subject_cell_id("agent", aid): aid for aid in self._ids or ()}
+        return self._subjects.get(cell_id)
 
     def begin_pass(self) -> None:
+        self._subjects = None
         try:
             self._ids = {agent.agent_id for agent in self._agents.list()}
         except Exception:
@@ -271,7 +299,7 @@ def _compose(app: Any) -> CellRuntime:
             cache=cache,
             identity=identity,
             writer_bindings=_no_writer_bindings,
-            agent_holder=_RegistryHolder(getattr(app, "agents", None)),
+            agent_holder=_RegistryHolder(getattr(app, "agents", None), home),
             logger=logger,
             documents=CellDocuments(fs, writer, sole_authority(app)),
             org_agent_view=OrgAgentView(fs, OrgBindings(fs, identity, cache, logger=logger), logger=logger),

@@ -3,9 +3,12 @@
 #   the owner its path names.  Other members' local writes are refused by the
 #   OrgFS path rule; a release without that rule can still change or remove the
 #   document, so the path owner's runtime puts it back.
-# - Only a document another member wrote is removed.  One that only the path owner
-#   wrote stays, even when this release cannot decode it: a newer release on
-#   another of the owner's devices may have written it.
+# - Explicit withdrawal of a verified Agent copy journals the blank version before
+#   conditional removal. Repair only clears a document another member wrote.
+#   The caller confirms that it still holds the Agent between learning a version
+#   and each conditional write: another device of the owner shares the node.
+#   Repair leaves an undecodable sole-writer document in place because another
+#   device of the same owner may have written it with a newer release.
 # - Authors cannot be taken out of a document, so it is emptied, removed and
 #   created again.  Two devices of one owner may do that at the same time and
 #   leave two documents under one name: every device keeps the same one
@@ -44,7 +47,6 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mobe.core.domain.cells.codec import decode
-from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellDocumentState
 from mobe.core.domain.cells.runtime.layout import CELLS_ROOT, owner_directory
 from mobe.core.domain.cells.runtime.mirror import copy_rank
@@ -63,6 +65,27 @@ FIRST_DELAY_S = 5.0
 MAX_DELAY_S = 600.0
 DISPROOF_AFTER_S = 600.0
 UNREAD_DELAY_S = 15.0
+
+
+def _blank(fs: Any, space_id: str, node: str, version: str) -> Any:
+    return fs.write_text(space_id, node, "{}", expect_version=version)
+
+
+def withdraw_document(
+    fs: Any, space_id: str, node_id: str, version: str, *,
+    blank: bool, record_blank: Callable[[str], None], confirm: Callable[[], bool],
+) -> bool:
+    """Withdraw one verified version. False means the holder was not confirmed."""
+    node = f"id:{node_id}"
+    if not confirm():
+        return False
+    if not blank:
+        version = str(_blank(fs, space_id, node, version).version)
+    record_blank(version)
+    if not confirm():
+        return False
+    fs.remove(space_id, node, expect_version=version)
+    return True
 
 
 class CellDocuments:
@@ -108,7 +131,9 @@ class CellDocuments:
         return False if now - since >= DISPROOF_AFTER_S else None
 
     def tend(
-        self, space_id: str, kind: str, cell_ids: Sequence[str]
+        self, space_id: str, kind: str, cell_ids: Sequence[str],
+        allow_repair: Callable[[str], bool] | None = None,
+        on_error: Callable[[str, str], None] | None = None,
     ) -> Mapping[str, CellDocumentState]:
         """Clear what other members wrote at the cells' paths and say what is left there."""
 
@@ -128,10 +153,19 @@ class CellDocuments:
             if kind == "agent":
                 raise
             return unknown
-        states = {
-            cell_id: self._settle(space_id, cell_id, rows.get(cell_id, []), directories, kept)
-            for cell_id in cell_ids
-        }
+        states: dict[str, CellDocumentState] = {}
+        for cell_id in cell_ids:
+            try:
+                states[cell_id] = self._settle(
+                    space_id, cell_id, rows.get(cell_id, []), directories, kept, allow_repair
+                )
+            except Exception as error:
+                if on_error is None:
+                    raise
+                on_error(cell_id, type(error).__name__)
+                states[cell_id] = "unknown"
+        if states and all(state == "unknown" for state in states.values()):
+            return states
         try:
             self._tidy(space_id, kind, owner)
         except StorageError:
@@ -163,7 +197,8 @@ class CellDocuments:
         return True
 
     def _settle(
-        self, space_id: str, cell_id: str, rows: list[Any], directories: list[str], kept: set[str]
+        self, space_id: str, cell_id: str, rows: list[Any], directories: list[str], kept: set[str],
+        allow_repair: Callable[[str], bool] | None,
     ) -> CellDocumentState:
         key = (space_id, cell_id)
         shape = (*directories, *sorted((str(row.node_id), str(row.version)) for row in rows))
@@ -175,16 +210,20 @@ class CellDocuments:
             own = [row for row in rows if row not in foreign]
             if not foreign and len(own) == 1:
                 if len(directories) > 1 and str(own[0].node_id) not in kept:
+                    if allow_repair is not None and not allow_repair(cell_id):
+                        return "unknown"
                     self._fs.move(space_id, f"id:{own[0].node_id}", directories[0])
                 self._settled[key] = shape
                 return "present"
+            if allow_repair is not None and not allow_repair(cell_id):
+                return "unknown"
             if not self._due(key):
                 return "unknown"
             for row in foreign:
                 self._clear(space_id, row)
             if len(own) > 1:
                 self._keep_one(space_id, own)
-        except (StorageError, CellError):
+        except StorageError:
             return "unknown"
         return "present" if own else "missing"
 
@@ -221,7 +260,7 @@ class CellDocuments:
         node = f"id:{row.node_id}"
         if row.kind == "doc":
             try:
-                self._fs.write_text(space_id, node, "{}", expect_version=str(row.version))
+                _blank(self._fs, space_id, node, str(row.version))
             except StorageError as error:
                 if error.code != "invalid-argument":
                     raise
@@ -231,7 +270,10 @@ class CellDocuments:
         ranked = []
         for row in rows:
             node = f"id:{row.node_id}"
-            cell = decode(self._fs.read_text(space_id, node)[0])
+            content = self._fs.read_text(space_id, node)[0]
+            if content.strip() == "{}":
+                continue
+            cell = decode(content)
             ranked.append((copy_rank(cell, str(row.node_id)), node))
         for _rank, node in sorted(ranked)[:-1]:
             self._fs.remove(space_id, node)

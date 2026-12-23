@@ -538,6 +538,16 @@ class OrgAgentExclusionStore:
         with entry.rlock:
             return tuple(self._load_locked())
 
+    def carried(self, actor: str) -> bool:
+        """A landing file, even empty or a dangling symlink, blocks publication."""
+        path = self._home / "agents" / actor / TRANSFER_EXCLUSIONS_RELPATH
+        _validate_non_system_ancestry(path)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return False
+        return True
+
     def excluded_agent_ids(self, directory_space: str) -> frozenset[str]:
         space_id = _validate_space_id(directory_space)
         return frozenset(

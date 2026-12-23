@@ -550,13 +550,27 @@ class StateTreeOps:
         return tuple(event for event in events[start:] if fnmatch.fnmatch(event.node.path, glob))
 
     @state_command
-    def remove(self, space_id: str, node: NodeRef, *, permanent: bool = False) -> None:
+    def remove(
+        self,
+        space_id: str,
+        node: NodeRef,
+        *,
+        permanent: bool = False,
+        expect_version: str | None = None,
+    ) -> None:
         space = self._space(space_id)
         self._ensure_writable(space)
-        if permanent:
+        if permanent and expect_version is None:
             self._remove_permanently(space, node)
             return
-        item = self._one(space, node)
+        item = self._one(space, node, include_deleted=permanent)
+        if expect_version is not None and item.version != expect_version:
+            raise OrgFsError(
+                "stale-write", {"expected": expect_version, "actual": item.version}
+            )
+        if permanent:
+            self._remove_permanently(space, f"id:{item.node_id}")
+            return
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
         self._check_shared_directory_removal(space, item)
