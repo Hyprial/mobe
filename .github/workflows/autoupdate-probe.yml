@@ -1,10 +1,11 @@
 # Temporary probe workflow on test/autoupdate-probe:
 # - windows-cross-version: tests real cross-version Windows updates through the
 #   newer staged updater from pinned baseline 0.5.6.3+gce98c1e to the current
-#   public internal build across 3 cases:
-#     1. scheduled-clean (daemon only)
-#     2. scheduled-with-agent (extra tool-folder python.exe running)
-#     3. manual-with-agent (manual mobe daemon upgrade with extra python.exe)
+#   public internal build across 4 cases:
+#     1. scheduled-clean (all seeded messages acked, expects auto-restart)
+#     2. scheduled-with-agent (all acked + long-lived tool-folder python.exe)
+#     3. scheduled-unread-deferred (1 unread left -> defers restart, then ack + apply)
+#     4. manual-with-agent (manual mobe daemon upgrade with extra python.exe)
 # - Trigger: push to test/autoupdate-probe only.
 # - Permissions: contents: read; no secrets, no environment.
 # - Pinned action SHAs match track-release.yml and windows-smoke.yml:
@@ -30,6 +31,7 @@ jobs:
         case:
           - scheduled-clean
           - scheduled-with-agent
+          - scheduled-unread-deferred
           - manual-with-agent
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

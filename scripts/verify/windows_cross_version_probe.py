@@ -50,6 +50,7 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autoupdate_probe as ap
 import manual_update_probe as mp
+import windows_cross_version_deferred as wcvd
 import windows_update_recovery_probe as wr
 import windows_user_steps_probe as wusp
 
@@ -320,7 +321,9 @@ def _stop_daemon_and_confirm_dead(
     }
 
 
-def _seed_local_messages(mobe_bin: Path, cli_env: dict[str, str]) -> tuple[bool, list[dict[str, Any]], dict[str, Any]]:
+def _seed_local_messages(
+    mobe_bin: Path, cli_env: dict[str, str], *, ack_mode: str = "mixed"
+) -> tuple[bool, list[dict[str, Any]], dict[str, Any]]:
     agents: dict[str, Any] = {}
     for name in ("probe-alpha", "probe-beta"):
         a_res, a_payload = wr._safe_mobe_json(mobe_bin, ["agent", "create", "--name", name, "--json"], env=cli_env, timeout=30.0)
@@ -328,13 +331,14 @@ def _seed_local_messages(mobe_bin: Path, cli_env: dict[str, str]) -> tuple[bool,
         if a_res.returncode != 0:
             return False, [], {"ok": False, "step": f"agent_create_{name}", **agents[name], "agents": agents}
 
+    ack_flags = (True, True, True) if ack_mode == "all" else ((False, True, True) if ack_mode == "leave_one_unread" else (False, True, False))
     specs = (
-        (None, "probe-beta", "probe-msg-1", "cross-version body one", "unread"),
-        (None, "probe-beta", "probe-msg-2", "cross-version body two", "acked"),
-        ("probe-alpha", "probe-beta", "probe-msg-3", "cross-version body three", "on_behalf"),
+        (None, "probe-beta", "probe-msg-1", "cross-version body one", ack_flags[0]),
+        (None, "probe-beta", "probe-msg-2", "cross-version body two", ack_flags[1]),
+        ("probe-alpha", "probe-beta", "probe-msg-3", "cross-version body three", ack_flags[2]),
     )
     seeded: list[dict[str, Any]] = []
-    for on_behalf, recipient, summary, body, mode in specs:
+    for on_behalf, recipient, summary, body, should_ack in specs:
         argv = ["message", "send", "--from", OPERATOR_IDENTITY]
         if on_behalf is not None:
             argv.extend(["--on-behalf-of", on_behalf])
@@ -347,7 +351,7 @@ def _seed_local_messages(mobe_bin: Path, cli_env: dict[str, str]) -> tuple[bool,
         if s_res.returncode != 0 or first.get("accepted") is not True or not isinstance(msg_id, str) or not msg_id:
             return False, seeded, {"ok": False, "step": f"send_{summary}", **_cli_error_fields(s_res, s_payload), "agents": agents}
 
-        if mode == "acked":
+        if should_ack:
             k_res, k_payload = wr._safe_mobe_json(
                 mobe_bin, ["message", "ack", msg_id, "--from", OPERATOR_IDENTITY, "--on-behalf-of", recipient, "--json"], env=cli_env, timeout=30.0
             )
@@ -360,12 +364,13 @@ def _seed_local_messages(mobe_bin: Path, cli_env: dict[str, str]) -> tuple[bool,
         state_before = st_payload.get("state") if isinstance(st_payload, dict) else None
         if st_res.returncode != 0 or not isinstance(state_before, str):
             return False, seeded, {"ok": False, "step": f"seed_status_{summary}", **_cli_error_fields(st_res, st_payload), "agents": agents}
+        mode = "acked" if should_ack else ("on_behalf" if on_behalf else "unread")
         seeded.append({
             "messageId": msg_id, "conversationId": conv_id if isinstance(conv_id, str) and conv_id else None,
             "onBehalfOf": on_behalf, "recipient": recipient, "summary": summary, "body": body,
-            "mode": mode, "stateBefore": state_before, "expectedPending": mode != "acked",
+            "mode": mode, "stateBefore": state_before, "expectedPending": not should_ack,
         })
-    return True, seeded, {"ok": True, "agents": agents, "count": len(seeded)}
+    return True, seeded, {"ok": True, "agents": agents, "count": len(seeded), "ackMode": ack_mode}
 
 
 def _verify_local_messages_after_update(
@@ -489,17 +494,9 @@ def _run_data_integrity_controls(
 
 
 def _evaluate_old_still_works(
-    *,
-    files_before: dict[str, int],
-    files_after: dict[str, int],
-    mobe_exe_before: bool,
-    mobe_exe_after: bool,
-    status_res: ap.CmdResult,
-    status_daemon: dict[str, Any],
-    version_res: ap.CmdResult,
-    version_payload: dict[str, Any] | None,
-    upgrade_status_res: ap.CmdResult,
-    upgrade_status_payload: dict[str, Any] | None,
+    *, files_before: dict[str, int], files_after: dict[str, int], mobe_exe_before: bool, mobe_exe_after: bool,
+    status_res: ap.CmdResult, status_daemon: dict[str, Any], version_res: ap.CmdResult, version_payload: dict[str, Any] | None,
+    upgrade_status_res: ap.CmdResult, upgrade_status_payload: dict[str, Any] | None,
 ) -> tuple[bool, dict[str, Any]]:
     diff = wr._diff_tool_inventory(files_before, files_after, mobe_exe_before=mobe_exe_before, mobe_exe_after=mobe_exe_after)
     files_identical = mobe_exe_after and diff["missingCount"] == 0 and diff["addedCount"] == 0 and diff["sizeChangedCount"] == 0
@@ -547,17 +544,9 @@ def _poll_manual_post_upgrade(
 
 
 def _evaluate_cross_version_result(
-    *,
-    case_id: str,
-    with_agent: bool,
-    update_checks: dict[str, bool],
-    data_report: dict[str, Any],
-    sqlite_rows_report: dict[str, Any],
-    messages_report: dict[str, Any] | None,
-    messages_untested_code: str | None,
-    controls_report: dict[str, Any],
-    extra_alive_after_update: bool | None,
-    old_still_works: bool | None,
+    *, case_id: str, with_agent: bool, update_checks: dict[str, bool], data_report: dict[str, Any],
+    sqlite_rows_report: dict[str, Any], messages_report: dict[str, Any] | None, messages_untested_code: str | None,
+    controls_report: dict[str, Any], extra_alive_after_update: bool | None, old_still_works: bool | None,
 ) -> dict[str, Any]:
     if controls_report.get("controlsPassed") is not True:
         return {
@@ -612,13 +601,8 @@ def _check_old_still_works_live(
 
 
 def _run_second_update_leftover_check(
-    *,
-    wheel_path: Path,
-    base_env: dict[str, str],
-    cli_env: dict[str, str],
-    tool_dir: Path,
-    first_right_after: dict[str, Any],
-    first_after_followup: dict[str, Any],
+    *, wheel_path: Path, base_env: dict[str, str], cli_env: dict[str, str], tool_dir: Path,
+    first_right_after: dict[str, Any], first_after_followup: dict[str, Any],
 ) -> tuple[bool | None, dict[str, Any]]:
     extra_proc: subprocess.Popen[str] | None = None
     mobe_bin: Path | None = None
@@ -670,8 +654,10 @@ def _run_second_update_leftover_check(
 
 
 def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) -> dict[str, Any]:
-    is_scheduled = case_id in ("scheduled-clean", "scheduled-with-agent")
+    is_deferred = case_id == "scheduled-unread-deferred"
+    is_scheduled = case_id in ("scheduled-clean", "scheduled-with-agent", "scheduled-unread-deferred")
     with_agent = case_id in ("scheduled-with-agent", "manual-with-agent")
+    ack_mode = "all" if case_id in ("scheduled-clean", "scheduled-with-agent") else ("leave_one_unread" if is_deferred else "mixed")
     result = wr._base_record(case_id, target)
     result["baseline"] = {"version": BASELINE_VERSION, "sha256": BASELINE_SHA256}
     result["oldStillWorks"] = None
@@ -744,7 +730,7 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
                 result["seedDispatchReminderError"] = _cli_error_fields(r_res, r_payload)
 
             step_box["step"] = "seed_messages"
-            seed_ok, seeded_messages, seed_report = _seed_local_messages(mobe_bin, cli_env)
+            seed_ok, seeded_messages, seed_report = _seed_local_messages(mobe_bin, cli_env, ack_mode=ack_mode)
             result["messageSeedBefore"] = seed_report
             messages_untested_code: str | None = None
             if not seed_ok:
@@ -834,9 +820,17 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
                     result.update(status="VOID", failedStep="spawn_extra_process", reason="extra tool python process did not stay alive before update")
                     return result
 
-            if is_scheduled:
+            if is_deferred:
+                update_checks, update_succeeded = wcvd.run_scheduled_unread_deferred(
+                    mobe_bin=mobe_bin, cli_env=cli_env, state_dir=state_dir, target=target, baseline_version=BASELINE_VERSION,
+                    operator_identity=OPERATOR_IDENTITY, initial_pid=initial_pid, initial_epoch=initial_epoch,
+                    daemon_started_mono=daemon_started_mono, seeded_messages=seeded_messages, result=result,
+                    cli_error_fields=_cli_error_fields, poll_manual_post_upgrade=_poll_manual_post_upgrade, step_box=step_box,
+                )
+            elif is_scheduled:
                 step_box["step"] = "wait_scheduled_update"
                 ap._poll_until_updated(mobe_bin, cli_env, state_dir, target, initial_pid, initial_epoch, daemon_started_mono, result)
+                result["autoRestart"] = wcvd.project_auto_restart(ap._read_json_file(state_dir / "autoupdate-last.json"))
                 update_checks = dict(result.get("checks") or {})
                 update_succeeded = bool(update_checks) and all(update_checks.values())
             else:
@@ -946,7 +940,7 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe Windows cross-version update via the newer staged updater.")
-    parser.add_argument("--case", required=True, choices=("scheduled-clean", "scheduled-with-agent", "manual-with-agent"), help="Case to run.")
+    parser.add_argument("--case", required=True, choices=("scheduled-clean", "scheduled-with-agent", "scheduled-unread-deferred", "manual-with-agent"), help="Case to run.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for results.jsonl.")
     args = parser.parse_args(argv)
     out_dir = args.out_dir.resolve()

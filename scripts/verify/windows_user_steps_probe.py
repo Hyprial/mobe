@@ -281,9 +281,9 @@ def _wait_for_scheduled_failure(state_dir: Path) -> tuple[bool, dict[str, Any] |
     return False, last_run
 
 
-def _spawn_sleeper(python_exe: Path, env: dict[str, str]) -> subprocess.Popen[str]:
+def _spawn_sleeper(python_exe: Path, env: dict[str, str], duration_seconds: int = 3600) -> subprocess.Popen[str]:
     return subprocess.Popen(
-        [str(python_exe), "-c", "import time; time.sleep(600)"],
+        [str(python_exe), "-c", f"import time; time.sleep({int(duration_seconds)})"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, text=True,
     )
 
