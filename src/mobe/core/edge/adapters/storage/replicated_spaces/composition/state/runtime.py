@@ -74,6 +74,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding impor
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
     OrgFsActorHostCustody,
+    _CheckoutTicket,
     _DirectoryEffectBatch,
     _LifecycleAuthority,
     _MeshCreation,
@@ -194,6 +195,8 @@ class OrgFsRuntime(
         self._checkout_lock = Lock()
         self._checkout_config_lock = Lock()
         self._checkout_closing = False
+        self._checkout_idle = threading.Condition(self._checkout_lock)
+        self._checkout_queues: dict[str, list[_CheckoutTicket]] = {}
         self._checkout_config = self.state_dir / "orgfs" / "checkouts.json"
         self._mesh_creations: dict[str, _MeshCreation] = {}
         self._space_purge_lock = Lock()
@@ -905,6 +908,7 @@ class OrgFsRuntime(
             raise TimeoutError("orgfs directory lifecycle did not drain")
         with self._checkout_lock:
             self._checkout_closing = True
+            self._checkout_idle.notify_all()
             checkouts = tuple(self._checkouts.values())
         for checkout in checkouts:
             if isinstance(checkout, CheckoutAuthority) and not checkout.close(timeout=CLOSE_TIMEOUT_SECONDS):
