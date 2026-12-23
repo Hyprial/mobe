@@ -379,11 +379,11 @@ func boundedOrgResult(event proto.Event) proto.Event {
 }
 
 func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error, consume func([]byte) bool) {
-	reader := bufio.NewReaderSize(input, maxRequestLine+1)
+	reader := bufio.NewReaderSize(struct{ io.Reader }{input}, maxRequestLine)
 	for {
 		line, err := reader.ReadSlice('\n')
-		if len(line) > maxRequestLine || (len(line) == maxRequestLine && err == io.EOF) {
-			if !proto.OrgReadPrefix(line[:maxRequestLine]) {
+		if len(line) == maxRequestLine && err != nil {
+			if !proto.OrgReadPrefix(line) {
 				scanErr <- bufio.ErrBufferFull
 				return
 			}

@@ -210,6 +210,29 @@ func TestOrgReadResultLimit(t *testing.T) {
 	}
 }
 
+func TestLegacyLineLimitOpenPipe(t *testing.T) {
+	s := startSession(t)
+	s.expect(t, "hello")
+	line := vFrame(`"op":"status","requestId":"legacy"`)
+	line += strings.Repeat(" ", maxRequestLine-1-len(line))
+	s.send(t, line)
+	if s.expect(t, "state").RequestID != "legacy" {
+		t.Fatal("lost exact-limit status")
+	}
+	if _, err := io.WriteString(s.cmdW, line+" "); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-s.events:
+		if e.Event != "error" || e.Code != proto.CodeBadRequest {
+			t.Fatal("legacy full pipe", e.Event, e.Code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("full legacy line waited for another byte or EOF")
+	}
+	s.finish(t)
+}
+
 func TestLegacyLineLimit(t *testing.T) {
 	line := vFrame(`"op":"status","requestId":"org-roster-evidence"`)
 	line += strings.Repeat(" ", maxRequestLine-len(line))
