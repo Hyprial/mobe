@@ -1,0 +1,59 @@
+# Isolated small trial on test/org-data-trial:
+# - Installs public 0.5.6.2 on ubuntu-latest and windows-2025 inside an
+#   isolated root outside user home (MOBE_NETWORK_ISOLATED=1,
+#   MOBE_SERVICE_AUTOINSTALL=0), creates one org with `mobe org create` using
+#   synthetic local identity + Phase-1-only org-registry claim fixture, stops
+#   the daemon, removes the fixture, restarts stock 0.5.6.2, and confirms the
+#   organization persists.
+# - Public-repo safe: contents: read, no secrets, no environment, no artifact
+#   uploads, logs print only sanitized JSON (counts, digests, verdict).
+name: org-data-trial
+
+on:
+  push:
+    branches:
+      - test/org-data-trial
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run isolated 0.5.6.2 org-data trial (Linux)
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+          uv run --no-project --python 3.12 python scripts/verify/org_data_trial.py --root "/tmp/mobe-org-data-trial-${GITHUB_RUN_ID:-local}"
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run isolated 0.5.6.2 org-data trial (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { 'local' }
+          uv run --no-project --python 3.12 python scripts/verify/org_data_trial.py --root "$env:RUNNER_TEMP\mobe-org-data-trial-$runId"
+          exit $LASTEXITCODE
