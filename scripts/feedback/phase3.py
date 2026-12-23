@@ -402,6 +402,51 @@ def changes(state, *, numbers=None, use_pm=True, use_dev=True):
     return board, assignees, missing_items, creates, updates, unmapped, findings
 
 
+def report_check_plan(state, board, creates, updates):
+    numbers = {one["html_url"]: one["number"] for one in state.issues}
+    rank = {"Todo": 0, "In progress": 1, "Done": 2}
+    directions, regressions = defaultdict(list), set()
+    for url, field, target in board:
+        if field != STATUS:
+            continue
+        previous = state.items.get(url, {}).get("values", {}).get(STATUS)
+        source = "unset" if previous is None else "other"
+        if isinstance(previous, str) and previous in rank:
+            source = previous
+        number = numbers[url]
+        directions[f"{source} -> {target}"].append(number)
+        if source in rank and rank[source] > rank[target]:
+            regressions.add(number)
+    open_refs, merged_refs = set(), set()
+    if regressions:
+        for pr in state.pulls:
+            if pr.get("state") == "open":
+                open_refs.update(parse_issue_refs(pr.get("body")) & regressions)
+            elif pr.get("merged_at"):
+                merged_refs.update(parse_issue_refs(pr.get("body")) & regressions)
+    reasons = {
+        (False, False): "no-open-or-merged-pr-reference", (True, False): "open-pr-reference",
+        (False, True): "merged-pr-reference", (True, True): "open-and-merged-pr-reference",
+    }
+    rows = dict(state.progress)
+    empty = (None, ())
+    details = {
+        "project_status": {
+            "direction_counts": {direction: len(issues) for direction, issues in directions.items()},
+            "issues_by_direction": dict(directions),
+            "regressions": {number: reasons[number in open_refs, number in merged_refs] for number in regressions},
+            "regressions_with_pr_refs": len(open_refs | merged_refs),
+        },
+        "progress": {
+            "create_fields": Counter(field for row in creates for field in row),
+            "update_fields": Counter(field for patch in updates.values() for field in patch),
+            "clears": sum(progress_value(field, value) in empty and progress_value(field, rows[rid].get(field)) not in empty
+                          for rid, patch in updates.items() for field, value in patch.items()),
+        },
+    }
+    print("Check plan details:", json.dumps(details, ensure_ascii=False, sort_keys=True), flush=True)
+
+
 def report(counts, unmapped, conflicts, pending, check, approvals=None):
     summary = {"mode": "dry-run" if check else "applied", "changes": dict(sorted(counts.items())),
                "unmapped_assignees_by_issue": unmapped,
@@ -548,7 +593,9 @@ def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals
         counts["project." + name] = sum(field == name for _, field, _ in board)
     for name in PROGRESS_FIELDS:
         counts["progress." + name] = sum(name in row for row in creates) + sum(name in row for row in updates.values())
-    if not check:
+    if check:
+        report_check_plan(state, board, creates, updates)
+    else:
         fields = api.ensure_project_fields(state.schema) if use_pm and any(
             value for key, value in counts.items() if key.startswith(("schema.project.", "schema.options."))) else state.fields
         items = api.ensure_project_items(missing, state.items) if missing else state.items
