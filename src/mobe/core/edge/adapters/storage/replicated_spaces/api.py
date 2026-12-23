@@ -250,7 +250,14 @@ class OrgFs(Protocol):
         self, space_id: str, source: NodeRef, destination: NodeRef
     ) -> NodeInfo: ...
 
-    def remove(self, space_id: str, node: NodeRef, *, permanent: bool = False) -> None: ...
+    def remove(
+        self,
+        space_id: str,
+        node: NodeRef,
+        *,
+        permanent: bool = False,
+        expect_version: str | None = None,
+    ) -> None: ...
 
     def watch(
         self, space_id: str, glob: str, callback: Callable[[ChangeEvent], None]

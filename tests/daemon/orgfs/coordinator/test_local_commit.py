@@ -67,6 +67,19 @@ def _kinds(node: Node, space_id: str, names: tuple[str, ...]) -> list[str]:
     )
 
 
+def test_remove_rejects_a_stale_expected_version() -> None:
+    node = Node(OWNER, "node-a")
+    try:
+        space_id = _seed(node)
+        version = node.fs.stat(space_id, "folder/a.md").version
+        node.fs.write_text(space_id, "folder/a.md", "new")
+        with pytest.raises(OrgFsError) as raised:
+            node.fs.remove(space_id, "folder/a.md", expect_version=version)
+        assert raised.value.code == "stale-write"
+    finally:
+        node.close()
+
+
 def _observable(node: Node, space_id: str) -> tuple[object, ...]:
     fs = node.fs
     nodes = fs.listdir(space_id, "", recursive=True)

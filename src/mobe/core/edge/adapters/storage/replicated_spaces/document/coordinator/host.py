@@ -65,6 +65,7 @@ class _StateRemove:
     space_id: str
     node: NodeRef
     permanent: bool
+    expect_version: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +144,12 @@ class StateDispatch:
                 str(values["peer"]),
             )
         if name == "remove":
-            return _StateRemove(values["space_id"], values["node"], bool(values["permanent"]))
+            return _StateRemove(
+                values["space_id"],
+                values["node"],
+                bool(values["permanent"]),
+                values["expect_version"],
+            )
         if name == "invite_if_member_row":
             expected = values["expected"]
             user, mode, added_at = values["user"], values["mode"], values["added_at"]
@@ -180,7 +186,11 @@ class StateDispatch:
             )
         if isinstance(operation, _StateRemove):
             return type(self).remove.__wrapped__(
-                self, operation.space_id, operation.node, permanent=operation.permanent
+                self,
+                operation.space_id,
+                operation.node,
+                permanent=operation.permanent,
+                expect_version=operation.expect_version,
             )
         if isinstance(operation, _RepairFrontiers):
             return type(self).repair_frontiers.__wrapped__(self, operation.space_id, operation.doc_ids)
