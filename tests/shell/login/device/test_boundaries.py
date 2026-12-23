@@ -17,7 +17,6 @@ import os
 import subprocess
 import sys
 import time
-from importlib.util import resolve_name
 from pathlib import Path
 import pytest
 from tests.fixtures.network.fake_oidc import FakeOidcConfig, fake_oidc  # noqa: E402
@@ -30,6 +29,7 @@ from mobe.core.app.configuration.identity import (
     write_settings_owner,
 )
 
+from .resident_fence.checker import CREDENTIAL_FUNCTIONS, Fence
 from .support import (
     _FORBIDDEN,
     _ForwardingProxy,
@@ -358,91 +358,8 @@ def test_all_proxy_only_shell_routes_the_whole_login_through_the_proxy(
 # -- M2 T11: identity credential worker boundaries --------------------------------------
 
 
-_IDENTITY_CREDENTIAL_CALLS = frozenset(
-    {
-        "read_login_credential",
-        "read_identity_credential",
-        "write_login_credential",
-        "write_identity_credential",
-        "identity_credential_path",
-    }
-)
-
-
 def _identity_credential_offenders(sources: dict[str, str]) -> dict[str, list[int]]:
-    from tests.integration.native_harnesses.resident_scan import (
-        _literal,
-        ambiguous_shared_root,
-        exact_shared_root_document,
-        legacy_path,
-    )
-
-    shared_origins = exact_shared_root_document()["non_daemon"]
-
-    def forbidden(target: str) -> bool:
-        parent, _, name = target.rpartition(".")
-        if parent in {"mobe.identity", "mobe.identity.interface"} and name in _IDENTITY_CREDENTIAL_CALLS:
-            return True
-        if target == "mobe.identity.impl" or target.startswith("mobe.identity.impl."):
-            return True
-        if not target.startswith("mobe."):
-            return False
-        path = target.removeprefix("mobe.").replace(".", "/") + ".py"
-        if ambiguous_shared_root(path):
-            return shared_origins.get(path, {}).get("old", "").startswith("identity/impl/")
-        return legacy_path(path).startswith("identity/impl/")
-
-    offenders: dict[str, list[int]] = {}
-    for relative, source in sorted(sources.items()):
-        module = "mobe." + relative.removesuffix(".py").replace("/", ".")
-        package = module.rpartition(".")[0]
-        lines: set[int] = set()
-        for node in ast.walk(ast.parse(source, filename=relative)):
-            if isinstance(node, ast.Import):
-                if any(forbidden(alias.name) for alias in node.names):
-                    lines.add(node.lineno)
-            elif isinstance(node, ast.ImportFrom):
-                provider = node.module or ""
-                if node.level:
-                    provider = resolve_name("." * node.level + provider, package)
-                if forbidden(provider) or any(forbidden(f"{provider}.{alias.name}") for alias in node.names):
-                    lines.add(node.lineno)
-            elif isinstance(node, ast.Call):
-                function = node.func
-                name = (
-                    function.id
-                    if isinstance(function, ast.Name)
-                    else function.attr
-                    if isinstance(function, ast.Attribute)
-                    else None
-                )
-                if name in _IDENTITY_CREDENTIAL_CALLS:
-                    lines.add(node.lineno)
-            elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Dict):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                if not any(
-                    isinstance(target, ast.Name) and target.id in {"_FACADE_EXPORTS", "_EXPORTS"}
-                    for target in targets
-                ):
-                    continue
-                for key, value in zip(node.value.keys, node.value.values, strict=True):
-                    if not isinstance(value, ast.Tuple) or len(value.elts) != 2:
-                        continue
-                    public_name = _literal(key)
-                    provider, symbol = map(_literal, value.elts)
-                    if not isinstance(provider, str):
-                        continue
-                    if (
-                        forbidden(provider)
-                        or (isinstance(symbol, str) and (
-                            symbol in _IDENTITY_CREDENTIAL_CALLS or forbidden(f"{provider}.{symbol}")
-                        ))
-                        or (isinstance(public_name, str) and public_name in _IDENTITY_CREDENTIAL_CALLS)
-                    ):
-                        lines.add(value.lineno)
-        if lines:
-            offenders[relative] = sorted(lines)
-    return offenders
+    return Fence(_SRC_ROOT / "mobe", sources).offenders()
 
 
 def _daemon_credential_sources(root: Path) -> dict[str, str]:
@@ -506,7 +423,7 @@ def test_t11_identity_credential_ast_rejects_private_imports_and_bindings() -> N
         "core/app/application/onboarding/lifecycle/ownerless.py": list(range(1, 9)),
         "daemon/interface.py": [3, 4, 5],
     }
-    for name in _IDENTITY_CREDENTIAL_CALLS:
+    for name in CREDENTIAL_FUNCTIONS:
         calls = {"daemon/interface.py": f"{name}()\nidentity.{name}()\n"}
         assert _identity_credential_offenders(calls) == {"daemon/interface.py": [1, 2]}
 

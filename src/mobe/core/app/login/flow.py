@@ -11,10 +11,11 @@
 #   its name stays in the T11 scan, so the wrapper is not rebuilt here.
 """Verification browser helper and the login T11 anchor.
 
-T11 anchor: the daemon package must not import this module and must not read
-``secrets/login.json`` directly; offline identity resolution reads ``settings.owner``
-and ``MOBE_OWNER`` only.  The identity login/relogin workflow itself is owned
-by the daemon onboarding runtime.
+T11 anchor: the daemon package must not import this module.  Resident code opens
+``secrets/login.json`` only through ``read_login_generation`` and
+``IdentityCredentialService``, and neither hands out its contents; offline
+identity resolution reads ``settings.owner`` and ``MOBE_OWNER`` only.  The
+identity login/relogin workflow itself is owned by the daemon onboarding runtime.
 """
 
 from __future__ import annotations
