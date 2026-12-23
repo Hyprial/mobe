@@ -101,6 +101,8 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     assert not second.channel.send(route, cid, "post", {**payload, "mentions": ["old"]})
     forged = replace(entry, sender=read.state.created_by)
     assert not second.channel.send(route, cid, "post", {**payload, "entry": forged.to_line()})
+    other = json.dumps({**json.loads(entry.to_line()), "entryId": "message-one\ud83d"})
+    assert not second.channel.send(route, cid, "post", {**payload, "entry": other})
     assert second.channel.send(route, cid, "post", payload)
     assert second.channel.send(route, cid, "post", payload)
     assert all(b"number two items" not in frame for frame in bus.frames)

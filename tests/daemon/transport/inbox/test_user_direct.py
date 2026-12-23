@@ -57,9 +57,18 @@ def test_received_frame_text(field):
         decode_delivery_frame(encode_delivery_frame(replace(valid, **{field: "a\ud83d"})))
 
 
+@pytest.mark.parametrize("summary", [123, True, [], {}], ids=["number", "boolean", "list", "object"])
+def test_received_frame_summary_type(summary):
+    from mobe.core.domain.messaging.inbox.links.zenoh_link import decode_delivery_frame, encode_delivery_frame
+
+    with pytest.raises(ValueError, match="summary"):
+        decode_delivery_frame(encode_delivery_frame(replace(question(), reply_device=None, summary=summary)))
+
+
 @pytest.mark.parametrize("path", ["inbox", "custody"])
-@pytest.mark.parametrize("other", [{"summary": "a\ud83d"}, {"message_id": "a\ud83d"}, {"summary": "x" * (SUMMARY_MAX_BYTES + 1)}],
-                         ids=["summary", "identifier", "limit"])
+@pytest.mark.parametrize("other", [{"summary": "a\ud83d"}, {"message_id": "a\ud83d"}, {"summary": "x" * (SUMMARY_MAX_BYTES + 1)},
+                                   {"summary": 123}],
+                         ids=["summary", "identifier", "limit", "type"])
 def test_agent_messages_arrive_between_refused_ones(tmp_path, path, other):
     from types import SimpleNamespace
 

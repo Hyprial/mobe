@@ -85,6 +85,9 @@ def decode_delivery_frame(frame: bytes) -> InboxMessage:
     check_text(value)
     if value.get("schema") != "mobe-delivery-frame/v1":
         raise ValueError("unsupported delivery frame schema")
+    summary = value.get("summary")
+    if summary is not None and not isinstance(summary, str):
+        raise ValueError("delivery frame summary must be a string")
     return InboxMessage(
         message_id=str(value["message_id"]),
         conversation_id=str(value["conversation_id"]),
@@ -103,7 +106,7 @@ def decode_delivery_frame(frame: bytes) -> InboxMessage:
         origin_node=(
             str(value["origin_node"]) if value.get("origin_node") is not None else None
         ),
-        summary=(str(value["summary"]) if value.get("summary") is not None else None),
+        summary=summary,
     )
 
 

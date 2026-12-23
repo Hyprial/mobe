@@ -83,6 +83,16 @@ def test_group_summary_when_required(summary) -> None:
     assert GroupEntry.from_line(json.dumps({**document, "summary": summary}), require_summary=True) is None
 
 
+@pytest.mark.parametrize("field", ["entryId", "from", "writer", "fromAddress"])
+def test_group_text_when_required(field) -> None:
+    document = {**_line(message("m1", OWNER, at=1)), "summary": "更新 ✅"}
+    valid = json.dumps({**document, field: "更新 ✅"})
+    assert GroupEntry.from_line(valid, require_summary=True) is not None
+    other = json.dumps({**document, field: "a\ud83d"})
+    assert GroupEntry.from_line(other) is not None
+    assert GroupEntry.from_line(other, require_summary=True) is None
+
+
 def test_group_summary_on_receipt() -> None:
     valid = {f"m{index}" for index in range(8)}
     lines = []

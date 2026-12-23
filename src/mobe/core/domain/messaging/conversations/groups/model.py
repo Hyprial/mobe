@@ -266,10 +266,12 @@ class GroupEntry:
 
     @classmethod
     def from_line(cls, line: str, *, require_summary: bool = False) -> GroupEntry | None:
-        """Read a group entry, optionally requiring a summary for a new post."""
+        """Read a group entry; a new post also requires a summary and UTF-8 text."""
 
         try:
             document = json.loads(line)
+            if require_summary:
+                json.dumps(document, ensure_ascii=False).encode("utf-8")
             return cls._from_json(_mapping(document), require_summary=require_summary)
         except ValueError:
             return None
