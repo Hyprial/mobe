@@ -49,6 +49,8 @@ def _declared_operations() -> set[str]:
 
 
 def _drive(app) -> None:
+    from mobe.identity import DestroyPlan
+
     agent = app.agents.create("driven")
     app.agents.save(dataclasses.replace(agent, model="other-model"))
     app.agents.rename("driven", "Driven")
@@ -64,6 +66,13 @@ def _drive(app) -> None:
     app.agents.retire_session_refs(agent.uri, agent.entity_token, ("session-1",),
                                    reason="destroy", destroy_attempt="attempt")
     app.agents.rollback_retired_session_refs("attempt")
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, (), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        app.agents.save_destroy_plan(plan, (), reservation_token=reservation.reservation_token)
+        app.agents.remove_destroy_plan(plan)
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
     app.agents.destroy("driven")
 
 

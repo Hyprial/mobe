@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from mobe.kernel import check_summary
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,
     DeliveryCustodyFacade,
@@ -157,6 +158,10 @@ def test_network_ingress_to_an_unclaimed_recipient_is_refused(tmp_path: Path) ->
         (notice,) = inbox.take_pending_link_notices()
         assert notice.target_node == "far-node"
         assert notice.notice.recipient == remote_sender
+        inbox.receive(_message(GHOST, "消息" * 200, sender=remote_sender))
+        (longer,) = inbox.take_pending_link_notices()
+        for item in (notice, longer):
+            assert check_summary(item.notice.summary, required=True).startswith("message ")
     finally:
         inbox.close()
 

@@ -35,7 +35,6 @@ updates:
   - package-ecosystem: npm
     directories:
       - /gui
-      - /edge/mobe-dl
       - /scripts/ci/desktop_visual
       - /docs/design/user-journey/**
     schedule:

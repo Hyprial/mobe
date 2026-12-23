@@ -184,8 +184,8 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 values,
             )
         return agent
-    @staticmethod
-    def _insert_statement(agent: Agent) -> tuple[str, tuple[Any, ...]]:
+    def _insert_statement(self, agent: Agent) -> tuple[str, tuple[Any, ...]]:
+        self._refuse_planned_names(agent.actor, agent.display)
         return (
             "INSERT INTO agents (actor, owner, machine, uri, entity_token, cwd, config, provider, "
             "model, capabilities, harness_args, preferred_harness, "

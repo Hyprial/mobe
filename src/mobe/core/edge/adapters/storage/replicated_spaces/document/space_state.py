@@ -154,7 +154,7 @@ class FacadeSpaceState(StoredWrites):
         name = method.__name__
         if name == "create_space":
             return _CreateSpace(values["name"], values["space_id"])
-        if name == "load_space":
+        if name == "_load_space":
             return _LoadSpace(values["space_id"])
         if name == "invite":
             return _InviteMember(values["space_id"], values["user"], values["mode"])
@@ -277,7 +277,7 @@ class FacadeSpaceState(StoredWrites):
         if isinstance(operation, _CreateSpace):
             return type(self).create_space.__wrapped__(self, operation.name, space_id=operation.space_id)
         if isinstance(operation, _LoadSpace):
-            return type(self).load_space.__wrapped__(self, operation.space_id)
+            return type(self)._load_space.__wrapped__(self, operation.space_id)
         if isinstance(operation, _InviteMember):
             return type(self).invite.__wrapped__(self, operation.space_id, operation.user, operation.mode)
         if isinstance(operation, _RemoveMember):

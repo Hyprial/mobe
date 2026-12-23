@@ -388,7 +388,13 @@ def org_delete(
     """
     services = get_services()
 
-    def operation() -> JsonObject:
+    def render(data: JsonObject) -> str:
+        summary = render_generic({key: value for key, value in data.items() if key != "mailboxClosePending"})
+        if data.get("mailboxClosePending") is True:
+            return f"{summary}\nMailboxes will be closed in the background."
+        return summary
+
+    def operation() -> CliResult:
         services = get_services()
         from .removal import ConfirmationPrompt, confirmed_removal
 
@@ -427,7 +433,7 @@ def org_delete(
             if resolver_error is not None and error.code == "ORG_ACTION_NOT_AUTHORIZED":
                 raise resolver_error
             raise
-        return {"ok": True, **result}
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 

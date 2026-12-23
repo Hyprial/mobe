@@ -22,6 +22,9 @@
  * - Pairing by QR (#1478, #2136): the unpaired page opens a full-screen scanner and photo picker. A valid code
  *   imports the intro and starts pairing in one step. Both paths use the same editable device name, with the
  *   platform default for empty input. The pairing page and its dialog share the existing system theme.
+ * - Importing an intro is only the first pairing step (#2162). While another computer is connected the bridge still
+ *   answers `connected`, so an import updates the known computers and keeps the pairing page; a failed pairing then
+ *   shows its reason there and can be retried. A protocol mismatch leaves it for the page with the update advice.
  * Decision update (#1487, 2026-12-20; owner phone feedback):
  * - The connected view has no connection bar. The connected computer, switching, adding and disconnecting are a
  *   host link (`features/settings`) that this root creates once, publishes its state into, and hands to the App in
@@ -510,16 +513,23 @@ export function MobileShellRoot({
     }
   }, [closeActiveStreams]);
 
+  const togglePairingPage = useCallback((open: boolean) => {
+    setFormError(null);
+    setShowPairingForm(open);
+  }, []);
+
   const applyShellState = useCallback(
-    (rawNext: MobileShellState) => {
+    (rawNext: MobileShellState, keepPairingPage = false) => {
       const next = normalizeShellState(rawNext);
       setState(next);
       if (next.status !== 'connected') {
         retireActiveConnection();
       }
-      if (next.status === 'connected') {
+      if (next.status === 'pairing_pending') {
         setShowPairingForm(false);
-        setFormError(null);
+      }
+      if (next.status === 'connected' && !keepPairingPage) {
+        togglePairingPage(false);
       }
       if (next.hosts.length > 0) {
         setSelectedHost((prev) =>
@@ -529,7 +539,7 @@ export function MobileShellRoot({
         );
       }
     },
-    [retireActiveConnection],
+    [retireActiveConnection, togglePairingPage],
   );
 
   const refreshState = useCallback(async () => {
@@ -655,11 +665,20 @@ export function MobileShellRoot({
       const next = await bridge.importIntro(introText.trim(), hostLabel.trim() || null);
       setIntroText('');
       setHostLabel('');
-      applyShellState(next);
+      applyShellState(next, true);
     } catch (error) {
       setFormError(normalizeBridgeError(error));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const showPairingFailure = (error: unknown) => {
+    const normalized = normalizeBridgeError(error);
+    setFormError(normalized);
+    if (normalized.versionMismatch) {
+      setShowPairingForm(false);
+      void refreshState();
     }
   };
 
@@ -676,11 +695,7 @@ export function MobileShellRoot({
       setPairingCode('');
       applyShellState(next);
     } catch (error) {
-      const normalized = normalizeBridgeError(error);
-      setFormError(normalized);
-      if (normalized.versionMismatch) {
-        void refreshState();
-      }
+      showPairingFailure(error);
     } finally {
       setBusy(false);
     }
@@ -690,16 +705,12 @@ export function MobileShellRoot({
     setBusy(true);
     setFormError(null);
     try {
-      applyShellState(await bridge.importIntro(scanned.introCode, null));
+      applyShellState(await bridge.importIntro(scanned.introCode, null), true);
       applyShellState(
         await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || defaultName),
       );
     } catch (error) {
-      const normalized = normalizeBridgeError(error);
-      setFormError(normalized);
-      if (normalized.versionMismatch) {
-        void refreshState();
-      }
+      showPairingFailure(error);
     } finally {
       setBusy(false);
     }
@@ -758,7 +769,7 @@ export function MobileShellRoot({
   useEffect(() => {
     hostActionsRef.current = {
       switchTo: (targetHost) => { void handleConnectOrSwitch(targetHost, true); },
-      addComputer: () => setShowPairingForm(true),
+      addComputer: () => togglePairingPage(true),
       disconnect: () => { void handleDisconnect(); },
     };
   });
@@ -879,7 +890,7 @@ export function MobileShellRoot({
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => setShowPairingForm(true)}
+              onClick={() => togglePairingPage(true)}
             >
               管理或配对电脑
             </Button>
@@ -936,7 +947,7 @@ export function MobileShellRoot({
               ))}
             </ul>
             {state.status === 'connected' && (
-              <Button variant="ghost" onClick={() => setShowPairingForm(false)}>
+              <Button variant="ghost" onClick={() => togglePairingPage(false)}>
                 返回当前会话
               </Button>
             )}

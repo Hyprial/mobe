@@ -10,8 +10,8 @@
 #   created again.  Two devices of one owner may do that at the same time and
 #   leave two documents under one name: every device keeps the same one
 #   (``copy_rank``) and removes the others.
-# - Until #1687 records the holding device, every device of the owner that holds
-#   the cell does this for an agent cell.
+# - The runtime sends only held Agent cells for repair. A failed Agent listing
+#   defers the space. An unknown settlement defers only that cell in the space.
 # - The one authority device of an org keeps its org cell: a differing copy, even
 #   one the owner wrote, is written over at a higher revision, with the same
 #   growing delay as a repair.  With several authority devices, or none, another
@@ -125,6 +125,8 @@ class CellDocuments:
                 str(row.node_id) for row in children(self._fs, space_id, directories[0])
             } if len(directories) > 1 else set()
         except StorageError:
+            if kind == "agent":
+                raise
             return unknown
         states = {
             cell_id: self._settle(space_id, cell_id, rows.get(cell_id, []), directories, kept)

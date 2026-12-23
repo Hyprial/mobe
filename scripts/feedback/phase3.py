@@ -5,6 +5,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
 from . import priority_approval as approval
 from . import sync as s
@@ -201,6 +202,18 @@ def projection(issue, pulls, status, pm):
     return desired
 
 
+def pulls_with_open_refresh(api):
+    listed = api.pulls()
+    fresh_open = api.open_pulls()
+    by_number = {pr["number"]: pr for pr in listed}
+    missing = [pr["number"] for pr in fresh_open if pr["number"] not in by_number]
+    if missing:
+        read_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        print(f"Open PR GraphQL refresh at {read_at}: " + " ".join(map(str, missing)), flush=True)
+    by_number.update({pr["number"]: pr for pr in fresh_open})
+    return [by_number[number] for number in sorted(by_number)]
+
+
 @dataclass
 class Snapshot:
     issues: list
@@ -222,7 +235,7 @@ def snapshot(api, *, records=None, use_members=True, use_pulls=True):
         api.validate_progress_schema(table)
     state = Snapshot(issues, api.feedback_records() if records is None else records,
                      api.project_fields(), api.feedback_schema(), api.project_items(),
-                     index_prs(api.pulls()) if use_pulls else {}, table, api.progress_records(table) if table else [],
+                     index_prs(pulls_with_open_refresh(api)) if use_pulls else {}, table, api.progress_records(table) if table else [],
                      member_map(api.member_records()) if use_members else {})
     candidates = {}
     if use_pulls:
@@ -659,6 +672,35 @@ def pr_change(api, number, *, check=False):
 def issue_change(api, number, *, check=False):
     _validate_number(number)
     return run(api, snapshot(api, use_members=False), check=check, numbers={number}, use_pm=False)
+
+
+def _changed_after(record, started_at):
+    for name in ("created_at", "updated_at"):
+        value = record.get(name)
+        if value is None:
+            continue
+        try:
+            changed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+        except ValueError:
+            changed = None
+        if changed is None or changed.tzinfo is None:
+            raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID)
+        if changed > started_at:
+            return True
+    return False
+
+
+def dev_status_changes_during_run(api, numbers, started_at):
+    """Return only mismatches whose current Issue or associated PR changed after the run began."""
+    numbers = sorted(numbers)
+    for number in numbers:
+        _validate_number(number)
+    state = snapshot(api, use_members=False)
+    issues = {issue["number"]: issue for issue in state.issues}
+    return [number for number in numbers if number in issues and (
+        _changed_after(issues[number], started_at)
+        or any(_changed_after(pr, started_at) for pr in state.prs.get(number, []))
+    )]
 
 
 def audit(api):

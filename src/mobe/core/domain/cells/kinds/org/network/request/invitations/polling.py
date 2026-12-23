@@ -7,6 +7,7 @@ from typing import Any
 from ..policy import read_accept_requests, read_request_mailbox_ref
 from ..store import MailboxStoreError, mailbox_space_lock, read_private_mailbox, write_private_mailbox
 from .ledger import invitation_box
+from .upkeep import releasing
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +18,8 @@ class PollTarget:
     invitation_only: bool
 
     def active(self, home: Path, space_id: str, now_ms: int) -> bool:
+        if releasing(home, self.mailbox_id):
+            return False
         public = read_private_mailbox(home, space_id)
         box = invitation_box(home, space_id)
         if self.invitation_only:
