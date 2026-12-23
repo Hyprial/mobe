@@ -90,7 +90,7 @@ def test_anything_but_a_loopback_literal_origin_is_refused(value: str) -> None:
         parse_live_origin(value)
 
 
-def test_the_request_is_relayed_with_an_exact_header_allowlist_and_the_normalised_path() -> None:
+def test_the_request_is_relayed_with_an_exact_header_allowlist_and_query() -> None:
     captured: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -98,7 +98,7 @@ def test_the_request_is_relayed_with_an_exact_header_allowlist_and_the_normalise
         return httpx.Response(200, stream=Chunks(b"module"), headers={"content-type": "text/javascript"})
 
     reply = get(
-        "/src/a/../main.tsx?t=17&import",
+        "/src/main.tsx?t=17&import",
         handler,
         headers={
             "cookie": "mobe_gui_session=secret",
@@ -320,12 +320,9 @@ def test_the_proxy_environment_never_redirects_the_relay(monkeypatch: pytest.Mon
     async def main() -> str:
         async with DevServer() as dev:
             app = build_app(host_config(), None, live=LiveUpstream(dev.origin))
-            await app.startup()
-            try:
+            async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
                     return (await Gateway(client, app).call("/")).raw
-            finally:
-                await app.shutdown()
 
     assert asyncio.run(main()) == "from the dev server\n"
 
@@ -333,10 +330,15 @@ def test_the_proxy_environment_never_redirects_the_relay(monkeypatch: pytest.Mon
 class Socket:
     """The ASGI side of one WebSocket: what the app sent and what the browser would send."""
 
-    def __init__(self, *, host: str = "127.0.0.1:4173", origin: str | None = ORIGIN, path: str = "/", query: bytes = b"") -> None:
+    def __init__(
+        self, *, host: str = "127.0.0.1:4173", origin: str | None = ORIGIN, path: str = "/",
+        query: bytes = b"", fetch_site: str | None = None,
+    ) -> None:
         headers = [(b"host", host.encode())]
         if origin is not None:
             headers.append((b"origin", origin.encode()))
+        if fetch_site is not None:
+            headers.append((b"sec-fetch-site", fetch_site.encode()))
         self.scope = {
             "type": "websocket",
             "path": path,
@@ -360,12 +362,14 @@ class Socket:
         return await asyncio.wait_for(self.outgoing.get(), 5)
 
 
-async def run_socket(dev: DevServer, socket: Socket) -> asyncio.Task[None]:
-    app = build_app(host_config(), None, live=LiveUpstream(dev.origin))
-    await app.startup()
-    task = asyncio.create_task(app(socket.scope, socket.receive, socket.send))
-    task.add_done_callback(lambda _: asyncio.ensure_future(app.shutdown()))
-    return task
+async def run_socket(dev: DevServer | None, socket: Socket) -> asyncio.Task[None]:
+    app = build_app(host_config(), live=LiveUpstream(dev.origin) if dev else None)
+
+    async def relay() -> None:
+        async with app.router.lifespan_context(app):
+            await app(socket.scope, socket.receive, socket.send)
+
+    return asyncio.create_task(relay())
 
 
 @pytest.mark.parametrize(
@@ -379,13 +383,21 @@ async def run_socket(dev: DevServer, socket: Socket) -> asyncio.Task[None]:
         {"path": "/daemon/session"},
         {"path": "/daemon/request/agent.list"},
         {"path": "/x/../daemon/session"},
+        {"path": "/src/%2E%2e/module.ts"},
+        {"path": "/src/%5cmodule.ts"},
+        {"path": "///docs-assets/unknown"},
+        {"path": "/docs%2Dassets/swagger-ui.css"},
+        {"path": "/%2Fdocs-assets/swagger-ui.css"},
+        {"fetch_site": "cross-site"},
         {"path": "*"},
         {"path": "*@example.com/ws"},
         {"path": "*@127.0.0.1:9/ws"},
     ],
     ids=[
         "no-origin", "wrong-port-origin", "foreign-origin", "foreign-host", "wrong-port-host", "daemon", "daemon-method",
-        "daemon-dot-segment", "asterisk", "userinfo-foreign-host", "userinfo-other-port",
+        "daemon-dot-segment", "encoded-dot-segment", "encoded-backslash",
+        "docs-multiple-slashes", "docs-encoded-dash", "docs-encoded-slash", "cross-site",
+        "asterisk", "userinfo-foreign-host", "userinfo-other-port",
     ],
 )
 def test_a_refused_upgrade_is_closed_before_the_dev_server_is_contacted(options: dict[str, Any]) -> None:
@@ -394,25 +406,23 @@ def test_a_refused_upgrade_is_closed_before_the_dev_server_is_contacted(options:
             socket = Socket(**options)
             task = await run_socket(dev, socket)
             closing = await socket.frame()
-            await task
+            await socket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+            await asyncio.wait_for(task, 5)
             return closing, len(dev.connections)
 
     closing, contacted = asyncio.run(main())
-    assert closing == {"type": "websocket.close", "code": 1008} and contacted == 0
+    assert closing == {"type": "websocket.close", "code": 1008, "reason": ""} and contacted == 0
 
 
 def test_an_upgrade_without_a_live_upstream_is_closed() -> None:
     async def main() -> dict[str, Any]:
         socket = Socket()
-        app = build_app(host_config(), None)
-        await app.startup()
-        task = asyncio.create_task(app(socket.scope, socket.receive, socket.send))
+        task = await run_socket(None, socket)
         closing = await socket.frame()
         await task
-        await app.shutdown()
         return closing
 
-    assert asyncio.run(main()) == {"type": "websocket.close", "code": 1008}
+    assert asyncio.run(main()) == {"type": "websocket.close", "code": 1008, "reason": ""}
 
 
 def test_frames_flow_both_ways_with_the_subprotocol_the_query_and_the_upstream_origin() -> None:
@@ -431,10 +441,10 @@ def test_frames_flow_both_ways_with_the_subprotocol_the_query_and_the_upstream_o
             return accepted, echoed_text, echoed_bytes, closing, dev.connections, dev.origin
 
     accepted, echoed_text, echoed_bytes, closing, connections, origin = asyncio.run(main())
-    assert accepted == {"type": "websocket.accept", "subprotocol": "vite-hmr"}
+    assert accepted == {"type": "websocket.accept", "subprotocol": "vite-hmr", "headers": []}
     assert echoed_text == {"type": "websocket.send", "text": "hello"}
     assert echoed_bytes == {"type": "websocket.send", "bytes": b"\x00\x01"}
-    assert closing == {"type": "websocket.close", "code": 4001}
+    assert closing == {"type": "websocket.close", "code": 4001, "reason": ""}
     assert connections == [
         {"path": "/?token=abc123", "origin": origin, "subprotocol": "vite-hmr", "host": origin.removeprefix("http://")}
     ]
@@ -459,15 +469,12 @@ def test_an_unreachable_dev_server_closes_the_upgrade_before_accept(monkeypatch:
             dead = DevServer()
             dead.port = dev.port
         socket = Socket()
-        app = build_app(host_config(), None, live=LiveUpstream(dead.origin))
-        await app.startup()
-        task = asyncio.create_task(app(socket.scope, socket.receive, socket.send))
+        task = await run_socket(dead, socket)
         closing = await socket.frame()
         await task
-        await app.shutdown()
         return closing
 
-    assert asyncio.run(main()) == {"type": "websocket.close", "code": 1011}
+    assert asyncio.run(main()) == {"type": "websocket.close", "code": 1011, "reason": ""}
 
 
 def test_the_socket_survives_the_read_deadlines_that_bound_an_ordinary_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -542,7 +549,7 @@ def test_the_proxy_environment_never_redirects_the_socket(monkeypatch: pytest.Mo
             await asyncio.wait_for(task, 5)
             return accepted
 
-    assert asyncio.run(main()) == {"type": "websocket.accept", "subprotocol": "vite-hmr"}
+    assert asyncio.run(main()) == {"type": "websocket.accept", "subprotocol": "vite-hmr", "headers": []}
 
 
 def test_the_child_in_live_mode_says_development_serves_no_assets_and_stops_cleanly() -> None:

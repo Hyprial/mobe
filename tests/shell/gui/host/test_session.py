@@ -7,12 +7,14 @@ import itertools
 import json
 
 import pytest
+from fastapi import Request
 
 from mobe.gui.host.envelope import (
     HostFailure,
-    Request,
     failure_reply,
+    json_object,
     new_request_id,
+    single_header,
     success_reply,
 )
 from mobe.gui.host.session import (
@@ -260,17 +262,17 @@ JSON_TYPE = ("content-type", "application/json")
 
 def test_a_repeated_or_empty_header_reads_as_absent() -> None:
     request = request_with([b"{}"], [("x-a", "1"), ("x-a", "2"), ("x-b", ""), ("x-c", "ok"), JSON_TYPE])
-    assert request.header("x-a") is None
-    assert request.header("x-b") is None
-    assert request.header("x-c") == "ok"
-    assert request.raw_header("x-a") == "1, 2"
-    assert request.raw_header("x-b") == ""
-    assert request.raw_header("x-missing") is None
+    assert single_header(request.headers, "x-a") is None
+    assert single_header(request.headers, "x-b") is None
+    assert single_header(request.headers, "x-c") == "ok"
+    assert request.headers.getlist("x-a") == ["1", "2"]
+    assert request.headers.getlist("x-b") == [""]
+    assert single_header(request.headers, "x-missing") is None
 
 
 def test_the_request_reads_a_json_object_and_keeps_the_exact_bytes() -> None:
     request = request_with([b'{"a": ', b"1}"], [JSON_TYPE])
-    value, raw = asyncio.run(request.json_object(1_024))
+    value, raw = asyncio.run(json_object(request, 1_024))
     assert value == {"a": 1} and raw == b'{"a": 1}'
 
 
@@ -289,7 +291,7 @@ def test_the_request_reads_a_json_object_and_keeps_the_exact_bytes() -> None:
 )
 def test_framing_failures_are_host_refusals_with_the_method(headers, chunks, status, code) -> None:
     request = request_with(chunks, headers)
-    refused = failure_of(lambda: asyncio.run(request.json_object(1_000, "agent.list")))
+    refused = failure_of(lambda: asyncio.run(json_object(request, 1_000, "agent.list")))
     assert (refused.status, refused.code, refused.method, refused.dispatch) == (
         status,
         code,
@@ -306,14 +308,14 @@ def test_a_declared_oversize_body_is_refused_before_it_is_read() -> None:
         return {"type": "http.request", "body": b"", "more_body": False}
 
     request = Request(scope([JSON_TYPE, ("content-length", "2000")]), receive)
-    assert failure_of(lambda: asyncio.run(request.body(1_000))).code == "HTTP_REQUEST_TOO_LARGE"
+    assert failure_of(lambda: asyncio.run(json_object(request, 1_000))).code == "HTTP_REQUEST_TOO_LARGE"
     assert consumed == []
 
 
 def test_failure_and_success_envelopes_have_the_published_shape() -> None:
     refused = HostFailure(409, "CATALOG_MISMATCH", "drift", method="agent.list", data={"upstreamCode": "X"})
     reply = failure_reply("gui-1", refused)
-    assert reply.status == 409
+    assert reply.status_code == 409
     assert json.loads(reply.body) == {
         "schemaVersion": 1,
         "ok": False,

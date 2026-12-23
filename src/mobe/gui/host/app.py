@@ -1,52 +1,29 @@
-# Decision record (GUI session host, PR 2b):
-# - Plain ASGI, no framework: the host owns every status, header and 404, and a
-#   framework's redirect and not-found behaviour would have to be undone.
-# - Only /daemon/* is the session surface, judged on the normalised path:
-#   /daemon/../index.html is a static resource and passes the Host check first.
-#   Every other path is a static resource and still passes the Host and Origin
-#   rule, which is stricter than the Node host and invisible to the GUI.
-# - Order of checks per request: target form, same-origin, host authority
-#   (read before every route), then the route. An authority change observed
-#   after the upstream call becomes GUI_SESSION_CHANGED, with dispatch unknown
-#   once a write was sent.
-# - The principal a browser sees is projected from the session phase and the
-#   host config; no request field, header, cookie or query is consulted.
-# - Failures that are not HostFailure become HOST_INTERNAL_ERROR with no
-#   detail: nothing about the fault is echoed to the browser. Once a write has
-#   been relayed any such failure carries dispatch unknown, never not-dispatched.
-# - PR 3: with a live upstream (mobe gui dev) every non-/daemon path that
-#   passes the Host and Origin rule and is not /__gui/healthz is relayed to the
-#   Vite dev server instead of the asset tree. A WebSocket upgrade is judged
-#   like a mutation: Host, Origin required, same-origin Fetch Metadata, and a
-#   /daemon/* target is never relayed; a refused upgrade is closed before the
-#   upstream is contacted. The health mode is development only then.
-# - PR 4b-H: developer tools exist only when the host was built with a DevTools
-#   record (--dev-tools). Without it the developer route is an unknown
-#   /daemon path (404 before the method check), the session body has no
-#   devTools key, and /docs-assets/* and the tool prefix are answered 404 by the
-#   host itself, also in front of a live upstream, which is never contacted for
-#   them. With it the session body carries devTools, and /docs is the docs page
-#   when the docs capability holds; a live upstream still serves the tool
-#   sources, because live source exposes every source file by design.
-#   /docs without the docs capability is the single-page fallback over a tree,
-#   but in front of a live upstream the host answers 404 itself (owner decision
-#   Q-2): the dev server is never asked for /docs, so a live-source launch
-#   without the tools cannot be mistaken for one that serves the docs page.
-# - The API docs open their own session using the same view credential.
-# - GET /daemon/openapi.json is a session-authenticated read of the daemon
-#   driver's schema. The bearer is added by the upstream client and the document
-#   is projected before it is answered; over the Contract Mock the route does
-#   not exist.
-"""ASGI entry for the same-origin session host."""
+# The browser principal comes from the session phase and launcher authority.
+# Authority and session checks fence the upstream relay. A host failure after
+# a write was sent carries dispatch unknown. The admission middleware catches
+# request exceptions inside Starlette's ServerErrorMiddleware so the ASGI
+# server cannot log a traceback containing request or upstream data.
+# /docs uses the SPA fallback without the docs capability in static mode.
+# Live mode reserves /docs and gated tool paths before contacting Vite.
+# The docs page opens its own session with the same view credential. The schema
+# route authenticates that session and projects the daemon driver's schema.
+"""FastAPI entry for the same-origin session host."""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from typing import Any, Callable, Mapping, Protocol
 from urllib.parse import unquote
 
 import httpx
+from fastapi import FastAPI, Request, Response, WebSocket
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
+from starlette.routing import request_response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mobe.kernel import ipc_errors
 
@@ -55,15 +32,14 @@ from .envelope import (
     MAX_REQUEST_BYTES,
     MAX_SESSION_BYTES,
     HostFailure,
-    Receive,
-    Reply,
-    Request,
-    Send,
     failure_reply,
+    json_object,
     json_reply,
     new_request_id,
+    raw_query,
+    raw_target_path,
     relay_reply,
-    send_reply,
+    single_header,
     success_reply,
 )
 from .session import (
@@ -80,7 +56,7 @@ from .upstream import UpstreamClient
 from .streams import StreamReply
 from .web.devtools import DOCS_ASSETS_PREFIX, DOCS_PATH, SCHEMA_PATH, DevTools, is_tool_path
 from .web.launch import LaunchFiles
-from .web.live import CLOSE_POLICY, LiveUpstream
+from .web.live import CLOSE_INTERNAL, CLOSE_POLICY, LiveUpstream
 
 REQUEST_PREFIX = "/daemon/request"
 METHOD_NAME = re.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")
@@ -88,86 +64,101 @@ SESSION_PATH = "/daemon/session"
 HEALTH_PATH = "/__gui/healthz"
 SESSION_CONTRACT = {"version": 2, "min": 2, "max": 2}
 SESSION_CONTRACT_HEADER = "x-mobe-session-contract"
-ROUTE_IDS = {
-    "session": "session.open",
-    "status": "session.status",
-    "logout": "session.logout",
-    "ready": "daemon.readyz",
-    "catalog": "daemon.catalog",
-    "openapi": "daemon.openapi",
-    "method": "daemon.method",
-    "missing": "daemon.other",
-}
+LOG = logging.getLogger(__name__)
 
 
 class Resources(Protocol):
-    """Serves everything that is not ``/daemon/*``: assets and the launcher probe."""
+    """Serves static assets and reports their state to the launcher probe."""
 
     def health(self) -> Mapping[str, Any]: ...
 
-    def serve(self, path: str, *, head: bool) -> Reply: ...
+    def serve(self, path: str, *, head: bool) -> Response: ...
 
 
-class _Route:
-    def __init__(self, kind: str, method: str | None = None, query: str = "") -> None:
-        self.kind, self.method, self.query = kind, method, query
+def _method_label(path: str) -> str | None:
+    prefix = f"{REQUEST_PREFIX}/"
+    return (path[len(prefix):] or None) if path.startswith(prefix) else None
 
 
-def normalise_path(raw: str) -> str:
-    """Resolve a request path the way a WHATWG URL parser does.
-
-    Backslashes are slashes, tabs and newlines vanish, ``.``/``..`` segments
-    (also percent-encoded) are resolved and cannot climb above the root, and a
-    leading ``//`` names an authority that is dropped. Nothing is rejected.
-    """
-    path = raw.split("#", 1)[0].replace("\\", "/")
-    path = path.replace("\t", "").replace("\n", "").replace("\r", "")
-    if not path.startswith("/"):
-        return path
-    if path.startswith("//"):
-        rest = path[2:]
-        slash = rest.find("/")
-        path = rest[slash:] if slash >= 0 else "/"
-    segments = path.split("/")[1:]
-    resolved: list[str] = []
-    for index, segment in enumerate(segments):
-        lowered = segment.lower()
-        last = index == len(segments) - 1
-        if lowered in (".", "%2e"):
-            if last:
-                resolved.append("")
-        elif lowered in ("..", ".%2e", "%2e.", "%2e%2e"):
-            if resolved:
-                resolved.pop()
-            if last:
-                resolved.append("")
-        else:
-            resolved.append(segment)
-    return "/" + "/".join(resolved)
+def _daemon_missing(path: str) -> HostFailure:
+    return HostFailure(404, ipc_errors.METHOD_NOT_FOUND, "unknown daemon request path", method=_method_label(path))
 
 
-def _route_of(path: str, query: str) -> _Route | None:
-    """The route of a normalised ``/daemon/...`` path, ``None`` outside that prefix."""
-    if not path.startswith("/daemon/"):
-        return None
-    suffix = f"?{query}" if query else ""
-    simple = {
-        SESSION_PATH: "session",
-        f"{SESSION_PATH}/status": "status",
-        f"{SESSION_PATH}/logout": "logout",
-        "/daemon/readyz": "ready",
-        SCHEMA_PATH: "openapi",
-    }
-    if path in simple:
-        return _Route(simple[path])
-    if path == REQUEST_PREFIX:
-        return _Route("catalog", query=suffix)
-    if path.startswith(f"{REQUEST_PREFIX}/"):
-        name = path[len(REQUEST_PREFIX) + 1 :]
-        if "/" not in name and METHOD_NAME.match(name):
-            return _Route("method", name, suffix)
-        return _Route("missing", name or None)
-    return _Route("missing")
+def _internal_failure() -> HostFailure:
+    return HostFailure(500, "HOST_INTERNAL_ERROR", "the same-origin host could not complete the request")
+
+
+def _request_failure(scope: Scope, failure: HostFailure, headers: Mapping[str, str] | None = None) -> Response:
+    state = scope["state"]
+    if state["write_may_have_been_sent"]:
+        failure = failure.but(dispatch="unknown")
+    return failure_reply(state["request_id"], failure, headers)
+
+
+class _Admission:
+    """Gate each HTTP request or WebSocket upgrade without consuming its body."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        websocket = scope["type"] == "websocket"
+        scope.setdefault("state", {}).update(request_id=new_request_id(), write_may_have_been_sent=False)
+        raw_path = raw_target_path(scope)
+        decoded = unquote(raw_path)
+        classified = f"/{decoded.lstrip('/')}"
+        daemon_path = classified.startswith("/daemon/")
+        started = False
+        closed = False
+
+        async def track(message: Message) -> None:
+            nonlocal started, closed
+            started |= message["type"] in ("http.response.start", "websocket.accept")
+            closed |= message["type"] == "websocket.close"
+            if scope.get("method") == "HEAD" and message["type"] == "http.response.body":
+                message = {**message, "body": b""}
+            await send(message)
+
+        try:
+            headers = Headers(scope=scope)
+            server = scope.get("server")
+            origin = headers.getlist("origin")
+            fetch_site = headers.getlist("sec-fetch-site")
+            require_same_origin(
+                host=single_header(headers, "host"),
+                origin=", ".join(origin) if origin else None,
+                fetch_site=", ".join(fetch_site) if fetch_site else None,
+                listener_port=server[1] if server else None,
+                require_origin=websocket or (daemon_path and scope["method"] != "GET"),
+            )
+            if "\\" in decoded or any(segment in (".", "..") for segment in decoded.split("/")):
+                raise HostFailure(404, "NOT_FOUND", "not found")
+            if daemon_path and (websocket or raw_path != classified):
+                raise _daemon_missing(raw_path)
+            if classified.startswith(DOCS_ASSETS_PREFIX) and (websocket or raw_path != classified):
+                raise HostFailure(404, "NOT_FOUND", "not found")
+            if websocket and not raw_path.startswith("/"):
+                raise HostFailure(400, ipc_errors.INVALID_REQUEST, "request target is not a valid origin-form URL")
+            await self.app({**scope, "path": raw_path}, receive, track)
+        except HostFailure as failure:
+            if websocket:
+                if not closed:
+                    await WebSocket(scope, receive, send).close(code=CLOSE_POLICY)
+            elif not started:
+                if failure.status != 404 and failure.method is None:
+                    failure = failure.but(method=_method_label(raw_path))
+                await _request_failure(scope, failure)(scope, receive, track)
+        except Exception:
+            with suppress(Exception):
+                LOG.error("GUI host request failed")
+            if websocket and not closed:
+                await WebSocket(scope, receive, send).close(code=CLOSE_INTERNAL)
+            elif not started and not websocket:
+                failure = _internal_failure().but(method=_method_label(raw_path))
+                await _request_failure(scope, failure)(scope, receive, track)
 
 
 def principal_view(config: HostConfig, session: GuiSession) -> dict[str, Any]:
@@ -183,7 +174,7 @@ def _grant_invalid() -> HostFailure:
 
 
 def _require_contract_version(request: Request) -> None:
-    if request.raw_header(SESSION_CONTRACT_HEADER) == str(SESSION_CONTRACT["version"]):
+    if single_header(request.headers, SESSION_CONTRACT_HEADER) == str(SESSION_CONTRACT["version"]):
         return
     raise HostFailure(
         409,
@@ -193,13 +184,8 @@ def _require_contract_version(request: Request) -> None:
     )
 
 
-def _require_method(request: Request, expected: str, message: str, method: str | None = None) -> None:
-    if request.method != expected:
-        raise HostFailure(405, "HTTP_METHOD_NOT_ALLOWED", message, method=method)
-
-
 class HostApp:
-    """The ASGI application: lifespan, static resources and the session routes."""
+    """State and endpoints of one GUI session host."""
 
     def __init__(
         self,
@@ -226,121 +212,44 @@ class HostApp:
         self.launch = LaunchFiles(config, self.store, clock)
         self._on_grant_consumed = on_grant_consumed
 
-    async def startup(self) -> None:
-        self.launch.start()
+    @asynccontextmanager
+    async def lifespan(self, _app: FastAPI):
+        async with AsyncExitStack() as cleanup:
+            if self.live is not None:
+                cleanup.push_async_callback(self.live.aclose)
+            cleanup.push_async_callback(self.upstream.aclose)
+            cleanup.callback(self.launch.close)
+            self.launch.start()
+            yield
 
-    async def shutdown(self) -> None:
-        self.launch.close()
-        await self.upstream.aclose()
-        if self.live is not None:
-            await self.live.aclose()
-
-    async def __call__(self, scope: Mapping[str, Any], receive: Receive, send: Send) -> None:
-        if scope["type"] == "lifespan":
-            await self._lifespan(receive, send)
-        elif scope["type"] == "http":
-            await self._http(Request(scope, receive), send)
-        elif scope["type"] == "websocket":
-            await self._websocket(scope, receive, send)
-
-    async def _websocket(self, scope: Mapping[str, Any], receive: Receive, send: Send) -> None:
-        path = normalise_path((scope.get("raw_path") or scope["path"].encode("utf-8")).decode("latin-1"))
-        admitted = self.live is not None and _route_of(path, "") is None
-        if admitted:
-            try:
-                self._check_origin(Request({**scope, "method": "GET"}, receive), require_origin=True)
-            except HostFailure:
-                admitted = False
-        if not admitted or self.live is None:
-            await send({"type": "websocket.close", "code": CLOSE_POLICY})
+    async def _websocket(self, socket: WebSocket) -> None:
+        path = raw_target_path(socket.scope)
+        if self.live is None or self._live_resource_denied(path):
+            await socket.close(code=CLOSE_POLICY)
             return
-        await self.live.relay_websocket(scope, path, receive, send)
+        await self.live.relay_websocket(socket, path)
 
-    async def _lifespan(self, receive: Receive, send: Send) -> None:
-        while True:
-            message = await receive()
-            if message["type"] == "lifespan.startup":
-                await self.startup()
-                await send({"type": "lifespan.startup.complete"})
-            elif message["type"] == "lifespan.shutdown":
-                await self.shutdown()
-                await send({"type": "lifespan.shutdown.complete"})
-                return
-
-    async def _http(self, request: Request, send: Send) -> None:
-        path = normalise_path(request.path)
-        route = _route_of(path, request.query)
-        if route is not None:
-            response = await self._daemon(request, route)
-            if isinstance(response, StreamReply):
-                await response.run(request, send, self.streams)
-            else:
-                await send_reply(send, response)
-            return
-        reply: Reply | None
-        try:
-            reply = self._static_gate(request, path)
-            if reply is None:
-                reply = self._developer_resource(path)
-            if reply is None and self.live is None:
-                reply = self._static_resource(path, request)
-        except Exception:
-            reply = failure_reply(
-                new_request_id(),
-                HostFailure(500, "HOST_INTERNAL_ERROR", "the same-origin host could not complete the request"),
-            )
-        if reply is None and self.live is not None:
-            await self.live.relay_http(request, path, send)
-            return
-        assert reply is not None
-        await send_reply(send, reply, include_body=request.method != "HEAD")
-
-    def _check_origin(self, request: Request, *, require_origin: bool) -> None:
-        require_same_origin(
-            host=request.header("host"),
-            origin=request.raw_header("origin"),
-            fetch_site=request.raw_header("sec-fetch-site"),
-            listener_port=request.listener_port,
-            require_origin=require_origin,
-        )
-
-    def _static_gate(self, request: Request, path: str) -> Reply | None:
-        """The reply for a refused or health request, ``None`` when a resource is to be served."""
-        request_id = new_request_id()
-        try:
-            self._check_origin(request, require_origin=False)
-        except HostFailure as failure:
-            return failure_reply(request_id, failure)
+    async def _resource(self, request: Request) -> Response:
+        path = raw_target_path(request.scope)
+        if path.startswith("/daemon/"):
+            raise HTTPException(404)
         if request.method not in ("GET", "HEAD"):
-            return failure_reply(
-                request_id, HostFailure(405, "HTTP_METHOD_NOT_ALLOWED", "only GET and HEAD are served here")
-            )
-        if path == HEALTH_PATH:
-            return json_reply(200, self._health())
-        return None
-
-    def _developer_resource(self, path: str) -> Reply | None:
-        """The reply for a docs path or a gated tool path, ``None`` for any other resource."""
-        missing = failure_reply(new_request_id(), HostFailure(404, "NOT_FOUND", "not found"))
-        tools = self.dev_tools
-        docs = tools is not None and tools.api_docs(self.config.driver)
-        if path == DOCS_PATH:
-            if tools is not None and docs:
-                return tools.page()
-            return missing if self.live is not None else None
+            raise HTTPException(405, headers={"Allow": "GET, HEAD"})
         if path.startswith(DOCS_ASSETS_PREFIX):
-            found = tools.asset(path[len(DOCS_ASSETS_PREFIX) :]) if tools is not None and docs else None
-            return found if found is not None else missing
-        if tools is None and self.live is not None and is_tool_path(unquote(path, errors="replace")):
-            return missing
-        return None
-
-    def _static_resource(self, path: str, request: Request) -> Reply:
+            name = path[len(DOCS_ASSETS_PREFIX):]
+            if self.dev_tools is not None and self.dev_tools.api_docs(self.config.driver):
+                if (response := self.dev_tools.asset(name)) is not None:
+                    return response
+            raise HTTPException(404)
+        if self.live is not None:
+            if self._live_resource_denied(path):
+                raise HTTPException(404)
+            return self.live.relay_http(request, path)
         if self.assets is None:
-            return failure_reply(new_request_id(), HostFailure(404, "NOT_FOUND", "not found"))
+            raise HTTPException(404)
         return self.assets.serve(path, head=request.method == "HEAD")
 
-    def _health(self) -> dict[str, Any]:
+    async def _health(self) -> Response:
         payload: dict[str, Any] = {
             "ok": True,
             "service": "mobe-gui",
@@ -353,27 +262,30 @@ class HostApp:
         }
         if self.assets is not None:
             payload.update(self.assets.health())
-        return payload
+        return json_reply(200, payload)
 
-    async def _daemon(self, request: Request, route: _Route) -> Reply | StreamReply:
-        request_id = new_request_id()
-        try:
-            return await self._dispatch(request, route, request_id)
-        except HostFailure as failure:
-            log_session_refusal(failure, route=ROUTE_IDS[route.kind], now_ms=self.clock.now_ms())
-            if route.method is not None and failure.method is None:
-                failure = failure.but(method=route.method)
-            return failure_reply(request_id, failure)
-        except Exception:
-            return failure_reply(
-                request_id,
-                HostFailure(
-                    500,
-                    "HOST_INTERNAL_ERROR",
-                    "the same-origin host could not complete the request",
-                    method=route.method,
-                ),
-            )
+    def _live_resource_denied(self, path: str) -> bool:
+        return path == DOCS_PATH or (self.dev_tools is None and is_tool_path(unquote(path)))
+
+    async def _host_failure(self, request: Request, failure: HostFailure) -> Response:
+        route = request.scope.get("route")
+        with suppress(Exception):
+            log_session_refusal(failure, route=route.name if route else "daemon.other", now_ms=self.clock.now_ms())
+        if failure.method is None and (method := _method_label(raw_target_path(request.scope))) is not None:
+            failure = failure.but(method=method)
+        return _request_failure(request.scope, failure)
+
+    async def _http_failure(self, request: Request, failure: HTTPException) -> Response:
+        path = raw_target_path(request.scope)
+        method = _method_label(path)
+        if failure.status_code == 404 or (method is not None and METHOD_NAME.fullmatch(method) is None):
+            missing = _daemon_missing(path) if path.startswith("/daemon/") else HostFailure(404, "NOT_FOUND", "not found")
+            return _request_failure(request.scope, missing)
+        return _request_failure(
+            request.scope,
+            HostFailure(405, "HTTP_METHOD_NOT_ALLOWED", "method not allowed", method=method),
+            failure.headers,
+        )
 
     def _read_authority(self) -> HostConfig:
         try:
@@ -383,44 +295,23 @@ class HostApp:
                 503, "GUI_AUTHORITY_UNAVAILABLE", "the launcher authority is unavailable"
             ) from None
 
-    async def _dispatch(self, request: Request, route: _Route, request_id: str) -> Reply | StreamReply:
-        self._check_origin(request, require_origin=request.method != "GET")
-        config = self._read_authority()
-
-        def assert_current(dispatched_write: bool = False) -> None:
-            try:
-                same = self._read_authority() is config
-            except HostFailure:
-                same = False
-            if not same:
-                raise HostFailure(
-                    409,
-                    "GUI_SESSION_CHANGED",
-                    "the backend authority changed; refresh the view without replaying the operation",
-                    dispatch="unknown" if dispatched_write else "not-dispatched",
-                )
-
-        if route.kind == "openapi" and (self.dev_tools is None or config.driver != "daemon"):
-            route = _Route("missing")
-        if route.kind == "missing":
-            raise HostFailure(404, ipc_errors.METHOD_NOT_FOUND, "unknown daemon request path", method=route.method)
-        if route.kind == "openapi":
-            return await self._openapi(request, config, request_id, assert_current)
-        if route.kind == "session":
-            return await self._open_session(request, config, request_id, assert_current)
-        if route.kind == "status":
-            return await self._status(request, request_id)
-        if route.kind == "logout":
-            return await self._logout(request, request_id)
-        if route.kind in ("ready", "catalog"):
-            return await self._read_route(request, route, config, request_id, assert_current)
-        return await self._method(request, route, config, request_id, assert_current)
+    def _assert_current(self, config: HostConfig) -> None:
+        try:
+            same = self._read_authority() is config
+        except HostFailure:
+            same = False
+        if not same:
+            raise HostFailure(
+                409,
+                "GUI_SESSION_CHANGED",
+                "the backend authority changed; refresh the view without replaying the operation",
+            )
 
     def _authenticate(self, request: Request, *, touch: bool = True) -> GuiSession:
-        return self.store.validate(request.header("x-mobe-view"), request.header("x-mobe-generation"), touch=touch)
+        return self.store.validate(single_header(request.headers, "x-mobe-view"), single_header(request.headers, "x-mobe-generation"), touch=touch)
 
     def _require_csrf(self, request: Request, session: GuiSession, method: str | None = None) -> None:
-        if not self.store.csrf_matches(session, request.header("x-mobe-csrf")):
+        if not self.store.csrf_matches(session, single_header(request.headers, "x-mobe-csrf")):
             raise HostFailure(
                 403,
                 "CSRF_REJECTED",
@@ -429,7 +320,7 @@ class HostApp:
             )
 
     def _require_pin(self, request: Request, session: GuiSession, method: str | None = None) -> None:
-        candidate = request.header("x-mobe-catalog-digest")
+        candidate = single_header(request.headers, "x-mobe-catalog-digest")
         if candidate is not None and candidate != session.catalog_digest:
             raise HostFailure(
                 409,
@@ -444,7 +335,7 @@ class HostApp:
         authority: SessionAuthority,
         session: GuiSession,
         request_id: str,
-    ) -> Reply:
+    ) -> Response:
         catalog = {
             "digest": authority.catalog_digest,
             "declarationDigest": authority.declaration_digest,
@@ -473,11 +364,10 @@ class HostApp:
             fields["devTools"] = self.dev_tools.capability(authority.driver)
         return success_reply(request_id, fields)
 
-    async def _open_session(
-        self, request: Request, config: HostConfig, request_id: str, assert_current: Callable[..., None]
-    ) -> Reply:
-        _require_method(request, "POST", "session establishment requires POST")
-        body, _ = await request.json_object(MAX_SESSION_BYTES)
+    async def _open_session(self, request: Request) -> Response:
+        config = self._read_authority()
+        request_id = request.state.request_id
+        body, _ = await json_object(request, MAX_SESSION_BYTES)
         grant = body.get("grant")
         if "grant" in body:
             if len(body) != 1 or not isinstance(grant, str) or not grant:
@@ -491,7 +381,7 @@ class HostApp:
             if self.store.grant_status(grant) != "ok":
                 raise _grant_invalid()
             authority = await self.upstream.describe(config)
-            assert_current()
+            self._assert_current(config)
             _, session = self.store.mint(grant, authority)
             if session is None:
                 raise _grant_invalid()
@@ -499,70 +389,71 @@ class HostApp:
             if self._on_grant_consumed is not None:
                 self._on_grant_consumed()
             return self._session_reply(config, authority, session, request_id)
-        view = request.header("x-mobe-view")
+        view = single_header(request.headers, "x-mobe-view")
         self.store.require_view(view)
         authority = await self.upstream.describe(config)
-        assert_current()
+        self._assert_current(config)
         return self._session_reply(config, authority, self.store.refresh(view, authority), request_id)
 
-    async def _status(self, request: Request, request_id: str) -> Reply:
-        _require_method(request, "POST", "session status requires POST")
-        body, _ = await request.json_object(MAX_SESSION_BYTES)
+    async def _status(self, request: Request) -> Response:
+        self._read_authority()
+        view = single_header(request.headers, "x-mobe-view")
+        self.store.require_view(view)
+        body, _ = await json_object(request, MAX_SESSION_BYTES)
         if body:
             raise HostFailure(400, ipc_errors.INVALID_REQUEST, "session status takes no authority fields")
         self._read_authority()
-        return success_reply(request_id, self.store.status(
-            request.header("x-mobe-view"), request.header("x-mobe-generation"),
-        ))
+        generation = single_header(request.headers, "x-mobe-generation")
+        return success_reply(request.state.request_id, self.store.status(view, generation))
 
-    async def _openapi(
-        self, request: Request, config: HostConfig, request_id: str, assert_current: Callable[..., None]
-    ) -> Reply:
-        _require_method(request, "GET", "the schema requires GET")
+    async def _openapi(self, request: Request) -> Response:
+        config = self._read_authority()
+        if config.driver != "daemon":
+            raise HTTPException(404)
         self._authenticate(request)
         document = await self.upstream.schema(config)
-        assert_current()
+        self._assert_current(config)
         self._authenticate(request, touch=False)
-        return json_reply(200, document, {"x-mobe-request-id": request_id})
+        return json_reply(200, document, {"x-mobe-request-id": request.state.request_id})
 
-    async def _logout(self, request: Request, request_id: str) -> Reply:
-        _require_method(request, "POST", "logout requires POST")
-        await request.json_object(MAX_SESSION_BYTES)
-        session = self._authenticate(request)
+    async def _logout(self, request: Request) -> Response:
+        config = self._read_authority()
+        session = self._authenticate(request, touch=False)
         self._require_csrf(request, session)
-        self.store.revoke_view(session)
-        return success_reply(request_id, {"revoked": True})
+        await json_object(request, MAX_SESSION_BYTES)
+        self._assert_current(config)
+        self.store.revoke_view(self._authenticate(request, touch=False))
+        return success_reply(request.state.request_id, {"revoked": True})
 
-    async def _read_route(
-        self,
-        request: Request,
-        route: _Route,
-        config: HostConfig,
-        request_id: str,
-        assert_current: Callable[..., None],
-    ) -> Reply:
-        ready = route.kind == "ready"
-        _require_method(request, "GET", "readyz requires GET" if ready else "catalog requires GET")
+    async def _ready(self, request: Request) -> Response:
+        return await self._read_route(request, ready=True)
+
+    async def _catalog(self, request: Request) -> Response:
+        return await self._read_route(request, ready=False)
+
+    async def _read_route(self, request: Request, *, ready: bool) -> Response:
+        config = self._read_authority()
+        request_id = request.state.request_id
         session = self._authenticate(request)
         self._require_pin(request, session)
         if config.driver == "contract-mock":
             return self._mock_read(config, session, ready, request_id)
         result = await self.upstream.relay(
             config,
-            path="/readyz" if ready else f"{REQUEST_PREFIX}{route.query}",
+            path="/readyz" if ready else f"{REQUEST_PREFIX}{_query_suffix(request)}",
             method="GET",
-            incoming_request_id=request.header("x-mobe-request-id"),
+            incoming_request_id=single_header(request.headers, "x-mobe-request-id"),
             body=None,
             write=False,
             pinned_digest=session.catalog_digest,
             expected_method=None,
             fallback_request_id=request_id,
         )
-        assert_current()
+        self._assert_current(config)
         self._authenticate(request, touch=False)
         return relay_reply(result.status, result.headers, result.body)
 
-    def _mock_read(self, config: HostConfig, session: GuiSession, ready: bool, request_id: str) -> Reply:
+    def _mock_read(self, config: HostConfig, session: GuiSession, ready: bool, request_id: str) -> Response:
         digest = {"x-mobe-catalog-digest": session.catalog_digest}
         if ready:
             return success_reply(
@@ -605,16 +496,12 @@ class HostApp:
         }
         return json_reply(200, payload, {"x-mobe-request-id": request_id, **digest})
 
-    async def _method(
-        self,
-        request: Request,
-        route: _Route,
-        config: HostConfig,
-        request_id: str,
-        assert_current: Callable[..., None],
-    ) -> Reply | StreamReply:
-        name = route.method or ""
-        _require_method(request, "POST", "daemon methods require POST", name)
+    async def _method(self, request: Request, method: str) -> Response:
+        if METHOD_NAME.fullmatch(method) is None:
+            raise HTTPException(404)
+        name = method
+        config = self._read_authority()
+        request_id = request.state.request_id
         session = self._authenticate(request)
         metadata = session.methods.get(name)
         if metadata is None:
@@ -627,20 +514,20 @@ class HostApp:
         write = metadata.mutates
         if write:
             self._require_csrf(request, session, name)
-        params, raw = await request.json_object(MAX_REQUEST_BYTES, name)
-        assert_current()
+        params, raw = await json_object(request, MAX_REQUEST_BYTES, name)
+        self._assert_current(config)
         self._authenticate(request, touch=False)
+        path = f"{REQUEST_PREFIX}/{name}{_query_suffix(request)}"
         if metadata.stream:
-            if write or request.header("accept") != "text/event-stream" or not request.header("x-mobe-catalog-digest"):
+            if write or single_header(request.headers, "accept") != "text/event-stream" or not single_header(request.headers, "x-mobe-catalog-digest"):
                 raise HostFailure(400, ipc_errors.INVALID_ARGUMENT, "expected a pinned read-only stream")
 
             def validate() -> None:
-                assert_current()
+                self._assert_current(config)
                 if self._authenticate(request, touch=False) is not session:
                     raise HostFailure(409, "GUI_SESSION_CHANGED", "subscription session changed")
 
-            return StreamReply(self.upstream, config, session, request_id, f"{REQUEST_PREFIX}/{name}{route.query}",
-                               name, raw, validate)
+            return StreamReply(self.upstream, config, session, request_id, path, name, raw, validate, self.streams)
         if name == "org.join.confirm":
             operation = params.get("operationId")
             if (
@@ -648,47 +535,43 @@ class HostApp:
                 or session.checked_invites.pop(operation, 0) <= self.store.now
             ):
                 raise HostFailure(409, "INVITE_INVALID", "Check the invitation again.")
-        try:
-            result = await self.upstream.relay(
-                config,
-                path=f"{REQUEST_PREFIX}/{name}{route.query}",
-                method="POST",
-                incoming_request_id=request.header("x-mobe-request-id"),
-                body=raw,
-                write=write,
-                pinned_digest=session.catalog_digest,
-                expected_method=name,
-                fallback_request_id=request_id,
-                timeout=None
-                if metadata.timeout_seconds is None
-                else metadata.timeout_seconds + DECLARED_DEADLINE_MARGIN_SECONDS,
-            )
-            assert_current(write)
-            try:
-                self._authenticate(request, touch=False)
-            except HostFailure as error:
-                raise error.but(dispatch="unknown" if write else "not-dispatched") from None
-            if name == "org.join.preview" and result.status == 200:
-                payload = json.loads(result.body)
-                if payload.get("ok") is False:
-                    return relay_reply(result.status, result.headers, result.body)
-                preview = payload["result"]
-                expires = preview["expiresAtMs"]
-                if expires <= self.store.now:
-                    raise HostFailure(409, "INVITE_INVALID", "Check the invitation again.")
-                while len(session.checked_invites) >= 64:
-                    session.checked_invites.pop(next(iter(session.checked_invites)))
-                session.checked_invites[preview["operationId"]] = expires
-            return relay_reply(result.status, result.headers, result.body)
-        except HostFailure:
-            raise
-        except Exception:
-            raise HostFailure(
-                500,
-                "HOST_INTERNAL_ERROR",
-                "the same-origin host could not complete the request",
-                dispatch="unknown" if write else "not-dispatched",
-            ) from None
+        def mark_write_sent() -> None:
+            request.state.write_may_have_been_sent = True
+
+        result = await self.upstream.relay(
+            config,
+            path=path,
+            method="POST",
+            incoming_request_id=single_header(request.headers, "x-mobe-request-id"),
+            body=raw,
+            write=write,
+            pinned_digest=session.catalog_digest,
+            expected_method=name,
+            fallback_request_id=request_id,
+            timeout=None
+            if metadata.timeout_seconds is None
+            else metadata.timeout_seconds + DECLARED_DEADLINE_MARGIN_SECONDS,
+            on_send=mark_write_sent if write else None,
+        )
+        self._assert_current(config)
+        self._authenticate(request, touch=False)
+        if name == "org.join.preview" and result.status == 200:
+            payload = json.loads(result.body)
+            if payload.get("ok") is False:
+                return relay_reply(result.status, result.headers, result.body)
+            preview = payload["result"]
+            expires = preview["expiresAtMs"]
+            if expires <= self.store.now:
+                raise HostFailure(409, "INVITE_INVALID", "Check the invitation again.")
+            while len(session.checked_invites) >= 64:
+                session.checked_invites.pop(next(iter(session.checked_invites)))
+            session.checked_invites[preview["operationId"]] = expires
+        return relay_reply(result.status, result.headers, result.body)
+
+
+def _query_suffix(request: Request) -> str:
+    query = raw_query(request.scope)
+    return f"?{query}" if query else ""
 
 
 def build_app(
@@ -702,13 +585,13 @@ def build_app(
     live: LiveUpstream | None = None,
     dev_tools: DevTools | None = None,
     authority: Callable[[], HostConfig] | None = None,
-) -> HostApp:
+) -> FastAPI:
     """Build the host application; ``transport`` and ``clock`` are test seams.
 
     ``authority`` is an in-process source of immutable ``HostConfig`` values
     (the daemon driver served in this process).
     """
-    return HostApp(
+    host = HostApp(
         config,
         assets,
         upstream=UpstreamClient(transport=transport),
@@ -719,3 +602,28 @@ def build_app(
         dev_tools=dev_tools,
         authority=authority,
     )
+    app = FastAPI(
+        lifespan=host.lifespan,
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
+        swagger_ui_oauth2_redirect_url=None,
+        redirect_slashes=False,
+    )
+    app.add_middleware(_Admission)
+    app.add_exception_handler(HostFailure, host._host_failure)
+    app.add_exception_handler(HTTPException, host._http_failure)
+    app.post(SESSION_PATH, name="session.open")(host._open_session)
+    app.post(f"{SESSION_PATH}/status", name="session.status")(host._status)
+    app.post(f"{SESSION_PATH}/logout", name="session.logout")(host._logout)
+    app.get("/daemon/readyz", name="daemon.readyz")(host._ready)
+    app.get(REQUEST_PREFIX, name="daemon.catalog")(host._catalog)
+    app.post(f"{REQUEST_PREFIX}/{{method}}", name="daemon.method")(host._method)
+    if dev_tools is not None and config.driver == "daemon":
+        app.get(SCHEMA_PATH, name="daemon.openapi")(host._openapi)
+        if dev_tools.api_docs(config.driver):
+            app.api_route(DOCS_PATH, methods=["GET", "HEAD"], response_class=Response)(dev_tools.page)
+    app.api_route(HEALTH_PATH, methods=["GET", "HEAD"])(host._health)
+    app.websocket("/{path:path}")(host._websocket)
+    app.router.default = request_response(host._resource)
+    return app

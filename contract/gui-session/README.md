@@ -55,9 +55,10 @@ Every request MUST satisfy, in this order:
 2. **Origin.** `Origin` MUST equal the normalised origin of that Host (`http://127.0.0.1:41234`,
    lower case, no leading zeros), compared as an exact string; `null`, a different scheme,
    host or port, or a differently cased host is 403 `ORIGIN_REJECTED`. An empty `Origin` value
-   is a present value and is refused the same way. `Origin` may be absent only when the method
-   is `GET`; absent on any other method (`HEAD`, `OPTIONS`, `DELETE`, `POST`) is 403
-   `ORIGIN_REQUIRED`.
+   is a present value and is refused the same way. A `/daemon/*` HTTP request other than `GET`
+   without `Origin` is 403 `ORIGIN_REQUIRED`. Every WebSocket upgrade requires `Origin`.
+   Ordinary HTTP resources accept an absent `Origin` and still enforce their method rules:
+   for example, `HEAD /__gui/healthz` is 200 and `OPTIONS /__gui/healthz` is 405.
 3. **Fetch Metadata.** `Sec-Fetch-Site`, when present, MUST be `same-origin` or `none`
    (case-sensitive, as browsers send them); `same-site`, `cross-site`, any other value and the
    empty value are 403 `ORIGIN_REJECTED`.
@@ -66,7 +67,7 @@ The rule applies to every path the origin serves. A host MUST NOT answer CORS: i
 `Access-Control-*` header to any response and treats `OPTIONS` like any other method (the
 Origin step first, then 405 `HTTP_METHOD_NOT_ALLOWED` on a `/daemon/*` route).
 
-Header names are case-insensitive; an empty value of an `x-mobe-*` request header counts
+Header names are case-insensitive; an empty or repeated `x-mobe-*` request header counts
 as absent (section 6).
 
 ## 3. Launch
@@ -140,16 +141,13 @@ All `/daemon/*` routes first run the checks of section 5.1.
 | `GET /daemon/openapi.json` (only with developer tools and the daemon driver) | view, generation | the upstream's request schema, projected to `/daemon/request` and `/daemon/request/*` without `security`, `servers` or `components.securitySchemes`. The query is dropped. Non-200 answers use section 10. |
 | any other `/daemon/{anything else}` | none | 404 `METHOD_NOT_FOUND` |
 
-**Request target.** The host routes by the path of the request target parsed with WHATWG URL
-rules against a dummy base, for origin-form (`/daemon/x?y`) and absolute-form
-(`http://host/daemon/x`) targets alike. Dot segments (`.`, `..`, `%2e`, `%2E`) are normalised,
-not rejected: `/daemon/x/../session` is the session route. A `%2F` is not a separator and no
-other percent-decoding is applied to the path: `/daemon/request/a%2Fb` is the (malformed)
-method name `a%2Fb`. A trailing slash is a different path (`/daemon/readyz/` is 404). The query
-is the text from the first `?`; a fragment is dropped. A target that does not parse and starts
-with `/daemon/` is 400 `INVALID_REQUEST`, answered before the Host check; it is unreachable
-through a conforming HTTP/1.1 stack, and a target not starting with `/daemon/` after parsing
-(including one starting with `//`) is not a `/daemon/*` request at all.
+**Request target.** The host matches the literal path supplied by the HTTP parser. After
+checking the request origin, it returns 404 `NOT_FOUND` for a `.` or `..` segment or a
+backslash, including their percent-encoded forms. It does not resolve these paths or send
+them to the development server. Escaping a daemon path does not create an alias for a
+route. For example, `/daemon/request/a%2Fb` is the malformed method name `a%2Fb`.
+A trailing slash is a different path (`/daemon/readyz/` is 404). The HTTP parser separates
+the path from the query string and, for an absolute-form target, from its authority.
 
 **Subscriptions.** The session advertises `mode: server-stream` only for a read-only stream.
 `POST /daemon/request/daemon.subscribe` requires the view, generation,
@@ -197,31 +195,31 @@ A well-formed name must exist in the session's pinned catalog (404 `METHOD_NOT_F
 
 Order is observable, because the first failing check is the one reported. It is normative.
 
-**Global.** Route classification (the target parse above) first; then, for every `/daemon/*`
-request: Host, Origin, Fetch Metadata (section 2); then read the current authority (503
-`GUI_AUTHORITY_UNAVAILABLE`, section 11); then the route. So a request to an unknown
-`/daemon/nope` with a bad Host is `HTTP_HOST_DENIED`, a POST without Origin to it is
-`ORIGIN_REQUIRED`, and with an unusable authority it is 503, not 404.
+**Global.** The host checks Host, Origin and Fetch Metadata (section 2) before routing,
+including on unknown paths, static resources and WebSocket upgrades. The authority check
+runs on matched daemon routes after HTTP method selection. For example, `/daemon/nope`
+with a bad Host is `HTTP_HOST_DENIED`, a POST to it without Origin is `ORIGIN_REQUIRED`,
+and otherwise it is 404 even when the authority source is unavailable.
 
 **Within a route.**
 
 | Route | Order |
 |---|---|
 | `POST /daemon/session` | 405 → body (415, 413, 400 JSON, 400 object) → body shape (400) → **contract version** (409, section 13) → grant form: grant check (403) → probe (section 10) → authority re-check (409 `GUI_SESSION_CHANGED`) → mint and consume; refresh form: view credential valid (401) → probe → authority re-check → refresh |
-| `POST /daemon/session/status` | 405 → body (415, 413, 400, 400 object) → body is `{}` (400) → view credential valid (401) → check generation |
-| `POST /daemon/session/logout` | 405 → body (415, 413, 400, 400 object) → authenticate (401 `SESSION_REQUIRED`) → CSRF (403) → revoke |
+| `POST /daemon/session/status` | 405 → view credential valid (401) → body (415, 413, 400, 400 object) → body is `{}` (400) → re-check authority and view → check generation |
+| `POST /daemon/session/logout` | 405 → authenticate (401 `SESSION_REQUIRED`) → CSRF (403) → body (415, 413, 400 JSON, 400 object) → authority re-check (409 `GUI_SESSION_CHANGED`) → session re-check (401) → revoke view |
 | `GET /daemon/readyz`, `GET /daemon/request` | 405 → authenticate → digest pin (409 `CATALOG_MISMATCH`) → relay or synthesise → authority and session re-check |
 | `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → consume checked invitation for `org.join.confirm` (409 on refusal) → relay → authority and session re-check (409 or 401, `unknown` after a write) → bind successful `org.join.preview` (409 if expired) |
 
-Consequences that the suite pins: session, status and logout read the body before they
-authenticate (an unauthenticated `text/plain` call is 415, not 401); a method call
-authenticates before it looks at the body (the same call is 401); an unknown method with a
-wrong digest is 404; a non-callable one with a wrong digest is 409 `METHOD_NOT_CALLABLE`; a
-wrong digest on a mutating method without CSRF is `CATALOG_MISMATCH`; a missing CSRF on a call
-with a `text/plain` body is `CSRF_REJECTED`. Authenticate means checking the view credential and its generation (section 4).
-Missing, wrong, revoked, evicted or view-mismatched combinations all return 401
-`SESSION_REQUIRED`. Logout does not look at the catalog
-digest.
+Session establishment reads its body to distinguish a launch grant from a refresh. Status
+checks its view credential before reading its body. Logout and method calls authenticate
+before reading the body, and logout and mutating calls check CSRF before reading it. An
+unknown method with a wrong digest is 404. A non-callable one with a wrong digest is 409
+`METHOD_NOT_CALLABLE`. A wrong digest on a mutating method without CSRF is `CATALOG_MISMATCH`.
+A missing CSRF on a call with a `text/plain` body is `CSRF_REJECTED`. Authenticate means
+checking the view credential and its generation (section 4). Missing, wrong, revoked,
+evicted or view-mismatched combinations all return 401 `SESSION_REQUIRED`. Logout does not
+look at the catalog digest.
 
 A successful `org.join.preview` binds the returned operation to the authenticated session.
 Its expiry is the upstream deadline. The host retains
@@ -232,7 +230,7 @@ A failed or lost reply cannot authorize a second attempt.
 
 ## 6. Headers
 
-Names are case-insensitive; the corpus lists them in lower case. An empty value of an
+Names are case-insensitive; the corpus lists them in lower case. An empty or repeated
 `x-mobe-*` request header counts as absent.
 
 | Direction | Header | Meaning |
@@ -288,7 +286,8 @@ dispatch}` plus optional `method` and `data`. Host request ids are `gui-<uuid>`.
 - Every failure on a path under `/daemon/request/` that names a method (`/daemon/request/<x>`
   with a non-empty `<x>`) carries `method: "<x>"`, whatever the failing check (405, 401, 403,
   404, 409, 413, 415, 400, 502 from the relay), including a malformed name (its raw
-  remainder). Failures on every other route, and on `GET /daemon/request`, carry no `method`.
+  remainder). The path guard’s `NOT_FOUND` refusal for dot segments or backslashes carries
+  no `method`. Failures on every other route, and on `GET /daemon/request`, carry no `method`.
 - A host failure carries `X-Mobe-Request-Id` equal to its `requestId` and no
   `x-mobe-dispatch` header.
 - `data` is present only where the corpus says so (`HTTP_NOT_READY`, `UPSTREAM_NOT_READY` and
@@ -305,7 +304,8 @@ bump (section 13). Upstream envelopes that pass through are opaque bytes governe
 | 400 | `INVALID_REQUEST` |
 | 401 | `SESSION_REQUIRED` |
 | 403 | `HTTP_HOST_DENIED`, `ORIGIN_REQUIRED`, `ORIGIN_REJECTED`, `LAUNCH_GRANT_INVALID`, `CSRF_REJECTED` |
-| 404, 405, 413, 415, 429 | `METHOD_NOT_FOUND`, `HTTP_METHOD_NOT_ALLOWED`, `HTTP_REQUEST_TOO_LARGE`, `HTTP_UNSUPPORTED_MEDIA_TYPE`, `HTTP_BUSY` |
+| 404 | `METHOD_NOT_FOUND` (unknown daemon path or method), `NOT_FOUND` (path guard or missing resource) |
+| 405, 413, 415, 429 | `HTTP_METHOD_NOT_ALLOWED`, `HTTP_REQUEST_TOO_LARGE`, `HTTP_UNSUPPORTED_MEDIA_TYPE`, `HTTP_BUSY` |
 | 409 | `INVITE_INVALID`, `METHOD_NOT_CALLABLE`, `GUI_SESSION_CHANGED`, `SESSION_CONTRACT_UNSUPPORTED`, `CATALOG_MISMATCH` (browser digest) |
 | 500 | `HOST_INTERNAL_ERROR` |
 | 502 | `UPSTREAM_AUTH_REJECTED`, `PRINCIPAL_MISMATCH`, `UPSTREAM_CONTRACT_MISMATCH`, `CATALOG_MISMATCH` (upstream digests), `UPSTREAM_UNAVAILABLE`, `UPSTREAM_INVALID_RESPONSE`, `UPSTREAM_RESPONSE_TOO_LARGE`, `UPSTREAM_NOT_READY` |
@@ -320,8 +320,10 @@ response 4 MiB (`UPSTREAM_RESPONSE_TOO_LARGE`), upstream timeout 15 s.
 
 Every failure and receipt says whether the operation reached the daemon:
 `not-dispatched`, `dispatched` or `unknown`. The host never retries. A read that fails before
-a response is `not-dispatched`; a write whose response was lost, unreadable or invalid is
-`unknown`, and the client reconciles instead of replaying.
+its response arrives is `not-dispatched`. A host failure before
+handing a write to the upstream transport is `not-dispatched`. Any host failure after that
+handoff and before response start is `unknown`, including an unexpected `HOST_INTERNAL_ERROR`.
+The client reconciles instead of replaying. An upstream receipt keeps its own dispatch value.
 
 ## 9. Principal projection
 
@@ -429,8 +431,8 @@ none. With the Contract Mock the authority never changes. The browser can never 
 or alter it. The rest of the launcher-to-host protocol is not part of the contract
 (section 14).
 
-The host reads its current authority at the start of every `/daemon/*` request (after the
-origin checks):
+The host reads its current authority on matched daemon routes after the origin and HTTP
+method checks:
 
 - The same authority object: nothing happens.
 - A new authority object revokes every business session (view credentials stay) and becomes
@@ -439,7 +441,7 @@ origin checks):
   ready).
 - An authority source that fails, or that no longer serves, is 503
   `GUI_AUTHORITY_UNAVAILABLE`, revokes the business sessions, and keeps being 503 on every
-  request.
+  matched daemon route.
 - A request in flight when the authority changes is 409 `GUI_SESSION_CHANGED` (`unknown` if a
   write was already sent, else `not-dispatched`). The view then refreshes with its view credential; it never replays the interrupted call.
 
@@ -472,7 +474,10 @@ second name outside the prefix for the same file is served like any other file. 
 tree serves the names of its manifest only. A host in front of
 a live source (`--live-upstream`) answers the 404s of the first column itself and never asks
 the dev server, and it never relays `/docs`: that path is the API docs document or 404. With
-the flag it relays `dev-tools/*` like any other source path.
+the flag it relays `dev-tools/*` like any other source path. The reserved `/docs-assets/*`
+namespace is recognised after one percent-decoding pass and collapsing leading slashes.
+Nonliteral aliases return 404 without a file lookup or a static or live fallback. Upgrades
+in that namespace are refused before relay. `/docs/` is not the special `/docs` route.
 
 The API docs document is a static shell with no schema, session value or credential, sent
 with a `Content-Security-Policy` that allows scripts and connections from this origin only,
@@ -540,10 +545,10 @@ the reference host's choice there is the contract, so that a later host does not
 |---|---|
 | the text of `message` (it MUST be non-empty); key order in JSON; HTTP status text | no client branches on them; `code` is the identifier |
 | the bytes of a token beyond "32 random bytes, base64url" | opaque to every party |
-| a repeated single-valued request header (`Origin`, `Host`, `x-mobe-view`, ...) other than the version header | HTTP stacks join or keep one value differently; a browser never sends one twice |
+| a repeated single-valued request header other than `x-mobe-*` | HTTP stacks join or keep one value differently; a browser never sends one twice |
 | IPv4 shorthand or non-decimal Host spellings of loopback (`127.1`, `0x7f.1`): WHATWG parsing turns them into `127.0.0.1`; a host MAY refuse them | no browser sends them for a `http://127.0.0.1:<port>` page |
 | a `Host` with a `?` or `#` suffix | a browser never sends one; the origin comparison still decides |
-| `//...` request targets and anything else outside `/daemon/*` | those are the static server's, not the host's |
+| `//...` request targets and other paths outside `/daemon/*`, except where another section states a rule (the document asset aliases, `/__gui/healthz`, Origin) | those are the static server's, not the host's |
 | requests an HTTP stack rejects before the host runs (HTTP/1.1 without `Host`, an unparseable request line, an over-long header section) | the stack answers with its own error page; the host is never called |
 | logging, thread or event-loop model, keep-alive | invisible on the wire |
 

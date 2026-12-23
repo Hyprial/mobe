@@ -188,6 +188,29 @@ def test_a_live_host_without_developer_tools_answers_the_gated_paths_itself(path
     assert reply.status == 404 and reply.json["code"] == "NOT_FOUND", path
 
 
+@pytest.mark.parametrize("live", [False, True], ids=["static", "live"])
+@pytest.mark.parametrize("tools", [False, True], ids=["without-tools", "with-tools"])
+def test_only_literal_docs_asset_paths_can_reach_the_docs_handler(tmp_path: Path, live: bool, tools: bool) -> None:
+    contacted = []
+
+    def source(request: httpx.Request) -> httpx.Response:
+        contacted.append(request.url.path)
+        return httpx.Response(200, stream=Chunks(b"vite"))
+
+    async def scenario(gateway) -> None:
+        for path in (b"///docs-assets/unknown", b"/docs%2Dassets/unknown", b"/%2Fdocs-assets/swagger-ui.css",
+                     b"/docs-assets/%73wagger-ui.css"):
+            status, _, body = await gateway.raw(path)
+            assert status == 404 and b'"code":"NOT_FOUND"' in body, path
+        literal = await gateway.call("/docs-assets/swagger-ui.css")
+        assert literal.status == (200 if tools else 404)
+        assert (literal.raw.encode() == STYLE) is tools
+        assert contacted == []
+
+    run_gateway(scenario, assets=None if live else tree(tmp_path, dev_tools=tools),
+                live=vite(source) if live else None, dev_tools=DevTools(docs=DOCS) if tools else None)
+
+
 def test_a_live_host_never_relays_the_docs_path() -> None:
     def source(request: httpx.Request) -> httpx.Response:
         assert request.url.path in ("/docs/", "/dev-tools/tools-abc.js")

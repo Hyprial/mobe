@@ -413,7 +413,7 @@ def test_transport_loss_is_classified_without_retrying_and_keeps_write_uncertain
     assert len(upstream.captured) == 4
 
 
-def test_other_daemon_paths_are_not_found_and_dot_segments_leaving_daemon_are_static() -> None:
+def test_other_daemon_paths_and_dot_segments_are_not_found() -> None:
     async def scenario(gateway) -> None:
         for path in ("/daemon/", "/daemon/unknown", "/daemon/request/", "/daemon/session/other", "/daemon/readyz/x",
                      "/daemon/session%00"):
@@ -423,7 +423,7 @@ def test_other_daemon_paths_are_not_found_and_dot_segments_leaving_daemon_are_st
             status, _, body = await gateway.raw(raw)
             assert (status, json.loads(body)["code"]) == (404, "NOT_FOUND"), raw
         status, _, body = await gateway.raw(b"/daemon/a/../session")
-        assert (status, json.loads(body)["code"]) == (405, "HTTP_METHOD_NOT_ALLOWED")
+        assert (status, json.loads(body)["code"]) == (404, "NOT_FOUND")
         status, _, body = await gateway.raw(b"/daemon/a b")
         assert (status, json.loads(body)["code"]) == (404, "METHOD_NOT_FOUND")
 
@@ -431,11 +431,10 @@ def test_other_daemon_paths_are_not_found_and_dot_segments_leaving_daemon_are_st
 
 
 def test_an_unexpected_fault_is_a_500_host_envelope_without_dispatch() -> None:
-    async def scenario(gateway) -> None:
-        async def boom(config):
-            raise RuntimeError("synthetic")
+    def boom() -> None:
+        raise RuntimeError("synthetic")
 
-        gateway.app.upstream.describe = boom
+    async def scenario(gateway) -> None:
         opened = await gateway.open()
         assert (opened.reply.status, opened.reply.json["code"]) == (500, "HOST_INTERNAL_ERROR")
         assert opened.reply.json["dispatch"] == "not-dispatched"
@@ -443,7 +442,7 @@ def test_an_unexpected_fault_is_a_500_host_envelope_without_dispatch() -> None:
         method = await gateway.call("/daemon/request/agent.list", method="POST", body={}, headers={"x-mobe-view": "v"})
         assert method.status == 401
 
-    run_gateway(scenario)
+    run_gateway(scenario, on_grant_consumed=boom)
 
 
 def test_the_session_response_declares_the_contract_version_it_serves() -> None:

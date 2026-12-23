@@ -307,7 +307,7 @@ def test_the_contract_mock_driver_requires_a_principal() -> None:
         b"/daemon/request/../session",
     ],
 )
-def test_target_dot_segments_are_normalised_like_a_url_parser_not_rejected(raw: bytes) -> None:
+def test_target_dot_segments_and_backslashes_are_rejected(raw: bytes) -> None:
     async def call(gateway):
         return await gateway.raw(
             raw,
@@ -317,7 +317,7 @@ def test_target_dot_segments_are_normalised_like_a_url_parser_not_rejected(raw: 
         )
 
     status, _, body = run_gateway(call)
-    assert (status, json.loads(body)["code"]) == (403, "LAUNCH_GRANT_INVALID")
+    assert (status, json.loads(body)["code"]) == (404, "NOT_FOUND")
 
 
 def test_a_port_80_host_is_always_refused_because_a_url_parser_drops_the_port() -> None:
@@ -335,7 +335,7 @@ def test_a_port_80_host_is_always_refused_because_a_url_parser_drops_the_port() 
     ) == "http://127.0.0.1:4173"
 
 
-def test_a_url_fragment_on_the_target_is_not_part_of_the_path() -> None:
+def test_a_fragment_inside_the_asgi_path_does_not_match_the_session_route() -> None:
     async def call(gateway):
         return await gateway.raw(
             b"/daemon/session#fragment",
@@ -345,7 +345,7 @@ def test_a_url_fragment_on_the_target_is_not_part_of_the_path() -> None:
         )
 
     status, _, body = run_gateway(call)
-    assert (status, json.loads(body)["code"]) == (403, "LAUNCH_GRANT_INVALID")
+    assert (status, json.loads(body)["code"]) == (404, "METHOD_NOT_FOUND")
 
 
 def test_the_refresh_shape_is_checked_before_the_version_and_the_response_names_the_applied_version() -> None:

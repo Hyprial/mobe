@@ -244,45 +244,43 @@ export function registerRelayConformance(): void {
   });
 
   describe('the daemon probe (README section 10)', () => {
-    it('maps upstream refusals as specified and never mints on a refusal', async () => {
-      const cases: Array<[string, UpstreamOptions, number, string, unknown?]> = [
-        ['other status with code', { readyStatus: 500, readyPayload: { code: 'WEIRD' } }, 502, 'WEIRD', 'WEIRD'],
-        ['other status without code', { readyStatus: 500, readyPayload: {} }, 502, 'UPSTREAM_NOT_READY', 'UPSTREAM_NOT_READY'],
-        ['503 without code', { readyStatus: 503, readyPayload: {} }, 503, 'HTTP_NOT_READY', 'UPSTREAM_NOT_READY'],
-        ['403', { readyStatus: 403, readyPayload: { code: 'X' } }, 502, 'UPSTREAM_AUTH_REJECTED'],
-        ['non-JSON 401', { readyStatus: 401, readyRaw: 'denied' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
-        ['non-JSON 200', { readyRaw: 'plain' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
-        ['catalog status', { catalogStatus: 500, catalogPayload: { code: 'CATALOG_DOWN' } }, 502, 'CATALOG_DOWN', 'CATALOG_DOWN'],
-        ['not ok', { readyPayload: ready({ ok: false }) }, 503, 'HTTP_NOT_READY'],
-        ['transport not ready', { readyPayload: ready({ transport: 'starting' }) }, 503, 'HTTP_NOT_READY'],
-        ['backend unavailable', { readyPayload: ready({ backend: { available: false, owner: PRINCIPAL.owner, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 503, 'HTTP_NOT_READY'],
-        ['methods not ready', { readyPayload: ready({ notReady: ['agent.list'] }) }, 503, 'HTTP_NOT_READY'],
-        ['no backend', { readyPayload: ready({ backend: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['owner key absent', { readyPayload: ready({ backend: { available: true, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['node missing', { readyPayload: ready({ backend: { available: true, owner: PRINCIPAL.owner, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog not ok', { catalogPayload: catalog({ ok: false }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog not the daemon catalog', { catalogPayload: catalog({ generatedFrom: 'contract-mock' }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog schema', { catalogPayload: catalog({ schemaVersion: 2 }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog principal owner absent', { catalogPayload: catalog({ principal: { actor: PRINCIPAL.actor } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog owner differs', { catalogPayload: catalog({ principal: { owner: 'other', actor: PRINCIPAL.actor } }) }, 502, 'PRINCIPAL_MISMATCH'],
-        ['no method list', { catalogPayload: catalog({ methods: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['incomplete method', { catalogPayload: catalog({ methods: [{ name: 'agent.list', callable: true, state: 'available' }] }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['digest header differs from body', { catalogHeaders: { 'x-mobe-catalog-digest': 'sha256:header' } }, 502, 'CATALOG_MISMATCH'],
-        ['declaration differs', { catalogPayload: catalog({ declarationDigest: 'sha256:other' }) }, 502, 'CATALOG_MISMATCH'],
-        ['digest absent', { catalogPayload: catalog({ catalogDigest: undefined }), catalogHeaders: { 'x-mobe-catalog-digest': '' } }, 502, 'CATALOG_MISMATCH'],
-      ];
-      for (const [name, options, status, code, upstreamCode] of cases) {
-        const target = await upstream(options);
-        const gateway = await host(config(target.endpoint));
-        const opened = await open(gateway.origin);
-        expect(opened.response.status, name).toBe(status);
-        expect(opened.response.json, name).toMatchObject({ ok: false, code, dispatch: 'not-dispatched' });
-        expect(opened.response.headers['set-cookie'], name).toBeUndefined();
-        const data = opened.response.json?.data as Record<string, unknown> | undefined;
-        if (upstreamCode === undefined) expect(data, name).toBeUndefined();
-        else expect(data, name).toEqual({ upstreamCode });
-        conforms('hostError', opened.response.json);
-      }
+    const refusals: Array<[string, UpstreamOptions, number, string, unknown?]> = [
+      ['other status with code', { readyStatus: 500, readyPayload: { code: 'WEIRD' } }, 502, 'WEIRD', 'WEIRD'],
+      ['other status without code', { readyStatus: 500, readyPayload: {} }, 502, 'UPSTREAM_NOT_READY', 'UPSTREAM_NOT_READY'],
+      ['503 without code', { readyStatus: 503, readyPayload: {} }, 503, 'HTTP_NOT_READY', 'UPSTREAM_NOT_READY'],
+      ['403', { readyStatus: 403, readyPayload: { code: 'X' } }, 502, 'UPSTREAM_AUTH_REJECTED'],
+      ['non-JSON 401', { readyStatus: 401, readyRaw: 'denied' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
+      ['non-JSON 200', { readyRaw: 'plain' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
+      ['catalog status', { catalogStatus: 500, catalogPayload: { code: 'CATALOG_DOWN' } }, 502, 'CATALOG_DOWN', 'CATALOG_DOWN'],
+      ['not ok', { readyPayload: ready({ ok: false }) }, 503, 'HTTP_NOT_READY'],
+      ['transport not ready', { readyPayload: ready({ transport: 'starting' }) }, 503, 'HTTP_NOT_READY'],
+      ['backend unavailable', { readyPayload: ready({ backend: { available: false, owner: PRINCIPAL.owner, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 503, 'HTTP_NOT_READY'],
+      ['methods not ready', { readyPayload: ready({ notReady: ['agent.list'] }) }, 503, 'HTTP_NOT_READY'],
+      ['no backend', { readyPayload: ready({ backend: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['owner key absent', { readyPayload: ready({ backend: { available: true, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['node missing', { readyPayload: ready({ backend: { available: true, owner: PRINCIPAL.owner, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog not ok', { catalogPayload: catalog({ ok: false }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog not the daemon catalog', { catalogPayload: catalog({ generatedFrom: 'contract-mock' }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog schema', { catalogPayload: catalog({ schemaVersion: 2 }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog principal owner absent', { catalogPayload: catalog({ principal: { actor: PRINCIPAL.actor } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog owner differs', { catalogPayload: catalog({ principal: { owner: 'other', actor: PRINCIPAL.actor } }) }, 502, 'PRINCIPAL_MISMATCH'],
+      ['no method list', { catalogPayload: catalog({ methods: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['incomplete method', { catalogPayload: catalog({ methods: [{ name: 'agent.list', callable: true, state: 'available' }] }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['digest header differs from body', { catalogHeaders: { 'x-mobe-catalog-digest': 'sha256:header' } }, 502, 'CATALOG_MISMATCH'],
+      ['declaration differs', { catalogPayload: catalog({ declarationDigest: 'sha256:other' }) }, 502, 'CATALOG_MISMATCH'],
+      ['digest absent', { catalogPayload: catalog({ catalogDigest: undefined }), catalogHeaders: { 'x-mobe-catalog-digest': '' } }, 502, 'CATALOG_MISMATCH'],
+    ];
+    it.each(refusals)('maps an upstream refusal as specified and never mints: %s', async (name, options, status, code, upstreamCode) => {
+      const target = await upstream(options);
+      const gateway = await host(config(target.endpoint));
+      const opened = await open(gateway.origin);
+      expect(opened.response.status, name).toBe(status);
+      expect(opened.response.json, name).toMatchObject({ ok: false, code, dispatch: 'not-dispatched' });
+      expect(opened.response.headers['set-cookie'], name).toBeUndefined();
+      const data = opened.response.json?.data as Record<string, unknown> | undefined;
+      if (upstreamCode === undefined) expect(data, name).toBeUndefined();
+      else expect(data, name).toEqual({ upstreamCode });
+      conforms('hostError', opened.response.json);
     });
 
     it('refuses an unreachable upstream with 503 and a mismatched bootstrap or serving identity with 502', async () => {
