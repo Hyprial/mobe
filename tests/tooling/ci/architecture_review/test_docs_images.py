@@ -97,9 +97,10 @@ def test_a_removed_image_has_no_size_and_needs_no_lookup(run):
 @pytest.mark.parametrize('file', [
     image('gui/logo.png'), image('src/mobe/docs/logo.png'), image('docsx/logo.png'),
     image('docs/a.pdf'), image('docs/a.md'), image('docs/a.svg'), image('docs/png'),
+    image('gui/logo.png', patch=''), image('docs/a.pdf', patch=''), image('gui/logo.png', status='modified', patch=''),
     image(additions=1), image(status='renamed', previous_filename='gui/logo.png'),
     image(status='renamed', previous_filename='docs/a.pdf'),
-], ids=lambda file: f"{file['filename']}-{file['status']}-{file['additions']}")
+], ids=lambda file: f"{file['filename']}-{file['status']}-{file['additions']}-{file.get('patch')}")
 def test_every_other_missing_diff_stays_incomplete(run, monkeypatch, file):
     monkeypatch.setattr(review, 'base_blob', lambda *_: None)
     report, sent, _paths = run([PRODUCT, file], [entry(file['filename'])])
@@ -108,14 +109,24 @@ def test_every_other_missing_diff_stays_incomplete(run, monkeypatch, file):
 
 
 @pytest.mark.parametrize(('entries', 'options'), [
-    ([], {}), ([entry(sha='0' * 40)], {}), ([entry(mode='120000')], {}), ([entry(type='tree')], {}),
+    ([], {}), ([entry(), entry()], {}), ([entry(sha='0' * 40)], {}), ([entry(mode='120000')], {}), ([entry(type='tree')], {}),
     ([entry(size=None)], {}), ([entry(size=True)], {}), ([entry()], {'truncated': True}),
     ([entry()], {'failure': subprocess.CalledProcessError(1, 'gh')}),
-], ids=['absent', 'other-blob', 'symlink', 'tree', 'no-size', 'bool-size', 'truncated', 'api-error'])
+], ids=['absent', 'two-entries', 'other-blob', 'symlink', 'tree', 'no-size', 'bool-size', 'truncated', 'api-error'])
 def test_an_unconfirmed_image_stays_incomplete(run, entries, options):
     report, sent, _paths = run([PRODUCT, image()], entries, **options)
     assert report['status'] == 'incomplete' and sent == []
     assert report['findings'] == [f'Image size could not be read: {IMAGE}']
+
+
+@pytest.mark.parametrize(('name', 'folder'), [
+    ('docs/a.png', 'docs'), ('docs/UPPER.JPEG', 'docs'), ('docs/a:b/c.png', 'docs/a%3Ab'), ('docs/a b/c.png', 'docs/a%20b'),
+    ('docs/图/c.png', 'docs/%E5%9B%BE'), ('docs/a#b?c%d/c.png', 'docs/a%23b%3Fc%25d'),
+])
+def test_the_folder_is_quoted_in_the_lookup(run, name, folder):
+    report, _sent, paths = run([image(name)], [entry(name)])
+    assert report is None
+    assert paths == [f'git/trees/{SHA}:{folder}']
 
 
 def test_too_many_images_are_not_cut_silently(run, monkeypatch):

@@ -14,7 +14,8 @@
 # Decision 2026-12-23 (#2167): patchless modified dependency files use bounded merge-base/head data; other incomplete patches block.
 # Decision 2026-12-24 (#2357): an image under docs/ never has a text diff. It is listed for the model, or in the
 # log when no model runs, with path and size from the head commit's tree entry; its content is not read. The
-# entry must be a regular file with the blob GitHub lists. Other files without a text diff stay incomplete.
+# entry must be a regular file with the blob GitHub lists. Other files without a text diff stay incomplete,
+# and an empty diff counts as none.
 # Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
 # prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
 # replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
@@ -308,6 +309,8 @@ def pure_rename(file, base):
 def checked_patch(file, base=None):
     patch = file.get('patch')
     unchanged = not (file['additions'] or file['deletions'])
+    if patch == '' and unchanged:
+        patch = None
     if patch is None and unchanged and (file['status'] in {'added', 'removed'} and file.get('sha') == EMPTY_BLOB or
                                         pure_rename(file, base)):
         patch = ''
