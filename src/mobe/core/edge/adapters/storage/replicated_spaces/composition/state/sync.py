@@ -180,7 +180,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
-from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.runtime.ports.interface import KeySpace
 from mobe.identity import directory_owner_principal, is_org_directory_space
 from mobe.kernel import ORGFS_CONTENT_PENDING, atomic_json_write, fsync_directory
 
