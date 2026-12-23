@@ -247,19 +247,30 @@ describe('主 Agent 首次保存并启动', () => {
     expect(shell.navigate).toHaveBeenCalledTimes(1);
   });
 
+  const autoDownload = '正在下载依赖 claude-agent-sdk，完成后自动启动';
+  const backgroundDownload = '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动';
+  const failedDownload = '下载依赖 claude-agent-sdk 失败，请手动启动：网络错误';
+
   it.each([
-    ['starts by itself', '正在下载依赖 claude-agent-sdk，完成后自动启动', true, '核对运行状态'],
-    ['has to be started again', '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动', false, '重试启动'],
-  ])('shows the running download of a refused start that %s, not an error (#2237)', async (_, message, starting, next) => {
+    ['is still downloading for automatic start', autoDownload, true, 'check', `${autoDownload}。`],
+    ['requires another manual start', backgroundDownload, false, 'failed', `${backgroundDownload}。`],
+    ['has exhausted downloads with a stale starting row', failedDownload, true, 'failed', `${failedDownload}。`],
+    ['uses unfamiliar wording with a stale starting row', 'unknown refusal detail', true, 'failed',
+      '启动失败：运行程序未就绪，请检查配置后重新启动。'],
+  ] as const)('handles a refused first start that %s (#2237)', async (_, message, starting, state, text) => {
     const { result, row, list, start, shell, launch } = await setup();
     start.mockImplementationOnce(async () => {
       if (starting) list.mockResolvedValue([{ ...row, runState: { runtime: 'unknown', starting: true } }]);
       throw new AgentRequestError('HARNESS_START_FAILED', message, 'dispatched');
     });
     await launch();
+    expect(result.current.model.firstStart).toEqual({ state, message: text });
     render(<AgentEditView {...result.current} />);
-    expect(screen.getByText(`${message}。`)).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    const next = state === 'check' ? '核对运行状态' : '重试启动';
+    const other = state === 'check' ? '重试启动' : '核对运行状态';
     expect(screen.getByRole('button', { name: next })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: other })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(shell.notify).not.toHaveBeenCalled();
   });

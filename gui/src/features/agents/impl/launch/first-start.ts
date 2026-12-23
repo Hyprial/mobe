@@ -120,9 +120,9 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
         } catch (error) {
           const failure = toAgentRequestError(error);
           if (failure.dispatch !== 'unknown' && !UNSETTLED.has(failure.code)) {
-            const { text } = startFailureMessage(failure);
+            const { text, tone } = startFailureMessage(failure);
             const row = (await list().catch(() => null))?.find(item => item.uri === agent.uri);
-            return row?.runState.starting ? report({ state: 'check', message: text }) : failed(text);
+            return tone === 'status' && row?.runState.starting ? report({ state: 'check', message: text }) : failed(text);
           }
         }
         if (!active()) return;
