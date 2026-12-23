@@ -46,7 +46,7 @@ def test_install_repairs_a_broken_plist_without_parser_failure(tmp_path: Path) -
     manager.unit_path.chmod(0o644)
 
     with pytest.raises(ServiceOwnershipError, match="foreign service file"):
-        manager.install(preserve_priority=False)
+        manager.install(preserve_existing=False)
 
 
 def test_default_install_preserves_an_existing_background_priority_unit(
@@ -85,7 +85,7 @@ def test_install_does_not_claim_daemon_stopped_after_bootstrap_failure(
     manager.unit_path.chmod(0o644)
 
     with pytest.raises(ServiceCommandError) as caught:
-        manager.install(preserve_priority=False)
+        manager.install(preserve_existing=False)
 
     assert "the daemon is stopped" not in str(caught.value)
     assert "mobe daemon service install --yes" not in str(caught.value)

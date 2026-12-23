@@ -73,7 +73,7 @@ class FakeServiceManager:
         self.install_error = install_error
         self.revert_error = revert_error
         self.install_calls = 0
-        self.install_preserve_priority: list[bool] = []
+        self.install_preserve_existing: list[bool] = []
         self.reverts: list[tuple[str | None, bool]] = []
         self.unit = "com.hyprial.mobe.daemon"
         self.unit_path = (
@@ -92,9 +92,9 @@ class FakeServiceManager:
             attributed=installed,
         )
 
-    def install(self, *, preserve_priority: bool) -> ServiceStatus:
+    def install(self, *, preserve_existing: bool) -> ServiceStatus:
         self.install_calls += 1
-        self.install_preserve_priority.append(preserve_priority)
+        self.install_preserve_existing.append(preserve_existing)
         if self.install_error is not None:
             raise self.install_error
         self.unit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -323,7 +323,7 @@ def test_autoinstall_installs_once_and_starts_supervised(
     launched = services._launch_daemon_process(ready_timeout=3.0)
 
     assert manager.install_calls == 1
-    assert manager.install_preserve_priority == [True]
+    assert manager.install_preserve_existing == [True]
     assert manager.runner.commands == [
         ("launchctl", "bootstrap", "gui/501", str(manager.unit_path))
     ]

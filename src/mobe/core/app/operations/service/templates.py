@@ -48,17 +48,59 @@ the named file. ``Environment=`` is unchanged: that setting does read quoted
 words (``EXTRACT_UNQUOTE``) and all its values were measured to round-trip
 exactly, so the shared ``_quote_systemd`` stays the renderer for environment
 lines and ``ExecStart`` only.
+
+Running unit kept by init (#2283, t1rd ruling, 2026-12-23):
+``same_daemon_target`` says whether two unit texts start the same program for
+the same home. The rendered text also carries the caller's proxy variables, so
+a terminal and an app opened from Finder render different texts for one
+healthy service; that difference alone is no reason to restart it.
 """
 
 from __future__ import annotations
 
+import plistlib
 import re
 from importlib.resources import files
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import escape as xml_escape
 
 from . import identity
-from .types import PROXY_KEYS, ServiceConfig, ServiceUnitPathError
+from .types import PROXY_KEYS, ServiceConfig, ServicePlatform, ServiceUnitPathError
+
+_TARGET_ENVIRONMENT = ("HOME", "MOBE_HOME", "HARNESS_STATE_DIR", "MOBE_SERVICE_UNIT")
+
+
+def _launchd_target(text: str) -> tuple[object, ...] | None:
+    try:
+        plist = plistlib.loads(text.encode("utf-8"))
+    except (plistlib.InvalidFileException, ExpatError, TypeError, ValueError):
+        return None
+    environment = plist.get("EnvironmentVariables") if isinstance(plist, dict) else None
+    if not isinstance(environment, dict):
+        return None
+    return (
+        plist.get("Label"),
+        plist.get("Program"),
+        plist.get("ProgramArguments"),
+        *(environment.get(name) for name in _TARGET_ENVIRONMENT),
+    )
+
+
+def _systemd_target(text: str) -> tuple[object, ...]:
+    prefixes = (
+        "ExecStart=",
+        *(f'Environment="{name}=' for name in _TARGET_ENVIRONMENT),
+    )
+    return tuple(sorted(line for line in text.splitlines() if line.startswith(prefixes)))
+
+
+def same_daemon_target(platform: ServicePlatform, existing: str, rendered: str) -> bool:
+    """Whether both unit texts run the same program for the same home."""
+
+    read = _launchd_target if platform == "launchd" else _systemd_target
+    target = read(existing)
+    return target is not None and target == read(rendered)
 
 
 class ServiceTemplates:
