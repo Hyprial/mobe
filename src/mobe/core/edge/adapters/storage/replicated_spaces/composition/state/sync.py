@@ -478,6 +478,7 @@ class StateLifecycle:
     def _maintain_spaces(self, now: float) -> None:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
 
+        self._retry_deferred_checkouts()
         self._retry_blob_reclaims()
         self._start_missing_syncs()
         with self._resource_lock:
