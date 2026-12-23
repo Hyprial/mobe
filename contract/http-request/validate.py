@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Validate the single HTTP contract corpus and, optionally, real documents.
 
-The corpus is the frozen source of truth for both the Python server tests and
-the future TypeScript client.  ``--catalog``/``--response`` accept captured
+The corpus describes the GUI host's embedded HTTP request app.  ``--catalog``/``--response`` accept captured
 real documents; without them this script only checks corpus self-consistency.
 """
 
@@ -70,8 +69,6 @@ def problems(document: dict) -> list[str]:
         issues.append("catalog digest header changed")
     if headers.get("requestId") != "X-Mobe-Request-Id":
         issues.append("request id header changed")
-    if "OPTIONS /readyz|/daemon/request|/daemon/request/<method>" not in document.get("endpoints", {}):
-        issues.append("protected GET preflight is not declared")
     if document.get("retryRules", {}).get("serverRetries") is not False:
         issues.append("the server must never retry")
     return issues

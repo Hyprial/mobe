@@ -152,9 +152,9 @@ def security_scheme() -> dict[str, Any]:
         "type": "http",
         "scheme": "bearer",
         "description": (
-            "Bearer token of the server-configured local operator. The token is "
-            "read from the protected server capability file; it is not accepted "
-            "from a request body and does not become the business target."
+            "Bearer token held in memory by the GUI host for in-process dispatch. "
+            "It is not sent to the browser, accepted from a request body, or used "
+            "as the business target."
         ),
     }
 

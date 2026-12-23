@@ -160,7 +160,6 @@ def bounded(event, queue, future, thread, lock, condition, timeout):
         path.write_text(
             """\
 from mobe.kernel import ProcessFileLock as FileLock
-from .config import RuntimeLock as ListenerLock
 
 def login(home):
     from mobe.identity import IdentityTransactionLock as Transaction
@@ -174,10 +173,10 @@ def lock_file(path):
 
 class Server:
     def __init__(self, directory):
-        self.listener_lock = ListenerLock(directory)
+        self.lock = FileLock(directory)
 
     def start(self):
-        self.listener_lock.acquire()
+        self.lock.acquire(0.0)
 """,
             encoding="utf-8",
         )
@@ -187,7 +186,6 @@ class Server:
         self.assertEqual(report["status"], "PASS", report)
 
     def test_recognized_lock_apis_pass_bounded_arguments_to_the_file_lock(self) -> None:
-        from mobe.gui.request.request_http.config import RuntimeLock
         from mobe.identity import IdentityTransactionLock
         from mobe.kernel import ProcessFileLock
 
@@ -202,9 +200,6 @@ class Server:
             direct.release()
             direct.acquire(2.5)
             direct.release()
-            listener = RuntimeLock(root)
-            listener.acquire()
-            listener.release()
 
         self.assertEqual(
             file_lock.return_value.acquire.call_args_list,
@@ -212,7 +207,6 @@ class Server:
                 call(timeout=15.0, poll_interval=0.05, blocking=True),
                 call(timeout=0.0, poll_interval=0.05, blocking=False),
                 call(timeout=2.5, poll_interval=0.05, blocking=True),
-                call(timeout=0.0, poll_interval=0.05, blocking=False),
             ],
         )
 
@@ -223,7 +217,6 @@ class Server:
             """\
 from mobe.kernel import ProcessFileLock
 from mobe.identity import IdentityTransactionLock
-from mobe.gui.request.request_http.config import RuntimeLock
 
 def blocked(path, unknown):
     from mobe.identity import IdentityTransactionLock as Transaction
@@ -254,13 +247,13 @@ def unrelated(path):
 
 class Server:
     def __init__(self, directory):
-        self.lock = RuntimeLock(directory)
+        self.lock = ProcessFileLock(directory)
 
     def replace(self, unknown):
         self.lock = unknown
 
     def start(self):
-        self.lock.acquire()
+        self.lock.acquire(0.0)
 """,
         )
 
@@ -282,33 +275,33 @@ class Server:
                 "lock.acquire(0.0)",
                 "IdentityTransactionLock.acquire(path)",
                 "IdentityTransactionLock.acquire(path)",
-                "self.lock.acquire()",
+                "self.lock.acquire(0.0)",
             ],
         )
 
-    def test_runtime_lock_attribute_with_dynamic_assignment_stays_unresolved(self) -> None:
+    def test_file_lock_attribute_with_dynamic_assignment_stays_unresolved(self) -> None:
         root = self.tree()
         self.source(
             root,
             """\
-from mobe.gui.request.request_http.config import RuntimeLock
+from mobe.kernel import ProcessFileLock
 
 class Server:
     def __init__(self, directory):
-        self.lock = RuntimeLock(directory)
+        self.lock = ProcessFileLock(directory)
 
     def replace(self, name, other):
         setattr(self, name, other)
 
     def start(self):
-        self.lock.acquire()
+        self.lock.acquire(0.0)
 """,
         )
 
         report = GATE.scan(root)
 
         self.assertEqual(report["status"], "FAIL", report)
-        self.assertEqual([row["call"] for row in report["violations"]], ["self.lock.acquire()"])
+        self.assertEqual([row["call"] for row in report["violations"]], ["self.lock.acquire(0.0)"])
 
     def test_notified_condition_wait_still_requires_review(self) -> None:
         root = self.tree()
@@ -538,14 +531,14 @@ def shutdown(thread):
             root,
             """\
 import threading
-from mobe.gui.request.request_http.config import RuntimeLock
+from mobe.kernel import ProcessFileLock
 
 class Server:
     def __init__(self, directory):
-        self.lock = RuntimeLock(directory)
+        self.lock = ProcessFileLock(directory)
 
     def start(self):
-        self.lock.acquire()
+        self.lock.acquire(0.0)
 
 def replace(server):
     server.lock = threading.Lock()
@@ -555,21 +548,21 @@ def replace(server):
         report = GATE.scan(root)
 
         self.assertEqual(report["status"], "FAIL", report)
-        self.assertEqual([row["call"] for row in report["violations"]], ["self.lock.acquire()"])
+        self.assertEqual([row["call"] for row in report["violations"]], ["self.lock.acquire(0.0)"])
 
     def test_lock_attribute_written_only_inside_the_class_stays_exempt(self) -> None:
         root = self.tree()
         self.source(
             root,
             """\
-from mobe.gui.request.request_http.config import RuntimeLock
+from mobe.kernel import ProcessFileLock
 
 class Server:
     def __init__(self, directory):
-        self.lock = RuntimeLock(directory)
+        self.lock = ProcessFileLock(directory)
 
     def start(self):
-        self.lock.acquire()
+        self.lock.acquire(0.0)
 
 def read(server):
     return server.lock

@@ -1,8 +1,8 @@
-"""FastAPI application, route guards and the Uvicorn-facing HTTP surface.
+"""FastAPI application and route guards for in-process HTTP dispatch.
 
 The daemon catalog remains the only source of method membership and business
 JSON Schemas.  This module owns the transport envelope, authentication,
-framing, CORS/preflight, route registration, exception conversion and the
+framing, route registration, exception conversion and the
 OpenAPI projection for the real FastAPI application.
 
 Decision (boundary-gui-host move-A, 2026-12-08): the OpenAPI owner tags and
@@ -27,13 +27,12 @@ scope without a new whitelist entry (whitelist only shrinks).
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 import json
 import re
 import secrets
 import threading
 import time
-from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from uuid import uuid4
 
 import anyio
@@ -44,7 +43,6 @@ from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mobe import __version__
@@ -76,10 +74,7 @@ _DUPLICATE_REFUSED = (
     b"x-mobe-catalog-digest",
 )
 _FIXED_PATHS = frozenset({"/healthz", "/readyz", "/daemon/request", "/openapi.json"})
-_CORS_METHODS = "GET, POST, OPTIONS"
-_CORS_HEADERS = "Authorization, Content-Type, X-Mobe-Catalog-Digest"
-_CORS_EXPOSE = "X-Mobe-Request-Id, X-Mobe-Catalog-Digest, X-Mobe-Backend-Epoch, X-Mobe-Backend-Phase"
-_bearer_scheme = HTTPBearer(auto_error=False, description="Bearer token from server.json")
+_bearer_scheme = HTTPBearer(auto_error=False, description="Bearer token held by the GUI host")
 
 
 class _StrictModel(BaseModel):
@@ -207,9 +202,6 @@ def _render(
     envelope: _Envelope,
     request_id: str,
     method: str | None,
-    *,
-    origin: str | None = None,
-    cors: bool = False,
 ) -> Response:
     backend = envelope.backend
     body, envelope = _encode(server, envelope, request_id, method)
@@ -223,10 +215,6 @@ def _render(
     if backend is not None:
         headers["X-Mobe-Backend-Epoch"] = backend.epoch
         headers["X-Mobe-Backend-Phase"] = backend.phase
-    if cors and origin is not None and origin in server.config.allowed_origins:
-        headers["Access-Control-Allow-Origin"] = origin
-        headers["Vary"] = "Origin"
-        headers["Access-Control-Expose-Headers"] = _CORS_EXPOSE
     return Response(
         content=body,
         status_code=envelope.status,
@@ -251,7 +239,7 @@ def _method_for_scope(scope: Scope) -> str | None:
 
 
 class RequestContextMiddleware:
-    """Request-target, header, CORS, concurrency and response-header guards."""
+    """Request-target, header, concurrency and response-header guards."""
 
     def __init__(self, app: ASGIApp, server: RequestHttpServer) -> None:
         self.app = app
@@ -268,12 +256,7 @@ class RequestContextMiddleware:
         state["request_id"] = request_id
         state["started"] = time.monotonic()
         headers = list(scope.get("headers", []))
-        origin = _first_header(headers, b"origin")
         method_name = _method_for_scope(scope)
-
-        if scope.get("method") == "OPTIONS":
-            await self._preflight(scope, receive, send, request_id, headers, origin)
-            return
 
         view = self.server._view
         route = view.routes.get(method_name) if view and method_name else None
@@ -281,17 +264,17 @@ class RequestContextMiddleware:
         if not slots.acquire(blocking=False):
             failure = HttpFailure("HTTP_BUSY", "too many concurrent requests", status=429)
             await self._send_failure(
-                scope, receive, send, request_id, method_name, failure, origin, cors=True
+                scope, receive, send, request_id, method_name, failure
             )
             return
         try:
             try:
-                self._validate_target(scope, headers)
-                self._validate_headers(scope, headers, origin)
+                self._validate_target(scope)
+                self._validate_headers(headers)
                 self._validate_route(scope)
             except HttpFailure as failure:
                 await self._send_failure(
-                    scope, receive, send, request_id, method_name, failure, origin, cors=True
+                    scope, receive, send, request_id, method_name, failure
                 )
                 return
 
@@ -319,24 +302,17 @@ class RequestContextMiddleware:
         request_id: str,
         method: str | None,
         failure: HttpFailure,
-        origin: str | None,
-        *,
-        cors: bool,
     ) -> None:
         response = _render(
             self.server,
             _failure_envelope(self.server, failure, request_id, method),
             request_id,
             method,
-            origin=origin,
-            cors=cors,
         )
         await response(scope, receive, send)
 
-    def _validate_target(self, scope: Scope, headers: list[tuple[bytes, bytes]]) -> None:
-        raw = scope.get("mobe.raw_target")
-        if not raw:
-            raw = scope.get("raw_path")
+    def _validate_target(self, scope: Scope) -> None:
+        raw = scope.get("raw_path")
         if not raw:
             raw = str(scope.get("path", "")).encode("latin-1", "replace")
         if len(raw) > _MAX_REQUEST_LINE:
@@ -379,9 +355,7 @@ class RequestContextMiddleware:
             return
         raise HttpFailure(ipc_errors.METHOD_NOT_FOUND, "unknown path", status=404)
 
-    def _validate_headers(
-        self, scope: Scope, headers: list[tuple[bytes, bytes]], origin: str | None
-    ) -> None:
+    def _validate_headers(self, headers: list[tuple[bytes, bytes]]) -> None:
         if len(headers) > _MAX_HEADERS:
             raise HttpFailure("HTTP_HEADERS_TOO_LARGE", "too many headers", status=431)
         total = sum(len(name) + len(value) + 4 for name, value in headers)
@@ -402,17 +376,9 @@ class RequestContextMiddleware:
             name = host.split("]", 1)[0] + "]"
         if name not in self.server.config.allowed_hosts:
             raise HttpFailure("HTTP_HOST_DENIED", "Host is not allowed", status=403)
-        if origin is not None:
-            allowed = origin in self.server.config.allowed_origins
-            if not allowed:
-                try:
-                    allowed = origin == self.server.endpoint
-                except (AssertionError, RuntimeError):
-                    allowed = False
-            if not allowed:
-                raise HttpFailure(
-                    "HTTP_ORIGIN_DENIED", "Origin is not allowed", status=403
-                )
+
+        if _first_header(headers, b"origin") is not None:
+            raise HttpFailure("HTTP_ORIGIN_DENIED", "Origin is not allowed", status=403)
 
     def _validate_route(self, scope: Scope) -> None:
         path = str(scope.get("path", ""))
@@ -427,43 +393,6 @@ class RequestContextMiddleware:
             raise HttpFailure(
                 "HTTP_METHOD_NOT_ALLOWED", "method is not allowed", status=405
             )
-
-    async def _preflight(
-        self,
-        scope: Scope,
-        receive: Receive,
-        send: Send,
-        request_id: str,
-        headers: list[tuple[bytes, bytes]],
-        origin: str | None,
-    ) -> None:
-        try:
-            self._validate_target(scope, headers)
-            self._validate_headers(scope, headers, origin)
-            if origin is None:
-                raise HttpFailure(
-                    "HTTP_ORIGIN_DENIED", "preflight requires an Origin", status=403
-                )
-        except HttpFailure as failure:
-            await self._send_failure(
-                scope, receive, send, request_id, None, failure, origin, cors=True
-            )
-            return
-        response_headers = {
-            "Access-Control-Allow-Origin": origin,
-            "Vary": "Origin",
-            "Access-Control-Allow-Methods": _CORS_METHODS,
-            "Access-Control-Allow-Headers": _CORS_HEADERS,
-            "Access-Control-Max-Age": "600",
-            "Access-Control-Expose-Headers": _CORS_EXPOSE,
-            "X-Mobe-Request-Id": request_id,
-            "Connection": "close",
-        }
-        view = self.server._view
-        if view is not None:
-            response_headers["X-Mobe-Catalog-Digest"] = view.http_contract_digest
-        await Response(status_code=204, headers=response_headers)(scope, receive, send)
-
 
 def _require_bearer(
     request: Request,
@@ -614,15 +543,7 @@ def _canonical_openapi(server: RequestHttpServer) -> dict[str, Any]:
 
 
 def build_app(server: RequestHttpServer) -> FastAPI:
-    """Build the real FastAPI app served by Uvicorn for this server."""
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.lifespan_started = True
-        try:
-            yield
-        finally:
-            app.state.lifespan_started = False
+    """Build the FastAPI application for the in-process transport."""
 
     app = FastAPI(
         title="mobe HTTP request entry",
@@ -634,20 +555,10 @@ def build_app(server: RequestHttpServer) -> FastAPI:
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
-        lifespan=lifespan,
         redirect_slashes=False,
     )
     app.state.server = server
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(server.config.allowed_origins),
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Mobe-Catalog-Digest"],
-        expose_headers=_CORS_EXPOSE.split(", "),
-        allow_credentials=False,
-        max_age=600,
-    )
     app.add_middleware(RequestContextMiddleware, server=server)
 
     @app.exception_handler(HttpFailure)
@@ -843,52 +754,6 @@ def build_app(server: RequestHttpServer) -> FastAPI:
     return app
 
 
-def http_protocol_class(header_timeout: float) -> type:
-    """Uvicorn protocol preserving the target and enforcing the header deadline."""
-
-    from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
-
-    class _RawTargetProtocol(HttpToolsProtocol):
-        _mobe_header_timeout = float(header_timeout)
-        _mobe_header_timer: Any = None
-        _mobe_headers_complete = False
-
-        def _cancel_header_timer(self) -> None:
-            timer = self._mobe_header_timer
-            if timer is not None:
-                timer.cancel()
-                self._mobe_header_timer = None
-
-        def _header_deadline(self) -> None:
-            self._mobe_header_timer = None
-            if (
-                not self._mobe_headers_complete
-                and self.transport is not None
-                and not self.transport.is_closing()
-            ):
-                self.transport.close()
-
-        def on_message_begin(self) -> None:
-            self._cancel_header_timer()
-            self._mobe_headers_complete = False
-            super().on_message_begin()
-            self._mobe_header_timer = self.loop.call_later(
-                self._mobe_header_timeout, self._header_deadline
-            )
-
-        def on_headers_complete(self) -> None:
-            self._mobe_headers_complete = True
-            self._cancel_header_timer()
-            self.scope["mobe.raw_target"] = bytes(self.url)
-            super().on_headers_complete()
-
-        def connection_lost(self, exc: Exception | None) -> None:
-            self._cancel_header_timer()
-            super().connection_lost(exc)
-
-    return _RawTargetProtocol
-
-
 __all__ = [
     "CatalogResponse",
     "ErrorEnvelope",
@@ -898,5 +763,4 @@ __all__ = [
     "RequestContextMiddleware",
     "SuccessEnvelope",
     "build_app",
-    "http_protocol_class",
 ]

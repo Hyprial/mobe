@@ -28,13 +28,8 @@ def _server() -> tuple[RequestHttpServer, object]:
         socket_path=Path("/tmp/daemon.sock"),
         owner="h01-owner",
         actor="user:h01-owner",
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=Path("/tmp/request-http-runtime"),
-        source=Path("/tmp/config.json"),
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
     entries = []
     for entry in local_catalog()["methods"]:
