@@ -14,7 +14,7 @@ export const decodeQrImage: QrImageDecoder = async (file) => {
   const image = await createImageBitmap(file);
   try {
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('Image canvas unavailable');
+    if (!context) throw new Error('No 2D canvas context');
 
     const longestSide = Math.max(image.width, image.height);
     for (const size of IMAGE_SIZES) {
