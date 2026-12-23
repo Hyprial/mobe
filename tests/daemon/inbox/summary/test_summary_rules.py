@@ -115,3 +115,24 @@ def test_body_text_json_object_then_raw_bytes() -> None:
     assert body_bytes(_message("多字节换行\n".encode())) == len(
         "多字节换行\n".encode()
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "kept"),
+    [
+        pytest.param("常规正文 ✅", "常规正文 ✅", id="plain"),
+        pytest.param("before \ud83d after", "before \ufffd after", id="high"),
+        pytest.param("before \udc00 after", "before \ufffd after", id="low"),
+        pytest.param("\ud83d\udc00 wide", "\U0001f400 wide", id="pair"),
+        pytest.param("\ud83d", "\ufffd", id="only"),
+    ],
+)
+def test_body_text_is_always_encodable(body, kept) -> None:
+    """A reader of a stored body gets text it can always write out, whatever the body holds."""
+
+    import json
+
+    message = _message(json.dumps({"message": body}).encode())
+    assert body_text(message) == kept
+    kept.encode("utf-8")
+    assert body_bytes(message) == len(kept.encode("utf-8"))

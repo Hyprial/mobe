@@ -169,6 +169,8 @@ def test_report_reviews_summary_and_counts_only_handwritten_patches(monkeypatch,
     monkeypatch.setattr(review, 'actor_turn', actor_turn)
     monkeypatch.setattr(review, 'ask', ask)
     monkeypatch.setattr(review, 'LIMIT', 100)
+    body = '## Architecture\n' + '\n'.join(f'{key}：无' for key in review.architecture_section.KEYS)
+    pull['body'] += '\n\n' + body
     report = review.report_for(pull, [moved, handmade])
     if oversized_summary:
         assert report['status'] == 'incomplete'
