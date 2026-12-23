@@ -264,7 +264,7 @@ class SequentialTurnProcess(
             """
     
             with self._lock:
-                client = self._client
+                client = self._connecting_client or self._client
             if client is None:
                 return None
             pid = getattr(client, "pid", None)

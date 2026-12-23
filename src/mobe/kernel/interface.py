@@ -1,26 +1,13 @@
-# Decision record (kernel/interface, W2B-1 2026-11-21):
-# - Re-exports the narrow OS compatibility primitives added to manysys in W2B-1
-#   (darwin_process_start_time, executable_filename, file_modes_are_significant,
-#   machine_identity, open_descriptor_count, posix_runtime_bus_dir,
-#   probe_process_group_or_pid, process_cpu_sample, process_parent_pid,
-#   scoped_process_birth_marker, terminate_fenced_process).
-# - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
-#   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
-#   definition.
-# - Daemon Request declarations (boundary-gui-host move-A, 2026-12-08):
-#   re-exports daemon_request_declarations and daemon_request_examples, the
-#   packaged projection of the Daemon Request contract that the HTTP request
-#   entry and GUI admission read instead of the daemon's method registry.
-#   They are lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level
-#   imports: an eager import adds the projection reader to every kernel import
-#   and grows the committed post-install import surface (2026-12-08).
-# - JSON Schema validator (2026-12-11): lazily re-exports SchemaValidator from
-#   contracts/json_schema.py so every layer shares ECMA-262 ``$`` end-anchor
-#   semantics without adding to the eager post-install import surface.
-# - Core boundary slice 1 (#1332, 2026-12-19): re-exports ``resolve_node_owner``,
-#   forwarding configuration env keys/error, and lazily re-exports
-#   ``IdentityTransactionLock``/``DaemonStateOwnershipFence`` families via
-#   ``_ENGINE_AND_HOOK_EXPORTS`` without expanding the eager import surface.
+# Decision record (kernel/interface):
+# - Re-exports the narrow OS compatibility primitives of manysys, and the only
+#   definitions of SERVICE_GRANTS_ROOT and DECLARABLE_SECTION_ROOTS
+#   (contracts/section_roots.py).
+# - Lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level imports: the
+#   packaged Daemon Request declarations and examples, SchemaValidator (one
+#   ECMA-262 ``$`` end-anchor semantics for every layer), and the
+#   IdentityTransactionLock / DaemonStateOwnershipFence families.  An eager
+#   import would run for every kernel import and grow the committed
+#   post-install import surface.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -333,6 +320,8 @@ from mobe.kernel.impl.manysys.interface import (
     process_birth_identity,
     process_cpu_sample,
     process_exited_unreaped,
+    kill_leaderless_process_group,
+    leads_own_process_group,
     process_parent_pid,
     read_private_file,
     scoped_process_birth_marker,
@@ -757,6 +746,8 @@ __all__ = [
     "terminate_process_tree",
     "process_birth_identity",
     "process_exited_unreaped",
+    "kill_leaderless_process_group",
+    "leads_own_process_group",
     "PROCESS_CPU_PROBE_TIMEOUT_SECONDS",
     "PROCESS_FORCE_KILL_SECONDS",
     "PROCESS_FORCE_TERM_SECONDS",
