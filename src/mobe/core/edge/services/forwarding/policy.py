@@ -364,7 +364,15 @@ def parse_derp_map(event: dict[str, object]) -> tuple[str | None, str | None]:
 
 
 class ForwardingSidecarError(TailnetError):
-    def __init__(self, message: str, *, code: str = "FORWARD_PROTOCOL", details: dict | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "FORWARD_PROTOCOL",
+        details: dict | None = None,
+        cause: str | None = None,
+    ) -> None:
+        self.cause = cause
         super().__init__(message, code=code, details=details)
 
 

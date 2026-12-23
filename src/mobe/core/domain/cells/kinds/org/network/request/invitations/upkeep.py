@@ -19,14 +19,16 @@
 #   another organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Set
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
+from threading import Lock
 import time
 from typing import Any
 
-from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, MailboxUnauthorized
-from mobe.kernel import ipc_errors
-from ..ports import RequestMailboxPorts, mailbox_failure_cause
+from mobe.identity import MailboxCapabilityMissing, MailboxClosedError, MailboxError, MailboxNotFound, MailboxUnauthorized
+from mobe.kernel import FileLockBusy, ipc_errors
+from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (
     MailboxStoreError, _digest, _read_json, _root, _write_json, mailbox_space_lock, read_private_mailbox,
     write_private_mailbox,
@@ -41,24 +43,69 @@ _RECLAIM_LIMIT = 3
 _UPKEEP_INTERVAL_SECONDS = 3600.0
 _REMOTE_SECONDS = 5.0
 _LOCK_SECONDS = 5.0
+_LOCK_RETRY_SECONDS = 0.25
+_RELEASE_RETRY_SECONDS = 5.0
+_unmatched_warning_due = 0.0
+_unmatched_warning_lock = Lock()
 
 
 def _marker_path(home: Path, mailbox_id: str) -> Path:
     return _root(home) / "releases" / f"{_digest(mailbox_id)}.json"
 
 
-def _markers(home: Path) -> dict[str, str]:
-    """Mailbox id to space id of every close that has started."""
+def _markers(home: Path, deferred: Set[Path] = frozenset()) -> tuple[dict[str, str], set[Path]]:
+    """Return readable bindings and marker files without a usable binding."""
 
     found = {}
+    unreadable = set()
     for path in sorted((_root(home) / "releases").glob("*.json")):
-        try:
-            row = _read_json(path) or {}
-        except MailboxStoreError:
+        if path in deferred:
+            unreadable.add(path)
             continue
-        if isinstance(row.get("mailboxId"), str) and isinstance(row.get("spaceId"), str):
-            found[row["mailboxId"]] = row["spaceId"]
-    return found
+        try:
+            row = _read_json(path)
+        except (MailboxStoreError, OSError):
+            unreadable.add(path)
+            continue
+        if row is None:
+            continue
+        mailbox_id, space_id = row.get("mailboxId"), row.get("spaceId")
+        if (isinstance(mailbox_id, str) and mailbox_id and isinstance(space_id, str) and space_id
+                and _marker_path(home, mailbox_id) == path):
+            found[mailbox_id] = space_id
+        else:
+            unreadable.add(path)
+    return found, unreadable
+
+
+def _recover_markers(home: Path, unreadable: set[Path], held: tuple[LocalMailbox, ...]) -> dict[Path, tuple[str, str]]:
+    """Recover unreadable bindings only from the account's held mailbox IDs."""
+
+    return {
+        path: (row.mailbox_id, row.org_id.removeprefix(INVITE_PREFIX))
+        for row in held if (path := _marker_path(home, row.mailbox_id)) in unreadable
+    }
+
+
+def mailbox_close_pending(home: Path, space_id: str) -> bool:
+    """An unreadable marker still counts if its filename matches this space's local mailbox records.
+
+    Other unreadable markers cannot be attributed to this deletion and do not affect its receipt.
+    """
+
+    marks, unreadable = _markers(home)
+    if space_id in marks.values():
+        return True
+    if unreadable:
+        with suppress(MailboxStoreError):
+            public = read_private_mailbox(home, space_id)
+            if public and _marker_path(home, public["mailboxId"]) in unreadable:
+                return True
+        with suppress(MailboxStoreError):
+            box = invitation_box(home, space_id)
+            if box and _marker_path(home, box.address.mailbox_id) in unreadable:
+                return True
+    return False
 
 
 def _mark(home: Path, space_id: str, mailbox_id: str) -> None:
@@ -104,18 +151,24 @@ def _idle_since(home: Path, space_id: str, row: Any) -> int:
     return max([row.created_at_ms, *(expiry for expiry, _ in box.grants.values())])
 
 
+def _settle_records(home: Path, space_id: str, mailbox_id: str, now_ms: int) -> None:
+    """Settle only records that still refer to the mailbox being closed. Hold the space lock."""
+
+    box = invitation_box(home, space_id)
+    if box and box.address.mailbox_id == mailbox_id:
+        _path(home, space_id).unlink(missing_ok=True)
+    public = read_private_mailbox(home, space_id)
+    if public and public["mailboxId"] == mailbox_id and public["state"] != "closed":
+        write_private_mailbox(
+            home, org=public["org"], space_id=space_id, issuer=public["issuer"], mailbox_id=mailbox_id,
+            state="closed", now_ms=now_ms,
+        )
+    _marker_path(home, mailbox_id).unlink(missing_ok=True)
+
+
 def _settle(home: Path, space_id: str, mailbox_id: str, now_ms: int) -> None:
     with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
-        box = invitation_box(home, space_id)
-        if box and box.address.mailbox_id == mailbox_id:
-            _path(home, space_id).unlink(missing_ok=True)
-        public = read_private_mailbox(home, space_id)
-        if public and public["mailboxId"] == mailbox_id and public["state"] != "closed":
-            write_private_mailbox(
-                home, org=public["org"], space_id=space_id, issuer=public["issuer"], mailbox_id=mailbox_id,
-                state="closed", now_ms=now_ms,
-            )
-        _marker_path(home, mailbox_id).unlink(missing_ok=True)
+        _settle_records(home, space_id, mailbox_id, now_ms)
 
 
 def forget_closed_mailbox(home: Path, ports: RequestMailboxPorts, space_id: str, mailbox_id: str) -> None:
@@ -131,91 +184,226 @@ def _release(home: Path, ports: RequestMailboxPorts, space_id: str, row: Any, id
             if now_ms - _idle_since(home, space_id, row) < idle_ms:
                 return False
             _mark(home, space_id, row.mailbox_id)
-    try:
-        ports.mailbox.close_mailbox(row.mailbox_id, timeout=_REMOTE_SECONDS)
-    except MailboxError as error:
-        if not mailbox_is_gone(error):
-            raise
-        ports.mailbox.forget_mailbox_capability(row.mailbox_id)
+    _close_remote(ports, row.mailbox_id)
     _settle(home, space_id, row.mailbox_id, now_ms)
     return True
 
 
-def _close(
-    home: Path, ports: RequestMailboxPorts, log: Callable[..., None], *, now_ms: int, idle_ms: int | None,
-    limit: int, first_only: bool = False, only_space: str | None = None, running: Callable[[], bool] = lambda: True,
-) -> int:
-    """Close marked mailboxes and, when ``idle_ms`` is given, idle invitation mailboxes."""
-
-    def failed(error: Exception) -> None:
-        phase, reason = mailbox_failure_cause(error)
-        log("warn", "org", "org.mailbox.release_failed", phase=phase, reason=reason)
-
-    closed = 0
+def _close_remote(ports: RequestMailboxPorts, mailbox_id: str) -> None:
     try:
-        marks = _markers(home)
-        held = ports.mailbox.local_mailboxes()
-        for mailbox_id in marks.keys() - {row.mailbox_id for row in held}:
-            if only_space in (None, marks[mailbox_id]):
-                _settle(home, marks[mailbox_id], mailbox_id, now_ms)
-        waiting = []
-        for row in held:
-            marked = row.mailbox_id in marks
-            if not marked and (idle_ms is None or not row.org_id.startswith(INVITE_PREFIX)):
-                continue
-            space_id = row.org_id.removeprefix(INVITE_PREFIX)
-            if only_space not in (None, space_id):
-                continue
-            try:
-                since = 0 if marked else _idle_since(home, space_id, row)
-            except MailboxStoreError as error:
-                failed(error)
-                continue
-            if marked or now_ms - since >= (idle_ms or 0):
-                waiting.append((marked, since, space_id, row))
-        waiting.sort(key=lambda item: item[:2])
-        for _marked, _since, space_id, row in waiting[:limit]:
-            if not running():
-                break
-            try:
-                closed += _release(home, ports, space_id, row, idle_ms or 0, now_ms)
-            except (MailboxStoreError, MailboxUnauthorized, MailboxNotFound) as error:
-                failed(error)
-                continue
-            if closed and first_only:
-                break
-    except Exception as error:  # noqa: BLE001
-        failed(error)
-    if closed:
-        log("info", "org", "org.mailbox.released", count=closed)
-    return closed
+        ports.mailbox.close_mailbox(mailbox_id, timeout=_REMOTE_SECONDS)
+    except MailboxError as error:
+        if not mailbox_is_gone(error):
+            raise
+        ports.mailbox.forget_mailbox_capability(mailbox_id)
+
+
+def _release_failed(log: Callable[..., None], error: Exception) -> None:
+    phase, reason = mailbox_failure_cause(error)
+    log("warn", "org", "org.mailbox.release_failed", phase=phase, reason=reason)
+
+
+def _warn_unmatched_marker(log: Callable[..., None], now: float) -> None:
+    """Warn at most hourly across worker restarts in the same daemon."""
+
+    global _unmatched_warning_due
+    with _unmatched_warning_lock:
+        if now < _unmatched_warning_due:
+            return
+        _unmatched_warning_due = now + _UPKEEP_INTERVAL_SECONDS
+    log("warn", "org", "org.mailbox.release_failed", phase="local-state", reason="marker-unmatched")
+
+
+def _backoff(previous: float) -> float:
+    return min(_UPKEEP_INTERVAL_SECONDS, max(_RELEASE_RETRY_SECONDS, 2 * previous))
 
 
 def reclaim_one(home: Path, ports: RequestMailboxPorts, log: Callable[..., None], now_ms: int) -> bool:
-    """Free one mailbox of the account for a create the issuer refused."""
+    """Free one mailbox for a refused create; leave unmatched marker retries to upkeep."""
 
-    return _close(home, ports, log, now_ms=now_ms, idle_ms=HOUR_MS, limit=_RECLAIM_LIMIT, first_only=True) > 0
+    try:
+        marks, unreadable = _markers(home)
+        held = ports.mailbox.local_mailboxes()
+        marks.update(_recover_markers(home, unreadable, held).values())
+        for mailbox_id in marks.keys() - {row.mailbox_id for row in held}:
+            _settle(home, marks[mailbox_id], mailbox_id, now_ms)
+        waiting = []
+        for row in held:
+            marked = row.mailbox_id in marks
+            if not marked and not row.org_id.startswith(INVITE_PREFIX):
+                continue
+            space_id = row.org_id.removeprefix(INVITE_PREFIX)
+            try:
+                since = 0 if marked else _idle_since(home, space_id, row)
+            except MailboxStoreError as error:
+                _release_failed(log, error)
+                continue
+            if marked or now_ms - since >= HOUR_MS:
+                waiting.append((marked, since, space_id, row))
+        waiting.sort(key=lambda item: item[:2])
+        for _marked, _since, space_id, row in waiting[:_RECLAIM_LIMIT]:
+            try:
+                closed = _release(home, ports, space_id, row, HOUR_MS, now_ms)
+            except (MailboxStoreError, MailboxUnauthorized, MailboxNotFound) as error:
+                _release_failed(log, error)
+                continue
+            if closed:
+                log("info", "org", "org.mailbox.released", count=1)
+                return True
+    except Exception as error:  # noqa: BLE001
+        _release_failed(log, error)
+    return False
 
 
-def close_deleted_org(home: Path, ports: RequestMailboxPorts, log: Callable[..., None], space_id: str) -> None:
-    """Close the mailboxes marked by a deletion now; the sweep retries what fails."""
+class _ReleaseLockBusy(Exception):
+    """A space lock was contended; its mailbox can be tried again soon."""
 
-    _close(home, ports, log, now_ms=int(time.time() * 1000), idle_ms=None, limit=_SWEEP_LIMIT, only_space=space_id)
+
+@contextmanager
+def _upkeep_space_lock(home: Path, space_id: str) -> Iterator[None]:
+    """Perform only one lock attempt, both in process and at the file lock."""
+
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(mailbox_space_lock(home, space_id, timeout=0.0))
+        except MailboxStoreError as error:
+            if error.__cause__ is None or isinstance(error.__cause__, FileLockBusy):
+                raise _ReleaseLockBusy from None
+            raise
+        yield
+
+
+def _background_release(
+    home: Path, ports: RequestMailboxPorts, space_id: str, mailbox_id: str, idle: LocalMailbox | None,
+    now_ms: int, running: Callable[[], bool],
+) -> bool:
+    with _upkeep_space_lock(home, space_id):
+        if not releasing(home, mailbox_id):
+            if idle is None or now_ms - _idle_since(home, space_id, idle) < DAY_MS:
+                return False
+            _mark(home, space_id, mailbox_id)
+    if not running():
+        return False
+    try:
+        _close_remote(ports, mailbox_id)
+    except MailboxCapabilityMissing as error:
+        if error.detail != "capability-missing":
+            raise
+    if not running():
+        return False
+    with _upkeep_space_lock(home, space_id):
+        _settle_records(home, space_id, mailbox_id, now_ms)
+    return True
+
+
+def _idle_releases(
+    home: Path, held: tuple[LocalMailbox, ...], log: Callable[..., None], marks: dict[str, str], now_ms: int,
+) -> dict[str, LocalMailbox]:
+    eligible = []
+    for row in held:
+        if row.mailbox_id in marks or not row.org_id.startswith(INVITE_PREFIX):
+            continue
+        try:
+            since = _idle_since(home, row.org_id.removeprefix(INVITE_PREFIX), row)
+        except MailboxStoreError as error:
+            _release_failed(log, error)
+            continue
+        if now_ms - since >= DAY_MS:
+            eligible.append((since, row))
+    eligible.sort(key=lambda candidate: candidate[0])
+    return {row.mailbox_id: row for _, row in eligible[:_SWEEP_LIMIT]}
 
 
 def mailbox_upkeep(
     home: Path, ports: RequestMailboxPorts, log: Callable[..., None], *,
     now_ms: Callable[[], int] = lambda: int(time.time() * 1000), running: Callable[[], bool] = lambda: True,
-) -> Callable[[], None]:
-    """A sweep for the mailbox worker: it runs on the first call, then at most hourly."""
+    clock: Callable[[], float] = time.monotonic,
+) -> Callable[[], float | None]:
+    """Run one close after each poll round and return when the next is due.
 
-    due = [0.0]
+    The wait per round is bounded by one issuer call (five seconds). Both
+    space-lock attempts are nonblocking, and the issuer call holds no space
+    lock. The hourly scan has its own quota for newly idle invitation
+    mailboxes. When both queues are ready, alternate between them. Keep a
+    recovered binding until settlement, since closing can drop its capability
+    before the local space lock is available.
+    """
 
-    def sweep() -> None:
-        if time.monotonic() < due[0]:
-            return
-        due[0] = time.monotonic() + _UPKEEP_INTERVAL_SECONDS
-        _close(home, ports, log, now_ms=now_ms(), idle_ms=DAY_MS, limit=_SWEEP_LIMIT, running=running)
+    idle_due = 0.0
+    idle: dict[str, LocalMailbox] = {}
+    retry: dict[str, tuple[float, float]] = {}
+    marker_retry: dict[Path, tuple[float, float]] = {}
+    recovered: dict[Path, tuple[str, str]] = {}
+    prefer_idle = True
+
+    def sweep() -> float | None:
+        nonlocal idle_due, idle, prefer_idle
+        if not running():
+            return None
+        now = clock()
+        deferred = {path for path, (due, _) in marker_retry.items() if now < due}
+        marks, unreadable = _markers(home, deferred)
+        for path in recovered.keys() - unreadable:
+            del recovered[path]
+        unreadable_due = unreadable - deferred - recovered.keys()
+        scan_idle = now >= idle_due
+        held = None
+        if scan_idle or unreadable_due:
+            try:
+                held = ports.mailbox.local_mailboxes()
+            except Exception as error:  # noqa: BLE001
+                if scan_idle and not unreadable_due:
+                    _release_failed(log, error)
+        if unreadable_due and held:
+            recovered.update(_recover_markers(home, unreadable_due, held))
+        marks.update(recovered.values())
+        unmatched = unreadable_due - recovered.keys()
+        for path in marker_retry.keys() - ((unreadable & deferred) | unmatched):
+            del marker_retry[path]
+        if unmatched:
+            _warn_unmatched_marker(log, now)
+            for path in unmatched:
+                delay = _backoff(marker_retry.get(path, (0.0, 0.0))[1])
+                marker_retry[path] = (clock() + delay, delay)
+        if scan_idle:
+            idle_due = now + _UPKEEP_INTERVAL_SECONDS
+            if held is not None:
+                try:
+                    idle = _idle_releases(home, held, log, marks, now_ms())
+                except Exception as error:  # noqa: BLE001
+                    _release_failed(log, error)
+        for mailbox_id in idle.keys() & marks.keys():
+            del idle[mailbox_id]
+        for mailbox_id in retry.keys() - (marks.keys() | idle.keys()):
+            del retry[mailbox_id]
+
+        marked_id = next((key for key in marks if retry.get(key, (0.0, 0.0))[0] <= now), None)
+        idle_id = next((key for key in idle if retry.get(key, (0.0, 0.0))[0] <= now), None)
+        mailbox_id = (idle_id or marked_id) if prefer_idle else (marked_id or idle_id)
+        if mailbox_id is not None:
+            row = idle.pop(mailbox_id, None)
+            prefer_idle = row is None
+            space_id = marks[mailbox_id] if row is None else row.org_id.removeprefix(INVITE_PREFIX)
+            _, previous = retry.pop(mailbox_id, (0.0, 0.0))
+            try:
+                if _background_release(home, ports, space_id, mailbox_id, row, now_ms(), running):
+                    log("info", "org", "org.mailbox.released", count=1)
+            except _ReleaseLockBusy:
+                if row is not None:
+                    idle[mailbox_id] = row
+                retry[mailbox_id] = (clock() + _LOCK_RETRY_SECONDS, previous)
+            except Exception as error:  # noqa: BLE001
+                delay = _backoff(previous)
+                retry[mailbox_id] = (clock() + delay, delay)
+                _release_failed(log, error)
+            if releasing(home, mailbox_id):
+                marks[mailbox_id] = space_id
+            else:
+                marks.pop(mailbox_id, None)
+
+        next_due = min((retry.get(key, (now, 0.0))[0] for key in marks.keys() | idle.keys()), default=idle_due)
+        unreadable_due_at = min((due for due, _ in marker_retry.values()), default=idle_due)
+        return max(0.0, min(next_due, unreadable_due_at, idle_due) - clock())
 
     return sweep
 

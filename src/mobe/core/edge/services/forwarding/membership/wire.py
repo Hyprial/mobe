@@ -266,6 +266,7 @@ class MembershipWireMixin:
                     f"Tailnet membership command {op} timed out after {wait:g}s.",
                     code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                     details={"operation": op, "leg": op, "budgetSeconds": wait},
+                    cause=error.cause,
                 ) from error
             raise
         if event.get("op") != op:

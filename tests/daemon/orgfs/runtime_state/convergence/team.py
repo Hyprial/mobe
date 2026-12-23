@@ -34,7 +34,7 @@ TICK_SECONDS = CATALOG_RETRY_MAX_SECONDS + 1.0
 
 class FixedOwnerRuntime(OrgFsRuntime):
     def _device_owner_resolver(self, space_id: str) -> Any:
-        return OWNERS.get
+        return lambda node: (OWNERS.get(node), False)
 
 
 def add(peers: Peers, name: str) -> Peer:

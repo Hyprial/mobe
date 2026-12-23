@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import runpy
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,3 +39,32 @@ def test_remote_delivery_uses_only_the_published_id_address(uri):
         with pytest.raises(AssertionError, match="id address"):
             SCENARIO["_send_and_ack"](daemon, daemon, "probe")
         assert sent_targets == []
+
+
+@pytest.mark.parametrize("failure", ["endpoint", "login", "wait"])
+def test_relay_and_daemons_are_reaped_after_incomplete_setup(tmp_path, monkeypatch, failure):
+    run = SCENARIO["_run"]
+    blocked = SCENARIO["PrerequisiteUnavailable"]
+    calls = []
+
+    def unavailable(*args):
+        raise blocked("fixture unavailable")
+
+    def wait_stopped():
+        calls.append("wait")
+        if failure == "wait":
+            raise OSError("wait failed")
+
+    role = SimpleNamespace(stop=lambda: calls.append("stop"), wait_stopped=wait_stopped)
+    settings = SimpleNamespace(login=unavailable)
+    monkeypatch.setitem(run.__globals__, "_build_sidecars", lambda _: ("sidecar", "relay", "sha"))
+    monkeypatch.setitem(run.__globals__, "free_tcp_endpoint", unavailable if failure == "endpoint" else lambda: "")
+    monkeypatch.setitem(run.__globals__, "mobe_executable", lambda: "mobe")
+    monkeypatch.setitem(run.__globals__, "IsolatedDaemon", lambda *a, **kw: role)
+    monkeypatch.setitem(run.__globals__, "_TAILCAT", {
+        "_start_labrelay": lambda _: ("relay", {}),
+        "_stop_labrelay": calls.append,
+    })
+    with pytest.raises(AssertionError if failure == "wait" else blocked):
+        run(tmp_path, settings)
+    assert calls == (["relay"] if failure == "endpoint" else ["stop", "wait", "stop", "wait", "relay"])

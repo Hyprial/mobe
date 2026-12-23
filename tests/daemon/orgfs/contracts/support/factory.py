@@ -114,7 +114,7 @@ class _ContractStateRuntime(OrgFsRuntime):
 
     def _device_owner_resolver(self, space_id: str) -> Any:
         owners = self.device_owners
-        return lambda node: owners.get(node)
+        return lambda node: (owners.get(node), False)
 
 
 def _state_runtime_class(owners: dict[str, str]) -> Any:

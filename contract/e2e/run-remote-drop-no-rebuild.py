@@ -34,6 +34,13 @@ from _daemon_runner import (  # noqa: E402
     short_temp_root,
 )
 
+from _org_network_membership_auth import (  # noqa: E402
+    LOGIN_TIMEOUT_SECONDS,
+    PrerequisiteUnavailable,
+    VerifiedInviteAccounts,
+    load_verified_invite_accounts,
+)
+
 SCENARIO = "E2E-028"
 DRIVER = "remote-drop-driver"
 ORG = f"group-{uuid4()}"
@@ -284,42 +291,19 @@ def _event_delta(
     return _events(daemon, name)[baselines[name] :]
 
 
-def _run(root: Path) -> int:
+def _run(root: Path, accounts: VerifiedInviteAccounts) -> int:
     tailcat, labrelay_binary, binary_sha256 = _build_sidecars(root)
     labrelay, derp = _TAILCAT["_start_labrelay"](str(labrelay_binary))
-    a_listen = free_tcp_endpoint()
-    b_listen = free_tcp_endpoint()
-    daemon_a = IsolatedDaemon(
-        mobe_executable(),
-        root / "a",
-        "remote-drop-a",
-        listen=a_listen,
-        tailcat_forwarding=True,
-    )
-    daemon_b = IsolatedDaemon(
-        mobe_executable(),
-        root / "b",
-        "remote-drop-b",
-        listen=b_listen,
-        tailcat_forwarding=True,
-    )
-    _TAILCAT["_configure_tailcat"](
-        daemon_a,
-        owner="remote-drop-alice",
-        listen=a_listen,
-        binary=str(tailcat),
-        derp=derp,
-        loopback_identity=True,
-    )
-    _TAILCAT["_configure_tailcat"](
-        daemon_b,
-        owner="remote-drop-bob",
-        listen=b_listen,
-        binary=str(tailcat),
-        derp=derp,
-    )
-    cleanup_errors: list[str] = []
+    daemons: list[IsolatedDaemon] = []
     try:
+        for node in ("a", "b"):
+            daemons.append(IsolatedDaemon(
+                mobe_executable(), root / node, f"remote-drop-{node}",
+                listen=free_tcp_endpoint(), tailcat_forwarding=True,
+            ))
+        daemon_a, daemon_b = daemons
+        accounts.login(daemon_a, 0, str(tailcat), derp)
+        accounts.login(daemon_b, 1, str(tailcat), derp)
         daemon_a.start()
         daemon_b.start()
         for daemon in (daemon_a, daemon_b):
@@ -337,17 +321,13 @@ def _run(root: Path) -> int:
         space_id = created.get("spaceId")
         if not isinstance(space_id, str) or not space_id:
             raise AssertionError(f"org create returned no spaceId: {created}")
-        invited = daemon_a.command(
-            "org", "invite", ORG, "--json", timeout=30
-        )
+        invited = _TAILCAT["_invite_command"](daemon_a, "invite", ORG, "--verify-account")
         link = invited.get("link")
-        if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
-            raise AssertionError(f"org invite returned no mobe://join link: {invited}")
-        joined = daemon_b.command(
-            "org", "join", "-", "--json", stdin=link, timeout=120
-        )
-        if joined.get("ok") is not True or joined.get("org") != ORG:
-            raise AssertionError(f"org join failed: {joined}")
+        if not isinstance(link, str) or not link.startswith("mobe://join#v4."):
+            raise AssertionError("org invite returned no verified link")
+        joined = _TAILCAT["_invite_command"](daemon_b, "join", "-", link=link)
+        if joined.get("org") != ORG:
+            raise AssertionError("org join returned a different organization")
 
         for daemon in (daemon_a, daemon_b):
             _wait(
@@ -356,7 +336,7 @@ def _run(root: Path) -> int:
                     str(row.get("deviceId")) for row in _directory_rows(current)
                 ),
                 lambda devices: devices
-                == [daemon_a.node_id, daemon_b.node_id],
+                == sorted((daemon_a.node_id, daemon_b.node_id)),
                 timeout=WAIT_SECONDS,
             )
         dialer, peer, forwarding_before = _wait(
@@ -489,19 +469,19 @@ def _run(root: Path) -> int:
             deliveredMessageId=delivered,
         )
     finally:
-        for daemon in (daemon_b, daemon_a):
+        cleanup_failed = False
+        for daemon in reversed(daemons):
             try:
                 daemon.stop()
-            except BaseException as error:  # noqa: BLE001 - attempt both owned daemons
-                cleanup_errors.append(
-                    f"{daemon.node_id}: {type(error).__name__}: {error}"
-                )
+                daemon.wait_stopped()
+            except BaseException:
+                cleanup_failed = True
         try:
             _TAILCAT["_stop_labrelay"](labrelay)
-        except BaseException as error:  # noqa: BLE001 - preserve cleanup verdict
-            cleanup_errors.append(f"labrelay: {type(error).__name__}: {error}")
-    if cleanup_errors:
-        raise AssertionError(f"owned process cleanup failed: {cleanup_errors}")
+        except BaseException:
+            cleanup_failed = True
+        if cleanup_failed:
+            raise AssertionError("owned process cleanup failed") from None
     print(
         "RESULT PASS E2E-028 remote-drop-no-rebuild "
         "redialed=0 changed=0 reconfigure=0 message=delivered cleanup=clean"
@@ -510,16 +490,23 @@ def _run(root: Path) -> int:
 
 
 def main() -> int:
+    deadline = OVERALL_TIMEOUT_SECONDS + 2 * LOGIN_TIMEOUT_SECONDS
+
     def expired(_signum: int, _frame: object) -> None:
         raise ScenarioTimeout(
-            f"{SCENARIO} exceeded its {OVERALL_TIMEOUT_SECONDS}s overall deadline"
+            f"{SCENARIO} exceeded its {deadline}s overall deadline"
         )
 
     previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(OVERALL_TIMEOUT_SECONDS)
+    signal.alarm(deadline)
     try:
+        accounts = load_verified_invite_accounts(os.environ)
+        accounts.require_reachable()
         with scenario_tempdir(SCENARIO.lower(), directory=short_temp_root()) as root:
-            return _run(root)
+            return _run(root, accounts)
+    except PrerequisiteUnavailable as error:
+        print(f"RESULT BLOCKED E2E-028 remote-drop-no-rebuild: {error}")
+        return 2
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
