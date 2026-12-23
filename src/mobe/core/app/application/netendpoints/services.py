@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.app.composition import build_grant_gateways
+from mobe.core.domain.cells.interface import handle_service_grants
 from mobe.core.domain.cells.kinds.org.network.ipc import invalid_device_diagnostics
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants.consumer import (
@@ -406,6 +407,11 @@ class _ServiceConnectOpsMixin:
                 manager = self._service_manager
         assert manager is not None
         return manager.handle(method, params)
+
+    def dispatch_service_grants(
+        self, method: str, params: dict[str, object]
+    ) -> dict[str, object]:
+        return handle_service_grants(self, method, params)
 
     def _close_service_connect(self, timeout: float) -> bool:
         with self._service_manager_lock:
