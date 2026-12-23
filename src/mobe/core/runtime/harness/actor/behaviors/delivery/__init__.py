@@ -370,6 +370,8 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         )
         deadline = command.deadline_ms / 1000.0
         for harness_id, record in self._records.items():
+            if record.completed_start is not None and record.completed_start.error is None:
+                self._harvest_automatic_start(harness_id, record)
             record.generation += 1
             record.starting = False
             if record.explicit_correlation_id is not None:

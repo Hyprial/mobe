@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -119,9 +120,15 @@ class FakeUv:
         self.cache.mkdir(parents=True)
         (self.cache / "sdk").touch()
 
+    def delete_cache(self) -> None:
+        shutil.rmtree(self.cache)
+
 
 class Worker:
     """A managed process that starts through the product's worker command."""
+
+    spec: HarnessLaunchSpec
+    others_running: int
 
     def __init__(self, cache: Path) -> None:
         self.command = agent_sdk.sdk_worker_command(cache_dir=cache)
@@ -156,23 +163,31 @@ def claude(name: str) -> HarnessLaunchSpec:
     return HarnessLaunchSpec("claude", name, True)
 
 
-def build_runtime(
-    uv: FakeUv, store: DesiredStateStore | None, launched: list[Worker],
-    *, start_timeout_seconds: float, **launcher_options: object,
-) -> ManagedHarnessRuntime:
-    def start_worker(_spec: HarnessLaunchSpec) -> Worker:
+def build_launcher(
+    uv: FakeUv, launched: list[Worker], **launcher_options: object
+) -> HarnessLauncher:
+    def start_worker(spec: HarnessLaunchSpec) -> Worker:
         worker = Worker(uv.cache)
+        worker.spec = spec
+        worker.others_running = sum(other.running for other in launched if other.spec.name == spec.name)
         launched.append(worker)
         return worker
 
-    launcher = HarnessLauncher(
+    return HarnessLauncher(
         agent_sdk_factory=start_worker,
         python_delivery_gate=lambda *_args, **_kwargs: ("admit", None),
         recorded_codex_versions=(),
         **launcher_options,
     )
+
+
+def build_runtime(
+    uv: FakeUv, store: DesiredStateStore | None, launched: list[Worker],
+    *, start_timeout_seconds: float, **launcher_options: object,
+) -> ManagedHarnessRuntime:
     return ManagedHarnessRuntime(
-        launcher, desired_state=store, start_timeout_seconds=start_timeout_seconds,
+        build_launcher(uv, launched, **launcher_options),
+        desired_state=store, start_timeout_seconds=start_timeout_seconds,
         restart_backoff_seconds=0.05,
     )
 

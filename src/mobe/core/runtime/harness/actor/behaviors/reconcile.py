@@ -51,11 +51,77 @@ from mobe.core.runtime.harness.runtime.ports  import (
     harness_desired_generation,
 )
 
-from ..contracts import ProcessIdentity, _SessionRefObservation, _launch_spec
+from ..contracts import ProcessIdentity, _Record, _SessionRefObservation, _launch_spec
 from .deferred_start import _start_was_deferred
 
 class _ReconcileBehavior:
     """Reconcile / desired-state / readiness behaviour for the actor."""
+
+
+    def _harvest_automatic_start(self, key: str, record: _Record) -> bool:
+        """Settle an automatic start that has finished; whether it launched.
+
+        This settlement is the disposition of such a start and writes its
+        readiness report: it never reaches ``_finish_start_attempt``.
+
+        Until then only ``completed_start`` knows the process, so whoever
+        replaces, stops or adopts the harness settles it first: otherwise that
+        process keeps running next to the new one, or after the stop.
+        """
+
+        completed = record.completed_start
+        if completed is None:
+            return False
+        record.completed_start = None
+        record.starting = False
+        if completed.error is not None and _start_was_deferred(completed.error):
+            self._defer_start(record, completed.error)
+        elif completed.error is not None:
+            self._record_failure(
+                key,
+                record,
+                str(completed.error),
+                permanent=bool(
+                    getattr(
+                        completed.error,
+                        "permanent_start_failure",
+                        False,
+                    )
+                ),
+                consume_budget=not bool(
+                    getattr(
+                        completed.error,
+                        "start_precondition_failure",
+                        False,
+                    )
+                ),
+                suppress_alarm=bool(
+                    getattr(
+                        completed.error,
+                        "suppress_retry_alarm",
+                        False,
+                    )
+                ),
+            )
+            self._report_readiness(
+                key,
+                "failed" if self._is_failed(record) else "retrying",
+            )
+        else:
+            assert completed.process is not None
+            record.process = cast(ManagedHarnessProcess, completed.process)
+            record.identity = ProcessIdentity(
+                completed.pid, completed.identity_marker
+            )
+            record.last_error = None
+            record.start_deferred = False
+            record.failures = 0
+            record.started_at = self._clock()
+            record.restart_after = None
+            record.restore_failed_terminal = False
+            self._report_readiness(key, "ready")
+        self._finish_start(completed.correlation_id)
+        return completed.error is None
 
 
     def _on_reconcile(
@@ -109,62 +175,7 @@ class _ReconcileBehavior:
                     )
             if key in self._lifecycle_effect_resources:
                 continue
-            completed = record.completed_start
-            if completed is not None:
-                record.completed_start = None
-                record.starting = False
-                # A reconcile-kind start settles here, on the tick that
-                # harvests it -- that harvest is the disposition, so this
-                # is where its readiness report is written (reconcile-kind
-                # starts never reach `_finish_start_attempt`).
-                if completed.error is not None and _start_was_deferred(completed.error):
-                    self._defer_start(record, completed.error)
-                elif completed.error is not None:
-                    self._record_failure(
-                        key,
-                        record,
-                        str(completed.error),
-                        permanent=bool(
-                            getattr(
-                                completed.error,
-                                "permanent_start_failure",
-                                False,
-                            )
-                        ),
-                        consume_budget=not bool(
-                            getattr(
-                                completed.error,
-                                "start_precondition_failure",
-                                False,
-                            )
-                        ),
-                        suppress_alarm=bool(
-                            getattr(
-                                completed.error,
-                                "suppress_retry_alarm",
-                                False,
-                            )
-                        ),
-                    )
-                    self._report_readiness(
-                        key,
-                        "failed" if self._is_failed(record) else "retrying",
-                    )
-                else:
-                    assert completed.process is not None
-                    record.process = cast(ManagedHarnessProcess, completed.process)
-                    record.identity = ProcessIdentity(
-                        completed.pid, completed.identity_marker
-                    )
-                    record.last_error = None
-                    record.start_deferred = False
-                    record.failures = 0
-                    record.started_at = now
-                    record.restart_after = None
-                    record.restore_failed_terminal = False
-                    self._report_readiness(key, "ready")
-                    restarted += 1
-                self._finish_start(completed.correlation_id)
+            restarted += self._harvest_automatic_start(key, record)
             if self._is_failed(record):
                 # Failed is terminal: nothing in reconcile ever puts the
                 # harness back into the start queue.  The only ways out are

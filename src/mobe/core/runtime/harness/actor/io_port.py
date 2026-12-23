@@ -127,6 +127,14 @@ class ProcessIoPort:
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         prepare_wait_seconds: float = 0.0,
     ) -> None:
+        """Stop the process to replace, prepare the new one and launch it.
+
+        The actor has already given up the old process, and a start that waits
+        for a dependency ends without a launch.  The old process is therefore
+        stopped before the preparation: nobody would stop it afterwards.  The
+        start timer covers both, so the stop shortens the wait.
+        """
+
         def operation() -> HarnessProcessStarted:
             try:
                 validated_args = (
@@ -140,9 +148,19 @@ class ProcessIoPort:
                     else replace(spec, args=validated_args)
                 )
                 validate_harness_cwd(validated_spec)
+                stopping = 0.0
+                if replace is not None:
+                    began = time.monotonic()
+                    old_process, old_identity = replace
+                    stopped, detail = self._stop_checked(
+                        old_process, old_identity, harness_id=harness_id
+                    )
+                    if not stopped:
+                        raise RuntimeError(detail or "incumbent harness did not stop")
+                    stopping = time.monotonic() - began
                 prepare_start = getattr(self._launcher, "prepare_start", None)
                 if callable(prepare_start) and prepare_start(
-                    validated_spec, prepare_wait_seconds
+                    validated_spec, max(0.0, prepare_wait_seconds - stopping)
                 ):
                     self._observe(
                         HarnessStartPreparedCommand(
@@ -158,20 +176,6 @@ class ProcessIoPort:
                     pid=None,
                     error=error,
                 )
-            if replace is not None:
-                old_process, old_identity = replace
-                stopped, detail = self._stop_checked(
-                    old_process, old_identity, harness_id=harness_id
-                )
-                if not stopped:
-                    return HarnessProcessStarted(
-                        correlation_id=correlation_id,
-                        generation=generation,
-                        version=version,
-                        harness_id=harness_id,
-                        pid=None,
-                        error=RuntimeError(detail or "incumbent harness did not stop"),
-                    )
             try:
                 created_identity: ProcessIdentity | None = None
                 created_process: ManagedHarnessProcess | None = None

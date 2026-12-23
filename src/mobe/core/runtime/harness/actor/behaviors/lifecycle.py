@@ -144,6 +144,8 @@ class _LifecycleBehavior:
             # result must not supersede that native generation.
             return
         record = self._records.get(harness_id)
+        if record is not None:
+            self._harvest_automatic_start(harness_id, record)
         runtime_satisfied = bool(
             isinstance(payload, EnsureHarnessCommand)
             and record is not None
@@ -635,6 +637,8 @@ class _LifecycleBehavior:
             )
             return
         record = self._records.get(key)
+        if record is not None:
+            self._harvest_automatic_start(key, record)
         if (
             record is not None
             and record.spec == spec
@@ -726,6 +730,7 @@ class _LifecycleBehavior:
                 )
             )
             return
+        self._harvest_automatic_start(harness_id, record)
         record.generation += 1
         process = record.process
         binding = record.liveness_binding

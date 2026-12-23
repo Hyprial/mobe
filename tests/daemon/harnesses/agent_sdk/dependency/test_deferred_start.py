@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,11 +21,16 @@ from mobe.core.edge.adapters.harness.agent_sdk.interface import (
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
-from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+from mobe.core.runtime.harness.runtime.ports import (
+    EnsureHarnessCommand,
+    HarnessLaunchProjection,
+    RemoveHarnessCommand,
+)
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.harnesses.agent_sdk.dependency.support import (
     FakeUv,
     Worker,
+    build_launcher,
     build_runtime,
     claude,
     process_is_gone,
@@ -307,6 +313,8 @@ class _WaitingLauncher:
         self.waits: list[float] = []
         self.launch_seconds = 0.0
         self.starts = 0
+        self.processes: list[_Process] = []
+        self.most_running = 0
 
     def prepare_start(self, _spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
         self.waits.append(wait_seconds)
@@ -319,11 +327,32 @@ class _WaitingLauncher:
     def start(self, _spec: HarnessLaunchSpec) -> _Process:
         self.starts += 1
         time.sleep(self.launch_seconds)
-        return _Process()
+        self.processes.append(_Process())
+        self.most_running = max(self.most_running, self.running())
+        return self.processes[-1]
+
+    def running(self) -> int:
+        return sum(process.running for process in self.processes)
 
 
 def _managed(launcher: _WaitingLauncher, clock, **options: object) -> ManagedHarnessRuntime:
     return ManagedHarnessRuntime(launcher, clock=clock, **options)
+
+
+def test_shutdown_ends_the_process_an_automatic_start_just_launched(
+    store: DesiredStateStore,
+) -> None:
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    runtime = _managed(launcher, clock, desired_state=store)
+    runtime.restore(tuple(store.load().harnesses))
+    launcher.ready.set()
+    clock.now = 10.0
+    runtime.reconcile()
+    records = runtime._actor._records.values()
+    wait_for(lambda: all(record.completed_start for record in records), "the automatic starts")
+    assert launcher.running() == 2
+    runtime.stop(5.0)
+    assert launcher.running() == 0
 
 
 class _ManualClock:
@@ -422,7 +451,7 @@ def test_stop_never_waits_longer_than_its_caller_allows(store: DesiredStateStore
     assert elapsed < 1.5
 
 
-def _lifecycle_actor(launcher: _WaitingLauncher, store: DesiredStateStore, clock):
+def _lifecycle_actor(launcher: object, store: DesiredStateStore, clock):
     events = _Events()
     actor = HarnessRuntimeActor(
         launcher, event_sink=events, desired_state=store, clock=clock,
@@ -436,10 +465,207 @@ def _lifecycle_actor(launcher: _WaitingLauncher, store: DesiredStateStore, clock
 
 def _ensure(actor: HarnessRuntimeActor, operation: str, spec: HarnessLaunchSpec):
     request = _request(operation, 0, None)
-    projection = HarnessLaunchProjection(spec.harness, spec.name, spec.headless)
+    projection = HarnessLaunchProjection(
+        spec.harness, spec.name, spec.headless, cwd=spec.cwd, model=spec.model
+    )
     request = _request(operation, 0, EnsureHarnessCommand(request.correlation_id, projection))
     actor.submit(request)
     return request.correlation_id
+
+
+def _remove(actor: HarnessRuntimeActor, operation: str, name: str) -> str:
+    request = _request(operation, 0, None)
+    command = RemoveHarnessCommand(request.correlation_id, "claude", name)
+    actor.submit(_request(operation, 0, command))
+    return request.correlation_id
+
+
+def _replaced_during_a_download(uv: FakeUv, tmp_path: Path, workers: list[Worker]):
+    """An Agent restarted with another model after its SDK cache was deleted."""
+
+    uv.fill_cache()
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    launcher = build_launcher(
+        uv, workers, agent_sdk_dependency=AgentSdkDependency(uv.cache, log=_ignore_log)
+    )
+    actor, events = _lifecycle_actor(launcher, store, time.monotonic)
+    facade = HarnessRuntimeFacade(actor)
+    events.wait(_ensure(actor, "start", claude("first")), 20.0)
+    assert [worker.running for worker in workers] == [True]
+    uv.delete_cache()
+    failure = events.wait_failed(
+        _ensure(actor, "change", replace(claude("first"), model="opus")), 20.0
+    )
+    assert "正在下载依赖" in failure.detail
+    return actor, events, facade, store
+
+
+def test_a_replaced_agent_has_at_most_one_process_while_its_sdk_downloads(
+    uv: FakeUv, tmp_path: Path
+) -> None:
+    workers: list[Worker] = []
+    actor, _events, facade, store = _replaced_during_a_download(uv, tmp_path, workers)
+    try:
+        assert [worker.running for worker in workers] == [False]
+        [row] = facade.status()
+        assert (row["running"], row["state"]) == (False, "retrying")
+
+        uv.finish_downloads()
+        wait_for(
+            lambda: (facade.reconcile(), facade.status()[0]["running"])[1], "the running agent"
+        )
+        for _ in range(5):
+            facade.reconcile()
+        assert [worker.running for worker in workers] == [False, True]
+        assert [worker.others_running for worker in workers] == [0, 0]
+        assert [worker.spec.model for worker in workers] == [None, None]
+        assert states(store) == {"first": "running"}
+        [row] = facade.status()
+        assert not (row.get("state") or row.get("error") or row.get("starting"))
+    finally:
+        for worker in workers:
+            worker.stop()
+        assert actor.close_runtime(5.0)
+
+
+def test_an_agent_stopped_while_its_replacement_downloads_stays_stopped(
+    uv: FakeUv, tmp_path: Path
+) -> None:
+    workers: list[Worker] = []
+    actor, events, facade, store = _replaced_during_a_download(uv, tmp_path, workers)
+    try:
+        events.wait(_remove(actor, "stop", "first"), 20.0)
+        assert [worker.running for worker in workers] == [False]
+        uv.finish_downloads()
+        wait_for(lambda: (uv.cache / "sdk").exists(), "the download")
+        until = time.monotonic() + 3.0
+        while time.monotonic() < until:
+            facade.reconcile()
+            time.sleep(0.05)
+        assert len(workers) == 1
+        assert states(store) == {} and facade.status() == ()
+    finally:
+        for worker in workers:
+            worker.stop()
+        assert actor.close_runtime(5.0)
+
+
+def test_nothing_is_prepared_when_the_old_process_does_not_stop() -> None:
+    launcher = _WaitingLauncher()
+    launcher.ready.set()
+    old = _Process(stop_failures=1)
+    launcher.start = lambda _spec: old
+    runtime = _managed(launcher, _ManualClock(), start_timeout_seconds=1.0)
+    try:
+        assert runtime.start(claude("first"))
+        launcher.ready.clear()
+        with pytest.raises(RuntimeError, match="injected stop failure"):
+            runtime.start(replace(claude("first"), model="opus"))
+        assert old.stop_calls == 1
+        assert len(launcher.waits) == 1
+    finally:
+        runtime.stop(5.0)
+
+
+def test_a_missing_directory_is_reported_before_the_old_process_is_stopped(
+    tmp_path: Path,
+) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    launcher = _WaitingLauncher()
+    launcher.ready.set()
+    old = _Process()
+    launcher.start = lambda _spec: old
+    actor, events = _lifecycle_actor(launcher, store, time.monotonic)
+    try:
+        events.wait(_ensure(actor, "start", claude("first")), 20.0)
+        failure = events.wait_failed(
+            _ensure(actor, "change", replace(claude("first"), cwd=str(tmp_path / "gone"))), 20.0
+        )
+        assert "does not exist" in failure.detail
+        assert old.stop_calls == 0
+    finally:
+        assert actor.close_runtime(5.0)
+
+
+def _automatic_start_not_yet_harvested(
+    launcher: _WaitingLauncher, store: DesiredStateStore, clock: _ManualClock, *, ready: bool
+):
+    """An automatic start that has finished, before the tick that settles it."""
+
+    actor, events = _lifecycle_actor(launcher, store, clock)
+    facade = HarnessRuntimeFacade(actor)
+    facade.restore((claude("first"),))
+    if ready:
+        launcher.ready.set()
+    clock.now += 10.0
+    facade.reconcile()
+    wait_for(
+        lambda: actor._records["claude:first"].completed_start is not None, "the automatic start"
+    )
+    return actor, events, facade
+
+
+def test_a_manual_start_is_answered_although_an_automatic_one_just_ended(
+    tmp_path: Path,
+) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(claude("first"))
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    actor, events, facade = _automatic_start_not_yet_harvested(
+        launcher, store, clock, ready=False
+    )
+    try:
+        correlation = _ensure(actor, "again", claude("first"))
+        wait_for(lambda: len(launcher.waits) == 3, "the manual start")
+        for _ in range(3):
+            clock.now += 10.0
+            facade.reconcile()
+        launcher.ready.set()
+        events.wait(correlation, 20.0)
+        assert launcher.starts == 1
+        assert facade.status()[0]["running"]
+    finally:
+        assert actor.close_runtime(5.0)
+
+
+@pytest.mark.parametrize("model", [None, "opus"])
+def test_a_manual_start_takes_over_the_process_an_automatic_one_just_launched(
+    tmp_path: Path, model: str | None
+) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(claude("first"))
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    actor, events, facade = _automatic_start_not_yet_harvested(
+        launcher, store, clock, ready=True
+    )
+    try:
+        events.wait(_ensure(actor, "again", replace(claude("first"), model=model)), 20.0)
+        for _ in range(3):
+            clock.now += 10.0
+            facade.reconcile()
+        assert launcher.running() == launcher.most_running == 1
+        assert launcher.starts == (1 if model is None else 2)
+        assert facade.status()[0]["running"]
+    finally:
+        assert actor.close_runtime(5.0)
+
+
+def test_a_stop_also_ends_the_process_an_automatic_start_just_launched(tmp_path: Path) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(claude("first"))
+    launcher, clock = _WaitingLauncher(), _ManualClock()
+    actor, events, facade = _automatic_start_not_yet_harvested(
+        launcher, store, clock, ready=True
+    )
+    try:
+        assert launcher.running() == 1
+        events.wait(_remove(actor, "stop", "first"), 20.0)
+        assert launcher.running() == 0
+        clock.now += 10.0
+        facade.reconcile()
+        assert launcher.running() == 0 and facade.status() == ()
+    finally:
+        assert actor.close_runtime(5.0)
 
 
 def test_lifecycle_start_of_a_wanted_agent_answers_once_and_keeps_waiting(
