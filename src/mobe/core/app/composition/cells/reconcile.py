@@ -391,6 +391,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         )
         self._lock = threading.Lock()
         self._closed = False
+        self._launching: set[tuple[str, int]] = set()
         self._coordinator: CellReconcileCoordinator | None = None
         self._started_specs: dict[tuple[str, str], DesiredMemberSpec] = {}
         self._own_specs: dict[tuple[str, str], Any] = {}
@@ -419,7 +420,32 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             self._closed = True
         self._executor.shutdown(wait=True, cancel_futures=False)
 
+    def launching_agent(self, agent_id: str) -> bool:
+        with self._lock:
+            return any(key == agent_id for key, _ in self._launching)
+
     def _run_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
+        if intent.action is MemberEffectAction.STOP:
+            self._run_member_intent(intent, ordinal)
+            return
+        key = (intent.agent_id, ordinal)
+        with self._lock:
+            plans = getattr(getattr(self._app, "agents", None), "find_destroy_plan", None)
+            deleting = plans is not None and (
+                plans(intent.agent_id) is not None or _agent_for_id(self._app, intent.agent_id) is None
+            )
+            if not deleting:
+                self._launching.add(key)
+        if deleting:
+            self._deliver_completion(self._completion(intent, None, HARNESS_START_FAILED, "Agent deletion is in progress"))
+            return
+        try:
+            self._run_member_intent(intent, ordinal)
+        finally:
+            with self._lock:
+                self._launching.discard(key)
+
+    def _run_member_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
         correlation_id = f"cell-reconcile:{intent.attempt_id}:{uuid.uuid4().hex[:8]}"
         store = self._lifecycle_store()
         if store is not None:
