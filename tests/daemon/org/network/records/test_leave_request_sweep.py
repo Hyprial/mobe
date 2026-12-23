@@ -296,6 +296,78 @@ def test_authority_sweep_resumes_after_unhandled_revoke_exception(
     assert revoke_calls[0]["reason"] == "self-leave"
 
 
+@pytest.mark.parametrize("stop_at", ["directory-write", "device-revoke"])
+def test_interrupted_root_leave_keeps_an_invitation_issued_before_the_retry(
+    runtime: OrgFsRuntime, home: Path, monkeypatch: pytest.MonkeyPatch, stop_at: str
+) -> None:
+    """The retry reuses the journaled operation, so it closes only the links of the first attempt."""
+    from mobe.core.domain.cells.kinds.org.network.request import OrgAddressV2, VerifiedMailboxRequest
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import (
+        AccountInvitation, register_invitation, resolve_proof,
+    )
+    from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
+
+    class Interrupted(BaseException):
+        pass
+
+    sidecar = FakeMembershipSidecar()
+    service = _service(runtime, home, sidecar)
+    created = service.create(ROOT_ORG)
+    space_id = created["spaceId"]
+    runtime.facade.invite(space_id, f"user:{BOB}", "rw")
+    runtime.facade.invite(created["aclSpaceId"], f"user:{BOB}", "ro")
+    sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
+    _write_admitted_leave_request(runtime, OrgFsDirectoryStore(runtime.facade), ROOT_ORG, space_id, BOB)
+
+    now = int(service._now().timestamp() * 1000)
+    expiry = now + 60_000
+    address = OrgAddressV2(space_id, "https://issuer.example.test", "leave-case", sidecar.local["serverPublic"])
+
+    def issue() -> AccountInvitation:
+        invitation = AccountInvitation.create(address, expiry)
+        with mailbox_space_lock(home, space_id):
+            register_invitation(home, invitation, tailnet_id=space_id, now_ms=now)
+        return invitation
+
+    def answer(invitation: AccountInvitation, name: str) -> object:
+        peer = key(name)
+        proof = VerifiedMailboxRequest(
+            f"req-{name}", address.mailbox_id, address.issuer, "bob-sub", BOB, peer, now, expiry,
+            invitation.nonce("bob-sub", BOB, peer),
+        )
+        return resolve_proof(home, space_id, space_id, proof, now_ms=now, reserve=False)
+
+    def interrupt(*_args: Any, **_kwargs: Any) -> None:
+        raise Interrupted
+
+    old = issue()
+    assert answer(old, "old") == expiry
+    with monkeypatch.context() as patch:
+        if stop_at == "directory-write":
+            patch.setattr(service, "_remove_orgfs_member", interrupt)
+        else:
+            original = sidecar.membership_request
+
+            def stop_revoke(op: str, params: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
+                return interrupt() if op == "member-revoke" else original(op, params, timeout=timeout)
+
+            patch.setattr(service._tailnet._rpc, "_rpc", stop_revoke)
+        with pytest.raises(Interrupted):
+            service.process_leave_requests(ROOT_ORG)
+    first = _removal_journals(home)
+    assert [row["phase"] for row in first] == ["orgfs-pending" if stop_at == "directory-write" else "tailnet-pending"]
+    assert answer(old, "old") == "INVITE_WITHDRAWN"
+
+    fresh = issue()
+    resumed = _service(runtime, home, sidecar).process_leave_requests(ROOT_ORG)
+
+    assert [entry["user"] for entry in resumed["processed"]] == [BOB]
+    final = _removal_journals(home)
+    assert [(row["operationId"], row["phase"]) for row in final] == [(first[0]["operationId"], "complete")]
+    assert answer(old, "old") == "INVITE_WITHDRAWN"
+    assert answer(fresh, "fresh") == expiry
+
+
 @pytest.mark.parametrize("stale_targets", [False, True], ids=["matching-preview", "stale-targets"])
 def test_authority_sweep_completes_despite_stale_pending_confirmation_journal(
     runtime: OrgFsRuntime, home: Path, stale_targets: bool

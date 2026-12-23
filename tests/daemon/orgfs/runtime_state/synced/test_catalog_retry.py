@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import json
 from threading import Event
 from typing import Any
 
@@ -34,7 +35,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync im
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import pull as pull_module
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SYNC_BLOB_FETCH_TIMEOUT_SECONDS, SYNC_MIN_PAGE_BYTES
 
-from ..support import Peer, Peers, eventually
+from ..content.test_blob_arrival_event import _block_reply
+from ..support import Peer, Peers, eventually, pending_reclaims
 
 OWNER = "user:owner@example"
 MEMBER = "user:member@example"
@@ -170,6 +172,33 @@ def test_status_does_not_call_an_empty_tree_synced_while_the_holder_is_ahead(
 
 
 @pytest.mark.parametrize("reopen", [False, True])
+def test_block_reply_waits_for_the_first_catalog(peers, monkeypatch, reopen):
+    owner, member, space, failing, _timeouts = _joined_with_a_failed_tree(peers, monkeypatch)
+    payload = b"\x00catalog block"
+    monkeypatch.setattr(owner.sync(space), "publish", lambda *_args: None)
+    digest = owner.fs.write_bytes(space, "shared.bin", payload).blob_hash
+    other = member.fs.create_space("other").space_id
+    assert member.fs.write_bytes(other, "local.bin", payload).blob_hash == digest
+    owner.close()
+    if reopen:
+        member.reopen()
+    assert member.fs._space(space).tree.row("root") is None
+    assert json.loads(_block_reply(member, space, digest))["code"] == "unavailable"
+    assert json.loads(_block_reply(member, other, "f" * 64))["code"] == "unknown-blob"
+    owner.open()
+    owner.sync(space)
+    failing.clear()
+    def caught_up():
+        member.sync(space).sync_from(owner.node_id)
+        assert member.fs._space(space).tree.row("root") is not None, member.events.seen[-10:]
+        assert member.fs.read_bytes(space, "shared.bin") == payload
+        reply = json.loads(_block_reply(member, space, digest))
+        assert reply["type"] == "orgfs-blob-chunk", reply
+
+    eventually(caught_up)
+
+
+@pytest.mark.parametrize("reopen", [False, True])
 def test_purge_preserves_bytes_while_the_first_catalog_is_missing(peers, monkeypatch, reopen):
     owner, member, space, failing, _timeouts = _joined_with_a_failed_tree(peers, monkeypatch)
     payload = b"\x00catalog is still missing"
@@ -185,6 +214,7 @@ def test_purge_preserves_bytes_while_the_first_catalog_is_missing(peers, monkeyp
     assert runtime.purge_space(other)["purged"]
     assert runtime.blobs.get(space, digest) == payload
     assert not runtime.blobs.references(digest=digest)
+    assert json.loads(_block_reply(member, space, digest))["code"] == "unavailable"
     owner.open()
     owner.sync(space)
     failing.clear()
@@ -192,7 +222,7 @@ def test_purge_preserves_bytes_while_the_first_catalog_is_missing(peers, monkeyp
     assert member.fs.read_bytes(space, "shared.bin") == payload
     def candidate_retired():
         runtime._retry_blob_reclaims()
-        assert runtime.blobs.reclaim_candidates() == (), member.events.seen[-10:]
+        assert pending_reclaims(runtime.blobs) == (), member.events.seen[-10:]
 
     eventually(candidate_retired)
 

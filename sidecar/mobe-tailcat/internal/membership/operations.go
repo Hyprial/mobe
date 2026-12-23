@@ -502,6 +502,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if err != nil {
 			return nil, err
 		}
+		withdrawApprovalsForLastDevices(current, p.DeviceIDs)
 		current.Revision++
 		for _, device := range p.DeviceIDs {
 			row := current.Members[device]
@@ -791,7 +792,7 @@ func (m *DecisionStore) admissionLocked(p RedeemParams, s Sender, peer string) (
 	row, ok := tn.Invites[inv.InviteID]
 	if !ok || inv.Authority != tn.Authority || inv.ExpiresAtMs != row.ExpiresAtMs ||
 		subtle.ConstantTimeCompare([]byte(inv.Token), []byte(row.Token)) != 1 ||
-		(row.State != InviteStateIssued && row.State != InviteStateRedeemed) {
+		(row.State == InviteStateWithdrawn && (row.BoundOwner == "" || row.DeviceID != "")) {
 		return InvitationRecord{}, fail("INVITE_INVALID")
 	}
 	if !address(s.Address, s.ServerPublic, false) || len(p.ClientPublicByServer) != 1 || !validPeerBinding(p.ClientPublicByServer, m.self.ServerPublic, peer, s) {
@@ -799,6 +800,9 @@ func (m *DecisionStore) admissionLocked(p RedeemParams, s Sender, peer string) (
 	}
 	if row.BoundOwner != "" && (row.BoundOwner != s.Owner || row.BoundClientPublic != peer) {
 		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	if row.State == InviteStateWithdrawn {
+		return InvitationRecord{}, fail("INVITE_WITHDRAWN")
 	}
 	if row.expired(time.Now().UnixMilli()) {
 		return InvitationRecord{}, fail("INVITE_EXPIRED")

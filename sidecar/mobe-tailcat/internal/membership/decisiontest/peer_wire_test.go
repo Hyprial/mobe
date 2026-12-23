@@ -272,7 +272,11 @@ func TestPeerV2WireVersionReplayAndMidWithdraw(t *testing.T) {
 					t.Fatal("withdraw blocked while authority awaited proof")
 				}
 				s.sendProof(t, f.request.RequestID, wireProve(t, f, bound, c))
-				assertWireRefusal(t, s, f, f.request, "INVITE_INVALID", membership.InviteStateWithdrawn)
+				code := "INVITE_INVALID"
+				if bound {
+					code = "INVITE_WITHDRAWN"
+				}
+				assertWireRefusal(t, s, f, f.request, code, membership.InviteStateWithdrawn)
 			})
 		})
 	}
