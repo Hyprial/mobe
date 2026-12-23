@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "baseline_commit": "819467f52edfd013d3c6323a50928320f0fe76b9",
+  "baseline_commit": "27de613301a0bc5a40c2739989cdffcb2600c0db",
   "rules": [
     {
       "rule_id": "mesh.local.LEFT_ORGS_RELPATH",
