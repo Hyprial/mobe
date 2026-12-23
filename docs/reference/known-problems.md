@@ -381,6 +381,7 @@
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息）；核实 2026-12-14 |
 | KP-428 | 三个升级跑者的候选端使用脚本轨道，旧版 CLI 自身仍使用 Git | E2E-005 本地 Linux 通过，部署连续性和自动重启待实测（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
+| KP-486 | 发给另一节点上已创建但未启动的 agent，消息一直留在发送端，`run-dual-instance-roundtrip.py` 因此失败 | 待修（agent 列表线，在其 S1 至 S3 之后）；登记 2026-12-22 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -5469,6 +5470,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待核实两套脚本生成的旧组织键和 Agent 目标是否符合当前选择及投递规则。保留原脚本和失败结果，暂不改动旧组织选择、投递或身份校验。
 - 依据。#1831 的[复测记录](../notes/verified-roster-1281-2026-12-22/README.md)。基线 `b7af27856` 和候选 `d805ac664` 三项均失败，失败步骤分别相同。
 - 负责人。jjkysy 记录及跟踪复现。
+
+## KP-486 发给另一节点上已创建但未启动的 agent，消息一直留在发送端
+
+- 现象。两个隔离 daemon 经 loopback 相连，各自执行 `agent create`，左侧向右侧的 agent 发送消息。`message send` 返回 `target-not-visible`，投递项为 `actor-unknown`，发送端记录 `outbox.offline_hold`，等待 100 秒仍未投递。`contract/e2e/run-dual-instance-roundtrip.py` 因此失败。
+- 影响。发往其他节点上从未启动过的 agent 的消息。两个节点互相可见，链路正常。该脚本不在 `contract/run-all.sh` 中，CI 不会发现。
+- 规避。先在目标节点启动该 agent。已启动的 agent 会公告自己。
+- 决定。待修。脚本的意图正确：daemon 持有 inbox，已创建且有 cell 的 agent 应能收到消息。
+- 依据。2026-12-22 在 `dev` 的 `b7af27856d` 与 `intg/zenoh-rust` 上用默认 Python transport 复现，发送结果相同，因此与 Rust transport 无关。100 秒的等待只在后者上测过。发送端以目标的 actor liveliness 判断可达，而该公告只在启动 harness 时由 `lifecycle_ops.py` 的 `_lifecycle_spec` 声明。
+- 负责人。agent 列表线。
 
 ## KP-487 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError`
 
