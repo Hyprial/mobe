@@ -33,6 +33,9 @@
 {"arguments":["n.safe"],"builder":"mailbox_liveliness","key":"mobe/v1/liveliness/mailbox/n.safe"}
 {"arguments":["unsafe/segment-0 *?#[]"],"builder":"mailbox_liveliness","key":"mobe/v1/liveliness/mailbox/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ"}
 {"arguments":[],"builder":"mailbox_liveliness_all","key":"mobe/v1/liveliness/mailbox/*"}
+{"arguments":["n safe"],"builder":"mailbox_liveliness_keys","key":"mobe/v1/liveliness/mailbox/n safe"}
+{"arguments":["n safe"],"builder":"mailbox_liveliness_keys","key":"mobe/v1/liveliness/mailbox/~biBzYWZl"}
+{"arguments":["unsafe/segment-0 *?#[]"],"builder":"mailbox_liveliness_keys","key":"mobe/v1/liveliness/mailbox/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ"}
 {"arguments":["a.safe","m.safe"],"builder":"message_status","key":"mobe/v1/msg/status/a.safe/m.safe"}
 {"arguments":["unsafe/segment-0 *?#[]","unsafe/segment-1 *?#[]"],"builder":"message_status","key":"mobe/v1/msg/status/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ/~dW5zYWZlL3NlZ21lbnQtMSAqPyNbXQ"}
 {"arguments":[],"builder":"message_status_any","key":"mobe/v1/msg/status/**"}

@@ -102,6 +102,17 @@ def test_dropping_a_token_reaches_the_observer_as_a_delete_sample(pair) -> None:
     ]
 
 
+def test_a_mailbox_announced_without_encoding_is_found(pair) -> None:
+    owner, peer = pair
+    encoded, raw = KeySpace().mailbox_liveliness_keys("living room")
+    token = owner.declare_liveliness(raw)
+    try:
+        assert wait_until(lambda: _live(peer, raw) == [raw], timeout=10.0), _live(peer, raw)
+        assert _live(peer, encoded) == []
+    finally:
+        token.close()
+
+
 def test_get_liveliness_returns_a_live_token(pair) -> None:
     owner, peer = pair
     keys = KeySpace()

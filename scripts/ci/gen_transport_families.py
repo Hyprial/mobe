@@ -79,6 +79,7 @@ GOLDEN_ARGUMENTS = {
     "actor_liveliness": ("a.safe",),
     "mailbox_liveliness": ("n.safe",),
     "mailbox_liveliness_all": (),
+    "mailbox_liveliness_keys": ("n safe",),
     "daemon_liveliness": ("n.safe", "g.safe"),
     "daemon_liveliness_for_node": ("n.safe",),
     "user_delivery": ("u.safe", "m.safe"),
@@ -393,11 +394,9 @@ def golden_rows(root: Path = ROOT) -> list[dict]:
             for actual in (arguments, unsafe):
                 if actual is None:
                     continue
-                rows.append({
-                    "builder": builder,
-                    "arguments": list(actual),
-                    "key": getattr(keys, builder)(*actual),
-                })
+                built = getattr(keys, builder)(*actual)
+                for key in (built,) if isinstance(built, str) else built:
+                    rows.append({"builder": builder, "arguments": list(actual), "key": key})
     return sorted(rows, key=lambda row: (row["builder"], row["arguments"], row["key"]))
 
 
