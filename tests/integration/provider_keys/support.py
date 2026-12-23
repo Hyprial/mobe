@@ -40,6 +40,16 @@ class _Harnesses:
         return ()
 
 
+def inject_signer(app: Any, signer: Any) -> None:
+    """Install the world's signer and its resolver.
+
+    A real daemon checks the cached signer against this machine, and the world's
+    signer carries a test machine identity, so the resolver is replaced too.
+    """
+    app._user_key_signer = signer
+    app._user_key_signer_for = lambda: app._user_key_signer
+
+
 def ipc_app(world: World, *, fresh_signer: bool = False) -> Any:
     """A daemon-shaped app on the world's home, state and registry, with no injected service.
 
@@ -49,6 +59,7 @@ def ipc_app(world: World, *, fresh_signer: bool = False) -> Any:
     instance = make_app(world.tmp)
     for name in ("mobe_home", "state_dir", "owner", "agents", *INJECTED):
         setattr(instance, name, getattr(world.app, name))
+    inject_signer(instance, world.app._user_key_signer)
     instance.desired_state = DesiredStateStore(world.state / "desired-state.json")
     if fresh_signer:
         wire(instance, world, bound_signer(world.state))
@@ -70,7 +81,7 @@ def compose(world: World, app: Any, agent: str = "worker") -> Any:
 
 def wire(app: Any, world: World, signer: Any) -> None:
     """Point an app at the world's owner space with a signer and a verified anchor for it."""
-    app._user_key_signer = signer
+    inject_signer(app, signer)
     app._provider_key_space_resolver = storage.FixedSpaceResolver(world.fs, world.space_id)
     app._provider_key_owner_key_port = Anchor(signer)
     app._provider_key_clock = lambda: world.clock[0]

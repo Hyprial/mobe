@@ -45,13 +45,12 @@
 #   public device record has been read back for the same owner.  While the
 #   provisioning is running ``nextActions`` still lists ``device.ensure``, which
 #   a serving caller is refused; this is transient and known (KP-094).
-# - Retry.  One attempt per serving start.  It is not retried inside the same
-#   process: a provisioning failure (missing sidecar, unreachable network) is
-#   not transient on the scale of a loop, retrying would hammer the sidecar and
-#   append a device receipt per attempt, and the operator's remedy is the same
-#   as for any serving fault, a daemon restart.  Each attempt uses a fresh
-#   operation key so a terminal ``failed``/``unknown`` device receipt from an
-#   earlier start never blocks the next one.
+# - Retry. When machine identity is readable at startup, first device
+#   registration is attempted once, with no in-process retry of that direct
+#   attempt. If identity is initially unreadable, startup queues a retry, and
+#   a registration failure in that callback can be retried. Each attempt uses
+#   a fresh operation key, so a terminal ``failed``/``unknown`` device receipt
+#   from an earlier attempt never blocks the next one.
 # - Account identities only.  Recovery acts only when the snapshot is a
 #   login-committed OIDC identity; a legacy or local owner is not an account the
 #   login flow committed, so nothing is provisioned or fabricated for it.
@@ -98,16 +97,14 @@
 #   daemon drove may reach serving with the device not registered (the login
 #   succeeds, the device is marked not ready) and the initialize receipt left
 #   ``promoting``; this pass is how that device is registered and that receipt
-#   completed, under the same one-attempt-per-serving-start rule as above.  When
-#   the device was ready the pass is a no-op (``already-complete``).
-# - The user key follows the device.  When this pass registers the device it also
-#   ensures the owner's local user key (no network, no keychain, no terminal),
-#   through ``ensure_login_user_key``.  It takes the identity transaction lock
-#   for a bounded wait (the daemon itself still holds it until it is ready, a
-#   concurrent login holds it for longer) and skips on busy: a skipped key is
-#   made by the next login or recovery, never by a loop here.  The owner is read
-#   again under the lock, so a change of account aborts the step.  The state
-#   directory is the parent of the journal root the pass already owns.
+#   completed, with the retry rules above.
+# - For an already registered device, serving start attempts offline signing
+#   key recovery before checking for ``already-complete``. A switch to a saved
+#   key archives the displaced record. This offline step and its retries never
+#   generate or bind a signing key. First device provisioning and its deferred
+#   retry can run the login step that generates and binds a key.
+#   The key steps run under the home identity transaction and recheck the owner.
+#   The state directory is the parent of the journal.
 # Decision record (service grant device encryption key, 2026-11-26: the device encryption key):
 # - This pass is where serving start ensures the device's encryption key, the
 #   one other member devices seal a service credential to.  It runs on every
@@ -115,9 +112,6 @@
 #   return: a device registered before the key existed has nothing else to
 #   recover and would otherwise never get one.  The publish path alone is not
 #   enough, because it needs an org to publish into and a sidecar address.
-# - Unlike the signing key the step runs for a device that is already
-#   registered, not only for one this pass provisions: the signing key is made
-#   by login, the encryption key has no earlier caller at all.
 # - The key is a ``user`` kind key, bound to the committed account and this
 #   device record; ``device_key.encryption_key_reader`` holds what counts as
 #   a complete account.  A relogin reads them again, so the key belongs to the
@@ -127,18 +121,16 @@
 #   lock a concurrent login could swap ``settings.json`` and ``device.json``
 #   between the two reads.  The step reads the committed account and the device
 #   uid in that one locked read and never re-reads ``device.json``.
-# - The lock is not re-entrant inside one process, and at serving start this
-#   process already holds it: ``daemon run`` takes it before reading identity
-#   and releases it only just before the accept loop, while the ready hook has
-#   already started this thread.  Taking it again there could only time out and
-#   skip the key, which then existed only after a cache-miss publish.  So when
-#   ``is_held_in_process`` is true the step runs under the lock already held;
-#   otherwise it takes the lock with the same bounded wait as the signing-key
-#   step and skips on busy.  The owner is read again under the lock, so a
-#   change of account aborts the step.  It never changes the outcome of the
-#   pass: a device that cannot have a key, a busy lock, or a step that fails
-#   is still a recovered device.  A skipped key is made by the next serving
-#   start, relogin or cache-miss publish, never by a loop.
+# - The launch owner can lend its identity transaction to the offline key
+#   steps through the ready hook. The lock stays held until the borrowed step
+#   returns even if startup has reached the accept loop. Once startup releases
+#   its ownership, later steps acquire with a bounded wait and skip on busy.
+#   Key readiness is independent of whether device recovery completes.
+# - ``user_key_ready`` runs after each key step that left a usable key, once the
+#   identity transaction is released. A hand-over of the public key that met a
+#   quarantined record has already ended, and a switch to a saved key changes
+#   the public key, so the daemon marks a new hand-over here. A failure of the
+#   callback is logged and never changes the result of the key step.
 """Complete unfinished device registration and initialize when serving starts."""
 
 from __future__ import annotations
@@ -146,11 +138,11 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from mobe.kernel import ipc_errors, machine_identity, MachineIdentity, OnboardingGatewayError
@@ -186,6 +178,7 @@ _IDENTITY_RETRY_KEY = "machine-identity-key-retry"
 _IDENTITY_RETRY_INITIAL_SECONDS = 5.0
 _IDENTITY_RETRY_MAX_SECONDS = 300.0
 _IDENTITY_RETRY_FAILURE_LIMIT = 3
+_IdentityRetryMode = Literal["existing-device", "startup-provisioning", "full"]
 _RETRYABLE_KEY_CODES = frozenset(
     {
         ipc_errors.USER_KEY_ABSENT,
@@ -233,16 +226,18 @@ class ServingRecovery:
         self._journal_reader = journal_reader
         self._provisioner = provisioner
         self._scheduler = scheduler
+        self.user_key_ready: Callable[[], None] | None = None
         self._lock = threading.Lock()
         self._run_lock = threading.Lock()
+        self._retry_queue_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._closed = False
         self._retry_generation = 0
-        self._retry_scheduled = False
+        self._retry_mode: _IdentityRetryMode | None = None
         self._retry_delay = _IDENTITY_RETRY_INITIAL_SECONDS
         self._retry_failures = 0
 
-    def start(self) -> None:
+    def start(self, *, borrow_identity: Callable[[], AbstractContextManager[bool]] | None = None) -> None:
         """Begin the single attempt of this start; never raises, never waits."""
 
         with self._lock:
@@ -250,6 +245,7 @@ class ServingRecovery:
                 return
             thread = threading.Thread(
                 target=self._run_background,
+                args=(borrow_identity,),
                 name="onboarding-serving-recovery",
                 daemon=True,
             )
@@ -271,7 +267,7 @@ class ServingRecovery:
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            self._retry_scheduled = False
+            self._retry_mode = None
         if self._scheduler is not None:
             self._scheduler.cancel(_IDENTITY_RETRY_KEY)
         self.join(_CLOSE_JOIN_SECONDS)
@@ -310,20 +306,20 @@ class ServingRecovery:
         result = self._operations.get(self._context(receipt.surface, owner), receipt.operation_id)
         return result.state == "completed" and result.account_owner == owner
 
-    def _run_background(self) -> None:
+    def _run_background(self, borrow_identity: Callable[[], AbstractContextManager[bool]] | None) -> None:
         try:
-            self.run()
+            self.run(borrow_identity=borrow_identity)
         except OnboardingGatewayError as error:
             _LOG.warning(
                 "serving recovery refused: %s; see %s", error.code, error.data["guide"]
             )
 
-    def run(self) -> str:
+    def run(self, *, borrow_identity: Callable[[], AbstractContextManager[bool]] | None = None) -> str:
         """Run one attempt synchronously, refusing a retired home explicitly."""
 
         with self._run_lock:
             try:
-                return self._recover()
+                return self._recover(borrow_identity)
             except Exception as error:
                 if (
                     isinstance(error, OnboardingGatewayError)
@@ -362,6 +358,7 @@ class ServingRecovery:
                 for record in records
                 if record.kind == "initialize" and record.account_owner == owner
             ]
+            self._reset_identity_retry(cancel_pending=self._identity_unreadable(current_identity))
             if device is None:
                 device, error_code = self._provision_with_error(owner, records, current_identity)
                 if device is None:
@@ -375,8 +372,10 @@ class ServingRecovery:
                         ready=False,
                         error=authored_error(ipc_errors.IDENTITY_UNBOUND),
                     )
-            self._ensure_encryption_key(owner, device, current_identity)
+            encryption_ready = self._ensure_encryption_key(owner, device, current_identity)
             key_state = self._ensure_user_key(owner, device, current_identity)
+            if encryption_ready and key_state is not None and key_state["state"] != "unavailable":
+                self._reset_identity_retry(cancel_pending=True)
             resumed = [record for record in mine if record.state in _RESUMABLE]
             for record in resumed:
                 self._complete(record, owner)
@@ -414,7 +413,7 @@ class ServingRecovery:
             transport_generation="serving-recovery",
         )
 
-    def _recover(self) -> str:
+    def _recover(self, borrow_identity: Callable[[], AbstractContextManager[bool]] | None) -> str:
         owner = self._owner()
         if owner is None:
             return "no-owner"
@@ -423,7 +422,8 @@ class ServingRecovery:
         if device is not None and getattr(device, "owner", None) != owner:
             _LOG.info("device record belongs to another owner; re-provisioning")
             device = None
-        self._ensure_encryption_key(owner, device, current_identity)
+        self._ensure_encryption_key(owner, device, current_identity, retry_mode="existing-device",
+                                    borrow_identity=borrow_identity)
         state = self._journal_reader(self._operations.root)
         records = () if state is None else tuple(state.snapshot.records)
         mine = [
@@ -431,16 +431,20 @@ class ServingRecovery:
             for record in records
             if record.kind == "initialize" and record.account_owner == owner
         ]
-        if device is not None and any(r.state == "completed" for r in mine):
-            return "already-complete"
+        if device is not None:
+            self._ensure_user_key(owner, device, current_identity, existing_only=True,
+                                  borrow_identity=borrow_identity)
+            if any(r.state == "completed" for r in mine):
+                return "already-complete"
         if device is None:
-            device = self._provision(owner, records, current_identity)
+            device, _ = self._provision_with_error(owner, records, current_identity,
+                                                   retry_mode="startup-provisioning")
             if device is None:
                 return "device-failed"
             if self._owner() != owner:
                 _LOG.info("owner changed during device provisioning; stopping")
                 return "owner-changed"
-            self._ensure_encryption_key(owner, device, current_identity)
+            self._ensure_encryption_key(owner, device, current_identity, borrow_identity=borrow_identity)
             self._ensure_user_key(owner, device, current_identity)
         resumed = [record for record in mine if record.state in _RESUMABLE]
         for record in resumed:
@@ -456,30 +460,47 @@ class ServingRecovery:
         except Exception:
             return MachineIdentity("unreadable", "unknown", None)
 
-    def _identity_unreadable(self, identity: MachineIdentity | None = None) -> bool:
-        current = identity if identity is not None else self._current_machine_identity()
-        return current.status == "unreadable"
+    def _identity_unreadable(self, identity: MachineIdentity) -> bool:
+        return identity.status == "unreadable"
 
-    def _schedule_identity_retry(self) -> None:
+    def _reset_identity_retry(self, *, cancel_pending: bool) -> None:
+        with self._retry_queue_lock:
+            with self._lock:
+                self._retry_failures = 0
+                self._retry_delay = _IDENTITY_RETRY_INITIAL_SECONDS
+                if not cancel_pending:
+                    return
+                pending = self._retry_mode is not None
+                self._retry_generation += 1
+                self._retry_mode = None
+            if pending and self._scheduler is not None:
+                self._scheduler.cancel(_IDENTITY_RETRY_KEY)
+
+    def _schedule_identity_retry(self, mode: _IdentityRetryMode, *, previous_generation: int | None = None) -> None:
         if self._scheduler is None:
             return
-        with self._lock:
-            if self._closed or self._retry_scheduled:
-                return
-            self._retry_generation += 1
-            generation = self._retry_generation
-            delay = self._retry_delay
-            self._retry_delay = min(
-                _IDENTITY_RETRY_MAX_SECONDS, self._retry_delay * 2
-            )
-            self._retry_scheduled = True
-        if not self._scheduler.schedule(
-            _IDENTITY_RETRY_KEY, generation, delay, self._retry_identity_keys
-        ):
+        with self._retry_queue_lock:
             with self._lock:
-                self._retry_scheduled = False
+                if self._closed or self._retry_mode is not None:
+                    return
+                if previous_generation is not None and previous_generation != self._retry_generation:
+                    return
+                self._retry_generation += 1
+                generation = self._retry_generation
+                delay = self._retry_delay
+                self._retry_delay = min(_IDENTITY_RETRY_MAX_SECONDS, self._retry_delay * 2)
+                self._retry_mode = mode
+            try:
+                queued = self._scheduler.schedule(_IDENTITY_RETRY_KEY, generation, delay, self._retry_identity_keys)
+            except Exception as error:
+                _LOG.warning("identity recovery retry was not scheduled: %s", type(error).__name__)
+                queued = False
+            if not queued:
+                with self._lock:
+                    if generation == self._retry_generation:
+                        self._retry_mode = None
 
-    def _retry_failed_step(self) -> None:
+    def _retry_failed_step(self, mode: _IdentityRetryMode) -> None:
         """Retry a step that failed with a readable identity, a bounded number of times.
 
         Waiting for the identity itself has no limit: only the platform can end
@@ -493,20 +514,21 @@ class ServingRecovery:
         if exhausted:
             _LOG.warning("identity recovery stopped after repeated failures")
             return
-        self._schedule_identity_retry()
+        self._schedule_identity_retry(mode)
 
     def _retry_identity_keys(self, generation: int) -> None:
         with self._lock:
-            if self._closed or generation != self._retry_generation:
+            if self._closed or generation != self._retry_generation or self._retry_mode is None:
                 return
-            self._retry_scheduled = False
+            mode = self._retry_mode
+            self._retry_mode = None
         if not self._run_lock.acquire(blocking=False):
-            self._schedule_identity_retry()
+            self._schedule_identity_retry(mode, previous_generation=generation)
             return
         try:
             identity = self._current_machine_identity()
             if self._identity_unreadable(identity):
-                self._schedule_identity_retry()
+                self._schedule_identity_retry(mode)
                 return
             owner = self._owner()
             if owner is None:
@@ -516,31 +538,30 @@ class ServingRecovery:
                 _LOG.info("device record belongs to another owner; re-provisioning")
                 device = None
             if device is None:
-                if not self._retry_current(generation):
+                if mode == "existing-device" or not self._retry_current(generation):
                     return
                 state = self._journal_reader(self._operations.root)
                 records = () if state is None else tuple(state.snapshot.records)
-                device = self._provision(owner, records, identity)
+                device, _ = self._provision_with_error(owner, records, identity)
                 if device is None:
-                    self._retry_failed_step()
+                    self._retry_failed_step(mode)
                     return
                 if not self._retry_current(generation) or self._owner() != owner:
                     _LOG.info("owner changed during identity retry provisioning; stopping")
                     return
+                mode = "full"
+            elif mode == "startup-provisioning":
+                mode = "existing-device"
             if not self._retry_current(generation):
                 return
-            encryption_ready = self._ensure_encryption_key(owner, device, identity)
+            encryption_ready = self._ensure_encryption_key(owner, device, identity, retry_mode=mode)
             if not self._retry_current(generation):
                 return
-            user_key = self._ensure_user_key(owner, device, identity)
-            user_key_code = user_key.get("code") if isinstance(user_key, dict) else None
-            user_key_retryable = (
-                isinstance(user_key, dict)
-                and user_key.get("state") == "unavailable"
-                and user_key_code in _RETRYABLE_KEY_CODES
-            )
-            if not encryption_ready or user_key is None or user_key_retryable:
-                self._retry_failed_step()
+            user_key = self._ensure_user_key(owner, device, identity, existing_only=mode == "existing-device")
+            retry_codes = _RETRYABLE_KEY_CODES if mode == "full" else (ipc_errors.USER_KEY_QUARANTINED,)
+            if (not encryption_ready or user_key is None
+                    or (user_key["state"] == "unavailable" and user_key.get("code") in retry_codes)):
+                self._retry_failed_step(mode)
                 return
             state = self._journal_reader(self._operations.root)
             records = () if state is None else tuple(state.snapshot.records)
@@ -562,7 +583,7 @@ class ServingRecovery:
                 self._initialize_fresh(owner)
         except Exception as error:
             _LOG.warning("identity recovery retry failed: %s", type(error).__name__)
-            self._retry_failed_step()
+            self._retry_failed_step(mode)
             return
         finally:
             self._run_lock.release()
@@ -575,41 +596,27 @@ class ServingRecovery:
         with self._lock:
             return not self._closed and generation == self._retry_generation
 
-    def _ensure_encryption_key(
-        self, owner: str, device: Any, identity: MachineIdentity | None = None
-    ) -> bool:
-        """Ensure this device's encryption key; never raises and never blocks the pass.
+    @contextmanager
+    def _key_transaction(self, borrow_identity: Callable[[], AbstractContextManager[bool]] | None) -> Iterator[None]:
+        with borrow_identity() if borrow_identity is not None else nullcontext(False) as held:
+            with nullcontext() if held else IdentityTransactionLock.acquire(self._home, timeout=_KEY_LOCK_SECONDS):
+                yield
 
-        The step runs under the home's identity transaction lock, so a
-        concurrent login or relogin cannot swap ``settings.json`` and
-        ``device.json`` mid-read.  When this process already holds the lock,
-        as ``daemon run`` does until it is ready to serve, the step runs under
-        that lock at once: the lock is not re-entrant inside one process, so
-        taking it again could only time out.  Otherwise it is taken with the
-        same bounded wait as the signing-key step and skipped on busy.
-        """
+    def _ensure_encryption_key(
+        self, owner: str, device: Any, identity: MachineIdentity | None = None, *,
+        retry_mode: _IdentityRetryMode = "full",
+        borrow_identity: Callable[[], AbstractContextManager[bool]] | None = None,
+    ) -> bool:
+        """Ensure this device's encryption key, isolating failures from device recovery."""
 
         if self._encryption_key is None or device is None:
             return True
         current_identity = identity if identity is not None else self._current_machine_identity()
         if self._identity_unreadable(current_identity):
-            self._schedule_identity_retry()
+            self._schedule_identity_retry(retry_mode)
             return False
         try:
-            held_here = IdentityTransactionLock.is_held_in_process(self._home)
-            transaction = (
-                nullcontext()
-                if held_here
-                else IdentityTransactionLock.acquire(self._home, timeout=_KEY_LOCK_SECONDS)
-            )
-        except IdentityTransactionBusy:
-            _LOG.info("encryption key skipped: the identity transaction is busy")
-            return False
-        except Exception as error:
-            _LOG.warning("encryption key was not ensured: %s", type(error).__name__)
-            return False
-        with transaction:
-            try:
+            with self._key_transaction(borrow_identity):
                 if self._owner() != owner:
                     _LOG.info("owner changed before the encryption key; skipping")
                     return True
@@ -617,44 +624,49 @@ class ServingRecovery:
                     self._home, Path(self._operations.root).parent, current_identity
                 )
                 return isinstance(result, dict)
-            except Exception as error:
-                _LOG.warning("encryption key was not ensured: %s", type(error).__name__)
-                return False
+        except IdentityTransactionBusy:
+            _LOG.info("encryption key skipped: the identity transaction is busy")
+        except Exception as error:
+            _LOG.warning("encryption key was not ensured: %s", type(error).__name__)
+        return False
 
     def _ensure_user_key(
-        self, owner: str, device: Any, identity: MachineIdentity | None = None
+        self, owner: str, device: Any, identity: MachineIdentity | None = None, *,
+        existing_only: bool = False, borrow_identity: Callable[[], AbstractContextManager[bool]] | None = None,
     ) -> dict[str, Any] | None:
         current_identity = identity if identity is not None else self._current_machine_identity()
         if self._identity_unreadable(current_identity):
-            self._schedule_identity_retry()
+            self._schedule_identity_retry("existing-device" if existing_only else "full")
             return None
+        answer: dict[str, Any] | None = None
         try:
-            transaction = IdentityTransactionLock.acquire(
-                self._home, timeout=_KEY_LOCK_SECONDS
-            )
+            with self._key_transaction(borrow_identity):
+                if self._owner() != owner:
+                    _LOG.info("owner changed before the user key; skipping")
+                    return None
+                state_dir = Path(self._operations.root).parent
+                if existing_only:
+                    device = self._device_reader(self._home)
+                    if device is None or getattr(device, "owner", None) != owner:
+                        return None
+                    result = ensure_login_user_key(self._home, state_dir, owner, device, current_identity,
+                                                   existing_only=True)
+                else:
+                    result = self._user_key(self._home, state_dir, owner, device, current_identity)
+                if isinstance(result, dict) and isinstance(result.get("state"), str):
+                    _LOG.info("user key state: %s", result["state"])
+                    answer = {"state": result["state"], "code": result.get("code")}
         except IdentityTransactionBusy:
             _LOG.info("user key skipped: the identity transaction is busy")
-            return None
         except Exception as error:
             _LOG.warning("user key was not ensured: %s", type(error).__name__)
-            return None
-        try:
-            if self._owner() != owner:
-                _LOG.info("owner changed before the user key; skipping")
-                return None
-            state_dir = Path(self._operations.root).parent
-            result = self._user_key(
-                self._home, state_dir, owner, device, current_identity
-            )
-            _LOG.info("user key state: %s", result.get("state"))
-            if isinstance(result, dict) and isinstance(result.get("state"), str):
-                return {"state": result["state"], "code": result.get("code")}
-            return None
-        except Exception as error:
-            _LOG.warning("user key was not ensured: %s", type(error).__name__)
-            return None
-        finally:
-            transaction.close()
+            answer = None
+        if answer is not None and answer["state"] != "unavailable" and self.user_key_ready is not None:
+            try:
+                self.user_key_ready()
+            except Exception as error:
+                _LOG.warning("user key hand-over was not requested: %s", type(error).__name__)
+        return answer
 
     def _complete(self, record: OperationRecord, owner: str) -> None:
         try:
@@ -683,26 +695,18 @@ class ServingRecovery:
         else:
             _LOG.warning("fresh initialize receipt stayed %s", record.state)
 
-    def _provision(
-        self,
-        owner: str,
-        records: tuple[OperationRecord, ...],
-        identity: MachineIdentity | None = None,
-    ) -> Any | None:
-        device, _code = self._provision_with_error(owner, records, identity)
-        return device
-
     def _provision_with_error(
         self,
         owner: str,
         records: tuple[OperationRecord, ...],
-        identity: MachineIdentity | None = None,
+        identity: MachineIdentity,
+        *,
+        retry_mode: _IdentityRetryMode = "full",
     ) -> tuple[Any | None, str | None]:
         surface = self._recovery_surface(owner)
         context = self._context(surface, owner)
-        current_identity = identity if identity is not None else self._current_machine_identity()
-        if self._identity_unreadable(current_identity):
-            self._schedule_identity_retry()
+        if self._identity_unreadable(identity):
+            self._schedule_identity_retry(retry_mode)
             return None, DEVICE_ENSURE_FAILED
         failures = sum(
             1
