@@ -274,6 +274,13 @@ def test_proxy_methods_require_admission_in_both_phases() -> None:
         "pac.graph.close",
         "pac.actor.stop",
         "pac.gc.preview",
+        "userKey.sign",
+        "userKey.status",
+        "userKey.rotate",
+        "userKey.revoke",
+        "userKey.renew",
+        "user.profile.get",
+        "user.profile.set",
     ],
 )
 def test_ownerless_wire_refuses_registered_serving_methods(tmp_path, monkeypatch, method):

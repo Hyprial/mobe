@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import time
+from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -141,15 +142,15 @@ class _WiringServicesMixin:
 
         return inspect_snapshot(snapshot)
 
-    def _ipc_user_key_preauthorize(
-        self, method: str, params: Any, *, trusted_message_origin: str | None = None
+    def preauthorize_user_key(
+        self, method: str, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
     ) -> None:
         from mobe.core.app.user_key.ipc import preauthorize
 
         preauthorize(method, self, params, trusted_message_origin=trusted_message_origin)
 
-    def _ipc_user_key_handle(
-        self, method: str, params: Any, *, trusted_message_origin: str | None = None
+    def dispatch_user_key(
+        self, method: str, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
     ) -> Any:
         from mobe.core.app.user_key.ipc import handle
 
@@ -160,7 +161,7 @@ class _WiringServicesMixin:
 
         return signer_for(self)
 
-    def _ipc_user_profile(self, params, origin):
+    def owner_user_profile(self, params: Mapping[str, Any], origin: str | None) -> Any:
         from mobe.core.app.composition.cell_delivery.profile import owner_profile
         from mobe.kernel import ipc_errors
 
