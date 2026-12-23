@@ -1,1 +1,1 @@
-- `mobe init --no-service` 不再自动注册新的用户服务，已有服务仍负责启动 daemon（#2185）。
+- `mobe init --no-service` 不再自动注册新的用户服务，已有服务仍负责启动 daemon（#2216）。
