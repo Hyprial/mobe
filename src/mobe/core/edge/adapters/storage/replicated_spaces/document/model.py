@@ -242,6 +242,7 @@ class _AbandonedJoin:
     owner: _SpaceStateOwner | None
     registry: Any
     deadline: float
+    preserve_store: bool = False
     done: threading.Event = field(default_factory=threading.Event)
     retired: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)

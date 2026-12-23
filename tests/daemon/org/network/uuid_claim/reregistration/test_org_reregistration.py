@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from functools import partial
+import shutil
 from threading import Event, RLock, Thread
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ from tests.daemon.identity.org_registry.support import (
     make_registry_claim_port,
     seed_bound_home,
 )
+from tests.daemon.orgfs.batch_commit.support import open_runtime
 
 from ..support import OTHER_UID, UID, FakeOrgRegistryBackend, IsolatedOrgApp, canonical_uuid4
 from tests.daemon.orgfs.runtime_state.support import pending_reclaims
@@ -374,6 +376,43 @@ def test_login_recovers_the_same_default_after_refused_directory_is_repaired(hom
     assert home.registry.types() == expected
     assert home.marker(personal) is True
     assert set(root.iterdir()) == before
+
+
+@pytest.mark.parametrize("remove", ["space.json", "meta.delta"])
+def test_purging_a_foreign_catalog_leftover_unblocks_default_creation_and_blob_reclaim(home, monkeypatch, tmp_path, remove):
+    app = home.app
+    foreign_state = tmp_path / "foreign"
+    foreign = open_runtime(foreign_state, author=canonical_user_uri(OTHER_UID))
+    try:
+        sid = foreign.facade.create_space("foreign space").space_id
+    finally:
+        foreign.close()
+    cleanup = home.fs.create_space("cleanup").space_id
+    digest = home.fs.write_bytes(cleanup, "unused.bin", b"unused bytes").blob_hash
+    app._runtime.close()
+    catalog = app.state_dir / "orgfs" / "spaces" / sid
+    shutil.copytree(foreign_state / "orgfs" / "spaces" / sid, catalog)
+    (catalog / remove).unlink()
+    _restart_with_unreadable_space(app, monkeypatch, None)
+    runtime = app._orgfs_runtime = app._runtime
+    monkeypatch.setattr(app.org_request_admission, "set_policy", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app.org_request_admission, "address", lambda _: {"address": None})
+
+    with pytest.raises(DaemonRequestError) as blocked:
+        home.lifecycle.discover()
+    assert blocked.value.code == "ORG_STORAGE_UNAVAILABLE"
+    assert home.registry.types() == {}
+    assert runtime.purge_space(cleanup)["purged"]
+    assert runtime.blobs.contains(digest)
+    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert runtime.purge_space(sid)["purged"]
+    assert not runtime.blobs.contains(digest)
+    assert runtime.blobs.reclaim_candidates() == ()
+
+    home.lifecycle.discover()
+    assert list(home.registry.types().values()) == ["personal"]
+    assert "mobe log --event orgfs.space" in str(blocked.value)
+    assert "mobe org fs purge run <uuid>" in str(blocked.value)
 
 
 def test_login_stays_blocked_when_a_refused_default_is_moved_during_reclamation(home, monkeypatch):

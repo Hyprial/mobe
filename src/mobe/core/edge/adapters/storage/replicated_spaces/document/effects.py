@@ -651,7 +651,7 @@ class FacadeEffects:
             if registry is not None:
                 abandon.registry = None
                 try:
-                    registry.store.close()
+                    self._close_unloaded_store(registry.store)
                 except Exception:
                     pass
             with self._lock:
@@ -664,7 +664,7 @@ class FacadeEffects:
                     and abandon.space_id not in self._beginning_joins
                 )
             if can_discard:
-                if self._store_discard is not None:
+                if not abandon.preserve_store and self._store_discard is not None:
                     try:
                         self._store_discard(abandon.space_id)
                         abandon.discarded = True
