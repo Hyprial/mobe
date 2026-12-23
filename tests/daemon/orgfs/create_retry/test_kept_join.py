@@ -379,6 +379,7 @@ def test_member_departure_cleans_kept_markers(tmp_path, monkeypatch, interrupted
         owner.fs.update_space_meta(sid, {"aclSpaceId": acl})
         for space_id in (sid, acl):
             owner.fs.invite(space_id, member.author, "rw")
+            owner.sync(space_id)
             member.fs.join(space_id)
         markers = [member.spaces_root / f".join-kept-{space_id}" for space_id in (sid, acl)]
         for marker in markers:

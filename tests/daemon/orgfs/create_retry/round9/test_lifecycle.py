@@ -253,6 +253,7 @@ def test_departure_replays_with_ownerless_acl(tmp_path, monkeypatch, layout, pen
         owner.fs.update_space_meta(sid, {"aclSpaceId": acl})
         for space_id in (sid, acl):
             owner.fs.invite(space_id, member.author, "rw")
+            owner.sync(space_id)
             member.fs.join(space_id)
         owner.close()
         member.fs.write_text(acl, "local.md", "only local ACL content")
