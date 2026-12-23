@@ -310,6 +310,9 @@ def test_exited_child_can_receive_readiness_before_reader_eof(captured_readiness
         output = iter(("startup message", ready))
 
     class ReaderInFlight:
+        def qsize(self) -> int:
+            return 0
+
         def get(self, *, timeout: float):
             assert timeout > 0
             clock.sleep(min(timeout, 0.9))
@@ -389,6 +392,9 @@ def test_exited_child_drain_is_bounded_without_eof(
             return 9
 
     class OpenPipe:
+        def qsize(self) -> int:
+            return 0
+
         def get(self, *, timeout: float):
             assert 0 < timeout <= min(remaining, 2.0) + 1e-8
             clock.sleep(min(timeout, 0.01) if keeps_writing else timeout)

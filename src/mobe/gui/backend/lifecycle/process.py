@@ -235,8 +235,7 @@ def _exited_output(
         if item is _EOF:
             return
         yield item
-    pending = lines.qsize() if hasattr(lines, "qsize") else 0
-    for _ in range(pending):
+    for _ in range(lines.qsize()):
         try:
             item = lines.get(timeout=0)
         except queue.Empty:
