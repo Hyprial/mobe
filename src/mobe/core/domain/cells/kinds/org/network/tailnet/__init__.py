@@ -17,11 +17,9 @@
 #   ACL-resume paths route through TailnetPort.join with root or inherited
 #   sub-space bindings while preserving join budgets, durable token consume
 #   ordering, and attach-backed peer mapping + redial.
-# - 2026-12-13, tailnet-module-unification slice 3: retired _detach_tailnet,
-#   RemovalJournal, and forwarding.membership.revoke; local org leave uses
-#   TailnetLeavePort and member/device removal uses explicit callback-free
-#   TailnetRevokePort stages (prepare_revoke -> OrgFS -> commit_revoke ->
-#   owner cell projection -> mark_revoke_projected).
+# - Local org leave uses TailnetLeavePort. RemovalJournalPort tracks removal
+#   across OrgFS changes, device revocation through TailnetRevokePort, and
+#   owner cell projection. Recovery resumes the same operation.
 # - 2026-12-13, tailnet-module-unification slice 4: retired _tailnet_raw_call
 #   and _tailnet_call; deletion, authority, binding, and policy route through
 #   TailnetStatusPort, TailnetLeavePort, and TailnetDestroyPort.

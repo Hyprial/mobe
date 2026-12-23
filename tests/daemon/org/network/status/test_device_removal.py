@@ -38,7 +38,8 @@ def assert_member(runtime, home, present=True):
 
 
 @pytest.mark.parametrize('shape', [
-    'missing', 'null', 'empty', 'normal', 'owner', 'deviceId', 'state', 'revision', 'role', 'authorityDeviceId',
+    'missing', 'null', 'empty', 'normal', 'owner', 'deviceId', 'state', 'unknown-state',
+    'revision', 'role', 'authorityDeviceId',
 ])
 def test_removal_requires_a_complete_membership_read(runtime, home, shape):
     from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
@@ -62,7 +63,11 @@ def test_removal_requires_a_complete_membership_read(runtime, home, shape):
                 row.pop('authorityDeviceIds', None)
                 del row[shape]
             elif shape != 'normal':
-                del next(m for m in row['members'] if m['deviceId'] == 'b1')[shape]
+                target = next(m for m in row['members'] if m['deviceId'] == 'b1')
+                if shape == 'unknown-state':
+                    target['state'] = 'unknown'
+                else:
+                    del target[shape]
         return result
 
     service = _service(runtime, home, membership_request=read)

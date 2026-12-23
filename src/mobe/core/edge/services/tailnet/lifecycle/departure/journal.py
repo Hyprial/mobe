@@ -127,7 +127,10 @@ def _table(
         or table.role not in ("authority", "member")
         or not table.authority_device_id
         or not table.members_available
-        or any(not (member.owner and member.device_id and member.state) for member in table.members)
+        or any(
+            not member.owner or not member.device_id or member.state not in ("active", "tombstone")
+            for member in table.members
+        )
     ):
         raise ForwardingSidecarError("Incomplete membership roster.", code="INVALID_STATUS")
     return {**table.to_dict(), "authorityDeviceIds": table.authority_device_ids}
