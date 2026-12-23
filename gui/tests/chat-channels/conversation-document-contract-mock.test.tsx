@@ -86,7 +86,7 @@ it('the preview shows the worker conversation from conversations.history and swi
   expect(await within(secondList).findByText('演示消息，请确认收到。')).toBeVisible();
   expect(within(secondList).queryByText('hello')).not.toBeInTheDocument();
 
-  const composer = screen.getByRole('textbox', { name: '发消息' });
+  const composer = await screen.findByRole('textbox', { name: '发消息' });
   await user.type(composer, 'browser hello');
   await user.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() => expect(composer).toHaveValue(''));

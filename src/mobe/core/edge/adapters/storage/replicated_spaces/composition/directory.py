@@ -696,8 +696,8 @@ class RuntimeDirectory:
         prefix = f"{KeySpace().prefix}/liveliness/actor/"
         if not sample.key.startswith(prefix):
             return None
-        peer = KeySpace().decode_identity(sample.key[len(prefix) :])
-        return peer if RuntimeDirectory._is_host_peer(peer) else None
+        peer = KeySpace().announced_identity(sample.key[len(prefix) :])
+        return peer if peer is not None and RuntimeDirectory._is_host_peer(peer) else None
 
     @staticmethod
     def _is_host_peer(peer: str) -> bool:

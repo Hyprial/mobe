@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.kernel import DaemonRequestError
+from mobe.core.edge.api.request_catalog.agent.destroy import examples as destroy_examples
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.identity.agents.home.roots.lifecycle.support import (
     _application,
     _isolated_environment as _isolated_environment,
@@ -170,3 +171,21 @@ def test_other_origins_and_undeclared_identity_cannot_preview(app, origin, ident
         app.handle('agent.destroy.preview', {'name': 'worker', **identity}, _trusted_message_origin=origin)
     assert refused.value.code == code
     assert app.agents.get('worker') is not None
+
+
+@pytest.mark.parametrize("name", ["agent.destroy.preview", "agent.destroy"])
+def test_destroy_declares_the_routine_and_address_refusals(name: str) -> None:
+    """A deletion that cannot read its scheduled tasks, or whose target no longer resolves, is declared."""
+    spec = METHOD_REGISTRY.get(name).spec
+    declared = {error.code for error in spec.errors}
+    assert {
+        ipc_errors.ROUTINE_UNAVAILABLE,
+        ipc_errors.AGENT_EXISTS,
+        ipc_errors.TARGET_UNRESOLVED,
+    } <= declared
+    examples = next(item for item in destroy_examples.EXAMPLES if item.method == name)
+    unavailable = next(
+        case for case in examples.cases
+        if case.error is not None and case.error.code == ipc_errors.ROUTINE_UNAVAILABLE
+    )
+    assert unavailable.kind == "domain-error" and unavailable.error.data is None

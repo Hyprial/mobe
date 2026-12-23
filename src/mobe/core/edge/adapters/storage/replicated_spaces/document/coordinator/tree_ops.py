@@ -240,11 +240,13 @@ class StateTreeOps:
         self._refresh_members(space)
         self._refresh_versions(space, list(space.nodes))
 
-    @staticmethod
-    def _bound_index(space: _Space, registry: DocRegistry) -> NodeIndex:
+    def _bound_index(self, space: _Space, registry: DocRegistry) -> NodeIndex:
+        """Bind the index and cache whether this directory has a stored root row."""
+
         index = registry.doc_index
         if index is None or index.nodes is not space.nodes:
             index = NodeIndex(space.nodes)
+            index.committed_root = self._has_committed_tree_root(space)
             registry.doc_index = index
         return index
 

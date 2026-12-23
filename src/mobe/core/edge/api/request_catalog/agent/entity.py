@@ -339,7 +339,14 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
             ),
         },
         "activityHints": _ACTIVITY_HINTS,
-        "status": {"type": "string", "minLength": 1},
+        "status": {
+            "type": "string",
+            "minLength": 1,
+            "description": (
+                "online or offline for presence; deleting while a confirmed "
+                "deletion is in progress, which clients show ahead of runState."
+            ),
+        },
         "harness": {"type": ["string", "null"]},
         "runtime": {"type": ["string", "null"]},
         "sessionId": {"type": ["string", "null"]},

@@ -43,10 +43,12 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import QueryRefused
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 
 EMPTY_VECTOR = b"\x00"
 
@@ -321,6 +323,65 @@ class SpaceSyncHost:
         if space is None:
             return False
         return author in space.removed_members and author not in space.members
+
+    def _blob_projection(self) -> tuple[_Space, DocRegistry] | None:
+        """Find the loaded space and usable registry under the facade lock."""
+
+        facade, space_id = self._facade, self.space_id
+        space = facade._spaces.get(space_id)
+        registry = facade._registries.get(space_id)
+        if (
+            space is None or registry is None or registry.broken or registry.suspect
+            or space_id in facade._joining
+            or space_id in facade._beginning_joins
+            or space_id in facade._detached_spaces
+            or space_id in facade._refused_spaces
+        ):
+            return None
+        return space, registry
+
+    def blob_node_snapshot(self, digest: str, *, allow_cached_hit: bool = False) -> tuple[bool, object]:
+        """Read node membership without waiting. Only an indexed hit may skip the space lock."""
+
+        facade, space_id = self._facade, self.space_id
+        if not facade._lock.acquire(blocking=False):
+            raise QueryRefused("busy", "the space's nodes are busy")
+        try:
+            lock = facade._space_locks.get(space_id)
+            if allow_cached_hit and lock is not None:
+                projection = self._blob_projection()
+                if projection is not None:
+                    space, registry = projection
+                    index = registry.doc_index
+                    if (
+                        index is not None and index.nodes is space.nodes and index.committed_root
+                        and index.has_blob(digest) and index is registry.doc_index
+                        and not registry.broken and not registry.suspect
+                    ):
+                        return True, registry.vectors
+        finally:
+            facade._lock.release()
+        if lock is None:
+            raise QueryRefused("unavailable", "the space's nodes are unavailable")
+        if not lock.acquire(blocking=False):
+            raise QueryRefused("busy", "the space's nodes are busy")
+        try:
+            if not facade._lock.acquire(blocking=False):
+                raise QueryRefused("busy", "the space's nodes are busy")
+            try:
+                projection = (
+                    self._blob_projection() if facade._space_locks.get(space_id) is lock else None
+                )
+            finally:
+                facade._lock.release()
+            if projection is None:
+                raise QueryRefused("unavailable", "the space's nodes are unavailable")
+            space, registry = projection
+            if not facade._has_committed_tree_root(space):
+                raise QueryRefused("unavailable", "the space's nodes are unavailable")
+            return facade._bound_index(space, registry).has_blob(digest), registry.vectors
+        finally:
+            lock.release()
 
     def supplier_allowed(self, node: str) -> bool:
         return bool(self._node_gate(node))

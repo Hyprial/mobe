@@ -13,6 +13,7 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.kernel import DaemonRequestError
 from tests.support.application_port import FakeRoutinePort
+from tests.support.application_port.service_connect import FakeServiceConnectPort
 
 
 CASES = [
@@ -23,14 +24,14 @@ CASES = [
 ]
 
 
-class _ServiceApp:
+class _ServiceApp(FakeServiceConnectPort):
     def __init__(self):
         self.manager = ServiceManager.__new__(ServiceManager)
         self.manager._admission_closed = threading.Event()
         self.manager._closed = False
         self.manager._lock = threading.RLock()
 
-    def _handle_service_connect(self, method, params):
+    def dispatch_service_connect(self, method, params):
         return self.manager.handle(method, params)
 
 

@@ -133,3 +133,23 @@ def test_agent_list_json_carries_the_fields_unchanged(monkeypatch) -> None:
     result = _invoke("list", "--json")
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == answer
+
+
+def test_deleting_label_preserves_json(monkeypatch) -> None:
+    """A row whose status is ``deleting`` shows 正在删除 ahead of its run state."""
+    deleting = {
+        **_row("worker", display="reviewer"),
+        "status": "deleting",
+        "runState": {"state": "running", "reason": "observed", "baseState": "running"},
+    }
+    answer = {"ok": True, "agents": [deleting], "agentsWithoutRoutine": []}
+    _install(monkeypatch, answer)
+    result = _invoke("list")
+    assert result.exit_code == 0, result.output
+    assert "status:      正在删除" in result.output
+    assert "deleting" not in result.output
+    assert result.output.index("正在删除") < result.output.index("runState:")
+
+    result = _invoke("list", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == answer
