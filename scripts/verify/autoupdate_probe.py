@@ -631,8 +631,9 @@ def _collect_failure_diagnostics(state_dir: Path) -> dict[str, Any]:
 
 
 def _make_fresh_mobe_home(case_id: str) -> Path:
-    short = "sys" if "systemd" in case_id else "uns"
-    return Path(tempfile.gettempdir()).resolve() / f"mp-{short}-{secrets.token_hex(3)}"
+    if "systemd" in case_id:
+        return Path.home().resolve() / f".mp-sys-{secrets.token_hex(3)}"
+    return Path(tempfile.gettempdir()).resolve() / f"mp-uns-{secrets.token_hex(3)}"
 
 
 def _extract_daemon_info(payload: dict[str, Any] | None) -> dict[str, Any]:
