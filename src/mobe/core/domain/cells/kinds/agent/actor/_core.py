@@ -6,7 +6,7 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import AcquireAgentRuntimeLa
 from mobe.kernel import DECLARED_HARNESSES, member_actor_registry_key
 from mobe.kernel import ActorSpec
 from mobe.kernel import AdmissionResult, ipc_errors
-from mobe.core.domain.cells.kinds.agent.registry._base import Agent
+from mobe.core.domain.cells.kinds.agent.registry._base import Agent, DestroyPlan
 from mobe.core.domain.cells.kinds.agent.state.read_port import AgentActivityHints
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentBindingProjection
 from mobe.core.runtime.agent.home.config import AgentConfig
@@ -659,6 +659,9 @@ class AgentActor(_AgentReadQueriesMixin):
             ),
         )
         return port_admission
+
+    def read_destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
+        return self._projection.destroy_plans()
 
     def read_agent(self, name: str) -> AgentProjection | None:
         return self._projection.read_agent(name)

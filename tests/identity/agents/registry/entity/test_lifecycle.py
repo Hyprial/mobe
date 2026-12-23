@@ -296,6 +296,86 @@ def test_default_routine_compensation_joins_accepted_destroy_after_home_timeout(
         release_cleanup.set()
 
 
+@pytest.mark.parametrize("reject_retirement", [False, True], ids=["no-refs", "rollback"])
+def test_plan_atomic_even_without_refs(tmp_path: Path, reject_retirement: bool) -> None:
+    from dataclasses import replace
+
+    from mobe.core.app.composition import DomainCommandError
+    from mobe.core.domain.cells.kinds.agent.interface import DestroyPlan
+
+    with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+        db.execute(OLD_TABLE)
+    app = application(tmp_path)
+    agent = app.agents.create("foo")
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, ("reg-1",), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        if reject_retirement:
+            app.agents.record_session_ref(agent.actor, agent.entity_token, "historical")
+            with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+                db.execute(
+                    "CREATE TRIGGER reject_historical_ref BEFORE INSERT ON retired_session_refs "
+                    "WHEN NEW.session_ref = 'historical' BEGIN "
+                    "SELECT RAISE(ABORT, 'injected retirement write failure'); END"
+                )
+            with pytest.raises(DomainCommandError, match="injected retirement write failure"):
+                app.agents.save_destroy_plan(plan, ("current",), reservation_token=reservation.reservation_token)
+            assert app.agents.list_destroy_plans() == ()
+            assert not app.agents.is_session_ref_retired(agent.actor, "current")
+            with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+                assert db.execute("SELECT COUNT(*) FROM agent_destroy_plans").fetchone() == (0,)
+                assert db.execute("SELECT COUNT(*) FROM retired_session_refs").fetchone() == (0,)
+                db.execute("DROP TRIGGER reject_historical_ref")
+        app.agents.save_destroy_plan(
+            plan, ("current",) if reject_retirement else (), reservation_token=reservation.reservation_token
+        )
+        assert app.agents.list_destroy_plans() == ((plan, agent),)
+        if reject_retirement:
+            assert app.agents.is_session_ref_retired(agent.actor, "historical")
+            assert app.agents.is_session_ref_retired(agent.actor, "current")
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    app._close()
+    app._close_home_lease()
+
+    restarted = application(tmp_path)
+    assert restarted.agents.find_destroy_plan(agent.agent_id) == (plan, agent)
+    restarted.agents.record_destroy_step(plan, step="2", last_error="interrupted")
+    with pytest.raises(DomainCommandError, match="changed"):
+        restarted.agents.remove_destroy_plan(plan)
+    current = replace(plan, step="2", last_error="interrupted")
+    assert restarted.agents.find_destroy_plan(agent.agent_id) == (current, agent)
+    restarted.agents.remove_destroy_plan(current)
+    assert restarted.agents.list_destroy_plans() == ()
+
+
+def test_bad_destroy_plan_does_not_block_other_agents(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from mobe.core.domain.cells.kinds.agent.interface import DestroyPlan
+
+    first = application(tmp_path)
+    other = first.agents.create("other")
+    first._close()
+    first._close_home_lease()
+    with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+        db.execute(
+            "INSERT INTO agent_destroy_plans VALUES (?, ?, ?, ?, ?, ?)",
+            (other.agent_id, "f" * 32, "foo", "[]", "1", None),
+        )
+
+    app = application(tmp_path)
+    assert app.agents.list_destroy_plans() == ()
+    assert app.agents.require("other") == other
+    agent = app.agents.create("foo")
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, (), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        app.agents.save_destroy_plan(plan, (), reservation_token=reservation.reservation_token)
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    assert app.agents.find_destroy_plan("foo") == (plan, agent)
+    assert sum("invalid destroy plan" in item.message for item in caplog.records) == 1
+
+
 def test_exact_agent_destroy_settlement_recovers_revoked_home_after_restart(
     tmp_path: Path,
 ) -> None:

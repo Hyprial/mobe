@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mobe.core.domain.cells.kinds.agent.registry._base import Agent
+from mobe.core.domain.cells.kinds.agent.registry._base import Agent, DestroyPlan
 from mobe.core.domain.cells.kinds.agent.state.liveness import AgentBinding
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentBindingProjection
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentBlockProjection
@@ -115,6 +115,7 @@ class _AgentProjectionState:
         self._lock = threading.Lock()
         self._version = 0
         self._agents: dict[str, AgentProjection] = {}
+        self._destroy_plans: tuple[tuple[DestroyPlan, Agent], ...] = ()
         self._agent_uris: dict[str, str] = {}
         self._bindings: dict[str, AgentBindingProjection] = {}
         self._binding_revisions: dict[str, int] = {}
@@ -139,6 +140,7 @@ class _AgentProjectionState:
         agents: tuple[AgentProjection, ...],
         bindings: tuple[AgentBindingProjection, ...],
         binding_revisions: dict[str, int],
+        destroy_plans: tuple[tuple[DestroyPlan, Agent], ...],
     ) -> None:
         keyed_agents = {agent.actor: agent for agent in agents}
         agent_uris = {
@@ -156,6 +158,7 @@ class _AgentProjectionState:
                 ^ {(item.actor, item.entity_token) for item in agents}
             )
             self._agents = keyed_agents
+            self._destroy_plans = destroy_plans
             self._agent_uris = agent_uris
             self._bindings = keyed_bindings
             self._binding_revisions = binding_revisions
@@ -192,6 +195,10 @@ class _AgentProjectionState:
 
         agent = self.read_agent(name)
         return name if agent is None else agent.actor
+
+    def destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
+        with self._lock:
+            return self._destroy_plans
 
     def read_agents(self) -> tuple[AgentProjection, ...]:
         with self._lock:
@@ -404,6 +411,10 @@ class _RuntimeLaunchState:
         with self.condition:
             return actor in self.destroying
 
+    def owns_destroy(self, actor: str, token: str) -> bool:
+        with self.condition:
+            return self.destroying.get(actor) == token
+
     def reserve_destroy(self, actor: str) -> str:
         with self.condition:
             if self.closing:
@@ -545,6 +556,7 @@ def _refresh_projection(
             _binding_projection(binding) for binding in liveness.bindings()
         ),
         binding_revisions=liveness.binding_revisions(),
+        destroy_plans=registry.list_destroy_plans(),
     )
 def _publish(sink: object, event: object) -> None:
     publish = getattr(sink, "publish", None)

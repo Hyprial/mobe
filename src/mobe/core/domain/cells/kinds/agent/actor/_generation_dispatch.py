@@ -49,7 +49,10 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import RecordAgentActivityIf
 from mobe.core.domain.cells.kinds.agent.actor.ports import ReleaseAgentCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import ReleaseAgentDestroyReservationCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import ReleaseAgentRuntimeLaunchCommand
-from mobe.core.domain.cells.kinds.agent.actor.ports import ReserveAgentDestroyCommand
+from mobe.core.domain.cells.interface import refuse_user_agent_name, refuse_user_agent_target
+from mobe.core.domain.cells.kinds.agent.actor.ports import (
+    ReplaceAgentDestroyPlanCommand, ReserveAgentDestroyCommand, SaveAgentDestroyPlanCommand,
+)
 from mobe.core.domain.cells.kinds.agent.actor.ports import RecordAgentSessionRefCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import RetireAgentSessionRefsCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import RetireAgentLifecycleReceiptCommand
@@ -66,7 +69,7 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import RenameAgentCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import MarkMainAgentCommand
 from mobe.core.domain.cells.kinds.agent.runtime.context import agent_home_mode
 from mobe.core.domain.cells.kinds.agent.runtime.context import build_agent_runtime_preparation
-from mobe.kernel import ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors
 import sqlite3
 import time
 
@@ -155,6 +158,9 @@ class _GenerationDispatchMixin:
             return
         if isinstance(command, ReleaseAgentDestroyReservationCommand):
             self._release_agent_destroy(command)
+            return
+        if isinstance(command, (SaveAgentDestroyPlanCommand, ReplaceAgentDestroyPlanCommand)):
+            self._mutate_destroy_plan(command)
             return
         if (
             isinstance(command, LifecycleMutationRequest)
@@ -444,6 +450,25 @@ class _GenerationDispatchMixin:
             )
         except ValueError as error:
             self._reject(command, ipc_errors.INVALID_ARGUMENT, str(error))
+    def _mutate_destroy_plan(self, command: SaveAgentDestroyPlanCommand | ReplaceAgentDestroyPlanCommand) -> None:
+        plan = command.plan
+        try:
+            if isinstance(command, SaveAgentDestroyPlanCommand):
+                launches = self.runtime_launches
+                if launches is None or not launches.owns_destroy(plan.name, command.reservation_token):
+                    self._reject(command, ipc_errors.AGENT_LAUNCH_IN_PROGRESS, "Agent destroy reservation does not match")
+                    return
+                refuse_user_agent_name(plan.name)
+                refuse_user_agent_target(self.registry, plan.name, "destroy")
+                self.registry.save_destroy_plan(plan, command.session_refs)
+            else:
+                self.registry.replace_destroy_plan(plan, command.step, command.last_error)
+            self._completed(command, operation="destroy-plan", changed=True, version=self.version.bump(), affected=(plan.name,))
+        except (AgentError, DaemonRequestError) as error:
+            self._reject(command, error.code, str(error))
+        except (sqlite3.Error, ValueError) as error:
+            self._reject(command, ipc_errors.DAEMON_ERROR, f"Agent destroy plan: {error}")
+
     def _schedule_home(self, command: object) -> None:
         lane = self.home_effects
         pending_home = self.pending_home

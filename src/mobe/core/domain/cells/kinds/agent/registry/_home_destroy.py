@@ -11,6 +11,7 @@ from mobe.core.runtime.agent.home.provisioner import WorkspaceSummary
 from contextlib import contextmanager
 import json
 from dataclasses import replace
+from functools import cached_property
 
 from ._base import (
     Agent,
@@ -18,6 +19,7 @@ from ._base import (
     AgentEntityConflict,
     AgentError,
     AgentHomeReservation,
+    DestroyPlan,
     RETIRED_SESSION_REF_RETENTION_MS,
     _LOG,
 )
@@ -25,6 +27,58 @@ from .naming.id_form import stamp_agent_id
 
 
 class _RegistryHomeDestroyMixin:
+    def save_destroy_plan(self, plan: DestroyPlan, session_refs: tuple[str, ...]) -> None:
+        self.retire_session_refs(
+            plan.name, plan.entity_token, session_refs, reason="agent-destroyed",
+            destroy_attempt=f"plan:{plan.agent_id}", _plan=plan,
+        )
+
+    def list_destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
+        with self._lock:
+            plans = []
+            for row in self._db.execute("SELECT * FROM agent_destroy_plans ORDER BY name"):
+                try:
+                    plans.append(self._destroy_plan_pair(row))
+                except (AgentError, TypeError, ValueError):
+                    if row["agent_id"] not in self._logged_invalid_destroy_plans:
+                        self._logged_invalid_destroy_plans.add(row["agent_id"])
+                        _LOG.warning("Ignoring invalid destroy plan for Agent %r", row["name"])
+            return tuple(plans)
+
+    @cached_property
+    def _logged_invalid_destroy_plans(self) -> set[str]:
+        return set()
+
+    def _destroy_plan_pair(self, row) -> tuple[DestroyPlan, Agent]:
+        ids = json.loads(row["registration_ids"])
+        if not isinstance(ids, list) or not all(isinstance(item, str) and item for item in ids):
+            raise ValueError("invalid destroy plan registration ids")
+        plan = DestroyPlan(row["agent_id"], row["entity_token"], row["name"], tuple(ids), row["step"], row["last_error"])
+        agent = self.get(plan.name)
+        if agent is None:
+            record = self._db.execute(
+                "SELECT payload FROM lifecycle_resources WHERE resource_key = ? AND NOT active",
+                (f"agent-record:{plan.name}",),
+            ).fetchone()
+            if record is not None:
+                agent = Agent.from_json(json.loads(record["payload"]), "destroy plan")
+        if agent is None or agent.is_main or (
+            agent.actor, agent.entity_token, agent._agent_id_or_none(), agent.owner, agent.machine,
+        ) != (plan.name, plan.entity_token, plan.agent_id, self.owner, self.machine):
+            raise AgentDestroySettlementUnknown(f"Agent {plan.name!r} has no matching destroy identity")
+        return plan, agent
+
+    def replace_destroy_plan(self, plan: DestroyPlan, step: str | None, last_error: str | None) -> None:
+        values = (plan.agent_id, plan.entity_token, plan.name, json.dumps(plan.registration_ids), plan.step, plan.last_error)
+        where = " WHERE agent_id=? AND entity_token=? AND name=? AND registration_ids=? AND step=? AND last_error IS ?"
+        with self._lock, self._db:
+            if step is None:
+                updated = self._db.execute("DELETE FROM agent_destroy_plans" + where, values)
+            else:
+                updated = self._db.execute("UPDATE agent_destroy_plans SET step=?, last_error=?" + where, (step, last_error, *values))
+            if not updated.rowcount:
+                raise AgentEntityConflict(f"destroy plan for {plan.name!r} changed")
+
     def retire_session_refs(
         self,
         actor: str,
@@ -34,6 +88,7 @@ class _RegistryHomeDestroyMixin:
         reason: str,
         destroy_attempt: str,
         keep: str | None = None,
+        _plan: DestroyPlan | None = None,
     ) -> int:
         """Fence the exact incarnation's remembered and currently known refs.
 
@@ -50,13 +105,28 @@ class _RegistryHomeDestroyMixin:
             raise AgentError("retired session refs must not be empty")
         retired_at_ms = int(self._clock())
         cutoff = retired_at_ms - RETIRED_SESSION_REF_RETENTION_MS
-        with self._lock, self._db:
+        with self._lock, self._refresh_retired_refs_on_commit(_plan), self._db:
+            if _plan is not None:
+                self._db.execute("BEGIN IMMEDIATE")
             row = self._db.execute(
-                "SELECT uri, entity_token FROM agents WHERE actor = ?", (name,)
+                "SELECT * FROM agents WHERE actor = ?", (name,)
             ).fetchone()
             if row is None or str(row["entity_token"]) != entity_token:
                 raise AgentEntityConflict(
                     f"agent {actor!r} changed while its sessions were retired"
+                )
+            if _plan is not None:
+                agent = self._row_agent(row)
+                if (agent.actor, agent.owner, agent.machine, agent._agent_id_or_none()) != (
+                    _plan.name, self.owner, self.machine, _plan.agent_id,
+                ) or agent.is_main:
+                    raise AgentEntityConflict(f"Agent {actor!r} cannot be planned for deletion")
+                if any(plan.name == name or plan.agent_id == _plan.agent_id for plan, _ in self.list_destroy_plans()):
+                    raise AgentEntityConflict(f"Agent {actor!r} already has a destroy plan")
+                self._db.execute("DELETE FROM agent_destroy_plans WHERE name=? OR agent_id=?", (name, _plan.agent_id))
+                self._db.execute(
+                    "INSERT INTO agent_destroy_plans VALUES (?, ?, ?, ?, ?, ?)",
+                    (_plan.agent_id, entity_token, name, json.dumps(_plan.registration_ids), _plan.step, _plan.last_error),
                 )
             refs.update(
                 str(item["session_ref"])
@@ -96,8 +166,15 @@ class _RegistryHomeDestroyMixin:
             )
             changed = self._db.total_changes - before
             stamp_agent_id(self._db, "retired_session_refs", entity_token)
-            self._refresh_retired_session_refs_locked()
+            if _plan is None:
+                self._refresh_retired_session_refs_locked()
             return changed + released
+
+    @contextmanager
+    def _refresh_retired_refs_on_commit(self, plan: DestroyPlan | None) -> Iterator[None]:
+        yield
+        if plan is not None:
+            self._refresh_retired_session_refs_locked()
 
     def rollback_retired_session_refs(self, destroy_attempt: str) -> tuple[str, ...]:
         """Release what *destroy_attempt* retired; returns the URIs of the Agents affected."""

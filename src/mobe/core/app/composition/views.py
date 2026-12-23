@@ -10,9 +10,13 @@ one, and a batch (``agent.reset``) holds notices until its outermost close.
 from __future__ import annotations
 
 import uuid
+from copy import deepcopy
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
+from mobe.core.domain.cells.kinds.agent.interface import (
+    DestroyPlan, ReplaceAgentDestroyPlanCommand, SaveAgentDestroyPlanCommand,
+)
 from mobe.identity import (
     Agent,
     AgentConfig,
@@ -53,7 +57,7 @@ from mobe.identity import (
     UpdateAgentCommand,
     RenameAgentCommand,
 )
-from mobe.kernel import ipc_errors, member_actor_registry_key
+from mobe.kernel import ipc_errors, is_agent_id_segment, member_actor_registry_key, parse_agent_uri
 from mobe.core.runtime.harness.runtime.ports import (
     HarnessLaunchProjection,
     AgentIdentityProjectionPort,
@@ -629,6 +633,38 @@ class AgentDirectoryFacade:
             ),
             AgentMutationCompleted,
         )
+
+    def save_destroy_plan(
+        self, plan: DestroyPlan, session_refs: tuple[str, ...], *, reservation_token: str,
+    ) -> None:
+        self._domains.call_agent_settled(SaveAgentDestroyPlanCommand(
+            f"agent-command:save-destroy-plan:{uuid.uuid4().hex}", plan, session_refs, reservation_token,
+        ), AgentMutationCompleted)
+
+    def find_destroy_plan(self, key: str) -> tuple[DestroyPlan, Agent] | None:
+        parsed = parse_agent_uri(key)
+        if parsed is not None:
+            if parsed[:2] != (self.owner, self.machine):
+                return None
+            key = parsed[2]
+        by_id = is_agent_id_segment(key)
+        for plan, agent in self._domains.agent.read_destroy_plans():
+            if (key == plan.agent_id if by_id else key in (plan.name, agent.display_name)):
+                return plan, deepcopy(agent)
+        return None
+
+    def list_destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
+        return tuple((plan, deepcopy(agent)) for plan, agent in self._domains.agent.read_destroy_plans())
+
+    def record_destroy_step(self, plan: DestroyPlan, *, step: str, last_error: str | None) -> None:
+        self._domains.call_agent_settled(ReplaceAgentDestroyPlanCommand(
+            f"agent-command:record-destroy-step:{uuid.uuid4().hex}", plan, step, last_error,
+        ), AgentMutationCompleted)
+
+    def remove_destroy_plan(self, plan: DestroyPlan) -> None:
+        self._domains.call_agent_settled(ReplaceAgentDestroyPlanCommand(
+            f"agent-command:remove-destroy-plan:{uuid.uuid4().hex}", plan, None, None,
+        ), AgentMutationCompleted)
 
     def retire_session_refs(
         self,
