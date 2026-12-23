@@ -337,6 +337,21 @@ class HarnessRuntimeActor(
     def collect_orphans(self) -> int:
         return self._orphan_processes.collect_once()
 
+    def cleanup_member_processes(self, timeout: float) -> bool:
+        cleanup = getattr(self._orphan_processes, "final_cleanup", None)
+        if not callable(cleanup):
+            return True
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            complete = bool(cleanup(min(remaining, 0.3)))
+            in_flight = self._io is not None and self._io.in_flight != 0
+            if complete and not in_flight:
+                return True
+            time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+
     def retire_orphan_harness(self, harness_id: str) -> int:
         return self._orphan_processes.retire_harness(harness_id)
 
