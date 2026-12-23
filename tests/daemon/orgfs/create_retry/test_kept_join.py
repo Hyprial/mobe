@@ -1,5 +1,6 @@
 """Joining over preserved local data keeps the tree and its document bodies."""
 
+import errno
 import json
 import os
 from multiprocessing import get_context
@@ -14,7 +15,10 @@ import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
-from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore, has_document_payload
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import document_authors, row_author
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import parse_tree_row
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import (
     DELTA_MAGIC,
     encode_batch,
@@ -136,6 +140,22 @@ def _kill_in_join(root, sid, point):
             os._exit(82)
 
         b.fs.complete_join = stop_before_confirmation
+    if point == "after-marker":
+        complete = b.fs.complete_join
+
+        def stop_after_marker(space_id, *, confirm):
+            def stop():
+                confirm()
+                os._exit(82)
+            return complete(space_id, confirm=stop)
+        b.fs.complete_join = stop_after_marker
+    if point == "after-listing":
+        complete = b.fs.complete_join
+
+        def stop_after_listing(space_id, *, confirm):
+            complete(space_id, confirm=confirm)
+            os._exit(82)
+        b.fs.complete_join = stop_after_listing
     b.runtime._join_sync(sid)
 
 
@@ -180,6 +200,228 @@ def test_startup_opens_join_killed_after_membership_confirmation(tmp_path, joine
     b.open()
     assert b.fs.read_text(sid, "never-synced.md")[0] == "only copy"
     assert not marker.exists()
+
+
+def _sync_never_synced(a, b, sid):
+    a.sync(sid).sync_from(b.node_id)
+    assert a.fs.read_text(sid, "never-synced.md")[0] == "only copy"
+
+
+@pytest.mark.parametrize("point", ["after-marker", "after-listing"])
+def test_killed_join_after_marker_removal_preserves_local_copy(tmp_path, joined, point):
+    a, b, sid = joined
+    a.close()
+    b.fs.write_text(sid, "never-synced.md", "only copy")
+    path = lose_meta(b, sid)
+    exit_at_join_point(tmp_path, sid, point)
+    b.open()
+    assert b.fs.read_text(sid, "never-synced.md")[0] == "only copy"
+    assert not (path / "join.pending").exists()
+    b.fs.join(sid)
+    a.open()
+    eventually(lambda: _sync_never_synced(a, b, sid))
+
+
+def _expect_process_kill(target, args):
+    worker = get_context("spawn").Process(target=target, args=args)
+    worker.start()
+    try:
+        worker.join(20)
+        assert worker.exitcode == 82
+    finally:
+        if worker.is_alive():
+            worker.kill()
+            worker.join(5)
+        worker.close()
+
+
+def _kill_with_only_join_marker(home, sid):
+    path = space_path(home, sid)
+    path.mkdir(parents=True)
+    (path / "join.pending").write_text("{}")
+    os._exit(82)
+
+
+def test_process_kill_with_only_first_join_marker_is_discarded(tmp_path):
+    peers = Peers(tmp_path)
+    try:
+        member = peers.add("node-b", "user:b")
+        sid = str(uuid4())
+        member.close()
+        path = space_path(member.state_dir, sid)
+        _expect_process_kill(_kill_with_only_join_marker, (member.state_dir, sid))
+        assert (path / "join.pending").is_file()
+        assert not (path / "space.json").exists()
+        assert not (path / "docs").exists()
+        member.open()
+        assert not path.exists()
+        assert member.fs.spaces() == ()
+    finally:
+        peers.close()
+
+
+def _kill_after_first_join_pull(root, sid, remove_member=False):
+    sync_from = StateSpaceSync.sync_from
+    peers = Peers(root)
+    owner = peers.add("node-a", "user:a")
+
+    def stop_after_remote_catalog(self, *args, **kwargs):
+        sync_from(self, *args, **kwargs)
+        if remove_member:
+            owner.fs.remove_member(sid, "user:b")
+            sync_from(self, *args, **kwargs)
+        path = space_path(root / "node-b", sid)
+        assert (path / "join.pending").is_file()
+        assert (path / "meta.delta").is_file() or (path / "meta.state").is_file()
+        assert (path / "tree.delta").is_file() or (path / "tree.state").is_file()
+        assert not has_document_payload(path)
+        os._exit(82)
+
+    StateSpaceSync.sync_from = stop_after_remote_catalog
+    member = peers.add("node-b", "user:b")
+    member.runtime._join_sync(sid)
+
+
+def test_process_kill_mid_pull_with_only_remote_rows_is_discarded(tmp_path):
+    peers = Peers(tmp_path)
+    try:
+        owner = peers.add("node-a", "user:a")
+        member = peers.add("node-b", "user:b")
+        sid = owner.fs.create_space("team").space_id
+        owner.fs.invite(sid, member.author, "rw")
+        owner.fs.write_text(sid, "remote.md", "remote only")
+        member.close()
+        path = space_path(member.state_dir, sid)
+        _expect_process_kill(_kill_after_first_join_pull, (tmp_path, sid))
+        assert (path / "join.pending").is_file()
+        member.open()
+        assert not path.exists()
+        assert member.fs.spaces() == ()
+    finally:
+        peers.close()
+
+
+def _refused_with_local_data(peer, sid, before):
+    path = space_path(peer.state_dir, sid)
+    assert sid not in {info.space_id for info in peer.fs.spaces()}
+    with pytest.raises(OrgFsError) as refused:
+        peer.fs.space_meta(sid)
+    assert refused.value.code == "content-pending"
+    assert refused.value.details["reason"] == "kept-join-incomplete"
+    assert "local data was kept" in refused.value.message
+    assert f"mobe org fs space join {sid}" in refused.value.message
+    message = refused.value.message
+    assert message.index("Join again") < message.index("last resort") < message.index("back up")
+    assert message.index("back up") < message.index("delete only the file join.pending")
+    assert snapshot(path) == before
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_interrupted_first_join_with_own_rows_needs_another_join(tmp_path, removed):
+    peers = Peers(tmp_path)
+    try:
+        owner = peers.add("node-a", "user:a")
+        other_device = peers.add("node-c", "user:b")
+        member = peers.add("node-b", "user:b")
+        sid = owner.fs.create_space("team").space_id
+        owner.fs.invite(sid, member.author, "rw")
+        other_device.fs.join(sid)
+        other_device.fs.write_text(sid, "other-device.md", "same user")
+        owner.sync(sid).sync_from(other_device.node_id)
+        assert eventually(lambda: owner.fs.read_text(sid, "other-device.md")[0]) == "same user"
+        other_device.close()
+        owner.close()
+        member.close()
+        path = space_path(member.state_dir, sid)
+        _expect_process_kill(_kill_after_first_join_pull, (tmp_path, sid, removed))
+        assert (path / "join.pending").is_file()
+        before = snapshot(path)
+        member.open()
+        _refused_with_local_data(member, sid, before)
+        owner.open()
+        if removed:
+            with pytest.raises(OrgFsError) as refused:
+                member.fs.join(sid)
+            assert refused.value.code == "not-a-member"
+            assert path.is_dir()
+        else:
+            member.fs.join(sid)
+            assert eventually(lambda: member.fs.read_text(sid, "other-device.md")[0]) == "same user"
+            assert not (path / "join.pending").exists()
+            member.reopen()
+            assert member.fs.read_text(sid, "other-device.md")[0] == "same user"
+    finally:
+        peers.close()
+
+
+def test_interrupted_first_join_ignores_an_earlier_member_removal(tmp_path):
+    peers = Peers(tmp_path)
+    try:
+        owner = peers.add("node-a", "user:a")
+        member = peers.add("node-b", "user:b")
+        sid = owner.fs.create_space("team").space_id
+        owner.fs.invite(sid, "user:gone", "rw")
+        owner.fs.remove_member(sid, "user:gone")
+        owner.fs.invite(sid, member.author, "rw")
+        owner.fs.write_text(sid, "remote.md", "remote only")
+        owner.close()
+        member.close()
+        path = space_path(member.state_dir, sid)
+        _expect_process_kill(_kill_after_first_join_pull, (tmp_path, sid))
+        assert (path / "join.pending").is_file()
+        member.open()
+        assert not path.exists()
+    finally:
+        peers.close()
+
+
+@pytest.mark.parametrize("point", ["before-fill", "before-confirmation"])
+def test_killed_join_of_a_marked_replica_can_be_repeated(tmp_path, joined, point):
+    a, b, sid = joined
+    a.close()
+    b.fs.write_text(sid, "never-synced.md", "only copy")
+    path = space_path(b.state_dir, sid)
+    b.close()
+    (path / "join.pending").write_text("{}")
+    exit_at_join_point(tmp_path, sid, point)
+    assert (path / "join.pending").is_file()
+    assert (path.parent / f".join-kept-{sid}").is_file()
+    before = snapshot(path)
+    b.open()
+    _refused_with_local_data(b, sid, before)
+    a.open()
+    b.fs.join(sid)
+    assert b.fs.read_text(sid, "never-synced.md")[0] == "only copy"
+    assert not (path / "join.pending").exists()
+    assert not (path.parent / f".join-kept-{sid}").exists()
+
+
+def test_failed_marker_write_leaves_a_marked_replica_for_the_next_join(joined, monkeypatch):
+    a, b, sid = joined
+    a.close()
+    b.fs.write_text(sid, "never-synced.md", "only copy")
+    path = space_path(b.state_dir, sid)
+    b.close()
+    (path / "join.pending").write_text("{}")
+    b.open()
+    a.open()
+    write = OrgFsRuntime._write_join_marker
+
+    def full(self, space_id, *, preserve=False):
+        assert preserve
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(OrgFsRuntime, "_write_join_marker", full)
+        with pytest.raises(OrgFsError) as refused:
+            b.fs.join(sid)
+        assert "nothing was joined" in refused.value.message
+    assert OrgFsRuntime._write_join_marker is write
+    assert (path / "join.pending").is_file()
+    b.fs.join(sid)
+    assert b.fs.read_text(sid, "never-synced.md")[0] == "only copy"
+    b.reopen()
+    assert b.fs.read_text(sid, "never-synced.md")[0] == "only copy"
 
 
 @pytest.mark.parametrize("state", [
@@ -415,3 +657,136 @@ def test_member_departure_cleans_kept_markers(tmp_path, monkeypatch, interrupted
         assert refused.value.code == "unknown-space"
     finally:
         peers.close()
+
+
+@pytest.mark.parametrize("kind", ["file", "edit", "edit-below-remote-row", "detail", "unreadable-tree"])
+def test_old_join_marker_preserves_local_writes(tmp_path, joined, monkeypatch, kind):
+    a, b, sid = joined
+    writer, other = (a, b) if kind == "detail" else (b, a)
+    path = space_path(writer.state_dir, sid)
+    name, content = ("from-a.md", "local edit") if kind.startswith("edit") else ("only-here.md", "only copy")
+    if kind == "edit-below-remote-row":
+        written = writer.fs.write_text(sid, name, content)
+        doc_id = writer.fs._space(sid).nodes[written.node_id].doc_id
+        other.sync(sid).sync_from(writer.node_id)
+        assert eventually(lambda: other.fs.read_text(sid, name)[0]) == content
+        for path_name in ("from-a.md", "local.md"):
+            other.fs.move(sid, path_name, f"renamed-{path_name}")
+        name = "renamed-from-a.md"
+        writer.sync(sid).sync_from(other.node_id)
+        assert eventually(lambda: writer.fs.read_text(sid, name)[0]) == content
+        rows = [parse_tree_row(wire) for wire in writer.fs._space(sid).tree.nodes.values()]
+        assert writer.author not in {row_author(row) for row in rows}
+        document = Doc()
+        document.apply_update(writer.fs._registry(sid).store.load(doc_id))
+        assert writer.author in document_authors(document)
+    other.close()
+    if kind == "detail":
+        writer.fs.update_space_meta(sid, {"displayName": "local detail"})
+    elif kind != "edit-below-remote-row":
+        writer.fs.write_text(sid, name, content)
+    writer.close()
+    (path / "join.pending").write_text("{}")
+    before = snapshot(path)
+    read = Path.read_bytes
+
+    def unreadable(file):
+        if kind == "unreadable-tree" and file == path / "tree.delta":
+            raise PermissionError("injected unreadable tree")
+        return read(file)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "read_bytes", unreadable)
+        writer.open()
+    _refused_with_local_data(writer, sid, before)
+    with pytest.raises(OrgFsError) as offline:
+        writer.fs.join(sid)
+    assert offline.value.code == "no-holder-online"
+    assert snapshot(path) == before
+    other.open()
+    writer.fs.join(sid)
+    assert not (path / "join.pending").exists()
+    writer.reopen()
+
+    def synced():
+        other.sync(sid).sync_from(writer.node_id)
+        for peer in (writer, other):
+            if kind == "detail":
+                assert peer.fs.space_meta(sid)["displayName"] == "local detail"
+            else:
+                assert peer.fs.read_text(sid, name)[0] == content
+    eventually(synced)
+
+
+def test_old_join_marker_without_local_writes_is_still_removed(tmp_path):
+    peers = Peers(tmp_path)
+    try:
+        a, b = peers.add("node-a", "user:a"), peers.add("node-b", "user:b")
+        sid = a.fs.create_space("team").space_id
+        a.fs.invite(sid, b.author, "rw")
+        a.fs.write_text(sid, "remote.md", "remote only")
+        b.fs.join(sid)
+        b.close()
+        path = space_path(b.state_dir, sid)
+        (path / "join.pending").write_text("{}")
+        b.open()
+        assert not path.exists()
+        assert sid not in {info.space_id for info in b.fs.spaces()}
+    finally:
+        peers.close()
+
+
+@pytest.mark.parametrize("name", ["batch.pending", "batch.pending.tmp"])
+def test_old_join_marker_keeps_the_only_local_write_in_a_batch(tmp_path, name):
+    peers = Peers(tmp_path)
+    try:
+        a, b = peers.add("node-a", "user:a"), peers.add("node-b", "user:b")
+        sid = a.fs.create_space("team").space_id
+        a.fs.invite(sid, b.author, "rw")
+        b.fs.join(sid)
+        b.close()
+        a.close()
+        path = space_path(b.state_dir, sid)
+        clean = tmp_path / "clean"
+        shutil.copytree(path, clean)
+        b.open()
+        written = b.fs.write_text(sid, "only-here.md", "only copy")
+        doc_id = b.fs._space(sid).nodes[written.node_id].doc_id
+        store = b.fs._registry(sid).store
+        batch = encode_batch(Batch(appends=(("tree", store.load("tree")), (doc_id, store.load(doc_id)))))
+        b.close()
+        shutil.rmtree(path)
+        shutil.copytree(clean, path)
+        (path / name).write_bytes(batch)
+        (path / "join.pending").write_text("{}")
+        before = snapshot(path)
+        b.open()
+        _refused_with_local_data(b, sid, before)
+        a.open()
+        b.fs.join(sid)
+        if name == "batch.pending":
+            assert b.fs.read_text(sid, "only-here.md")[0] == "only copy"
+    finally:
+        peers.close()
+
+
+def test_marked_replica_opens_without_other_members_after_the_marker_is_deleted(joined):
+    a, b, sid = joined
+    a.close()
+    b.fs.write_text(sid, "only-here.md", "only copy")
+    path = space_path(b.state_dir, sid)
+    b.close()
+    (path / "join.pending").write_text("{}")
+    before = snapshot(path)
+    b.open()
+    _refused_with_local_data(b, sid, before)
+    b.close()
+    (path / "join.pending").unlink()
+    b.open()
+    assert b.fs.read_text(sid, "only-here.md")[0] == "only copy"
+    a.open()
+
+    def synced():
+        a.sync(sid).sync_from(b.node_id)
+        assert a.fs.read_text(sid, "only-here.md")[0] == "only copy"
+    eventually(synced)

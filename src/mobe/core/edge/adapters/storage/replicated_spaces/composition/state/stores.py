@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -31,14 +32,20 @@ import stat
 from threading import Lock
 from typing import Literal
 
+from pycrdt import Doc, Map
+
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import document_authors, read_member_rows, read_space, row_author
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import TREE_NODES_ROOT, parse_tree_row
 from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     FileStateStore,
+    apply_stored_update,
     has_document_payload,
     is_space_directory_name,
     space_directory_kind,
 )
 
-from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import DISCARD_PREFIX, JOIN_MARKER
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import DISCARD_PREFIX, JOIN_MARKER, PENDING_FILE
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import temp_path
 
 KEPT_JOIN_PREFIX = ".join-kept-"
 ScanVerdict = Literal["open", "refuse", "keep-join", "discard", "invalid-name", "skip", "unavailable"]
@@ -92,7 +99,44 @@ class StateStoreRegistry:
             self._stores.clear()
 
 
-def _classify_space(path: Path, purging: set[str]) -> ScanEntry:
+def join_has_local_writes(path: Path, author: str) -> bool:
+    try:
+        if any(path.glob("admission.json*")) or any(
+            file.exists(follow_symlinks=False) for file in (path / PENDING_FILE, temp_path(path / PENDING_FILE))
+        ):
+            return True
+        if space_directory_kind(path) == "uninitialized":
+            return has_document_payload(path) or any(
+                child.name not in {JOIN_MARKER, "space.json", "docs"} for child in path.iterdir()
+            )
+        with closing(FileStateStore.open_catalog_preview(path, require_docs=True)) as store:
+            def decode(update: bytes | None) -> Doc:
+                document = Doc()
+                if update is not None:
+                    apply_stored_update(document, update)
+                return document
+            meta = decode(store.load("meta", repair_tail=False))
+            if read_space(meta).get("modifiedBy") == author or any(
+                row.added_by == author for row in read_member_rows(meta).values()
+            ):
+                return True
+            has_docs = has_document_payload(path)
+            rows = decode(store.load("tree", repair_tail=False)).get(TREE_NODES_ROOT, type=Map).to_py() or {}
+            for wire in rows.values():
+                row = parse_tree_row(wire)
+                if row is None:
+                    raise ValueError("invalid tree row")
+                if row_author(row) == author:
+                    return True
+                doc_id = row.get("doc_id")
+                if has_docs and isinstance(doc_id, str) and author in document_authors(decode(store.preview_content(doc_id))):
+                    return True
+    except Exception:
+        return True
+    return False
+
+
+def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
     name = path.name
     if name in purging or (name.startswith(DISCARD_PREFIX) and is_space_directory_name(name.removeprefix(DISCARD_PREFIX))):
         return ScanEntry(path, "skip")
@@ -106,6 +150,8 @@ def _classify_space(path: Path, purging: set[str]) -> ScanEntry:
     with os.scandir(path) as children:
         next(children, None)
     if (path / JOIN_MARKER).exists(follow_symlinks=False):
+        if join_has_local_writes(path, author):
+            return ScanEntry(path, "keep-join")
         return ScanEntry(path, "discard", "join-in-progress")
     kind = space_directory_kind(path)
     if kind == "v3":
@@ -119,7 +165,7 @@ def _classify_space(path: Path, purging: set[str]) -> ScanEntry:
     return ScanEntry(path, "discard", "uninitialized")
 
 
-def classify_spaces(spaces_root: Path, purging: set[str]) -> tuple[ScanEntry, ...]:
+def classify_spaces(spaces_root: Path, purging: set[str], author: str) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
     try:
@@ -129,7 +175,7 @@ def classify_spaces(spaces_root: Path, purging: set[str]) -> tuple[ScanEntry, ..
     entries: list[ScanEntry] = []
     for path in paths:
         try:
-            entries.append(_classify_space(path, purging))
+            entries.append(_classify_space(path, purging, author))
         except OSError as error:
             if not is_space_directory_name(path.name):
                 raise

@@ -256,7 +256,7 @@ class OrgFsRuntime(
         self._resume_member_departures(completed_purges)
         settled_purges = pending_purges - self._purging_spaces
         if any((self._spaces_root / space_id).exists(follow_symlinks=False) for space_id in settled_purges):
-            for entry in classify_spaces(self._spaces_root, self._purging_spaces):
+            for entry in classify_spaces(self._spaces_root, self._purging_spaces, self.author):
                 space_id = entry.path.name
                 if space_id in settled_purges:
                     self._open_space_entry(entry, preserve_unfinished=True)
@@ -324,8 +324,14 @@ class OrgFsRuntime(
             return
         raise _join_incomplete(space_id, "the space has an unfinished join")
 
+    def _check_kept_join(self, space_id: str) -> None:
+        with self.facade._lock:
+            refused = self.facade._refused_spaces.get(space_id)
+        if refused is None or refused[1].get("reason") != "kept-join-incomplete":
+            self._check_fresh_join(space_id)
+
     def _open_kept_join_store(self, space_id: str) -> FileStateStore:
-        self._check_fresh_join(space_id)
+        self._check_kept_join(space_id)
         self._validate_space_storage_paths(space_id)
         store = FileStateStore.open_kept_join(self._spaces_root / space_id, logger=self.logger)
         return self.stores.record(space_id, store)
@@ -523,7 +529,7 @@ class OrgFsRuntime(
             raise self._kept_join_refusal(space_id)
 
     def _preview_catalog(self, path: Path) -> tuple[Doc, StateTree]:
-        self._check_fresh_join(path.name)
+        self._check_kept_join(path.name)
         if not stat.S_ISDIR(path.lstat().st_mode):
             raise self._kept_join_refusal(path.name)
         store = FileStateStore.open_kept_join(path)
@@ -648,6 +654,7 @@ class OrgFsRuntime(
         ):
             return
         try:
+            self._check_fresh_join(space_id)
             meta, _tree = self._preview_catalog(self._spaces_root / space_id)
         except (OSError, ValueError, TypeError, StoreError, OrgFsError):
             return
@@ -742,8 +749,16 @@ class OrgFsRuntime(
             self.facade.load_space(space_id)
         except Exception as exc:
             details = self._kept_join_refusal(space_id).details
-            if isinstance(exc, OrgFsError) and exc.details.get("reason") == "kept-join-incomplete":
+            reason = exc.details.get("reason") if isinstance(exc, OrgFsError) else None
+            if reason == "kept-join-incomplete":
                 details = {**details, "message": "local data was kept. Restore the catalog or join from an online holder"}
+            elif reason == "join-incomplete":
+                details = {**details, "message": (
+                    "local data was kept, but an unfinished join was found, so the space was not opened. Join again: while "
+                    f"another member is online, run `mobe org fs space join {space_id}`; a current member needs no new "
+                    "invitation. Only as a last resort, when no other member can come online: stop the daemon, back up the "
+                    f"directory orgfs/spaces/{space_id}, and delete only the file join.pending in it"
+                )}
             self.facade.refuse_space(space_id, ipc_errors.ORGFS_CONTENT_PENDING, details)
             self._log("warn", "orgfs.space.kept-join-refused", spaceId=space_id, detail=str(exc))
             return
@@ -781,7 +796,7 @@ class OrgFsRuntime(
             except OrgFsError as error:
                 skipped.add(space_id)
                 self.facade.refuse_space(space_id, error.code, error.details)
-        for entry in classify_spaces(self._spaces_root, skipped):
+        for entry in classify_spaces(self._spaces_root, skipped, self.author):
             self._open_space_entry(entry, preserve_unfinished=entry.path.name in guarded)
         for space_id in guarded - self._purging_spaces:
             if space_id in self.stores or not (self._spaces_root / space_id).exists(follow_symlinks=False):
