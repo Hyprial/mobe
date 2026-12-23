@@ -19,9 +19,8 @@
 # Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
 # prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
 # replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
-# Decision 2026-12-20 (#1357): the application port ledger is declared the same way. It only shrinks, and
-# check_application_port.py --write-pruned-baseline writes min(scan, base ledger) from the exact base, so
-# a per-domain port PR's ledger prune is reproduction evidence instead of handwritten diff.
+# Decision 2026-12-24 (#1414): #2352 emptied the application port ledger. The zero-tolerance gate
+# has no generated output, so the ledger and its reproduction command are retired.
 # Decision 2026-12-08 (owner): the review checks that a PR follows the architecture rules, not its size.
 # Over the handwritten budget it no longer returns split-required: the model gets the PR's declared
 # `## Architecture` section and a per-file list (path, status, counts, serialized patch size) instead of
@@ -96,8 +95,6 @@ REGENERATE = {
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
     'module-boundary-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_module_boundaries.py',
                                '--write-pruned-baseline', '--base-ref', '{base}'),
-    'application-port-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_application_port.py',
-                                '--write-pruned-baseline', '--base-ref', '{base}'),
 }
 PROMPT = '''Review this PR in Chinese against the trusted base-branch policy, in order:
 1. What problem is solved? Is a new mechanism necessary? Could existing capability be reused?
