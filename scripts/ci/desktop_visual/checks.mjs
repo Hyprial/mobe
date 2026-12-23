@@ -28,10 +28,8 @@ export function checkGeometry(kind, scan) {
     if (!inside(scan.button, width, height)) failures.push('clipped-header');
   }
   if (kind === 'phone') {
-    if (!(scan.barBottom > 0 && scan.frameTop >= scan.barBottom - 1 && Math.abs(scan.frameBottom - height) <= 1)) {
-      failures.push('host-bar-overflow');
-    }
-    if (scan.controls.length !== 2 || scan.controls.some(box => !inside(box, width, height) || box[1] < scan.barBottom)) {
+    if (!(Math.abs(scan.frameTop) <= 1 && Math.abs(scan.frameBottom - height) <= 1)) failures.push('frame-not-filling');
+    if (scan.controls.length !== 2 || scan.controls.some(box => !inside(box, width, height))) {
       failures.push('footer-off-screen');
     }
     if (!scan.reachable) failures.push('footer-occluded');

@@ -24,6 +24,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     leave_request_admitted,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 
@@ -68,7 +69,7 @@ def _service(
     sidecar = runtime.membership_sidecar
     if owner != OWNER:
         sidecar = sidecar.for_device(owner, node_id)
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=runtime.facade,
         home=home,
         node_id=node_id,

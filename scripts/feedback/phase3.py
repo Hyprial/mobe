@@ -804,6 +804,21 @@ def _changed_after(record, started_at, version=None):
                for name in ("created_at", "updated_at"))
 
 
+def recheck_late_closures(api, state, mismatches):
+    """A later Project read may already show Done while the bulk Issue read is stale."""
+    pending = set(mismatches)
+    urls = {issue['html_url']: str(issue['number']) for issue in state.issues
+            if str(issue['number']) in pending and issue['state'] == 'open'}
+    candidates = {state.items[url]['id']: url for url in urls
+                  if state.items.get(url, {}).get('values', {}).get(STATUS) == 'Done'}
+    if not candidates:
+        return set()
+    current = api.recheck_closed_statuses(candidates, state.read_started_at)
+    confirmed = {urls[url] for url in candidates.values() if url in current}
+    mismatches[:] = [label for label in mismatches if label not in confirmed]
+    return confirmed
+
+
 def audit(api, planned=None, *, check=False):
     if check or planned is None:
         state = snapshot(api)
@@ -851,6 +866,10 @@ def audit(api, planned=None, *, check=False):
                 deferred.add(number)
                 if label in findings[category]:
                     findings[category].remove(label)
+        status_mismatches = findings['9_dev_status_mismatches']
+        deferred.update(recheck_late_closures(api, fixed, status_mismatches))
+        if status_mismatches:
+            print('Unresolved Project status: ' + ' '.join(status_mismatches), flush=True)
         print(f"New issues after planning: {len(new)}", flush=True)
         if deferred:
             print("Deferred source changes: " + " ".join(sorted(deferred, key=int)), flush=True)

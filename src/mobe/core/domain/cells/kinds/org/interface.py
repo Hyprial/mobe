@@ -91,6 +91,7 @@ from .network.request import (
     start_org_request_mailbox_worker_for_app,
     stop_org_request_mailbox_worker_for_app,
 )
+from .network.lifecycle import has_deleted_org_document
 from .network.tailnet.seat_fence import withdraw_seat_grants
 from .orgfs_migration import read_org_fetch_source
 
@@ -103,6 +104,7 @@ __all__ = [
     "OrgAgentExclusionStore",
     "OrgFsDirectoryStore",
     "read_org_fetch_source",
+    "has_deleted_org_document",
     "AdmissionSeats",
     "CallBudget",
     "CreateClaimPlan",

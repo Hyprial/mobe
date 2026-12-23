@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
-from mobe.core.domain.cells.kinds.org.network.ipc import _invalid_device_diagnostics
 from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     OrgAgentExclusion as OrgAgentExclusion,
     OrgAgentExclusionStore as OrgAgentExclusionStore,
@@ -220,6 +219,8 @@ def publish_for_app(app: Any, orgs: list[str]) -> dict[str, object]:
 
 
 def devices_for_app(app: Any, org: str):
+    from mobe.core.domain.cells.kinds.org.network.ipc import _invalid_device_diagnostics
+
     fs = app._require_orgfs_runtime().facade
     return OrgFsDirectoryStore(fs, invalid_devices=_invalid_device_diagnostics(app)).list_devices(org)
 

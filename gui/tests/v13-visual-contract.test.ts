@@ -109,8 +109,8 @@ describe('GUI refresh batch 3 shared chat surfaces', () => {
     expect(block(shellCss, '.app-sidebar__footer .app-sidebar__feed')).toContain('padding-inline-end: var(--app-sidebar-badge-reserve);');
     expect(block(shellCss, '.app-sidebar__count')).toContain('right: var(--app-sidebar-badge-inset);');
     expect(block(shellCss, '.app-sidebar__dot')).toContain('right: var(--app-sidebar-badge-inset);');
-    expect(block(shellCss, '.app-sidebar__notifications .ui-icon-button__badge')).toContain('top: 50%;');
-    expect(block(shellCss, '.app-sidebar__notifications .ui-icon-button__badge')).toContain('right: var(--app-sidebar-badge-inset);');
+    expect(block(shellCss, '.app-sidebar__round .ui-icon-button__badge')).toContain('top: calc(-1 * var(--ui-space-1));');
+    expect(block(shellCss, '.app-sidebar__round .ui-icon-button__badge')).toContain('right: 0;');
     expect(block(shellCss, '.app-sidebar__account')).toContain('box-shadow: none;');
   });
 });

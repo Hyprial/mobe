@@ -651,6 +651,32 @@ class PhaseCloud:
                     reasons[item] = 'status-history-unavailable'
         return reasons
 
+    def recheck_closed_statuses(self, item_urls, since):
+        """Confirm late closures and their current Project status in the same read."""
+        ids, confirmed = list(item_urls), set()
+        for start in range(0, len(ids), 25):
+            batch = ids[start:start + 25]
+            try:
+                nodes = self.cloud.gql('''query($ids:[ID!]!){nodes(ids:$ids){...on ProjectV2Item{
+                    id project{id} status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}
+                    content{...on Issue{url state closedAt}}
+                }}}''', ids=batch)['nodes']
+                if len(nodes) != len(batch):
+                    continue
+            except (s.Failure, IncompleteRead, KeyError, TypeError):
+                continue
+            for item, node in zip(batch, nodes):
+                try:
+                    issue = node['content']
+                    url = item_urls[item]
+                    if (node['id'] == item and node['project']['id'] == self.cloud.board
+                            and node['status']['name'] == 'Done' and issue['url'] == url
+                            and issue['state'] == 'CLOSED' and p._timestamp(issue['closedAt']) > since):
+                        confirmed.add(url)
+                except (s.Failure, KeyError, TypeError):
+                    continue
+        return confirmed
+
     def _verify_status_writes(self, targets, status_urls):
         ids = list(targets)
         nodes = self.cloud.gql('''query($ids:[ID!]!){nodes(ids:$ids){...on ProjectV2Item{

@@ -98,7 +98,7 @@ from mobe.core.app.composition.cells.reconcile import (
     CellReconcileStartBarrier,
 )
 from mobe.core.app.composition.cells.spaces import CellSpaces
-from mobe.core.edge.services.tailnet import read_left_orgs
+from mobe.core.runtime.ports import read_left_orgs
 from mobe.core.app.onboarding.lifecycle.user_cell import matches_home_binding
 from mobe.core.domain.cells.interface import (
     CellDocuments,

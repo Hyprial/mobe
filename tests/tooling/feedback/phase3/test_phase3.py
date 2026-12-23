@@ -351,10 +351,13 @@ class Handlers(unittest.TestCase):
     def consistency_audit(self, api, planned, *, omit_feedback=False):
         from scripts.feedback import check_consistency as checker
         cloud = Mock()
+        board = {url: item['id'] for url, item in api.project_items.return_value.items()}
         cloud.records.return_value = [] if omit_feedback else [
-            ("recFixture", {**feedback(one), s.PUBLIC[0]: one["title"]}) for one in planned.issues]
+            (f'recFixture{one["number"]}', {**feedback(one), s.PUBLIC[0]: one['title'],
+                                            s.ITEM: board.get(one['html_url'], 'itemA')})
+            for one in planned.issues]
         cloud.mobe_issues.return_value = api.issues.return_value
-        cloud.board_items.return_value = {url: item["id"] for url, item in api.project_items.return_value.items()}
+        cloud.board_items.return_value = board
         checker.audit(cloud, api, gate=True, legacy=(planned.issues, {}, planned.read_started_at), planned=planned)
 
     def test_new_issue_after_planning_is_counted_without_writing(self):
@@ -366,6 +369,7 @@ class Handlers(unittest.TestCase):
             self.consistency_audit(api, planned)
         self.assertIn("New issues after planning: 1", output.getvalue())
         self.assertIn("new_since_legacy_plan: 1", output.getvalue())
+        api.recheck_closed_statuses.assert_not_called()
         self.assert_no_write(api)
 
     def test_closure_after_planning_is_deferred_then_next_run_applies_it(self):
@@ -404,6 +408,42 @@ class Handlers(unittest.TestCase):
         self.consistency_audit(api, next_plan[0])
         api.write_project.assert_called_once()
         api.write_progress.assert_called_once()
+
+    def test_audit_rechecks_only_project_done_mismatches_after_concurrent_closure(self):
+        from scripts.feedback.phase3_cloud import PhaseCloud
+
+        scenarios = (('CLOSED', 'Done', True), ('OPEN', 'Done', False), ('CLOSED', 'In progress', False))
+        for issue_state, project_status, confirmed in scenarios:
+            with self.subTest(issue_state=issue_state, project_status=project_status):
+                api, planned = self.audit_cloud()
+                one, = planned.issues
+                url, other = one['html_url'], issue(11)
+                api.issues.return_value = [one, other]  # The bulk Issue read still sees both open.
+                planned = replace(planned, issues=[one, other])
+                api.project_items.return_value = {
+                    url: {'id': 'itemA', 'values': {p.STATUS: 'Done'}},
+                    other['html_url']: {'id': 'itemB', 'values': {p.STATUS: 'Todo'}},
+                }
+                api.progress_records.return_value.append(('recOther', p.projection(other, [], 'Todo', {})))
+                cloud = Mock(board='projectA', path='base/v3/bases/demo/tables/tblInput/records')
+                cloud.gql.return_value = {'nodes': [{
+                    'id': 'itemA', 'project': {'id': 'projectA'}, 'status': {'name': project_status},
+                    'content': {'url': url, 'state': issue_state, 'closedAt': '2026-12-23T02:51:21Z'},
+                }]}
+                api.recheck_closed_statuses.side_effect = PhaseCloud(cloud).recheck_closed_statuses
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    if confirmed:
+                        self.consistency_audit(api, planned)
+                    else:
+                        with self.assertRaises(s.Failure) as caught:
+                            self.consistency_audit(api, planned)
+                        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+                cloud.gql.assert_called_once()
+                self.assertEqual(cloud.gql.call_args.kwargs, {'ids': ['itemA']})
+                label = 'Deferred source changes' if confirmed else 'Unresolved Project status'
+                self.assertIn(f'{label}: 10', output.getvalue())
+                self.assert_no_write(api)
 
     def test_genuine_missing_feedback_or_progress_still_fails(self):
         for missing_feedback in (True, False):

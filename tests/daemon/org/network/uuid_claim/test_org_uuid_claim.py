@@ -32,6 +32,7 @@ from mobe.core.domain.cells.kinds.org.network.service import (
     OrgNetworkError,
     OrgNetworkService,
 )
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.state import (
     begin_org_create,
     org_create_intent,
@@ -66,7 +67,7 @@ def _direct_service(
     registry_claim: object | None = None,
     uuid_factory=None,
 ) -> OrgNetworkService:
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=app._runtime.facade,
         home=app.mobe_home,
         node_id=app.node_id,

@@ -7,6 +7,9 @@ import time
 
 from mobe.kernel import path_is_reparse
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import DISCARD_PREFIX, REFUSED_PURGE_GUARD_PREFIX
+
 
 _RECLAIM_BATCH = 32
 _RECLAIM_WINDOW = 0.010
@@ -130,8 +133,13 @@ class RuntimeBlobReclaims:
             metadata = path.lstat()
             if stat.S_ISLNK(metadata.st_mode) or path_is_reparse(metadata):
                 raise _ReclaimDeferred("space-unreadable")
-            if stat.S_ISDIR(metadata.st_mode):
+            if stat.S_ISDIR(metadata.st_mode) and not any(
+                path.name.startswith(prefix) and is_space_directory_name(path.name.removeprefix(prefix))
+                for prefix in (DISCARD_PREFIX, REFUSED_PURGE_GUARD_PREFIX)
+            ):
                 directories.add(path.name)
+            elif is_space_directory_name(path.name):
+                raise _ReclaimDeferred("space-unreadable")
         if facade._spaces.keys() != directories:
             raise _ReclaimDeferred("space-unloaded")
 

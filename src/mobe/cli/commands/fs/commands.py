@@ -488,11 +488,13 @@ def fs_purge(
     services = get_services()
 
     def render(result: Mapping[str, Any]) -> str:
+        local_only = "This local-only purge did not broadcast deletion to peers."
         if result.get("purged"):
-            outcome = f"Purged local replica {space_id!r}."
-        else:
-            outcome = f"Local replica {space_id!r} was already absent."
-        return outcome + " This local-only purge did not broadcast deletion to peers."
+            return (
+                f"Purged local replica {space_id!r}. {local_only} "
+                "Joining again may require a new invitation."
+            )
+        return f"Local replica {space_id!r} was already absent. {local_only}"
 
     def operation() -> CliResult:
         if not yes:

@@ -18,6 +18,8 @@ import tempfile
 import threading
 from typing import TYPE_CHECKING, Any, Final
 
+from mobe.kernel import path_is_reparse
+
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.api  import ChangeEvent, NodeInfo
 
@@ -33,6 +35,28 @@ _WINDOWS_RESERVED = {
     *(f"COM{number}" for number in range(1, 10)),
     *(f"LPT{number}" for number in range(1, 10)),
 }
+
+
+def make_checkout_writable(root: Path) -> None:
+    """Restore removal permissions within a generated checkout without following links."""
+    try:
+        observed = root.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(observed.st_mode) or path_is_reparse(observed):
+        return
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for current, directories, files in root.walk(on_error=fail):
+        current.chmod(stat.S_IMODE(current.lstat().st_mode) | stat.S_IRWXU)
+        directories[:] = [name for name in directories if not path_is_reparse((current / name).lstat())]
+        for name in files:
+            path = current / name
+            observed = path.lstat()
+            if stat.S_ISREG(observed.st_mode) and observed.st_nlink == 1 and not path_is_reparse(observed):
+                path.chmod(stat.S_IMODE(observed.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +172,7 @@ class CheckoutManager:
             if self.root.is_symlink():
                 self.root.unlink()
             else:
-                self._make_writable_tree(self.root)
+                make_checkout_writable(self.root)
                 shutil.rmtree(self.root)
             self._paths_by_node.clear()
             self._unmaterialized.clear()
@@ -318,7 +342,7 @@ class CheckoutManager:
         if parent.exists() and not parent.is_symlink():
             parent.chmod(0o755)
         if stat.S_ISDIR(mode):
-            self._make_writable_tree(safe)
+            make_checkout_writable(safe)
             shutil.rmtree(safe)
         else:
             safe.unlink()
@@ -359,19 +383,3 @@ class CheckoutManager:
                 if not path.is_symlink():
                     path.chmod(0o555)
         self.root.chmod(0o555)
-
-    @staticmethod
-    def _make_writable_tree(root: Path) -> None:
-        for current, directories, files in os.walk(
-            root, topdown=False, followlinks=False
-        ):
-            current_path = Path(current)
-            for name in files:
-                path = current_path / name
-                if not path.is_symlink():
-                    path.chmod(0o600)
-            for name in directories:
-                path = current_path / name
-                if not path.is_symlink():
-                    path.chmod(0o700)
-            current_path.chmod(0o700)

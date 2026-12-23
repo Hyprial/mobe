@@ -57,6 +57,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     read_org_acl_grants,
 )
+from mobe.core.domain.cells.kinds.org.interface import has_deleted_org_document
 from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.kernel import (
@@ -371,6 +372,7 @@ class _OrgFsBridgeMixin:
                 owner_notifier=self._notify_orgfs_owner,
                 excluded_orgs=lambda: frozenset(read_left_orgs(self.mobe_home)),
                 space_binding_state=self._orgfs_space_binding_state,
+                deleted_org_document=has_deleted_org_document,
                 announce_instrumentation_enabled=getattr(
                     self, "_trace_presence_enabled", False
                 ),
@@ -755,7 +757,8 @@ class _OrgFsBridgeMixin:
                     self._require_org_context_bridge().publish_accepted()
                 return self._orgfs_json(info)
         except OrgFsError as exc:
-            raise DaemonRequestError(exc.code, str(exc), exc.details) from exc
+            message = exc.message if method == "orgfs.space_purge" and exc.code == "space-purge-refused" else str(exc)
+            raise DaemonRequestError(exc.code, message, exc.details) from exc
         except (TypeError, ValueError) as exc:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(exc)) from exc
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown orgfs method: {method}")

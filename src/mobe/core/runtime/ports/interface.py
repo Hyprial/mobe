@@ -292,6 +292,9 @@ from .transport import (
 )
 from .storage import (
     OwnerFileSnapshot,
+    LEFT_ORGS_RELPATH,
+    left_orgs_path,
+    read_left_orgs,
     PathRules,
     SpaceAdmissionSnapshot,
     SpaceMember,
@@ -537,6 +540,9 @@ __all__ = [
     "ModelProviderPort",
     "verified_local_gateway",
     "PI_CONNECTION_KEY_ENV",
+    "LEFT_ORGS_RELPATH",
+    "left_orgs_path",
+    "read_left_orgs",
     "PathRules",
     "SpaceAdmissionSnapshot",
     "OwnerFileSnapshot",

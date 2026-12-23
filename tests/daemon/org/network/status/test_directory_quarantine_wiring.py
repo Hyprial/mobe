@@ -19,7 +19,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     network_directory_projection,
 )
 from mobe.core.domain.cells.kinds.org.network.ipc import _build_service, directory_peers_for_app
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import OrgNetworkApp, make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import DirectoryDevice
@@ -76,7 +76,7 @@ def test_network_service_default_store_reuses_injected_quarantine(
     logs = LogRecorder()
 
     for _ in range(2):
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=runtime.facade,
             home=tmp_path,
             node_id="other-node",
@@ -307,6 +307,7 @@ def test_real_composition_quarantines_three_versionless_production_shapes(
     logs = LogRecorder()
     home = tmp_path / "home"
     app = SimpleNamespace(
+        _attach_org_peers=OrgNetworkApp._attach_org_peers,
         mobe_home=home,
         node_id="local-node",
         owner="owner@example",
