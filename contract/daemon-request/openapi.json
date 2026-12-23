@@ -69988,7 +69988,7 @@
                   }
                 },
                 "confirmed-complete": {
-                  "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+                  "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
                   "summary": "confirmed-complete",
                   "value": {
                     "confirmed": true,
@@ -70082,6 +70082,7 @@
                       ],
                       "expectedRevision": 3,
                       "irreversible": true,
+                      "mailboxClosePending": true,
                       "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
                       "operationId": "00000000000000000000000000000002",
                       "org": "group-mobe-dev",
@@ -70114,6 +70115,10 @@
                       "type": "integer"
                     },
                     "irreversible": {
+                      "type": "boolean"
+                    },
+                    "mailboxClosePending": {
+                      "description": "True on a completed deletion when a durable mailbox close is pending in the background.",
                       "type": "boolean"
                     },
                     "migrationDoc": {
@@ -70662,7 +70667,7 @@
             }
           },
           {
-            "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+            "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
             "kind": "success",
             "name": "confirmed-complete",
             "params": {
@@ -70679,6 +70684,7 @@
               ],
               "expectedRevision": 3,
               "irreversible": true,
+              "mailboxClosePending": true,
               "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
               "operationId": "00000000000000000000000000000002",
               "org": "group-mobe-dev",
@@ -177679,6 +177685,10 @@
           "irreversible": {
             "type": "boolean"
           },
+          "mailboxClosePending": {
+            "description": "True on a completed deletion when a durable mailbox close is pending in the background.",
+            "type": "boolean"
+          },
           "migrationDoc": {
             "type": "string"
           },
@@ -177770,7 +177780,7 @@
           }
         },
         {
-          "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+          "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
           "kind": "success",
           "name": "confirmed-complete",
           "params": {
@@ -177787,6 +177797,7 @@
             ],
             "expectedRevision": 3,
             "irreversible": true,
+            "mailboxClosePending": true,
             "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
             "operationId": "00000000000000000000000000000002",
             "org": "group-mobe-dev",

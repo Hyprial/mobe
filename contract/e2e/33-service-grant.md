@@ -2,28 +2,22 @@
 
 ## Preconditions
 
-- [REAL ENV] Use an attended POSIX terminal, three approved staging test
-  accounts, and a separate browser session for each role (A, B, C).
+- [REAL ENV] Use a POSIX host and three disposable accounts on a [controlled HTTPS issuer](25-tailcat-org-invite-join.md#controlled-issuer-shared-by-invitation-runners).
 - Build `mobe-tailcat` and `mobe-tailcat-labrelay` from the checkout under
   test. Point `MOBE_TAILCAT_BINARY` and `MOBE_TAILCAT_LABRELAY` at those
   executables. The runner uses the checkout's mobe or the explicit `MOBE_BIN`.
-- Supply the approved staging OIDC issuer and its public device-flow client ID,
-  or pass `--profile /path/to/staging/profile.json` with an approved staging
-  network profile. The runner refuses the built-in production issuer.
-- For the model-gateway branch, point `MOBE_E2E_MAGPIE` at the Magpie
-  executable under test (see the model-gateway branch below).
+- Set `MOBE_E2E_MAGPIE` for the model-gateway branch.
 
 ```sh
-uv run --python 3.12 python contract/e2e/run-service-grant.py \
-  --issuer "$STAGING_OIDC_ISSUER" --client-id "$STAGING_OIDC_CLIENT_ID"
+uv run --no-sync python contract/e2e/run-service-grant.py
 ```
 
-The runner writes the resolved profile to three independent private homes,
-then runs `mobe login --no-open --json` in each. The three committed OIDC
-subjects, owners and device IDs must be pairwise distinct. The runner
-checks each profile before starting its serving daemon and again before
-restarting Bob. Staging OIDC is used during attended login. The data plane
-uses private Unix sockets, loopback TCP, and the owned local labrelay.
+For just sign-in, invitation redemption, and directory convergence, add
+`--invitation-only`. Its result is labeled `E2E-033-invitation`.
+
+The runner signs in through the shared device-flow fixture in three private
+homes. Committed subjects, owners and device IDs must be pairwise distinct.
+The data plane uses private Unix sockets, loopback TCP, and the owned labrelay.
 Missing prerequisites are BLOCKED. Failed commands or assertions are FAIL.
 
 Alice's backend is a real loopback TCP echo server. A private Unix bridge
@@ -31,14 +25,14 @@ reads the PROXY v2 TLV `0xE0` and forwards the stream to that server. The source
 provider uses a random fixture value under `API_KEY`. The recipient reads `KEY`
 at the public `entryId` through `read_user_provider_value` and compares the
 value in memory. Evidence records outcomes, selected entry metadata and fixture
-record digests. Verification links and codes stay in the attended login terminal.
+record digests. Login codes and invitation links stay out of the evidence.
 
 ## Steps
 
 1. Log in as Alice (A), Bob (B), and Carol (C), then start their daemons. Alice
-   creates `group-demo`. Bob and Carol join using links issued to their committed
-   owners. The runner calls `org.invite` on the local daemon, then passes the
-   invite link to `mobe org join -` over stdin and checks all four bootstrap steps. Require three replicated device
+   creates the organization. The runner issues a fresh v4 link for each recipient
+   with `mobe org invite <org> --verify-account`, then passes it to
+   `mobe org join -` over stdin and checks all four bootstrap steps. Require three replicated device
    rows on every node with matching owner and device records and an encryption
    public-key pair.
 2. Expose Alice's echo port with PROXY v2. Share a dedicated OrgFS service catalog
@@ -78,7 +72,7 @@ record digests. Verification links and codes stay in the attended login terminal
 
 - Three distinct committed devices publish usable encryption public-key pairs
   through real OrgFS replication. Three distinct committed user subjects and
-  owners verify the staging account assignment.
+  owners verify the distinct test account assignment.
 - The exposure denies both manual recipients before the backend. A direct
   device grant admits Bob while Carol remains denied.
 - Bob's exact received row identifies the stored `KEY` with correct value, and
@@ -165,14 +159,12 @@ MOBE_E2E_MAGPIE=/path/to/magpie TMPDIR=/path/to/private/tmp \
 
 ### Running the full branch
 
-Run on the host where the staging test accounts are registered. The device
-codes the runner prints can be approved there by the operator or by that host's
-staging account automation. Build both sidecar binaries from the checkout under
-test, run the smoke first, then:
+Set up the controlled issuer and build both sidecar binaries from the checkout
+under test. Run the smoke first, then:
 
 ```sh
 MOBE_TAILCAT_BINARY=... MOBE_TAILCAT_LABRELAY=... MOBE_E2E_MAGPIE=/path/to/magpie \
-  uv run --python 3.12 python contract/e2e/run-service-grant.py --profile /path/to/staging/profile.json
+  uv run --no-sync python contract/e2e/run-service-grant.py
 ```
 
 The overall post-login deadline is 1500 seconds. Each role's Magpie log is
@@ -181,5 +173,5 @@ with the root after a confirmed shutdown.
 
 The evidence JSON is written under `e2e-artifacts/` or the configured
 `MOBE_E2E_ARTIFACTS` directory. The runner describes a single-host loopback
-service scenario with attended staging login. Separate hosts and non-local
+service scenario with controlled account login. Separate hosts and non-local
 DERP are outside this runner's topology.

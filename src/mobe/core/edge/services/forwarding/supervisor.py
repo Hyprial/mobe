@@ -413,7 +413,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
     def _exposure_control(self) -> ForwardingExposureControl:
         backend = self.endpoints()
         if backend is None or backend.exposure_control is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
         return backend.exposure_control
 
     def expose(
@@ -466,7 +466,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
     def peer_key(self, address: str) -> dict[str, object]:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
         return backend.controller.peer_key(address)
 
     def membership_request(
@@ -512,13 +512,13 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         # plain attribute stays None on a perfectly healthy sidecar.
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
         return backend.controller.map_peer(peer, address, slot)
 
     def unmap_peer(self, peer: str) -> None:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
         backend.controller.unmap_peer(peer)
 
     # -- write side --------------------------------------------------------
@@ -628,7 +628,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 return
             if kind == "preinstall":
                 self._event_log("error", "zenoh.forwarding.exited", exitStatus=code)
-                self._account_for_failure(reason="exited", exit_status=code)
+                self._account_for_failure(reason="exited", exit_status=code, cause="sidecar-exited")
                 return
             assert isinstance(backend, ForwardingEndpointsPort)
             close_error: str | None = None
@@ -642,7 +642,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             self._event_log(
                 "warn" if close_error else "error", "zenoh.forwarding.exited", **fields
             )
-            self._account_for_failure(reason="exited", exit_status=code)
+            self._account_for_failure(reason="exited", exit_status=code, cause="sidecar-exited")
             return
         assert isinstance(cell, dict)
         with self._lock:
@@ -659,7 +659,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             # and discards the child; the exit is reported and booked like
             # any other loss so a relaunch still happens.
             self._event_log("error", "zenoh.forwarding.exited", exitStatus=code)
-            self._account_for_failure(reason="exited", exit_status=code)
+            self._account_for_failure(reason="exited", exit_status=code, cause="sidecar-exited")
             return
         if not installed:
             # A stale incarnation's late monitor: this child was already
@@ -678,20 +678,13 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._event_log(
             "warn" if close_error else "error", "zenoh.forwarding.exited", **fields
         )
-        self._account_for_failure(reason="exited", exit_status=code)
+        self._account_for_failure(reason="exited", exit_status=code, cause="sidecar-exited")
 
     def _note_status_failure(self, detail: str) -> None:
-        """The listing hook: the child lives but its status channel is broken.
-
-        One event per state change, never one per tick (review finding B):
-        the first consecutive failure is announced exactly once, silence
-        follows while the child stays wedged, and a wedged child that stays
-        wedged is closed and accounted against the same registered budget as
-        any other loss.  The wedged-confirmation threshold is derived from
-        the policy (``max_restarts + 1`` consecutive failures), not a new
-        budget.
-        """
-
+        """Log the first failed poll and charge a persistently wedged child to the restart budget."""
+        error = getattr(detail, "error", None)
+        cause = error.cause if isinstance(error, ForwardingSidecarError) else None
+        fields = {"cause": cause} if cause is not None else {}
         if self._state_owner is not None:
             if self._state_owner_closed:
                 return
@@ -701,7 +694,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             if count == 1:
                 self._event_log(
                     "error", "zenoh.forwarding.failed",
-                    reason="status-unreachable", failures=1, detail=detail[:500],
+                    reason="status-unreachable", failures=1, detail=detail[:500], **fields,
                 )
             if backend is not None:
                 try:
@@ -709,7 +702,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 except Exception:
                     pass
                 self._account_for_failure(
-                    reason="status-unreachable", exit_status=None
+                    reason="status-unreachable", exit_status=None, cause=cause
                 )
             return
         with self._lock:
@@ -728,7 +721,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 "zenoh.forwarding.failed",
                 reason="status-unreachable",
                 failures=1,
-                detail=detail[:500],
+                detail=detail[:500], **fields,
             )
         if backend is None:
             return
@@ -736,7 +729,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             backend.close()
         except Exception:  # noqa: BLE001 - degrade bookkeeping must not raise
             pass
-        self._account_for_failure(reason="status-unreachable", exit_status=None)
+        self._account_for_failure(reason="status-unreachable", exit_status=None, cause=cause)
 
     def _note_status_success(self) -> None:
         """The listing hook: the status channel answered again."""
@@ -800,7 +793,9 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 return dict(projected)
         except Exception:
             pass
-        raise ForwardingSidecarError("forwarding launch environment is unavailable")
+        raise ForwardingSidecarError(
+            "forwarding launch environment is unavailable", cause="invalid-request"
+        )
 
     def _report_slots(self, controller: Any) -> None:
         """Persist this incarnation's TCP ports before allow replay."""
@@ -867,18 +862,17 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 except Exception:  # noqa: BLE001 - preserve the startup cause
                     pass
             self._event_log(
-                "error",
-                "zenoh.forwarding.start_failed",
-                errorType=type(error).__name__,
-                detail=str(error)[:500],
+                "error", "zenoh.forwarding.start_failed",
+                errorType=type(error).__name__, detail=str(error)[:500],
             )
-            self._account_for_failure(reason="start-failed", exit_status=None)
+            cause = error.cause if isinstance(error, ForwardingSidecarError) else None
+            self._account_for_failure(reason="start-failed", exit_status=None, cause=cause)
             if isinstance(error, ForwardingSidecarError) and error.details.get("startupStage") in ("hello", "running"):
                 return error
             return None
         if self._own_io:
             controller = ForwardingControllerAuthority(
-                controller, actor_host=self._actor_host, exposure_control=exposure_control,
+                controller, actor_host=self._actor_host, exposure_control=exposure_control, logger=self._event_log,
             )
         backend = self._endpoints_factory(
             controller,
@@ -932,64 +926,43 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             )
         self._notify_installed()
 
-    def _account_for_failure(self, *, reason: str, exit_status: int | None) -> None:
+    def _account_for_failure(
+        self, *, reason: str, exit_status: int | None, cause: str | None = None
+    ) -> None:
+        fields: dict[str, Any] = {"reason": reason}
+        if exit_status is not None:
+            fields["exitStatus"] = exit_status
         if self._state_owner is not None:
             decision = self._state_owner.call(_SupervisorAction.ACCOUNT_FAILURE)
             if decision is None:
                 return
             assert isinstance(decision, tuple)
             count, delay, generation = decision
-            fields: dict[str, Any] = {"reason": reason, "failures": count}
-            if exit_status is not None:
-                fields["exitStatus"] = exit_status
-            if delay is None:
-                fields["detail"] = (
-                    "sidecar relaunch budget exhausted; forwarding stays down "
-                    "until the daemon restarts"
-                )
-                self._event_log("error", "zenoh.forwarding.failed", **fields)
-                return
-            fields["delaySeconds"] = round(delay, 3)
-            self._event_log("warn", "zenoh.forwarding.restarting", **fields)
-            self._scheduler.schedule(
-                _FORWARDING_LAUNCH_KEY, generation, delay,
-                lambda _fired: self._scheduled_relaunch(generation),
-            )
-            return
-        now = time.monotonic()
-        with self._lock:
-            if self._closed:
-                return
-            self._failures.append(now)
-            window = self._policy.restart_window
-            while self._failures and now - self._failures[0] > window:
-                self._failures.popleft()
-            count = len(self._failures)
-            exhausted = count > self._policy.max_restarts
-            fields: dict[str, Any] = {
-                "reason": reason,
-                "failures": count,
-            }
-            if exit_status is not None:
-                fields["exitStatus"] = exit_status
-            if exhausted:
-                decision: tuple[str, float] | None = None
-            else:
-                delay = self._policy.delay(count, self._jitter_source())
-                decision = (self._generation, delay)
-                fields["delaySeconds"] = round(delay, 3)
-        if decision is None:
+        else:
+            now = time.monotonic()
+            with self._lock:
+                if self._closed:
+                    return
+                self._failures.append(now)
+                window = self._policy.restart_window
+                while self._failures and now - self._failures[0] > window:
+                    self._failures.popleft()
+                count = len(self._failures)
+                generation = self._generation
+                delay = None if count > self._policy.max_restarts else self._policy.delay(count, self._jitter_source())
+        fields["failures"] = count
+        if delay is None:
+            if cause is not None:
+                fields["cause"] = cause
             fields["detail"] = (
                 "sidecar relaunch budget exhausted; forwarding stays down "
                 "until the daemon restarts"
             )
             self._event_log("error", "zenoh.forwarding.failed", **fields)
             return
-        generation, delay = decision
+        fields["delaySeconds"] = round(delay, 3)
         self._event_log("warn", "zenoh.forwarding.restarting", **fields)
         self._scheduler.schedule(
-            _FORWARDING_LAUNCH_KEY,
-            generation,
-            delay,
+            _FORWARDING_LAUNCH_KEY, generation, delay,
             lambda _fired: self._scheduled_relaunch(generation),
         )

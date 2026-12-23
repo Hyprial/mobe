@@ -16245,7 +16245,7 @@
           }
         },
         {
-          "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+          "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
           "kind": "success",
           "name": "confirmed-complete",
           "params": {
@@ -16262,6 +16262,7 @@
             ],
             "expectedRevision": 3,
             "irreversible": true,
+            "mailboxClosePending": true,
             "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
             "operationId": "00000000000000000000000000000002",
             "org": "group-mobe-dev",
