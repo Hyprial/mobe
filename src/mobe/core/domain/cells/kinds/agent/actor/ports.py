@@ -89,6 +89,7 @@ class DestroyAgentCommand:
     correlation_id: str
     name: str
     expected_entity_token: str | None = None
+    cleanup_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
