@@ -10,6 +10,7 @@ from mobe.core.app.application.messaging.inbox_surface.history import receipts
 from mobe.kernel import DaemonRequestError
 from tests.daemon.conversations.group_requests.group_request_support import OWNER
 from tests.daemon.conversations.group_sharing.test_admission_authority import service as service
+from tests.daemon.conversations.group_sharing.test_remote_members import ADD
 from tests.daemon.conversations.group_surfaces.surface_support import http_call, http_server
 from tests.daemon.conversations.reception.test_reception_applicant import applicant as applicant
 from tests.daemon.conversations.reception.test_reception_dialog import dialog as dialog
@@ -58,6 +59,28 @@ def rpc(applicant, monkeypatch):
         return docs is None or not docs.known_cells()
 
     return SimpleNamespace(**locals())
+
+
+@pytest.mark.parametrize("stage", ["display", "confirm"])
+@pytest.mark.parametrize("change", ["duplicate", "already-joined"])
+def test_recheck_the_offered_group_before_starting_an_application(rpc, stage, change):
+    r = rpc
+    offer = r.send("请拉我进release")
+    assert offer["phase"] == "offered"
+    seen = r.show(offer) if stage == "confirm" else None
+    s = r.a.d.s
+    if change == "duplicate":
+        s.boot.create(["beta"], title="release", key="no-opt-in")
+    else:
+        s.boot.call(ADD, conversationId=s.root, member="org/support/user:guest", idempotencyKey="here")
+    if seen:
+        result = r.send("确认", **seen)
+    else:
+        result = r.call("displayed", **r.viewed(offer))
+    assert result == {"ok": True, "phase": "invalid"}
+    assert r.call("result")["phase"] == "none"
+    assert r.send("我想进群")["phase"] == "prompt"
+    assert not s.review() and not s.delivered
 
 
 def test_operator_http_round_trip_and_original_status_lookup(rpc):
