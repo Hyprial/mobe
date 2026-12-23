@@ -299,6 +299,7 @@ class _LifecycleBehavior:
             )
             return
         record.generation += 1
+        self._redeliver_completed_start(record)
         process = record.process
         binding = record.liveness_binding
         correlation = self._register_call(
@@ -629,6 +630,7 @@ class _LifecycleBehavior:
             )
             return
         record = self._records.get(key)
+        self._redeliver_completed_start(record)
         if (
             record is not None
             and record.spec == spec
@@ -721,6 +723,7 @@ class _LifecycleBehavior:
             )
             return
         record.generation += 1
+        self._redeliver_completed_start(record)
         process = record.process
         binding = record.liveness_binding
         if process is None and binding is None:
