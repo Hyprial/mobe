@@ -722,3 +722,26 @@ def test_attach_selects_wheels_and_v2_manifest_by_name_never_uploading_v2(monkey
     assert "SHA256SUMS.v2" not in uploaded_by_name
     assert len(uploaded_by_name) == 6
     assert uploaded_by_name["SHA256SUMS"] == complete
+
+
+def test_attach_writes_complete_unfrozen_manifest_to_github_release_while_freeze_is_active(
+    monkeypatch, tmp_path
+) -> None:
+    module = _module()
+    write_artifacts(tmp_path, "0.5.6.3")
+    complete = (tmp_path / "SHA256SUMS").read_bytes()
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), *_args(tmp_path, version="0.5.6.3")])
+    monkeypatch.setenv("GH_TOKEN", "fixture")
+    monkeypatch.setattr(module, "require_current_track", lambda *args: None)
+    assets: list[dict[str, object]] = [
+        {"id": 99, "name": "SHA256SUMS", "body": b"previous", "url": "https://asset.invalid/99"},
+    ]
+    uploads: list[str] = []
+    monkeypatch.setattr(module, "_http", _asset_api(assets, uploads, []))
+    assert module.main() == 0
+    uploaded_by_name = {str(item["name"]): item["body"] for item in assets}
+    assert "SHA256SUMS.v2" not in uploaded_by_name
+    assert len(uploaded_by_name) == 6
+    assert uploaded_by_name["SHA256SUMS"] == complete
+    assert b"mobe-0.5.6.3-cp312-abi3-win_amd64.whl" in uploaded_by_name["SHA256SUMS"]
+    assert b"mobe-0.5.5.7-cp312-abi3-win_amd64.whl" not in uploaded_by_name["SHA256SUMS"]

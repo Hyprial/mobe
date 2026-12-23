@@ -210,3 +210,41 @@ def test_public_wheel_manifest_reads_v2_and_falls_back_only_on_404(transport, mo
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_public_wheel_manifest_refuses_silent_fallback_to_frozen_legacy_list(transport, monkeypatch):
+    for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+    digest = "a" * 64
+    platforms = (
+        "macosx_13_0_arm64",
+        "macosx_13_0_x86_64",
+        "manylinux_2_17_x86_64.manylinux2014_x86_64",
+        "manylinux_2_17_aarch64.manylinux2014_aarch64",
+        "win_amd64",
+    )
+    equal_legacy = "".join(f"{digest}  mobe-0.5.6.2-cp312-abi3-{p}.whl\n" for p in platforms).encode("ascii")
+    frozen_legacy = "".join(
+        f"{digest}  mobe-{'0.5.5.7' if p == 'win_amd64' else '0.5.6.3'}-cp312-abi3-{p}.whl\n"
+        for p in platforms
+    ).encode("ascii")
+
+    server, thread, base, seen = _serve_manifest({
+        "/wheel/unfrozen/SHA256SUMS": (200, equal_legacy),
+        "/wheel/frozen/SHA256SUMS": (200, frozen_legacy),
+    })
+    try:
+        assert transport.public_wheel_manifest("unfrozen", public_base=base) == equal_legacy
+        assert seen == ["/wheel/unfrozen/SHA256SUMS.v2", "/wheel/unfrozen/SHA256SUMS"]
+
+        seen.clear()
+        with pytest.raises(ValueError, match="SHA256SUMS.v2.*missing|frozen"):
+            transport.public_wheel_manifest("frozen", public_base=base)
+        assert seen == ["/wheel/frozen/SHA256SUMS.v2", "/wheel/frozen/SHA256SUMS"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

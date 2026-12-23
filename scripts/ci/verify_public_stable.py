@@ -9,7 +9,7 @@ import sys
 from urllib.parse import quote, urlsplit
 from urllib.request import urlopen
 
-from r2_upload import PUBLIC_BASE, public_request, public_wheel_manifest
+from r2_upload import PUBLIC_BASE, legacy_wheel_manifest, public_request, public_wheel_manifest
 from stable_release import resolve, verify_release
 
 
@@ -30,7 +30,12 @@ def verify(tag: str, directory: Path) -> None:
     manifest = (directory / "SHA256SUMS").read_bytes()
     github = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/releases/download/stable"
     r2_v2 = public_wheel_manifest("stable", public_base=PUBLIC_BASE, fetch=read, allow_fallback=False)
-    if r2_v2 != manifest or read(f"{base}/SHA256SUMS") != manifest or read(f"{github}/SHA256SUMS") != manifest:
+    expected_legacy = legacy_wheel_manifest(manifest)
+    if (
+        r2_v2 != manifest
+        or read(f"{base}/SHA256SUMS") != expected_legacy
+        or read(f"{github}/SHA256SUMS") != manifest
+    ):
         raise ValueError("public stable manifests differ from the accepted bytes")
     entries = json.loads(read(f"https://pypi.org/pypi/mobe/{tag[1:]}/json"))["urls"]
     files = {row["filename"]: row for row in entries}

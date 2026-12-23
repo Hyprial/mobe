@@ -5,12 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 from test_publish import CREDS
-from test_wheels import distribution, wheels as wheels
+from test_wheels import distribution, seed_frozen_stable_wheel, wheels as wheels
 
 
 @pytest.mark.parametrize("track", ["stable", "nightly", "internal"])
 @pytest.mark.parametrize("annotated", [False, True])
 def test_sequential_stale_retry_cannot_roll_back_manifest(wheels, source_repo, tmp_path, s3, track, annotated):
+    if track == "stable":
+        seed_frozen_stable_wheel(s3)
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir()
     new.mkdir()

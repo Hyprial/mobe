@@ -15,10 +15,16 @@ import zipfile
 
 if __package__:
     from .internal_lag import admitted as internal_lag_admitted
-    from .r2_upload import Object, PUBLIC_BASE, R2, WHEEL_MANIFEST_LEGACY, WHEEL_MANIFEST_V2, publish_objects
+    from .r2_upload import (
+        Object, PUBLIC_BASE, R2, WHEEL_MANIFEST_LEGACY, WHEEL_MANIFEST_V2,
+        legacy_wheel_manifest, publish_objects, verify_frozen_wheel_public,
+    )
 else:
     from internal_lag import admitted as internal_lag_admitted
-    from r2_upload import Object, PUBLIC_BASE, R2, WHEEL_MANIFEST_LEGACY, WHEEL_MANIFEST_V2, publish_objects
+    from r2_upload import (
+        Object, PUBLIC_BASE, R2, WHEEL_MANIFEST_LEGACY, WHEEL_MANIFEST_V2,
+        legacy_wheel_manifest, publish_objects, verify_frozen_wheel_public,
+    )
 
 _SOURCE_REMOTE = runpy.run_path(str(Path(__file__).with_name("wheel_source_remote.py")))
 TRACKS = frozenset({"stable", "nightly", "internal"})
@@ -83,7 +89,9 @@ def wheel_objects(directory: Path, track: str, source_sha: str) -> list[Object]:
     except (OSError, UnicodeError, ValueError) as error:
         raise RuntimeError("Invalid wheel set: five same-version platform wheels with valid SHA256SUMS required") from error
     objects.append(Object(f"wheel/{track}/{WHEEL_MANIFEST_V2}", manifest, "text/plain; charset=utf-8"))
-    objects.append(Object(f"wheel/{track}/{WHEEL_MANIFEST_LEGACY}", manifest, "text/plain; charset=utf-8"))
+    objects.append(
+        Object(f"wheel/{track}/{WHEEL_MANIFEST_LEGACY}", legacy_wheel_manifest(manifest), "text/plain; charset=utf-8")
+    )
     return objects
 
 
@@ -131,6 +139,8 @@ def publish(directory: Path, track: str, env: dict[str, str], *, source_sha: str
     def check_manifest(obj: Object) -> None:
         if obj.key in manifest_keys:
             require_current_track(track, source_sha)
+            if obj.key == prefix + WHEEL_MANIFEST_V2:
+                verify_frozen_wheel_public(track, public_base=public_base)
 
     publish_objects(client, objects, lambda key: key.startswith(prefix),
                     public_base=public_base, verify_each=True, before_put=check_manifest,

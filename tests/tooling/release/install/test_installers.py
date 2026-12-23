@@ -361,6 +361,8 @@ def test_powershell_static_contract():
     assert "PSObject.Properties['Response']" in text
     assert "PSObject.Properties['StatusCode']" in text
     assert "-eq 404" in text
+    assert "Complete wheel list SHA256SUMS.v2 is missing" in text
+    assert "try again later" in text
     assert "??" not in text
     assert "SHA256SUMS.v2" not in (ROOT / "install.sh").read_text()
 
@@ -423,7 +425,13 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
-@pytest.mark.parametrize("case", ["v2-over-held-v1", "v2-404-fallback", "v2-403-no-fallback", "v2-500-no-fallback"])
+@pytest.mark.parametrize("case", [
+    "v2-over-held-v1",
+    "v2-404-fallback",
+    "v2-404-frozen-legacy",
+    "v2-403-no-fallback",
+    "v2-500-no-fallback",
+])
 def test_powershell_reads_v2_and_falls_back_only_on_404(tmp_path, case):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
@@ -433,6 +441,13 @@ def test_powershell_reads_v2_and_falls_back_only_on_404(tmp_path, case):
     v1_name, v1_line = wheel(web, "win_amd64", track="stable", version="0.5.5.7", abi="cp312-abi3")
     v2_body = (web / "wheel/stable" / v2_name).read_bytes()
     v1_body = (web / "wheel/stable" / v1_name).read_bytes()
+    other_lines = "".join(
+        f"{'b' * 64}  mobe-0.5.6.3-cp312-abi3-{tag}.whl\n"
+        for tag in ("macosx_13_0_arm64", "macosx_13_0_x86_64",
+                    "manylinux_2_17_x86_64.manylinux2014_x86_64",
+                    "manylinux_2_17_aarch64.manylinux2014_aarch64")
+    )
+    equal_other_lines = other_lines.replace("0.5.6.3", "0.5.5.7")
     seen: list[str] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -440,15 +455,21 @@ def test_powershell_reads_v2_and_falls_back_only_on_404(tmp_path, case):
             seen.append(self.path)
             if self.path == "/wheel/stable/SHA256SUMS.v2":
                 if case == "v2-over-held-v1":
-                    body = v2_line.encode()
+                    body = (other_lines + v2_line).encode()
                     self.send_response(200)
                 else:
-                    code = {"v2-404-fallback": 404, "v2-403-no-fallback": 403, "v2-500-no-fallback": 500}[case]
+                    code = {
+                        "v2-404-fallback": 404,
+                        "v2-404-frozen-legacy": 404,
+                        "v2-403-no-fallback": 403,
+                        "v2-500-no-fallback": 500,
+                    }[case]
                     self.send_response(code)
                     self.end_headers()
                     return
             elif self.path == "/wheel/stable/SHA256SUMS":
-                body = v1_line.encode()
+                prefix = other_lines if case == "v2-404-frozen-legacy" else equal_other_lines
+                body = (prefix + v1_line).encode()
                 self.send_response(200)
             elif self.path == f"/wheel/stable/{v2_name}":
                 body = v2_body
@@ -499,6 +520,11 @@ def test_powershell_reads_v2_and_falls_back_only_on_404(tmp_path, case):
         if case in ("v2-403-no-fallback", "v2-500-no-fallback"):
             assert result.returncode != 0
             assert seen == ["/wheel/stable/SHA256SUMS.v2"]
+            assert not (tmp_path / "config/mobe/install.json").exists()
+        elif case == "v2-404-frozen-legacy":
+            assert result.returncode != 0
+            assert seen == ["/wheel/stable/SHA256SUMS.v2", "/wheel/stable/SHA256SUMS"]
+            assert "Complete wheel list SHA256SUMS.v2 is missing" in result.stderr
             assert not (tmp_path / "config/mobe/install.json").exists()
         else:
             assert result.returncode == 0, result.stderr

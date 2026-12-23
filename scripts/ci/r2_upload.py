@@ -7,6 +7,15 @@ The download domain serves the stored metadata as it is (owner 2026-12-21,
 docs/design/download-r2-custom-domain-2026-12-21.md), so every upload states its
 Cache-Control here. Only keys known to be versioned are immutable; an unknown
 key gets the short cache, because a wrongly long one keeps serving old bytes.
+
+Public 0.5.6.2 and older fail to self-update on Windows; holding them back
+requires keeping the win_amd64 line of wheel/<track>/SHA256SUMS pinned to
+FROZEN_WINDOWS_WHEEL_LINE (0.5.5.7) while wheel/<track>/SHA256SUMS.v2 carries
+the complete five-platform set. Removing FROZEN_WINDOWS_WHEEL_LINE restores
+identical v2 and legacy manifests. On stable, publish_wheels verifies the
+0.5.5.7 wheel is still publicly downloadable with the exact digest before
+writing either list; internal and nightly intentionally do not host 0.5.5.7 so
+legacy installers fail closed rather than downgrading.
 """
 from __future__ import annotations
 
@@ -34,6 +43,13 @@ IMMUTABLE_KEY = re.compile(
 PUBLIC_BASE = "https://dl.hyprial.com"
 WHEEL_MANIFEST_V2 = "SHA256SUMS.v2"
 WHEEL_MANIFEST_LEGACY = "SHA256SUMS"
+FROZEN_WINDOWS_WHEEL_LINE: str | None = (
+    "426dc22e34038f6384bc1033a99b9919af22a5ee09da260e3507b2c117ae2a0c  "
+    "mobe-0.5.5.7-cp312-abi3-win_amd64.whl"
+)
+_WHEEL_MANIFEST_LINE = re.compile(
+    r"([0-9a-fA-F]{64})\s+\*?(mobe-([0-9][A-Za-z0-9.!+_]*)-(?:py3-none|cp312-abi3)-([A-Za-z0-9_.]+)\.whl)"
+)
 # Cloudflare answers urllib's default "Python-urllib/x.y" UA with 403 (error 1010).
 READ_BACK_USER_AGENT = "mobe-release-verify/1"
 SECRET_NAMES = ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
@@ -242,6 +258,84 @@ def public_manifest(url: str, *, limit: int = 64 * 1024 + 1, timeout: float = 30
         raise
 
 
+def frozen_windows_wheel() -> tuple[str, str] | None:
+    """Return ``(digest, filename)`` of the frozen Windows line, or ``None`` when unfrozen."""
+    active = globals().get("FROZEN_WINDOWS_WHEEL_LINE")
+    if not active:
+        return None
+    match = _WHEEL_MANIFEST_LINE.fullmatch(active)
+    if match is None or match.group(4) != "win_amd64":
+        raise ValueError(f"invalid frozen Windows wheel line: {active!r}")
+    return match.group(1).lower(), match.group(2)
+
+
+def legacy_wheel_manifest(complete: bytes) -> bytes:
+    """Derive ``SHA256SUMS`` from the complete five-platform manifest."""
+    active = globals().get("FROZEN_WINDOWS_WHEEL_LINE")
+    if not active:
+        return complete
+    frozen_windows_wheel()
+    lines = complete.decode("ascii").splitlines(keepends=True)
+    replaced = 0
+    derived: list[str] = []
+    for raw in lines:
+        ending = "\r\n" if raw.endswith("\r\n") else ("\n" if raw.endswith("\n") else "")
+        body = raw[:-len(ending)] if ending else raw
+        match = _WHEEL_MANIFEST_LINE.fullmatch(body)
+        if match is not None and match.group(4) == "win_amd64":
+            derived.append(active + ending)
+            replaced += 1
+        else:
+            derived.append(raw)
+    if replaced != 1:
+        raise ValueError(f"expected exactly one Windows wheel line in manifest, found {replaced}")
+    return "".join(derived).encode("ascii")
+
+
+def public_file_sha256(url: str, *, timeout: float = 60) -> str:
+    """Stream one public URL without redirects and return its lowercase SHA-256 hex digest."""
+    try:
+        with build_opener(NoRedirect()).open(public_request(url), timeout=timeout) as response:
+            return hashlib.file_digest(response, "sha256").hexdigest()
+    except (HTTPError, URLError, HTTPException, TimeoutError, OSError) as error:
+        raise RuntimeError(f"Failed to read public file for digest verification: {url}") from error
+
+
+def verify_frozen_wheel_public(track: str, *, public_base: str = PUBLIC_BASE) -> None:
+    """Ensure the frozen stable Windows wheel is publicly available with its exact digest."""
+    if track != "stable":
+        return
+    frozen = frozen_windows_wheel()
+    if frozen is None:
+        return
+    expected_digest, name = frozen
+    url = f"{public_base.rstrip('/')}/wheel/stable/{quote(name, safe='/~')}"
+    actual = public_file_sha256(url)
+    if actual != expected_digest:
+        raise RuntimeError(
+            f"Refusing to write frozen stable list: wheel/stable/{name} digest mismatch"
+        )
+
+
+def _is_frozen_legacy_manifest(body: bytes) -> bool:
+    try:
+        text = body.decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    win_versions: set[str] = set()
+    other_versions: set[str] = set()
+    for line in text.splitlines():
+        match = _WHEEL_MANIFEST_LINE.fullmatch(line.strip())
+        if match is None:
+            continue
+        version, platform = match.group(3), match.group(4)
+        if platform == "win_amd64":
+            win_versions.add(version)
+        else:
+            other_versions.add(version)
+    return bool(win_versions and other_versions and win_versions != other_versions)
+
+
 def public_wheel_manifest(
     track: str,
     *,
@@ -259,7 +353,13 @@ def public_wheel_manifest(
     except FileNotFoundError:
         if not allow_fallback:
             raise
-    return reader(f"{base}/{WHEEL_MANIFEST_LEGACY}")
+    body = reader(f"{base}/{WHEEL_MANIFEST_LEGACY}")
+    if _is_frozen_legacy_manifest(body):
+        raise ValueError(
+            f"complete wheel manifest {WHEEL_MANIFEST_V2} is missing for track {track}; "
+            f"{WHEEL_MANIFEST_LEGACY} carries a frozen Windows line"
+        )
+    return body
 
 
 def verify_public(obj: Object, public_base: str = PUBLIC_BASE) -> None:

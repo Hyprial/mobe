@@ -14,9 +14,15 @@ TAGS = ["macosx_13_0_arm64", "macosx_13_0_x86_64",
         "manylinux_2_17_x86_64.manylinux2014_x86_64",
         "manylinux_2_17_aarch64.manylinux2014_aarch64", "win_amd64"]
 
+FROZEN_WINDOWS_LINE = (
+    "426dc22e34038f6384bc1033a99b9919af22a5ee09da260e3507b2c117ae2a0c  "
+    "mobe-0.5.5.7-cp312-abi3-win_amd64.whl"
+)
+FROZEN_WINDOWS_DIGEST, FROZEN_WINDOWS_NAME = FROZEN_WINDOWS_LINE.split("  ")
+FROZEN_FIXTURE_BODY = b"fixture-frozen-0.5.5.7-wheel"
+
+
 @pytest.fixture
-
-
 def wheels(monkeypatch, source_repo):
     monkeypatch.chdir(source_repo.path)
     for key in list(os.environ):
@@ -27,7 +33,24 @@ def wheels(monkeypatch, source_repo):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-    return runpy.run_path(str(ROOT / "scripts/ci/publish_wheels.py"))
+    import r2_upload
+
+    real_file_sha256 = r2_upload.public_file_sha256
+
+    def fixture_file_sha256(url: str) -> str:
+        digest = real_file_sha256(url)
+        if url.endswith(f"/wheel/stable/{FROZEN_WINDOWS_NAME}") and digest == sha256(FROZEN_FIXTURE_BODY).hexdigest():
+            return FROZEN_WINDOWS_DIGEST
+        return digest
+
+    monkeypatch.setattr(r2_upload, "public_file_sha256", fixture_file_sha256)
+    loaded = runpy.run_path(str(ROOT / "scripts/ci/publish_wheels.py"))
+    loaded["_real_public_file_sha256"] = real_file_sha256
+    return loaded
+
+
+def seed_frozen_stable_wheel(s3):
+    s3.objects[f"wheel/stable/{FROZEN_WINDOWS_NAME}"] = FROZEN_FIXTURE_BODY
 
 PUBLIC_REMOTE = "https://github.com/Hyprial/mobe.git"
 
@@ -58,12 +81,18 @@ def distribution(tmp_path, track, commit, base="0.0.1", abi="cp312-abi3", remote
 
 @pytest.mark.parametrize("track", ["stable", "internal", "nightly"])
 def test_native_wheel_names_are_accepted_without_relabelling(wheels, tmp_path, source_repo, track):
+    import r2_upload
+
     names = distribution(tmp_path, track, source_repo.old)
+    manifest = (tmp_path / "SHA256SUMS").read_bytes()
     objects = wheels["wheel_objects"](tmp_path, track, source_repo.old)
     assert [obj.key for obj in objects] == [
         f"wheel/{track}/{name}" for name in names + ["SHA256SUMS.v2", "SHA256SUMS"]
     ]
-    assert objects[-2].body == objects[-1].body
+    assert objects[-2].body == manifest
+    assert objects[-1].body == r2_upload.legacy_wheel_manifest(manifest)
+    assert objects[-1].body != manifest
+    assert FROZEN_WINDOWS_LINE.encode("ascii") in objects[-1].body.splitlines()
     assert objects[-2].content_type == objects[-1].content_type == "text/plain; charset=utf-8"
 
 @pytest.mark.parametrize("remote", ["ssh://git@git.internal.invalid/org/repo.git", ""])
@@ -96,7 +125,12 @@ def test_native_manifest_rejects_abi_mismatch_before_network(wheels, tmp_path, p
 
 
 def test_wheels_verified_before_sums_switch(wheels, tmp_path, s3, track, source_repo):
+    import r2_upload
+
+    if track == "stable":
+        seed_frozen_stable_wheel(s3)
     names = distribution(tmp_path, track, source_repo.old)
+    manifest = (tmp_path / "SHA256SUMS").read_bytes()
     wheels["publish"](tmp_path, track, CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
     prefix = f"wheel/{track}/"
     assert [key for method, key in s3.events if method == "PUT"] == [
@@ -107,7 +141,8 @@ def test_wheels_verified_before_sums_switch(wheels, tmp_path, s3, track, source_
         assert s3.events.index(("GET", prefix + name)) < v2_switch
     assert v2_switch < s3.events.index(("GET", prefix + "SHA256SUMS.v2")) < v1_switch
     assert ("GET", prefix + "SHA256SUMS") in s3.events[v1_switch:]
-    assert s3.objects[prefix + "SHA256SUMS.v2"] == s3.objects[prefix + "SHA256SUMS"]
+    assert s3.objects[prefix + "SHA256SUMS.v2"] == manifest
+    assert s3.objects[prefix + "SHA256SUMS"] == r2_upload.legacy_wheel_manifest(manifest)
     assert s3.metadata[prefix + "SHA256SUMS.v2"] == ("max-age=60, must-revalidate", "text/plain; charset=utf-8")
     assert s3.metadata[prefix + "SHA256SUMS"] == ("max-age=60, must-revalidate", "text/plain; charset=utf-8")
     assert s3.events[0][0] == s3.events[-1][0] == "LIST"
@@ -166,6 +201,8 @@ def test_concurrent_other_track_write_does_not_fail(wheels, tmp_path, s3, source
     但 wheels 其实都已上传（run 40721/40722，task 98687/98688）。
     现在快照按 `wheel/<track>/` 由**服务端**过滤，守卫只看本 track 的作用域。
     """
+    if publishing == "stable":
+        seed_frozen_stable_wheel(s3)
     distribution(tmp_path, publishing, source_repo.old)
     other_key = f"wheel/{concurrent}/mobe-0.0.0-py3-none-any.whl"
     s3.outside_change = "added"                     # 假服务端在本次 PUT 之后写别的 key
@@ -232,6 +269,7 @@ def test_success_line_proves_scope_and_intended(wheels, tmp_path, s3, source_rep
     `prefix=` 的取值来自 client 在**发送点**的记录（`list_prefixes_used`），不是形参回显 ——
     所以这一行不能被"传过一遍参数"伪造。
     """
+    seed_frozen_stable_wheel(s3)
     distribution(tmp_path, "stable", source_repo.old)
     wheels["publish"](tmp_path, "stable", CREDS, source_sha=source_repo.old,
                       endpoint=s3.url, public_base=s3.url)
@@ -247,6 +285,7 @@ def test_one_snapshot_without_prefix_is_a_hard_failure(wheels, tmp_path, s3, sou
     这是 e2e 指出的缝合点: 原实现用 set 跨两次快照累加 ⇒ 一次带、一次不带也显示 prefix=…。
     现在逐次记录 + 逐次核对。
     """
+    seed_frozen_stable_wheel(s3)
     distribution(tmp_path, "stable", source_repo.old)
     real_snapshot = wheels["R2"].snapshot
     calls = {"n": 0}
@@ -293,4 +332,132 @@ def test_stop_between_v2_and_legacy_manifest_repairs_on_rerun(wheels, tmp_path, 
     ]
     for name in names:
         assert ("GET", prefix + name) in s3.events
-    assert s3.objects[prefix + "SHA256SUMS.v2"] == s3.objects[prefix + "SHA256SUMS"] == (tmp_path / "SHA256SUMS").read_bytes()
+    manifest = (tmp_path / "SHA256SUMS").read_bytes()
+    assert s3.objects[prefix + "SHA256SUMS.v2"] == manifest
+    assert s3.objects[prefix + "SHA256SUMS"] == r2_upload.legacy_wheel_manifest(manifest)
+
+
+def test_stable_legacy_list_never_exposes_new_windows_version_including_stop_and_rerun(
+    wheels, tmp_path, s3, source_repo, monkeypatch
+):
+    import r2_upload
+
+    seed_frozen_stable_wheel(s3)
+    distribution(tmp_path, "stable", source_repo.old, base="0.5.6.3")
+    prefix = "wheel/stable/"
+    seen_legacy_writes: list[bytes] = []
+    real_put = r2_upload.R2.put
+
+    def record_put(self, obj, *args, **kwargs):
+        if obj.key == prefix + "SHA256SUMS":
+            seen_legacy_writes.append(obj.body)
+        return real_put(self, obj, *args, **kwargs)
+
+    monkeypatch.setattr(r2_upload.R2, "put", record_put)
+    s3.fail_put = prefix + "SHA256SUMS"
+    with pytest.raises(RuntimeError):
+        wheels["publish"](tmp_path, "stable", CREDS, source_sha=source_repo.old,
+                          endpoint=s3.url, public_base=s3.url)
+    assert prefix + "SHA256SUMS.v2" in s3.objects
+    assert b"mobe-0.5.6.3-cp312-abi3-win_amd64.whl" in s3.objects[prefix + "SHA256SUMS.v2"]
+    assert prefix + "SHA256SUMS" not in s3.objects
+    s3.fail_put = None
+    wheels["publish"](tmp_path, "stable", CREDS, source_sha=source_repo.old,
+                      endpoint=s3.url, public_base=s3.url)
+    assert seen_legacy_writes
+    for written in seen_legacy_writes:
+        assert b"mobe-0.5.6.3-cp312-abi3-win_amd64.whl" not in written
+        assert FROZEN_WINDOWS_LINE.encode("ascii") in written.splitlines()
+    assert s3.objects[prefix + "SHA256SUMS"] == r2_upload.legacy_wheel_manifest((tmp_path / "SHA256SUMS").read_bytes())
+
+
+@pytest.mark.parametrize("state", ["missing", "corrupt", "valid"])
+def test_stable_publish_requires_frozen_wheel_public_with_exact_digest(
+    wheels, tmp_path, s3, source_repo, monkeypatch, state
+):
+    import r2_upload
+
+    wheel_bytes = b"real-frozen-wheel-payload"
+    real_line = f"{sha256(wheel_bytes).hexdigest()}  {FROZEN_WINDOWS_NAME}"
+    monkeypatch.setattr(r2_upload, "FROZEN_WINDOWS_WHEEL_LINE", real_line)
+    monkeypatch.setattr(r2_upload, "public_file_sha256", wheels["_real_public_file_sha256"])
+    if state == "valid":
+        s3.objects[f"wheel/stable/{FROZEN_WINDOWS_NAME}"] = wheel_bytes
+    elif state == "corrupt":
+        s3.objects[f"wheel/stable/{FROZEN_WINDOWS_NAME}"] = b"tampered-bytes"
+    distribution(tmp_path, "stable", source_repo.old, base="0.5.6.3")
+    if state == "valid":
+        wheels["publish"](tmp_path, "stable", CREDS, source_sha=source_repo.old,
+                          endpoint=s3.url, public_base=s3.url)
+        assert real_line.encode("ascii") in s3.objects["wheel/stable/SHA256SUMS"].splitlines()
+    else:
+        with pytest.raises(RuntimeError, match="frozen|0.5.5.7"):
+            wheels["publish"](tmp_path, "stable", CREDS, source_sha=source_repo.old,
+                              endpoint=s3.url, public_base=s3.url)
+        assert ("PUT", "wheel/stable/SHA256SUMS.v2") not in s3.events
+        assert ("PUT", "wheel/stable/SHA256SUMS") not in s3.events
+
+
+@pytest.mark.parametrize("track", ["internal", "nightly"])
+def test_internal_and_nightly_freeze_legacy_without_requiring_0_5_5_7_wheel(wheels, tmp_path, s3, source_repo, track):
+    distribution(tmp_path, track, source_repo.old, base="0.5.6.3")
+    assert f"wheel/{track}/{FROZEN_WINDOWS_NAME}" not in s3.objects
+    wheels["publish"](tmp_path, track, CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
+    assert FROZEN_WINDOWS_LINE.encode("ascii") in s3.objects[f"wheel/{track}/SHA256SUMS"].splitlines()
+
+
+def test_removing_frozen_constant_restores_equal_manifests(wheels, tmp_path, s3, source_repo, monkeypatch):
+    import r2_upload
+
+    monkeypatch.delattr(r2_upload, "FROZEN_WINDOWS_WHEEL_LINE")
+    distribution(tmp_path, "stable", source_repo.old, base="0.5.6.3")
+    manifest = (tmp_path / "SHA256SUMS").read_bytes()
+    assert r2_upload.legacy_wheel_manifest(manifest) == manifest
+    wheels["publish"](tmp_path, "stable", CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
+    assert s3.objects["wheel/stable/SHA256SUMS.v2"] == s3.objects["wheel/stable/SHA256SUMS"] == manifest
+
+
+def test_no_r2_script_deletes_from_download_site():
+    ci_dir = ROOT / "scripts/ci"
+    for path in sorted(ci_dir.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if path.name != "r2_upload.py" and "r2_upload" not in text:
+            continue
+        assert '"DELETE"' not in text and "'DELETE'" not in text, path.name
+        assert "delete_object" not in text and "DeleteObjects" not in text, path.name
+
+
+def test_two_consecutive_publishes_freeze_legacy_and_admit_next_internal_release(
+    wheels, tmp_path, s3, source_repo, monkeypatch
+):
+    import internal_lag
+    import internal_publish
+    import r2_upload
+
+    first_dir, second_dir = tmp_path / "v1", tmp_path / "v2"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    first_sha = source_repo.old
+    second_sha = source_repo.new
+    source_repo.git("commit", "--allow-empty", "-m", "C")
+    third_sha = source_repo.git("rev-parse", "HEAD")
+    source_repo.git("push", "origin", "HEAD:refs/heads/dev")
+
+    for build_dir, base_ver, sha in ((first_dir, "0.5.6.3", first_sha), (second_dir, "0.5.6.4", second_sha)):
+        source_repo.move("internal", sha)
+        names = distribution(build_dir, "internal", sha, base=base_ver)
+        manifest = (build_dir / "SHA256SUMS").read_bytes()
+        wheels["publish"](build_dir, "internal", CREDS, source_sha=sha, endpoint=s3.url, public_base=s3.url)
+        v2_lines = s3.objects["wheel/internal/SHA256SUMS.v2"].decode("ascii").splitlines()
+        legacy_lines = s3.objects["wheel/internal/SHA256SUMS"].decode("ascii").splitlines()
+        assert v2_lines == manifest.decode("ascii").splitlines()
+        non_win = [name for name in names if not name.endswith("-win_amd64.whl")]
+        assert all(any(line.endswith(f"  {name}") for line in legacy_lines) for name in non_win)
+        assert FROZEN_WINDOWS_LINE in legacy_lines
+        assert not any(line.endswith(f"mobe-{base_ver}+g{sha[:7]}-cp312-abi3-win_amd64.whl") for line in legacy_lines)
+
+    live_v2 = r2_upload.public_wheel_manifest("internal", public_base=s3.url)
+    assert internal_publish.published_sha7(live_v2) == second_sha[:7]
+    monkeypatch.setattr(internal_lag, "PUBLIC_BASE", s3.url)
+    monkeypatch.setattr(internal_lag, "green_dev_push_gate", lambda _repo, _sha: True)
+    assert internal_lag.admitted("internal", second_sha, third_sha, "owner/repo") is True

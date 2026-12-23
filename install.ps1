@@ -1,7 +1,9 @@
 # Public Windows amd64 wheel installer. MOBE_DL_BASE is for isolated tests.
 # Reads wheel/<track>/SHA256SUMS.v2 first and falls back to SHA256SUMS only on
 # HTTP 404 (tracks not yet republished); any other HTTP or transport error fails
-# closed without touching SHA256SUMS.
+# closed without touching SHA256SUMS. If fallback sees a frozen SHA256SUMS whose
+# Windows version differs from the other platforms, refuses to install and asks
+# the user to try again later.
 # Native wheels pin CPython 3.12 (`--python 3.12`).  A `cpython>=3.12` request
 # can resolve to a free-threaded 3.14t build, which rejects abi3 wheels; 3.12
 # has no free-threaded variant, so the module always gets a GIL interpreter.
@@ -74,9 +76,31 @@ try {
             throw "$manifestName download failed for track $track"
         }
     }
+    $usedFallback = $false
     if (-not (& $readSums 'SHA256SUMS.v2')) {
         if (-not (& $readSums 'SHA256SUMS')) {
             throw "SHA256SUMS missing for track $track (HTTP 404); ask infra-ops to mirror this track."
+        }
+        $usedFallback = $true
+    }
+    if ($usedFallback) {
+        $winVersions = @()
+        $otherVersions = @()
+        foreach ($entry in (Get-Content -LiteralPath $sumsPath)) {
+            if ($entry -cmatch '^[0-9a-fA-F]{64}\s+\*?mobe-([0-9][A-Za-z0-9.!+_]*)-(?:py3-none|cp312-abi3)-([A-Za-z0-9_.]+)\.whl\s*$') {
+                if ($Matches[2] -ceq 'win_amd64') {
+                    $winVersions += $Matches[1]
+                } else {
+                    $otherVersions += $Matches[1]
+                }
+            }
+        }
+        if ($winVersions.Count -gt 0 -and $otherVersions.Count -gt 0) {
+            foreach ($otherVersion in $otherVersions) {
+                if ($otherVersion -cne $winVersions[0]) {
+                    throw "Complete wheel list SHA256SUMS.v2 is missing for track $track (nothing installed); please try again later."
+                }
+            }
         }
     }
     $candidates = @(
