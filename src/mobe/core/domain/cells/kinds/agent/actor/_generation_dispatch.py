@@ -86,6 +86,7 @@ from ._base import (
     _PendingHomeMutation,
     _PrepareRuntimeCommand,
     _PrepareWorkspaceCommand,
+    _refresh_projection,
 )
 
 
@@ -162,6 +163,15 @@ class _GenerationDispatchMixin:
         if isinstance(command, (SaveAgentDestroyPlanCommand, ReplaceAgentDestroyPlanCommand)):
             self._mutate_destroy_plan(command)
             return
+        payload = command.payload if isinstance(command, LifecycleMutationRequest) else command
+        if isinstance(payload, (DestroyAgentCommand, SettleAgentDestroyCommand, CleanupRevokedAgentHomeCommand)) and self.projection.destroy_plans():
+            launches = self.runtime_launches
+            actor = self.registry.local_actor(payload.name)
+            if actor is not None and launches is not None and launches.has_destroy_plan(actor) and not (
+                isinstance(payload, SettleAgentDestroyCommand) and launches.owns_destroy(actor, payload.reservation_token)
+            ):
+                self._reject(command, ipc_errors.AGENT_LAUNCH_IN_PROGRESS, "Agent destroy plan requires its executor's reservation")
+                return
         if (
             isinstance(command, LifecycleMutationRequest)
             and self.registry.home_enabled
@@ -261,6 +271,10 @@ class _GenerationDispatchMixin:
             elif isinstance(command, RecordAgentActivityIfBindingCommand):
                 self._record_activity_if_binding(command)
             elif isinstance(command, RecordAgentSessionRefCommand):
+                launches = self.runtime_launches
+                if launches is not None and launches.has_destroy_plan(self.registry.actor_key(command.actor)):
+                    self._reject(command, ipc_errors.AGENT_LAUNCH_IN_PROGRESS, "agent destroy is already in progress")
+                    return
                 self.registry.record_session_ref(
                     command.actor, command.entity_token, command.session_ref
                 )
@@ -460,10 +474,12 @@ class _GenerationDispatchMixin:
                     return
                 refuse_user_agent_name(plan.name)
                 refuse_user_agent_target(self.registry, plan.name, "destroy")
-                self.registry.save_destroy_plan(plan, command.session_refs)
+                plans = self.registry.save_destroy_plan(plan, command.session_refs)
+                self.projection.publish_destroy_plans(plans, self.version.read() + 1)
             else:
                 self.registry.replace_destroy_plan(plan, command.step, command.last_error)
-            self._completed(command, operation="destroy-plan", changed=True, version=self.version.bump(), affected=(plan.name,))
+            self._completed(command, operation="destroy-plan", changed=True, version=self.version.bump(),
+                            affected=(plan.name,), refresh_projection=isinstance(command, ReplaceAgentDestroyPlanCommand))
         except (AgentError, DaemonRequestError) as error:
             self._reject(command, error.code, str(error))
         except (sqlite3.Error, ValueError) as error:
@@ -578,9 +594,13 @@ class _GenerationDispatchMixin:
                     )
                     return
             elif isinstance(command, SettleAgentDestroyCommand):
-                disposition, reservation = self.registry.prepare_destroy_settlement(
-                    command.name, command.expected_entity_token
-                )
+                try:
+                    disposition, reservation = self.registry.prepare_destroy_settlement(
+                        command.name, command.expected_entity_token
+                    )
+                finally:
+                    if launches.has_destroy_plan(actor) and current is not None and self.registry.get(actor) is None:
+                        _refresh_projection(self.projection, self.registry, self.liveness, self.version.bump())
                 if reservation is None:
                     lane.cancel_reservation(correlation_id, self.generation)
                     assert disposition is not None
@@ -805,6 +825,13 @@ class _GenerationDispatchMixin:
                 )
                 return
             if event.error_code is not None:
+                if (isinstance(command, SettleAgentDestroyCommand)
+                    and self.runtime_launches is not None
+                    and self.runtime_launches.has_destroy_plan(reservation.agent.actor)
+                    and (event.error_data or {}).get("cleanupLeftover") is True):
+                    self.liveness.release(reservation.agent.uri)
+                    self._destroy_settled(command, "leftover", version=self.version.bump())
+                    return
                 if reservation.operation == "create" and reservation.lifecycle_attempt is None:
                     self.registry.abort_create_record(reservation)
                 self._reject(command, event.error_code, event.error_detail or event.error_code)

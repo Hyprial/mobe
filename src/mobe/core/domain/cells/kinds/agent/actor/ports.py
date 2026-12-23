@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias
 
@@ -12,7 +12,7 @@ from mobe.core.domain.cells.kinds.agent.runtime.grants  import CapabilityGrant
 from mobe.core.domain.cells.kinds.agent.runtime.secrets  import SecretGrant, SecretSource
 
 AgentDestroyDisposition: TypeAlias = Literal[
-    "destroyed", "already-cleaned", "stale-incarnation"
+    "destroyed", "already-cleaned", "stale-incarnation", "leftover"
 ]
 
 
@@ -98,6 +98,7 @@ class SettleAgentDestroyCommand:
     correlation_id: str
     name: str
     expected_entity_token: str
+    reservation_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +287,10 @@ class SaveAgentDestroyPlanCommand:
     plan: DestroyPlan
     session_refs: tuple[str, ...]
     reservation_token: str
+    name: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", self.plan.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +299,10 @@ class ReplaceAgentDestroyPlanCommand:
     plan: DestroyPlan
     step: str | None
     last_error: str | None
+    name: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", self.plan.name)
 
 
 @dataclass(frozen=True, slots=True)

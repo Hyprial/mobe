@@ -163,7 +163,7 @@ class AgentActor(_AgentReadQueriesMixin):
         self._migration_owner_waiters: dict[str, tuple[threading.Event, MigrationOwnerResult | None]] = {}
         self._migration_owner_responses: dict[str, tuple[MigrationOwnerCall, MigrationOwnerResult]] = {}
         self._migration_lease: tuple[str, str, str, str] | None = None
-        self._runtime_launches = _RuntimeLaunchState()
+        self._runtime_launches = _RuntimeLaunchState(destroy_plans=self._projection.destroy_plans)
         self._home_effects: AgentHomeEffectLane | None = None
         try:
             self._home_effects = (
@@ -362,7 +362,7 @@ class AgentActor(_AgentReadQueriesMixin):
             with self._migration_lock:
                 busy = self._migration_lease is not None
             with self._runtime_launches.condition:
-                destroy_busy = agent.actor in self._runtime_launches.destroying
+                destroy_busy = self._runtime_launches.destroy_reserved(agent.actor)
                 launch_busy = any(
                     lease.receipt.actor == agent.actor
                     for lease in self._runtime_launches.leases.values()
@@ -915,11 +915,12 @@ class AgentActor(_AgentReadQueriesMixin):
             return
         state = self._desired_state.load()
         harnesses = getattr(state, "harnesses", ())
+        planned_actors = {plan.name for plan, _ in self._registry.list_destroy_plans()}
         for spec in harnesses:
             if getattr(spec, "status", "running") != "running" or getattr(spec, "harness", None) not in DECLARED_HARNESSES:
                 continue
             agent = self._registry.get(str(getattr(spec, "name", "")))
-            if agent is None:
+            if agent is None or agent.actor in planned_actors:
                 continue
             member = getattr(spec, "member", None) or agent.actor
             actor = agent.uri if member == agent.actor else canonical_agent_uri(

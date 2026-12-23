@@ -60,6 +60,7 @@ class _RegistryMainMarkerMixin:
             if str(row["entity_token"]) != expected_entity_token:
                 raise AgentError(f"agent {name!r} changed before it was marked main")
             if not bool(row["is_main"]):
+                self._refuse_planned_names(name)
                 holder = self._db.execute(
                     "SELECT actor FROM agents WHERE is_main = 1"
                 ).fetchone()

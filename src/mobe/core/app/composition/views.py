@@ -14,10 +14,8 @@ from copy import deepcopy
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
-from mobe.core.domain.cells.kinds.agent.interface import (
-    DestroyPlan, ReplaceAgentDestroyPlanCommand, SaveAgentDestroyPlanCommand,
-)
 from mobe.identity import (
+    DestroyPlan, ReplaceAgentDestroyPlanCommand, SaveAgentDestroyPlanCommand,
     Agent,
     AgentConfig,
     AgentBinding,
@@ -713,14 +711,13 @@ class AgentDirectoryFacade:
         actor: str,
         *,
         expected_entity_token: str,
+        reservation_token: str | None = None,
     ) -> AgentDestroySettled:
         """Submit once and join exact Agent/home cleanup settlement."""
 
         event = self._domains.call_agent_settled(
             SettleAgentDestroyCommand(
-                correlation_id,
-                actor,
-                expected_entity_token,
+                correlation_id, actor, expected_entity_token, reservation_token,
             ),
             AgentDestroySettled,
         )

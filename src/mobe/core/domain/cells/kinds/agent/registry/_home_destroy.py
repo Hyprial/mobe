@@ -8,7 +8,7 @@ from mobe.core.runtime.agent.home.provisioner import HomeReceipt
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from mobe.core.runtime.agent.home.provisioner import WorkspaceSummary
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 from dataclasses import replace
 from functools import cached_property
@@ -27,11 +27,19 @@ from .naming.id_form import stamp_agent_id
 
 
 class _RegistryHomeDestroyMixin:
-    def save_destroy_plan(self, plan: DestroyPlan, session_refs: tuple[str, ...]) -> None:
-        self.retire_session_refs(
-            plan.name, plan.entity_token, session_refs, reason="agent-destroyed",
-            destroy_attempt=f"plan:{plan.agent_id}", _plan=plan,
-        )
+    def save_destroy_plan(self, plan: DestroyPlan, session_refs: tuple[str, ...]) -> tuple[tuple[DestroyPlan, Agent], ...]:
+        with self._lock:
+            with self._home_transaction():
+                self.retire_session_refs(
+                    plan.name, plan.entity_token, session_refs, reason="agent-destroyed",
+                    destroy_attempt=f"plan:{plan.agent_id}", _plan=plan,
+                )
+                plans = self.list_destroy_plans()
+                previous = self._retired_session_refs
+                self._refresh_retired_session_refs_locked()
+                retired, self._retired_session_refs = self._retired_session_refs, previous
+            self._retired_session_refs = retired
+        return plans
 
     def list_destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
         with self._lock:
@@ -105,9 +113,7 @@ class _RegistryHomeDestroyMixin:
             raise AgentError("retired session refs must not be empty")
         retired_at_ms = int(self._clock())
         cutoff = retired_at_ms - RETIRED_SESSION_REF_RETENTION_MS
-        with self._lock, self._refresh_retired_refs_on_commit(_plan), self._db:
-            if _plan is not None:
-                self._db.execute("BEGIN IMMEDIATE")
+        with self._lock, (self._db if _plan is None else nullcontext()):
             row = self._db.execute(
                 "SELECT * FROM agents WHERE actor = ?", (name,)
             ).fetchone()
@@ -170,12 +176,6 @@ class _RegistryHomeDestroyMixin:
                 self._refresh_retired_session_refs_locked()
             return changed + released
 
-    @contextmanager
-    def _refresh_retired_refs_on_commit(self, plan: DestroyPlan | None) -> Iterator[None]:
-        yield
-        if plan is not None:
-            self._refresh_retired_session_refs_locked()
-
     def rollback_retired_session_refs(self, destroy_attempt: str) -> tuple[str, ...]:
         """Release what *destroy_attempt* retired; returns the URIs of the Agents affected."""
 
@@ -199,6 +199,7 @@ class _RegistryHomeDestroyMixin:
 
     def prepare_destroy_record(
         self, actor: str, expected_entity_token: str | None = None,
+        *, allow_home_leftovers: bool = False,
     ) -> tuple[bool, AgentHomeReservation | None]:
         """Delete one record and claim its home cleanup."""
         name = self.local_actor(actor)
@@ -219,7 +220,7 @@ class _RegistryHomeDestroyMixin:
                     f"agent {actor!r} changed since destroy was requested"
                 )
             self._db.execute("DELETE FROM agents WHERE actor = ?", (name,))
-            revoked = self._revoke_home_locked(prior_agent)
+            revoked = self._revoke_home_locked(prior_agent, allow_leftovers=allow_home_leftovers)
             self._record_external_resource_locked(
                 f"agent-record:{name}", False, prior_agent.to_json()
             )
@@ -242,14 +243,17 @@ class _RegistryHomeDestroyMixin:
         its exact revoked/cleaned receipt.
         """
 
+        planned = any(plan.entity_token == expected_entity_token for plan, _ in self.list_destroy_plans())
         current = self.get(actor)
         if current is not None:
             if current.entity_token != expected_entity_token:
                 return "stale-incarnation", None
             changed, reservation = self.prepare_destroy_record(
-                actor, expected_entity_token
+                actor, expected_entity_token, allow_home_leftovers=planned,
             )
             assert changed
+            if planned:
+                return self.prepare_destroy_settlement(actor, expected_entity_token)
             return ("destroyed", None) if reservation is None else (None, reservation)
 
         name = self.local_actor(actor)
@@ -289,7 +293,7 @@ class _RegistryHomeDestroyMixin:
             return "stale-incarnation", None
         if home is None:
             return "already-cleaned", None
-        if bool(home["active"]):
+        if bool(home["active"]) and not planned:
             raise AgentDestroySettlementUnknown(
                 f"Agent {name!r} has an active home without a live identity"
             )
@@ -299,10 +303,12 @@ class _RegistryHomeDestroyMixin:
             raise AgentHomeError(
                 "invalid-registry-receipt", name, "destroy-settlement"
             ) from error
+        if planned and (receipt.entity_token != expected_entity_token or receipt.actor != name):
+            return "leftover", None
         if receipt.entity_token != expected_entity_token:
-            raise AgentHomeError(
-                "cleanup-fenced", name, "destroy-settlement"
-            )
+            raise AgentHomeError("cleanup-fenced", name, "destroy-settlement")
+        if bool(home["active"]):
+            raise AgentDestroySettlementUnknown(f"Agent {name!r} still has an active home")
         if receipt.status == "cleaned":
             return "already-cleaned", None
         if receipt.status != "revoked":
@@ -312,6 +318,8 @@ class _RegistryHomeDestroyMixin:
         claim_payload = None if claim is None else str(claim["payload"])
         if claim_payload is not None:
             payload = json.loads(claim_payload)
+            if planned and not isinstance(payload, dict):
+                raise AgentHomeError("invalid-registry-receipt", name, "destroy-settlement")
             if (
                 not isinstance(payload, dict)
                 or Agent.from_json(payload.get("agent"), "failed create claim").entity_token
@@ -319,6 +327,8 @@ class _RegistryHomeDestroyMixin:
                 or HomeReceipt.from_json(payload.get("replacement")).resource_token
                 != receipt.resource_token
             ):
+                if planned:
+                    return "leftover", None
                 raise AgentDestroySettlementUnknown(
                     f"Agent {name!r} create claim does not own home cleanup"
                 )
@@ -744,7 +754,7 @@ class _RegistryHomeDestroyMixin:
                 json.dumps(receipt.to_json(), sort_keys=True),
             ),
         )
-    def _revoke_home_locked(self, agent: Agent) -> HomeReceipt | None:
+    def _revoke_home_locked(self, agent: Agent, *, allow_leftovers: bool = False) -> HomeReceipt | None:
         self._db.execute(
             "DELETE FROM native_auth_imports WHERE actor = ? AND entity_token = ?",
             (agent.actor, agent.entity_token),
@@ -761,6 +771,8 @@ class _RegistryHomeDestroyMixin:
             raise AgentHomeError(
                 "invalid-registry-receipt", agent.actor, "revoke"
             ) from error
+        if allow_leftovers and (receipt.actor, receipt.entity_token) != (agent.actor, agent.entity_token):
+            return None
         if receipt.entity_token != agent.entity_token:
             raise AgentHomeError("receipt-mismatch", agent.actor, "revoke")
         revoked = replace(receipt, status="revoked")
