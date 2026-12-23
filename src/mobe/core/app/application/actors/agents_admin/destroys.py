@@ -415,6 +415,8 @@ class _AgentDestroyMixin:
     def _settle_destroy_launches(self, agent: Agent) -> None:
         if (cells := getattr(self, "_cell_reconcile_effects", None)) is not None and cells.launching_agent(agent.agent_id):
             raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent member launch is settling")
+        if (harness := getattr(self._harnesses, "actor", None)) is not None and harness.has_inflight_start(agent.actor):
+            raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
         journal = self._state_persistence.settled_journal
         for operation_id in journal.pending():
             operation = journal.load(operation_id)
@@ -489,9 +491,7 @@ class _AgentDestroyMixin:
                     SessionRouteKind.RETIRE, actor=actor, session_ref=None,
                     retirement=SessionRefRetirement(lambda refs: self.agents.save_destroy_plan(proposal, refs, reservation_token=token)),
                 )
-                plan = proposal
-            else:
-                plan = planned[0]
+            plan = proposal if planned is None else planned[0]
             last_error = "Automatic continuation interrupted" if recovering else plan.last_error
             self.agents.record_destroy_step(plan, step="1", last_error=last_error)
             plan = replace(plan, step="1", last_error=last_error)
