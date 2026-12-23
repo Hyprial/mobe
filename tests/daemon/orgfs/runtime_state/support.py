@@ -11,6 +11,9 @@
 #   effort and defers when the facade, a space or the blob lane is busy, the
 #   list is slow or another attempt holds the lock; the daemon's maintenance
 #   tries again, so a test waits for the state, not for one attempt.
+# - ``pending_reclaims`` reads the pending list again only while the read
+#   answers None (busy lane or a list slower than its 50 ms read); the first
+#   real answer is returned as it is, so a wrong list still fails at once.
 """In-process network helpers for the state runtime tests."""
 
 from __future__ import annotations
@@ -229,6 +232,19 @@ def reclaim_until(
         runtime.logger = logger
 
 
+def pending_reclaims(blobs: Any, *, timeout: float = 5.0) -> tuple[str, ...]:
+    """The first real answer of ``blobs.reclaim_candidates()``; None only means busy."""
+
+    deadline = time.monotonic() + timeout
+    while True:
+        pending = blobs.reclaim_candidates()
+        if pending is not None:
+            return pending
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"the pending reclaim list stayed busy for {timeout} s")
+        time.sleep(0.02)
+
+
 def text(fs: Any, space_id: str, ref: str) -> str:
     return fs.read_text(space_id, ref)[0]
 
@@ -255,6 +271,7 @@ __all__ = [
     "eventually",
     "holds",
     "json_bytes",
+    "pending_reclaims",
     "reclaim_until",
     "snapshot",
     "text",

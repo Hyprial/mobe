@@ -19,6 +19,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import space_purge as space_purge_module
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.kernel import link_directory
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims
 
 
 OWNER = "user:owner"
@@ -43,7 +44,7 @@ def test_startup_resumes_a_prepared_purge_when_the_target_has_join_pending(tmp_p
         runtime.blobs.release(other, unused)
         runtime.blobs.queue_reclaims(None, (unused,))
         assert runtime.blobs.contains(unused)
-        assert runtime.blobs.reclaim_candidates() == (unused,)
+        assert pending_reclaims(runtime.blobs) == (unused,)
         runtime._write_space_purge_intent(target, "prepared")
         intent = runtime._intent_path(target)
         marker = runtime._join_marker(target)
@@ -58,7 +59,7 @@ def test_startup_resumes_a_prepared_purge_when_the_target_has_join_pending(tmp_p
         assert not runtime.facade.has_refused_space(target)
         assert runtime.facade.read_text(other, "kept.md")[0] == "still readable"
         assert not runtime.blobs.contains(unused)
-        assert runtime.blobs.reclaim_candidates() == ()
+        assert pending_reclaims(runtime.blobs) == ()
     finally:
         runtime.close()
 
@@ -452,7 +453,7 @@ def test_space_purge_resume_deletes_blob_after_release_interruption(
     intent_payload = intent.read_text("utf-8")
     assert '"state":"detached"' in intent_payload
     assert '"cleanupDigests":[]' in intent_payload
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
     runtime.close()
 
     resumed = _runtime(tmp_path)
