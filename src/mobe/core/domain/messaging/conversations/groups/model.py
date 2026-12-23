@@ -44,7 +44,9 @@ from typing import Any
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
 from mobe.core.domain.messaging.conversations.record.kinds import tags_for
 from mobe.core.domain.cells.interface import canonical_user_end
-from mobe.kernel import DaemonRequestError, check_summary, is_agent_id_segment, is_group_id_segment, parse_user_uri
+from mobe.kernel import (
+    MAX_TIME_MS, DaemonRequestError, check_summary, is_agent_id_segment, is_group_id_segment, parse_user_uri,
+)
 
 GROUP_RECORD_FORMAT = "mobe-group-record/v1"
 ENTRY_KIND = "message"
@@ -440,7 +442,7 @@ def _optional_text(document: Mapping[str, Any], name: str) -> str | None:
 
 def _integer(document: Mapping[str, Any], name: str) -> int:
     value = document.get(name)
-    if isinstance(value, bool) or not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int) or abs(value) > MAX_TIME_MS:
         raise _Invalid(name)
     return value
 

@@ -56,7 +56,7 @@ from typing import Any, TypeVar
 
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
-from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
+from mobe.kernel import MAX_TIME_MS, is_user_id_segment, parse_agent_uri, parse_user_uri
 
 STATUS_FRAME_SCHEMA = "mobe-delivery-status/v1"
 
@@ -133,15 +133,15 @@ class DeliveryStatus:
     @classmethod
     def from_json(cls, value: Mapping[str, Any]) -> DeliveryStatus:
         return cls(
-            message_id=str(value["messageId"]),
-            sender=str(value["sender"]),
-            recipient=str(value["recipient"]),
-            state=TerminalState(str(value["state"])),
-            holder=str(value["holder"]),
-            reason=str(value["reason"]),
-            recorded_at_ms=int(value["recordedAtMs"]),
-            conversation_id=str(value.get("conversationId") or ""),
-            idempotency_key=value.get("idempotencyKey"),
+            message_id=text_field(value, "messageId"),
+            sender=text_field(value, "sender"),
+            recipient=text_field(value, "recipient"),
+            state=TerminalState(text_field(value, "state")),
+            holder=text_field(value, "holder"),
+            reason=text_field(value, "reason"),
+            recorded_at_ms=time_field(value, "recordedAtMs"),
+            conversation_id=text_field(value, "conversationId", optional=True) or "",
+            idempotency_key=text_field(value, "idempotencyKey", optional=True),
         )
 
 
@@ -502,6 +502,24 @@ def check_text(value: object) -> None:
     """Refuse decoded JSON with text that cannot be written as UTF-8."""
 
     json.dumps(value, ensure_ascii=False).encode("utf-8")
+
+
+def text_field(value: Mapping[str, Any], name: str, *, optional: bool = False) -> Any:
+    """Read a received text field without converting another type."""
+
+    item = value.get(name)
+    if isinstance(item, str) or optional and item is None:
+        return item
+    raise ValueError(f"{name} must be a string")
+
+
+def time_field(value: Mapping[str, Any], name: str, *, optional: bool = False) -> Any:
+    """Read a received timestamp in milliseconds, at most the year 9999."""
+
+    item = value.get(name)
+    if type(item) is int and abs(item) <= MAX_TIME_MS or optional and item is None:
+        return item
+    raise ValueError(f"{name} must be a timestamp in milliseconds")
 
 
 def _status_frame_holder(frame: bytes) -> str | None:

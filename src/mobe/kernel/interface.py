@@ -675,6 +675,7 @@ __all__ = [
     "LogStamp",
     "ManagedHarnessProcess",
     "MAX_FRAME_BYTES",
+    "MAX_TIME_MS",
     "SUMMARY_MAX_BYTES",
     "SUMMARY_REQUIRED_DATA_KEYS",
     "SettleHint",
@@ -831,6 +832,7 @@ from .impl.observation.contracts import (
 
 IPC_MESSAGE_READ_BODY = _worker_channel.IPC_MESSAGE_READ_BODY
 IPC_MESSAGE_SETTLE_HINT = _worker_channel.IPC_MESSAGE_SETTLE_HINT
+MAX_TIME_MS = _worker_channel.MAX_TIME_MS
 SUMMARY_MAX_BYTES = _worker_channel.SUMMARY_MAX_BYTES
 SUMMARY_REQUIRED_DATA_KEYS = _worker_channel.SUMMARY_REQUIRED_DATA_KEYS
 SettleHint = _worker_channel.SettleHint

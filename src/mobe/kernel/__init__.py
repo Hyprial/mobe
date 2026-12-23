@@ -227,6 +227,7 @@ from mobe.kernel.interface import (
     LogStamp as LogStamp,
     ManagedHarnessProcess as ManagedHarnessProcess,
     MAX_FRAME_BYTES as MAX_FRAME_BYTES,
+    MAX_TIME_MS as MAX_TIME_MS,
     SUMMARY_MAX_BYTES as SUMMARY_MAX_BYTES,
     SUMMARY_REQUIRED_DATA_KEYS as SUMMARY_REQUIRED_DATA_KEYS,
     SettleHint as SettleHint,

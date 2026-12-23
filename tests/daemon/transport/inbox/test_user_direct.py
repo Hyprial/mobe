@@ -57,6 +57,23 @@ def test_received_frame_text(field):
         decode_delivery_frame(encode_delivery_frame(replace(valid, **{field: "a\ud83d"})))
 
 
+@pytest.mark.parametrize(("field", "values"), [
+    *((name, (None, 123, True, [], {}))
+      for name in ("message_id", "conversation_id", "sender", "recipient", "intent")),
+    *((name, (123, True, [], {})) for name in ("idempotency_key", "origin_node")),
+    ("created_at_ms", (None, "10", True, 1.5, [], 10**30, -10**30)),
+    ("expires_at_ms", ("10", True, 1.5, [], 10**30, -10**30)),
+], ids=lambda value: value if isinstance(value, str) else "values")
+def test_received_frame_field_types(field, values):
+    from mobe.core.domain.messaging.inbox.links.zenoh_link import decode_delivery_frame, encode_delivery_frame
+
+    message = replace(question(), reply_device=None)
+    assert decode_delivery_frame(encode_delivery_frame(message)) == message
+    for value in values:
+        with pytest.raises(ValueError, match=field):
+            decode_delivery_frame(encode_delivery_frame(replace(message, **{field: value})))
+
+
 @pytest.mark.parametrize("summary", [123, True, [], {}], ids=["number", "boolean", "list", "object"])
 def test_received_frame_summary_type(summary):
     from mobe.core.domain.messaging.inbox.links.zenoh_link import decode_delivery_frame, encode_delivery_frame
@@ -67,8 +84,9 @@ def test_received_frame_summary_type(summary):
 
 @pytest.mark.parametrize("path", ["inbox", "custody"])
 @pytest.mark.parametrize("other", [{"summary": "a\ud83d"}, {"message_id": "a\ud83d"}, {"summary": "x" * (SUMMARY_MAX_BYTES + 1)},
-                                   {"summary": 123}],
-                         ids=["summary", "identifier", "limit", "type"])
+                                   {"summary": 123}, {"message_id": 123}, {"idempotency_key": []},
+                                   {"created_at_ms": 10**30}, {"expires_at_ms": 10**30}],
+                         ids=["summary", "identifier", "limit", "type", "identifier-type", "key-type", "created", "expires"])
 def test_agent_messages_arrive_between_refused_ones(tmp_path, path, other):
     from types import SimpleNamespace
 
@@ -118,6 +136,24 @@ def test_owner_reply_summary(summary, accepted):
     else:
         with pytest.raises(DaemonRequestError, match="must be at most"):
             _check_reply(link, item, reply)
+
+
+@pytest.mark.parametrize("field", ["messageId", "sender", "recipient", "holder", "reason", "conversationId",
+                                   "idempotencyKey", "recordedAtMs"])
+def test_received_status_field_types(field):
+    import json
+
+    from mobe.core.domain.messaging.inbox.links.pull import STATUS_FRAME_SCHEMA, decode_status_frame
+
+    record = {"messageId": "q", "sender": ALICE, "recipient": BOB, "state": "fetched", "holder": "device-b",
+              "reason": "ok", "recordedAtMs": 1}
+    frame = {"schema": STATUS_FRAME_SCHEMA, "records": [record]}
+    [decoded] = decode_status_frame(json.dumps(frame).encode())
+    assert (decoded.conversation_id, decoded.idempotency_key) == ("", None)
+    for value in ("10", 10**30, True) if field == "recordedAtMs" else (123, True, ["x"], {"a": 1}):
+        frame["records"] = [{**record, field: value}]
+        with pytest.raises(ValueError, match=field):
+            decode_status_frame(json.dumps(frame).encode())
 
 
 @pytest.mark.parametrize("field", ["messageId", "holder", "reason", "conversationId", "idempotencyKey"])

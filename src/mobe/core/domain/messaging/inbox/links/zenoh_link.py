@@ -19,6 +19,8 @@ from mobe.core.domain.messaging.inbox.links.pull import (
     TerminalState,
     check_text,
     query_delivery_status,
+    text_field,
+    time_field,
 )
 from mobe.core.domain.messaging.inbox.authority.facade  import DeliveryCustodyFacade
 from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityUnavailable
@@ -85,28 +87,19 @@ def decode_delivery_frame(frame: bytes) -> InboxMessage:
     check_text(value)
     if value.get("schema") != "mobe-delivery-frame/v1":
         raise ValueError("unsupported delivery frame schema")
-    summary = value.get("summary")
-    if summary is not None and not isinstance(summary, str):
-        raise ValueError("delivery frame summary must be a string")
     return InboxMessage(
-        message_id=str(value["message_id"]),
-        conversation_id=str(value["conversation_id"]),
-        sender=str(value["sender"]),
-        recipient=str(value["recipient"]),
+        message_id=text_field(value, "message_id"),
+        conversation_id=text_field(value, "conversation_id"),
+        sender=text_field(value, "sender"),
+        recipient=text_field(value, "recipient"),
         payload=base64.b64decode(value["payload"], validate=True),
-        intent=str(value["intent"]),
-        lifecycle=DeliveryLifecycle(str(value["lifecycle"])),
-        idempotency_key=value.get("idempotency_key"),
-        created_at_ms=int(value["created_at_ms"]),
-        expires_at_ms=(
-            int(value["expires_at_ms"])
-            if value.get("expires_at_ms") is not None
-            else None
-        ),
-        origin_node=(
-            str(value["origin_node"]) if value.get("origin_node") is not None else None
-        ),
-        summary=summary,
+        intent=text_field(value, "intent"),
+        lifecycle=DeliveryLifecycle(text_field(value, "lifecycle")),
+        idempotency_key=text_field(value, "idempotency_key", optional=True),
+        created_at_ms=time_field(value, "created_at_ms"),
+        expires_at_ms=time_field(value, "expires_at_ms", optional=True),
+        origin_node=text_field(value, "origin_node", optional=True),
+        summary=text_field(value, "summary", optional=True),
     )
 
 

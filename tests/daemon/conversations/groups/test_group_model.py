@@ -93,6 +93,13 @@ def test_group_text_when_required(field) -> None:
     assert GroupEntry.from_line(other, require_summary=True) is None
 
 
+@pytest.mark.parametrize("field", ["createdAtMs", "recordedAtMs"])
+def test_group_time_range(field) -> None:
+    document = _line(message("m1", OWNER, at=1))
+    assert _parse({**document, field: 253_402_300_799_999}) is not None
+    assert _parse({**document, field: 253_402_300_800_000}) is None
+
+
 def test_group_summary_on_receipt() -> None:
     valid = {f"m{index}" for index in range(8)}
     lines = []

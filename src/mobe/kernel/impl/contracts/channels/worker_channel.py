@@ -12,6 +12,7 @@ from mobe.kernel.impl.primitives.uri import parse_agent_uri
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 SUMMARY_MAX_BYTES = 512
+MAX_TIME_MS = 253_402_300_799_999
 SUMMARY_REQUIRED_DATA_KEYS = ("summaryBytes", "maxBytes")
 _SUMMARY_MARKER = "…[全文 {size} 字节，用 read_body 读取]"
 
