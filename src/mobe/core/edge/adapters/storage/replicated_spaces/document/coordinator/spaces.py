@@ -305,6 +305,7 @@ class StateSpaces:
             space = self._spaces.get(space_id)
             refused = self._refused_spaces.get(space_id)
         if space is not None:
+            self._registry(space_id)
             return space
         if refused is not None:
             raise OrgFsError(refused[0], dict(refused[1]))
