@@ -9,3 +9,12 @@ mod install_race;
 
 #[path = "recovery/reopen_window.rs"]
 mod reopen_window;
+
+#[path = "recovery/real_support.rs"]
+mod real_support;
+
+#[path = "recovery/real_closed.rs"]
+mod real_closed;
+
+#[path = "recovery/real_cut.rs"]
+mod real_cut;
