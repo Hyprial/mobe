@@ -50,6 +50,7 @@ def test_a_removed_members_node_fails_the_node_gate_and_its_writes_never_land(pe
     OrgFsDirectoryStore(owner.fs).ensure_org_directory_roots(ORG)
     for member in (alice, bob):
         owner.fs.invite(space_id, member.author, "rw")
+    owner.sync(space_id)
     for member in (alice, bob):
         assert member.fs.join(space_id).name == ORG
     for peer, bare in ((owner, "owner@example"), (alice, "alice@example"), (bob, "bob@example")):

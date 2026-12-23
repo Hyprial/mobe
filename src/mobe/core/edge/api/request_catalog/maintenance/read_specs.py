@@ -28,14 +28,18 @@ _RESULT = {
         }, "required": ["hour", "minute"], "additionalProperties": False}},
         "running": {"type": "boolean"}, "active": {"type": "boolean"}, "pending": {"type": "boolean"},
         "nextRunAt": _NULLABLE_STRING, "lastTriggeredAt": _NULLABLE_STRING,
+        "retryAt": {**_NULLABLE_STRING, "description": "Scheduled retry time, or null when no retry is pending."},
         "lastTrigger": _NULLABLE_STRING, "lastExitCode": {"type": ["integer", "null"]},
         **SETTINGS_FIELDS,
         "autoUpgradeEnabled": {"type": ["boolean", "null"]}, "lastSkipReason": _NULLABLE_STRING,
-        "lastRun": {"type": ["object", "null"], "properties": {}, "additionalProperties": _JSON_VALUE},
+        "lastRun": {
+            "type": ["object", "null"], "properties": {}, "additionalProperties": _JSON_VALUE,
+            "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
+        },
         "lastError": _NULLABLE_STRING,
     },
     "required": ["ok", "trigger", "environmentPathDigest", "schedule", "running", "active", "pending",
-                 "nextRunAt", "lastTriggeredAt", "lastTrigger", "lastExitCode", "autoUpgradeEnabled",
+                 "nextRunAt", "retryAt", "lastTriggeredAt", "lastTrigger", "lastExitCode", "autoUpgradeEnabled",
                  "lastSkipReason", "lastRun", "installKind", "track", "supportedTracks"], "additionalProperties": False,
 }
 
@@ -56,7 +60,7 @@ AUTOUPDATE_STATUS_SPEC = MethodSpec(
 _STATUS_EXAMPLE = {
     "ok": True, "trigger": "daemon", "environmentPathDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
     "schedule": [{"hour": 3, "minute": 0}], "running": True, "active": False, "pending": False,
-    "nextRunAt": "2026-11-04T03:00:00+00:00", "lastTriggeredAt": None, "lastTrigger": None,
+    "nextRunAt": "2026-11-04T03:00:00+00:00", "retryAt": None, "lastTriggeredAt": None, "lastTrigger": None,
     "lastExitCode": None, **SCRIPT_SETTINGS, "lastSkipReason": None, "lastRun": None,
 }
 

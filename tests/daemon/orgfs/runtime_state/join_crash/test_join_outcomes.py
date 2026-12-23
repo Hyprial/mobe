@@ -43,6 +43,7 @@ def _pair(peers: Peers, *, invite: bool = True) -> tuple[Peer, Peer, str]:
     if invite:
         owner.fs.invite(space_id, MEMBER, "rw")
     owner.fs.write_text(space_id, "base.md", "base")
+    owner.sync(space_id)
     return owner, member, space_id
 
 

@@ -55,7 +55,14 @@ def test_renamed_invite_checks_directory_uuid_before_join(tmp_path, monkeypatch,
         return {'payload': 'authenticated-invite', 'expiresAtMs': expiry}
 
     joined = {'org': link.org, 'spaceId': space_id}
-    port = rig(tmp_path, mailbox, open_reply=open_reply, join=lambda text: joins.append(text) or joined)
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.domain.cells.kinds.org.network.request.operations import join_approved_request
+    from mobe.core.edge.api.request_catalog.org import ORG_REQUEST_SPEC
+
+    app = SimpleNamespace()
+    monkeypatch.setattr(ipc, "_join_and_settle", lambda _app, text: joins.append(text) or joined)
+    port = rig(tmp_path, mailbox, open_reply=open_reply,
+               join=lambda text: join_approved_request(app, text, declared_errors=ORG_REQUEST_SPEC.errors))
     if space_id == ORG_ID:
         assert port.request(ADDRESS) == joined
         assert rig(tmp_path, mailbox).request(ADDRESS) == joined

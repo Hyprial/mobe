@@ -34,6 +34,7 @@ def test_a_join_while_the_holder_keeps_writing_succeeds_and_catches_up(peers: Pe
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, MEMBER, "rw")
     owner.fs.write_text(space_id, "base.md", "base")
+    owner.sync(space_id)
     slow_ingress(member, 0.06)
     slow_join_round(member, 2.0)
 
