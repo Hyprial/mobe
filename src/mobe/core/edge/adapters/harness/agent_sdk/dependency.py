@@ -58,6 +58,14 @@ _IMPORT_PROGRAM = ("-c", "import claude_agent_sdk")
 _STDERR_TAIL_BYTES = 16 * 1024
 _REASON_CHARACTERS = 300
 _URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
+_URL = re.compile(
+    r"\b([A-Za-z][A-Za-z0-9+.-]*://)(\[[0-9A-Fa-f:.]+\]|[^\s/:?#`'\"<>)]+)"
+    r"(?:[^\s`'\"<>]*[^\s`'\"<>)\],;.])?"
+)
+_HOME = re.compile(
+    r"(?<![\w.-])(?:/home/[^/\s:`'\"]+|/Users/[^/\s:`'\"]+|/root(?![\w.-])"
+    r"|[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:*?\"<>|\r\n]+(?=[\\/])|[^\\/\s:`'\"]+))"
+)
 _CHILD_ENVIRONMENT_NAMES = (
     "PATH",
     "HOME",
@@ -207,6 +215,9 @@ class AgentSdkDependency:
         self._cache_dir = cache_dir
         self._log = log
         self._environ = os.environ if environ is None else environ
+        self._homes = tuple(
+            self._environ[name] for name in ("HOME", "USERPROFILE") if self._environ.get(name)
+        )
         self._clock = clock
         self._check_limit = check_limit_seconds
         self._automatic_check_wait = automatic_check_wait_seconds
@@ -431,7 +442,7 @@ class AgentSdkDependency:
         try:
             failure = self._first_success(command, environments, self._check_limit)
         except BaseException as error:
-            failure = _error_failure(error)
+            failure = _error_failure(error, self._homes)
         with self._changed:
             self._phase = _READY if failure is None else _MISSING
             self._group = None
@@ -450,7 +461,7 @@ class AgentSdkDependency:
             limit = min(self._download_limit, max(0.0, self._round_ends - started))
             failure = self._first_success(command, environments, limit)
         except BaseException as error:
-            failure = _error_failure(error)
+            failure = _error_failure(error, self._homes)
         pause = self._settle(failure)
         elapsed_ms = int((self._clock() - started) * 1000)
         if self._closed:
@@ -512,11 +523,11 @@ class AgentSdkDependency:
                 self._group = group
             try:
                 text = asyncio.run(self._run_child(command, environment, group, remaining))
-                failure = None if text is None else _failure(text)
+                failure = None if text is None else _failure(text, self._homes)
             except TimeoutError:
                 failure = _Failure(_TIME_LIMIT_REASON, detail=f"no end within {limit:g} s")
             except Exception as error:
-                failure = _error_failure(error)
+                failure = _error_failure(error, self._homes)
             if failure is None:
                 return None
             failures.append(failure)
@@ -562,7 +573,7 @@ class AgentSdkDependency:
         return tail.decode("utf-8", errors="replace").strip() or f"uv 退出码 {status}"
 
 
-def _failure(text: str) -> _Failure:
+def _failure(text: str, homes: tuple[str, ...] = ()) -> _Failure:
     """The failure uv described in ``text``, named only when it is certain.
 
     uv ends with ``error:`` and its causes, so a warning printed before that
@@ -570,7 +581,7 @@ def _failure(text: str) -> _Failure:
     change, which is not the denied access to a file meant here.
     """
 
-    detail = _short_reason(text)
+    detail = _short_reason(text, homes)
     begin = _LAST_ERROR.search(text)
     if begin is not None:
         for reason, permanent, pattern in _KNOWN_ERRORS:
@@ -579,14 +590,25 @@ def _failure(text: str) -> _Failure:
     return _Failure(_UNKNOWN_REASON, detail=detail)
 
 
-def _error_failure(error: BaseException) -> _Failure:
-    return _Failure(_UNKNOWN_REASON, detail=_short_reason(f"{type(error).__name__}: {error}"))
+def _error_failure(error: BaseException, homes: tuple[str, ...] = ()) -> _Failure:
+    return _Failure(
+        _UNKNOWN_REASON, detail=_short_reason(f"{type(error).__name__}: {error}", homes)
+    )
 
 
-def _short_reason(text: str) -> str:
-    """One bounded line without credentials, taken from the end of ``text``."""
+def _short_reason(text: str, homes: tuple[str, ...] = ()) -> str:
+    """One bounded line for the log, taken from the end of ``text``.
 
-    text = _URL_USERINFO.sub("", text)
+    It has no credentials, of a URL only the host, and ``~`` for a home
+    directory.  All that is done before the line is cut, so that no part of
+    them is left at the cut.
+    """
+
+    text = _URL.sub(r"\1\2", _URL_USERINFO.sub("", text))
+    for home in homes:
+        if len(Path(home).parts) > 1:
+            text = re.sub(re.escape(home.rstrip("\\/")) + r"(?![\w.-])", "~", text)
+    text = _HOME.sub("~", text)
     line = " ".join(summarize_stderr(text, max_lines=6, max_bytes=2048).split())
     return line if len(line) <= _REASON_CHARACTERS else f"…{line[-_REASON_CHARACTERS:]}"
 

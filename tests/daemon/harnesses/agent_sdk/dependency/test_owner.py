@@ -369,6 +369,48 @@ def test_an_error_that_is_not_recognised_is_tried_again(uv: FakeUv, owners, text
     assert message.endswith(("：网络错误", "：未知原因"))
 
 
+@pytest.mark.parametrize(
+    ("printed", "logged"),
+    [
+        ("https://user:secret@files.example:8443/private/pkg.whl?token=abc#top", "https://files.example"),
+        ("for url (https://files.example/private/), then", "for url (https://files.example), then"),
+        ("`http://proxy.example:3128` refused", "`http://proxy.example` refused"),
+        ("http://[::1]:3141/simple", "http://[::1]"),
+        ("/srv/people/alice/.cache/uv", "~/.cache/uv"),
+        ("`/home/bob/.cache/uv` and /Users/bob/uv", "`~/.cache/uv` and ~/uv"),
+        ("/root/.cache/uv", "~/.cache/uv"),
+        (r"C:\Users\Bob Smith\AppData\uv", r"~\AppData\uv"),
+        ("/srv/people/alicette/uv", "/srv/people/alicette/uv"),
+        ("password=hunter2", "password=[REDACTED]"),
+    ],
+)
+def test_the_log_names_the_host_but_neither_paths_of_urls_nor_a_home(
+    uv: FakeUv, owners, monkeypatch: pytest.MonkeyPatch, printed: str, logged: str
+) -> None:
+    monkeypatch.setenv("HOME", "/srv/people/alice")
+    log = _Log()
+    owner = AgentSdkDependency(uv.cache, log=log)
+    owners.append(owner)
+    uv.finish_downloads(broken=True, text=f"error: {printed}")
+
+    _pending(owner, 20.0)
+    [failed] = log.named("download_failed")
+    assert failed["reason"] == f"未知原因：error: {logged}"
+
+
+def test_the_cut_of_a_long_log_line_leaves_no_part_of_a_home(
+    uv: FakeUv, owners
+) -> None:
+    log = _Log()
+    owner = AgentSdkDependency(uv.cache, log=log)
+    owners.append(owner)
+    uv.finish_downloads(broken=True, text="error: " + "/home/somebody/x " * 60)
+
+    _pending(owner, 20.0)
+    [failed] = log.named("download_failed")
+    assert "somebody" not in str(failed["reason"]) and str(failed["reason"]).endswith("~/x")
+
+
 @pytest.mark.parametrize("last", ["same", "network"])
 def test_a_round_ends_at_once_only_if_no_configuration_can_work(
     uv: FakeUv, owners, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: str

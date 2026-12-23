@@ -145,6 +145,14 @@ class LaunchPolicy:
     digest: str
 
 
+@dataclass(frozen=True, slots=True)
+class _Published:
+    """What a revision published for a key; no ``launch`` means "no policy"."""
+
+    launch: LaunchPolicy | None
+    revision: int
+
+
 PolicyKey = tuple[str, str, str]
 
 REASON_POLICY_DOCUMENT_INVALID = "policy-document-invalid"
@@ -204,7 +212,7 @@ class MemberLaunchPolicies:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._current: dict[PolicyKey, LaunchPolicy | None] = {}
+        self._current: dict[PolicyKey, _Published] = {}
         self._verified: dict[PolicyKey, LaunchPolicy | None] = {}
         self._processes: dict[PolicyKey, object] = {}
         self._launched: dict[PolicyKey, LaunchPolicy | None] = {}
@@ -218,29 +226,25 @@ class MemberLaunchPolicies:
         launch honours without reading the cell document.
         """
 
-        if policy is None:
-            with self._lock:
-                self._current[key] = None
-            return None
-        launch = LaunchPolicy(
+        launch = None if policy is None else LaunchPolicy(
             launch_options=policy.launch_options(),
             version=max(1, int(version)),
             digest=policy.digest,
         )
-        with self._lock:
-            self._current[key] = launch
+        self.pin(key, launch, version=version)
         return launch
 
     def mark_verified(self, key: PolicyKey) -> None:
         with self._lock:
-            self._verified[key] = self._current.get(key)
+            current = self._current.get(key)
+            self._verified[key] = None if current is None else current.launch
 
-    def restore_verified(self, key: PolicyKey) -> LaunchPolicy | None:
-        """Republish the last verified entry of *key* (None: no policy)."""
+    def restore_verified(self, key: PolicyKey, *, version: int) -> LaunchPolicy | None:
+        """Let revision *version* republish the last verified entry of *key* (None: no policy)."""
 
         with self._lock:
             previous = self._verified.get(key)
-            self._current[key] = previous
+            self._current[key] = _Published(previous, max(1, int(version)))
             return previous
 
     def forget(self, key: PolicyKey) -> None:
@@ -250,23 +254,26 @@ class MemberLaunchPolicies:
             self._processes.pop(key, None)
             self._launched.pop(key, None)
 
-    def pin(self, key: PolicyKey, launch: LaunchPolicy | None) -> None:
-        """Make *launch* exactly what the next launch of *key* receives."""
+    def pin(self, key: PolicyKey, launch: LaunchPolicy | None, *, version: int) -> None:
+        """Make *launch* exactly what the next launch of *key* receives.
+
+        *version* is the revision that does so; *launch* may be an older one's.
+        """
 
         with self._lock:
-            self._current[key] = launch
+            self._current[key] = _Published(launch, max(1, int(version)))
 
-    def release(self, key: PolicyKey, *, version: int | None = None) -> None:
+    def release(self, key: PolicyKey, *, version: int) -> None:
         """Drop the published entry of *key*: later launches read the document again.
 
-        With *version* only the entry of that revision is dropped: an effect that
-        ends late leaves what a newer one has published (#2237).
+        *version* is the revision that has ended.  What a newer one has
+        published stays, also when that is "no policy" (#2237).
         """
 
         with self._lock:
             current = self._current.get(key)
-            if version is None or current is None or current.version == max(1, int(version)):
-                self._current.pop(key, None)
+            if current is not None and current.revision <= max(1, int(version)):
+                del self._current[key]
 
     def note_launch(self, spec: object, launch: LaunchPolicy | None) -> None:
         """Record the policy a launch of *spec* received."""
@@ -295,11 +302,13 @@ class MemberLaunchPolicies:
         if key is None:
             return False, None
         with self._lock:
-            return key in self._current, self._current.get(key)
+            current = self._current.get(key)
+        return current is not None, None if current is None else current.launch
 
     def policy_for_key(self, key: PolicyKey) -> LaunchPolicy | None:
         with self._lock:
-            return self._current.get(key)
+            current = self._current.get(key)
+        return None if current is None else current.launch
 
     def record_launch_process(self, spec: object, process: object) -> None:
         key = launch_key(spec)

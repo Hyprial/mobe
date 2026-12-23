@@ -75,7 +75,7 @@ class StartDependency(Protocol):
     """Something a headless start needs that may take longer than a start."""
 
     def prepare(
-        self, wait_seconds: float, before_download: Callable[[str], bool] | None = None
+        self, wait_seconds: float, before_download: Callable[[str], bool]
     ) -> bool: ...
 
     def renew(self) -> None: ...
@@ -396,7 +396,7 @@ class HarnessLauncher:
         self,
         spec: HarnessLaunchSpec,
         wait_seconds: float,
-        before_download: Callable[[str], bool] | None = None,
+        before_download: Callable[[str], bool],
     ) -> bool:
         """Prepare what ``spec`` needs before its start is timed.
 

@@ -163,33 +163,34 @@ class _DeferredStartBehavior:
 
 
     def _on_download_needed(self, command: HarnessDownloadNeededCommand) -> None:
-        """Store that these harnesses did not come back, then allow the download.
+        """Store that the waiting harnesses did not come back, then allow the download.
 
         A daemon that ends before their start did leaves them ``failed``, so
         the next one neither starts them nor downloads for them.  Everything
-        that waits for the same download is marked together: a harness that is
-        still queued has the same fate.
+        that waits for the same download is marked together, whoever asks: a
+        harness that is still queued has the same fate.  A running process that
+        is to be replaced does not wait and keeps its row.
         """
 
-        record = self._records.get(command.harness_id)
-        if not self._asks_for_download(record, command):
+        if not self._asks_for_download(command):
             self._answer_download(command, False)
             return
-        if self._desired_state is None:
-            self._answer_download(command, True)
-            return
-        waiting = tuple(
+        asking = self._records.get(command.harness_id)
+        waiting = () if self._desired_state is None else tuple(
             (key, other)
             for key, other in self._records.items()
-            if other is record
-            or (
-                (other.spec.harness, other.spec.headless)
-                == (record.spec.harness, record.spec.headless)
-                and other.process is None
-                and other.download_mark is None
-                and (other.starting or other.start_deferred or other.restore_batch is not None)
+            if (other.spec.harness, other.spec.headless)
+            == (command.spec.harness, command.spec.headless)
+            and other.process is None
+            and (other.starting or other.start_deferred or other.restore_batch is not None)
+            and (
+                other.download_mark is None
+                or (other is asking and other.attempt_kind == "explicit")
             )
         )
+        if not waiting:
+            self._answer_download(command, True)
+            return
         targets = tuple((key, item.incarnation) for key, item in waiting)
         self._announce_download_marks(targets, coming=True)
         if not self._persist_desired(
@@ -243,19 +244,22 @@ class _DeferredStartBehavior:
             if was_running or record.download_mark is not None:
                 record.download_mark = token
         self._announce_download_marks(waiting, coming=False)
-        self._answer_download(
-            command, self._asks_for_download(self._records.get(command.harness_id), command)
-        )
+        self._answer_download(command, self._asks_for_download(command))
 
 
-    def _asks_for_download(
-        self, record: _Record | None, command: HarnessDownloadNeededCommand
-    ) -> bool:
+    def _asks_for_download(self, command: HarnessDownloadNeededCommand) -> bool:
+        """Whether the start or the replacement that asked is still wanted."""
+
+        if self._closing:
+            return False
+        replacement = self._replacements.get(command.harness_id)
+        if replacement is not None and replacement.preparation_id == command.start_id:
+            return True
+        record = self._records.get(command.harness_id)
         return (
             record is not None
             and record.starting
             and record.attempt_correlation_id == command.start_id
-            and not self._closing
         )
 
 
@@ -397,7 +401,9 @@ class _DeferredStartBehavior:
         assert io is not None
         io.call(
             replacement.preparation_id, replacement.generation, self._version,
-            lambda: io.prepare(spec, wait_seconds),
+            lambda: io.prepare(
+                replacement.preparation_id, key, replacement.generation, spec, wait_seconds
+            ),
         )
         if lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)

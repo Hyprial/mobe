@@ -377,7 +377,7 @@ def test_a_published_no_policy_wins_over_the_document_rules(tmp_path: Path) -> N
         policies.mark_verified(key)
         policy = resolve_member_policy("claude", ("Read",), ())
         policies.publish(key, policy, version=3)
-        assert policies.restore_verified(key) is None
+        assert policies.restore_verified(key, version=4) is None
         assert member_launch_policy(app, spec) is None
 
         policies.forget(key)

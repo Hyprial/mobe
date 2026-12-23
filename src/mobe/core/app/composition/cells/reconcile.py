@@ -734,7 +734,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                                code=code, detail=detail, rolledBack=False)
             return self._completion(intent, None, code, detail)
         self._remove_member(intent, harnesses, agent_actor, key)
-        policies.restore_verified(key)
+        policies.restore_verified(key, version=intent.fence.revision)
         rolled_back, rollback_code, rollback_detail = self._launch_verified(
             intent, previous, harnesses, agent_actor
         )

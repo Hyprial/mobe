@@ -573,3 +573,26 @@ def test_replaying_a_revision_for_a_member_awaiting_facts_leaves_a_rolled_back_s
         assert member.running is True and member.admitting_work is False
     finally:
         port.close()
+
+
+@pytest.mark.parametrize("newer", ["policy", "no policy", "restored", "pinned"])
+def test_an_effect_that_ends_late_leaves_what_a_newer_revision_published(newer: str) -> None:
+    policies = MemberLaunchPolicies()
+    key, spec = ("claude", "worker", "w1"), HarnessLaunchSpec("claude", "worker", True, member="w1")
+    old = resolve_member_policy("claude", ("Read",), None)
+    launch = policies.publish(key, old, version=4)
+    policies.mark_verified(key)
+    if newer == "policy":
+        launch = policies.publish(key, resolve_member_policy("claude", ("Edit",), None), version=5)
+    elif newer == "no policy":
+        launch = policies.publish(key, None, version=5)
+    elif newer == "restored":
+        launch = policies.restore_verified(key, version=5)
+    else:
+        policies.pin(key, launch, version=5)
+
+    policies.release(key, version=4)
+    assert policies.lookup(spec) == (True, launch)
+    policies.release(key, version=5)
+    assert policies.lookup(spec) == (False, None)
+    policies.release(key, version=5)

@@ -131,7 +131,6 @@ class _ProcessEventsBehavior:
                 if prepared
                 else self._explicit_prepare_wait() if kind == "explicit" else 0.0
             ),
-            announce_download=kind == "explicit" or record.download_mark is None,
         )
         if allow_lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)

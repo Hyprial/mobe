@@ -437,7 +437,11 @@ class OwnMemberEffects(SelfStartingMembers):
         try:
             if self._own_running(harnesses, own):
                 self._own_down(own, keep_intent=True)
-            restored = policies.restore_verified(own.key) if restore else None
+            restored = (
+                policies.restore_verified(own.key, version=intent.fence.revision)
+                if restore
+                else None
+            )
             if (
                 not restore
                 or spec.policy is None
@@ -471,14 +475,14 @@ class OwnMemberEffects(SelfStartingMembers):
             if self._own_running(harnesses, own):
                 self._own_down(own, keep_intent=True)
             if before.known:
-                policies.pin(own.key, before.launch)
+                policies.pin(own.key, before.launch, version=intent.fence.revision)
             else:
-                policies.release(own.key)
+                policies.release(own.key, version=intent.fence.revision)
             started = self._own_start(own, own.running_spec)
         except Exception as error:  # noqa: BLE001 - a failed relaunch is reported, never raised
             return self._start_failure(intent, own.harness_id, error)
         finally:
-            policies.release(own.key)
+            policies.release(own.key, version=intent.fence.revision)
         return self._own_started(harnesses, own, started)
 
     def _own_start(self, own: _OwnHarness, launch_spec: Any) -> Any:

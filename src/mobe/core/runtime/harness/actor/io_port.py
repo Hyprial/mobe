@@ -130,7 +130,6 @@ class ProcessIoPort:
         *,
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         prepare_wait_seconds: float | None = 0.0,
-        announce_download: bool = False,
     ) -> None:
         """Stop the process to replace, prepare the new one and launch it.
 
@@ -141,12 +140,7 @@ class ProcessIoPort:
         before the preparation: nobody would do it afterwards.  The start timer
         covers both, so the stop shortens the wait.
 
-        With ``announce_download`` no download runs for this start before the
-        actor has answered :class:`HarnessDownloadNeededCommand`.
         """
-
-        def may_download(reason: str) -> bool:
-            return self._may_download(correlation_id, generation, harness_id, reason)
 
         def operation() -> HarnessProcessStarted:
             try:
@@ -172,9 +166,11 @@ class ProcessIoPort:
                         raise RuntimeError(detail or "incumbent harness did not stop")
                     stopping = time.monotonic() - began
                 if prepare_wait_seconds is not None and self.prepare(
+                    correlation_id,
+                    harness_id,
+                    generation,
                     validated_spec,
                     max(0.0, prepare_wait_seconds - stopping),
-                    may_download if announce_download else None,
                 ):
                     self._observe(
                         HarnessStartPreparedCommand(
@@ -328,16 +324,32 @@ class ProcessIoPort:
 
     def prepare(
         self,
+        start_id: str,
+        harness_id: str,
+        generation: int,
         spec: HarnessLaunchSpec,
         wait_seconds: float,
-        before_download: Callable[[str], bool] | None = None,
     ) -> bool:
+        """Prepare what a launch of ``spec`` needs on the calling thread.
+
+        No download begins for it before the actor has answered
+        :class:`HarnessDownloadNeededCommand`.  That holds for every caller:
+        the download is shared, and others may still have to be stored.
+        """
+
         return self.prepares_starts and self._launcher.prepare_start(
-            spec, wait_seconds, before_download
+            spec,
+            wait_seconds,
+            lambda reason: self._may_download(start_id, generation, harness_id, reason, spec),
         )
 
     def _may_download(
-        self, start_id: str, generation: int, harness_id: str, reason: str
+        self,
+        start_id: str,
+        generation: int,
+        harness_id: str,
+        reason: str,
+        spec: HarnessLaunchSpec,
     ) -> bool:
         """Await the actor's answer on this I/O thread; without one it is no."""
 
@@ -347,7 +359,8 @@ class ProcessIoPort:
         try:
             admission = self._observe(
                 HarnessDownloadNeededCommand(
-                    f"harness:download:{uuid.uuid4().hex}", generation, harness_id, start_id, reason
+                    f"harness:download:{uuid.uuid4().hex}",
+                    generation, harness_id, start_id, reason, spec,
                 )
             )
             return admission is AdmissionResult.ACCEPTED and answer.result(

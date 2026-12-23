@@ -254,9 +254,11 @@ class HarnessStartPreparedCommand:
 
 @dataclass(frozen=True, slots=True)
 class HarnessDownloadNeededCommand:
-    """The start ``start_id`` depends on a download and waits for permission.
+    """The preparation ``start_id`` depends on a download and waits for permission.
 
-    ``reason`` is what a user reads if the daemon ends before that start does.
+    It prepares ``spec``, for a start or for the replacement of a running
+    process.  ``reason`` is what a user reads if the daemon ends before a start
+    that waits for this download does.
     """
 
     correlation_id: str
@@ -264,6 +266,7 @@ class HarnessDownloadNeededCommand:
     harness_id: str
     start_id: str
     reason: str
+    spec: HarnessLaunchSpec
 
 
 @dataclass(frozen=True, slots=True)

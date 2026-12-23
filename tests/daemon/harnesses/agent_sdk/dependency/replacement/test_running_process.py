@@ -10,7 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.agent_sdk.interface import AgentSdkDependencyPending
+from mobe.core.edge.adapters.harness.agent_sdk.interface import (
+    AgentSdkDependencyFailed,
+    AgentSdkDependencyPending,
+)
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
 from mobe.kernel import HarnessLaunchSpec
@@ -133,6 +136,22 @@ def _rig(tmp_path: Path) -> Iterator[_Rig]:
     yield rig
     rig.launcher.released.set()
     assert rig.actor.close_runtime(5.0)
+
+
+def test_a_start_that_finally_failed_is_answered_without_another_attempt(rig: _Rig) -> None:
+    rig.launcher.failure = AgentSdkDependencyFailed("the disk is full")
+    asked: list[str] = []
+    prepare = rig.launcher.prepare_start
+
+    def counted(spec: HarnessLaunchSpec, wait_seconds: float, before_download: object) -> bool:
+        asked.append(spec.name)
+        return prepare(spec, wait_seconds, before_download)
+
+    rig.launcher.prepare_start = counted
+    failure = rig.events.wait_failed(_ensure(rig.actor, "first start", claude("second")), 20.0)
+    assert "the disk is full" in failure.detail
+    rig.settle()
+    assert asked == ["second"]
 
 
 def test_the_old_process_works_on_while_the_dependency_is_prepared(rig: _Rig) -> None:
