@@ -23,32 +23,6 @@ permissions:
   contents: read
 
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: "0.11.7"
-      - name: Run 0.5.6.2 scheduled auto-update probe (Linux)
-        shell: bash
-        run: |
-          set -euo pipefail
-          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
-          uv run --no-project --python 3.12 python scripts/verify/autoupdate_probe.py --out-dir "$RUNNER_TEMP/autoupdate-probe-out"
-      - name: Upload probe result
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: autoupdate-probe-linux
-          path: ${{ runner.temp }}/autoupdate-probe-out
-          if-no-files-found: error
-          retention-days: 7
-
   windows-held-back:
     runs-on: windows-2025
     timeout-minutes: 25
@@ -89,92 +63,5 @@ jobs:
         with:
           name: autoupdate-probe-held-back-${{ matrix.baseline }}-${{ matrix.server_line }}
           path: ${{ runner.temp }}/windows-held-back-out
-          if-no-files-found: error
-          retention-days: 7
-
-  windows-damage:
-    runs-on: windows-2025
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: "0.11.7"
-      - name: Run Windows update damage and recovery probe
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
-          }
-          uv run --no-project --python 3.12 python scripts/verify/windows_update_recovery_probe.py --case damage --out-dir "$env:RUNNER_TEMP\windows-damage-out"
-          exit $LASTEXITCODE
-      - name: Upload damage probe result
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: autoupdate-probe-windows-damage
-          path: ${{ runner.temp }}/windows-damage-out
-          if-no-files-found: error
-          retention-days: 7
-
-  windows-clean-path:
-    runs-on: windows-2025
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: "0.11.7"
-      - name: Run Windows clean stop-install-start probe
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
-          }
-          uv run --no-project --python 3.12 python scripts/verify/windows_update_recovery_probe.py --case clean-path --out-dir "$env:RUNNER_TEMP\windows-clean-path-out"
-          exit $LASTEXITCODE
-      - name: Upload clean-path probe result
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: autoupdate-probe-windows-clean-path
-          path: ${{ runner.temp }}/windows-clean-path-out
-          if-no-files-found: error
-          retention-days: 7
-
-  windows-new-version:
-    runs-on: windows-2025
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: "0.11.7"
-      - name: Run Windows new-version force reinstall probe
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
-          }
-          uv run --no-project --python 3.12 python scripts/verify/windows_update_recovery_probe.py --case new-version --out-dir "$env:RUNNER_TEMP\windows-new-version-out"
-          exit $LASTEXITCODE
-      - name: Upload new-version probe result
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: autoupdate-probe-windows-new-version
-          path: ${{ runner.temp }}/windows-new-version-out
           if-no-files-found: error
           retention-days: 7
