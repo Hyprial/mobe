@@ -59,17 +59,17 @@ def test_the_external_spec_has_one_external_harness_member() -> None:
     agent = _agent()
     spec = agent_cell_spec(agent)
     assert tuple(spec.members) == (CellMember(agent.uri, "harness"),)
-    assert dict(spec.params) == {CUSTODY_PARAM: "external"}
+    assert dict(spec.params) == {CUSTODY_PARAM: "external", "agent.device": agent.machine}
     detached = agent_cell_spec(_agent(attached=False))
     assert tuple(detached.members) == ()
-    assert dict(detached.params) == {CUSTODY_PARAM: "external"}
+    assert dict(detached.params) == {CUSTODY_PARAM: "external", "agent.device": agent.machine}
 
 
-def test_a_managed_agent_spec_is_unchanged() -> None:
+def test_a_managed_agent_spec_has_only_its_device() -> None:
     agent = _agent(attached=None)
     spec = agent_cell_spec(agent)
     assert tuple(spec.members) == (CellMember(agent.uri, "harness"),)
-    assert dict(spec.params) == {}
+    assert dict(spec.params) == {"agent.device": agent.machine}
 
 
 def test_register_reconciles_membership_and_keeps_owner_params(tmp_path: Path) -> None:

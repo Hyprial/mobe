@@ -9,6 +9,7 @@ changes only the attributed module.
 
 from __future__ import annotations
 
+from getpass import getpass
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +19,7 @@ import typer
 
 from mobe.error import codes
 from mobe.identity import ORG_SPACE_PREFIX
-from mobe.kernel import ipc_errors
+from mobe.kernel import MOBEHomeNotInitialized, account_invitation_payload, ipc_errors
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
@@ -330,13 +331,25 @@ group_app.command("invite")(member_commands.org_invite)
 org_app.add_typer(group_app, name="group")
 
 
+def _is_account_invitation(invitation: str) -> bool:
+    return account_invitation_payload(invitation) is not None
+
+
+def _home_is_initialized() -> bool:
+    try:
+        get_services().require_initialized_mobe_home()
+    except MOBEHomeNotInitialized:
+        return False
+    return True
+
+
 def _read_link_argument(link: str) -> str:
     """The invite link from the argument, or one line from stdin for '-'."""
     services = get_services()
 
     text = link
     if text == "-":
-        text = sys.stdin.read().strip()
+        text = (getpass('邀请码或邀请链接（输入隐藏）：') if services._stdin_isatty() else sys.stdin.read()).strip()
     if not text:
         raise services.CliError(
             codes.INVALID_ARGUMENT, "empty invite link"
@@ -375,7 +388,13 @@ def org_delete(
     """
     services = get_services()
 
-    def operation() -> JsonObject:
+    def render(data: JsonObject) -> str:
+        summary = render_generic({key: value for key, value in data.items() if key != "mailboxClosePending"})
+        if data.get("mailboxClosePending") is True:
+            return f"{summary}\nMailboxes will be closed in the background."
+        return summary
+
+    def operation() -> CliResult:
         services = get_services()
         from .removal import ConfirmationPrompt, confirmed_removal
 
@@ -414,7 +433,7 @@ def org_delete(
             if resolver_error is not None and error.code == "ORG_ACTION_NOT_AUTHORIZED":
                 raise resolver_error
             raise
-        return {"ok": True, **result}
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 

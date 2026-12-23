@@ -24,13 +24,18 @@ def test_org_create_retries_the_same_init_after_lost_reply(app, monkeypatch):  #
         if op == 'membership-init':
             attempts.append(params)
             if len(attempts) == 1:
-                raise ForwardingSidecarError('Lost reply', code='AUTHORITY_UNREACHABLE')
+                raise ForwardingSidecarError(
+                    'Lost reply', code='AUTHORITY_UNREACHABLE', cause='pipe-closed'
+                )
         return result
 
     monkeypatch.setattr(sidecar, 'membership_request', lose_first_init_reply)
     with pytest.raises(DaemonRequestError) as lost:
         ipc_org_create(app, create_params(org_key("retry")))
     assert lost.value.code == 'AUTHORITY_UNREACHABLE'
+    assert str(lost.value) == 'Lost reply'
+    assert lost.value.data is None
+    assert not hasattr(lost.value, 'cause')
     path, = (app.mobe_home / 'tailnet' / 'migration').glob('*.json')
     assert json.loads(path.read_text())['state'] == 'pending'
     result = ipc_org_create(app, create_params(org_key("retry")))
@@ -50,8 +55,12 @@ def test_failed_roster_read_does_not_cache_a_successful_empty_result():
             raise RuntimeError('sidecar restarting')
         return {'tailnets': []}
 
-    owners = TailnetDeviceOwners(status, clock=lambda: 0.0)
+    now = 0.0
+    owners = TailnetDeviceOwners(status, clock=lambda: now)
     assert owners('node-a') is None
+    assert owners('node-a') is None
+    assert len(reads) == 1
+    now = 1.0
     assert owners('node-a') is None
     assert owners('node-a') is None
     assert len(reads) == 2

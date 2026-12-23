@@ -293,8 +293,8 @@ class FileStateStore:
     def _create_space(self) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
         (self._dir / DOCS_DIR).mkdir(exist_ok=True)
-        self._replace(self._dir / SPACE_FILE, space_json_bytes(self.space_id), "space")
         self._ops.fsync_dir(self._dir.parent, "space.fsync-parent")
+        self._replace(self._dir / SPACE_FILE, space_json_bytes(self.space_id), "space")
 
     def _replace(self, path: Path, data: bytes, label: str) -> None:
         temp = temp_path(path)

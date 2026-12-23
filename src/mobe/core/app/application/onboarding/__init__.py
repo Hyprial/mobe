@@ -40,12 +40,24 @@ class _OnboardingAssemblyMixin:
     """Hold the one assembled onboarding request port for this application."""
 
     _onboarding_port: Any | None = None
+    _onboarding_http_ready: bool = False
     #: True only when this daemon assembled a *serving* account port; the IPC
     #: operator context is synthesized solely behind this marker.
     _onboarding_serving: bool = False
     #: One operator surface per daemon generation (never re-minted per request),
     #: so get/cancel see the same view that begin_auth recorded.
     _onboarding_operator_surface: Any | None = None
+
+    @property
+    def has_onboarding_host(self) -> bool:
+        """Whether a real onboarding host registered itself on this application.
+
+        The host owns the request port and the durable phase decision. Only
+        that host sets the marker. A request, bearer, phase/home/view field,
+        or trusted message origin cannot set it. Without registration, every
+        onboarding method stays disabled.
+        """
+        return self._onboarding_http_ready
 
     @property
     def onboarding(self) -> Any:
@@ -193,6 +205,7 @@ class _OnboardingAssemblyMixin:
             profile_resolver=default_profile_resolver,
             identity_factory=IdentityCredentialService,
             transport=transport,
+            scheduler=getattr(self, "_maintenance_scheduler", None),
         )
         gateway._relogin_driver.discover_organizations = self._discover_organizations_on_login
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
@@ -235,8 +248,10 @@ class _OnboardingAssemblyMixin:
     def _discover_organizations_on_login(
         self, *, before_join: Callable[[], None] | None = None
     ) -> None:
+        from mobe.core.app.application.netendpoints.reconciliation.signing_keys import handover_for
         from mobe.core.app.daemon_wiring.onboarding.org_registry import discover_organizations_for_app
 
+        handover_for(self).request()
         discover_organizations_for_app(self, before_join=before_join)
 
     def _first_run_attempt_port(self, gateway: Any, onboarding_root: Any) -> Any:

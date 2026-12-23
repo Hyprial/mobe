@@ -2666,11 +2666,13 @@
      "actor": "agent:example:host:mobe",
      "agent": "mobe",
      "cleared": [
+      "customDeny",
+      "customAllow",
       "harness",
       "modelBindings",
+      "cwd",
       "launchSpecs",
       "harnessArgs",
-      "cwd",
       "preferredHarness",
       "provider",
       "model",
@@ -2678,6 +2680,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "kept": [
       "address",
       "displayName",
@@ -2685,10 +2688,14 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
      "ok": true,
+     "removedMembers": [
+      "mobe-codex"
+     ],
      "reset": true,
      "stopped": [
       "agent:example:host:mobe"
@@ -2718,6 +2725,18 @@
     "params": {
      "operationId": "stale"
     }
+   },
+   {
+    "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+    "error": {
+     "code": "AGENT_HOME_ACCESS_FAILED",
+     "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
+    },
+    "kind": "domain-error",
+    "name": "workspace-refused",
+    "params": {
+     "operationId": "workspace-not-private"
+    }
    }
   ],
   "agent.reset.preview": [
@@ -2732,11 +2751,13 @@
      "actor": "agent:example:host:mobe",
      "agent": "mobe",
      "clears": [
+      "customDeny",
+      "customAllow",
       "harness",
       "modelBindings",
+      "cwd",
       "launchSpecs",
       "harnessArgs",
-      "cwd",
       "preferredHarness",
       "provider",
       "model",
@@ -2744,6 +2765,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "expiresAt": 4102444800000,
      "keeps": [
       "address",
@@ -2752,11 +2774,15 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
      "ok": true,
      "operationId": "example-reset-operation",
+     "removedMembers": [
+      "mobe-codex"
+     ],
      "running": true,
      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
     }
@@ -2772,11 +2798,13 @@
      "actor": "agent:example:host:mobe",
      "agent": "mobe",
      "clears": [
+      "customDeny",
+      "customAllow",
       "harness",
       "modelBindings",
+      "cwd",
       "launchSpecs",
       "harnessArgs",
-      "cwd",
       "preferredHarness",
       "provider",
       "model",
@@ -2784,6 +2812,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "expiresAt": 4102444800000,
      "keeps": [
       "address",
@@ -2792,12 +2821,57 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
      "ok": true,
      "operationId": "example-reset-operation",
+     "removedMembers": [
+      "mobe-codex"
+     ],
      "running": true,
+     "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+    }
+   },
+   {
+    "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+    "kind": "success",
+    "name": "ready-ordinary",
+    "params": {
+     "name": "worker"
+    },
+    "result": {
+     "actor": "agent:example:host:worker",
+     "agent": "worker",
+     "clears": [
+      "harness",
+      "modelBindings",
+      "cwd",
+      "launchSpecs",
+      "harnessArgs",
+      "preferredHarness",
+      "provider",
+      "model",
+      "lastHarness",
+      "lastSessionId",
+      "runtimeCapabilities"
+     ],
+     "displayName": null,
+     "expiresAt": 4102444800000,
+     "keeps": [
+      "address",
+      "displayName",
+      "avatar",
+      "memory",
+      "conversations",
+      "groups"
+     ],
+     "main": false,
+     "ok": true,
+     "operationId": "example-reset-operation",
+     "removedMembers": [],
+     "running": false,
      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
     }
    },
@@ -4063,6 +4137,7 @@
      "nextRunAt": "2026-11-04T03:00:00+00:00",
      "ok": true,
      "pending": false,
+     "retryAt": null,
      "running": true,
      "schedule": [
       {
@@ -9791,7 +9866,7 @@
     }
    },
    {
-    "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+    "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
     "kind": "success",
     "name": "confirmed-complete",
     "params": {
@@ -9808,6 +9883,7 @@
      ],
      "expectedRevision": 3,
      "irreversible": true,
+     "mailboxClosePending": true,
      "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
      "operationId": "00000000000000000000000000000002",
      "org": "group-mobe-dev",
@@ -14080,6 +14156,21 @@
     "params": {}
    },
    {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true
+    }
+   },
+   {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
      "code": "LOCAL_OPERATOR_REQUIRED",
@@ -14094,6 +14185,113 @@
     "kind": "success",
     "name": "directory",
     "params": {
+     "includeDirectory": true
+    },
+    "result": {
+     "capabilities": [
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": true,
+       "canSetEnabled": true,
+       "keys": [
+        {
+         "canRemove": true,
+         "canSetEnabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      },
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": false,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": false,
+         "canSetEnabled": false,
+         "keyId": "managed-key-id"
+        }
+       ],
+       "provider": "example-managed"
+      }
+     ],
+     "choices": [
+      {
+       "kind": "api-key",
+       "label": "Example API",
+       "provider": "example"
+      },
+      {
+       "kind": "subscription",
+       "label": "Example Subscription",
+       "provider": "example-sub"
+      }
+     ],
+     "directory": {
+      "groups": [
+       {
+        "id": "group/work",
+        "name": "Work"
+       }
+      ],
+      "presets": [
+       {
+        "added": true,
+        "category": "vendor",
+        "icon": "deepseek-color",
+        "name": "Example API",
+        "provider": "example"
+       }
+      ],
+      "providers": [
+       {
+        "canEditModels": true,
+        "fallback": [
+         "group/work"
+        ],
+        "hasKey": true,
+        "mode": "selected",
+        "models": [
+         {
+          "context": 8192,
+          "efforts": [
+           "low",
+           "high"
+          ],
+          "id": "demo",
+          "imageOverride": false,
+          "images": false,
+          "name": "Demo",
+          "on": true,
+          "selectedEfforts": [
+           "low",
+           "high"
+          ]
+         }
+        ],
+        "name": "Example API",
+        "provider": "example",
+        "ready": true,
+        "revision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+        "selected": [
+         "demo"
+        ],
+        "subscription": false,
+        "unlisted": false
+       }
+      ]
+     }
+    }
+   },
+   {
+    "description": "Read the directory from the running gateway.",
+    "kind": "success",
+    "name": "connected-directory",
+    "params": {
+     "connectOnly": true,
      "includeDirectory": true
     },
     "result": {
@@ -14267,6 +14465,45 @@
     "kind": "domain-error",
     "name": "unavailable",
     "params": {}
+   },
+   {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true
+    }
+   },
+   {
+    "description": "Read accounts from the running gateway.",
+    "kind": "success",
+    "name": "connected",
+    "params": {
+     "connectOnly": true
+    },
+    "result": {
+     "providers": [
+      {
+       "accounts": [],
+       "enabled": true,
+       "icon": "deepseek-color",
+       "keys": [
+        {
+         "enabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      }
+     ]
+    }
    },
    {
     "description": "Only an admitted local operator may access accounts.",
@@ -14696,6 +14933,22 @@
     }
    },
    {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true,
+     "harness": "pi"
+    }
+   },
+   {
     "description": "Malformed directory rows were skipped.",
     "kind": "success",
     "name": "partial",
@@ -14720,6 +14973,166 @@
       }
      ],
      "partial": true
+    }
+   },
+   {
+    "description": "Read models after gateway consent.",
+    "kind": "success",
+    "name": "codex",
+    "params": {
+     "harness": "codex"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models after gateway consent.",
+    "kind": "success",
+    "name": "claude",
+    "params": {
+     "harness": "claude"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-codex",
+    "params": {
+     "connectOnly": true,
+     "harness": "codex"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-claude",
+    "params": {
+     "connectOnly": true,
+     "harness": "claude"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-pi",
+    "params": {
+     "connectOnly": true,
+     "harness": "pi"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-jev",
+    "params": {
+     "connectOnly": true,
+     "harness": "jev"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
     }
    },
    {
@@ -15013,6 +15426,57 @@
     "name": "unavailable",
     "params": {
      "tool": "pi"
+    }
+   },
+   {
+    "description": "Magpie is installed without a user service.",
+    "kind": "success",
+    "name": "magpie-unregistered",
+    "params": {
+     "tool": "magpie"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "unregistered",
+     "state": "installed",
+     "tool": "magpie",
+     "version": "0.1.6569"
+    }
+   },
+   {
+    "description": "Inspect the selected command-line tool.",
+    "kind": "success",
+    "name": "codex",
+    "params": {
+     "tool": "codex"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "on-demand",
+     "state": "installed",
+     "tool": "codex",
+     "version": "0.174.0"
+    }
+   },
+   {
+    "description": "Inspect the selected command-line tool.",
+    "kind": "success",
+    "name": "claude",
+    "params": {
+     "tool": "claude"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "on-demand",
+     "state": "installed",
+     "tool": "claude",
+     "version": "2.0.0"
     }
    },
    {
@@ -19367,6 +19831,7 @@
         "object"
        ]
       },
+      "description": "Replaces the entire params map. Omit params to leave it unchanged. If the Agent has a registered machine, omit agent.device, supply that machine, or repeat the value stored at expectedRevision. The daemon writes the registered machine in the same update and rejects any other value with INVALID_ARGUMENT.",
       "properties": {
        "responsibility": {
         "description": "What the agent is responsible for, in the owner's words; shown on its card.",
@@ -30910,6 +31375,16 @@
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+    },
+    {
+     "code": "AGENT_HOME_ACCESS_FAILED",
+     "dataSchema": null,
+     "description": "The Agent's private workspace failed its check; no setting was changed and the message states the reason; no data payload."
+    },
+    {
+     "code": "ORG_SOURCE_UNREACHABLE",
+     "dataSchema": null,
+     "description": "The cell cannot be written because the organization source is unavailable; no setting was changed; no data payload."
     }
    ],
    "httpBinding": {
@@ -30952,11 +31427,13 @@
      "cleared": {
       "items": {
        "enum": [
+        "customDeny",
+        "customAllow",
         "harness",
         "modelBindings",
+        "cwd",
         "launchSpecs",
         "harnessArgs",
-        "cwd",
         "preferredHarness",
         "provider",
         "model",
@@ -30967,6 +31444,12 @@
       },
       "type": "array"
      },
+     "displayName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "kept": {
       "items": {
        "enum": [
@@ -30976,6 +31459,7 @@
         "memory",
         "conversations",
         "groups",
+        "adapters",
         "main"
        ]
       },
@@ -30986,6 +31470,13 @@
      },
      "ok": {
       "const": true
+     },
+     "removedMembers": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
      },
      "reset": {
       "const": true
@@ -31003,9 +31494,11 @@
      "reset",
      "actor",
      "agent",
+     "displayName",
      "main",
      "stopped",
      "cleared",
+     "removedMembers",
      "kept"
     ],
     "type": "object"
@@ -31156,11 +31649,13 @@
      "clears": {
       "items": {
        "enum": [
+        "customDeny",
+        "customAllow",
         "harness",
         "modelBindings",
+        "cwd",
         "launchSpecs",
         "harnessArgs",
-        "cwd",
         "preferredHarness",
         "provider",
         "model",
@@ -31170,6 +31665,12 @@
        ]
       },
       "type": "array"
+     },
+     "displayName": {
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "expiresAt": {
       "minimum": 0,
@@ -31184,6 +31685,7 @@
         "memory",
         "conversations",
         "groups",
+        "adapters",
         "main"
        ]
       },
@@ -31199,6 +31701,13 @@
       "minLength": 1,
       "type": "string"
      },
+     "removedMembers": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
      "running": {
       "type": "boolean"
      },
@@ -31211,12 +31720,14 @@
      "ok",
      "actor",
      "agent",
+     "displayName",
      "main",
      "operationId",
      "expiresAt",
      "summary",
      "running",
      "clears",
+     "removedMembers",
      "keeps"
     ],
     "type": "object"
@@ -38053,6 +38564,7 @@
         "object"
        ]
       },
+      "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
       "properties": {},
       "type": [
        "object",
@@ -38088,6 +38600,13 @@
      },
      "pending": {
       "type": "boolean"
+     },
+     "retryAt": {
+      "description": "Scheduled retry time, or null when no retry is pending.",
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "running": {
       "type": "boolean"
@@ -38151,6 +38670,7 @@
      "active",
      "pending",
      "nextRunAt",
+     "retryAt",
      "lastTriggeredAt",
      "lastTrigger",
      "lastExitCode",
@@ -38258,6 +38778,7 @@
           "object"
          ]
         },
+        "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
         "properties": {},
         "type": [
          "object",
@@ -38291,6 +38812,13 @@
        "pending": {
         "type": "boolean"
        },
+       "retryAt": {
+        "description": "Scheduled retry time, or null when no retry is pending.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
        "running": {
         "type": "boolean"
        }
@@ -38300,6 +38828,7 @@
        "active",
        "pending",
        "nextRunAt",
+       "retryAt",
        "lastTriggeredAt",
        "lastTrigger",
        "lastExitCode",
@@ -40211,7 +40740,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "BLOCK_NOT_FOUND",
@@ -40534,7 +41063,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -41419,7 +41948,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -42879,7 +43408,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -43197,7 +43726,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
@@ -43465,7 +43994,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -43830,7 +44359,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -44153,7 +44682,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -44451,7 +44980,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -47762,6 +48291,26 @@
       "type": "object"
      },
      "description": "this conversation has no block with this id"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -48513,6 +49062,26 @@
      "description": "only recap blocks can be published to the feed"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
+    },
+    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -48775,6 +49344,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -50496,6 +51085,26 @@
       "type": "object"
      },
      "description": "this conversation has no block with this id"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -54001,7 +54610,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": null,
@@ -57649,7 +58258,8 @@
          "enum": [
           "SERVICE_NOT_AUTHORIZED",
           "SERVICE_NOT_REGISTERED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "SUBMIT_OUTCOME_UNKNOWN"
          ]
         },
         "grantId": {
@@ -60365,6 +60975,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -60832,6 +61445,10 @@
      "irreversible": {
       "type": "boolean"
      },
+     "mailboxClosePending": {
+      "description": "True on a completed deletion when a durable mailbox close is pending in the background.",
+      "type": "boolean"
+     },
      "migrationDoc": {
       "type": "string"
      },
@@ -61049,6 +61666,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -61313,6 +61933,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -61878,6 +62501,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -62864,6 +63490,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -63151,6 +63780,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -64540,6 +65172,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -64765,6 +65400,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -65344,6 +65982,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -65816,6 +66457,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -65945,6 +66589,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -88616,6 +89263,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the service grant write may or may not be saved; read the grant state before writing again"
     }
    ],
    "httpBinding": {
@@ -89859,6 +90526,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the service grant write may or may not be saved; read the grant state before writing again"
     }
    ],
    "httpBinding": {
@@ -90069,6 +90756,7 @@
         "unavailable"
        ]
       },
+      "description": "Completeness of each organization's agent list, by organization. ok: every current member's agent records arrived and were verified. partial: the listed agents are usable, but some may be missing or not yet verified. unavailable: the organization could not be read and none of its agents are listed.",
       "type": "object"
      },
      "targets": {
@@ -91084,6 +91772,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "The owner-home device history could not be confirmed."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the device write may or may not be saved; read device state before writing again"
     }
    ],
    "httpBinding": null,
@@ -92625,6 +93333,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "The owner-home device history could not be confirmed."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the device write may or may not be saved; read device state before writing again"
     }
    ],
    "httpBinding": null,
@@ -93211,6 +93939,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "includeDirectory": {
       "type": "boolean"
      }
@@ -93673,6 +94405,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "provider": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
       "type": "string"
@@ -94722,6 +95458,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "harness": {
       "enum": [
        "claude",
@@ -97720,7 +98460,7 @@
       "properties": {},
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "SUMMARY_REQUIRED",

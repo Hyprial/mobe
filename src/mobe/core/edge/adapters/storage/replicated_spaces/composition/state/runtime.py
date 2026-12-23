@@ -15,7 +15,8 @@
 #   not named by a UUID) closes what the constructor already opened.
 # - Close (D1 report §11, design §9 R15): fence admissions, drain the
 #   lifecycle, checkouts and directory ingress as before, publish the empty
-#   announce with ``"protocol": 3``, drain the publication queues, close every
+#   announce with ``"protocol": 3``, retire the node's query handlers and wait
+#   for the requests in progress, drain the publication queues, close every
 #   ``SpaceSync`` (after which no host call happens), then the facade's
 #   effects (which close the stores), the blob authority and the actor host.
 # - F1 (design, node gate ruling): the optional ``device_owner_hint`` is the
@@ -54,9 +55,11 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle imp
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge import RuntimeSpacePurge
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.reclaims import RuntimeBlobReclaims
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
     OrgFsActorHostCustody,
     _DirectoryEffectBatch,
@@ -85,10 +88,12 @@ class OrgFsRuntime(
     StateContent,
     RuntimeDirectory,
     RuntimeBinding,
+    RuntimeNodeQueries,
     RuntimeLifecycle,
     RuntimeCheckout,
     RuntimeSpacePurge,
     RuntimeMemberDeparture,
+    RuntimeBlobReclaims,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -144,8 +149,10 @@ class OrgFsRuntime(
         )
         self.facade.mesh = self
         self.facade.space_room = self
+        self.facade._unbind_failed_load = self.stores.detach
         self._resource_lock = RLock()
         self._init_binding(scheduler)
+        self._init_node_queries()
         self._closing = False
         self._closed = False
         self._closed_event = threading.Event()
@@ -202,8 +209,13 @@ class OrgFsRuntime(
         self._directory_capacity = self._directory_mailbox_capacity()
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
         self._member_departure_lock = Lock()
+        self._blob_reclaim_lock = Lock()
+        self._blob_reclaim_cursor = ""
+        self._blob_reclaim_page = None
         self._resume_space_purges()
         self._resume_member_departures()
+        self._retry_blob_reclaims()
+        self.facade._on_space_ready = self._retry_blob_reclaims
 
     def admission_description(self, space_id: str, requester: str) -> bytes:
         """Read committed data for a requester authenticated by the control transport."""
@@ -339,6 +351,8 @@ class OrgFsRuntime(
             if registration is not None:
                 registration.close()
                 setattr(self, name, None)
+        if not self._node_queries.close(CLOSE_TIMEOUT_SECONDS):
+            raise TimeoutError("orgfs queries did not drain")
         if not self._close_directory_ingress(timeout=CLOSE_TIMEOUT_SECONDS):
             raise TimeoutError("orgfs directory effects did not drain")
         with self._resource_lock:

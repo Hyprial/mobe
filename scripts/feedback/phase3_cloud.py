@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from . import phase3 as p
 from . import priority_approval as approval
 from . import sync as s
+from .sync import FailureCode
 
 PROJECT = s.PROJECT_QUERY
 GITHUB = "https://api.github.com/"
@@ -59,7 +60,7 @@ def _array(data, *keys):
         for key in keys:
             if isinstance(data.get(key), list):
                 return data[key]
-    raise s.Failure("Unexpected Feishu response shape")
+    raise s.Failure(FailureCode.FEISHU_RESPONSE_SHAPE_INVALID, "Unexpected Feishu response shape")
 
 
 def _record_page(data, wanted):
@@ -71,10 +72,10 @@ def _record_page(data, wanted):
     for record in _array(data, "records", "items", "data"):
         rid = record.get("record_id") or record.get("id")
         if not isinstance(rid, str) or not re.fullmatch(r"rec[A-Za-z0-9]+", rid):
-            raise s.Failure("Invalid Feishu record ID")
+            raise s.Failure(FailureCode.FEISHU_RECORD_ID_INVALID, "Invalid Feishu record ID")
         fields = record.get("fields")
         if not isinstance(fields, dict) or not fields.keys() <= set(wanted):
-            raise s.Failure("Unexpected Feishu record fields")
+            raise s.Failure(FailureCode.FEISHU_RECORD_FIELDS_INVALID, "Unexpected Feishu record fields")
         result.append((rid, fields))
     return result
 
@@ -93,7 +94,7 @@ class PhaseCloud:
 
     def _table(self, table):
         if not isinstance(table, str) or not re.fullmatch(r"tbl[A-Za-z0-9]+", table):
-            raise s.Failure("Invalid Feishu table ID")
+            raise s.Failure(FailureCode.FEISHU_TABLE_INVALID, "Invalid Feishu table ID")
         return self.base + "/tables/" + table
 
     def _collection(self, path, keys, limit):
@@ -106,7 +107,7 @@ class PhaseCloud:
             if not more:
                 return
             if not batch or offset >= 10000:
-                raise s.Failure("Feishu metadata pagination incomplete")
+                raise s.Failure(FailureCode.FEISHU_METADATA_PAGINATION_INCOMPLETE, "Feishu metadata pagination incomplete")
             offset += len(batch)
 
     def _fields(self, table_path):
@@ -114,7 +115,7 @@ class PhaseCloud:
         for field in self._collection(table_path + "/fields", ("items", "fields", "data"), 100):
             name = field_name(field)
             if not name or name in fields:
-                raise s.Failure("Repeated or missing Feishu field name")
+                raise s.Failure(FailureCode.FEISHU_FIELD_NAMES_INVALID, "Repeated or missing Feishu field name")
             fields[name] = field
         return fields
 
@@ -129,10 +130,10 @@ class PhaseCloud:
             if not page.get("has_more"):
                 break
             if not batch or offset >= 20000:
-                raise s.Failure("Feishu record pagination incomplete")
+                raise s.Failure(FailureCode.FEISHU_RECORD_PAGINATION_INCOMPLETE, "Feishu record pagination incomplete")
             offset += len(batch)
         if len(dict(records)) != len(records):
-            raise s.Failure("Feishu record listing changed while paging")
+            raise s.Failure(FailureCode.FEISHU_RECORD_LIST_CHANGED, "Feishu record listing changed while paging")
         return records
 
     @cached_property
@@ -144,7 +145,8 @@ class PhaseCloud:
                        and unicodedata.normalize("NFKC", name).replace(" ", "") in
                        (p.OWNER, p.OWNER + "(人员)")]
         if len(owner_names) != 1:
-            raise s.Failure(f"Expected one Feishu people field for {p.OWNER}; found {len(owner_names)}")
+            raise s.Failure(FailureCode.FEISHU_OWNER_FIELD_INVALID,
+                            f"Expected one Feishu people field for {p.OWNER}; found {len(owner_names)}")
         owner_name = owner_names[0]
         owner = self.source_fields[owner_name]
         owner_id = owner.get("id") or owner.get("field_id") or owner_name
@@ -162,14 +164,14 @@ class PhaseCloud:
                 schema[name] = None
                 continue
             if kind != "select" or field.get("multiple") or field.get("type") == 4:
-                raise s.Failure("Unexpected Feishu PM field type: " + name)
+                raise s.Failure(FailureCode.FEISHU_PM_SCHEMA_INVALID, "Unexpected Feishu PM field type: " + name)
             options = tuple(one["name"] for one in field_options(field))
             if name == p.PRIORITY:
                 if not set(p.PRIORITIES) <= set(options):
-                    raise s.Failure("Expected P0/P1/P2 in the Feishu priority field")
+                    raise s.Failure(FailureCode.FEISHU_PM_SCHEMA_INVALID, "Expected P0/P1/P2 in the Feishu priority field")
                 options = p.PRIORITIES
             if not options or len(options) != len(set(options)):
-                raise s.Failure("Invalid Feishu options: " + name)
+                raise s.Failure(FailureCode.FEISHU_PM_SCHEMA_INVALID, "Invalid Feishu options: " + name)
             schema[name] = options
         return schema
 
@@ -182,10 +184,7 @@ class PhaseCloud:
 
     def feedback_records(self):
         owner_name, wanted, query = self._feedback_projection()
-        try:
-            records = self._records(self.feedback + "/records", wanted, query_fields=query)
-        except s.Failure as failure:
-            raise s.Failure(f"Phase 3 feedback records: {failure}") from None
+        records = self._records(self.feedback + "/records", wanted, query_fields=query)
         return [self._canonical_feedback(record, owner_name) for record in records]
 
     def feedback_record(self, rid):
@@ -203,7 +202,7 @@ class PhaseCloud:
     def save_candidate_reviews(self, candidates):
         field = "待审核反馈"
         if field_type(self.source_fields.get(field) or {}) != "text":
-            raise s.Failure("FEEDBACK_REVIEW_FIELD_INVALID")
+            raise s.Failure(FailureCode.FEEDBACK_REVIEW_FIELD_INVALID)
         path = self.feedback + "/records"
         wanted = (s.PUBLIC[0], field)
         current = dict(self._records(path, wanted))
@@ -215,7 +214,7 @@ class PhaseCloud:
             for candidate in candidates
         }
         if not desired.keys() <= current.keys():
-            raise s.Failure("FEEDBACK_REVIEW_READBACK_MISMATCH")
+            raise s.Failure(FailureCode.FEEDBACK_REVIEW_READBACK_MISMATCH)
         updates = [
             (rid, {field: desired.get(rid)})
             for rid, row in current.items()
@@ -232,7 +231,7 @@ class PhaseCloud:
                        for rid, value in updates):
                     break
             else:
-                raise s.Failure("FEEDBACK_REVIEW_READBACK_MISMATCH")
+                raise s.Failure(FailureCode.FEEDBACK_REVIEW_READBACK_MISMATCH)
         return len(updates)
 
     def _publication_row(self, rid):
@@ -353,7 +352,7 @@ class PhaseCloud:
             one.get("html_url") != s.DEST + str(one.get("number")) or "pull_request" in one
             for one in issues
         ) or len({one["number"] for one in issues}) != len(issues):
-            raise s.Failure("Incomplete or inconsistent GitHub issue listing")
+            raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID, "Incomplete or inconsistent GitHub issue listing")
         return issues
 
     def pulls(self):
@@ -363,22 +362,76 @@ class PhaseCloud:
                               urlencode({"state": "all", "sort": "created", "direction": "asc",
                                          "per_page": 100, "page": page}), self.cloud.gh)
             if not isinstance(batch, list):
-                raise s.Failure("Unexpected GitHub PR listing")
+                raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID, "Unexpected GitHub PR listing")
             for pr in batch:
                 number = pr["number"]
                 if type(number) is not int or number < 1:
-                    raise s.Failure(f"Invalid GitHub PR number on listing page {page}")
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID, f"Invalid GitHub PR number on listing page {page}")
                 if number in seen:
-                    raise s.Failure(f"Repeated GitHub PR #{number} on listing page {page}")
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID, f"Repeated GitHub PR #{number} on listing page {page}")
                 if ("merged_at" not in pr or
                         pr.get("html_url") != "https://github.com/" + s.PUBLIC_REPO + "/pull/" + str(number)):
-                    raise s.Failure(f"Unexpected GitHub listing entry for PR #{number}")
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID, f"Unexpected GitHub listing entry for PR #{number}")
                 seen.add(number)
                 out.append(pr)
             if len(batch) < 100:
                 self._classify_merges(out)
                 return out
-        raise s.Failure("GitHub PR pagination limit reached")
+        raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE, "GitHub PR pagination limit reached")
+
+    def open_pulls(self):
+        """Fresh open-PR overlay; closed and merged history still comes from pulls()."""
+        owner, _, repo = s.PUBLIC_REPO.partition("/")
+        query = """query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){
+            pullRequests(first:100,after:$cursor,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){
+              totalCount pageInfo{hasNextPage endCursor}
+              nodes{id number body state mergedAt createdAt updatedAt authorAssociation isDraft url title headRefName}
+            }
+        }}"""
+        out, seen, cursors = [], set(), set()
+        cursor, expected = None, None
+        for _ in range(100):
+            data = self.cloud.gql(query, owner=owner, repo=repo, cursor=cursor)
+            repository = data.get("repository") if isinstance(data, dict) else None
+            page = repository.get("pullRequests") if isinstance(repository, dict) else None
+            if not isinstance(page, dict) or type(page.get("totalCount")) is not int or not isinstance(page.get("nodes"), list):
+                raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+            if expected is None:
+                expected = page["totalCount"]
+            if page["totalCount"] != expected or expected < 0:
+                raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+            for node in page["nodes"]:
+                if (not isinstance(node, dict) or type(node.get("number")) is not int or node["number"] < 1
+                        or node.get("state") != "OPEN" or node.get("mergedAt") is not None
+                        or node.get("url") != f"https://github.com/{s.PUBLIC_REPO}/pull/{node['number']}"
+                        or not isinstance(node.get("id"), str) or not isinstance(node.get("title"), str)
+                        or not isinstance(node.get("headRefName"), str)
+                        or not isinstance(node.get("createdAt"), str) or not isinstance(node.get("updatedAt"), str)
+                        or not isinstance(node.get("authorAssociation"), str) or type(node.get("isDraft")) is not bool
+                        or (node.get("body") is not None and not isinstance(node.get("body"), str))):
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+                number = node["number"]
+                if number in seen:
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+                seen.add(number)
+                out.append({
+                    "number": number, "node_id": node["id"], "body": node["body"], "state": "open",
+                    "merged_at": None, "created_at": node["createdAt"], "updated_at": node["updatedAt"],
+                    "author_association": node["authorAssociation"], "draft": node["isDraft"],
+                    "html_url": node["url"], "title": node["title"], "head": {"ref": node["headRefName"]},
+                })
+            info = page.get("pageInfo")
+            if not isinstance(info, dict) or type(info.get("hasNextPage")) is not bool:
+                raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+            if not info["hasNextPage"]:
+                if len(out) != expected:
+                    raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+                return out
+            cursor = info.get("endCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+            cursors.add(cursor)
+        raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
 
     def _classify_merges(self, pulls):
         candidates = [pr for pr in pulls if pr["merged_at"] and not p.design_marker(pr)
@@ -396,7 +449,7 @@ class PhaseCloud:
             } }
         }""", ids=ids, after=after)["nodes"]
         if [(node or {}).get("id") for node in nodes] != ids:
-            raise s.Failure("Incomplete GitHub PR file lookup")
+            raise s.Failure(FailureCode.GITHUB_PR_FILES_INCOMPLETE, "Incomplete GitHub PR file lookup")
         return nodes
 
     def _design_files_only(self, node):
@@ -416,7 +469,7 @@ class PhaseCloud:
                 break
             cursor = info["endCursor"]
             node, = self._file_pages([node["id"]], after=cursor)
-        raise s.Failure("Incomplete GitHub PR file pagination")
+        raise s.Failure(FailureCode.GITHUB_PR_FILES_INCOMPLETE, "Incomplete GitHub PR file pagination")
 
     def _project_pages(self, name, nodes):
         paging = "(first:100,after:$c){nodes{" + nodes + "} pageInfo{hasNextPage endCursor}}"
@@ -431,7 +484,7 @@ class PhaseCloud:
             if not next_cursor or next_cursor == cursor:
                 break
             cursor = next_cursor
-        raise s.Failure("GitHub Project pagination incomplete")
+        raise s.Failure(FailureCode.GITHUB_PROJECT_PAGINATION_INCOMPLETE, "GitHub Project pagination incomplete")
 
     def project_fields(self):
         fields = {}
@@ -443,12 +496,12 @@ class PhaseCloud:
                 continue
             name = item["name"]
             if name in fields:
-                raise s.Failure("Duplicate Project field: " + name)
+                raise s.Failure(FailureCode.GITHUB_PROJECT_SCHEMA_INVALID, "Duplicate Project field: " + name)
             meta = item.get("options") or []
             fields[name] = {"id": item["id"], "type": item["dataType"],
                             "options": {one["name"]: one["id"] for one in meta}, "option_metadata": meta}
             if len(meta) != len(fields[name]["options"]):
-                raise s.Failure("Duplicate Project option: " + name)
+                raise s.Failure(FailureCode.GITHUB_PROJECT_SCHEMA_INVALID, "Duplicate Project option: " + name)
         return fields
 
     def project_items(self):
@@ -462,7 +515,7 @@ class PhaseCloud:
             if not url or not url.startswith(s.DEST):
                 continue
             if url in out:
-                raise s.Failure("Repeated issue on Project")
+                raise s.Failure(FailureCode.GITHUB_PROJECT_ITEM_DUPLICATE, "Repeated issue on Project")
             values = {}
             for i, name in enumerate(PROJECT_FIELDS):
                 field = one[f"f{i}"] or {}
@@ -522,7 +575,7 @@ class PhaseCloud:
                 }}}
             }}''', ids=batch, since=since)['nodes']
             if [(node or {}).get('id') for node in nodes] != batch:
-                raise s.Failure('Incomplete Project status history')
+                raise s.Failure(FailureCode.GITHUB_PROJECT_STATUS_HISTORY_INCOMPLETE, 'Incomplete Project status history')
             for node in nodes:
                 history = node['content']['timelineItems']
                 if history['pageInfo']['hasNextPage'] or any(
@@ -570,7 +623,7 @@ class PhaseCloud:
             self.base + "/tables", ("items", "tables", "data"), 50)
             if (one.get("name") or one.get("table_name")) == PROGRESS]
         if len(ids) > 1:
-            raise s.Failure("Duplicate 开发进度 table; choose one before syncing")
+            raise s.Failure(FailureCode.FEISHU_PROGRESS_TABLE_INVALID, "Duplicate 开发进度 table; choose one before syncing")
         if ids:
             self._progress_path(ids[0])
             return ids[0]
@@ -579,7 +632,7 @@ class PhaseCloud:
     def _progress_path(self, table):
         path = self._table(table)
         if path == self.feedback or table == self.cloud.members_table:
-            raise s.Failure("Refusing to use an input table as 开发进度")
+            raise s.Failure(FailureCode.FEISHU_PROGRESS_TABLE_INVALID, "Refusing to use an input table as 开发进度")
         return path
 
     def progress_records(self, table_id):
@@ -596,15 +649,16 @@ class PhaseCloud:
                 actual_type = "text"
             if actual_type != field["type"] or (field.get("options") and
                     {one["name"] for one in field_options(actual)} != set(p.DEV.values())):
-                raise s.Failure(f"Unexpected 开发进度 schema: {name} (type: {actual_type})")
+                raise s.Failure(FailureCode.FEISHU_PROGRESS_SCHEMA_INVALID,
+                                f"Unexpected 开发进度 schema: {name} (type: {actual_type})")
             if name == p.OWNER and actual.get("multiple") is False:
-                raise s.Failure("开发进度 负责人 must allow multiple people")
+                raise s.Failure(FailureCode.FEISHU_PROGRESS_SCHEMA_INVALID, "开发进度 负责人 must allow multiple people")
             field_id = actual.get("id") or actual.get("field_id")
             if not isinstance(field_id, str) or not re.fullmatch(r"fld[A-Za-z0-9]+", field_id):
-                raise s.Failure("Missing development progress field ID: " + name)
+                raise s.Failure(FailureCode.FEISHU_PROGRESS_SCHEMA_INVALID, "Missing development progress field ID: " + name)
             found[name] = field_id
         if len(set(found.values())) != len(found):
-            raise s.Failure("Duplicate development progress field IDs")
+            raise s.Failure(FailureCode.FEISHU_PROGRESS_SCHEMA_INVALID, "Duplicate development progress field IDs")
         return found
 
     def write_progress(self, table_id, creates, updates):

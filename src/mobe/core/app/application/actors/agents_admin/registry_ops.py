@@ -56,7 +56,7 @@ def _canonical_holder_name(name: str) -> str:
 class _AgentRegistryOpsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def agent_request(self, method: str, params: JsonObject, *, expected_secret_agent=None, resume_token: str | None = None) -> Any:
+    def agent_request(self, method: str, params: JsonObject, *, expected_secret_agent=None, resume_token: str | None = None, entity_token: str | None = None) -> Any:
         target = expected_secret_target(self, method, params, expected_secret_agent)
         if method == "agent.create":
             from mobe.core.app.bootstrap.names import require_agent_name_available
@@ -271,48 +271,55 @@ class _AgentRegistryOpsMixin:
                     ipc_errors.INVALID_ARGUMENT,
                     "agent.create does not accept an organization",
                 )
-            existing = self.agents.current(name)
-            if resume_token is not None and (existing is None or existing.entity_token != resume_token):
-                raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed during resume preflight.")
-            if existing is not None and not reuse:
-                raise DaemonRequestError(
-                    ipc_errors.AGENT_EXISTS,
-                    f"the name {name!r} is already taken on this node "
-                    f"({self.owner}@{self.node_id}) — {existing.uri} "
-                    f"exists. One name is one agent, whether or not anything "
-                    f"is currently running under it. {name_taken_remedy(name)}; "
-                    f"to run this agent on a different "
-                    f"harness, just start it there — that is a rebinding of "
-                    f"the same agent, not a new one.",
-                    {"actor": existing.uri, "agent": name},
-                )
-            harness = params.get("harness")
-            harness_name = harness if isinstance(harness, str) and harness else None
-            requested_cwd = _optional_string_param(params.get("cwd"), "cwd")
-            effective_cwd = requested_cwd
-            if effective_cwd is None and (existing is None or harness_name is not None):
-                effective_cwd = self._agent_session_domains.agent.resolve_workspace_path(name)
-            if existing is None:
-                config = params.get("config")
-                if config is None:
-                    workspace = self._agent_session_domains.agent.resolve_workspace_path(name)
-                    config = AgentConfig(str(Path(workspace).parent / "config")).to_json()
-                agent = self.agents.create(
-                    name,
-                    cwd=effective_cwd,
-                    config=config,
-                    # Model vendor, the same word squire uses.
-                    provider=_optional_string_param(
-                        params.get("provider"), "provider"
-                    ),
-                    model=_optional_string_param(params.get("model"), "model"),
-                    capabilities=normalize_capabilities(params.get("capabilities")),
-                    harness_args=normalize_harness_args(params.get("harnessArgs")),
-                    preferred_harness=_optional_string_param(
-                        params.get("preferredHarness"), "preferredHarness"
+            with self._main_agent_lock():
+                existing = self.agents.current(name)
+                if resume_token is not None and (existing is None or existing.entity_token != resume_token):
+                    raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed during resume preflight.")
+                if existing is not None and not reuse:
+                    raise DaemonRequestError(
+                        ipc_errors.AGENT_EXISTS,
+                        f"the name {name!r} is already taken on this node "
+                        f"({self.owner}@{self.node_id}) — {existing.uri} "
+                        f"exists. One name is one agent, whether or not anything "
+                        f"is currently running under it. {name_taken_remedy(name)}; "
+                        f"to run this agent on a different "
+                        f"harness, just start it there — that is a rebinding of "
+                        f"the same agent, not a new one.",
+                        {"actor": existing.uri, "agent": name},
                     )
-                    or harness_name,
-                )
+                harness = params.get("harness")
+                harness_name = harness if isinstance(harness, str) and harness else None
+                requested_cwd = _optional_string_param(params.get("cwd"), "cwd")
+                effective_cwd = requested_cwd
+                if effective_cwd is None and (existing is None or harness_name is not None):
+                    effective_cwd = self._agent_session_domains.agent.resolve_workspace_path(name)
+                if existing is None:
+                    config = params.get("config")
+                    if config is None:
+                        workspace = self._agent_session_domains.agent.resolve_workspace_path(name)
+                        config = AgentConfig(str(Path(workspace).parent / "config")).to_json()
+                    requested_fields = dict(
+                        provider=_optional_string_param(
+                            params.get("provider"), "provider"
+                        ),
+                        model=_optional_string_param(params.get("model"), "model"),
+                        capabilities=normalize_capabilities(params.get("capabilities")),
+                        harness_args=normalize_harness_args(params.get("harnessArgs")),
+                        preferred_harness=_optional_string_param(
+                            params.get("preferredHarness"), "preferredHarness"
+                        )
+                        or harness_name,
+                    )
+                    if entity_token is None:
+                        self._invalidate_main_agent_claim_for(name)
+                    agent = self.agents.create(
+                        name,
+                        cwd=effective_cwd,
+                        config=config,
+                        **requested_fields,
+                        **({} if entity_token is None else {"entity_token": entity_token}),
+                    )
+            if existing is None:
                 runtime = cell_runtime(self)
                 registrar = getattr(self, "_agent_cell_registrar", None)
                 if (

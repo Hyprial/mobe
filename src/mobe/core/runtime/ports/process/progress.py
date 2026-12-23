@@ -256,7 +256,8 @@ def decode_progress_event(payload: bytes) -> ProgressEvent | None:
 
     try:
         record = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        _dumps(record)
+    except (json.JSONDecodeError, UnicodeError):
         return None
     return ProgressEvent.from_payload_dict(record)
 

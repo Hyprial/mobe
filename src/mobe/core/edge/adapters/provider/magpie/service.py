@@ -104,10 +104,12 @@ class MagpieProvider:
         if type(probability) not in (int, float) or not 0 <= probability <= 1:
             raise ModelProviderError("gateway_response")
 
-    def ready(self) -> tuple[Gateway, tuple[str, ...]]:
+    def ready(self, *, connect_only: bool = False) -> tuple[Gateway, tuple[str, ...]]:
         ready = _online()
         if ready is not None:
             return ready
+        if connect_only:
+            raise ModelProviderError("gateway_offline")
         with locked(self.directory, "service.lock"):
             ready = _online()
             if ready is not None:

@@ -450,8 +450,8 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + ".autoupdate_trigger"
     producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin.lifecycle_down"
     producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin.ps"
-    producers["ping"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_ping"
-    producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_shutdown"
+    producers["ping"] = IPC_HANDLE.rpartition(".")[0] + ".read_daemon_ping"
+    producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + ".request_daemon_shutdown"
     producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_worker_channel_request"
     assert {spec.name for spec, _ in bindings} == producers.keys()
     callbacks = {}
@@ -471,11 +471,14 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
                 producer
             }
         else:
+            expected = {producer}
+            if method == "ping":
+                expected.add("mobe.core.edge.api.request_catalog.restore_light.catalog_readiness")
             assert {
                 target
                 for target in graph[callback]
                 if not target.startswith("mobe.core.edge.api.ports.")
-            } == {producer}
+            } == expected
 
 
 def test_member_report_keeps_its_registry_edge() -> None:

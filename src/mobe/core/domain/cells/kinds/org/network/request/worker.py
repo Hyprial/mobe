@@ -75,7 +75,9 @@ _MAX_FIELD_LEN = 1024
 _REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
 _TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 _STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
-_TERMINAL_ISSUER_CODES = frozenset({"OPERATION_CONFLICT", "INVITE_INVALID", ipc_errors.REQUEST_EXPIRED})
+_TERMINAL_ISSUER_CODES = frozenset({
+    "OPERATION_CONFLICT", "INVITE_INVALID", "MEMBER_CONFLICT", ipc_errors.REQUEST_EXPIRED,
+})
 
 
 def _normalize_refuse_reason(code: str) -> str:
@@ -621,7 +623,7 @@ class OrgRequestMailboxWorker:
         can_recover_generation: Callable[[object | None, object | None], bool] | None = None,
         refresh_spaces: Callable[[], set[str]] | None = None,
         logger: Callable[..., None] | None = None,
-        upkeep: Callable[[], None] | None = None,
+        upkeep: Callable[[], float | None] | None = None,
     ) -> None:
         self._poll_org = poll_org
         self._upkeep = upkeep or (lambda: None)
@@ -653,6 +655,10 @@ class OrgRequestMailboxWorker:
     def pause_org(self, space_id: str) -> None:
         with self._guard:
             self._active_spaces.discard(space_id)
+
+    def wake_upkeep(self) -> None:
+        """Prompt the next round to read newly persisted release markers."""
+        self._wake_event.set()
 
     def start(self) -> None:
         with self._guard:
@@ -750,9 +756,11 @@ class OrgRequestMailboxWorker:
                     retry_delay.pop(space_id, None)
                     delay = self._interval
                 next_poll[space_id] = time.monotonic() + delay
-            if not self._stop_event.is_set() and not self._generation_changed():
-                self._upkeep()
             timeout = self._interval
+            if not self._stop_event.is_set() and not self._generation_changed():
+                upkeep_delay = self._upkeep()
+                if upkeep_delay is not None:
+                    timeout = min(timeout, upkeep_delay)
             if next_poll:
                 remaining = min(next_poll.values()) - time.monotonic()
                 timeout = min(timeout, max(0.0, remaining))
@@ -928,11 +936,19 @@ def start_org_request_mailbox_worker_for_app(
         running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
     )
 
-    def upkeep() -> None:
-        sweep()
+    registry_due = 0.0
+
+    def upkeep() -> float | None:
+        nonlocal registry_due
+        delay = sweep()
+        swept_at = time.monotonic()
+        if swept_at < registry_due:
+            return min(registry_due - swept_at, delay if delay is not None else float("inf"))
         lifecycle = registry_lifecycle(app)
         if lifecycle is not None and not worker.stop_event.is_set():
             lifecycle.reregistration.check()
+        registry_due = time.monotonic() + worker._interval
+        return None if delay is None else max(0.0, delay - (time.monotonic() - swept_at))
 
     worker = OrgRequestMailboxWorker(
         poll_org=poll_one,

@@ -92,12 +92,12 @@ def test_unpin_releases_only_one_reason_of_one_space(tmp_path: Path) -> None:
             ("space-a", digest, "own-write"),
             ("space-b", digest, "sync"),
         )
-        assert blobs.delete_if_unreferenced(digest) is False
+        assert blobs.contains(digest)
         blobs.unpin("space-a", digest, "sync")
         blobs.unpin("space-a", digest, "own-write")
         blobs.unpin("space-b", digest, "sync")
         assert blobs.references(digest=digest) == ()
-        assert blobs.delete_if_unreferenced(digest) is True
+        assert blobs.contains(digest)
 
 
 def test_unpin_rejects_a_malformed_digest_or_reason(tmp_path: Path) -> None:

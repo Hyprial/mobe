@@ -259,6 +259,10 @@ _DELETE_RESULT = {
         "tailnetClosed": _BOOL,
         "tailnetForgotten": _BOOL,
         "deletedRecord": _STRING,
+        "mailboxClosePending": {
+            "type": "boolean",
+            "description": "True on a completed deletion when a durable mailbox close is pending in the background.",
+        },
     },
     "required": [
         "org",

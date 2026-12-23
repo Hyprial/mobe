@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import sys
 from typing import Any
 from uuid import UUID
 
 import typer
 
+from mobe.cli.commands.common.ensure.scope import ACCOUNT_REQUIRED
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.commands.common.support import JsonObject
-from mobe.cli.commands.org.member.render import explain_org_readiness, join_progress, request_progress
-from mobe.cli.output import CliResult
+from mobe.cli.commands.common.support import CliError, JsonObject
+from mobe.cli.commands.org.member.render import (
+    INVITATION_DISCLOSURE,
+    INVITATION_NOT_SUBMITTED,
+    confirm_invitation,
+    explain_org_readiness,
+    join_progress,
+    request_progress,
+)
+from mobe.cli.output import CliResult, notice
 from mobe.error import codes
 
 
@@ -25,6 +34,18 @@ def _read_link_argument(link: str) -> str:
     from mobe.cli.commands.org import commands as org_commands
 
     return org_commands._read_link_argument(link)
+
+
+def _is_account_invitation(invitation: str) -> bool:
+    from mobe.cli.commands.org import commands as org_commands
+
+    return org_commands._is_account_invitation(invitation)
+
+
+def _home_is_initialized() -> bool:
+    from mobe.cli.commands.org import commands as org_commands
+
+    return org_commands._home_is_initialized()
 
 
 def _read_address_argument(address: str) -> str:
@@ -68,12 +89,30 @@ def org_invite(
 
     services.runtime.execute(operation, json_output=json_output)
 
+_INVITATION_REFUSALS = {
+    'MEMBER_CONFLICT': (
+        'The organization refused the join because the current account or device conflicts with a membership record. '
+        'Check the original account and contact the organization owner. If you just left, this device currently cannot rejoin.'
+    ),
+    'MEMBER_REVOKED': 'The organization revoked this membership. Contact the organization owner.',
+    'INVITE_INVALID': (
+        'The invitation could not be verified. The link may be invalid, or the account or device may conflict with '
+        'an existing record. Check your account and contact the organization owner.'
+    ),
+    'INVITE_EXPIRED': 'The invitation has expired. Ask the organization owner for a new link.',
+    'INVITE_CONSUMED': 'The invitation has already been used. Ask the organization owner for a new link.',
+    codes.IDENTITY_CONFLICT: 'The account or device does not match the invitation. Check the signed-in account.',
+    codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',
+}
+
+
 def _org_join_via_ipc(
     method: str,
     build_params: Callable[[], JsonObject],
     *,
     json_output: bool,
     announce: Callable[[float], None] | None = None,
+    allow_missing_home: bool = False,
 ) -> None:
     """Shared daemon join path for ``org join`` and one-step ``org request``."""
     services = get_services()
@@ -82,12 +121,19 @@ def _org_join_via_ipc(
         services = get_services()
         from mobe.core.app.invites.join import request_join
 
-        result = request_join(
-            services.runtime,
-            method,
-            build_params(),
-            announce=announce or join_progress(json_output=json_output),
-        )
+        params = build_params()
+        try:
+            result = request_join(
+                services.runtime,
+                method,
+                params,
+                announce=announce or join_progress(json_output=json_output),
+            )
+        except CliError as error:
+            message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
+            if message is None:
+                raise
+            raise services.CliError(error.code, message, error.data) from error
         if not isinstance(result, dict):
             raise services.CliError(
                 "INVALID_RESPONSE", f"{method} must return an object"
@@ -96,7 +142,63 @@ def _org_join_via_ipc(
             explain_org_readiness(json_output=json_output)
         return {"ok": True, **result}
 
-    services.runtime.execute(operation, json_output=json_output)
+    services.runtime.execute(operation, json_output=json_output, allow_missing_home=allow_missing_home)
+
+
+def _invitation_status() -> JsonObject:
+    services = get_services()
+    try:
+        status = services.runtime.request('onboarding.status', {})
+    except (CliError, RuntimeError, OSError):
+        notice('请检查登录状态。' + INVITATION_NOT_SUBMITTED)
+        raise
+    if not isinstance(status, dict) or type(status.get('authenticated')) is not bool:
+        raise CliError('INVALID_RESPONSE', '请检查登录状态。' + INVITATION_NOT_SUBMITTED)
+    return status
+
+
+def _ready_owner(status: JsonObject) -> str:
+    owner = status.get('owner')
+    if not status['authenticated'] or not isinstance(owner, str) or not owner.strip():
+        raise CliError(ACCOUNT_REQUIRED, '请先运行 mobe login，再重试。' + INVITATION_NOT_SUBMITTED,
+                       {'nextSteps': ['mobe login']})
+    if status.get('phase') != 'serving' or status.get('deviceReady') is not True:
+        raise CliError(codes.DEVICE_ENSURE_FAILED, '设备尚未就绪，请检查登录和 daemon 状态。' + INVITATION_NOT_SUBMITTED)
+    return owner
+
+
+def _invitation_params(link: str, *, json_output: bool) -> JsonObject:
+    services = get_services()
+    invitation = _read_link_argument(link)
+    if not _is_account_invitation(invitation):
+        services.require_initialized_mobe_home()
+        return {'link': invitation}
+
+    interactive = not json_output and services._stdin_isatty() and sys.stderr.isatty()
+    status = _invitation_status() if _home_is_initialized() else {'authenticated': False}
+    needs_login = not status['authenticated']
+    if needs_login and interactive:
+        from mobe.cli.commands.login.commands import run_login
+
+        notice(INVITATION_DISCLOSURE)
+        try:
+            run_login()
+        except (Exception, KeyboardInterrupt):
+            notice('请检查登录状态。' + INVITATION_NOT_SUBMITTED)
+            raise
+        status = _invitation_status()
+
+    owner = _ready_owner(status)
+    username = status.get('username')
+    account = username.strip() if isinstance(username, str) else ''
+    if not confirm_invitation(account or owner, interactive=interactive, disclosed=needs_login):
+        raise CliError('CONFIRMATION_REQUIRED', '已取消。' + INVITATION_NOT_SUBMITTED)
+    current = _invitation_status()
+    if current.get('owner') != owner:
+        raise CliError(codes.IDENTITY_CONFLICT, '当前账号已变化。' + INVITATION_NOT_SUBMITTED)
+    _ready_owner(current)
+    return {'link': invitation}
+
 
 def org_join(
     link: str = typer.Argument(
@@ -112,8 +214,9 @@ def org_join(
     """Join an org from any invite-link form (§5.1/§5.2 path 1)."""
     _org_join_via_ipc(
         "org.join",
-        lambda: {"link": _read_link_argument(link)},
+        lambda: _invitation_params(link, json_output=json_output),
         json_output=json_output,
+        allow_missing_home=True,
     )
 
 
@@ -234,7 +337,8 @@ def org_leave(
             unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
             describe=lambda _: (
                 f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
-                "An administrator can remove the remote membership separately."
+                "An administrator can remove the remote membership separately. "
+                "After leaving, this device currently cannot rejoin this organization."
             ),
             incomplete=("INVALID_RESPONSE", "The daemon did not confirm completion of the local departure."),
         )

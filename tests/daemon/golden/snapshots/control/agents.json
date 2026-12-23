@@ -864,7 +864,9 @@
        "role": "harness"
       }
      ],
-     "params": {}
+     "params": {
+      "agent.device": "node-1"
+     }
     },
     "snapshot": {
      "cellId": "c.6mq3yxoxrsmy5sencoz22s4pvq",
@@ -872,8 +874,8 @@
      "sequence": 1,
      "revision": 1,
      "effectiveRevision": 1,
-     "observedDocumentDigest": "5848486a7188deb9ba3a0ab3a47b692273215969ea1a4b05626865a9a10f3d2c",
-     "effectiveDocumentDigest": "5848486a7188deb9ba3a0ab3a47b692273215969ea1a4b05626865a9a10f3d2c",
+     "observedDocumentDigest": "bad6f82d03cae4b7f777eba9e536e87b1d8e54e96031e57976c5e11aa8424b87",
+     "effectiveDocumentDigest": "bad6f82d03cae4b7f777eba9e536e87b1d8e54e96031e57976c5e11aa8424b87",
      "entryMember": "agent:op:node-1:delta",
      "state": "active",
      "reason": null,
@@ -967,7 +969,8 @@
        "lark-golden": {
         "adapter": "lark-golden"
        }
-      }
+      },
+      "agent.device": "node-1"
      }
     },
     "snapshot": {
@@ -976,8 +979,8 @@
      "sequence": 1,
      "revision": 1,
      "effectiveRevision": 1,
-     "observedDocumentDigest": "5848486a7188deb9ba3a0ab3a47b692273215969ea1a4b05626865a9a10f3d2c",
-     "effectiveDocumentDigest": "5848486a7188deb9ba3a0ab3a47b692273215969ea1a4b05626865a9a10f3d2c",
+     "observedDocumentDigest": "bad6f82d03cae4b7f777eba9e536e87b1d8e54e96031e57976c5e11aa8424b87",
+     "effectiveDocumentDigest": "bad6f82d03cae4b7f777eba9e536e87b1d8e54e96031e57976c5e11aa8424b87",
      "entryMember": "agent:op:node-1:delta",
      "state": "active",
      "reason": null,

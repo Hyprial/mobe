@@ -25,15 +25,24 @@ from mobe.core.runtime.agent.interface import DesiredStateStore
 ensure_machine_id(Path("/etc/machine-id"))
 home = Path(os.environ["MOBE_HOME"])
 (home / "net").mkdir(mode=0o700, parents=True, exist_ok=True)
-ensure_device_key(
-    home, owner=os.environ["MOBE_OWNER"],
-    device_id=os.environ["MOBE_NODE_ID"], environ=os.environ,
-)
+if os.environ.get("MOBE_E2E_LOGIN_REQUIRED") != "1":
+    ensure_device_key(
+        home, owner=os.environ["MOBE_OWNER"],
+        device_id=os.environ["MOBE_NODE_ID"], environ=os.environ,
+    )
 
 state_dir = Path(os.environ["HARNESS_STATE_DIR"])
 store = DesiredStateStore(state_dir / "desired-state.json")
 store.set_mailbox_role(os.environ.get("MOBE_AS_MAILBOX", "") not in ("", "0"))
 PY
+
+if [ "${MOBE_E2E_LOGIN_REQUIRED:-0}" = 1 ]; then
+    touch /data/login-ready
+    until [ -f /data/login-complete ]; do sleep 1; done
+    unset MOBE_OWNER
+    export SSL_CERT_FILE=/data/issuer-ca.pem
+    exec /app/.venv/bin/mobe daemon run
+fi
 
 exec /app/.venv/bin/python -c '
 from org_registry_claim import registry_claim_fixture

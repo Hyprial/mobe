@@ -6,7 +6,7 @@
 #   ProxySnapshot.child_environment(..., opt_in=True) so direct mode scrubs all
 #   ambient proxy aliases, HTTP proxy mode sets both cases of HTTP(S)_PROXY,
 #   loopback bypasses are always enforced, and unavailable policies fail closed.
-# - Set child-local UV_HTTP_TIMEOUT to 90s by default (KP-433), strictly
+# - Set child-local UV_HTTP_TIMEOUT to 30s by default (KP-433), strictly
 #   bounded below UV_INSTALL_TIMEOUT while honoring a valid explicit shorter
 #   timeout, without mutating the parent environment.
 # - Format uv install failures with fixed exit/timeout/launch categories only;
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from threading import Lock
 
@@ -80,7 +80,7 @@ from .receipt import (  # noqa: F401
     write_receipt_track,
 )
 
-UV_HTTP_TIMEOUT_DEFAULT = 90
+UV_HTTP_TIMEOUT_DEFAULT = 30
 _UV_HTTP_TIMEOUT_ENV = "UV_HTTP_TIMEOUT"
 
 
@@ -152,9 +152,10 @@ def uv_install_failure_detail(
 class UpdateSettings:
     """Effective update policy for one home and the active installation."""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, *, on_disabled: Callable[[], None] | None = None) -> None:
         self.home = home
         self._lock = Lock()
+        self._on_disabled = on_disabled
 
     def read(self) -> Json:
         receipt = read_install_receipt()
@@ -194,4 +195,9 @@ class UpdateSettings:
                 raise DaemonRequestError(
                     ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "Refresh update settings to verify the change."
                 )
+            if value is False and self._on_disabled is not None:
+                try:
+                    self._on_disabled()
+                except (OSError, ValueError, RecursionError) as error:
+                    raise DaemonRequestError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "Could not confirm automatic retry cancellation.") from error
             return saved

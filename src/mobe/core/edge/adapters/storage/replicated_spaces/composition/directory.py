@@ -588,6 +588,7 @@ class RuntimeDirectory:
                     lambda sample: self._admit_directory_sample("liveliness", sample),
                     history=True,
                 )
+            self._open_node_queries()
             self._bind_spaces(() if bind_first is None else bind_first())
         finally:
             self._announce_window.release_announces()
@@ -740,22 +741,12 @@ class RuntimeDirectory:
     def _announcement_spaces(self) -> tuple[dict[str, object], ...]:
         with self._resource_lock:
             bound = frozenset(self._meshes)
-        spaces: list[dict[str, object]] = []
-        for info in sorted(self.facade.spaces(), key=lambda item: item.space_id):
-            if info.space_id not in bound:
-                continue
-            mode = next(
-                (
-                    member.mode
-                    for member in self.facade.members(info.space_id)
-                    if member.user == self.author
-                ),
-                None,
-            )
-            if mode is None:
-                continue
-            spaces.append({"spaceId": info.space_id, "roles": ["member"], "mode": mode})
-        return tuple(spaces)
+        members = self.facade._local_member_modes(self.author)
+        return tuple(
+            {"spaceId": info.space_id, "roles": ["member"], "mode": mode}
+            for info, mode in sorted(members, key=lambda pair: pair[0].space_id)
+            if info.space_id in bound
+        )
 
     def _on_announce(self, sample: TransportSample) -> None:
         self._process_announce(sample)
@@ -881,6 +872,7 @@ class RuntimeDirectory:
 
         spaces = value["spaces"]
         newly_held: set[str] = set()
+        listed: list[str] = []
         with self._pending_announces_lock:
             if not spaces:
                 for holders in self._holders.values():
@@ -894,6 +886,11 @@ class RuntimeDirectory:
                         newly_held.add(space_id)
                     holders.add(node)
                     self._known_holders.setdefault(space_id, set()).add(node)
+                    listed.append(space_id)
+        with self._resource_lock:
+            syncs = [self._meshes[space_id] for space_id in listed if space_id in self._meshes]
+        for sync in syncs:
+            sync.holder_announced(node)
         if newly_held:
             self._announce_event("holder.promoted", node=node, items=newly_held)
         return frozenset(newly_held)

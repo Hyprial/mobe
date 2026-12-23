@@ -371,3 +371,14 @@ def terminate_process_tree(
         if not _group_alive(group):
             return
     process.poll()
+
+
+def leads_own_process_group(pid: int) -> bool:
+    """Whether a signal to group ``pid`` reaches that process's group and not the caller's."""
+
+    if sys.platform == "win32" or os.name == "nt":
+        return False
+    try:
+        return os.getpgid(pid) == pid and os.getpgid(0) != pid
+    except OSError:
+        return False

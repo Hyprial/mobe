@@ -83,6 +83,8 @@ CALLS: dict[str, Callable[[Any, dict[str, str]], Any]] = {
         b, "conversations.block.edit", conversationId=s["group"], blockId=s["message"], message="edited"),
     "conversations.read.mark": lambda b, s: handle(
         b, "conversations.read.mark", conversationId=s["group"], throughMessageId=s["message"]),
+    "feed.blocks.publish": lambda b, s: handle(
+        b, "feed.blocks.publish", conversationId=s["group"], blockId=s["message"], published=True),
 }
 
 
@@ -107,6 +109,9 @@ def _break_the_store(booted: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_an_undecidable_commit_is_unknown_to_the_caller(golden_daemon, monkeypatch, method) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     seeded = _seed(booted)
+    if method == "conversations.read.mark":
+        CALLS[method](booted, seeded)
+        seeded = {**seeded, "message": send(booted, seeded["group"], "second-read", key="second-read")['messageId']}
     fired = _break_the_store(booted, monkeypatch)
 
     with pytest.raises(DaemonRequestError) as raised:
@@ -151,7 +156,7 @@ REREAD = ("message.send", "conversations.post", "conversations.create", "convers
 
 
 @pytest.mark.parametrize(("method", "position"), [
-    *((method, 0) for method in sorted(CALLS) if method != "conversations.read.mark"), *((method, 1) for method in REREAD),
+    *((method, 0) for method in sorted(CALLS)), *((method, 1) for method in REREAD),
 ])
 def test_a_failed_read_after_the_save_is_a_saved_write(golden_daemon, monkeypatch, method, position) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
@@ -163,6 +168,37 @@ def test_a_failed_read_after_the_save_is_a_saved_write(golden_daemon, monkeypatc
 
     assert fired, "the fault was never reached"
     assert (raised.value.code, raised.value.data) == (UNKNOWN, {"commitState": "saved"})
+
+
+def test_read_mark_reread_failure_is_a_saved_write(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    seeded = _seed(booted)
+    CALLS["conversations.read.mark"](booted, seeded)
+    seeded = {**seeded, "message": send(booted, seeded["group"], "second-read", key="second-read")["messageId"]}
+    fired = _fail_a_read_after_the_save(booted, 1)
+
+    with pytest.raises(DaemonRequestError) as raised:
+        CALLS["conversations.read.mark"](booted, seeded)
+
+    assert fired
+    assert (raised.value.code, raised.value.data) == (UNKNOWN, {"commitState": "saved"})
+
+
+def test_unread_list_unknown_storage_failure_is_plain_unavailable(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    seeded = _seed(booted)
+    CALLS["conversations.read.mark"](booted, seeded)
+    real_read = booted.fs.read_text
+
+    def unavailable(space: Any, path: Any, *args: Any) -> Any:
+        if path == "personal/block-state.blocks":
+            raise OrgFsError(UNKNOWN, {"commitState": "unknown"})
+        return real_read(space, path, *args)
+
+    monkeypatch.setattr(booted.fs, "read_text", unavailable)
+    with pytest.raises(DaemonRequestError) as raised:
+        handle(booted, "conversations.unread.list", conversationIds=[seeded["group"]])
+    assert raised.value.code == ipc_errors.DAEMON_UNAVAILABLE
 
 
 def _peer_writes_after_the_save(booted: Any, runtime: Any, tmp_path: Any, monkeypatch: Any) -> dict[str, Any]:
@@ -278,7 +314,7 @@ def test_a_definite_failure_stays_unavailable(golden_daemon, monkeypatch) -> Non
 
 
 FOLDED = (
-    "feed.blocks.publish", "org.authority.configure", "org.create", "org.delete", "org.invite",
+    "org.authority.configure", "org.create", "org.delete", "org.invite",
     "org.join", "org.leave", "org.remove", "org.rename", "orgfs.create", "orgfs.import",
     "orgfs.invite", "orgfs.mkdir", "orgfs.move", "orgfs.remove", "orgfs.remove_member",
     "orgfs.restore", "orgfs.write",

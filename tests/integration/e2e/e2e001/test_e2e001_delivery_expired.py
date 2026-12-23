@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,7 @@ def test_docker_success_report_names_the_verified_expiry(monkeypatch, capsys):
     monkeypatch.setattr(runner.sys, "argv", ["run-two-machine-roundtrip.py"])
     monkeypatch.setattr(runner, "_install_signal_handlers", lambda: {})
     monkeypatch.setattr(runner, "run_docker", lambda **_kwargs: None)
+    monkeypatch.setattr(runner, "load_verified_invite_accounts", lambda *args, **kwargs: SimpleNamespace(require_reachable=lambda: None))
     monkeypatch.setattr(runner, "_ci_capture_enabled", lambda: False)
     monkeypatch.setattr(runner, "remove_resources", lambda: [])
     monkeypatch.setattr(runner, "self_check", lambda: [])

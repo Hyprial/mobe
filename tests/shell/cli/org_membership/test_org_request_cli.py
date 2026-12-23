@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import sys
 import webbrowser
 from pathlib import Path
 
-from typer.testing import CliRunner
+import pytest
+from typer.testing import CliRunner, _NamedTextIOWrapper
 
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
+from mobe.cli.commands.org import commands as _org_cli
 import mobe.cli.runtime.entry  # noqa: F401
+from mobe.error import codes
+from mobe.kernel import ipc_errors
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.core.app.configuration.network_profile import NetworkProfile
 
@@ -179,6 +184,234 @@ def test_org_request_joins_in_one_step_and_reuses_org_join_result(
         assert "active" in result.stderr
         assert "partial" in result.stderr
     assert [call["method"] for call in calls[2:]] == ["org.join", "org.request"]
+
+
+def test_org_join_explains_conflict_without_remapping_org_request(monkeypatch, tmp_path: Path) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    original = 'Tailnet membership command failed.'
+    data = {'detail': 'test'}
+
+    def request(method, params=None, **_kwargs):
+        raise _cli_support.CliError('MEMBER_CONFLICT', original, data)
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    for subcommand, link in [('join', 'v3.payload'), ('request', ADDRESS_V2)]:
+        result = CliRunner().invoke(_cli_root_app, ['org', subcommand, link, '--json'])
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert (payload['ok'], payload['code'], payload['data']) == (False, 'MEMBER_CONFLICT', data)
+        if subcommand == 'join':
+            assert 'account or device conflicts with a membership record' in payload['error']
+            assert 'Check the original account and contact the organization owner.' in payload['error']
+        else:
+            assert payload['error'] == original
+
+
+@pytest.mark.parametrize(
+    ('stdin_tty', 'stderr_tty', 'json_output', 'answer', 'owners', 'expected_join'),
+    [
+        (True, True, False, 'y', ('account-a', 'account-a'), True),
+        (True, True, False, 'n', ('account-a', 'account-a'), False),
+        (True, True, False, 'y', ('account-a', 'account-b'), False),
+        (True, True, False, 'y', ('account-a', None), False),
+        (False, True, False, '', ('account-a', 'account-a'), True),
+        (True, False, False, '', ('account-a', 'account-a'), True),
+        (True, True, True, '', ('account-a', 'account-a'), True),
+        (False, False, True, '', (None, None), False),
+    ],
+)
+def test_verified_org_join_uses_the_daemon_account_before_dispatch(
+    monkeypatch, tmp_path, stdin_tty, stderr_tty, json_output, answer, owners, expected_join,
+):
+    _isolated_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        _NamedTextIOWrapper, 'isatty',
+        lambda stream: stdin_tty if stream.name == '<stdin>' else stderr_tty,
+    )
+    hidden_prompts = []
+
+    def read_hidden(prompt):
+        hidden_prompts.append(prompt)
+        return sys.stdin.readline()
+
+    monkeypatch.setattr(_org_cli, 'getpass', read_hidden, raising=False)
+    link = 'mobe-invite:v4:private-invitation'
+    calls = []
+    account_reads = iter(owners)
+
+    def request(method, params=None, **kwargs):
+        calls.append(method)
+        if method == 'onboarding.status':
+            owner = next(account_reads)
+            return {'phase': 'serving' if owner else 'bootstrap', 'authenticated': bool(owner),
+                    'owner': owner, 'username': 'Alice' if owner else None, 'deviceReady': bool(owner)}
+        assert method == 'org.join'
+        assert calls == ['onboarding.status', 'onboarding.status', 'org.join']
+        assert params == {'link': link}
+        assert kwargs['timeout'] == 120.0
+        sys.stderr.flush()
+        assert '当前账号 Alice'.encode() in sys.stderr.buffer.getvalue()
+        return {'org': 'group-acme', 'spaceId': 'space-1', 'steps': []}
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    args = ['org', 'join', '-'] + (['--json'] if json_output else [])
+    result = CliRunner().invoke(_cli_root_app, args, input=f'{link}\n{answer}\n')
+
+    interactive = stdin_tty and stderr_tty and not json_output
+    assert result.exit_code == (0 if expected_join else 1), result.output
+    assert calls.count('org.join') == int(expected_join)
+    assert all(method in {'onboarding.status', 'org.join'} for method in calls)
+    assert len(hidden_prompts) == int(stdin_tty)
+    assert link not in result.output
+    assert ('加入组织？' in result.stderr) is interactive
+    if owners[0]:
+        assert '当前账号 Alice' in result.stderr
+        assert '账号和设备证明' in result.stderr
+        if interactive:
+            assert result.stderr.index('当前账号 Alice') < result.stderr.index('加入组织？')
+    else:
+        assert 'mobe login' in result.stdout
+        assert json.loads(result.stdout)['code'] == 'ACCOUNT_REQUIRED'
+    if interactive and not expected_join:
+        assert '未提交加入申请' in result.stderr
+    if json_output:
+        assert json.loads(result.stdout)['ok'] is expected_join
+
+
+@pytest.mark.parametrize(('answer', 'status_change'), [
+    pytest.param('y\n', {'deviceReady': False}, id='device-unready'),
+    pytest.param('y\n', {'phase': 'bootstrap'}, id='phase-changed'),
+    pytest.param('', None, id='eof'),
+    pytest.param(None, None, id='ctrl-c'),
+])
+def test_verified_org_join_stops_when_confirmation_or_readiness_is_lost(
+    monkeypatch, tmp_path, answer, status_change,
+):
+    _isolated_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(_NamedTextIOWrapper, 'isatty', lambda _: True)
+    if answer is None:
+        def interrupt(_stream):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(_NamedTextIOWrapper, '__next__', interrupt)
+    calls = []
+    statuses = iter([{}, status_change] if status_change else [{}])
+
+    def request(method, _params=None, **_kwargs):
+        calls.append(method)
+        assert method == 'onboarding.status'
+        return {'owner': 'account-a', 'authenticated': True, 'phase': 'serving', 'deviceReady': True,
+                **next(statuses)}
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', 'v4.private-invitation'], input=answer or '')
+
+    assert result.exit_code == 1
+    assert result.stderr.count('加入组织？') == 1
+    assert calls == ['onboarding.status'] * (2 if status_change else 1)
+    if status_change:
+        assert '设备尚未就绪' in result.stderr
+
+
+@pytest.mark.parametrize('terminal', [
+    'authenticated', 'cancelled', 'unknown', 'declined', 'device-pending', 'status-unavailable', 'receipt-malformed',
+    'begin-disconnected', 'receipt-missing',
+])
+def test_verified_org_join_reuses_first_login_and_requires_completion(
+    monkeypatch, tmp_path, terminal,
+):
+    from mobe.cli.commands.login import first_login
+
+    _isolated_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(_NamedTextIOWrapper, 'isatty', lambda _: True)
+    monkeypatch.setattr(first_login, '_open', lambda _uri: None)
+    monkeypatch.setattr(_cli_get_services(), '_daemon_probe', lambda **_: {'phase': 'bootstrap'})
+    calls = []
+    link = 'mobe://join#v4.private-invitation'
+    approved = terminal in {'authenticated', 'declined', 'device-pending', 'status-unavailable'}
+    state = 'authenticated' if approved else terminal
+    answer_read = False
+
+    def request(method, params=None, **_kwargs):
+        nonlocal answer_read
+        calls.append(method)
+        if method == 'onboarding.status':
+            if answer_read and terminal == 'status-unavailable':
+                raise _cli_support.CliError('DAEMON_UNAVAILABLE', 'status unavailable')
+            owner = 'account-a' if answer_read else None
+            return {'phase': 'serving' if owner else 'bootstrap', 'owner': owner,
+                    'authenticated': bool(owner), 'deviceReady': bool(owner) and terminal != 'device-pending'}
+        if method == 'auth.login.begin':
+            assert params['until'] == 'serving'
+            if terminal == 'begin-disconnected':
+                raise ipc_errors.DaemonDisconnectedError('connection lost during login begin')
+            return {'operationId': 'login-operation'}
+        if method == 'auth.operation.get':
+            assert params['operationId'] == 'login-operation'
+            if terminal == 'receipt-missing':
+                raise _cli_support.CliError(codes.AUTH_OPERATION_NOT_FOUND, 'login receipt not found')
+            answer_read = True
+            if terminal == 'receipt-malformed':
+                return {'operation': None}
+            return {'operation': {'state': state, 'owner': 'account-a', 'completion': {
+                'stage': 'serving' if approved else 'stopped' if state == 'cancelled' else 'bootstrapping',
+                'device': {'ready': terminal != 'device-pending'},
+            }}}
+        if method == 'org.list':
+            return {'orgs': []}
+        assert method == 'org.join'
+        assert params == {'link': link}
+        return {'org': 'group-acme', 'spaceId': 'space-1', 'steps': []}
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    expected_join = terminal == 'authenticated'
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', link], input='n\n' if terminal == 'declined' else 'y\n')
+
+    assert result.exit_code == (0 if expected_join else 1), result.output
+    login_calls = ['onboarding.status', 'auth.login.begin']
+    if terminal != 'begin-disconnected':
+        login_calls.append('auth.operation.get')
+    assert calls[:len(login_calls)] == login_calls
+    assert calls.count('auth.login.begin') == 1
+    assert calls.count('org.join') == int(expected_join)
+    assert link not in result.output
+    assert '加入时将向组织提供账号和设备证明' in result.stderr
+    if expected_join:
+        assert calls[-2:] == ['onboarding.status', 'org.join']
+        assert '当前账号 account-a' in result.stderr
+        assert result.stderr.count('加入组织？') == 1
+    else:
+        assert '未提交加入申请' in result.stderr
+        if terminal != 'declined':
+            assert '加入组织？' not in result.stderr
+        if terminal != 'device-pending' and terminal != 'declined':
+            assert result.stderr.count('请检查登录状态。未提交加入申请。') == 1
+        if terminal == 'begin-disconnected':
+            assert calls == login_calls
+            assert 'connection lost during login begin' in result.stderr
+        if terminal == 'receipt-missing':
+            assert calls == login_calls
+            assert 'login receipt not found' in result.stderr
+
+
+def test_verified_org_join_with_no_home_and_json_does_not_start_anything(monkeypatch, tmp_path):
+    home = _isolated_env(monkeypatch, tmp_path)
+    home.rmdir()
+    calls = []
+
+    def unexpected_request(*args, **_kwargs):
+        calls.append(args[0])
+        raise AssertionError('no daemon request should be sent')
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', unexpected_request)
+    monkeypatch.setattr(_cli_get_services(), '_launch_daemon_process', unexpected_request)
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', '-', '--json'], input='v4.private-invitation\n')
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)['code'] == 'ACCOUNT_REQUIRED'
+    assert 'mobe login' in result.stdout
+    assert not home.exists()
+    assert calls == []
 
 
 def test_org_list_explains_partial_without_retry_or_selection(monkeypatch, tmp_path: Path) -> None:

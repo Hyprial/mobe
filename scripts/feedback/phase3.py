@@ -5,9 +5,11 @@ import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
 from . import priority_approval as approval
 from . import sync as s
+from .sync import FailureCode
 
 STATUS = "Status"
 TRIAGE, PRIORITY, VERSION, OWNER = "处理状态", "优先级", "解决版本", "负责人"
@@ -72,7 +74,7 @@ def design_path(path):
 def dev_status(issue, pulls):
     state = str(issue["state"]).lower()
     if state not in ("open", "closed") or any(p["state"] not in ("open", "closed") for p in pulls):
-        raise s.Failure("Unexpected issue or PR state")
+        raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID, "Unexpected issue or PR state")
     merged = [pr for pr in pulls if pr.get("merged_at")]
     if any(not design_marker(pr) and not pr["design_files_only"] for pr in merged):
         return "Done"
@@ -133,7 +135,10 @@ def pm_values(row):
     if raw_owner and (not people or (isinstance(raw_owner, list) and any(
         not normalize_people(person) for person in raw_owner
     ))):
-        raise s.Failure("Feishu returned a nonempty people cell without stable IDs; refusing assignee updates")
+        raise s.Failure(
+            FailureCode.FEISHU_OWNER_VALUE_INVALID,
+            "Feishu returned a nonempty people cell without stable IDs; refusing assignee updates",
+        )
     return {
         TRIAGE: s.cell(row.get(TRIAGE)) or None,
         PRIORITY: priority if priority in PRIORITIES else None,
@@ -197,6 +202,18 @@ def projection(issue, pulls, status, pm):
     return desired
 
 
+def pulls_with_open_refresh(api):
+    listed = api.pulls()
+    fresh_open = api.open_pulls()
+    by_number = {pr["number"]: pr for pr in listed}
+    missing = [pr["number"] for pr in fresh_open if pr["number"] not in by_number]
+    if missing:
+        read_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        print(f"Open PR GraphQL refresh at {read_at}: " + " ".join(map(str, missing)), flush=True)
+    by_number.update({pr["number"]: pr for pr in fresh_open})
+    return [by_number[number] for number in sorted(by_number)]
+
+
 @dataclass
 class Snapshot:
     issues: list
@@ -218,7 +235,7 @@ def snapshot(api, *, records=None, use_members=True, use_pulls=True):
         api.validate_progress_schema(table)
     state = Snapshot(issues, api.feedback_records() if records is None else records,
                      api.project_fields(), api.feedback_schema(), api.project_items(),
-                     index_prs(api.pulls()) if use_pulls else {}, table, api.progress_records(table) if table else [],
+                     index_prs(pulls_with_open_refresh(api)) if use_pulls else {}, table, api.progress_records(table) if table else [],
                      member_map(api.member_records()) if use_members else {})
     candidates = {}
     if use_pulls:
@@ -237,17 +254,17 @@ def schema_gaps(state):
     """Check schema before any write; return only additions the planner expects."""
     status = state.fields.get(STATUS) or {}
     if status.get("type") != "SINGLE_SELECT" or not set(DEV) <= status.get("options", {}).keys():
-        raise s.Failure("Project Status is missing development options")
+        raise s.Failure(FailureCode.GITHUB_PROJECT_SCHEMA_INVALID, "Project Status is missing development options")
     gaps = Counter()
     for name in PM:
         if name not in state.schema:
-            raise s.Failure("Missing PM field schema: " + name)
+            raise s.Failure(FailureCode.FEISHU_PM_SCHEMA_INVALID, "Missing PM field schema: " + name)
         options = state.schema[name]
         field = state.fields.get(name)
         if field is None:
             gaps["schema.project." + name] = 1
         elif field["type"] != ("TEXT" if options is None else "SINGLE_SELECT"):
-            raise s.Failure("Incompatible Project field: " + name)
+            raise s.Failure(FailureCode.GITHUB_PROJECT_SCHEMA_INVALID, "Incompatible Project field: " + name)
         elif options:
             gaps["schema.options." + name] = len(set(options) - field["options"].keys())
     if not state.table:
@@ -309,7 +326,8 @@ def changes(state, *, numbers=None, use_pm=True, use_dev=True):
                     continue
                 options = state.schema.get(name)
                 if options is not None and desired not in options:
-                    raise s.Failure(f"Value outside Feishu options for {name} on issue {number}")
+                    raise s.Failure(FailureCode.FEISHU_PM_VALUE_INVALID,
+                                    f"Value outside Feishu options for {name} on issue {number}")
                 if (existing.get(name) or None) != desired:
                     board.append((url, name, desired))
                     findings["8_pm_field_mismatches"].append(f"{label}:{name}")
@@ -654,6 +672,35 @@ def pr_change(api, number, *, check=False):
 def issue_change(api, number, *, check=False):
     _validate_number(number)
     return run(api, snapshot(api, use_members=False), check=check, numbers={number}, use_pm=False)
+
+
+def _changed_after(record, started_at):
+    for name in ("created_at", "updated_at"):
+        value = record.get(name)
+        if value is None:
+            continue
+        try:
+            changed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+        except ValueError:
+            changed = None
+        if changed is None or changed.tzinfo is None:
+            raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID)
+        if changed > started_at:
+            return True
+    return False
+
+
+def dev_status_changes_during_run(api, numbers, started_at):
+    """Return only mismatches whose current Issue or associated PR changed after the run began."""
+    numbers = sorted(numbers)
+    for number in numbers:
+        _validate_number(number)
+    state = snapshot(api, use_members=False)
+    issues = {issue["number"]: issue for issue in state.issues}
+    return [number for number in numbers if number in issues and (
+        _changed_after(issues[number], started_at)
+        or any(_changed_after(pr, started_at) for pr in state.prs.get(number, []))
+    )]
 
 
 def audit(api):

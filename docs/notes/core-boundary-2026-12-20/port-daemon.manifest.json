@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "5710e6105522cf07e06be8fb78e81b7b55e12d79",
+  "rules": [
+    {
+      "rule_id": "port-daemon.member-rename.read_daemon_ping",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename the serving ping producer to its public lifecycle port member (#1357).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_ping",
+      "new_name": "read_daemon_ping",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/restore_light.py",
+        "tests/daemon/ipc/contracts/maintenance/restore_light/test_restore_light_draft.py"
+      ]
+    },
+    {
+      "rule_id": "port-daemon.member-rename.request_daemon_shutdown",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Rename the serving shutdown producer to its public lifecycle port member (#1357).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_shutdown",
+      "new_name": "request_daemon_shutdown",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/restore_light.py",
+        "tests/daemon/ipc/contracts/maintenance/restore_light/test_restore_light_draft.py",
+        "tests/daemon/maintenance/health/test_epoch_guard.py"
+      ]
+    }
+  ]
+}

@@ -17,6 +17,7 @@ from mobe.core.runtime.agent.desired_state  import (
 from mobe.core.app.lifecycle_manager  import (
     _LifecycleStore,
 )
+from mobe.core.app.lifecycle_manager.store import _ReservationTiming, _current_reservation_timing
 from mobe.kernel import StateDatabase
 
 from .commands import (
@@ -24,6 +25,7 @@ from .commands import (
     JournalQuery,
     ReadDesiredQuery,
     ReadJournalQuery,
+    ReserveLifecycle,
     StateCommand,
     StateProjection,
     _STATE_COST_KEYS,
@@ -100,6 +102,7 @@ class StatePersistenceAuthority:
                 self._complete,
                 self._command_costs,
                 self._execution_wall,
+                reservation_timing=self._pending_reservation_timing,
             )
 
         self._cell = actor_host.spawn(
@@ -260,7 +263,8 @@ class StatePersistenceAuthority:
         *,
         wait_for_settlement: bool = False,
     ) -> Any:
-        pending = _Pending()
+        timing = _current_reservation_timing() if isinstance(command, ReserveLifecycle) else None
+        pending = _Pending(timing)
         started = time.perf_counter()
         with self._lock:
             if self._closed:
@@ -272,6 +276,8 @@ class StatePersistenceAuthority:
                     f"state correlation is already pending: {command.correlation_id}"
                 )
             self._pending[command.correlation_id] = pending
+            if timing is not None:
+                timing.mark("writerPickup")
             admission = self._cell.tell(command)
             if admission is not AdmissionResult.ACCEPTED:
                 del self._pending[command.correlation_id]
@@ -306,6 +312,12 @@ class StatePersistenceAuthority:
         if completion.error is not None:
             raise completion.error
         return completion.result
+
+    def _pending_reservation_timing(self, correlation_id: str) -> _ReservationTiming | None:
+        """Read the timing attached before admission without taking the admission lock."""
+
+        pending = self._pending.get(correlation_id)
+        return pending.reservation_timing if pending is not None else None
 
     def result(self, correlation_id: str) -> StateCommandCompleted | None:
         with self._lock:

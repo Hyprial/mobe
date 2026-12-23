@@ -35,7 +35,7 @@ daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投�
 
 本机 authority 支持两个下行操作，均使用 `membership-result`。`invite-decisions` 接受 `tailnetId` 和可选的排他游标 `after`，按邀请标识升序返回至多 64 个 `decisions` 和 `next`，空串表示末页。每行含网络、目标空间、邀请、代次和状态（`issued`、`redeemed`、`withdrawn`），设备审批另含 `boundSubject`。消费后保留 `owner`、`deviceId`、`peer`、`masterPublic`、`serverPublic`。未消费时这五项为空串。列表不含邀请令牌、挑战或收据内容。
 
-`invite-withdraw` 接受 `operationId`、`tailnetId`、`inviteId` 和 `generation`，返回 `withdrawn`、`consumed` 及原决定标识和消费信息。先撤回则拒绝兑换，先兑换则保留消费身份供组织层对账。组织维护任务核对当前名册，按代次写入目录和 ACL 或撤销对应授权。独立的 `org-admission-read` 仍用于描述读取。升级前请阅读 [v8 指南](../../docs/guides/migration-sidecar-protocol-v8.md)。
+`invite-withdraw` 接受 `operationId`、`tailnetId`、`inviteId` 和 `generation`，返回 `withdrawn`、`consumed` 及原决定标识和消费信息。先撤回则拒绝兑换，先兑换则保留消费身份供组织层对账。组织维护任务核对当前名册，按代次写入目录和 ACL 或撤销对应授权。升级前请阅读 [v8 指南](../../docs/guides/migration-sidecar-protocol-v8.md)。
 
 权威端本机 stdio 的 `invite-create.params.existingMember` 为可选布尔字段。省略等同于 `false`，沿用普通准入；`true` 要求同时提供有效的 `boundOwner`、`boundSubject` 和 `boundClientPublic`。权威核验签发方证明和设备公钥，将已验证的账号绑定到当前目录和 ACL 席位（隐式 owner 席位绑定到已提交的权威身份），再签发邀请。兑换只添加设备，保留原席位和角色。同一 `operationId` 重放时切换模式返回 `OPERATION_CONFLICT`；字段类型无效或绑定不完整返回 `BAD_REQUEST`。启用调用端前需要部署支持此字段的 sidecar。
 
@@ -155,7 +155,7 @@ invite credential, proxy URL or remote prose is included in the diagnostic.
 - `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":8,"event":…}`）。
 - `golden/invalid-commands.jsonl` 收录必须被解析器拒绝（`BAD_REQUEST`）的命令行。
   在仓库根目录运行 `uv run python -I scripts/verify/generate_tailcat_invalid_commands.py` 核对内容，
-  修改生成器后加 `--write` 重新生成。
+  `dm-roster` 缺少 `spaceId` 的负例从 `golden/commands.jsonl` 的名册请求生成。修改正例或生成器后加 `--write` 重新生成。
 
 ## PROXY v2 target admission (2026-10-30)
 
@@ -323,10 +323,6 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
   内核分配的端口并组装 connect set。
 - `allow` 不变：入站准入与出站槽位是两件事。
 
-## OrgFS admission description（协议 v8）
-
-`org-admission-fetch` 通过固定 Tailcat authority 读取已提交的整空间准入描述。请求、应答、私有 provider 回调以及成员副本的安装条件见 [固定 authority 取描述](../tailcat-admission/README.md#固定-authority-取整空间准入描述)。
-
 ## expose key-set admission（协议 v8）
 
 v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
@@ -360,7 +356,7 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 {"v":2,"op":"member-signing-key","requestId":"k2","params":{"tailnetId":"root","deviceUid":"…","publicKey":"…"},"sender":{}}
 ```
 
-- `signing-key-set` 只能从本机 stdio 调用，结果回显 `deviceUid` 和 `publicKey`。边车只把公钥放在内存里，不读密钥文件。重启后由 daemon 再交一次。
+- `signing-key-set` 只能从本机 stdio 调用，结果回显 `deviceUid` 和 `publicKey`。边车只把公钥放在内存里，不读密钥文件。重启后由 daemon 再交，同一把公钥可能交到两次；公钥不变时边车不再提交。
 - 上例的 `sender` 只是示意，实际必须填写完整的发送设备描述，空对象会被拒绝。
 - `member-signing-key` 是边车之间的控制操作，不能从 stdio 调用，结果回显 `deviceId`、`deviceUid`、`publicKey`。准入与远端 `dm-roster` 的成员检查相同：发送设备有效，两把节点公钥一致，实际连接的对端公钥等于成员行中已登记的那一把。不查邀请记录。没有成员行时返回 `MEMBER_UNKNOWN`，已撤销时返回 `MEMBER_REVOKED`。
 - 两种值都只接受一种写法：`deviceUid` 为 32 位小写十六进制，`publicKey` 为 32 字节的规范带填充 base64。

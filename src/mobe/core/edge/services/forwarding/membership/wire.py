@@ -26,7 +26,7 @@ from typing import Any
 
 from mobe.kernel import ipc_errors
 
-from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membership_wait_seconds
+from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, SidecarCapabilityMissing, membership_wait_seconds
 from ..replies import ReplyWaiter
 
 PREVIEW_OPERATIONS = frozenset({
@@ -34,9 +34,9 @@ PREVIEW_OPERATIONS = frozenset({
 })
 OPERATIONS = PREVIEW_OPERATIONS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
-    "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer", "org-admission-fetch",
+    "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
-    "dm-roster", "dm-seal", "dm-open",
+    "dm-roster", "dm-seal", "dm-open", "signing-key-set",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
@@ -136,52 +136,46 @@ class MembershipWireMixin:
             )
         self.readiness = dict(readiness)
 
-    def set_admission_description_source(
-        self, source: Callable[[str, str, str], dict[str, object] | None],
-    ) -> None:
-        self._admission_source = source
-
     def set_dm_roster_source(self, source: Callable[[str, str, str, dict], dict | None]) -> None:
         self._dm_roster_source = source
 
     def _reply_to_admission_read(self, raw: bytes) -> bool:
+        """Consume private callbacks before queueing; old v8 policy reads get no reply."""
         if len(raw) > CONTROL_FRAME_MAX_BYTES or not (
-            b'"org-admission-read"' in raw or b'"dm-roster-read"' in raw
+            b'"dm-roster-read"' in raw or b'"org-admission-read"' in raw
         ):
             return False
         try:
             event = json.loads(raw, object_pairs_hook=unique_object)
         except (UnicodeDecodeError, ValueError):
             return False
-        if not isinstance(event, dict) or event.get("event") not in ("org-admission-read", "dm-roster-read"):
+        if not isinstance(event, dict):
+            return False
+        if event.get("event") == "org-admission-read":
+            return event.get("v") == FORWARD_PROTOCOL_VERSION
+        if event.get("event") != "dm-roster-read":
             return False
         request_id, data = event.get("requestId"), event.get("data")
-        roster = event["event"] == "dm-roster-read"
-        fields = {"tailnetId", "spaceId", "requesterDeviceId", "query"} if roster else {
-            "tailnetId", "spaceId", "requester",
-        }
+        fields = {"tailnetId", "spaceId", "requesterDeviceId", "query"}
         if (
             set(event) != {"v", "event", "requestId", "data"}
             or event["v"] != FORWARD_PROTOCOL_VERSION
             or not isinstance(request_id, str) or not request_id or len(request_id) > 128
             or not isinstance(data, dict) or set(data) != fields
-            or (roster and not isinstance(data["query"], dict))
+            or not isinstance(data["query"], dict)
             or any(not isinstance(data[k], str) or not data[k] or len(data[k]) > 1024 for k in fields - {"query"})
         ):
             return True
         description = None
         try:
-            if roster:
-                if self._dm_roster_source is not None:
-                    description = self._dm_roster_source(
-                        data["tailnetId"], data["spaceId"], data["requesterDeviceId"], data["query"],
-                    )
-            elif self._admission_source is not None:
-                description = self._admission_source(data["tailnetId"], data["spaceId"], data["requester"])
+            if self._dm_roster_source is not None:
+                description = self._dm_roster_source(
+                    data["tailnetId"], data["spaceId"], data["requesterDeviceId"], data["query"],
+                )
         except Exception:
             description = None
         response = {
-            "v": FORWARD_PROTOCOL_VERSION, "op": "dm-roster-description" if roster else "org-admission-description",
+            "v": FORWARD_PROTOCOL_VERSION, "op": "dm-roster-description",
             "requestId": request_id, "description": description,
         }
         if len(json.dumps(response).encode()) > 1024 * 1024 - 1024:
@@ -236,7 +230,9 @@ class MembershipWireMixin:
         self, op: str, params: Mapping[str, Any], timeout: float | None, *, deadline: float | None = None
     ) -> tuple[str, float, ReplyWaiter]:
         if op in PREVIEW_OPERATIONS and not self.invite_preview_capable:
-            raise ForwardingSidecarError("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
+            raise SidecarCapabilityMissing("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
+        if op == "signing-key-set" and getattr(self, "_signing_key_capable", False) is not True:
+            raise SidecarCapabilityMissing("This sidecar has no signing keys.", code="PEER_UPGRADE_REQUIRED")
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex
@@ -272,6 +268,7 @@ class MembershipWireMixin:
                     f"Tailnet membership command {op} timed out after {wait:g}s.",
                     code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                     details={"operation": op, "leg": op, "budgetSeconds": wait},
+                    cause=error.cause,
                 ) from error
             raise
         if event.get("op") != op:

@@ -137,6 +137,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     vector_covers,
     vector_digest,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import SYNC_BLOB_REASON
 
 _REQUIRED: Any = object()
 
@@ -186,6 +187,7 @@ class _TextSnapshot:
     revision: str
     state: bytes
     size: int
+    atomic_json: bool
 
 
 class StateTreeOps:
@@ -377,6 +379,7 @@ class StateTreeOps:
             node=self._node_info(space, item.node_id),
             content_revision=vector_digest(document.doc.get_state()),
             recorded_authors=document_authors(document.doc) if include_recorded_authors else (),
+            atomic_json=document.is_atomic_json,
         )
 
     def _content_doc(
@@ -611,6 +614,7 @@ class StateTreeOps:
                     del space.tree.nodes[node_id]
 
         doomed = [space.nodes[node_id] for node_id in targets]
+        self._record_removed_blobs(digests)
         old_paths = {item.node_id: old_path}
         self._commit_many(
             space, (("tree", operation),), deletes=doc_ids, history=(live, "removed", old_paths)
@@ -624,6 +628,10 @@ class StateTreeOps:
         registry.doc_index = None
         self._release_blobs(space_id, digests)
 
+    def _record_removed_blobs(self, digests: set[str | None]) -> None:
+        if self.blobs is not None and hasattr(self.blobs, "queue_reclaims"):
+            self.blobs.queue_reclaims(None, tuple(sorted(digest for digest in digests if digest)))
+
     def _release_blobs(self, space_id: str, digests: set[str | None]) -> None:
         """Release blob references that no remaining row retains (§9 R13)."""
 
@@ -632,7 +640,7 @@ class StateTreeOps:
         retained = set(self.retained_blob_digests(space_id))
         for digest in sorted(digest for digest in digests if digest and digest not in retained):
             try:
-                self.blobs.release(space_id, digest)
+                self.blobs.release(space_id, digest, keep_reason=SYNC_BLOB_REASON)
             except Exception as exc:
                 self._log("warn", "orgfs.blob.release-failed", spaceId=space_id, digest=digest, error=str(exc))
 
@@ -726,7 +734,7 @@ class StateTreeOps:
             if entry is not None:
                 return TextReadSnapshot(
                     content=entry.content, version=entry.version, node=entry.info,
-                    content_revision=entry.revision,
+                    content_revision=entry.revision, atomic_json=entry.atomic_json,
                 )
         if self._in_space_command():
             return self._locked_text_snapshot(
@@ -914,7 +922,7 @@ class StateTreeOps:
         state = document.doc.get_state()
         return _TextSnapshot(
             node.node_id, doc_id, node.version, self._node_info(space, node.node_id),
-            content, vector_digest(state), state, size,
+            content, vector_digest(state), state, size, document.is_atomic_json,
         )
 
     def _nodes_naming(self, space: _Space, doc_id: str) -> list[_Node]:

@@ -180,7 +180,7 @@ class MailboxWireMixin:
             try:
                 return self._next(waiter, deadline=slice_deadline)
             except ForwardingSidecarError as error:
-                if str(error) != "forwarding sidecar response timed out":
+                if error.cause != "response-timeout":
                     raise
                 if cancel is not None and cancel.is_set():
                     raise ForwardingSidecarError(

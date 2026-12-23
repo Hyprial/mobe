@@ -286,8 +286,12 @@ def _not_user_cell(detail: str) -> DaemonRequestError:
     )
 
 
-def _refuse_user_cell_change(cell: Cell, changes: Mapping[str, Any]) -> None:
+def _refuse_user_cell_change(
+    cell: Cell, changes: Mapping[str, Any], *, machine: str | None
+) -> None:
     current = thaw_json(cell.params)
+    if machine:
+        current["agent.device"] = machine
     params = dict(changes["params"]) if "params" in changes else current
     if params.get("agent.template") != USER_AGENT_TEMPLATE:
         raise DaemonRequestError(
@@ -393,16 +397,21 @@ def get_agent_cell(
     return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
 
 
-def update_agent_cell(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-    expected_agent_id: str | None = None,
-) -> dict[str, Any]:
-    """CAS-guarded cell document update over ``cellName``/``members``/``params``."""
+def adapter_members(cell: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The platform members of a cell as ``agent.cell.get`` returns it."""
 
-    del trusted_message_origin
+    return [dict(member) for member in cell["members"] if member["role"] == ADAPTER_ROLE]
+
+
+def check_agent_cell_update(app: Any, params: Mapping[str, Any]) -> None:
+    """Raise what ``update_agent_cell`` would refuse *params* with; write nothing."""
+
+    _admitted_update(app, params, None)
+
+
+def _admitted_update(
+    app: Any, params: Mapping[str, Any], expected_agent_id: str | None
+) -> tuple[Any, Cell, dict[str, Any], int]:
     if not isinstance(params, Mapping):
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT, "agent.cell.update params must be an object"
@@ -449,11 +458,35 @@ def update_agent_cell(
             f"cell revision conflict: expected {expected_revision}, current {cell.revision}",
             data={"expected": expected_revision, "current": cell.revision},
         )
+    machine = getattr(agent, "machine", None)
+    if machine and "params" in changes:
+        replacement = changes["params"]
+        device = replacement.get("agent.device", machine)
+        if device != machine and device != cell.param("agent.device", _ABSENT):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT,
+                "agent.device must match the registered machine or the stored value",
+            )
+        replacement["agent.device"] = machine
     if _is_user_agent_cell(agent, cell):
-        _refuse_user_cell_change(cell, changes)
+        _refuse_user_cell_change(cell, changes, machine=machine)
     else:
         _refuse_user_template(changes)
     _validate_candidate_cell(cell, changes)
+    return runtime, cell, changes, expected_revision
+
+
+def update_agent_cell(
+    app: Any,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+    expected_agent_id: str | None = None,
+) -> dict[str, Any]:
+    """CAS-guarded cell document update over ``cellName``/``members``/``params``."""
+
+    del trusted_message_origin
+    runtime, cell, changes, expected_revision = _admitted_update(app, params, expected_agent_id)
     try:
         updated = runtime.update(
             cell.cell_id,
@@ -485,6 +518,8 @@ def update_agent_cell(
 __all__ = [
     "ALLOWED_UPDATE_PARAMS",
     "FORBIDDEN_CELL_FIELDS",
+    "adapter_members",
+    "check_agent_cell_update",
     "get_agent_cell",
     "update_agent_cell",
 ]

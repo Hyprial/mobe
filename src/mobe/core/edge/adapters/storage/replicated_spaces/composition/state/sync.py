@@ -192,15 +192,24 @@ import os
 from pathlib import Path
 from threading import Lock
 import threading
+import time
 from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import (
+    JOIN_ROUND_TIMEOUT_SECONDS,
+    HolderRounds,
+    JoinNotAwaited,
+    join_error_code,
+    join_error_rank,
+    supplier_refused,
+)
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _SpaceResourceHandle
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, covers
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.edge.adapters.transport.transport import KeySpace
@@ -208,7 +217,6 @@ from mobe.identity import directory_owner_principal, is_org_directory_space
 from mobe.kernel import atomic_json_write, fsync_directory
 
 VERIFY_BATCH = 256
-JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 JOIN_LOCK_TIMEOUT_SECONDS = JOIN_ROUND_TIMEOUT_SECONDS
 CATALOG_RETRY_BASE_SECONDS = 60.0
 CATALOG_RETRY_MAX_SECONDS = 960.0
@@ -246,19 +254,6 @@ def _observed_vectors(item: Any, catalog: tuple[str, ...]) -> tuple[bytes, ...]:
     return tuple(values[doc_id] for doc_id in catalog)
 
 
-def _join_error_rank(error: OrgFsError) -> int:
-    """V defect 4: how informative a failed holder's error is for the caller."""
-
-    reason = error.details.get("reason") if isinstance(error.details, dict) else None
-    if error.code == "no-holder-online":
-        return 0
-    if reason == "supplier-not-online":
-        return 1
-    if error.code == "not-a-member":
-        return 3
-    return 2
-
-
 class StateLifecycle:
     """Sync assembly and join of ``OrgFsRuntime``."""
 
@@ -273,11 +268,19 @@ class StateLifecycle:
     def _node_gate(self, space_id: str) -> Callable[[str], bool]:
         """Design §3.5: the device of ``node`` belongs to a current member."""
 
+        refusal = self._node_gate_refusal(space_id)
+        return lambda node: refusal(node) is None
+
+    def _node_gate_refusal(self, space_id: str) -> Callable[[str], str | None]:
+        """Return the refusal reason, or None for a current member."""
+
         resolver = self._device_owner_resolver(space_id)
 
-        def gate(node: str) -> bool:
+        def refusal(node: str) -> str | None:
             try:
-                principal = resolver(node)
+                principal, unavailable = resolver(node)
+                if unavailable:
+                    return "roster-unavailable"
             except Exception as exc:
                 self._log(
                     "warn",
@@ -287,33 +290,39 @@ class StateLifecycle:
                     spaceId=space_id,
                     detail=str(exc),
                 )
-                return False
-            if principal is None:
-                return False
-            space = self.facade._existing_space(space_id)
-            return space is not None and principal in space.members
+                return "supplier-not-member"
+            if principal is not None:
+                space = self.facade._existing_space(space_id)
+                if space is not None and principal in space.members:
+                    return None
+            return "supplier-not-member"
 
-        return gate
+        return refusal
 
     def bind_device_owner_hint(self, hint: Callable[[str], str | None] | None) -> None:
         """Set the assembly's bootstrap ``node -> principal`` source."""
 
         self._device_owner_hint = hint
 
-    def _device_owner_resolver(self, space_id: str) -> Callable[[str], str | None]:
-        """``node -> principal`` from every org directory held here and the hint."""
+    def _device_owner_resolver(self, space_id: str) -> Callable[[str], tuple[str | None, bool]]:
+        """``node -> (principal, roster unreadable)`` from every org directory held here and the hint."""
 
-        def resolve(node: str) -> str | None:
+        def resolve(node: str) -> tuple[str | None, bool]:
             if not node:
-                return None
+                return None, False
             found: dict[str, str] = {}
             for directory in self._directory_spaces(space_id):
                 principal = self._device_owner_index(directory).get(node)
                 if principal:
                     found.setdefault(principal, f"directory:{directory}")
             hint = self._device_owner_hint
-            hinted = hint(node) if hint is not None else None
-            if hinted:
+            lookup = getattr(hint, "lookup_with_status", None)
+            if callable(lookup):
+                hinted, unavailable = lookup(node)
+            else:
+                hinted = hint(node) if hint is not None else None
+                unavailable = False
+            if hinted and not unavailable:
                 found.setdefault(directory_owner_principal(hinted), "hint")
             if len(found) > 1:
                 self._log(
@@ -325,8 +334,8 @@ class StateLifecycle:
                     principals=sorted(found),
                     sources=sorted(found.values()),
                 )
-                return None
-            return next(iter(found), None)
+                return None, False
+            return next(iter(found), None), unavailable and not found
 
         return resolve
 
@@ -416,6 +425,9 @@ class StateLifecycle:
             self.logger,
             announcement_source=self._announcement_spaces if node_level else None,
             holder_discovery=self._holder_discovery(space_id),
+            retry_blob_reclaims=self._retry_blob_reclaims,
+            asks_by_itself=node_level,
+            stop=None if node_level else self._closed_event.is_set,
         )
 
     def _create_mesh_sync(self, space_id: str) -> _SpaceResourceHandle | None:
@@ -430,17 +442,20 @@ class StateLifecycle:
             return None
         if not self._may_bind(space_id):
             return None
-        sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
-        with self._resource_lock:
-            if self._closing or self._session is not session:
-                current = None
-                discard = True
-            else:
-                current = self._meshes.get(space_id)
-                if current is None:
-                    current = sync
-                    self._meshes[space_id] = sync
-                discard = current is not sync
+        try:
+            sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
+            with self._resource_lock:
+                if self._closing or self._session is not session:
+                    current = None
+                    discard = True
+                else:
+                    current = self._meshes.get(space_id)
+                    if current is None:
+                        current = sync
+                        self._meshes[space_id] = sync
+                    discard = current is not sync
+        finally:
+            self._bind_ended(space_id)
         if discard:
             sync.close()
             return (
@@ -483,6 +498,7 @@ class StateLifecycle:
     def _start_missing_syncs(self) -> None:
         """Start the resident sync of a listed space that has none (F8c item 3)."""
 
+        self._open_node_queries()
         with self._resource_lock:
             if self._closing or self._session is None:
                 return
@@ -497,6 +513,7 @@ class StateLifecycle:
     def _maintain_spaces(self, now: float) -> None:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
 
+        self._retry_blob_reclaims()
         self._start_missing_syncs()
         with self._resource_lock:
             syncs = tuple(self._meshes.items())
@@ -906,29 +923,36 @@ class StateLifecycle:
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
         )
 
+        def awaited() -> float | None:
+            return None if self._closed_event.is_set() else self._join_deadline(space_id)
+
+        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds), awaited)
+
         def keep(error: OrgFsError) -> None:
             nonlocal best
-            if _join_error_rank(error) > _join_error_rank(best):
+            asking.failed(holder, error)
+            if join_error_rank(error) > join_error_rank(best):
                 best = error
 
         try:
-            gate = self._node_gate(space_id)
-            for holder in holders:
+            refusal = self._node_gate_refusal(space_id)
+            for holder, until in asking:
                 try:
-                    temporary.sync_from(holder, timeout=JOIN_ROUND_TIMEOUT_SECONDS)
+                    temporary.sync_from(holder, timeout=max(0.0, until - time.monotonic()), deadline_monotonic=until)
+                except SyncStopped:
+                    raise OrgFsError("unavailable", {"spaceId": space_id, "message": LIFECYCLE_CLOSING}) from None
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue
                 if not self._supplier_online(holder):
                     keep(self._supplier_offline_error(space_id, holder, "supplier went offline"))
                     continue
-                if not gate(holder):
-                    keep(OrgFsError(
-                        "not-a-member",
-                        {"spaceId": space_id, "supplier": holder, "reason": "supplier-not-member",
-                         "message": "supplier's device owner is not a current member"},
-                    ))
+                reason = refusal(holder)
+                if reason is not None:
+                    keep(supplier_refused(space_id, holder, reason))
                     continue
+                if not asking.awaited():
+                    break
                 try:
                     info = self.facade.complete_join(
                         space_id, confirm=lambda: self._drop_join_marker(space_id)
@@ -941,7 +965,7 @@ class StateLifecycle:
         finally:
             self._close_temporary(space_id, temporary)
         if result is None:
-            raise best
+            raise JoinNotAwaited(space_id) if asking.unwaited else best
         return result
 
     def _join_error(
@@ -950,7 +974,7 @@ class StateLifecycle:
         if not self._supplier_online(holder):
             return self._supplier_offline_error(space_id, holder, message)
         values = {str(key): value for key, value in dict(details or {}).items()}
-        return OrgFsError(code, {**values, "spaceId": space_id, "supplier": holder, "message": message})
+        return OrgFsError(join_error_code(code), {**values, "spaceId": space_id, "supplier": holder, "message": message})
 
     @staticmethod
     def _supplier_offline_error(space_id: str, holder: str, message: str) -> OrgFsError:

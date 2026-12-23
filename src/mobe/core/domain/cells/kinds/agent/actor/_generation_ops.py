@@ -121,7 +121,8 @@ class _GenerationOpsMixin:
         assert launches is not None
         try:
             actor = self.registry.actor_key(command.actor)
-            self.registry.require(actor)
+            if not launches.has_destroy_plan(actor):
+                self.registry.require(actor)
             token = launches.reserve_destroy(actor)
         except (AgentError, AgentHomeError) as error:
             self._reject(
@@ -272,6 +273,7 @@ class _GenerationOpsMixin:
         if not command.correlation_id:
             raise ValueError("correlation_id must not be empty")
         name = self.registry.native_actor(command.name)
+        self.registry._refuse_planned_names(name)
         existing = self.registry.get(name)
         if existing is not None:
             if not command.reuse_existing:
@@ -315,6 +317,7 @@ class _GenerationOpsMixin:
                 capabilities=command.capabilities_payload(),
                 harness_args=dict(command.harness_args),
                 preferred_harness=(command.preferred_harness or command.launch_harness),
+                entity_token=command.entity_token,
             )
             changed = True
         version = self.version.bump() if changed else self.version.read()
@@ -653,7 +656,7 @@ class _GenerationOpsMixin:
         version: int | None = None,
     ) -> None:
         if disposition not in {
-            "destroyed", "already-cleaned", "stale-incarnation"
+            "destroyed", "already-cleaned", "stale-incarnation", "leftover"
         }:
             raise ValueError(f"invalid destroy settlement: {disposition}")
         resolved_version = (

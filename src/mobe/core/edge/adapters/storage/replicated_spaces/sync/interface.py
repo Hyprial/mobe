@@ -39,6 +39,7 @@ from typing import Final, Literal, Protocol
 
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import Accepted, Pending, Rejected
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import ORGFS_PAGE_BYTES
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import SYNC_BLOB_REASON
 
 SYNC_SCHEMA_VERSION: Final[int] = 3
 SYNC_PROTOCOL: Final[int] = 3
@@ -46,7 +47,6 @@ SYNC_CONTENT_DOCUMENT_LIMIT: Final[int] = 128
 SYNC_INGRESS_CAPACITY: Final[int] = 128
 SYNC_ENVELOPE_BYTES: Final[int] = 2 * 1024 * 1024
 SYNC_MIN_PAGE_BYTES: Final[int] = 64 * 1024
-SYNC_BLOB_REASON: Final[str] = "sync"
 SYNC_BLOB_TTL_SECONDS: Final[float] = 600.0
 SYNC_BLOB_MAX_BYTES: Final[int] = 64 * 1024 * 1024
 SYNC_DOC_ID_MAX_LENGTH: Final[int] = 512
@@ -54,6 +54,8 @@ SYNC_DEPENDENCY_RETRY_LIMIT: Final[int] = 2
 SYNC_BLOB_FETCH_QUEUE_LIMIT: Final[int] = 32
 SYNC_BLOB_FETCH_TIMEOUT_SECONDS: Final[float] = 10.0
 SYNC_FETCHED_BLOB_REASON: Final[str] = "replica"
+SYNC_SPACE_QUERY_LIMIT: Final[int] = 2
+SYNC_SPACE_QUERY_SLOW_SECONDS: Final[float] = 0.5
 CATALOG_DOC_IDS: Final[tuple[str, str]] = ("meta", "tree")
 EMPTY_VECTOR: Final[bytes] = b"\x00"
 
@@ -118,8 +120,24 @@ class SpaceSync(Protocol):
     def close(self, timeout: float = 5.0) -> None: ...
 
 
+class SyncStopped(Exception):
+    """A pull its owner stopped before the query: no answer of any holder."""
+
+
 class SyncError(Exception):
     """A failed sync round, shaped like the journal mesh's StoreError."""
+
+    def __init__(self, code: str, message: str, **details: object) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details: dict[str, object] = dict(details)
+
+
+class QueryRefused(Exception):
+    """Why a supplier does not serve a request; ``code`` goes into the refusal frame.
+
+    The codes are those of contract/wire/orgfs-sync.md, not daemon errors.
+    """
 
     def __init__(self, code: str, message: str, **details: object) -> None:
         super().__init__(message)
@@ -150,6 +168,7 @@ __all__ = [
     "ORGFS_PAGE_BYTES",
     "PeerObservation",
     "PresenceGate",
+    "QueryRefused",
     "SYNC_BLOB_MAX_BYTES",
     "SYNC_BLOB_REASON",
     "SYNC_BLOB_TTL_SECONDS",
@@ -161,6 +180,8 @@ __all__ = [
     "SYNC_MIN_PAGE_BYTES",
     "SYNC_PROTOCOL",
     "SYNC_SCHEMA_VERSION",
+    "SYNC_SPACE_QUERY_LIMIT",
+    "SYNC_SPACE_QUERY_SLOW_SECONDS",
     "SpaceSync",
     "SyncError",
     "SyncHost",

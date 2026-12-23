@@ -17,10 +17,10 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.core.runtime.ports.interface import HandoffError
-from mobe.identity import EncryptionKey, UserKey, machine_fingerprint
+from mobe.identity import EncryptionKey, UserKey
 from mobe.kernel import (
-    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, is_agent_id_segment, is_group_id_segment,
-    parse_agent_uri, reply_message_id,
+    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, check_summary, is_agent_id_segment, is_group_id_segment,
+    machine_identity, parse_agent_uri, reply_message_id,
 )
 
 from . import _prune_owner_route_state, _trace_route, owner_history
@@ -69,7 +69,7 @@ def _link(direct, route):
     with direct.access.login() as generation:
         store = EncryptionKey.Store(
             state_dir=Path(app.state_dir), kind="user", subject=app.user_id,
-            device_uid=sender.device_uid, fingerprint=machine_fingerprint(),
+            device_uid=sender.device_uid, identity=machine_identity(),
         )
         secret = store.exchange(target.encryption_public_key, key_id=sender.encryption_key_id)
     return Link(
@@ -112,6 +112,7 @@ def _check_question(app, link, item):
 
 
 def _check_reply(link, item, reply):
+    check_summary(reply.summary, required=False)
     payload = json.loads(reply.payload)
     require(
         reply.message_id == item["messageId"] == reply_message_id(item["original"])

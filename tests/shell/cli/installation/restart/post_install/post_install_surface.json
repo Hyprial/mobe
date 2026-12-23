@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 509,
+  "primedModuleCount": 510,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -323,6 +323,7 @@
     "mobe.core.app",
     "mobe.core.app.autoupdate",
     "mobe.core.app.autoupdate.alert",
+    "mobe.core.app.autoupdate.retry",
     "mobe.core.app.bootstrap",
     "mobe.core.app.bootstrap.daemon_spawn",
     "mobe.core.app.bootstrap.user_bus",

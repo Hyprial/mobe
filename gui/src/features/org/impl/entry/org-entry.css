@@ -204,6 +204,10 @@
   font-size: var(--ui-text-sm);
 }
 
+.org-dialog__outcome {
+  margin-top: var(--ui-space-4);
+}
+
 .org-dialog__reason,
 .org-dialog__next {
   display: block;
@@ -229,7 +233,6 @@
   display: grid;
   justify-items: start;
   gap: var(--ui-space-2);
-  margin-top: var(--ui-space-2);
 }
 
 .org-dialog__pending > [role="status"] {

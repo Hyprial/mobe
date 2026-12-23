@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Callable, Mapping
-from typing import Literal, Protocol, TypeAlias
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias
+
+if TYPE_CHECKING:
+    from mobe.core.domain.cells.kinds.agent.registry._base import DestroyPlan
 
 from mobe.kernel import CommandSink, EventSink, PortCommandRejected, subject_cell_id
 from mobe.core.domain.cells.kinds.agent.runtime.grants  import CapabilityGrant
 from mobe.core.domain.cells.kinds.agent.runtime.secrets  import SecretGrant, SecretSource
 
 AgentDestroyDisposition: TypeAlias = Literal[
-    "destroyed", "already-cleaned", "stale-incarnation"
+    "destroyed", "already-cleaned", "stale-incarnation", "leftover"
 ]
 
 
@@ -61,6 +64,7 @@ class CreateAgentCommand:
     preferred_harness: str | None = None
     launch_harness: str | None = None
     runtime: str = "headless"
+    entity_token: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -94,6 +98,7 @@ class SettleAgentDestroyCommand:
     correlation_id: str
     name: str
     expected_entity_token: str
+    reservation_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +282,30 @@ class ReleaseAgentDestroyReservationCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class SaveAgentDestroyPlanCommand:
+    correlation_id: str
+    plan: DestroyPlan
+    session_refs: tuple[str, ...]
+    reservation_token: str
+    name: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", self.plan.name)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplaceAgentDestroyPlanCommand:
+    correlation_id: str
+    plan: DestroyPlan
+    step: str | None
+    last_error: str | None
+    name: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", self.plan.name)
+
+
+@dataclass(frozen=True, slots=True)
 class RecordAgentSessionRefCommand:
     correlation_id: str
     actor: str
@@ -399,6 +428,8 @@ AgentCommand: TypeAlias = (
     | ReleaseAgentRuntimeLaunchCommand
     | ReserveAgentDestroyCommand
     | ReleaseAgentDestroyReservationCommand
+    | SaveAgentDestroyPlanCommand
+    | ReplaceAgentDestroyPlanCommand
     | RecordAgentSessionRefCommand
     | RetireAgentSessionRefsCommand
     | RollbackRetiredAgentSessionRefsCommand
