@@ -134,8 +134,8 @@
 }
 
 .app-sidebar__footer {
-  --app-sidebar-badge-inset: var(--ui-space-2);
-  --app-sidebar-badge-reserve: calc(var(--ui-space-8) + var(--ui-space-2));
+  --app-sidebar-badge-inset: var(--ui-space-1);
+  --app-sidebar-badge-reserve: calc(var(--ui-space-8) + var(--ui-space-1));
   display: flex;
   align-items: center;
   gap: var(--ui-space-2);
@@ -161,7 +161,7 @@
   flex: 1;
   align-items: center;
   justify-content: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-1);
   height: 40px;
   padding-inline-end: var(--app-sidebar-badge-reserve);
   border: 0;
