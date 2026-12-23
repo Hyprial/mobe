@@ -44,7 +44,7 @@
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
-import { dependencyNote, startsByItself } from './dependency-note';
+import { dependencyNote } from './dependency-note';
 import type {
   AgentCellGetResult,
   AgentCellUpdateParams,
@@ -417,7 +417,7 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
 
 export const UNKNOWN_AGENT_HOST = '未提供';
 
-/** A download the Agent waits for is a start in progress; every other failure keeps its operation id. */
+/** A start in progress is not a failure: the daemon stores one before the download begins. */
 function startFactsOf(
   failure: unknown,
   runState: AgentRunStateFacts,
@@ -428,9 +428,7 @@ function startFactsOf(
   };
   if (typeof operationId !== 'string') return { runState };
   const note = dependencyNote(message);
-  if (note !== null && startsByItself(note)) {
-    return { runState: runState.runtime === 'online' ? runState : { runtime: 'unknown', runtimeDetail: note, starting: true } };
-  }
+  if (runState.starting) return { runState: note === null ? runState : { ...runState, runtimeDetail: note } };
   return { runState, startupFailure: { operationId, message: note ?? startFailureText(message) } };
 }
 

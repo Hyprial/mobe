@@ -183,6 +183,7 @@ function statusLineOf(running: boolean | null, row: AgentDirectoryRow | null): s
   if (running === true) return '运行中 · 本机';
   const note = row ? startNoteOf(row) : null;
   if (note) return note;
+  if (row?.runState.starting) return row.runState.runtimeDetail ?? '启动中';
   if (running === false) return '已停止';
   return '状态未知';
 }
@@ -199,12 +200,14 @@ function libraryOf(library: LibraryState | null, now: number): AgentPanelViewMod
   return { status, items, message: library.message };
 }
 
+/** On while the Agent runs or is starting, so that the switch stops either. */
 function enabledOf(source: AgentPanelSource, running: boolean | null, title: string): AgentPanelViewModel['enabled'] {
-  const stopped = running !== true && source.cell ? source.cell : null;
+  const on = running === true || source.row?.runState.starting === true;
+  const stopped = !on && source.cell ? source.cell : null;
   const blocker = stopped ? launchBlocker(stopped) : null;
   const hint = stopped && !blocker ? harnessChoiceHint(stopped, source.row?.preferredHarness, title) : null;
   return {
-    checked: source.toggling ?? running === true,
+    checked: source.toggling ?? on,
     busy: source.toggling !== null,
     blocked: blocker !== null,
     reason: source.launchReason ?? blocker ?? hint,

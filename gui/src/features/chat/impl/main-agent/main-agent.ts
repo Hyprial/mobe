@@ -13,11 +13,11 @@
  *   the setup visit until a current observation shows the same Agent idle or in a turn. After a reload,
  *   a matching released program and observed stop distinguish a previous deactivation from an early bind.
  *   A failed launch, retained binding or uncertain observation cannot establish a completed first start.
- * - #2237: while claude-agent-sdk downloads, the main Agent is starting, not failed, whatever `startupFailure` says;
- *   `startNote` carries the daemon's sentence about that download or its failure.
+ * - #2237: while `runState.starting` holds, the main Agent is starting, not failed, whatever `startupFailure` says.
+ *   `startNote` carries the daemon's sentence about the download of claude-agent-sdk or its failure, for display only.
  * - Recents hide the main Agent's direct rows by address or agent id; its unread count moves to the pinned slot.
  */
-import { isDownloading, startNoteOf, type AgentDirectoryRow, type AgentsApi } from '../../../agents';
+import { startNoteOf, type AgentDirectoryRow, type AgentsApi } from '../../../agents';
 import type { RecentRow } from '../recents/recents-view-model';
 
 export type MainAgentCell = Awaited<ReturnType<NonNullable<AgentsApi['cellGet']>>>['cell'];
@@ -55,10 +55,10 @@ export function needsHarness(row: AgentDirectoryRow, cell: MainAgentCell | null)
   return !cell.members.some(member => member.role === 'harness' && kindOf(member.ref));
 }
 
-function setupOf(row: AgentDirectoryRow, configured: boolean, continuing: boolean, stopped: MainAgent['stopped'], downloading: boolean): MainAgent['setup'] {
+function setupOf(row: AgentDirectoryRow, configured: boolean, continuing: boolean, stopped: MainAgent['stopped']): MainAgent['setup'] {
   const run = row.runState;
   if (run.runtime === 'online' && run.summaryState === 'normal') return null;
-  if (configured && (run.starting || downloading || stopped === 'failed')) return 'start';
+  if (configured && (run.starting || stopped === 'failed')) return 'start';
   if (!continuing && row.lastHarness === undefined) return null;
   if (!configured) return 'check';
   if (!continuing && stopped === 'stopped' && !row.harness && row.lastHarness && row.lastHarness === row.preferredHarness) return null;
@@ -71,17 +71,16 @@ export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentC
   const missing = needsHarness(row, cell);
   const configured = Boolean(row.preferredHarness) || (cell !== null && !missing);
   const startNote = configured ? startNoteOf(row) : null;
-  const downloading = isDownloading(startNote);
   const failed = configured && row.startupFailure && row.runState.runtime !== 'online' && !row.runState.starting;
   const offline = configured && row.runState.runtime === 'offline' && row.runState.summaryState === 'abnormal';
-  const stopped = downloading ? null : failed ? 'failed' : offline ? 'stopped' : null;
+  const stopped = failed ? 'failed' : offline ? 'stopped' : null;
   const continuing = previous?.agentId === row.agentId && previous.uri === row.uri && previous.setup !== null;
   return {
     agentId: row.agentId,
     uri: row.uri,
     actor: row.actor,
     name: row.displayName || row.actor,
-    setup: missing ? 'choose' : setupOf(row, configured, continuing, stopped, downloading),
+    setup: missing ? 'choose' : setupOf(row, configured, continuing, stopped),
     stopped,
     ...(startNote ? { startNote } : {}),
   };

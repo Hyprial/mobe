@@ -61,6 +61,7 @@ export async function startCreatedAgent(
     problems.push('启动未受理。');
   } catch (error) {
     const failure = startFailureMessage(toAgentRequestError(error));
+    if (failure.tone === 'status') return failure.text;
     problems.push(failure.dispatch === 'unknown' ? '启动结果未知，请核对运行状态。' : '启动未完成。' + failure.text);
   }
   return '';

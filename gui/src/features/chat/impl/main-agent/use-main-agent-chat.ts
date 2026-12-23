@@ -13,6 +13,9 @@
  *   existing quick actions are local. The user can still open a contact or create a group without an AI.
  * - 「给联系人发消息」 and 「新建群聊」 are quick actions of this conversation; the header's group shortcut is folded
  *   into them so it shows once.
+ * - #2237: a refused start whose download goes on in the background leaves the main Agent not running, and nothing
+ *   starts it by itself, so its run state is that of a failed start. With `startNote` the label is neutral and the
+ *   sentence tells the two apart.
  */
 import { useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -71,7 +74,7 @@ function guidanceOf(agent: MainAgent, navigate?: (route: GuiRoute) => void, open
     onOpen: openPanel,
   };
   if (!agent.stopped) return null;
-  const reason = agent.stopped === 'failed' ? '上次启动失败' : '主 Agent 已停止';
+  const reason = agent.stopped === 'stopped' ? '主 Agent 已停止' : agent.startNote ? '主 Agent 未启动' : '上次启动失败';
   return {
     title: harnessPrompt(agent.name).title,
     description: agent.startNote ? `${agent.startNote}。`

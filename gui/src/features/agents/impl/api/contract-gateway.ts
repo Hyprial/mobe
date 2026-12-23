@@ -162,7 +162,7 @@ export function createRuntimeActionHandler(
           afterSettled?.();
         }
         return {
-          tone: 'error',
+          tone: message.tone,
           text: message.text,
           dispatched: message.dispatch !== 'not-dispatched',
           awaitingObservation: message.dispatch === 'unknown' || failure.code === 'AGENT_LAUNCH_IN_PROGRESS',

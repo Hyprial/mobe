@@ -64,7 +64,7 @@
 
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
-import { dependencyNote } from './dependency-note';
+import { dependencyNote, goesOn } from './dependency-note';
 import type { AgentDirectoryRow } from './index';
 
 export interface AgentStartOptions {
@@ -500,7 +500,8 @@ export interface AgentRunningBinding {
 }
 
 export interface AgentStartFailureMessage {
-  readonly tone: 'error';
+  /** `status` for a start that was refused only because its download still goes on. */
+  readonly tone: 'status' | 'error';
   readonly text: string;
   readonly dispatch: DispatchState;
   readonly runningBinding: AgentRunningBinding | null;
@@ -553,7 +554,7 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
     const note = dependencyNote(error.message) ?? dependencyNote(detail);
-    return { tone: 'error', text: note ? `${note}。` : startFailureText(error.message, detail),
+    return { tone: goesOn(note) ? 'status' : 'error', text: note ? `${note}。` : startFailureText(error.message, detail),
       dispatch: error.dispatch, runningBinding: null };
   }
   const specific =

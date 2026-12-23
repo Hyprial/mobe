@@ -247,6 +247,23 @@ describe('主 Agent 首次保存并启动', () => {
     expect(shell.navigate).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['starts by itself', '正在下载依赖 claude-agent-sdk，完成后自动启动', true, '核对运行状态'],
+    ['has to be started again', '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动', false, '重试启动'],
+  ])('shows the running download of a refused start that %s, not an error (#2237)', async (_, message, starting, next) => {
+    const { result, row, list, start, shell, launch } = await setup();
+    start.mockImplementationOnce(async () => {
+      if (starting) list.mockResolvedValue([{ ...row, runState: { runtime: 'unknown', starting: true } }]);
+      throw new AgentRequestError('HARNESS_START_FAILED', message, 'dispatched');
+    });
+    await launch();
+    render(<AgentEditView {...result.current} />);
+    expect(screen.getByText(`${message}。`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: next })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(shell.notify).not.toHaveBeenCalled();
+  });
+
   it.each(['SUBMIT_OUTCOME_UNKNOWN', 'AGENT_LAUNCH_IN_PROGRESS', 'AGENT_ALREADY_RUNNING',
     'LIFECYCLE_OPERATION_TIMEOUT', 'LIFECYCLE_COMPENSATION_TIMEOUT', 'DOMAIN_COMMAND_TIMEOUT'])(
     'checks %s by reading the directory, never repeating start', async code => {

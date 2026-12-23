@@ -330,6 +330,48 @@ describe('manual model edits', () => {
     }
   });
 
+  it.each([
+    ['still downloads', '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动', true],
+    ['has given up', '下载依赖 claude-agent-sdk 失败，请手动启动：网络错误', false],
+  ])('shows the refused first start of a created Agent as a problem only when the download %s', async (_, message, goesOn) => {
+    const uri = 'agent:owner:device:a.lead';
+    let cell: CellDocument = { cellId: 'c.1', revision: 3, members: [{ ref: uri, role: 'harness' }], params: {} };
+    let bound: AgentModelStatus | undefined;
+    const { result, drafts } = harness({
+      mode: { kind: 'create' },
+      ports: {
+        create: async () => ({ actor: 'lead', agentId: 'a.lead', uri }),
+        cellGet: async () => got(cell),
+        cellUpdate: async (params) => {
+          cell = { ...cell, revision: 4, members: params.members!, params: params.params as CellDocument['params'] };
+          return { revision: 4, ok: true as const, appliedRevision: 4, cellId: cell.cellId, state: 'active' as const };
+        },
+        start: async () => { 
+          throw new DomainError('HARNESS_START_FAILED', message, { lastError: null }, {
+            method: 'agent.start', requestId: 'r', status: 200, catalogDigest: null, attempts: 1, startedAt: 0,
+            durationMs: 1, dispatch: 'dispatched',
+          });
+        },
+      },
+      modelPorts: {
+        readMember: async () => bound ?? { ...unbound, member: 'harness' },
+        configureMember: async (request: AgentModelConfigureRequest) => {
+          cell = { ...cell, revision: 6, params: { ...cell.params, 'cell.members': { harness: { kind: 'claude', model: 'test/m1' } } } };
+          bound = receipt(request, 6);
+          return bound;
+        },
+      },
+    });
+    act(() => result.current.actions.onName?.('lead'));
+    act(() => result.current.actions.onAddHarness?.());
+    act(() => result.current.actions.onSetModel?.('harness', 'test/m1'));
+    act(() => result.current.actions.onStartAfterCreate?.(true));
+    await act(async () => { result.current.actions.onCreate?.(); });
+    expect(drafts.creation).toMatchObject(goesOn
+      ? { launch: message + '。', problems: [] }
+      : { launch: '', problems: ['启动未完成。' + message + '。'] });
+  });
+
   it('carries a refused model from create to edit without starting the Agent', async () => {
     const create = vi.fn(async () => ({ agentId: 'a.lead', actor: 'lead' }));
     const cellUpdate = vi.fn(async (): Promise<Awaited<ReturnType<NonNullable<AgentEditPorts['cellUpdate']>>>> => ({

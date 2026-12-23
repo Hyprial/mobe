@@ -659,9 +659,9 @@ describe('main Agent conversation on first use (journey A1)', () => {
       startupFailure: { operationId: 'failed-id', message: 'private detail' } }, '上次启动失败，打开对象面板'],
     ['download running', { runState: { runtime: 'unknown', starting: true, runtimeDetail: '正在下载依赖 claude-agent-sdk，完成后自动启动' } }, '查看启动状态，打开对象面板'],
     ['download running after a refused start', { runState: { runtime: 'offline', summaryState: 'abnormal' },
-      startupFailure: { operationId: 'failed-id', message: '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动' } }, '查看启动状态，打开对象面板'],
+      startupFailure: { operationId: 'failed-id', message: '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动' } }, '主 Agent 未启动，打开对象面板'],
     ['download interrupted', { runState: { runtime: 'offline', summaryState: 'abnormal' },
-      startupFailure: { operationId: 'failed-id', message: '上次启动时依赖 claude-agent-sdk 没有下载完，请手动启动' } }, '上次启动失败，打开对象面板'],
+      startupFailure: { operationId: 'failed-id', message: '上次启动时依赖 claude-agent-sdk 没有下载完，请手动启动' } }, '主 Agent 未启动，打开对象面板'],
     ['still bound', { harness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' } }, '主 Agent 已停止，打开对象面板'],
     ['changed program', { lastHarness: 'pi', runState: { runtime: 'offline', summaryState: 'abnormal' } }, '主 Agent 已停止，打开对象面板'],
   ])('rechecks a bound first start on a fresh page when %s', async (_, extra, label) => {

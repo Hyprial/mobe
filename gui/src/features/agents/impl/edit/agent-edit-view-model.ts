@@ -37,7 +37,6 @@ import {
 } from './cell-draft';
 import type { ProviderAccountsApi } from '../../../model';
 import type { AgentDirectoryRow } from '../api';
-import { memberWhileWaiting } from '../api/dependency-note';
 import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 import type { ModelEdits } from './model/publication';
@@ -481,8 +480,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     .map((member): HarnessMemberRow => {
       const live = snapshotMember(snapshot, member.ref);
       const phase = runtimeOf(live?.phase);
-      const waiting = phase === 'failed' ? memberWhileWaiting(live?.lastError) : null;
-      const runtime = waiting ?? (phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase);
+      const runtime = phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase;
       const selection = source.modelEdits?.[member.ref];
       const kind = selection?.harness ?? stringField(member.data, 'kind');
       const isDefault = member.ref === selfRef || (source.mode.kind === 'create' && harnessRefs(draft)[0] === member.ref);
@@ -495,7 +493,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isDefault,
         isEntry: member.ref === entry,
         runtime,
-        lastError: phase === 'failed' ? live?.lastError ?? null : null,
+        lastError: live?.lastError ?? null,
       };
     });
   const adapters = draft.members

@@ -6,15 +6,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { DomainError } from '../../../../src/client';
 import type { AgentCellGetResult } from '../../../../src/client/generated/types';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
-import type { RuntimeActionHandler } from '../../../../src/features/agents/impl/api/contract-gateway';
+import { createRuntimeActionHandler, type RuntimeActionHandler } from '../../../../src/features/agents/impl/api/contract-gateway';
+import type { AgentModelStatus } from '../../../../src/features/agents/impl/api/model-binding';
 import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
 import {
   useAgentPanelController,
   type AgentPanelControllerInput,
   type AgentPanelPorts,
 } from '../../../../src/features/agents/impl/panel/use-agent-panel-controller';
+import { createTestAgentsApi } from '../../../unified-backend/agents-test-client';
 
 function Panel(props: AgentPanelControllerInput) {
   const { model, actions, deleteDialog } = useAgentPanelController(props);
@@ -131,6 +134,56 @@ describe('Agent panel 启用 reason in place', () => {
     const toggle = await screen.findByRole('switch', { name: '启用' });
     expect(toggle).not.toBeDisabled();
     expect(screen.queryByText(/请先选默认 harness/)).toBeNull();
+  });
+
+  const WAITING = '正在下载依赖 claude-agent-sdk，完成后自动启动';
+
+  it('shows an Agent that waits for its download as switched on, and a click stops it (#2237)', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>(async () => ({ tone: 'status', text: '停止已完成，已移除 1 个运行项。', dispatched: true }));
+    const waiting: AgentDirectoryRow = { ...row('offline'), runState: { runtime: 'unknown', runtimeDetail: WAITING, starting: true } };
+    const list = vi.fn(async () => [waiting]);
+    const { shell } = mount({ list, runtime, cellGet: async () => cell(['lead', 'review']) });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await screen.findByText(WAITING);
+    expect(toggle).toBeChecked();
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/请先选默认 harness/)).toBeNull();
+
+    list.mockResolvedValue([row('offline')]);
+    await act(async () => { fireEvent.click(toggle); });
+    expect(runtime).toHaveBeenCalledExactlyOnceWith('stop', 'worker');
+    expect(shell.notify).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' })).not.toBeChecked());
+  });
+
+  it.each([
+    ['goes on', '正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动', false],
+    ['has failed', '下载依赖 claude-agent-sdk 失败，请手动启动：没有权限', true],
+  ])('answers a start whose download %s with an error only when it is one (#2237)', async (_, message, isError) => {
+    const api = createTestAgentsApi({ async request() {
+      throw new DomainError('HARNESS_START_FAILED', message, { lastError: message }, {
+        method: 'agent.start', requestId: 'r', status: 200, catalogDigest: null, attempts: 1, startedAt: 0,
+        durationMs: 1, dispatch: 'dispatched',
+      });
+    } });
+    const { shell } = mount({
+      list: async () => [{ ...row('offline'), preferredHarness: 'claude' }], runtime: createRuntimeActionHandler(api)!,
+      cellGet: async () => cell(['lead'], 'lead'),
+      readMember: async () => ({
+        member: 'lead', agentId: 'a.worker', cell: { revision: 3, intentMatches: true }, binding: null,
+        operation: null, cleanupPending: false,
+      } as unknown as AgentModelStatus),
+    });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    await act(async () => { fireEvent.click(toggle); });
+    if (isError) {
+      expect(shell.notify).toHaveBeenCalledExactlyOnceWith({ tone: 'error', text: `${message}。` });
+      expect(shell.toast).not.toHaveBeenCalled();
+    } else {
+      expect(shell.toast).toHaveBeenCalledExactlyOnceWith(`${message}。`);
+      expect(shell.notify).not.toHaveBeenCalled();
+    }
   });
 
   it('shows a reason found while starting under the switch instead of a toast', async () => {
