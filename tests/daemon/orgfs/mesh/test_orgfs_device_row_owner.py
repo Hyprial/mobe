@@ -61,6 +61,7 @@ from tests.daemon.orgfs.mesh.device_rows.support import (
     record_text,
 )
 from tests.daemon.orgfs.coordinator.support import clone_node
+from tests.support.org_keys.service import OrgNetworkApp
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
     confirm_ipc_removal,
@@ -199,7 +200,7 @@ def test_put_device_keeps_a_plain_json_row_plain(org: Org) -> None:
         assert not _is_atomic_json(org, user, path)
 
 
-class _OwnerApp:
+class _OwnerApp(OrgNetworkApp):
     def current_cell_runtime(self) -> Any:
         return getattr(self, "_cell_runtime", None)
 

@@ -8,6 +8,7 @@ import pytest
 from mobe.core.app.application.messaging.status.views import _StatusViewsMixin
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.kernel import DaemonRequestError, example_to_json
 from tests.support.application_port.organization import FakeOrgPort
@@ -150,7 +151,7 @@ def test_repair_examples_match_real_recovery_and_create(tmp_path):
 
     def rpc(_op, _params):
         return {"tailnets": [{"tailnetId": space}]}
-    service = OrgNetworkService(
+    service = make_org_network_service(
         fs=fs,
         home=tmp_path,
         node_id="node-1",

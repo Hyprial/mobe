@@ -32,6 +32,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
 )
 from mobe.core.domain.cells.kinds.org.network.request.ports import InvitationProof
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import (
     INVITES_DIR,
@@ -251,7 +252,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ttl_seconds: float = 7200.0,
             store: Any = None,
         ) -> OrgNetworkService:
-            return OrgNetworkService(
+            return make_org_network_service(
                 fs=owner_rt.facade,
                 home=owner_home,
                 node_id="node-owner",
@@ -526,7 +527,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         sub_created = owner_svc.create(SUB_ORG, parent=ORG)
         sub_space_id = sub_created["spaceId"]
         sub_policy = CasbinOrgPolicy({ORG: {OWNER: ROLE_OWNER}, SUB_ORG: {OWNER: ROLE_OWNER}}, grants)
-        sub_svc = OrgNetworkService(
+        sub_svc = make_org_network_service(
             fs=owner_rt.facade,
             home=owner_home,
             node_id="node-owner",

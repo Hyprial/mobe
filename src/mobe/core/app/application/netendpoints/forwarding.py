@@ -59,6 +59,7 @@ from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarError,
     ForwardingSidecarSupervisor,
 )
+from mobe.core.edge.services.forwarding.membership import attach
 from mobe.core.edge.services.forwarding.slots import (
     ensure_slots_dir,
     reconcile_slot_bindings,
@@ -103,6 +104,8 @@ def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
 
 class _ForwardingOpsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    _attach_org_peers = staticmethod(attach)
 
     def _start_forwarding_supervisor(self) -> ForwardingSidecarError | None:
         if (

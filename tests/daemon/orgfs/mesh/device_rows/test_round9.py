@@ -27,7 +27,7 @@ import time
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Rejected
 from mobe.identity import (
     identity_slug,
@@ -207,7 +207,7 @@ def test_r9_removed_member_rows_are_inert_for_devices_people_and_peers(
             device_id="observer", owner=OWNER,
             server_public=local["serverPublic"], client_public=local["masterPublic"],
         ))
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=org.fs(user),
             home=home,
             node_id="observer",

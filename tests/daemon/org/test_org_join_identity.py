@@ -30,6 +30,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.identity import DeviceRecord, HomeBinding, read_device_record, write_device_record, write_settings_identity
@@ -76,7 +77,7 @@ def _home(root: Path, owner: str, device_id: str) -> Path:
 
 def _service(runtime: OrgFsRuntime, home: Path, owner: str, node_id: str,
              membership: FakeMembershipSidecar) -> OrgNetworkService:
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=runtime.facade,
         home=home,
         node_id=node_id,

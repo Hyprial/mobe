@@ -20,6 +20,7 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.create import write_default_acl_policy
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.tailnet import TailnetLifecycle
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -251,7 +252,7 @@ def test_depart_deleted_org_respects_local_references_and_best_effort_cleanup(
             return sidecar.membership_request(op, params)
 
         logs: list[tuple[str, str, dict[str, Any]]] = []
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=runtime.facade,
             home=home,
             node_id="node-member",
@@ -342,7 +343,7 @@ def test_depart_deleted_org_unreadable_sibling_stays_best_effort_and_skips_forge
             return sidecar.membership_request(op, params)
 
         logs: list[tuple[str, str, dict[str, Any]]] = []
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=runtime.facade,
             home=home,
             node_id="node-member",

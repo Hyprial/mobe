@@ -16,6 +16,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from tests.support.org_keys.service import OrgNetworkApp
 from tests.support.runtime.parked_calls import (
     ParkedCall,
     assert_reached,
@@ -58,7 +59,7 @@ OWNER = "owner@example"
 NODE_ID = "node-a"
 
 
-class _FakeApp:
+class _FakeApp(OrgNetworkApp):
     """The application surface org.network.ipc touches, nothing more."""
 
     def current_cell_runtime(self):

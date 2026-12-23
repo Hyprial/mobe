@@ -15,6 +15,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from mobe.core.runtime.ports import LEFT_ORGS_RELPATH, left_orgs_path, read_left_orgs
 from mobe.identity import org_space_name
 from mobe.kernel import ProcessFileLock, atomic_json_write, canonical_user_uri, fsync_directory
 
@@ -39,14 +40,6 @@ __all__ = [
     "remove_org_acl_grant",
     "update_org_create",
 ]
-
-#: ``LEFT_ORGS_RELPATH`` / ``left_orgs_path`` / ``read_left_orgs`` live in a
-#: leaf shared with the membership import (no cycle); re-exported here.
-from mobe.core.edge.services.tailnet import (  # noqa: E402
-    LEFT_ORGS_RELPATH as LEFT_ORGS_RELPATH,
-    left_orgs_path as left_orgs_path,
-    read_left_orgs as read_left_orgs,
-)
 
 #: Owner-node ACL entry authorizations (design-org-orgfs-usage §8.3):
 #: ``{org: {agent URI: {"grantedAtMs": int, "untilMs": int | null}}}``.
