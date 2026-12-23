@@ -10257,6 +10257,23 @@
     "params": {
      "link": "mobe://join#v3.example-payload"
     }
+   },
+   {
+    "description": "an earlier join request of this device is still being answered",
+    "error": {
+     "code": "REQUEST_PENDING",
+     "data": {
+      "earlierRequest": true,
+      "requestId": "AgICAgICAgICAgICAgICAg",
+      "retryAfterMs": 65000
+     },
+     "message": "an earlier request of this device is still being answered"
+    },
+    "kind": "domain-error",
+    "name": "earlier-request",
+    "params": {
+     "link": "mobe://join#v3.example-payload"
+    }
    }
   ],
   "org.join.confirm": [
@@ -62666,6 +62683,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "earlierRequest": {
+        "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+        "type": "boolean"
+       },
        "requestId": {
         "minLength": 1,
         "type": "string"
@@ -62681,7 +62702,7 @@
       ],
       "type": "object"
      },
-     "description": "check this same invitation with org.join after the indicated delay"
+     "description": "check this same invitation with org.join after the indicated delay; with earlierRequest an earlier request of this device is still being answered, wait that long and then join with the same link once more"
     },
     {
      "code": "MEMBER_REVOKED",

@@ -24,6 +24,17 @@
 #   ciphertext, address or issuer, and the answer carries nothing else.
 # - A rate limit, a closed or expired request and an ended login keep their own
 #   codes: they are answers, not failures, and the caller acts on the code.
+# - Earlier request (2026-12-23, invite replaces the earlier request): a
+#   mailbox holds one open join request per device.  When a second invitation
+#   is pasted before the first is finished, the service answers with the reply
+#   of the first one.  A decrypted reply whose grant mark is well formed and
+#   names another invitation is that case and nothing else: the mark decides,
+#   what follows it is neither decoded nor checked, the approval is never
+#   used, the saved request id is forgotten so that the next try posts a new
+#   request, and the caller gets REQUEST_PENDING with earlierRequest and a
+#   wait of a little over a minute.  A missing or malformed mark, or nothing
+#   after it, stays INVITE_INVALID.  The daemon does not sleep through that
+#   wait: it is longer than the internal wait, which handles up to 5 s.
 """Resume an authenticated mailbox request and redeem its device-bound reply locally."""
 
 from __future__ import annotations
@@ -33,6 +44,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import secrets
 import time
 from typing import Any
@@ -64,6 +76,8 @@ _PORT_ERRORS = {
 }
 _TIMEOUT_TOLERANCE_S = 0.05
 _TIMEOUT_DETAILS = frozenset({"timeout", "identity-busy"})
+EARLIER_REQUEST_RETRY_MS = 65_000
+_GRANT_MARK = re.compile(r"([A-Za-z0-9_-]{22}):.", re.DOTALL)
 
 
 def _error(code: str, data: dict | None = None) -> DaemonRequestError:
@@ -76,6 +90,21 @@ def _error(code: str, data: dict | None = None) -> DaemonRequestError:
 
 def _delay(value: object) -> int:
     return value if type(value) is int and value > 0 else 5000
+
+
+def _earlier_request_mark(payload: object, proof: InvitationProof) -> bool:
+    """Whether a reply without this invitation's grant prefix carries another invitation's.
+
+    A grant mark is the version, a 22-character nonce and a colon.  Another
+    version, no nonce, a malformed nonce or nothing after the mark is not the
+    mark of another invitation; that reply stays INVITE_INVALID.
+    """
+
+    version = proof.grant_prefix[:len(proof.grant_prefix) - len(proof.nonce) - 1]
+    if not isinstance(payload, str) or not payload.startswith(version):
+        return False
+    mark = _GRANT_MARK.match(payload.removeprefix(version))
+    return mark is not None and mark[1] != proof.nonce
 
 
 def _remove(path: Path) -> None:
@@ -340,7 +369,17 @@ class MailboxRequester:
                     return result
             if invitation:
                 proof = InvitationProof(invitation.nonce(identity[1], identity[2], key), invitation.expires_at_ms)
-                if not isinstance(payload, str) or not payload.startswith(proof.grant_prefix):
+                if not isinstance(payload, str):
+                    _remove(path)
+                    raise _error("INVITE_INVALID")
+                if _earlier_request_mark(payload, proof):
+                    self._check_identity(identity)
+                    request_id = state["requestId"]
+                    _remove(path)
+                    raise _error(ipc_errors.REQUEST_PENDING, {
+                        "requestId": request_id, "retryAfterMs": EARLIER_REQUEST_RETRY_MS, "earlierRequest": True,
+                    })
+                if not payload.startswith(proof.grant_prefix):
                     _remove(path)
                     raise _error("INVITE_INVALID")
                 payload = payload.removeprefix(proof.grant_prefix)

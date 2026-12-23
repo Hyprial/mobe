@@ -16422,6 +16422,9 @@
           },
           {
             "link": "mobe://join#v3.example-payload"
+          },
+          {
+            "link": "mobe://join#v3.example-payload"
           }
         ],
         "properties": {
@@ -16521,6 +16524,23 @@
           },
           "kind": "domain-error",
           "name": "holder-offline",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          }
+        },
+        {
+          "description": "an earlier join request of this device is still being answered",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "earlierRequest": true,
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 65000
+            },
+            "message": "an earlier request of this device is still being answered"
+          },
+          "kind": "domain-error",
+          "name": "earlier-request",
           "params": {
             "link": "mobe://join#v3.example-payload"
           }

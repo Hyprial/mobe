@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import sys
+import time
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from mobe.cli.commands.common.support import CliError, JsonObject
 from mobe.cli.commands.org.member.render import (
     INVITATION_DISCLOSURE,
     INVITATION_NOT_SUBMITTED,
+    announce_earlier_request,
     confirm_invitation,
     explain_org_readiness,
     join_progress,
@@ -22,6 +24,8 @@ from mobe.cli.commands.org.member.render import (
 )
 from mobe.cli.output import CliResult, notice
 from mobe.error import codes
+
+sleep = time.sleep
 
 
 def _validated_org(value: str) -> str:
@@ -105,6 +109,7 @@ _INVITATION_REFUSALS = {
     codes.IDENTITY_CONFLICT: 'The account or device does not match the invitation. Check the signed-in account.',
     codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',
 }
+_NEW_LINK_HINT = ' If you just switched to a new link, run the command again with it.'
 
 
 def _org_join_via_ipc(
@@ -120,18 +125,32 @@ def _org_join_via_ipc(
 
     def operation() -> JsonObject:
         services = get_services()
-        from mobe.core.app.invites.join import request_join
 
-        params = build_params()
-        try:
-            result = request_join(
+        def send() -> JsonObject:
+            from mobe.core.app.invites.join import request_join
+
+            return request_join(
                 services.runtime,
                 method,
                 params,
                 announce=announce or join_progress(json_output=json_output),
             )
+
+        params = build_params()
+        try:
+            try:
+                result = send()
+            except CliError as error:
+                wait = _earlier_wait(method, error)
+                if wait is None:
+                    raise
+                announce_earlier_request(wait, json_output=json_output)
+                sleep(wait)
+                result = send()
         except CliError as error:
             message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
+            if message is not None and error.code.startswith('INVITE_'):
+                message += _NEW_LINK_HINT
             if message is None:
                 raise
             raise services.CliError(error.code, message, error.data) from error
@@ -144,6 +163,16 @@ def _org_join_via_ipc(
         return {"ok": True, **result}
 
     services.runtime.execute(operation, json_output=json_output, allow_missing_home=allow_missing_home)
+
+
+def _earlier_wait(method: str, error: CliError) -> float | None:
+    """Seconds to wait before ``org.join`` is sent again with the same link, only after an earlier request."""
+    if method != "org.join" or error.code != codes.REQUEST_PENDING or not isinstance(error.data, dict):
+        return None
+    if error.data.get("earlierRequest") is not True:
+        return None
+    delay = error.data.get("retryAfterMs")
+    return delay / 1000 if type(delay) is int and delay > 0 else None
 
 
 def _invitation_status() -> JsonObject:

@@ -6,6 +6,7 @@ import json
 import sys
 import webbrowser
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner, _NamedTextIOWrapper
@@ -14,6 +15,7 @@ from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.commands.org import commands as _org_cli
+from mobe.cli.commands.org.member import commands as _member_commands
 import mobe.cli.runtime.entry  # noqa: F401
 from mobe.error import codes
 from mobe.kernel import ipc_errors
@@ -219,6 +221,113 @@ def test_org_join_asks_for_a_new_invitation_when_withdrawn(monkeypatch, tmp_path
     payload = json.loads(result.stdout)
     assert (payload['ok'], payload['code']) == (False, 'INVITE_WITHDRAWN')
     assert 'Ask the organization owner for a new link.' in payload['error']
+
+
+LINK = 'mobe-invite:v4:private-invitation'
+JOINED = {'org': 'group-acme', 'spaceId': 'space-1', 'steps': []}
+EARLIER = {'requestId': 'earlier-request', 'retryAfterMs': 65_000, 'earlierRequest': True}
+WAITING = '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。'
+
+
+def _join_answers(monkeypatch, tmp_path, answers, *, during_wait=None):
+    """Answer each ``org.join`` from ``answers``; record the waits instead of sleeping."""
+    _isolated_env(monkeypatch, tmp_path)
+    joins, sleeps, timeouts = [], [], []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if during_wait is not None:
+            during_wait()
+
+    def request(method, params=None, **kwargs):
+        if method == 'onboarding.status':
+            return {'phase': 'serving', 'authenticated': True, 'owner': 'account-a', 'username': 'Alice',
+                    'deviceReady': True}
+        assert method == 'org.join', method
+        joins.append(params)
+        timeouts.append(kwargs['timeout'])
+        if len(joins) > len(answers):
+            pytest.fail(f'org.join was sent {len(joins)} times, more than the {len(answers)} answered')
+        answer = answers[len(joins) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return dict(answer)
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    monkeypatch.setattr(_member_commands, 'sleep', sleep, raising=False)
+    return SimpleNamespace(joins=joins, sleeps=sleeps, timeouts=timeouts)
+
+
+def _interrupt():
+    raise KeyboardInterrupt
+
+
+def test_org_join_waits_once_for_an_earlier_request_and_joins_with_the_same_link(monkeypatch, tmp_path):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER), JOINED])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK])
+    assert result.exit_code == 0, result.output
+    assert seen.joins == [{'link': LINK}] * 2 and seen.timeouts == [120.0, 120.0]
+    assert seen.sleeps == [65.0]
+    assert WAITING in result.stderr and result.stderr.count(WAITING) == 1
+    assert LINK not in result.output
+
+
+def test_org_join_json_waits_once_and_keeps_one_json_object_on_stdout(monkeypatch, tmp_path):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER), JOINED])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    assert json.loads(result.stdout) == {'ok': True, **JOINED}
+    events = [json.loads(line) for line in result.stderr.strip().splitlines() if line.startswith('{')]
+    assert [event['event'] for event in events] == ['org-join', 'org-join', 'org-join']
+    assert seen.sleeps == [65.0] and len(seen.joins) == 2
+
+
+@pytest.mark.parametrize('json_output', [False, True])
+def test_org_join_ctrl_c_during_the_wait_posts_nothing_more(monkeypatch, tmp_path, json_output):
+    seen = _join_answers(
+        monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER), JOINED], during_wait=_interrupt,
+    )
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK] + (['--json'] if json_output else []))
+    assert result.exit_code == 1, result.output
+    assert seen.joins == [{'link': LINK}] and seen.sleeps == [65.0]
+    if json_output:
+        assert json.loads(result.stdout) == {'ok': False, 'code': 'INTERRUPTED', 'error': 'operation interrupted'}
+    else:
+        assert result.stdout == '' and 'INTERRUPTED' not in result.stderr
+    assert LINK not in result.output
+
+
+@pytest.mark.parametrize('data', [
+    {'requestId': 'own-request', 'retryAfterMs': 5000},
+    {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': False},
+    {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': None},
+    {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': 'yes'},
+])
+def test_org_join_does_not_wait_for_a_pending_that_is_not_earlier(monkeypatch, tmp_path, data):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', data)])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {'ok': False, 'code': 'REQUEST_PENDING', 'error': 'pending', 'data': data}
+    assert seen.joins == [{'link': LINK}] and seen.sleeps == []
+    assert WAITING not in result.stderr
+
+
+@pytest.mark.parametrize('code', ['INVITE_EXPIRED', 'INVITE_CONSUMED', 'INVITE_WITHDRAWN', 'INVITE_INVALID'])
+def test_org_join_says_that_a_new_link_can_be_tried_again(monkeypatch, tmp_path, code):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError(code, 'refused')])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 1 and payload['code'] == code
+    assert payload['error'].endswith('If you just switched to a new link, run the command again with it.')
+    assert len(seen.joins) == 1 and seen.sleeps == []
+
+
+def test_org_join_waits_for_an_earlier_request_only_once(monkeypatch, tmp_path):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER)] * 2)
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {'ok': False, 'code': 'REQUEST_PENDING', 'error': 'pending', 'data': EARLIER}
+    assert len(seen.joins) == 2 and seen.sleeps == [65.0]
 
 
 @pytest.mark.parametrize(
