@@ -58,6 +58,44 @@ def test_mesh_dependency(tree, code):
     (root / 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py').write_text(code)
     assert 'mesh' in check(root, base, 1)
 
+@pytest.mark.parametrize('before,after', [
+    ('pass', 'from ....services import tailnet as impl'),
+    ('match mode:\n    case "ready": rpc.request("status", {})\n    case _: pass',
+     'match mode:\n    case "ready": pass\n    case _: rpc.request("status", {})'),
+    ('SidecarRpc(path)', 'SidecarRpc(path).request("status", {})'),
+    ('SidecarRpc(path)', 'getattr(SidecarRpc(path), "request")("status", {})'),
+    ('try: pass\nexcept OSError: rpc.request("status", {})', 'try: rpc.request("status", {})\nexcept OSError: pass'),
+])
+def test_mesh_changed_site(tree, before, after):
+    root, _ = tree
+    file = root / 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py'
+    file.write_text(before)
+    base = snapshot(root)
+    file.write_text(after)
+    assert ' mesh request ' in check(root, base, 1)
+
+def test_mesh_neutral_controller(tree):
+    root, base = tree
+    (root / 'src/mobe/core/domain/a.py').write_text('def panel(view): return view.controller')
+    check(root, base)
+
+@pytest.mark.parametrize('name,text', [('TailCat.toml', 'enabled = true'), ('config.toml', '# TaIlCaT')])
+def test_mesh_other_sources(tree, name, text):
+    root, base = tree
+    (root / 'src/mobe/core/domain' / name).write_text(text)
+    assert ' mesh request ' in check(root, base, 1)
+
+def test_mesh_binary(tree):
+    root, base = tree
+    (root / 'src/mobe/core/domain/blob.bin').write_bytes(b'\xff')
+    check(root, base)
+    check(root, snapshot(root))
+
+def test_mesh_view(tree):
+    root, base = tree
+    (root / 'src/mobe/core/domain/a.py').write_text('class View: controller = "dashboard"\ndef panel(backend: View): return backend.controller')
+    check(root, base)
+
 def test_mesh_path_and_missing_root(tree):
     root, base = tree
     file = root / 'src/mobe/core/domain/a.py'

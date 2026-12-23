@@ -27,13 +27,16 @@ LOCAL_ROSTER = {'org-roster-evidence', 'org-roster-seal', 'org-roster-open'}
 UPPER = (f'{PY}/core/domain/', f'{PY}/core/edge/adapters/storage/replicated_spaces/')
 CONCRETE = re.compile(r'(?:^|\.)(?:edge\.services\.(?:forwarding|tailnet)|edge\.adapters\.transport\.network)(?:\.|$)')
 DIRECT = set('''ForwardingSidecarController ForwardingSidecarSupervisor ForwardingController SidecarRpc
-controller _controller _forwarding_supervisor _start_forwarding_supervisor membership_request _start_membership
+_forwarding_supervisor _start_forwarding_supervisor membership_request _start_membership
 SlotAssignments bind_peer_slot unbind_peer_slot reconcile_slot_bindings slot_store_for_app slot_locators
 slot_endpoint slot_endpoints slot_locator slot_socket_path slot_socket_paths slot_specs map_peer unmap_peer'''.split())
 
-def mesh_site(node, receivers):
+def mesh_site(node, receivers, path):
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         prefix = (node.module or '') + '.' if isinstance(node, ast.ImportFrom) else ''
+        if isinstance(node, ast.ImportFrom) and node.level:
+            package = path.split('/')[1:-node.level]
+            prefix = '.'.join(package) + '.' + prefix.lstrip('.')
         if any(CONCRETE.search(prefix + item.name) or item.name in DIRECT for item in node.names):
             return 'import'
     if isinstance(node, ast.Name) and node.id in DIRECT and isinstance(node.ctx, ast.Load):
@@ -47,16 +50,22 @@ def mesh_site(node, receivers):
         return None
     if name in DIRECT:
         return name
-    if name in {'request', '_send', 'slots'} and ast.unparse(owner).split('.')[-1] in receivers | {'sidecar', 'supervisor', 'forwarding'}:
-        return name
+    if name in {'request', '_send', 'slots', 'controller', '_controller'}:
+        source = ast.unparse(owner)
+        if 'SidecarRpc(' in source or source.split('.')[-1] in receivers | {
+            'sidecar', 'supervisor', 'forwarding', '_forwarding_supervisor', 'controller', '_controller',
+        }:
+            return name
 
 def sources(root, sha):
     def git(*args, data=None):
         return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=root, input=data)
     def wanted(path):
-        if path.startswith(UPPER) and path.endswith(('.json', '.yaml', '.yml', '.sql', '.js', '.html', '.md', '.txt')):
-            return True
+        if path.startswith(UPPER):
+            return '/__pycache__/' not in path and not path.endswith(('.pyc', '.pyo'))
         return path.endswith('.py') if path.startswith(PY + '/') else path.endswith('.go') and not path.endswith('_test.go')
+    def decode(path, data):
+        return data.decode(errors='replace' if path.startswith(UPPER) and not path.endswith('.py') else 'strict')
     if sha is not None:
         if not re.fullmatch('[0-9a-f]{40}', sha) or git('cat-file', '-t', sha) != b'commit\n':
             raise ValueError('expected full base commit SHA')
@@ -70,7 +79,7 @@ def sources(root, sha):
         stream = io.BytesIO(git('cat-file', '--batch', data=''.join(f'{oid}\n' for oid in blobs.values()).encode()))
         for path, oid in blobs.items():
             actual, kind, size = stream.readline().decode().split()
-            text = stream.read(int(size)).decode()
+            text = decode(path, stream.read(int(size)))
             if actual != oid or kind != 'blob' or stream.read(1) != b'\n':
                 raise ValueError(path)
             yield path, text
@@ -86,12 +95,15 @@ def sources(root, sha):
                 path = Path(directory) / name
                 if path.is_symlink():
                     raise ValueError(path)
-                if wanted(rel := path.relative_to(root).as_posix()):
-                    yield rel, path.read_text(encoding='utf-8')
+                if name not in dirs and wanted(rel := path.relative_to(root).as_posix()):
+                    yield rel, decode(rel, path.read_bytes())
 
-def python_sites(node, add, scope, receivers, forwarding, upper, call=None):
-    if upper and (purpose := mesh_site(node, receivers)):
-        add(scope, 'mesh', purpose, ast.unparse(call or node))
+def python_sites(node, add, scope, receivers, forwarding, upper, call=None, branch='', backends=frozenset({'backend'})):
+    if upper and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        backends = backends - {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg) and arg.annotation
+                               and not re.search('Forwarding|Sidecar|Tailnet', ast.unparse(arg.annotation))}
+    if upper and (purpose := mesh_site(node, receivers | backends, upper)):
+        add(scope + branch, 'mesh', purpose, ast.unparse(call or node))
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         scope += '.' + node.name
         receivers = receivers.copy()
@@ -123,7 +135,14 @@ def python_sites(node, add, scope, receivers, forwarding, upper, call=None):
             position += '/test' if child is node.test else ('/if:' if child in node.body else '/else:') + ast.unparse(node.test)
         if not (isinstance(node, ast.Subscript) and child is node.slice and isinstance(child, ast.Constant)):
             parent = node if isinstance(node, ast.Call) and child is node.func else None
-            python_sites(child, add, position, receivers, forwarding, upper, parent)
+            context = branch
+            if upper and isinstance(node, (ast.Try, ast.TryStar)):
+                context += '/' + next(key for key, nodes in ast.iter_fields(node) if child in nodes)
+            if upper and isinstance(child, ast.ExceptHandler):
+                context += ':' + (ast.unparse(child.type) if child.type else '*')
+            if upper and isinstance(child, ast.match_case):
+                context += '/case:' + ast.unparse(child.pattern) + (ast.unparse(child.guard) if child.guard else '')
+            python_sites(child, add, position, receivers, forwarding, upper, parent, context, backends)
 
 def scan(files):
     required = {f'{PY}/core/edge/services/forwarding/membership/wire.py', f'{PY}/core/edge/services/tailnet/lifecycle/service.py',
@@ -132,7 +151,7 @@ def scan(files):
                                       for root in (*UPPER, f'{PY}/core/app/')):
         raise ValueError('missing scan sources')
     rows = Counter()
-    go = {p: text for p, text in files.items() if p.endswith('.go')}
+    go = {p: text for p, text in files.items() if p.startswith(GO + '/') and p.endswith('.go')}
     manifest = json.loads(subprocess.check_output(['go', 'run', Path(__file__).with_name('orgfs_layering.go')], input=json.dumps(go), text=True))
     if not isinstance(manifest, dict) or manifest.keys() != go.keys():
         raise ValueError('incomplete Go manifest')
@@ -156,7 +175,7 @@ def scan(files):
                 direction = 'callback' if op.endswith(('-read', '-description', '<callback>')) else 'request'
                 rows[path, scope, op, direction, purpose, site] += 1
         if path not in go:
-            upper = path.startswith(UPPER)
+            upper = path if path.startswith(UPPER) else None
             if upper:
                 if 'tailcat' in path.lower():
                     add('<module>', 'mesh', 'path', path)
