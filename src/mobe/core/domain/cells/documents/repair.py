@@ -12,7 +12,9 @@
 # - Authors cannot be taken out of a document, so it is emptied, removed and
 #   created again.  Two devices of one owner may do that at the same time and
 #   leave two documents under one name: every device keeps the same one
-#   (``copy_rank``) and removes the others.
+#   (``copy_rank``) and removes the others. Recheck the remaining versions before
+#   each removal. Only the target version is checked inside the storage command.
+#   An interrupted Agent repair must remain eligible on the next pass.
 # - The runtime sends only held Agent cells for repair. A failed Agent listing
 #   defers the space. An unknown settlement defers only that cell in the space.
 # - The one authority device of an org keeps its org cell: a differing copy, even
@@ -167,7 +169,7 @@ class CellDocuments:
         if states and all(state == "unknown" for state in states.values()):
             return states
         try:
-            self._tidy(space_id, kind, owner)
+            self._tidy(space_id, kind, owner, states, allow_repair)
         except StorageError:
             pass
         return states
@@ -185,16 +187,26 @@ class CellDocuments:
             return sole
         return True if self._due((space_id, cell_id)) else None
 
-    def drop_old(self, space_id: str, cell_id: str, node_id: str) -> bool | None:
-        """Remove this owner's document in the older layout; None when it is too soon."""
-
-        if not self._due((space_id, f"old:{cell_id}")):
+    def drop_old(
+        self,
+        space_id: str,
+        cell_id: str,
+        node_id: str,
+        version: str,
+        confirm: Callable[[], bool] | None = None,
+    ) -> bool | None:
+        """Remove the compared legacy version. None means it is too soon."""
+        key = (space_id, f"old:{cell_id}")
+        if not self._due(key):
             return None
         try:
-            self._fs.remove(space_id, f"id:{node_id}")
-        except StorageError:
-            return False
-        return True
+            if confirm is None or confirm():
+                self._fs.remove(space_id, f"id:{node_id}", expect_version=version)
+                return True
+        except (StorageError, OSError):
+            pass
+        self._delays.pop(key, None)
+        return False
 
     def _settle(
         self, space_id: str, cell_id: str, rows: list[Any], directories: list[str], kept: set[str],
@@ -205,50 +217,96 @@ class CellDocuments:
         if rows and self._settled.get(key) == shape:
             return "present"
         self._settled.pop(key, None)
+
+        def confirm() -> bool:
+            return allow_repair is None or allow_repair(cell_id)
+
         try:
             foreign = [row for row in rows if self._foreign(space_id, row)]
             own = [row for row in rows if row not in foreign]
             if not foreign and len(own) == 1:
                 if len(directories) > 1 and str(own[0].node_id) not in kept:
-                    if allow_repair is not None and not allow_repair(cell_id):
+                    node = f"id:{own[0].node_id}"
+                    if (
+                        self._fs.stat(space_id, node).version != own[0].version
+                        or not confirm()
+                    ):
                         return "unknown"
-                    self._fs.move(space_id, f"id:{own[0].node_id}", directories[0])
+                    self._fs.move(space_id, node, directories[0])
                 self._settled[key] = shape
                 return "present"
-            if allow_repair is not None and not allow_repair(cell_id):
+            if not confirm() or not self._due(key):
                 return "unknown"
-            if not self._due(key):
-                return "unknown"
-            for row in foreign:
-                self._clear(space_id, row)
-            if len(own) > 1:
-                self._keep_one(space_id, own)
+            guard = confirm if allow_repair is not None else None
+            complete = False
+            try:
+                for row in foreign:
+                    if not self._clear(space_id, row, guard):
+                        return "unknown"
+                if len(own) > 1 and not self._keep_one(space_id, own, confirm):
+                    return "unknown"
+                complete = True
+            finally:
+                if not complete and guard is not None:
+                    self._delays.pop(key, None)
         except StorageError:
             return "unknown"
         return "present" if own else "missing"
 
-    def _tidy(self, space_id: str, kind: str, owner: str) -> None:
-        """Bring doubled directories back to one, by those who may write them."""
-
+    def _tidy(
+        self,
+        space_id: str,
+        kind: str,
+        owner: str,
+        states: Mapping[str, CellDocumentState],
+        allow_repair: Callable[[str], bool] | None,
+    ) -> None:
+        """Require a live holder for shared work and every affected Agent for a move."""
         fs, writer = self._fs, self._writer
+
+        def confirmed(directory: str | None = None) -> bool:
+            if allow_repair is None:
+                return True
+            if directory is not None:
+                affected = cell_documents(fs, space_id, [directory])
+                if affected:
+                    return all(
+                        states.get(cid, "unknown") != "unknown" and allow_repair(cid)
+                        for cid in affected
+                    )
+            return any(
+                state != "unknown" and allow_repair(cid)
+                for cid, state in states.items()
+            )
+
         roots = named_directories(fs, space_id, [ROOT], CELLS_ROOT, owner)
         spares: list[str] = []
         if kind == "agent":
             kinds = kind_directories(fs, space_id, kind, owner)
             name = owner_directory(writer)
             mine = named_directories(fs, space_id, kinds, name, writer)
-            if len(kinds) > 1 and mine and not named_directories(fs, space_id, kinds[:1], name, writer):
+            if (
+                len(kinds) > 1
+                and mine
+                and not named_directories(fs, space_id, kinds[:1], name, writer)
+                and confirmed(mine[0])
+            ):
                 fs.move(space_id, mine[0], kinds[0])
             spares += mine[1:]
         if owner == writer:
             for shared in ("agent", "org"):
-                if len(roots) > 1 and not named_directories(fs, space_id, roots[:1], shared, owner):
+                if (
+                    len(roots) > 1
+                    and not named_directories(fs, space_id, roots[:1], shared, owner)
+                    and confirmed()
+                ):
                     fs.mkdir(space_id, f"{roots[0]}/{shared}")
                 spares += kind_directories(fs, space_id, shared, owner)[1:]
             spares += roots[1:]
         for spare in spares:
-            if not children(fs, space_id, spare):
-                fs.remove(space_id, spare)
+            version = fs.stat(space_id, spare).version
+            if not children(fs, space_id, spare) and confirmed():
+                fs.remove(space_id, spare, expect_version=version)
 
     def _foreign(self, space_id: str, row: Any) -> bool:
         if row.kind != "doc":
@@ -256,27 +314,60 @@ class CellDocuments:
         authors = self._fs.document_authors(space_id, f"id:{row.node_id}")
         return any(author != self._writer for author in authors)
 
-    def _clear(self, space_id: str, row: Any) -> None:
+    def _clear(
+        self, space_id: str, row: Any, confirm: Callable[[], bool] | None
+    ) -> bool:
         node = f"id:{row.node_id}"
+        version = str(row.version)
         if row.kind == "doc":
+            if confirm is not None:
+                return withdraw_document(
+                    self._fs,
+                    space_id,
+                    row.node_id,
+                    version,
+                    blank=False,
+                    record_blank=lambda _: None,
+                    confirm=confirm,
+                )
             try:
-                _blank(self._fs, space_id, node, str(row.version))
+                version = str(_blank(self._fs, space_id, node, version).version)
             except StorageError as error:
                 if error.code != "invalid-argument":
                     raise
-        self._fs.remove(space_id, node)
+        if confirm is not None:
+            if row.kind == "dir" and children(self._fs, space_id, node):
+                return False
+            if not confirm():
+                return False
+        self._fs.remove(space_id, node, expect_version=version)
+        return True
 
-    def _keep_one(self, space_id: str, rows: list[Any]) -> None:
+    def _keep_one(
+        self, space_id: str, rows: list[Any], confirm: Callable[[], bool]
+    ) -> bool:
         ranked = []
+        versions = {}
         for row in rows:
             node = f"id:{row.node_id}"
-            content = self._fs.read_text(space_id, node)[0]
+            content, version = self._fs.read_text(space_id, node)
+            if version != row.version:
+                return False
             if content.strip() == "{}":
                 continue
-            cell = decode(content)
-            ranked.append((copy_rank(cell, str(row.node_id)), node))
+            versions[node] = version
+            ranked.append((copy_rank(decode(content), str(row.node_id)), node))
         for _rank, node in sorted(ranked)[:-1]:
-            self._fs.remove(space_id, node)
+            if any(
+                self._fs.stat(space_id, ref).version != version
+                for ref, version in versions.items()
+            ):
+                return False
+            if not confirm():
+                return False
+            self._fs.remove(space_id, node, expect_version=versions[node])
+            del versions[node]
+        return True
 
     def _due(self, key: tuple[str, str]) -> bool:
         """Repairs of one document wait twice as long each time they repeat."""

@@ -89,8 +89,8 @@ still counts as holding.
 For a full write the device asks immediately before the document write: an
 update and a conflict correction once the version they replace is known, a
 first write once the path is known to be empty. A first write also asks
-before it creates the writer's directory. Repair asks once for each cell,
-before it changes any document of that cell. A withdrawal asks before it
+before it creates the writer's directory. Repair asks again before each
+blank, removal, move or directory change. A withdrawal asks before it
 records a pending withdrawal, before the blank, before the removal, before it
 drops the copy record, and once more after the last settings read, before it
 marks the cell for recreation or clears the pending withdrawal.
@@ -100,8 +100,24 @@ none of these steps writes, moves or removes a cell document. The device
 records no copy and no new withdrawal, keeps the cell dirty, and keeps an
 existing pending withdrawal and copy record unchanged. It continues on a pass
 in which the registry confirms it again. A device that lost the Agent and got
-it back within one pass is confirmed. The version condition of its full write
-or withdrawal step then protects what the other device wrote in between.
+it back within one pass is confirmed. Conditional writes and removals then
+protect the target version another device wrote in between.
+
+Repair removes a blank using the version returned by blanking and a legacy
+copy using the version it compared. For duplicates it ranks content read
+with its version, rechecks the remaining versions before each removal and
+keeps the highest-ranked document. A change it detects stops that repair
+until a later pass. Storage checks the removal target atomically. It cannot
+check every sibling in the same operation. A failed document read, including
+a reread after a stale write, defers only that Agent in that space. A failed
+space listing defers the space for the pass.
+
+A move of an owner directory requires confirmation for each Agent document
+it contains. Shared directory work requires a confirmed holder from the
+repair pass. Repair lists a spare directory to check that it is empty before
+conditional removal. A child arriving afterwards does not change the parent
+version. Storage enforces emptiness for shared directories, but an owner
+directory can still lose a child in this interval.
 
 A sole path writer's `{}` means withdrawn. Readers omit it without reporting
 a rejection or making the directory partial. It cannot establish retirement.

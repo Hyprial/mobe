@@ -254,7 +254,14 @@ class CellDocumentsPort(Protocol):
 
     def keeps(self, space_id: str, cell_id: str, tailnet_id: str) -> bool | None: ...
 
-    def drop_old(self, space_id: str, cell_id: str, node_id: str) -> bool | None: ...
+    def drop_old(
+        self,
+        space_id: str,
+        cell_id: str,
+        node_id: str,
+        version: str,
+        confirm: Callable[[], bool] | None = None,
+    ) -> bool | None: ...
 
 
 class CellSpacesPort(Protocol):

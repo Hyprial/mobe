@@ -746,12 +746,19 @@ class CellRuntime:
         self._drop_old(found)
         return changed
 
-    def _drop_old(self, found: RemoteCopy) -> None:
-        cell = found.cell
-        if self._documents is not None and self._documents.drop_old(
-            found.space_id, cell.cell_id, found.node_id
-        ) is False:
-            self._log("warn", "cell.old_document_kept", cell=cell.cell_id, space=found.space_id)
+    def _drop_old(
+        self, found: RemoteCopy, confirm: Callable[[], bool] | None = None
+    ) -> None:
+        if self._documents is None:
+            return
+        cid, sid = found.cell.cell_id, found.space_id
+        removed = self._documents.drop_old(
+            sid, cid, found.node_id, found.version, confirm
+        )
+        if removed is False:
+            if self._agents is not None and found.cell.kind == "agent":
+                self._agents.deferred.add((cid, sid))
+            self._log("warn", "cell.old_document_kept", cell=cid, space=sid)
 
     def _tend_documents(self) -> None:
         """Write back this owner's cells whose document is gone or not the owner's."""
