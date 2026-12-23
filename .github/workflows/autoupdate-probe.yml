@@ -1,6 +1,9 @@
-# Temporary probe workflow on test/autoupdate-probe: proves the exact Windows
-# PowerShell 5.1 user steps (2a clean/with-agent, 2b recovery) and measures
-# scheduled-update failure damage plus strict data integrity.
+# Temporary probe workflow on test/autoupdate-probe:
+# - windows-auto-off: proves `mobe config set autoUpgrade false` on public
+#   0.5.6.2 prevents the scheduled 15:17 update without restarting the daemon.
+# - linux: tests scheduled 15:17 auto-update on ubuntu-24.04 across
+#   linux-systemd-uv-elsewhere, linux-systemd (real-user ~/.local/bin uv
+#   layout), and linux-unsupervised.
 # - Trigger: push to test/autoupdate-probe only.
 # - Permissions: contents: read; no secrets, no environment.
 # - Pinned action SHAs match track-release.yml and windows-smoke.yml:
@@ -17,17 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  windows-user-steps:
+  windows-auto-off:
     runs-on: windows-2025
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        case:
-          - scheduled-damage
-          - steps-safe-clean
-          - steps-safe-with-agent
-          - steps-recover
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -36,20 +31,46 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
-      - name: Run Windows user-steps probe (${{ matrix.case }})
+      - name: Run Windows auto-off probe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
             Remove-Item "Env:$name" -ErrorAction SilentlyContinue
           }
-          uv run --no-project --python 3.12 python scripts/verify/windows_user_steps_probe.py --case "${{ matrix.case }}" --out-dir "$env:RUNNER_TEMP\windows-user-steps-out"
+          uv run --no-project --python 3.12 python scripts/verify/windows_user_steps_probe.py --case auto-off --out-dir "$env:RUNNER_TEMP\windows-auto-off-out"
           exit $LASTEXITCODE
-      - name: Upload user-steps probe result
+      - name: Upload auto-off probe result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: autoupdate-probe-${{ matrix.case }}
-          path: ${{ runner.temp }}/windows-user-steps-out
+          name: autoupdate-probe-auto-off
+          path: ${{ runner.temp }}/windows-auto-off-out
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run 0.5.6.2 scheduled auto-update probe (Linux)
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+          uv run --no-project --python 3.12 python scripts/verify/autoupdate_probe.py --out-dir "$RUNNER_TEMP/autoupdate-probe-out"
+      - name: Upload probe result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: autoupdate-probe-linux
+          path: ${{ runner.temp }}/autoupdate-probe-out
           if-no-files-found: error
           retention-days: 7

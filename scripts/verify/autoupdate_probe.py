@@ -68,13 +68,8 @@ MAX_DAEMON_EVENTS = 200
 MAX_FREE_TEXT_CHARS = 200
 TIMEOUT_EXIT_CODE = 124
 
-_PROXY_VARS = (
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-)
-_SYSTEMD_PROBE_VARS = (
-    "TZ", "MOBE_NETWORK_ISOLATED", "MOBE_USAGE_DISABLE", "MOBE_OWNER", "MOBE_DL_BASE",
-)
+_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
+_SYSTEMD_PROBE_VARS = ("TZ", "MOBE_NETWORK_ISOLATED", "MOBE_USAGE_DISABLE", "MOBE_OWNER", "MOBE_DL_BASE")
 _DIGEST_RE = re.compile(r"[0-9a-fA-F]{64}")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 _URL_RE = re.compile(r"\b(?:https?|wss?|file)://[^\s<>\"'`]+", re.IGNORECASE)
@@ -134,9 +129,7 @@ def _sanitize_free_text(value: Any) -> str | None:
 
 
 def _pick_scalars(source: Any, keys: tuple[str, ...]) -> dict[str, Any]:
-    if not isinstance(source, dict):
-        return {}
-    return {k: source[k] for k in keys if k in source and (source[k] is None or isinstance(source[k], (bool, int, float, str)))}
+    return {k: source[k] for k in keys if k in source and (source[k] is None or isinstance(source[k], (bool, int, float, str)))} if isinstance(source, dict) else {}
 
 
 def _project_or_rc(payload: dict[str, Any] | None, res: CmdResult, keys: tuple[str, ...]) -> dict[str, Any]:
@@ -219,8 +212,7 @@ def _is_kept_daemon_event(entry: dict[str, Any]) -> bool:
 def _project_daemon_event(entry: dict[str, Any]) -> dict[str, Any]:
     out = _pick_scalars(entry, _DAEMON_EVENT_FIELDS)
     if "reason" in out:
-        sanitized = _sanitize_free_text(out["reason"])
-        if sanitized is None:
+        if (sanitized := _sanitize_free_text(out["reason"])) is None:
             del out["reason"]
         else:
             out["reason"] = sanitized
@@ -385,13 +377,24 @@ def _extract_tag_installer(repo_root: Path, dest_dir: Path) -> Path:
     return path
 
 
-def _install_baseline_0562(repo_root: Path, base_env: dict[str, str]) -> tuple[bool, Path | None, Path | None, dict[str, Any]]:
-    uv_path, tool_bin_dir, tool_dir = _resolve_uv_paths(base_env)
-    env = _prepend_path(base_env, [tool_bin_dir, uv_path.parent])
-    _receipt_path(env).unlink(missing_ok=True)
-    _run_cmd([str(uv_path), "tool", "uninstall", "mobe"], env=env, timeout=60.0)
+def _strip_uv_from_path(env: dict[str, str]) -> dict[str, str]:
+    updated = {k: v for k, v in env.items() if k != "UV_INSTALL_DIR"}
+    parts = [p for p in updated.get("PATH", "").split(os.pathsep) if p and not (Path(p) / "uv").exists()]
+    updated["PATH"] = os.pathsep.join(parts)
+    return updated
 
-    install_env = {**env, "MOBE_TRACK": "stable", "MOBE_DL_BASE": DEFAULT_INSTALL_BASE}
+
+def _install_baseline_0562(repo_root: Path, base_env: dict[str, str], *, hide_uv: bool = False) -> tuple[bool, Path | None, Path | None, dict[str, Any]]:
+    _receipt_path(base_env).unlink(missing_ok=True)
+    if existing_uv := shutil.which("uv", path=base_env.get("PATH")):
+        _run_cmd([existing_uv, "tool", "uninstall", "mobe"], env=base_env, timeout=60.0)
+    if hide_uv:
+        (Path.home() / ".local" / "bin" / "uv").unlink(missing_ok=True)
+        install_env = {**_strip_uv_from_path(base_env), "MOBE_TRACK": "stable", "MOBE_DL_BASE": DEFAULT_INSTALL_BASE}
+    else:
+        uv_path, tool_bin_dir, _ = _resolve_uv_paths(base_env)
+        install_env = {**_prepend_path(base_env, [tool_bin_dir, uv_path.parent]), "MOBE_TRACK": "stable", "MOBE_DL_BASE": DEFAULT_INSTALL_BASE}
+
     with tempfile.TemporaryDirectory(prefix="mobe-installer-0562-") as raw_tmp:
         installer = _extract_tag_installer(repo_root, Path(raw_tmp))
         if sys.platform == "win32":
@@ -404,13 +407,18 @@ def _install_baseline_0562(repo_root: Path, base_env: dict[str, str]) -> tuple[b
             argv = ["sh", str(installer)]
         completed = _run_cmd(argv, env=install_env, timeout=INSTALL_TIMEOUT_SECONDS)
 
-    info: dict[str, Any] = {"ok": completed.returncode == 0, "returncode": completed.returncode, "timedOut": completed.timed_out}
+    info: dict[str, Any] = {"ok": completed.returncode == 0, "returncode": completed.returncode, "timedOut": completed.timed_out, "uvBootstrapped": hide_uv}
     if completed.returncode != 0:
         info["error"] = _sanitize_free_text(completed.stderr.rpartition("mobe install:")[2])
         return False, None, None, info
+    post_env = _prepend_path(_strip_uv_from_path(base_env), [Path.home() / ".local" / "bin"]) if hide_uv else base_env
+    if hide_uv and not (Path.home() / ".local" / "bin" / "uv").is_file():
+        info.update(ok=False, code="local_bin_uv_missing")
+        return False, None, None, info
+    _, tool_bin_dir, tool_dir = _resolve_uv_paths(post_env)
     mobe_bin = tool_bin_dir / ("mobe.exe" if sys.platform == "win32" else "mobe")
     if not mobe_bin.is_file():
-        found = shutil.which("mobe", path=env.get("PATH"))
+        found = shutil.which("mobe", path=post_env.get("PATH"))
         if not found:
             info.update(ok=False, code="mobe_executable_missing")
             return False, None, None, info
@@ -475,10 +483,8 @@ def _set_system_clock_to_1515(python_bin: Path, env: dict[str, str]) -> tuple[bo
     target_local = _nearest_1515_local(now_local)
     target_str = target_local.strftime("%Y-%m-%dT%H:%M:%S")
     details: dict[str, Any] = {
-        "beforeUtc": before_utc.isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "beforeLocal": now_local.isoformat(timespec="seconds"),
-        "targetLocal": target_str,
-        "deltaSeconds": round((target_local - now_local).total_seconds(), 2),
+        "beforeUtc": before_utc.isoformat(timespec="seconds").replace("+00:00", "Z"), "beforeLocal": now_local.isoformat(timespec="seconds"),
+        "targetLocal": target_str, "deltaSeconds": round((target_local - now_local).total_seconds(), 2),
     }
     if sys.platform == "win32":
         shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -580,22 +586,16 @@ def _unset_systemd_user_env(env: dict[str, str]) -> None:
 def _find_scheduler_events(state_dir: Path) -> dict[str, Any]:
     logs_dir = state_dir / "logs"
     candidates = sorted(p for p in logs_dir.rglob("daemon.jsonl*") if p.is_file()) if logs_dir.is_dir() else []
-    started_schedule: dict[str, Any] | None = None
-    completed: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
-    failed: list[dict[str, Any]] = []
+    out: dict[str, Any] = {"startedSchedule": None, "completed": [], "skipped": [], "failed": []}
+    bucket_map = {"autoupdate.run.completed": "completed", "autoupdate.run.skipped": "skipped", "autoupdate.run.failed": "failed"}
     for path in candidates:
         for entry in _iter_jsonl_dicts(path):
             ev = entry.get("event")
-            if ev == "autoupdate.run.started" and entry.get("trigger") == "schedule" and started_schedule is None:
-                started_schedule = _project_daemon_event(entry)
-            elif ev == "autoupdate.run.completed":
-                completed.append(_project_daemon_event(entry))
-            elif ev == "autoupdate.run.skipped":
-                skipped.append(_project_daemon_event(entry))
-            elif ev == "autoupdate.run.failed":
-                failed.append(_project_daemon_event(entry))
-    return {"startedSchedule": started_schedule, "completed": completed, "skipped": skipped, "failed": failed}
+            if ev == "autoupdate.run.started" and entry.get("trigger") == "schedule" and out["startedSchedule"] is None:
+                out["startedSchedule"] = _project_daemon_event(entry)
+            elif ev in bucket_map:
+                out[bucket_map[ev]].append(_project_daemon_event(entry))
+    return out
 
 
 def _iter_jsonl_dicts(src: Path) -> list[dict[str, Any]]:
@@ -603,20 +603,18 @@ def _iter_jsonl_dicts(src: Path) -> list[dict[str, Any]]:
         return []
     entries: list[dict[str, Any]] = []
     for raw in src.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not raw.strip():
-            continue
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict):
-            entries.append(parsed)
+        if raw.strip():
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                entries.append(parsed)
     return entries
 
 
 def _extract_daemon_summary(src: Path) -> list[dict[str, Any]]:
-    kept = [p for e in _iter_jsonl_dicts(src) if _is_kept_daemon_event(e) and (p := _project_daemon_event(e))]
-    return kept[-MAX_DAEMON_EVENTS:]
+    return [p for e in _iter_jsonl_dicts(src) if _is_kept_daemon_event(e) and (p := _project_daemon_event(e))][-MAX_DAEMON_EVENTS:]
 
 
 def _extract_autoupdate_log_summary(src: Path) -> list[dict[str, Any]]:
@@ -624,23 +622,17 @@ def _extract_autoupdate_log_summary(src: Path) -> list[dict[str, Any]]:
 
 
 def _collect_failure_diagnostics(state_dir: Path) -> dict[str, Any]:
-    return {
-        "daemonEvents": _extract_daemon_summary(state_dir / "logs" / "daemon.jsonl"),
-        "autoupdateLogEntries": _extract_autoupdate_log_summary(state_dir / "autoupdate.log"),
-    }
+    return {"daemonEvents": _extract_daemon_summary(state_dir / "logs" / "daemon.jsonl"), "autoupdateLogEntries": _extract_autoupdate_log_summary(state_dir / "autoupdate.log")}
 
 
 def _make_fresh_mobe_home(case_id: str) -> Path:
-    if "systemd" in case_id:
-        return Path.home().resolve() / f".mp-sys-{secrets.token_hex(3)}"
-    return Path(tempfile.gettempdir()).resolve() / f"mp-uns-{secrets.token_hex(3)}"
+    return (Path.home().resolve() / f".mp-sys-{secrets.token_hex(3)}") if "systemd" in case_id else (Path(tempfile.gettempdir()).resolve() / f"mp-uns-{secrets.token_hex(3)}")
 
 
 def _extract_daemon_info(payload: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {}
-    source = payload["daemon"] if isinstance(payload.get("daemon"), dict) else payload
-    return _pick_scalars(source, ("running", "pid", "epoch", "version", "phase"))
+    return _pick_scalars(payload["daemon"] if isinstance(payload.get("daemon"), dict) else payload, ("running", "pid", "epoch", "version", "phase"))
 
 
 def _poll_until_updated(
@@ -739,13 +731,7 @@ def _run_case(
     }
 
     def _stop(status: str, reason: str, *, step: str | None = None, exit_code: int | None = None, error_code: Any = None) -> dict[str, Any]:
-        result["status"], result["reason"] = status, reason
-        if step is not None:
-            result["failedStep"] = step
-        if exit_code is not None:
-            result["exitCode"] = exit_code
-        if isinstance(error_code, str) and error_code:
-            result["errorCode"] = error_code
+        result.update(status=status, reason=reason, **({"failedStep": step} if step is not None else {}), **({"exitCode": exit_code} if exit_code is not None else {}), **({"errorCode": error_code} if isinstance(error_code, str) and error_code else {}))
         return result
 
     base_env = _clean_base_env()
@@ -759,15 +745,17 @@ def _run_case(
     if target.version == BASELINE_VERSION and not candidate_mode:
         return _stop("VOID", f"target track {target.track!r} offers {target.version}, same as baseline {BASELINE_VERSION}", step="target_check")
 
+    hide_uv = case_id == "linux-systemd"
     step_box["step"] = "install_baseline"
-    install_ok, mobe_bin, tool_python, result["baselineInstall"] = _install_baseline_0562(repo_root, base_env)
+    install_ok, mobe_bin, tool_python, result["baselineInstall"] = _install_baseline_0562(repo_root, base_env, hide_uv=hide_uv)
     if not install_ok or mobe_bin is None or tool_python is None:
         return _stop("VOID", "failed to install 0.5.6.2 with v0.5.6.2 installer", step="install_baseline", exit_code=result["baselineInstall"].get("returncode"), error_code=result["baselineInstall"].get("code"))
 
-    uv_path, tool_bin_dir, _ = _resolve_uv_paths(base_env)
+    work_env = _prepend_path(_strip_uv_from_path(base_env), [Path.home() / ".local" / "bin"]) if hide_uv else base_env
+    uv_path, tool_bin_dir, _ = _resolve_uv_paths(work_env)
     mobe_home = _make_fresh_mobe_home(case_id)
     state_dir = mobe_home / "state"
-    cli_env = _prepend_path(base_env, [tool_bin_dir, uv_path.parent])
+    cli_env = _prepend_path(work_env, [tool_bin_dir, uv_path.parent])
     cli_env.update({"MOBE_HOME": str(mobe_home), "MOBE_NETWORK_ISOLATED": "1", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe"})
     cli_env.pop("MOBE_SERVICE_AUTOINSTALL", None) if use_systemd else cli_env.__setitem__("MOBE_SERVICE_AUTOINSTALL", "0")
     cli_env.pop("HARNESS_STATE_DIR", None)
@@ -815,9 +803,7 @@ def _run_case(
 
         if use_systemd:
             step_box["step"] = "systemd_set_env"
-            sd_vars = {"MOBE_NETWORK_ISOLATED": "1", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe", "MOBE_DL_BASE": cli_env["MOBE_DL_BASE"]}
-            if "TZ" in daemon_env:
-                sd_vars["TZ"] = daemon_env["TZ"]
+            sd_vars = {"MOBE_NETWORK_ISOLATED": "1", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe", "MOBE_DL_BASE": cli_env["MOBE_DL_BASE"], **({"TZ": daemon_env["TZ"]} if "TZ" in daemon_env else {})}
             ok_sd, sd_rc = _set_systemd_user_env(daemon_env, sd_vars)
             if not ok_sd:
                 return _stop("BLOCKED", f"systemctl --user set-environment failed (rc={sd_rc})", step="systemd_set_env", exit_code=sd_rc)
@@ -911,7 +897,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _cases_for_platform() -> list[tuple[str, bool]]:
     if sys.platform.startswith("linux"):
-        return [("linux-systemd", True), ("linux-unsupervised", False)]
+        return [("linux-systemd-uv-elsewhere", True), ("linux-systemd", True), ("linux-unsupervised", False)]
     if sys.platform == "win32":
         return [("windows-unsupervised", False)]
     raise RuntimeError(f"unsupported platform: {sys.platform}")
@@ -970,17 +956,16 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "results.jsonl"
     results_path.write_text("", encoding="utf-8")
-
     if args.candidate_dl_base and args.candidate_wheel_dir:
         raise ValueError("pass at most one of --candidate-dl-base or --candidate-wheel-dir")
 
-    if args.candidate_dl_base:
-        results = _run_all_cases(repo_root=repo_root, target_dl_base=_validate_loopback_base(args.candidate_dl_base), target_track="stable", candidate_mode=True, results_path=results_path)
-    elif args.candidate_wheel_dir is not None:
+    if args.candidate_wheel_dir is not None:
         with _LoopbackWheelServer(args.candidate_wheel_dir.resolve()) as server:
             results = _run_all_cases(repo_root=repo_root, target_dl_base=server.base_url, target_track="stable", candidate_mode=True, results_path=results_path)
     else:
-        results = _run_all_cases(repo_root=repo_root, target_dl_base=DEFAULT_INSTALL_BASE, target_track=DEFAULT_TARGET_TRACK, candidate_mode=False, results_path=results_path)
+        cand = bool(args.candidate_dl_base)
+        dl_base = _validate_loopback_base(args.candidate_dl_base) if cand else DEFAULT_INSTALL_BASE
+        results = _run_all_cases(repo_root=repo_root, target_dl_base=dl_base, target_track="stable" if cand else DEFAULT_TARGET_TRACK, candidate_mode=cand, results_path=results_path)
 
     _write_summary(results)
     statuses = [item.get("status") for item in results]

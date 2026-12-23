@@ -414,6 +414,60 @@ def _evaluate_2a_result(
     }
 
 
+def _wait_for_scheduled_skip_or_start(state_dir: Path) -> tuple[bool, bool, dict[str, Any]]:
+    deadline = time.monotonic() + (6 * 60.0)
+    events: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        events = ap._find_scheduler_events(state_dir)
+        started = events.get("startedSchedule") is not None
+        skipped = any(e.get("trigger") == "schedule" for e in (events.get("skipped") or []))
+        if started:
+            return False, True, events
+        if skipped:
+            time.sleep(10.0)
+            events = ap._find_scheduler_events(state_dir)
+            started = events.get("startedSchedule") is not None
+            return not started, started, events
+        time.sleep(POLL_INTERVAL_SECONDS)
+    return False, events.get("startedSchedule") is not None, events
+
+
+def _evaluate_auto_off_result(
+    *,
+    set_res: dict[str, Any],
+    skipped_at_schedule: bool,
+    saw_started: bool,
+    autoupdate_log_exists: bool,
+    last_run_exists: bool,
+    files_identical: bool,
+    final_daemon: dict[str, Any],
+    initial_pid: Any,
+    initial_epoch: Any,
+    final_version: dict[str, Any],
+) -> dict[str, Any]:
+    config_ok = set_res.get("returncode") == 0 and set_res.get("ok") is True and set_res.get("value") is False
+    same_daemon = (
+        final_daemon.get("running") is True
+        and final_daemon.get("version") == ap.BASELINE_VERSION
+        and final_daemon.get("pid") == initial_pid
+        and (not initial_epoch or final_daemon.get("epoch") == initial_epoch)
+    )
+    no_install = not saw_started and not autoupdate_log_exists and not last_run_exists
+    cli_ok = final_version.get("returncode") == 0 and final_version.get("packageVersion") == ap.BASELINE_VERSION
+    checks = {
+        "configSetExit0": config_ok,
+        "daemonNotRestarted": same_daemon,
+        "skippedAtSchedule": skipped_at_schedule,
+        "noInstallAttempt": no_install,
+        "filesIdentical": files_identical,
+        "cliVersionWorks": cli_ok,
+    }
+    failed = [k for k, ok in checks.items() if not ok]
+    if not failed:
+        return {"status": "PASS", "checks": checks, "reason": "autoUpgrade=false took effect without restart; 15:17 run skipped with no install attempt and files identical"}
+    return {"status": "FAIL", "checks": checks, "failedStep": "auto_off", "reason": f"auto-off failed: {', '.join(failed)}"}
+
+
 def _evaluate_2b_case(
     *,
     case_id: str,
@@ -502,7 +556,7 @@ def _setup_0562_with_data(
 
 
 def _run_case(case_id: str, repo_root: Path, target: ap.TargetWheel, out_dir: Path, step_box: dict[str, str]) -> dict[str, Any]:
-    shift_clock = case_id == "scheduled-damage"
+    shift_clock = case_id in ("scheduled-damage", "auto-off")
     result, ctx = _setup_0562_with_data(repo_root, target, case_id, shift_clock=shift_clock, step_box=step_box)
     if ctx is None:
         return result
@@ -572,6 +626,39 @@ def _run_case(case_id: str, repo_root: Path, target: ap.TargetWheel, out_dir: Pa
         procs_before = wr._list_tool_processes(tool_dir / "mobe", base_env)
         (out_dir / "tool-files-before.json").write_text(json.dumps(files_before, sort_keys=True) + "\n", encoding="utf-8")
         result.update(snapshotBefore=snap_before, toolProcessesBefore=procs_before)
+
+        if case_id == "auto-off":
+            step_box["step"] = "disable_auto_upgrade"
+            dset_res, dset_payload = wr._safe_mobe_json(mobe_bin, ["config", "set", "autoUpgrade", "false", "--json"], env=cli_env)
+            set_proj = {**ap._project_config_set(dset_payload, dset_res), "returncode": dset_res.returncode}
+            up_after_res, up_after = wr._safe_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
+            result.update(disableAutoUpgrade=set_proj, upgradeStatusAfterDisable=ap._project_upgrade_status(up_after, up_after_res))
+
+            step_box["step"] = "wait_past_1517"
+            skipped_ok, saw_started, evs = _wait_for_scheduled_skip_or_start(state_dir)
+            files_after = wr._inventory_tool_folder(tool_dir / "mobe")
+            d_res, d_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env, timeout=30.0)
+            final_daemon = ap._extract_daemon_info(d_payload) if d_res.returncode == 0 else {"running": False}
+            fv_res, fv_payload = wr._safe_mobe_json(mobe_bin, ["version", "--json"], env=cli_env, timeout=30.0)
+            final_version = {**ap._project_version(fv_payload, fv_res), "returncode": fv_res.returncode}
+            au_log_exists = (state_dir / "autoupdate.log").is_file()
+            last_run_exists = (state_dir / "autoupdate-last.json").is_file()
+            result.update(
+                schedulerEvents=evs,
+                autoupdateLogExists=au_log_exists,
+                autoupdateLastExists=last_run_exists,
+                filesIdentical=(files_after == files_before),
+                finalDaemon=final_daemon,
+                finalVersion=final_version,
+            )
+            result.update(_evaluate_auto_off_result(
+                set_res=set_proj, skipped_at_schedule=skipped_ok, saw_started=saw_started,
+                autoupdate_log_exists=au_log_exists, last_run_exists=last_run_exists,
+                files_identical=(files_after == files_before), final_daemon=final_daemon,
+                initial_pid=initial_pid, initial_epoch=initial_epoch, final_version=final_version,
+            ))
+            wr._recheck_target(result, target)
+            return result
 
         if case_id in ("steps-safe-clean", "steps-safe-with-agent"):
             step_box["step"] = "steps_2a"
@@ -669,8 +756,8 @@ def _run_case(case_id: str, repo_root: Path, target: ap.TargetWheel, out_dir: Pa
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Probe Windows user steps (2a/2b) and scheduled-failure damage.")
-    parser.add_argument("--case", required=True, choices=("scheduled-damage", "steps-safe-clean", "steps-safe-with-agent", "steps-recover"), help="Case to run.")
+    parser = argparse.ArgumentParser(description="Probe Windows user steps (2a/2b), auto-off, and scheduled-failure damage.")
+    parser.add_argument("--case", required=True, choices=("auto-off", "steps-recover", "scheduled-damage", "steps-safe-clean", "steps-safe-with-agent"), help="Case to run.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for results.jsonl.")
     args = parser.parse_args(argv)
     repo_root, out_dir = Path(__file__).resolve().parents[2], args.out_dir.resolve()
