@@ -50,8 +50,7 @@ def sandbox(tmp_path):
         "curl": 'exec "$SYSTEM_CURL" "$@"',
         "uname": 'case "$1" in -s) echo "$TEST_OS";; -m) echo "$TEST_ARCH";; esac',
         "uv": ('printf "%s\\n" "$@" >> "$RECORD"; '
-               'if [ "$1 $2" = "tool list" ]; then '
-               'echo "mobe v${TEST_INSTALLED_VERSION:-0.0.1+gabcdef0}"; fi; '
+               'if [ "$1 $2" = "tool list" ]; then exit 2; fi; '
                'if [ "$1 $2" = "tool dir" ]; then '
                'printf "%s\\n" "${TEST_TOOL_DIR:-$UV_TOOL_DIR}"; fi; '
                'exit "${UV_EXIT:-0}"'),
@@ -61,7 +60,10 @@ def sandbox(tmp_path):
         path.chmod(0o755)
     tool_python = home / "tools/mobe/bin/python"
     tool_python.parent.mkdir(parents=True)
-    tool_python.write_text("#!/bin/sh\n", newline="\n")
+    tool_python.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "${TEST_INSTALLED_VERSION:-0.0.1+gabcdef0}"\n',
+        newline="\n",
+    )
     tool_python.chmod(0o755)
     yield web, env
     server.shutdown()
@@ -171,12 +173,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
     args = Path(env["RECORD"]).read_text().splitlines()
     assert args[:3] == ["tool", "install", "--force"]
     assert Path(args[3]).name == name
-    assert args[4:6] == ["tool", "list"]
-    assert args[6:8] == ["tool", "dir"]
-    assert args[8:11] == args[:3]
-    assert args[12:14] == ["tool", "list"]
-    assert args[14:16] == ["tool", "dir"]
-    assert len(args) == 16
+    assert args[4:6] == ["tool", "dir"]
+    assert args[6:9] == args[:3]
+    assert args[10:12] == ["tool", "dir"]
+    assert len(args) == 12
+    assert "list" not in args
     directory = Path(env["TMPDIR"])
     temporary_wheel = PurePosixPath(args[3]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
@@ -352,9 +353,15 @@ def test_powershell_static_contract():
     for token in ["MOBE_TRACK", "MOBE_DL_BASE", "SHA256SUMS.v2", "SHA256SUMS", "win_amd64",
                   "Get-FileHash", "SHA256", "tool install --force", "finally",
                   "SHA-256 mismatch", "Expected exactly one wheel", "$LASTEXITCODE",
-                  "tool list", "ConvertTo-Json", "install.json", "installed_version",
+                  "importlib.metadata", "ConvertTo-Json", "install.json", "installed_version",
                   "https://astral.sh/uv/install.ps1", "UV_UNMANAGED_INSTALL"]:
         assert token in text
+    ps_code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    sh_text = (ROOT / "install.sh").read_text()
+    sh_code = "\n".join(line for line in sh_text.splitlines() if not line.lstrip().startswith("#"))
+    assert "tool list" not in ps_code
+    assert "tool list" not in sh_code
+    assert "importlib.metadata" in sh_code
     assert "Invoke-Expression" not in text
     assert "https://dl.hyprial.com" in text
     assert text.index("SHA256SUMS.v2") < text.index("SHA256SUMS missing for track")
@@ -387,6 +394,36 @@ def test_powershell_installer_matches_track_wheel_names(version):
     assert match and match.group(2) == name
 
 
+def _populate_fake_mobe_venv(mobe_dir: Path, version: str) -> None:
+    import stat
+
+    if mobe_dir.exists():
+        for item in mobe_dir.rglob("*"):
+            if item.is_file():
+                os.chmod(item, stat.S_IWRITE | stat.S_IREAD)
+        shutil.rmtree(mobe_dir)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(mobe_dir)], check=True, timeout=60)
+    dist = mobe_dir / "Lib" / "site-packages" / f"mobe-{version}.dist-info"
+    dist.mkdir(parents=True, exist_ok=True)
+    (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: mobe\nVersion: {version}\n", encoding="utf-8")
+
+
+def _write_fake_install_helper(path: Path, mobe_dir: Path, version: str) -> None:
+    path.write_text(
+        "import os, pathlib, shutil, stat, subprocess, sys\n"
+        f"d = pathlib.Path({str(mobe_dir)!r})\n"
+        "if d.exists():\n"
+        "    for p in d.rglob('*'):\n"
+        "        if p.is_file(): os.chmod(p, stat.S_IWRITE | stat.S_IREAD)\n"
+        "    shutil.rmtree(d)\n"
+        "subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(d)], check=True)\n"
+        f"m = d / 'Lib' / 'site-packages' / 'mobe-{version}.dist-info'\n"
+        "m.mkdir(parents=True, exist_ok=True)\n"
+        f"(m / 'METADATA').write_text('Metadata-Version: 2.1\\nName: mobe\\nVersion: {version}\\n', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
 @pytest.mark.parametrize(("track", "version"), [("stable", "0.5.5.5"), ("nightly", "0.5.5.5+g1234567")])
 def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, version):
@@ -394,12 +431,11 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
     name, line = wheel(web, "win_amd64", track=track, version=version, abi="cp312-abi3")
     sums(web, line, track)
     tool_dir = tmp_path / "tools"
-    (tool_dir / "mobe" / "Scripts").mkdir(parents=True, exist_ok=True)
-    (tool_dir / "mobe" / "Scripts" / "python.exe").write_bytes(b"")
+    _populate_fake_mobe_venv(tool_dir / "mobe", version)
     stub = tmp_path / "bin" / "uv.cmd"
     stub.parent.mkdir(parents=True, exist_ok=True)
     stub.write_text(
-        f'@echo off\r\nif "%2"=="list" echo mobe v%TEST_VERSION%\r\n'
+        f'@echo off\r\nif "%2"=="list" exit /b 2\r\n'
         f'if "%2"=="dir" echo {tool_dir}\r\nexit /b 0\r\n'
     )
     env = {
@@ -475,10 +511,9 @@ def test_powershell_reads_v2_and_falls_back_only_on_404(tmp_path, case):
         stub = tmp_path / "bin" / "uv.cmd"
         stub.parent.mkdir(parents=True, exist_ok=True)
         tool_dir = tmp_path / "tools"
-        (tool_dir / "mobe" / "Scripts").mkdir(parents=True, exist_ok=True)
-        (tool_dir / "mobe" / "Scripts" / "python.exe").write_bytes(b"")
+        _populate_fake_mobe_venv(tool_dir / "mobe", expected_version)
         stub.write_text(
-            f'@echo off\nif "%2"=="list" echo mobe v{expected_version}\n'
+            f'@echo off\nif "%2"=="list" exit /b 2\n'
             f'if "%2"=="dir" echo {tool_dir}\nexit /b 0\n'
         )
         home = tmp_path / "home"
@@ -638,14 +673,17 @@ def test_powershell_in_use_guard_runtime(tmp_path, case):
                     for target in (mobe_dir / "Scripts" / "python.exe", mobe_dir / "Lib" / "helper.dll", held_file):
                         os.chmod(target, stat.S_IREAD)
 
+            fake_install = run_dir / "fake_install.py"
+            _write_fake_install_helper(fake_install, mobe_dir, version)
             (bin_dir / "uv.cmd").write_text(
                 f'@echo off\r\necho %*>>"{uv_log}"\r\n'
                 f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
-                f'if "%2"=="list" (echo mobe v{version}& exit /b 0)\r\n'
-                f'if "%2"=="install" (if not exist "{mobe_dir}\\Scripts" mkdir "{mobe_dir}\\Scripts"& '
-                f'attrib -R "{mobe_dir}\\Scripts\\python.exe" 2>nul& '
-                f'echo new-python>"{mobe_dir}\\Scripts\\python.exe"& exit /b 0)\r\n'
+                f'if "%2"=="list" exit /b 2\r\n'
+                f'if "%2"=="install" goto do_install\r\n'
                 f'exit /b 0\r\n'
+                f':do_install\r\n'
+                f'"{sys.executable}" "{fake_install}"\r\n'
+                f'exit /b %ERRORLEVEL%\r\n'
             )
 
             if case == "freed-by-stop":
@@ -831,12 +869,17 @@ def test_powershell_printed_stop_command_frees_install_and_rerun_succeeds(tmp_pa
         held_file.write_bytes(b"old-pyd")
         uv_log = run_dir / "uv.log"
         ready_flag = run_dir / "ready.flag"
+        fake_install = run_dir / "fake_install.py"
+        _write_fake_install_helper(fake_install, mobe_dir, version)
         (bin_dir / "uv.cmd").write_text(
             f'@echo off\r\necho %*>>"{uv_log}"\r\n'
             f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
-            f'if "%2"=="list" (echo mobe v{version}& exit /b 0)\r\n'
-            f'if "%2"=="install" (echo new-python>"{mobe_dir}\\Scripts\\python.exe"& exit /b 0)\r\n'
+            f'if "%2"=="list" exit /b 2\r\n'
+            f'if "%2"=="install" goto do_install\r\n'
             f'exit /b 0\r\n'
+            f':do_install\r\n'
+            f'"{sys.executable}" "{fake_install}"\r\n'
+            f'exit /b %ERRORLEVEL%\r\n'
         )
         holder = subprocess.Popen([
             sys.executable, "-c",
