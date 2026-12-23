@@ -18,6 +18,7 @@ import threading
 import time
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from mobe.kernel import (
     STATE_AUTHORITY,
@@ -106,7 +107,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         self._factory_generation = 0
         self._active_handler: DeliveryCustody | None = None
         self._database = database
-        self._receipts = _CompletionReceipts(mailbox_capacity + io_capacity * 8)
+        self._receipts = _CompletionReceipts(io_capacity + 1)
         self._handoffs = _DurableCompletionHandoffs(io_capacity + 1, self._receipts)
         self._completion_receipt_timeout = completion_receipt_timeout
         options = dict(service_options or {})
@@ -377,7 +378,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         if generation != event.generation:
             if (
                 request.kind is DispatchIoKind.DELIVERY
-                and request.completion_kind != "submit"
+                and request.completion_kind in _RETRY_KINDS
             ):
                 if self._settle_superseded_retry(request, event):
                     return AdmissionResult.ACCEPTED
@@ -390,7 +391,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 completion=event,
             )
         else:
-            command = event
+            command = replace(event, completion_kind=request.completion_kind)
         if not event.receipt_token:
             return AdmissionResult.CLOSED
         claim = self._receipts.claim(event.receipt_token, generation)
@@ -399,11 +400,15 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         if claim is CompletionReceiptClaim.SETTLED:
             return AdmissionResult.ACCEPTED
         if claim is CompletionReceiptClaim.NEW:
-            admission = self._cell.tell(command)
+            try:
+                admission = self._cell.tell(command)
+            except Exception:
+                admission = AdmissionResult.OVERLOADED
             if admission is not AdmissionResult.ACCEPTED:
                 self._receipts.acknowledge(
                     event.receipt_token,
                     CompletionReceiptState.RETRY,
+                    generation=generation,
                 )
                 return admission
         receipt = self._receipts.wait(
@@ -429,8 +434,6 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         one would fill the bounded receipt table.
         """
 
-        if request.completion_kind not in _RETRY_KINDS:
-            return False
         table = "custody" if request.completion_kind == "custody_retry" else "outbox"
         message_ids = tuple(item.message.message_id for item in request.items)
         held = self._held_message_ids(table, message_ids)
@@ -445,7 +448,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 request.generation,
                 missing,
             )
-        self._receipts.acknowledge(request.receipt_token, CompletionReceiptState.SETTLED)
+        self._receipts.acknowledge(request.receipt_token, CompletionReceiptState.SETTLED, observed=True)
         self._publish_handoff(completion, "retry-superseded-by-restart")
         return True
 

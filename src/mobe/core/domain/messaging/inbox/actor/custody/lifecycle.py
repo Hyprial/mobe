@@ -601,7 +601,7 @@ class DeliveryCustodyLifecycleMixin:
             self._emit_explicit_alarm(command)
             return
         if isinstance(command, ReassociateIoCompletion):
-            if self._receipts.is_settled(command.completion.receipt_token):
+            if not self._receipts.can_reassociate(command.completion.receipt_token):
                 return
             settled = self._reassociate_io_completion(command)
             self._acknowledge_completion(
@@ -609,6 +609,7 @@ class DeliveryCustodyLifecycleMixin:
                 CompletionReceiptState.SETTLED
                 if settled
                 else CompletionReceiptState.RETRY,
+                generation=command.generation,
             )
             return
         if isinstance(command, DispatchIoCompleted):
@@ -620,6 +621,7 @@ class DeliveryCustodyLifecycleMixin:
                 CompletionReceiptState.SETTLED
                 if settled
                 else CompletionReceiptState.RETRY,
+                generation=command.generation,
             )
             return
         if isinstance(command, DispatchIoFailed):
@@ -631,6 +633,7 @@ class DeliveryCustodyLifecycleMixin:
                 CompletionReceiptState.SETTLED
                 if settled
                 else CompletionReceiptState.RETRY,
+                generation=command.generation,
             )
             return
         if isinstance(command, GrantBodyReleaseCommand):
@@ -760,8 +763,10 @@ class DeliveryCustodyLifecycleMixin:
             )
         )
     def _reconcile_handoffs(self) -> None:
-        for correlation_id in self._handoffs.consume_all():
-            self._pending_io.pop(correlation_id, None)
+        for correlation_id, token in self._handoffs.consume_all():
+            pending = self._pending_io.get(correlation_id)
+            if pending is not None and pending.request.receipt_token == token:
+                del self._pending_io[correlation_id]
         self._refresh_claimed_projection()
 
     def _refresh_claimed_projection(self) -> None:

@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 from uuid import uuid4
 from dataclasses import replace
 from mobe.core.domain.messaging.alarm import (
@@ -33,6 +34,9 @@ from ..internal import (
     _PendingDispatch,
 )
 
+_LOG = logging.getLogger(__name__)
+
+
 class DeliveryCustodyRetryMixin:
     def _reassociate_io_completion(
         self,
@@ -43,8 +47,13 @@ class DeliveryCustodyRetryMixin:
             return False
         completion_kind = command.request.completion_kind
         if completion_kind not in _REASSOCIATED_KINDS:
-            self._reject_stale(command.correlation_id)
-            return False
+            _LOG.error("inbox.completion.unknown_kind correlationId=%s kind=%s generation=%s",
+                       command.correlation_id, completion_kind, command.completion.generation)
+            return True
+        pending = self._pending_io.get(command.correlation_id)
+        if pending is not None and pending.request.receipt_token != command.request.receipt_token:
+            self._warn_retired_completion(command.completion, completion_kind)
+            return True
         request = replace(
             command.request,
             generation=self._generation,
@@ -67,9 +76,11 @@ class DeliveryCustodyRetryMixin:
         self,
         completion: DispatchIoCompleted | DispatchIoFailed,
         state: CompletionReceiptState,
+        *,
+        generation: int,
     ) -> None:
         if completion.receipt_token:
-            self._receipts.acknowledge(completion.receipt_token, state)
+            self._receipts.acknowledge(completion.receipt_token, state, generation=generation)
     def _claim_retry(self, command: RetryDueCommand) -> None:
         if command.correlation_id in self._pending_io:
             self._reject_correlation(command.correlation_id)
@@ -261,8 +272,8 @@ class DeliveryCustodyRetryMixin:
         )
     def _complete_dispatch(self, event: DispatchIoCompleted) -> bool:
         pending = self._pop_current_completion(event)
-        if pending is None:
-            return False
+        if isinstance(pending, CompletionReceiptState):
+            return pending is CompletionReceiptState.SETTLED
         if pending.completion_kind == "alarm":
             outcome = event.outcomes[0] if event.outcomes else None
             if (
@@ -369,8 +380,8 @@ class DeliveryCustodyRetryMixin:
         return True
     def _fail_dispatch(self, event: DispatchIoFailed) -> bool:
         pending = self._pop_current_completion(event)
-        if pending is None:
-            return False
+        if isinstance(pending, CompletionReceiptState):
+            return pending is CompletionReceiptState.SETTLED
         self._publish(event)
         if pending.completion_kind == "alarm":
             return True
@@ -478,19 +489,30 @@ class DeliveryCustodyRetryMixin:
                         "WHERE message_id = ? AND expires_at_ms > ?",
                         (due_ms, message_id, due_ms),
                     )
+    @staticmethod
+    def _warn_retired_completion(event: DispatchIoCompleted | DispatchIoFailed, kind: str) -> None:
+        _LOG.warning("inbox.completion.retired correlationId=%s kind=%s generation=%s",
+                     event.correlation_id, kind, event.generation)
+
     def _pop_current_completion(
         self,
         event: DispatchIoCompleted | DispatchIoFailed,
-    ) -> _PendingDispatch | None:
+    ) -> _PendingDispatch | CompletionReceiptState:
         pending = (
             self._pending_io[event.correlation_id]
             if event.correlation_id in self._pending_io
             else None
         )
+        if event.generation == self._generation and (
+            pending is None or (event.receipt_token and pending.request.receipt_token != event.receipt_token)
+        ):
+            self._warn_retired_completion(event, event.completion_kind or type(event).__name__)
+            return CompletionReceiptState.SETTLED
         if (
             pending is None
             or pending.request.generation != event.generation
             or pending.request.version != event.version
+            or pending.request.receipt_token != event.receipt_token
         ):
             self._publish(
                 PortCommandRejected(
@@ -502,7 +524,7 @@ class DeliveryCustodyRetryMixin:
                     detail="dispatch completion did not match an active claim",
                 )
             )
-            return None
+            return CompletionReceiptState.RETRY
         self._pending_io.pop(event.correlation_id)
         self._refresh_claimed_projection()
         return pending

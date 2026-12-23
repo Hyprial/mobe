@@ -128,26 +128,60 @@ def test_link_notice_without_restart_writes_no_rows_and_logs_once(tmp_path: Path
         _shut(coordinator, transport)
 
 
-def _source_completion_kinds() -> set[str]:
-    import ast
-    import mobe.core.domain.messaging.inbox.actor as actor
+@pytest.mark.parametrize("failed", [False, True], ids=["completed", "failed"])
+@pytest.mark.parametrize(
+    ("io_kind", "completion_kind"),
+    [("delivery", "submit"), ("delivery", "retry"), ("delivery", "custody_retry"),
+     ("progress", "progress"), ("alarm", "alarm"), ("alarm", "explicit_alarm"),
+     ("notice", "expiry_notice"), ("notice", "link_unknown_notice")],
+)
+def test_every_sent_completion_kind_is_settled_after_a_restart(tmp_path, monkeypatch, failed, io_kind, completion_kind):
+    from dataclasses import replace
 
-    kinds: set[str] = set()
-    for path in Path(actor.__file__).parent.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.keyword) and node.arg == "completion_kind" and isinstance(node.value, ast.Constant):
-                kinds.add(node.value.value)
-            if isinstance(node, ast.arguments):
-                for arg, default in zip(node.kwonlyargs, node.kw_defaults):
-                    if arg.arg == "completion_kind" and isinstance(default, ast.Constant):
-                        kinds.add(default.value)
-    return kinds
+    from mobe.core.domain.messaging.alarm import Alarm
+    from mobe.core.domain.messaging.inbox.actor.custody import DeliveryCustody
+    from mobe.core.domain.messaging.inbox.actor.events import (
+        DispatchIoCompleted, DispatchIoFailed, DispatchIoKind, DispatchIoRequested, DispatchOutcome, DispatchOutcomeKind,
+    )
 
+    transport, logger = _NoticeTransport(), _Logger()
+    coordinator, events = _coordinator(tmp_path, transport, logger)
+    entered = threading.Event()
+    request_io = DeliveryCustody._request_io
 
-def test_every_sent_completion_kind_is_settled_after_a_restart() -> None:
-    from mobe.core.domain.messaging.inbox.actor.internal import _REASSOCIATED_KINDS
+    def stage(handler, request, **_options):
+        message = request.items[0].message
+        alarm = Alarm("alarm", message.message_id, message.conversation_id, message.sender, message.recipient, "expired", "agent")
+        request_io(handler, replace(request, kind=DispatchIoKind(io_kind), alarm=alarm if io_kind == "alarm" else None), completion_kind=completion_kind)
 
-    kinds = _source_completion_kinds()
-    assert {"submit", "link_unknown_notice", "expiry_notice", "retry", "custody_retry"} <= kinds
-    superseded_delivery_retries = {"retry", "custody_retry"}
-    assert kinds - _REASSOCIATED_KINDS - superseded_delivery_retries == set()
+    def execute(request):
+        entered.set()
+        assert transport.release.wait(2.0)
+        if failed:
+            raise SystemExit("dispatch failed")
+        return DispatchIoCompleted(
+            request.correlation_id, request.generation, request.version,
+            (DispatchOutcome(request.items[0].message.message_id, DispatchOutcomeKind.DELIVERED, recipient_online=True),),
+            20, request.receipt_token,
+        )
+
+    monkeypatch.setattr(DeliveryCustody, "_request_io", stage)
+    monkeypatch.setattr(coordinator._io_worker, "_execute", execute)
+    try:
+        assert coordinator.submit(ReceiveMessageCommand("refuse", _refused("original", 0))) is PortAdmission.ACCEPTED
+        assert entered.wait(1.0)
+        request = next(event for event in events.snapshot() if isinstance(event, DispatchIoRequested))
+        _restart(coordinator)
+        transport.release.set()
+        assert coordinator.drain(1.0).complete
+        results = [event for event in events.snapshot() if isinstance(event, (DispatchIoCompleted, DispatchIoFailed))]
+        [result] = results
+        if completion_kind in {"retry", "custody_retry"}:
+            assert isinstance(result, DispatchIoFailed)
+            assert result.code == "COMPLETION_DURABLY_HANDED_OFF"
+        else:
+            assert isinstance(result, DispatchIoFailed if failed else DispatchIoCompleted)
+            assert result.receipt_token == request.receipt_token
+            assert result.generation == 2
+    finally:
+        _shut(coordinator, transport)
