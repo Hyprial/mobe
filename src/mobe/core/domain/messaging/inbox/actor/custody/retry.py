@@ -32,6 +32,7 @@ from ..internal import (
     _NOTICE_LOG_EVENTS,
     _REASSOCIATED_KINDS,
     _PendingDispatch,
+    _SubmissionReceiptConflict,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -50,10 +51,6 @@ class DeliveryCustodyRetryMixin:
             _LOG.error("inbox.completion.unknown_kind correlationId=%s kind=%s generation=%s",
                        command.correlation_id, completion_kind, command.completion.generation)
             return True
-        pending = self._pending_io.get(command.correlation_id)
-        if pending is not None and pending.request.receipt_token != command.request.receipt_token:
-            self._warn_retired_completion(command.completion, completion_kind)
-            return True
         request = replace(
             command.request,
             generation=self._generation,
@@ -69,9 +66,18 @@ class DeliveryCustodyRetryMixin:
             completion_kind=completion_kind,
         )
         self._refresh_claimed_projection()
-        if isinstance(completion, DispatchIoCompleted):
-            return self._complete_dispatch(completion)
-        return self._fail_dispatch(completion)
+        try:
+            if isinstance(completion, DispatchIoCompleted):
+                return self._complete_dispatch(completion)
+            return self._fail_dispatch(completion)
+        except _SubmissionReceiptConflict as error:
+            self._pending_io.pop(command.correlation_id, None)
+            self._refresh_claimed_projection()
+            _LOG.error(
+                "inbox.completion.receipt_conflict correlationId=%s kind=%s generation=%s: %s",
+                command.correlation_id, completion_kind, self._generation, error,
+            )
+            return True
     def _acknowledge_completion(
         self,
         completion: DispatchIoCompleted | DispatchIoFailed,

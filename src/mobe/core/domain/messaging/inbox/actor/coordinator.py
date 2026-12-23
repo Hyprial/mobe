@@ -12,6 +12,12 @@
 #   engine generation.
 # - stopping (ABI v1 5.4) is terminal for the port: a stopping actor never
 #   accepts again, so CLOSED in that state latches the port closed.
+# - An abrupt error leaving _on_io_completion's tell() (2026-12-23): the
+#   completion claim returns to RETRY for its own generation before the error
+#   propagates, so the lane thread offers the result again instead of
+#   looping on a claim nobody will settle.  A copy that was queued after all
+#   is ended by the actor's same-generation rule.  Ordinary exceptions keep
+#   the OVERLOADED retry.
 from __future__ import annotations
 import logging
 import threading
@@ -404,6 +410,13 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 admission = self._cell.tell(command)
             except Exception:
                 admission = AdmissionResult.OVERLOADED
+            except BaseException:
+                self._receipts.acknowledge(
+                    event.receipt_token,
+                    CompletionReceiptState.RETRY,
+                    generation=generation,
+                )
+                raise
             if admission is not AdmissionResult.ACCEPTED:
                 self._receipts.acknowledge(
                     event.receipt_token,

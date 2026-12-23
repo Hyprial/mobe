@@ -117,6 +117,23 @@ class DeliveryIoWorker:
             self._release_ready()
             return True
 
+    def holds_submit(self, correlation_id: str) -> bool:
+        """Whether a submit request with this correlation is still owned here.
+
+        Ownership spans the queue, the lane and a result the actor has not
+        accepted yet.  The caller is the actor, so this only reads.
+        """
+
+        with self._condition:
+            return any(
+                request.completion_kind == "submit"
+                for request in (
+                    *self._waiting,
+                    *(released.request for released in self._released.values()),
+                )
+                if request.correlation_id == correlation_id
+            )
+
     def drain(self, timeout: float) -> bool:
         """Refuse new work and wait for the rest; the lane outlives a timeout.
 

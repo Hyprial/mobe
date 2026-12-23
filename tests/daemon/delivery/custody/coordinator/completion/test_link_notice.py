@@ -129,6 +129,45 @@ def test_link_notice_without_restart_writes_no_rows_and_logs_once(tmp_path: Path
         _shut(coordinator, transport)
 
 
+def _produce_completion_kind(coordinator, completion_kind):
+    from dataclasses import replace
+
+    from mobe.core.domain.messaging.alarm import Alarm
+    from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS
+    from mobe.core.domain.messaging.inbox.authority.facade import DeliveryCustodyFacade
+    from mobe.core.domain.messaging.inbox.contracts.ports import (
+        AcceptCustodyCommand, EmitAlarmCommand, PruneInboxCommand, RetryCustodyCommand, RetryDueCommand, SubmitProgressCommand,
+    )
+    from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent
+
+    facade = DeliveryCustodyFacade(coordinator, coordinator._database)
+    message = _message("source")
+    if completion_kind == "submit":
+        command = SubmitMessageCommand("producer", message, now_ms=10)
+    elif completion_kind in {"retry", "alarm"}:
+        if completion_kind == "alarm":
+            message = replace(message, expires_at_ms=11)
+        assert facade.submit(message, now_ms=10, defer_direct=True).queued
+        command = RetryDueCommand("producer", coordinator.generation, coordinator.version, 11)
+    elif completion_kind == "custody_retry":
+        assert coordinator.submit(AcceptCustodyCommand("seed", message, mailbox_node="node-a", now_ms=10)) is PortAdmission.ACCEPTED
+        _wait_until(lambda: coordinator.read_counts().custody_count == 1)
+        command = RetryCustodyCommand("producer", coordinator.generation, coordinator.version, 11)
+    elif completion_kind == "progress":
+        progress = ProgressEvent("source", "c1", message.sender, "codex", "running", 1, 10, "working")
+        command = SubmitProgressCommand("producer", progress, message.recipient)
+    elif completion_kind == "explicit_alarm":
+        alarm = Alarm("producer", message.message_id, message.conversation_id, message.sender, message.recipient, "expired", "agent")
+        command = EmitAlarmCommand("producer", alarm, terminal=False)
+    elif completion_kind == "expiry_notice":
+        assert facade.receive(replace(message, recipient="agent:owner:node-b:carol"), now_ms=0).acknowledged
+        command = PruneInboxCommand("producer", coordinator.generation, coordinator.version, DEFAULT_HOLD_TTL_MS)
+    else:
+        assert completion_kind == "link_unknown_notice"
+        command = ReceiveMessageCommand("producer", _refused("source", 0))
+    assert coordinator.submit(command) is PortAdmission.ACCEPTED
+
+
 @pytest.mark.parametrize("failed", [False, True], ids=["completed", "failed"])
 @pytest.mark.parametrize(
     ("io_kind", "completion_kind"),
@@ -137,41 +176,45 @@ def test_link_notice_without_restart_writes_no_rows_and_logs_once(tmp_path: Path
      ("notice", "expiry_notice"), ("notice", "link_unknown_notice")],
 )
 def test_every_sent_completion_kind_is_settled_after_a_restart(tmp_path, monkeypatch, failed, io_kind, completion_kind):
-    from dataclasses import replace
-
-    from mobe.core.domain.messaging.alarm import Alarm
+    from mobe.core.domain.messaging.inbox.actor.coordinator import _RETRY_KINDS
     from mobe.core.domain.messaging.inbox.actor.custody import DeliveryCustody
     from mobe.core.domain.messaging.inbox.actor.events import (
-        DispatchIoCompleted, DispatchIoFailed, DispatchIoKind, DispatchIoRequested, DispatchOutcome, DispatchOutcomeKind,
+        DispatchIoCompleted, DispatchIoFailed, DispatchIoRequested, DispatchOutcome, DispatchOutcomeKind,
     )
+    from mobe.core.domain.messaging.inbox.actor.internal import _REASSOCIATED_KINDS
 
     transport, logger = _NoticeTransport(), _Logger()
     coordinator, events = _coordinator(tmp_path, transport, logger)
     entered = threading.Event()
     request_io = DeliveryCustody._request_io
+    produced = []
 
-    def stage(handler, request, **_options):
-        message = request.items[0].message
-        alarm = Alarm("alarm", message.message_id, message.conversation_id, message.sender, message.recipient, "expired", "agent")
-        request_io(handler, replace(request, kind=DispatchIoKind(io_kind), alarm=alarm if io_kind == "alarm" else None), completion_kind=completion_kind)
+    def record_producer(handler, request, *, completion_kind, **options):
+        produced.append((request.kind, completion_kind))
+        request_io(handler, request, completion_kind=completion_kind, **options)
 
     def execute(request):
         entered.set()
         assert transport.release.wait(2.0)
         if failed:
             raise SystemExit("dispatch failed")
+        message_id = request.alarm.message_id if request.alarm else request.items[0].message.message_id
         return DispatchIoCompleted(
             request.correlation_id, request.generation, request.version,
-            (DispatchOutcome(request.items[0].message.message_id, DispatchOutcomeKind.DELIVERED, recipient_online=True),),
+            (DispatchOutcome(message_id, DispatchOutcomeKind.DELIVERED, recipient_online=True),),
             20, request.receipt_token,
         )
 
-    monkeypatch.setattr(DeliveryCustody, "_request_io", stage)
+    monkeypatch.setattr(DeliveryCustody, "_request_io", record_producer)
     monkeypatch.setattr(coordinator._io_worker, "_execute", execute)
     try:
-        assert coordinator.submit(ReceiveMessageCommand("refuse", _refused("original", 0))) is PortAdmission.ACCEPTED
+        _produce_completion_kind(coordinator, completion_kind)
         assert entered.wait(1.0)
+        [(actual_io_kind, actual_completion_kind)] = produced
+        assert actual_completion_kind in _REASSOCIATED_KINDS | _RETRY_KINDS
+        assert (actual_io_kind, actual_completion_kind) == (io_kind, completion_kind)
         request = next(event for event in events.snapshot() if isinstance(event, DispatchIoRequested))
+        assert request.completion_kind == actual_completion_kind
         _restart(coordinator)
         transport.release.set()
         assert coordinator.drain(1.0).complete

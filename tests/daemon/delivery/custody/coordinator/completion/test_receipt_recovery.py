@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections import Counter
+from contextlib import closing
 from dataclasses import replace
 from threading import Event, Thread
 
@@ -16,8 +19,10 @@ from mobe.core.domain.messaging.inbox.actor.events import (
     DispatchIoRequested,
     ReassociateIoCompletion,
 )
+from mobe.core.domain.messaging.inbox.actor.errors import InboxAuthorityUnavailable
 from mobe.core.domain.messaging.inbox.authority.facade import DeliveryCustodyFacade, InboxAuthorityTimeout
 from mobe.core.domain.messaging.inbox.contracts.ports import ReceiveMessageCommand, SubmissionCompleted, SubmitMessageCommand
+from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
 from mobe.core.engine import ActorState, AdmissionResult
 from mobe.kernel import ActorCell, PortAdmission
 
@@ -114,8 +119,11 @@ def test_settled_receipt_survives_pressure_until_worker_reads(bench, monkeypatch
 
 
 @pytest.mark.parametrize("kind", ["notice", "submit"])
-@pytest.mark.parametrize("queued", [False, True], ids=["before-enqueue", "after-settlement"])
-def test_tell_exception_releases_claim_without_reapplying(bench, kind, queued):
+@pytest.mark.parametrize(
+    ("queued", "failure"), [(False, RuntimeError), (False, SystemExit), (True, RuntimeError)],
+    ids=["before-enqueue", "abrupt-before-enqueue", "after-settlement"],
+)
+def test_tell_exception_releases_claim_without_reapplying(bench, kind, queued, failure):
     attempted = []
 
     def raise_once(cell, command):
@@ -127,7 +135,7 @@ def test_tell_exception_releases_claim_without_reapplying(bench, kind, queued):
             if queued:
                 assert ActorCell.tell(cell, command) is AdmissionResult.ACCEPTED
                 _wait_until(lambda: bench.receipts.is_settled(completion.receipt_token))
-            raise RuntimeError("completion admission failed")
+            raise failure("completion admission failed")
         return None
 
     bench.host.intercept_tell(raise_once)
@@ -173,20 +181,156 @@ def test_four_replies_reused_across_restart_release_the_lane(bench):
         caller.join(1.0)
     assert len(results) == 4 and all(isinstance(result, InboxAuthorityTimeout) for result in results)
     results.clear()
-    second = submit_all(2.0)
-    _wait_until(lambda: bench.worker._pending == 8)
-    bench.transport.release.set()
+    second = submit_all(1.0)
     for caller in second:
-        caller.join(2.0)
-    assert len(results) == 4 and all(result.accepted for result in results)
+        caller.join(1.0)
+    assert len(results) == 4 and all(
+        isinstance(result, InboxAuthorityUnavailable) and "CORRELATION_IN_FLIGHT" in str(result)
+        for result in results
+    )
+    assert bench.worker._pending == 4
+    bench.transport.release.set()
+    _wait_until(lambda: bench.worker._pending == 0)
+    assert Counter(bench.applied("submit")) == {message.message_id: 1 for message in messages}
+    facade = DeliveryCustodyFacade(bench.coordinator, bench.path, timeout=1.0)
+    assert all(not facade.submit(message).queued for message in messages)
     assert bench.coordinator.submit(SubmitMessageCommand("free", _message("free"))) is PortAdmission.ACCEPTED
     assert bench.coordinator.drain(1.0).complete
     assert bench.coordinator.read_counts().outbox_count == 0
-    assert Counter(bench.transport.deliveries) == {**{message.message_id: 2 for message in messages}, "free": 1}
-    assert Counter(bench.applied("submit")) == {**{message.message_id: 1 for message in messages}, "free": 1}
-    requests = bench.requests()
-    applied = {event.receipt_token for event in bench.events.snapshot() if isinstance(event, DispatchIoCompleted)}
-    assert {request.receipt_token for request in requests if request.generation == 2} == applied
+    assert Counter(bench.transport.deliveries) == {**{message.message_id: 1 for message in messages}, "free": 1}
+
+
+class _ReplyClient:
+    def __init__(self, first_delivered):
+        self.entered = Event()
+        self.release = Event()
+        self.calls = []
+        self.first_delivered = first_delivered
+
+    def reply_online(self, adapter):
+        return True
+
+    def deliver_reply(self, adapter, delivery):
+        self.calls.append(delivery.text)
+        if len(self.calls) > 1:
+            return True
+        self.entered.set()
+        assert self.release.wait(2.0)
+        return self.first_delivered
+
+
+@pytest.mark.parametrize("first_delivered", [True, False], ids=["delivered", "queued"])
+@pytest.mark.parametrize("changed", [False, True], ids=["same-text", "changed-text"])
+@pytest.mark.parametrize("restarts", [1, 2], ids=["one-restart", "two-restarts"])
+def test_first_reply_result_owns_settlement(tmp_path, first_delivered, changed, restarts):
+    now = time.time_ns() // 1_000_000
+    database = tmp_path / "inbox.sqlite3"
+    client, events, delivery, host = _ReplyClient(first_delivered), _Events(), _Transport(), _actor_host()
+    transport = LarkReplyBridgeTransport(delivery, client)
+    coordinator = DeliveryCustodyCoordinator(database, transport, events, actor_host=host, io_capacity=1)
+    facade = DeliveryCustodyFacade(coordinator, database, timeout=2.0)
+    reply = replace(
+        _message("lark-reply"), created_at_ms=now, sender="agent:e2e:node:squire",
+        recipient="adapter:lark:e2e", intent="reply", idempotency_key="reply:om-inbound",
+    )
+    original = replace(_message("om-inbound"), created_at_ms=now, sender=reply.recipient, recipient=reply.sender, intent="request")
+    retry = replace(reply, payload=b'{"message":"changed"}') if changed else reply
+    first = []
+
+    def submit_reply(authority, message, results):
+        try:
+            results.append(authority.submit(message, now_ms=now))
+        except Exception as error:
+            results.append(error)
+
+    def read_outbox():
+        with closing(sqlite3.connect(database)) as database_connection:
+            return database_connection.execute("SELECT message_id, attempts, next_attempt_ms, expires_at_ms FROM outbox").fetchall()
+
+    caller_a = Thread(target=submit_reply, args=(DeliveryCustodyFacade(coordinator, database, timeout=0.1), reply, first))
+    try:
+        assert facade.receive(original, now_ms=now).acknowledged
+        caller_a.start()
+        assert client.entered.wait(1.0)
+        for _ in range(restarts):
+            _restart(coordinator)
+        caller_a.join(1.0)
+        assert len(first) == 1 and isinstance(first[0], InboxAuthorityTimeout)
+        assert coordinator.submit(SubmitMessageCommand("free", _message("free"))) is PortAdmission.ACCEPTED
+        assert delivery.entered.acquire(timeout=1.0)
+        assert coordinator._io_worker._pending == 2
+        with pytest.raises(InboxAuthorityUnavailable, match="CORRELATION_IN_FLIGHT"):
+            facade.submit(retry, now_ms=now)
+        assert coordinator._io_worker._pending == 2
+        assert facade.reply_submission_result(reply.message_id) is None
+        assert not client.release.is_set()
+        client.release.set()
+        delivery.release.set()
+        _wait_until(lambda: coordinator._io_worker._pending == 0)
+        assert coordinator.generation == restarts + 1
+        receipt = facade.reply_submission_result(reply.message_id)
+        assert receipt is not None and receipt.accepted and receipt.queued is (not first_delivered)
+        assert facade.submit(reply, now_ms=now).queued is (not first_delivered)
+        assert client.calls == ["hello"]
+        rows = read_outbox()
+        if first_delivered:
+            assert rows == []
+        else:
+            [(message_id, attempts, due, expires)] = rows
+            assert message_id == reply.message_id and attempts == 1 and due < expires
+            assert not coordinator.read_claimed_message_ids()
+            [retried] = facade.retry_due(now_ms=due)
+            assert retried.accepted and not retried.queued
+            assert client.calls == ["hello", "hello"]
+            assert read_outbox() == []
+        assert facade.submit(reply, now_ms=now).queued is False
+        if changed:
+            with pytest.raises(InboxAuthorityUnavailable, match="SUBMISSION_RECEIPT_CONFLICT"):
+                facade.submit(retry, now_ms=now)
+        assert len(client.calls) == (1 if first_delivered else 2)
+        assert coordinator.drain(1.0).complete
+        assert coordinator._io_worker._pending == 0
+        assert coordinator.read_counts().outbox_count == 0
+        assert delivery.deliveries == ["free"]
+        assert any(isinstance(event, SubmissionCompleted) and event.correlation_id == "free" for event in events.snapshot())
+    finally:
+        client.release.set()
+        delivery.release.set()
+        if caller_a.ident is not None:
+            caller_a.join(2.0)
+        if not coordinator.drain(1.0).complete:
+            assert host._host.shutdown(1.0)
+            handler = coordinator._active_handler
+            assert handler is not None
+            handler.close_storage()
+
+
+def test_reassociated_submission_conflict_settles_without_restart(bench, caplog):
+    bench.submit("submit", 0)
+    request, = bench.requests()
+    _restart(bench.coordinator)
+    with closing(sqlite3.connect(bench.path)) as connection, connection:
+        connection.execute(
+            """INSERT INTO actor_submission_receipts
+            (correlation_id, command_digest, message_id, accepted, queued, recorded_at_ms)
+            VALUES (?, ?, ?, 1, 0, 10)""",
+            (request.correlation_id, "different-command", request.items[0].message.message_id),
+        )
+    bench.transport.release.set()
+    assert bench.coordinator.drain(1.0).complete
+    assert bench.coordinator.generation == 2
+    assert bench.transport.deliveries == ["m0"]
+    assert bench.applied("submit") == []
+    assert bench.receipts.is_settled(request.receipt_token)
+    conflict_lines = [
+        record for record in caplog.records
+        if record.levelname == "ERROR" and request.correlation_id in record.message and "receipt_conflict" in record.message
+    ]
+    assert len(conflict_lines) == 1
+    assert f"generation={bench.coordinator.generation}" in conflict_lines[0].message
+    with closing(sqlite3.connect(bench.path)) as connection:
+        assert connection.execute("SELECT command_digest, queued FROM actor_submission_receipts").fetchall() == [("different-command", 0)]
+        assert connection.execute("SELECT message_id FROM outbox").fetchall() == [("m0",)]
 
 
 @pytest.mark.parametrize("kind", [DispatchIoKind.NOTICE, DispatchIoKind.DELIVERY])
@@ -239,7 +383,7 @@ def test_same_generation_completion_with_no_pending_claim_settles(bench, caplog,
 
 
 @pytest.mark.parametrize("handoff", [False, True], ids=["reassociation", "durable-handoff"])
-def test_older_notice_token_leaves_newer_pending(bench, monkeypatch, handoff):
+def test_older_notice_reassociates_and_handoff_preserves_newer_claim(bench, monkeypatch, handoff):
     from mobe.core.domain.messaging.inbox.actor.custody import DeliveryCustody
 
     request_io = DeliveryCustody._request_io
@@ -259,8 +403,10 @@ def test_older_notice_token_leaves_newer_pending(bench, monkeypatch, handoff):
         assert bench.coordinator._handoffs.record(old.correlation_id, old.receipt_token)
     bench.transport.release.set()
     assert bench.coordinator.drain(1.0).complete
-    assert bench.applied("notice") == ["m1"]
-    assert [event.receipt_token for event in bench.events.snapshot() if isinstance(event, DispatchIoCompleted)] == [new.receipt_token]
+    assert bench.applied("notice") == (["m1"] if handoff else ["m0"])
+    assert [event.receipt_token for event in bench.events.snapshot() if isinstance(event, DispatchIoCompleted)] == [
+        new.receipt_token if handoff else old.receipt_token
+    ]
 
 
 def test_old_token_does_not_consume_a_same_generation_request(bench, caplog):
