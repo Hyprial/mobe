@@ -254,7 +254,7 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal
     coordinator.configure_selection('first', 0, 1, config)
     connector, _ = rig.boot('codex', context)
     app = connector.app
-    app.agents = SimpleNamespace(require=lambda _: agent, get=lambda _: agent)
+    app.agents = SimpleNamespace(require=lambda _: agent, get=lambda _: agent, find_destroy_plan=lambda _: None)
     app._cell_runtime = cell_app._cell_runtime
     app._logger = SimpleNamespace(bind=lambda **fields: fields)
     app._agent_runtime_launch_custody = lambda _: nullcontext()

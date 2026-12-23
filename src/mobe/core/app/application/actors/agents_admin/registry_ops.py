@@ -607,10 +607,9 @@ class _AgentRegistryOpsMixin:
             hints = self._agent_session_domains.agent.read_activity_hints(agent.actor).to_payload()
             return self.agent_status_json(agent, activity_hints=hints)
         row = replace(agent, cwd=None, config=None, model=None, capabilities={}, harness_args={}).to_json()
-        row["provider"] = None
         row.pop("entityToken")
         return {**row, **self._agent_liveness.snapshot(agent.uri), **self._cell_run_state_field(agent.uri),
-                "status": "deleting", "main": agent.is_main, "activityHints": {
+                "status": "deleting", "provider": None, "main": agent.is_main, "activityHints": {
                     "createdAtMs": agent.created_at_ms, "hasLastSessionId": bool(agent.last_session_id),
                     "agentHomeMtimeMs": None,
                 }}
