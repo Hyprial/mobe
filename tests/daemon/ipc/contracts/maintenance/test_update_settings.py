@@ -36,7 +36,7 @@ def app_for(home):
         schedule=((3, 17), (15, 17)),
         settings=updates.UpdateSettings(home),
         status=lambda: {
-            "running": True, "active": False, "pending": False, "nextRunAt": None,
+            "running": True, "active": False, "pending": False, "nextRunAt": None, "retryAt": None,
             "lastTriggeredAt": None, "lastTrigger": None, "lastExitCode": None,
             "autoUpgradeEnabled": None, "lastSkipReason": None, "lastRun": None,
         },

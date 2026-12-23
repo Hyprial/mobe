@@ -53,6 +53,7 @@ def test_create_invite_join_write_and_leave_run_as_before(state_peers: StatePeer
 
     owner.fs.write_text(space_id, "before.md", "written before any invite")
     owner.fs.invite(space_id, member.author, "rw")
+    owner.sync(space_id)
     assert member.fs.join(space_id).space_id == space_id
 
     member.fs.mkdir(space_id, "notes")
@@ -86,6 +87,7 @@ def test_a_stranger_is_still_refused_at_join_without_an_installed_description(
     stranger = state_peers.add("node-stranger", "user:stranger")
     space_id = owner.fs.create_space("team").space_id
     owner.fs.write_text(space_id, "shared.md", "owner")
+    owner.sync(space_id)
 
     _raises_not_a_member(lambda: stranger.fs.join(space_id))
     assert space_id not in {info.space_id for info in stranger.fs.spaces()}
@@ -99,6 +101,7 @@ def test_a_read_only_member_is_still_refused_at_write_without_an_installed_descr
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, reader.author, "ro")
     owner.fs.write_text(space_id, "shared.md", "owner")
+    owner.sync(space_id)
 
     assert reader.fs.join(space_id).space_id == space_id
     eventually(lambda: _assert(text(reader.fs, space_id, "shared.md") == "owner"))

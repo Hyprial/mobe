@@ -27,7 +27,7 @@ def app(tmp_path):
             "installKind": "developer-local", "track": None, "supportedTracks": [], "autoUpgradeEnabled": False,
         }),
         status=lambda: {
-        'running': False, 'active': False, 'pending': False, 'nextRunAt': None,
+        'running': False, 'active': False, 'pending': False, 'nextRunAt': None, 'retryAt': None,
         'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
         'autoUpgradeEnabled': None, 'lastSkipReason': None, 'lastRun': None,
     })

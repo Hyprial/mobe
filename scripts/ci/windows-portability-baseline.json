@@ -91,7 +91,7 @@
         "removal": "0.5.5.4"
       },
       "W012": {
-        "count": 2,
+        "count": 1,
         "reason": "debt-0.5.5.4: kernel harden_private_path / private_metadata_violation; keyring",
         "removal": "0.5.5.4"
       },

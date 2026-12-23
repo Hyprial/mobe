@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
+import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from mobe.cli.output import CliResult
 from mobe.kernel import ipc_errors
@@ -246,6 +248,9 @@ def _perform_upgrade(
     if kind != updates.INSTALL_KIND_SCRIPT:
         return _developer_install_skip(kind, updates.DEVELOPER_UPGRADE_HINTS[kind])
     services.require_initialized_mobe_home()
+    prefix = Path(sys.prefix)
+    if prefix.name == "mobe":
+        updates.staging.prune_staging(prefix.parent)
     uv, wheel, resolved = _resolve_channel_target(installation, receipt)
     decision = updates.channel_decision(installation, receipt, wheel)
     if decision == updates.DECISION_DOWNGRADE and not allow_downgrade:
