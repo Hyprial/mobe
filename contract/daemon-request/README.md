@@ -131,12 +131,21 @@ and `agent.org.add` take `{name, org}`, where `org` is a display name or a
 shared by several organizations returns `INVALID_ARGUMENT` with the candidate
 space IDs. Clients with a selected organization should send its `spaceId`.
 
-These requests require the local owner on the device where the Agent runs. An
-unknown Agent returns `AGENT_NOT_FOUND`. A known Agent on another device of the
-same owner returns `AGENT_NOT_ON_THIS_DEVICE`. When exactly one device matches,
-`data.deviceId` and the message identify that device. The locally available
-organization directory supplies device IDs and has no device display name field.
-Several matching devices produce a generic message with no error data.
+These requests act only on an Agent in this device's registry and require a
+local operator: any local process of the same system user, including an Agent
+session ([d-agent-acts-as-user](../../docs/reference/decisions.md#d-agent-acts-as-user)).
+Other origins return `LOCAL_OPERATOR_REQUIRED`.
+
+The registry alone decides whether the Agent is local. For an Agent that is not
+in it, the daemon looks for a hint in the organization lists visible on this
+device. If they show the Agent on another device of the same owner, the request
+returns `AGENT_NOT_ON_THIS_DEVICE`, otherwise `AGENT_NOT_FOUND`. The hint is
+best effort: an Agent that was removed from every shared list, or belongs to no
+shared organization, returns `AGENT_NOT_FOUND` although it exists elsewhere.
+When exactly one device matches, `data.deviceId` and the message identify it.
+Several matching devices produce a generic message with no error data. The lists
+carry no device display name.
+
 A mutation without active membership returns `ORG_SPACE_NOT_JOINED`. Unreadable
 or unadopted transfer settings return `SERVICE_UNAVAILABLE` with `data.retryable`
 set to `true`. Success confirms local persistence. Publication happens
