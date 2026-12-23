@@ -9,6 +9,7 @@ changes only the attributed module.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from getpass import getpass
 import sys
 from types import SimpleNamespace
@@ -301,14 +302,25 @@ def org_repair(
     """Preview incomplete org creations, or resume them with --apply."""
     services = get_services()
 
-    def operation() -> JsonObject:
+    def render(data: Mapping[str, Any]) -> str:
+        output = render_generic(data)
+        candidates = data.get("candidates")
+        if isinstance(candidates, list) and any(
+            isinstance(candidate, Mapping)
+            and candidate.get("reason") in ("refused-acl-space", "acl-recovery-unavailable")
+            for candidate in candidates
+        ):
+            return f"{output}\nRepair the storage and restart the daemon before retrying."
+        return output
+
+    def operation() -> CliResult:
         params: JsonObject = {"apply": apply}
         if org is not None:
             params["org"] = _repair_org(org)
         result = services.runtime.request("org.repair", params)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.repair must return an object")
-        return {"ok": True, **result}
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 

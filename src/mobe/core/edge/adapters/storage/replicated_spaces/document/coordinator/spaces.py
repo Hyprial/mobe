@@ -85,7 +85,7 @@ from typing import Any, Callable, Mapping
 
 from pycrdt import Map
 
-from mobe.kernel import ORGFS_CONTENT_PENDING
+from mobe.kernel import ORGFS_CONTENT_PENDING, ipc_errors
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import (
     OWNER_HOME_KIND,
@@ -120,14 +120,20 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import (
     AdmissionState,
+    InvalidAdmissionRecord,
     encode_snapshot,
     load_snapshot,
     member_snapshot,
     write_refusal,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state import (
+    MIGRATION_GUIDE, MemoryBacking, MemoryStateStore, StateStore, UndecodableUpdate,
+)
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+
+
+_LEGACY_LAYOUT_REASONS = ("legacy-journal", "legacy-tree-checkpoint")
 
 
 def timestamp() -> str:
@@ -284,6 +290,16 @@ class StateSpaces:
                 if space_id not in self._joining and (member := space.members.get(author)) is not None
             )
 
+    def has_refused_space(self, space_id: str | None = None) -> bool:
+        with self._lock:
+            if space_id is not None:
+                return space_id in self._refused_spaces
+            return any(
+                code != ipc_errors.ORGFS_LAYOUT_UNSUPPORTED
+                or details.get("reason") not in _LEGACY_LAYOUT_REASONS
+                for code, details in self._refused_spaces.values()
+            )
+
     def _space(self, space_id: str) -> _Space:
         with self._lock:
             space = self._spaces.get(space_id)
@@ -294,6 +310,12 @@ class StateSpaces:
             raise OrgFsError(refused[0], dict(refused[1]))
         raise OrgFsError("unknown-space", {"spaceId": space_id})
 
+    def _raise_space_refusal(self, space_id: str, *, code: str | None = None) -> None:
+        with self._lock:
+            refused = self._refused_spaces.get(space_id)
+        if refused is not None and (code is None or refused[0] == code):
+            raise OrgFsError(refused[0], dict(refused[1]))
+
     def _existing_space(self, space_id: str) -> _Space | None:
         with self._lock:
             return self._spaces.get(space_id)
@@ -301,8 +323,18 @@ class StateSpaces:
     def refuse_space(self, space_id: str, code: str, details: Mapping[str, object]) -> None:
         """Answer every later lookup of ``space_id`` with ``code`` (design §2.7)."""
 
+        message = details.get("message")
+        if code == ipc_errors.ORGFS_LAYOUT_UNSUPPORTED and details.get("reason") in _LEGACY_LAYOUT_REASONS:
+            message = message or f"see {MIGRATION_GUIDE}"
+            guidance = "restart the daemon after migration"
+        else:
+            message = message or "space storage is unavailable"
+            guidance = (
+                "repair the space directory in place, or put it back, and then restart the daemon; "
+                "do not remove it unless this copy is no longer needed"
+            )
         with self._lock:
-            self._refused_spaces[space_id] = (code, dict(details))
+            self._refused_spaces[space_id] = (code, {**details, "message": f"{message}; {guidance}"})
 
     @_facade_locked
     def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo:
@@ -540,10 +572,24 @@ class StateSpaces:
                 "unavailable",
                 {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
             )
-        store = self._store_factory(space_id, False)
+        if self._before_space_load is not None:
+            self._before_space_load(space_id)
+        store = None
         try:
-            registry = DocRegistry(space_id, store, capacity=self._content_capacity)
-            registry.load_directory()
+            try:
+                store = self._store_factory(space_id, False)
+                registry = DocRegistry(space_id, store, capacity=self._content_capacity)
+                registry.load_directory()
+            except UndecodableUpdate as error:
+                raise OrgFsError(
+                    "unavailable",
+                    {"spaceId": space_id, "reason": "undecodable-update", "message": "cannot decode a stored update"},
+                ) from error
+            except InvalidAdmissionRecord as error:
+                raise OrgFsError(
+                    "unavailable",
+                    {"spaceId": space_id, "reason": "invalid-admission-record", "message": "cannot decode the local admission record"},
+                ) from error
             raw = read_space(registry.meta)
             owner = raw.get("owner")
             if not isinstance(owner, str) or not owner:
@@ -570,9 +616,10 @@ class StateSpaces:
             with self._lock:
                 self._spaces.pop(space_id, None)
                 self._registries.pop(space_id, None)
-            if self._unbind_failed_load is not None:
-                self._unbind_failed_load(space_id)
-            store.close()
+            if store is not None:
+                if self._unbind_failed_load is not None:
+                    self._unbind_failed_load(space_id)
+                store.close()
             raise
 
     def _refresh_members(self, space: _Space) -> None:

@@ -206,6 +206,28 @@ def test_serving_start_failure_in_completion_reports_real_code(make_world):
     assert str(world.state) not in json.dumps(payload)
 
 
+@pytest.mark.parametrize("json_output", [False, True])
+def test_default_organization_storage_refusal_gives_repair_guidance(make_world, json_output):
+    world = make_world(cell="ownerless", phase="bootstrap")
+    world.answers["auth.operation.get"] = [answer(
+        state="authenticated", stage="stopped", device=None,
+        failure={"code": ipc_errors.ORG_STORAGE_UNAVAILABLE, "message": "storage refused"},
+    )]
+
+    result = world.login("--no-open", json_output=json_output)
+
+    if json_output:
+        payload = _failure(world, result)
+        assert payload["code"] == ipc_errors.ORG_STORAGE_UNAVAILABLE
+        assert payload["data"]["identityCommitted"] is True
+        assert payload["data"]["nextSteps"] == ["mobe daemon restart"]
+        message = payload["error"]
+    else:
+        assert result.exit_code == 1
+        message = result.stderr
+    assert "repair the storage and restart" in message
+
+
 def test_device_step_failure_in_completion_uses_stage_neutral_sentence(make_world):
     world = make_world(cell="ownerless", phase="bootstrap")
     failure = {

@@ -105,6 +105,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state import UndecodableUpdate
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.runtime.ports import StoredWrite, StoredWrites
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
@@ -377,8 +378,13 @@ class FacadeSpaceState(StoredWrites):
 
     def _frozen_failure(self, error: BaseException) -> _SpaceStateFailure:
         details = getattr(error, "details", {})
+        kind = type(error).__name__
+        if isinstance(error, OSError) and kind not in {"FileNotFoundError", "PermissionError"}:
+            kind = "OSError"
+        elif isinstance(error, UndecodableUpdate):
+            kind = "ValueError"
         return _SpaceStateFailure(
-            type(error).__name__,
+            kind,
             str(getattr(error, "code", "internal")),
             str(error.message if isinstance(error, (OrgFsError, StoreError)) else error),
             tuple(
