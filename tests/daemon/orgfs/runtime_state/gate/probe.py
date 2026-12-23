@@ -138,6 +138,8 @@ def run_cell(peers: Peers, impl: str, kind: str, bootstrap: str) -> Cell:
     else:
         target = owner.fs.create_space(SPACE_NAMES[kind]).space_id
         owner.fs.invite(target, MEMBER, "rw")
+    owner.sync(dir_id)
+    owner.sync(target)
     cell.steps["join_directory"] = attempt(lambda: member.fs.join(dir_id))
     if joined(member, dir_id):
         cell.steps["member_writes_own_row"] = attempt(

@@ -36,7 +36,7 @@ from .receipt import InstallReceipt, read_install_receipt
 Json = dict[str, Any]
 
 
-UV_INSTALL_TIMEOUT = 300.0
+UV_INSTALL_TIMEOUT = 900.0
 
 
 UV_TOOL_DIR_PROBE_TIMEOUT = 10.0

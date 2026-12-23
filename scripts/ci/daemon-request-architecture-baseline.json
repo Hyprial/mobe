@@ -1145,12 +1145,6 @@
     {
       "kind": "file-mutation",
       "path": "src/mobe/cli/commands/common/pending_restart.py",
-      "subject": "TemporaryDirectory",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/common/pending_restart.py",
       "subject": "replace",
       "count": 1
     },

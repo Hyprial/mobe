@@ -463,7 +463,7 @@ class Cloud:
                 "GitHub issues",
                 "https://api.github.com/repos/"
                 + PUBLIC_REPO
-                + "/issues?state=all&per_page=100&page="
+                + "/issues?state=all&sort=created&direction=asc&per_page=100&page="
                 + str(page),
                 self.gh,
             )
