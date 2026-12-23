@@ -4,7 +4,7 @@
  *   chat layout capture (`captureChatLayout`), ordinary App navigation checks
  *   (`runBrowser`), and developer-tools / API-docs checks (`runDevToolsBrowser`).
  * - `runBrowser` verifies the empty recent conversation list, the Contract Mock worker chat history, and
- *   single use of the launch grant (`409 LAUNCH_GRANT_USED`).
+ *   single use of the launch grant (`403 LAUNCH_GRANT_INVALID`).
  * - `runDevToolsBrowser` observes the full browser context (covering both the
  *   main tab and the second `/docs` tab) to assert no `Authorization` header
  *   and no bearer leakage.
@@ -86,6 +86,20 @@ export const recentConversation = (page, id) => page.getByRole('navigation', { n
 
 export function isEventStreamResponse(response) {
   return (response.headers()['content-type'] ?? '').toLowerCase().startsWith('text/event-stream');
+}
+
+export async function evictGuiSession(page, origin, session) {
+  const view = { origin, 'x-mobe-view': session.view };
+  for (let tab = 0; tab < 8; tab += 1) {
+    const reply = await page.request.post(`${origin}/daemon/session`, {
+      data: {}, headers: { ...view, 'x-mobe-session-contract': '2' },
+    });
+    assert.equal(reply.status(), 200);
+  }
+  const status = await page.request.post(`${origin}/daemon/session/status`, {
+    data: {}, headers: { ...view, 'x-mobe-generation': session.generation },
+  });
+  assert.equal((await status.json()).reason, 'evicted');
 }
 
 export async function returnToForeground(page) {
@@ -236,11 +250,11 @@ export async function runBrowser(handoffPath, launchUrl, origin, secrets = [], d
     assert.deepEqual(errors, []);
     const repeat = await fetch(`${origin}/daemon/session`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin },
+      headers: { 'content-type': 'application/json', 'x-mobe-session-contract': '2', origin },
       body: JSON.stringify({ grant: new URLSearchParams(new URL(launchUrl).hash.slice(1)).get('grant') }),
     });
-    assert.equal(repeat.status, 409);
-    assert.equal((await repeat.json()).code, 'LAUNCH_GRANT_USED');
+    assert.equal(repeat.status, 403);
+    assert.equal((await repeat.json()).code, 'LAUNCH_GRANT_INVALID');
     return {
       requestCount: requests.length,
       receiptCount: resolvedReceipts.length,
@@ -280,12 +294,19 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
     page.on('pageerror', (error) => errors.push(error.message));
+    const activeStreams = new Set();
+    page.on('response', (response) => {
+      if (!isEventStreamResponse(response)) return;
+      const request = response.request();
+      activeStreams.add(request);
+      void response.finished().then(() => activeStreams.delete(request), () => activeStreams.delete(request));
+    });
     await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
     const shell = await probe(gui.origin, '/');
     assert.equal(shell.status, 200);
-    const result = { layer, apiDocs, docsStatus: null, attachCalls: 0 };
+    const result = { layer, apiDocs, docsStatus: null, docsHandshakes: 0 };
     if (!layer) {
       await delay(1_500);
       assert.equal(await page.locator('[data-dev-tools]').count(), 0, 'no tool layer without the flag');
@@ -317,6 +338,9 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       assert.equal((await probe(gui.origin, '/docs-assets/mobe-docs.js')).status, 404);
     }
     if (apiDocs) {
+      await waitFor(() => activeStreams.size === 1, 'the opener subscription', 10_000);
+      const [openerStream] = activeStreams;
+      const handshake = context.waitForEvent('response', response => new URL(response.url()).pathname === '/daemon/session' && response.ok());
       const [docs] = await Promise.all([
         context.waitForEvent('page'),
         page.locator('[data-dev-tools-api-docs]').click(),
@@ -340,12 +364,19 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       await status.first().waitFor();
       result.docsStatus = (await status.first().textContent()).trim().slice(0, 3);
       assert.equal(result.docsStatus, '200', 'one read method answers 200 through Try it out');
+      const opened = await (await handshake).json();
       const docsStorage = await docs.evaluate(() => JSON.stringify({
         local: Object.entries(localStorage),
         cookie: document.cookie,
         text: document.body.textContent ?? '',
       }));
-      for (const secret of gui.secrets) assert.equal(docsStorage.includes(secret), false);
+      const examples = await docs.locator('.curl-command, .request-url, .highlight-code').allTextContents();
+      assert.ok(examples.length > 0, 'Try it out renders request and response examples');
+      for (const secret of [opened.view, opened.generation, opened.csrf, ...gui.secrets]) {
+        assert.equal(docsStorage.includes(secret), false);
+        assert.equal(examples.some(example => example.includes(secret)), false);
+      }
+      assert.equal(activeStreams.has(openerStream), true, 'the docs refresh keeps the opener subscription open');
       const [next] = await Promise.all([
         page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/daemon/request/') && !isEventStreamResponse(response)),
         page.locator('[data-dev-tools-toggle]').click().then(async () => {
@@ -380,9 +411,18 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       assert.equal(headerText.includes(secret), false);
       assert.equal(texts.some((text) => text.includes(secret)), false, 'the bearer occurs in no response body');
     }
-    result.attachCalls = seen.filter((entry) => entry.path === '/daemon/session/attach').length;
-    if (apiDocs) assert.ok(result.attachCalls >= 2, 'the docs page attaches for the schema and for the call');
-    else assert.equal(result.attachCalls, 0);
+    assert.equal(seen.some((entry) => entry.path === '/daemon/session/attach'), false);
+    if (apiDocs) {
+      const [opener, docs] = sessions;
+      result.docsHandshakes = sessions.length - 1;
+      assert.equal(result.docsHandshakes, 1, 'docs refresh once and reuse the generation');
+      for (const field of ['view', 'principal', 'catalog']) assert.deepEqual(docs[field], opener[field]);
+      for (const field of ['generation', 'csrf']) assert.notEqual(docs[field], opener[field]);
+      const schema = seen.find((entry) => entry.path === '/daemon/openapi.json');
+      assert.equal(schema.headers['x-mobe-generation'], docs.generation);
+      assert.ok(seen.some((entry) => entry.path === '/daemon/request/agent.list'
+        && entry.headers['x-mobe-generation'] === docs.generation));
+    }
     assert.deepEqual(errors, []);
     result.requestCount = seen.length;
     result.toolRequests = toolRequests.length;

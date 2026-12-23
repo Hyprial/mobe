@@ -274,6 +274,31 @@ def test_interactive_carrier_file_is_forwarded_by_send(
     assert json.loads(result.stdout)["actingPrincipal"] == "agent:op:node-1:interactive"
 
 
+@pytest.mark.parametrize("direct", ["session-interactive", "session-other"], ids=["same", "different"])
+def test_two_session_references_are_refused_before_any_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, direct: str
+) -> None:
+    calls: list[str] = []
+    binding_file = tmp_path / "session-ref"
+    binding_file.write_text("session-interactive", encoding="utf-8")
+    binding_file.chmod(0o600)
+    monkeypatch.setenv("MOBE_WORKER_ACTOR", "agent:op:node-1:interactive")
+    monkeypatch.setenv("MOBE_WORKER_SESSION_REF", direct)
+    monkeypatch.setenv("MOBE_WORKER_SESSION_REF_FILE", str(binding_file))
+    monkeypatch.setattr(
+        _cli_support, "_daemon_request", lambda called, *_args, **_kwargs: calls.append(called)
+    )
+
+    result = CliRunner().invoke(
+        _cli_root_app,
+        ["message", "send", "--to", "agent:op:node-1:reader", "--summary", "s", "hello", "--json"],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["code"] == "PAC_PRINCIPAL_UNVERIFIED"
+    assert calls == []
+
+
 def test_worker_session_rejects_a_different_from_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

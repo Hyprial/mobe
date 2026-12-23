@@ -106,7 +106,7 @@ ReadResult = RemoteCopy | Rejection
 
 
 class DocumentDeferred(Exception):
-    """One retirement could not get a stable read of its listed documents."""
+    """One cell could not get a stable read of its listed documents."""
 
 
 def copy_rank(cell: Cell, node_id: str) -> tuple[int, int, str, str]:
@@ -170,7 +170,12 @@ class CellMirror:
         """The copy of one cell at its path: verified, rejected, or None when absent."""
 
         rows = cell_documents(self._fs, space.space_id, self._directories(space, kind))
-        return self._best(space, kind, rows.get(cell_id, []), cell_id, writer_of)
+        try:
+            return self._best(space, kind, rows.get(cell_id, []), cell_id, writer_of)
+        except Exception as error:
+            if kind != "agent":
+                raise
+            raise DocumentDeferred(type(error).__name__) from error
 
     def scan(
         self,

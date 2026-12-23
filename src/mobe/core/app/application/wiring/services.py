@@ -148,6 +148,15 @@ class _WiringServicesMixin:
 
         return operate(self, action, params)
 
+    def list_saved_secret_catalog(
+        self, *, include_connections: bool
+    ) -> tuple[tuple[str, tuple[str, ...], dict[str, dict[str, object]]], ...]:
+        from mobe.identity import SecretResolver
+
+        return SecretResolver(self.mobe_home, self._agent_registry).list_model_services(
+            include_connections=include_connections,
+        )
+
     def inspect_top_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         from mobe.core.app.operations.top import inspect_snapshot
 

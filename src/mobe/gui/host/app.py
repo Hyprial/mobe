@@ -21,8 +21,8 @@
 #   /daemon/* target is never relayed; a refused upgrade is closed before the
 #   upstream is contacted. The health mode is development only then.
 # - PR 4b-H: developer tools exist only when the host was built with a DevTools
-#   record (--dev-tools). Without it the two developer routes are unknown
-#   /daemon paths (404 before the method check), the session body has no
+#   record (--dev-tools). Without it the developer route is an unknown
+#   /daemon path (404 before the method check), the session body has no
 #   devTools key, and /docs-assets/* and the tool prefix are answered 404 by the
 #   host itself, also in front of a live upstream, which is never contacted for
 #   them. With it the session body carries devTools, and /docs is the docs page
@@ -32,10 +32,7 @@
 #   but in front of a live upstream the host answers 404 itself (owner decision
 #   Q-2): the dev server is never asked for /docs, so a live-source launch
 #   without the tools cannot be mistaken for one that serves the docs page.
-# - POST /daemon/session/attach hands the live generation and CSRF value to a
-#   second document that presents the proof a refresh needs (Origin,
-#   control cookie, view) plus the session cookie. It contacts no upstream,
-#   rotates nothing and sets no cookie, so the opener keeps working.
+# - The API docs open their own session using the same view credential.
 # - GET /daemon/openapi.json is a session-authenticated read of the daemon
 #   driver's schema. The bearer is added by the upstream client and the document
 #   is projected before it is answered; over the Contract Mock the route does
@@ -70,27 +67,18 @@ from .envelope import (
     success_reply,
 )
 from .session import (
-    CONTROL_COOKIE,
-    NEVER_EXPIRES_AT,
-    SESSION_COOKIE,
     Clock,
-    GrantStatus,
     GuiSession,
-    RotatedSession,
     SessionAuthority,
     SessionStore,
     SystemClock,
-    expire_cookies,
     log_session_refusal,
-    parse_cookies,
     random_token,
     require_same_origin,
-    session_cookies,
-    session_required,
 )
 from .upstream import UpstreamClient
 from .streams import StreamReply
-from .web.devtools import ATTACH_PATH, DOCS_ASSETS_PREFIX, DOCS_PATH, SCHEMA_PATH, DevTools, is_tool_path
+from .web.devtools import DOCS_ASSETS_PREFIX, DOCS_PATH, SCHEMA_PATH, DevTools, is_tool_path
 from .web.launch import LaunchFiles
 from .web.live import CLOSE_POLICY, LiveUpstream
 
@@ -98,20 +86,18 @@ REQUEST_PREFIX = "/daemon/request"
 METHOD_NAME = re.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")
 SESSION_PATH = "/daemon/session"
 HEALTH_PATH = "/__gui/healthz"
-SESSION_CONTRACT = {"version": 1, "min": 1, "max": 1}
+SESSION_CONTRACT = {"version": 2, "min": 2, "max": 2}
 SESSION_CONTRACT_HEADER = "x-mobe-session-contract"
 ROUTE_IDS = {
     "session": "session.open",
     "status": "session.status",
     "logout": "session.logout",
-    "attach": "session.attach",
     "ready": "daemon.readyz",
     "catalog": "daemon.catalog",
     "openapi": "daemon.openapi",
     "method": "daemon.method",
     "missing": "daemon.other",
 }
-_WELL_FORMED_VERSION = re.compile(r"[1-9][0-9]*")
 
 
 class Resources(Protocol):
@@ -170,7 +156,6 @@ def _route_of(path: str, query: str) -> _Route | None:
         f"{SESSION_PATH}/status": "status",
         f"{SESSION_PATH}/logout": "logout",
         "/daemon/readyz": "ready",
-        ATTACH_PATH: "attach",
         SCHEMA_PATH: "openapi",
     }
     if path in simple:
@@ -193,30 +178,17 @@ def principal_view(config: HostConfig, session: GuiSession) -> dict[str, Any]:
     return {"kind": "serving", "owner": principal.owner, "node": principal.node, "actor": principal.actor}
 
 
-def _grant_failure(status: GrantStatus) -> HostFailure:
-    if status == "used":
-        return HostFailure(409, "LAUNCH_GRANT_USED", "the one-time launch grant was already consumed")
-    if status == "expired":
-        return HostFailure(401, "LAUNCH_GRANT_EXPIRED", "the one-time launch grant has expired")
-    return HostFailure(403, "LAUNCH_GRANT_INVALID", "the launch grant is not valid for this host")
+def _grant_invalid() -> HostFailure:
+    return HostFailure(403, "LAUNCH_GRANT_INVALID", "The launch link is invalid or has expired. Please reopen it.")
 
 
-def _applied_contract_version(request: Request) -> int:
-    """The session contract version this response applies: the client's, else 1.
-
-    An absent header means version 1; any present value (empty, repeated or
-    malformed included) must be an integer inside the served range, otherwise
-    the request is refused before the grant, the probe or any consumption.
-    """
-    raw = request.raw_header(SESSION_CONTRACT_HEADER)
-    if raw is None:
-        return SESSION_CONTRACT["min"]
-    if _WELL_FORMED_VERSION.fullmatch(raw) and SESSION_CONTRACT["min"] <= int(raw) <= SESSION_CONTRACT["max"]:
-        return int(raw)
+def _require_contract_version(request: Request) -> None:
+    if request.raw_header(SESSION_CONTRACT_HEADER) == str(SESSION_CONTRACT["version"]):
+        return
     raise HostFailure(
         409,
         "SESSION_CONTRACT_UNSUPPORTED",
-        "the host does not serve the session contract version the client asked for",
+        "The page and service are from different versions. Please update both to the same commit.",
         data={"min": SESSION_CONTRACT["min"], "max": SESSION_CONTRACT["max"]},
     )
 
@@ -247,7 +219,7 @@ class HostApp:
         self.live = live
         self.dev_tools = dev_tools
         self.upstream = upstream
-        self.stream_views: dict[str, StreamReply] = {}
+        self.streams: dict[str, StreamReply] = {}
         self.clock = clock
         self.store = SessionStore(config, clock=clock, tokens=tokens)
         self.authority = AuthorityView(config, self.store.invalidate_business_sessions, authority)
@@ -301,7 +273,7 @@ class HostApp:
         if route is not None:
             response = await self._daemon(request, route)
             if isinstance(response, StreamReply):
-                await response.run(request, send, self.stream_views)
+                await response.run(request, send, self.streams)
             else:
                 await send_reply(send, response)
             return
@@ -428,12 +400,10 @@ class HostApp:
                     dispatch="unknown" if dispatched_write else "not-dispatched",
                 )
 
-        if route.kind in ("attach", "openapi") and not self._serves(route.kind, config):
+        if route.kind == "openapi" and (self.dev_tools is None or config.driver != "daemon"):
             route = _Route("missing")
         if route.kind == "missing":
             raise HostFailure(404, ipc_errors.METHOD_NOT_FOUND, "unknown daemon request path", method=route.method)
-        if route.kind == "attach":
-            return await self._attach(request, request_id)
         if route.kind == "openapi":
             return await self._openapi(request, config, request_id, assert_current)
         if route.kind == "session":
@@ -446,21 +416,8 @@ class HostApp:
             return await self._read_route(request, route, config, request_id, assert_current)
         return await self._method(request, route, config, request_id, assert_current)
 
-    def _serves(self, kind: str, config: HostConfig) -> bool:
-        """Whether a developer route exists on this host for the current authority."""
-        if self.dev_tools is None:
-            return False
-        return kind == "attach" or config.driver == "daemon"
-
-    def _cookies(self, request: Request) -> dict[str, str]:
-        return parse_cookies(request.raw_header("cookie"))
-
-    def _authenticate(self, request: Request) -> GuiSession:
-        return self.store.validate(
-            self._cookies(request).get(SESSION_COOKIE),
-            request.header("x-mobe-view"),
-            request.header("x-mobe-generation"),
-        )
+    def _authenticate(self, request: Request, *, touch: bool = True) -> GuiSession:
+        return self.store.validate(request.header("x-mobe-view"), request.header("x-mobe-generation"), touch=touch)
 
     def _require_csrf(self, request: Request, session: GuiSession, method: str | None = None) -> None:
         if not self.store.csrf_matches(session, request.header("x-mobe-csrf")):
@@ -485,11 +442,9 @@ class HostApp:
         self,
         config: HostConfig,
         authority: SessionAuthority,
-        rotated: RotatedSession,
+        session: GuiSession,
         request_id: str,
-        version: int,
     ) -> Reply:
-        session = rotated.session
         catalog = {
             "digest": authority.catalog_digest,
             "declarationDigest": authority.declaration_digest,
@@ -510,14 +465,13 @@ class HostApp:
             "view": session.view,
             "generation": session.generation,
             "csrf": session.csrf,
-            "expiresAt": NEVER_EXPIRES_AT,
-            "sessionContract": {**SESSION_CONTRACT, "version": version},
+            "sessionContract": SESSION_CONTRACT,
             "principal": principal_view(config, session),
             "catalog": catalog,
         }
         if self.dev_tools is not None:
             fields["devTools"] = self.dev_tools.capability(authority.driver)
-        return success_reply(request_id, fields, cookies=session_cookies(rotated))
+        return success_reply(request_id, fields)
 
     async def _open_session(
         self, request: Request, config: HostConfig, request_id: str, assert_current: Callable[..., None]
@@ -532,30 +486,24 @@ class HostApp:
                 )
         elif body:
             raise HostFailure(400, ipc_errors.INVALID_REQUEST, "a refresh body must be an empty JSON object")
-        version = _applied_contract_version(request)
+        _require_contract_version(request)
         if isinstance(grant, str):
-            initial = self.store.grant_status(grant)
-            if initial != "ok":
-                raise _grant_failure(initial)
+            if self.store.grant_status(grant) != "ok":
+                raise _grant_invalid()
             authority = await self.upstream.describe(config)
             assert_current()
-            consumed = self.store.consume_grant(grant)
-            if consumed != "ok":
-                raise _grant_failure(consumed)
+            _, session = self.store.mint(grant, authority)
+            if session is None:
+                raise _grant_invalid()
             self.launch.grant_consumed()
             if self._on_grant_consumed is not None:
                 self._on_grant_consumed()
-            rotated = self.store.mint(authority)
-            return self._session_reply(config, authority, rotated, request_id, version)
-        control_id = self._cookies(request).get(CONTROL_COOKIE)
+            return self._session_reply(config, authority, session, request_id)
         view = request.header("x-mobe-view")
-        if not control_id or not view:
-            raise session_required("refresh requires the control cookie and view proof")
-        self.store.require_control(control_id, view)
+        self.store.require_view(view)
         authority = await self.upstream.describe(config)
         assert_current()
-        rotated = self.store.refresh(control_id, view, authority)
-        return self._session_reply(config, authority, rotated, request_id, version)
+        return self._session_reply(config, authority, self.store.refresh(view, authority), request_id)
 
     async def _status(self, request: Request, request_id: str) -> Reply:
         _require_method(request, "POST", "session status requires POST")
@@ -563,27 +511,9 @@ class HostApp:
         if body:
             raise HostFailure(400, ipc_errors.INVALID_REQUEST, "session status takes no authority fields")
         self._read_authority()
-        cookies = self._cookies(request)
-        current = self.store.is_current(
-            cookies.get(CONTROL_COOKIE),
-            request.header("x-mobe-view"),
-            cookies.get(SESSION_COOKIE),
-            request.header("x-mobe-generation"),
-        )
-        return success_reply(request_id, {"current": current})
-
-    async def _attach(self, request: Request, request_id: str) -> Reply:
-        _require_method(request, "POST", "session attach requires POST")
-        body, _ = await request.json_object(MAX_SESSION_BYTES)
-        if body:
-            raise HostFailure(400, ipc_errors.INVALID_REQUEST, "session attach takes no authority fields")
-        cookies = self._cookies(request)
-        session = self.store.attach(
-            cookies.get(CONTROL_COOKIE), cookies.get(SESSION_COOKIE), request.header("x-mobe-view")
-        )
-        return success_reply(
-            request_id, {"generation": session.generation, "csrf": session.csrf, "expiresAt": NEVER_EXPIRES_AT}
-        )
+        return success_reply(request_id, self.store.status(
+            request.header("x-mobe-view"), request.header("x-mobe-generation"),
+        ))
 
     async def _openapi(
         self, request: Request, config: HostConfig, request_id: str, assert_current: Callable[..., None]
@@ -592,6 +522,7 @@ class HostApp:
         self._authenticate(request)
         document = await self.upstream.schema(config)
         assert_current()
+        self._authenticate(request, touch=False)
         return json_reply(200, document, {"x-mobe-request-id": request_id})
 
     async def _logout(self, request: Request, request_id: str) -> Reply:
@@ -599,8 +530,8 @@ class HostApp:
         await request.json_object(MAX_SESSION_BYTES)
         session = self._authenticate(request)
         self._require_csrf(request, session)
-        self.store.revoke(session.id, include_control=True)
-        return success_reply(request_id, {"revoked": True}, cookies=expire_cookies())
+        self.store.revoke_view(session)
+        return success_reply(request_id, {"revoked": True})
 
     async def _read_route(
         self,
@@ -628,6 +559,7 @@ class HostApp:
             fallback_request_id=request_id,
         )
         assert_current()
+        self._authenticate(request, touch=False)
         return relay_reply(result.status, result.headers, result.body)
 
     def _mock_read(self, config: HostConfig, session: GuiSession, ready: bool, request_id: str) -> Reply:
@@ -697,14 +629,14 @@ class HostApp:
             self._require_csrf(request, session, name)
         params, raw = await request.json_object(MAX_REQUEST_BYTES, name)
         assert_current()
-        self._authenticate(request)
+        self._authenticate(request, touch=False)
         if metadata.stream:
             if write or request.header("accept") != "text/event-stream" or not request.header("x-mobe-catalog-digest"):
                 raise HostFailure(400, ipc_errors.INVALID_ARGUMENT, "expected a pinned read-only stream")
 
             def validate() -> None:
                 assert_current()
-                if self._authenticate(request) is not session:
+                if self._authenticate(request, touch=False) is not session:
                     raise HostFailure(409, "GUI_SESSION_CHANGED", "subscription session changed")
 
             return StreamReply(self.upstream, config, session, request_id, f"{REQUEST_PREFIX}/{name}{route.query}",
@@ -732,8 +664,11 @@ class HostApp:
                 else metadata.timeout_seconds + DECLARED_DEADLINE_MARGIN_SECONDS,
             )
             assert_current(write)
+            try:
+                self._authenticate(request, touch=False)
+            except HostFailure as error:
+                raise error.but(dispatch="unknown" if write else "not-dispatched") from None
             if name == "org.join.preview" and result.status == 200:
-                self._authenticate(request)
                 payload = json.loads(result.body)
                 if payload.get("ok") is False:
                     return relay_reply(result.status, result.headers, result.body)

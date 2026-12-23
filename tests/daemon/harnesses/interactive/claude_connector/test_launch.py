@@ -49,6 +49,7 @@ def test_fresh_launch_pins_member_channel_and_authored_policy(tmp_path, monkeypa
     assert launch.cwd == tmp_path
     assert (launch.agent_id, launch.member, launch.config_digest) == ("agent-a", "editor", "config-a")
     assert launch.environment["MOBE_WORKER_ACTOR"] == "agent-a"
+    assert "MOBE_WORKER_SESSION_REF" not in launch.environment
     ref_file = Path(launch.environment["MOBE_WORKER_SESSION_REF_FILE"])
     assert ref_file.read_text().strip() == launch.session_ref
     mcp = channel(launch)

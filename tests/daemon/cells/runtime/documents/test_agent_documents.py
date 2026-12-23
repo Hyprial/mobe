@@ -360,7 +360,7 @@ def test_an_idle_pass_reads_no_agent_document(team: Team, monkeypatch: pytest.Mo
 def test_the_runtime_waits_while_the_space_is_unknown(team: Team) -> None:
     documents = CellDocuments(team.bob.fs, BOB)
     assert documents.tend("sp-none", "agent", ["c." + "a" * 26]) == {"c." + "a" * 26: "unknown"}
-    assert documents.drop_old(team.space, "c.none", "none") is False
+    assert documents.drop_old(team.space, "c.none", "none", "absent") is False
     with pytest.raises(OrgFsError):
         team.bob.fs.stat(team.space, "cells")
 

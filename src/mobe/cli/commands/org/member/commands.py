@@ -107,6 +107,7 @@ _INVITATION_REFUSALS = {
     'INVITE_EXPIRED': 'The invitation has expired. Ask the organization owner for a new link.',
     'INVITE_WITHDRAWN': 'The invitation was withdrawn. Ask the organization owner for a new link.',
     'INVITE_CONSUMED': 'The invitation has already been used. Ask the organization owner for a new link.',
+    codes.INVITE_SUPERSEDED: '已改用新的邀请链接',
     codes.IDENTITY_CONFLICT: 'The account or device does not match the invitation. Check the signed-in account.',
     codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',
 }
@@ -147,7 +148,7 @@ def _org_join_via_ipc(
                 return send()
             except CliError as error:
                 message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
-                if message is not None and error.code.startswith('INVITE_'):
+                if message is not None and error.code.startswith('INVITE_') and error.code != codes.INVITE_SUPERSEDED:
                     message += _NEW_LINK_HINT
                 if message is None:
                     raise

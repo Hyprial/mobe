@@ -1,4 +1,4 @@
-"""Same-origin admission, launch grant, session rotation and upstream refusals."""
+"""Same-origin admission, launch grant, independent sessions and upstream refusals."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def test_one_launch_grant_is_consumed_once_expires_and_never_returns_the_bearer(
         assert consumed == [1]
 
         repeated = await gateway.call("/daemon/session", method="POST", body={"grant": GRANT})
-        assert (repeated.status, repeated.json["code"]) == (409, "LAUNCH_GRANT_USED")
+        assert (repeated.status, repeated.json["code"]) == (403, "LAUNCH_GRANT_INVALID")
         assert consumed == [1]
 
     run_gateway(scenario, on_grant_consumed=lambda: consumed.append(1))
@@ -98,7 +98,7 @@ def test_one_launch_grant_is_consumed_once_expires_and_never_returns_the_bearer(
     async def expiring(gateway) -> None:
         clock.advance(1_001)
         expired = await gateway.call("/daemon/session", method="POST", body={"grant": GRANT})
-        assert (expired.status, expired.json["code"]) == (401, "LAUNCH_GRANT_EXPIRED")
+        assert (expired.status, expired.json["code"]) == (403, "LAUNCH_GRANT_INVALID")
         wrong = await gateway.call("/daemon/session", method="POST", body={"grant": "wrong-grant"})
         assert (wrong.status, wrong.json["code"]) == (403, "LAUNCH_GRANT_INVALID")
 
@@ -117,12 +117,12 @@ def test_an_initial_session_body_is_exactly_the_grant(body: dict[str, Any]) -> N
     run_gateway(scenario)
 
 
-def test_a_copied_business_cookie_without_the_view_proof_is_rejected() -> None:
+def test_legacy_cookies_cannot_authenticate_without_the_view_credential() -> None:
     async def scenario(gateway) -> None:
         opened = await gateway.open()
         reply = await gateway.call(
             "/daemon/readyz",
-            headers={"cookie": opened.cookies, "x-mobe-generation": str(opened.session["generation"])},
+            headers={"cookie": "mobe_gui_control=legacy; mobe_gui_session=legacy", "x-mobe-generation": str(opened.session["generation"])},
         )
         assert reply.status == 401
         assert reply.json["code"] == "SESSION_REQUIRED" and reply.json["dispatch"] == "not-dispatched"
@@ -130,17 +130,16 @@ def test_a_copied_business_cookie_without_the_view_proof_is_rejected() -> None:
     run_gateway(scenario)
 
 
-def test_refresh_rotates_generation_and_csrf_and_retires_the_old_credentials() -> None:
+def test_refresh_issues_independent_generation_and_csrf() -> None:
     upstream = FakeUpstream()
 
     async def scenario(gateway) -> None:
         opened = await gateway.open()
-        control = next(p for p in opened.cookies.split("; ") if p.startswith("mobe_gui_control="))
         refreshed = await gateway.call(
             "/daemon/session",
             method="POST",
             body={},
-            headers={"cookie": control, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
         assert refreshed.status == 200
         following = refreshed.json
@@ -148,24 +147,23 @@ def test_refresh_rotates_generation_and_csrf_and_retires_the_old_credentials() -
         assert following["generation"] != opened.session["generation"]
         assert following["csrf"] != opened.session["csrf"]
 
-        retired = await gateway.call(
+        previous = await gateway.call(
             "/daemon/request/agent.list",
             method="POST",
             body={},
             headers={
-                "cookie": opened.cookies,
                 "x-mobe-view": str(opened.session["view"]),
                 "x-mobe-generation": str(opened.session["generation"]),
+                "x-mobe-catalog-digest": DIGEST,
             },
         )
-        assert retired.status == 401
-        assert retired.json["ok"] is False and retired.json["dispatch"] == "not-dispatched"
+        assert previous.status == 200
 
         stale_csrf = await gateway.call(
             "/daemon/request/agent.create",
             method="POST",
             body={"name": "blocked"},
-            headers=browser_headers(following, refreshed.cookies(), str(opened.session["csrf"])),
+            headers=browser_headers(following, str(opened.session["csrf"])),
         )
         assert (stale_csrf.status, stale_csrf.json["code"]) == (403, "CSRF_REJECTED")
         assert stale_csrf.json["dispatch"] == "not-dispatched"
@@ -175,7 +173,6 @@ def test_refresh_rotates_generation_and_csrf_and_retires_the_old_credentials() -
             method="POST",
             body={},
             headers={
-                "cookie": refreshed.cookies(),
                 "x-mobe-view": str(following["view"]),
                 "x-mobe-generation": str(following["generation"]),
                 "x-mobe-catalog-digest": DIGEST,
@@ -187,27 +184,27 @@ def test_refresh_rotates_generation_and_csrf_and_retires_the_old_credentials() -
     assert [r for r in upstream.captured if r.url.path.startswith("/daemon/request/agent.create")] == []
 
 
-def test_refresh_needs_the_control_cookie_and_view_proof() -> None:
+def test_refresh_needs_the_view_credential() -> None:
     async def scenario(gateway) -> None:
         opened = await gateway.open()
         without = await gateway.call("/daemon/session", method="POST", body={})
         assert (without.status, without.json["code"]) == (401, "SESSION_REQUIRED")
         wrong_view = await gateway.call(
-            "/daemon/session", method="POST", body={}, headers={"cookie": opened.cookies, "x-mobe-view": "wrong"}
+            "/daemon/session", method="POST", body={}, headers={"x-mobe-view": "wrong"}
         )
         assert wrong_view.status == 401
         filled = await gateway.call(
             "/daemon/session",
             method="POST",
             body={"grant": GRANT, "x": 1},
-            headers={"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
         assert filled.status == 400
         nonempty = await gateway.call(
             "/daemon/session",
             method="POST",
             body={"x": 1},
-            headers={"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
         assert (nonempty.status, nonempty.json["code"]) == (400, "INVALID_REQUEST")
 
@@ -230,10 +227,10 @@ def test_a_polling_view_outlives_the_old_twelve_hour_limit() -> None:
             "/daemon/session",
             method="POST",
             body={},
-            headers={"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
         assert refreshed.status == 200
-        assert refreshed.json["expiresAt"] == opened.session["expiresAt"] == 2**53 - 1
+        assert "expiresAt" not in refreshed.json and "expiresAt" not in opened.session
 
     run_gateway(polling, clock=clock)
 
@@ -258,14 +255,13 @@ def test_refused_session_checks_are_logged_without_any_presented_or_issued_value
 
     async def scenario(gateway) -> None:
         opened = await gateway.open()
-        secrets.extend(part.split("=", 1)[1] for part in opened.cookies.split("; "))
         secrets.extend(str(opened.session[key]) for key in ("view", "generation", "csrf"))
         wrong_view = {**opened.headers(), "x-mobe-view": "presented-view"}
         refused = await gateway.call("/daemon/session/status", method="POST", body={}, headers=wrong_view)
         assert (refused.status, refused.json["code"]) == (401, "SESSION_REQUIRED")
         assert (await gateway.call("/daemon/readyz?private-query=1", headers=wrong_view)).status == 401
         retired = {**opened.headers(), "x-mobe-generation": "retired"}
-        assert (await gateway.call("/daemon/request", headers=retired)).status == 403
+        assert (await gateway.call("/daemon/request", headers=retired)).status == 401
         forged = await gateway.call(
             "/daemon/request/agent.create", method="POST", body={}, headers=opened.headers(csrf="presented-csrf")
         )
@@ -281,7 +277,7 @@ def test_refused_session_checks_are_logged_without_any_presented_or_issued_value
         for code, status, route in (
             ("SESSION_REQUIRED", 401, "session.status"),
             ("SESSION_REQUIRED", 401, "daemon.readyz"),
-            ("GENERATION_REJECTED", 403, "daemon.catalog"),
+            ("SESSION_REQUIRED", 401, "daemon.catalog"),
             ("CSRF_REJECTED", 403, "daemon.method"),
         )
     ]
@@ -289,7 +285,7 @@ def test_refused_session_checks_are_logged_without_any_presented_or_issued_value
         assert secret not in captured.err
 
 
-def test_logout_revokes_both_cookies_and_the_control() -> None:
+def test_logout_revokes_the_view_credential() -> None:
     async def revoking(gateway) -> None:
         live = await gateway.open()
         logout = await gateway.call(
@@ -297,18 +293,14 @@ def test_logout_revokes_both_cookies_and_the_control() -> None:
         )
         assert logout.status == 200
         assert logout.json["ok"] is True and logout.json["revoked"] is True
-        cleared = logout.headers.get_list("set-cookie")
-        assert cleared == [
-            "mobe_gui_control=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict",
-            "mobe_gui_session=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict",
-        ]
+        assert "set-cookie" not in logout.headers
         after = await gateway.call("/daemon/readyz", headers=live.headers())
         assert after.status == 401
         refresh = await gateway.call(
             "/daemon/session",
             method="POST",
             body={},
-            headers={"cookie": live.cookies, "x-mobe-view": str(live.session["view"])},
+            headers={"x-mobe-view": str(live.session["view"])},
         )
         assert refresh.status == 401
 
@@ -325,7 +317,7 @@ def test_logout_requires_csrf_and_a_current_generation() -> None:
         stale = live.headers()
         stale["x-mobe-generation"] = "old"
         generation = await gateway.call("/daemon/session/logout", method="POST", body={}, headers=stale)
-        assert (generation.status, generation.json["code"]) == (403, "GENERATION_REJECTED")
+        assert (generation.status, generation.json["code"]) == (401, "SESSION_REQUIRED")
         wrong_verb = await gateway.call("/daemon/session/logout", headers=live.headers())
         assert (wrong_verb.status, wrong_verb.json["code"]) == (405, "HTTP_METHOD_NOT_ALLOWED")
 
@@ -368,7 +360,7 @@ def test_the_probe_refuses_before_minting_and_does_not_burn_the_grant(overrides,
         assert opened.reply.status == status
         assert opened.reply.json["code"] == code and opened.reply.json["dispatch"] == "not-dispatched"
         assert "phase" not in opened.reply.json
-        assert opened.cookies == ""
+        assert "set-cookie" not in opened.reply.headers
         upstream.ready, upstream.ready_status = None, 200
         upstream.catalog, upstream.catalog_status = None, 200
         retried = await gateway.open()

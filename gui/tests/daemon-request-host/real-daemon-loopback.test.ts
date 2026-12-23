@@ -288,6 +288,7 @@ async function call(
   const target = new URL(path, origin);
   const requestHeaders: Record<string, string> = {
     host: target.host,
+    ...(path === '/daemon/session' ? { 'x-mobe-session-contract': '2' } : {}),
     origin,
     ...(bytes === undefined ? {} : {
       'content-type': 'application/json',
@@ -315,11 +316,9 @@ async function call(
 
 function browserTransport(origin: string): {
   readonly fetch: typeof fetch;
-  readonly cookieHeader: () => string;
   readonly requests: string[];
   readonly authorizationHeaders: Array<string | null>;
 } {
-  const cookies = new Map<string, string>();
   const requests: string[] = [];
   const authorizationHeaders: Array<string | null> = [];
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -328,23 +327,11 @@ function browserTransport(origin: string): {
     const headers = new Headers(init?.headers);
     headers.set('origin', origin);
     authorizationHeaders.push(headers.get('authorization'));
-    if (cookies.size > 0) headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '));
     const response = await fetch(url, { ...init, headers, redirect: 'error' });
-    const setCookie = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
-    for (const line of setCookie) {
-      const [pair, ...attributes] = line.split(';');
-      const separator = pair.indexOf('=');
-      if (separator <= 0) continue;
-      const name = pair.slice(0, separator);
-      const value = pair.slice(separator + 1);
-      if (attributes.some((attribute) => attribute.trim().toLowerCase() === 'max-age=0')) cookies.delete(name);
-      else cookies.set(name, value);
-    }
     return response;
   };
   return {
     fetch: fetcher as typeof fetch,
-    cookieHeader: () => [...cookies].map(([name, value]) => `${name}=${value}`).join('; '),
     requests,
     authorizationHeaders,
   };
@@ -358,7 +345,6 @@ function configFor(endpoint: string, token: string, owner = OWNER, grant = GRANT
     upstreamToken: token,
     launchGrant: grant,
     launchTtlMs: 60_000,
-    maxSessions: 8,
   };
 }
 
@@ -387,7 +373,6 @@ describe('real isolated daemon loopback', () => {
     expect(bootstrap.session.catalog.methodCount).toBeGreaterThan(0);
 
     const authenticated = {
-      cookie: transport.cookieHeader(),
       'x-mobe-view': bootstrap.session.view,
       'x-mobe-generation': bootstrap.session.generation,
     };

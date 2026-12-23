@@ -13,6 +13,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -29,6 +30,10 @@ MAX_SEEN_IDS = 10_000
 MAX_LABEL_LEN = 128
 MAX_OUTPUT_BYTES = 262_144
 CONCURRENCY = 10
+_CALL_LINE = re.compile(
+    rb'\{"id":("(?:[^"\\]|\\.)*"),"op":"call","payload":(.*),"v":%d\}\n' % PROTOCOL_VERSION,
+    re.DOTALL,
+)
 
 
 def canonical_startup_json(value: object) -> bytes:
@@ -60,13 +65,39 @@ def _reject_non_finite(value: str) -> object:
     raise ValueError(f"non-finite JSON number: {value}")
 
 
+def _read_frame(line: bytes) -> object:
+    """Read one line. The payload of a call that is not parsed is returned as text.
+
+    The parent writes a call with sorted keys and no spaces, so its id is known
+    without the payload, and the call is answered like any other. A line that
+    names no call has no id to answer and stays a protocol failure.
+    """
+
+    try:
+        return json.loads(
+            line.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_non_finite,
+        )
+    except RecursionError:
+        call = _CALL_LINE.fullmatch(line)
+        if call is None:
+            raise ValueError("protocol frame is not parsed") from None
+    return {
+        "v": PROTOCOL_VERSION,
+        "op": "call",
+        "id": json.loads(call[1]),
+        "payload": call[2].decode("utf-8"),
+    }
+
+
 class WorkerError(ValueError):
     """A sanitized, terminal worker error."""
 
     def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
         self.code = code
         self.retryable = retryable
-        super().__init__(message[:500])
+        super().__init__(message[:500].encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def _json_content(value: object, *, allow_null: bool = True) -> bool:
@@ -132,6 +163,13 @@ def _parse_questions(raw: object) -> tuple[dict[str, object], dict[str, object]]
 
 
 def parse_payload(value: object, binding: WorkerBinding) -> tuple[object, dict[str, object], str]:
+    try:
+        return _parse_payload(value, binding)
+    except RecursionError:
+        raise WorkerError("PROVIDER_INVALID_REQUEST", "payload is not validated") from None
+
+
+def _parse_payload(value: object, binding: WorkerBinding) -> tuple[object, dict[str, object], str]:
     payload = _require_object(value, "payload")
     _only_keys(payload, {"state", "questions", "model"}, "payload")
     state = payload.get("state")
@@ -454,11 +492,7 @@ def run(kind: str) -> int:
                 return 1
             decode_started = time.monotonic()
             try:
-                frame = json.loads(
-                    line.decode("utf-8"),
-                    object_pairs_hook=_reject_duplicate_keys,
-                    parse_constant=_reject_non_finite,
-                )
+                frame = _read_frame(line)
                 if not isinstance(frame, dict):
                     raise ValueError("frame must be an object")
                 if frame.get("v") != PROTOCOL_VERSION or frame.get("op") not in {"call", "stop"}:

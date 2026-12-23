@@ -63,10 +63,10 @@ describe('connectContractMock', () => {
       scenario: 'success',
       streamReplay: { 'daemon.subscribe': ['open', 'history', 'catalog'] },
     });
-    const mockFetch = createContractMockFetch(mock);
+    const mockFetch = createContractMockFetch(mock, { launchGrant: 'jsdom-stream-grant' });
     const opened = await mockFetch(`${MOCK_ORIGIN}/daemon/session`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-mobe-session-contract': '2' },
       body: JSON.stringify({ grant: 'jsdom-stream-grant' }),
     });
     const session = (await opened.json()) as { view: string; generation: string; csrf: string; catalog: { digest: string } };
@@ -76,9 +76,7 @@ describe('connectContractMock', () => {
       expectedCatalogDigest: session.catalog.digest,
       auth: {
         mode: 'same-origin-session',
-        view: session.view,
-        generation: session.generation,
-        csrf: session.csrf,
+        session: () => session,
         mutates: () => false,
       },
     });

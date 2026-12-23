@@ -4,7 +4,7 @@
  * Decision record (#1649, 2026-12-21)
 - SESSION_REQUIRED has two origins. With a status the host refused the session:
   it ended (host exited or restarted, or the view was logged out). Without one
-  the page itself had neither a launch grant nor a view proof: the address was
+  the page itself had neither a launch grant nor a view credential: the address was
   opened directly. Only the first may say that the session ended.
 - The reload button is shown only when a reload can still reach a session
   (`canReload`, decided by `canResumeSession`). A button that always lands on
@@ -41,6 +41,14 @@ function sessionEnded(error: unknown): boolean {
 function copyFor(error: unknown, inApp: boolean) {
   if (!(error instanceof BrowserBootstrapError)) return DIRECT_OPEN;
   if (error.code === 'SESSION_RECOVERY_TIMEOUT') return RECOVERY_TIMEOUT;
+  if (error.code === 'SESSION_CONTRACT_UNSUPPORTED') return {
+    title: '版本不一致',
+    body: '页面和服务不是同一版本，请更新到同一提交。',
+  };
+  if (error.code === 'LAUNCH_GRANT_INVALID') return {
+    title: '启动链接已失效',
+    body: '链接无效或已失效，请重新打开 mobe。',
+  };
   if (!sessionEnded(error)) return DIRECT_OPEN;
   return inApp ? SESSION_ENDED_IN_APP : SESSION_ENDED;
 }

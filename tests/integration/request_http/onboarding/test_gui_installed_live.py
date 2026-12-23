@@ -88,6 +88,8 @@ def _wait_for_socket(daemon: subprocess.Popen[bytes], socket_path: Path, log: Pa
 
 
 def _post(origin: str, path: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[int, Any, Any]:
+    if path == "/daemon/session":
+        headers = {"X-Mobe-Session-Contract": "2", **headers}
     request = urllib.request.Request(
         origin + path,
         data=json.dumps(body).encode(),
@@ -151,10 +153,8 @@ def test_installed_launch_serves_the_real_daemon_through_the_python_host(
 
             status, opened, headers = _post(origin, "/daemon/session", {"grant": grant}, {})
             assert status == 200, opened
-            cookies = "; ".join(value.split(";", 1)[0] for value in headers.get_all("Set-Cookie") or [])
-            assert "mobe_gui_session=" in cookies and "mobe_gui_control=" in cookies
+            assert not headers.get_all("Set-Cookie")
             session_headers = {
-                "Cookie": cookies,
                 "X-Mobe-View": str(opened["view"]),
                 "X-Mobe-Generation": str(opened["generation"]),
                 "X-Mobe-Csrf": str(opened["csrf"]),
@@ -167,7 +167,7 @@ def test_installed_launch_serves_the_real_daemon_through_the_python_host(
             assert not (root / "state" / "gui" / "daemon" / "launch.url").exists()
 
             status, replay, _ = _post(origin, "/daemon/session", {"grant": grant}, {})
-            assert status == 409 and replay["code"] == "LAUNCH_GRANT_USED"
+            assert status == 403 and replay["code"] == "LAUNCH_GRANT_INVALID"
         finally:
             if session is not None:
                 session.stop()

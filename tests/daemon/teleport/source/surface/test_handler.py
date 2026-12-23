@@ -9,12 +9,18 @@ that name with a fake service.
 from __future__ import annotations
 
 import importlib
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from mobe.core.domain.cells.user_agent import user_agent_capabilities
+from mobe.core.edge.api.interface import AgentDirectory
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+from mobe.core.edge.api.request_catalog.teleport import teleport_run
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.application_port.node.agent import FakeTeleportPort
 
 from ..fakes import source
 
@@ -65,7 +71,13 @@ def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
     return fake
 
 
-APP = object()
+def _directory(**get: Any) -> Mock:
+    agents = Mock(spec=AgentDirectory)
+    agents.get.configure_mock(**get)
+    return agents
+
+
+APP = FakeTeleportPort(_directory(side_effect=KeyError("no such agent")))
 
 
 def _invoke(params: dict) -> Any:
@@ -90,6 +102,31 @@ def test_run_and_dry_run_reach_the_same_service(service: FakeService) -> None:
         ("w1", "node-b", False),
     ]
     assert service.apps == [APP, APP, APP]
+
+
+@pytest.mark.parametrize(
+    ("record", "code"),
+    [
+        (SimpleNamespace(actor="w1", capabilities=user_agent_capabilities(), is_main=True),
+         ipc_errors.USER_AGENT_IMMUTABLE),
+        (SimpleNamespace(actor="w1", is_main=True), ipc_errors.MAIN_AGENT_NOT_MOVABLE),
+    ],
+)
+def test_direct_refusal_precedes_source_service(service: FakeService, record, code) -> None:
+    app = FakeTeleportPort(_directory(return_value=record))
+    with pytest.raises(DaemonRequestError) as caught:
+        teleport_run(app, {"agent": "w1", "to": "node-b", "dryRun": True})
+    assert caught.value.code == code
+    assert service.apps == []
+
+
+def test_handler_requires_the_agent_directory(service: FakeService) -> None:
+    app = SimpleNamespace()
+    with pytest.raises(AttributeError) as caught:
+        teleport_run(app, {"agent": "w1", "to": "node-b"})
+    assert caught.value.obj is app
+    assert caught.value.name == "agents"
+    assert service.apps == []
 
 
 @pytest.mark.parametrize(

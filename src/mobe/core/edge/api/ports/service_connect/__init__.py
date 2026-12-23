@@ -11,5 +11,9 @@ class ServiceConnectPort(Protocol):
         self, method: str, params: dict[str, object]
     ) -> dict[str, object]: ...
 
+    def dispatch_service_grants(
+        self, method: str, params: dict[str, object]
+    ) -> dict[str, object]: ...
+
 
 __all__ = ["ServiceConnectPort"]

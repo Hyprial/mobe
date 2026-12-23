@@ -27,6 +27,7 @@ def check(root, base, code=0):
 @pytest.fixture
 def tree(tmp_path):
     for name in (PY, WIRE, 'src/mobe/core/edge/services/tailnet/lifecycle/service.py', GO,
+                 'src/mobe/core/domain/a.py', 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py',
                  *(f'sidecar/mobe-tailcat/internal/{p}.go' for p in ['membership/operations', 'serve/serve', 'engine/clients'])):
         file = tmp_path / name
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -36,6 +37,72 @@ def tree(tmp_path):
 def test_live():
     out = check(ROOT, subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip())
     assert all(name in out for name in ['fetch_dm_roster', 'ServeControl', 'dm-roster-read'])
+
+@pytest.mark.parametrize('code', [
+    '# TaIlCaT', 'from mobe.core.edge.services import tailnet as impl',
+    'import mobe.core.edge.services.forwarding.slots as impl', 'app._forwarding_supervisor',
+    'getattr(backend, "controller")', 'bind_peer_slot(app, peer, address)',
+    'rpc.request("status", {})', 'getattr(rpc, "request")("roster-fetch", {})',
+    'getattr(x, "membership_request")("org-roster-open", {})', 'client.membership_request("map-peer", {})',
+    'def use(client: SidecarRpc): client.request("status", {})', 'backend.controller.map_peer(a, b, c)',
+])
+def test_mesh_dependency(tree, code):
+    root, _ = tree
+    file = root / 'src/mobe/core/domain/a.py'
+    file.write_text(code + '\n')
+    base = snapshot(root)
+    file.write_text((code + '\n') * 2)
+    assert 'mesh' in check(root, base, 1)
+    file.write_text('mesh.status(binding)\nhttp.request(config(), {})')
+    check(root, base)
+    (root / 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py').write_text(code)
+    assert 'mesh' in check(root, base, 1)
+
+@pytest.mark.parametrize('before,after', [
+    ('pass', 'from ....services import tailnet as impl'),
+    ('match mode:\n    case "ready": rpc.request("status", {})\n    case _: pass',
+     'match mode:\n    case "ready": pass\n    case _: rpc.request("status", {})'),
+    ('SidecarRpc(path)', 'SidecarRpc(path).request("status", {})'),
+    ('SidecarRpc(path)', 'getattr(SidecarRpc(path), "request")("status", {})'),
+    ('try: pass\nexcept OSError: rpc.request("status", {})', 'try: rpc.request("status", {})\nexcept OSError: pass'),
+])
+def test_mesh_changed_site(tree, before, after):
+    root, _ = tree
+    file = root / 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py'
+    file.write_text(before)
+    base = snapshot(root)
+    file.write_text(after)
+    assert ' mesh request ' in check(root, base, 1)
+
+def test_mesh_neutral_controller(tree):
+    root, base = tree
+    (root / 'src/mobe/core/domain/a.py').write_text('def panel(view): return view.controller')
+    check(root, base)
+
+@pytest.mark.parametrize('name,text', [('TailCat.toml', 'enabled = true'), ('config.toml', '# TaIlCaT')])
+def test_mesh_other_sources(tree, name, text):
+    root, base = tree
+    (root / 'src/mobe/core/domain' / name).write_text(text)
+    assert ' mesh request ' in check(root, base, 1)
+
+def test_mesh_binary(tree):
+    root, base = tree
+    (root / 'src/mobe/core/domain/blob.bin').write_bytes(b'\xff')
+    check(root, base)
+    check(root, snapshot(root))
+
+def test_mesh_view(tree):
+    root, base = tree
+    (root / 'src/mobe/core/domain/a.py').write_text('class View: controller = "dashboard"\ndef panel(backend: View): return backend.controller')
+    check(root, base)
+
+def test_mesh_path_and_missing_root(tree):
+    root, base = tree
+    file = root / 'src/mobe/core/domain/a.py'
+    renamed = file.rename(file.with_name('TailCat.py'))
+    assert 'TailCat.py' in check(root, base, 1)
+    renamed.unlink()
+    check(root, base, 2)
 
 def test_network(tree):
     root, base = tree

@@ -681,6 +681,30 @@ describe('the organisation dialog: join', () => {
     }
   });
 
+  it('ends the old invitation wait when a newer link takes over', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length === 1) {
+        throw pendingWith({ requestId: 'original', retryAfterMs: 5000 });
+      }
+      throw domainError('INVITE_SUPERSEDED', 'org.join', 'dispatched');
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('已改用新的邀请链接');
+      expect(within(dialog).queryByRole('button', { name: '停止等待' })).toBeNull();
+      expect(field).toHaveValue('');
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends the promised retry when the earlier request is reported after the normal deadline', async () => {
     const double = port(() => {
       if (writes(double, 'org.join').length > 1) return joinResult(key);

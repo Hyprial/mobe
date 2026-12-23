@@ -162,8 +162,9 @@ def test_gui_listener_rejects_unauthenticated_and_over_budget_requests(tmp_path,
                 assert opened.reply.status == 200
                 _assert_no_credential_echo(opened.reply, upstream_credentials)
                 headers = opened.headers()
-                cookie_values = tuple(value.split("=", 1)[1] for value in opened.cookies.split("; "))
-                credentials = (*upstream_credentials, *cookie_values, headers["x-mobe-csrf"], headers["x-mobe-view"])
+                credentials = (
+                    *upstream_credentials, headers["x-mobe-generation"], headers["x-mobe-csrf"], headers["x-mobe-view"],
+                )
                 forged = await gateway.call(path, method="POST", origin=origin, headers=headers,
                                             body={"from": "user:other"})
                 assert (forged.status, forged.json["code"], forged.json["dispatch"]) == (

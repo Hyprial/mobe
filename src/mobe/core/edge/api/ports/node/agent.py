@@ -92,4 +92,12 @@ class AgentPort(Protocol):
     def renamed_agent_status(self, agent: Any) -> dict[str, Any]: ...
 
 
-__all__ = ["AgentDirectory", "AgentPort"]
+@runtime_checkable
+class TeleportPort(Protocol):
+    """The agent directory used by the source-side teleport refusal checks."""
+
+    @property
+    def agents(self) -> AgentDirectory: ...
+
+
+__all__ = ["AgentDirectory", "AgentPort", "TeleportPort"]

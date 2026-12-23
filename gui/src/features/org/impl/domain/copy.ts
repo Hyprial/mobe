@@ -446,6 +446,7 @@ export const JOIN_FAILURES: Readonly<
     next: '请登录邀请对应的账号。已有成员请使用原账号',
     retry: false,
   },
+  INVITE_SUPERSEDED: { reason: '已改用新的邀请链接', next: '', retry: false },
   ORG_REQUESTS_CLOSED: {
     reason: '该邀请的核验通道已关闭',
     next: '请联系邀请人核实链接是否仍然有效',

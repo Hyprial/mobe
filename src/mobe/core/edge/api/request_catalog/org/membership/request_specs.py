@@ -102,6 +102,7 @@ ACCOUNT_INVITE_ERRORS = (
 ACCOUNT_JOIN_ERRORS = (
     _IDENTITY, _REQUEST_FAILED, _LIMIT,
     MethodError(ipc_errors.ORG_REQUESTS_CLOSED, description="the invitation mailbox is closed"),
+    MethodError(ipc_errors.INVITE_SUPERSEDED, description="this device is using a newer invitation"),
     MethodError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, description="the invitation authority changed"),
     MethodError(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED, description="the signed owner cannot join this organization"),
     MethodError(ipc_errors.REQUEST_PENDING, _with_optional(

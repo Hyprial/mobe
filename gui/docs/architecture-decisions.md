@@ -23,7 +23,7 @@ principal；浏览器只持有受限的同源会话证明。
 **落实：** Python 会话 host（`src/mobe/gui/host`，契约见
 [gui-session](../../contract/gui-session/README.md)）与
 [browser-session.ts](../src/app/backend/browser-session.ts)；一次性 launch grant 从 URL fragment
-消费并移除，刷新使用独立 view proof。
+消费并移除，刷新使用独立 view credential。
 **代价：** 无受信启动器会话时普通页面明确失败，不能用 fixture 自动恢复。
 
 ## 3. 一代连接共用一个客户端
