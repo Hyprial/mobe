@@ -644,12 +644,18 @@ class OrgCellActor:
             self._dispatch(lambda: _complete(result))
             return result
 
-    def _local_exclusion_store(self) -> tuple[OrgCellActorSnapshot, Any]:
+    def _local_exclusion_store(
+        self, *, expected_space_id: str | None = None,
+    ) -> tuple[OrgCellActorSnapshot, Any]:
         from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
             OrgAgentExclusionStore,
         )
 
         snapshot = self._refresh_snapshot()
+        if expected_space_id is not None and (
+            snapshot.space_id != expected_space_id or snapshot.role is None or snapshot.retired
+        ):
+            raise OrgNetworkError(ipc_errors.ORG_SPACE_NOT_JOINED, "Organization membership is not active.")
         if snapshot.space_id is None:
             raise OrgNetworkError(
                 "unknown-space",
@@ -676,9 +682,21 @@ class OrgCellActor:
 
             publish_for_app(self._app, [self._org])
 
-    def exclude_agent(self, agent_id: str) -> dict[str, Any]:
-        """Add ``(agent_id, directorySpace)`` to local exclusions and republish."""
+    def exclude_agent(
+        self, agent_id: str, *, expected_space_id: str | None = None, actor: str | None = None,
+    ) -> dict[str, Any]:
+        """Add ``(agent_id, directorySpace)`` to local exclusions."""
+        return self._change_agent_exclusion(agent_id, True, expected_space_id, actor)
 
+    def include_agent(
+        self, agent_id: str, *, expected_space_id: str | None = None, actor: str | None = None,
+    ) -> dict[str, Any]:
+        """Remove ``(agent_id, directorySpace)`` from local exclusions."""
+        return self._change_agent_exclusion(agent_id, False, expected_space_id, actor)
+
+    def _change_agent_exclusion(
+        self, agent_id: str, excluded: bool, expected_space_id: str | None, actor: str | None,
+    ) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
             if not isinstance(agent_id, str) or not is_agent_id_segment(agent_id):
                 raise OrgNetworkError(
@@ -686,57 +704,35 @@ class OrgCellActor:
                     f"invalid agent id {agent_id!r}",
                     {"org": self._org, "agentId": agent_id},
                 )
-            snapshot, store = self._local_exclusion_store()
+            snapshot, store = self._local_exclusion_store(expected_space_id=expected_space_id)
             assert snapshot.space_id is not None
-            changed = store.exclude(agent_id, snapshot.space_id)
+            if actor is not None and store.carried(actor):
+                raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Carried Agent settings are awaiting adoption.")
+            if excluded:
+                changed = store.exclude(agent_id, snapshot.space_id)
+            else:
+                changed = store.include(agent_id, snapshot.space_id)
             registrar = getattr(self._app, "_agent_cell_registrar", None)
             if changed and registrar is not None:
                 registrar.exclusions_changed(agent_id)
-            self._republish_member_agents_best_effort()
-            self._refresh_snapshot()
             return {
                 "org": self._org,
                 "spaceId": snapshot.space_id,
                 "agentId": agent_id,
-                "excluded": True,
+                "excluded": excluded,
                 "changed": changed,
             }
 
-        return self._dispatch(_op)
-
-    def include_agent(self, agent_id: str) -> dict[str, Any]:
-        """Remove ``(agent_id, directorySpace)`` from local exclusions and republish."""
-
-        def _op() -> dict[str, Any]:
-            if not isinstance(agent_id, str) or not is_agent_id_segment(agent_id):
-                raise OrgNetworkError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    f"invalid agent id {agent_id!r}",
-                    {"org": self._org, "agentId": agent_id},
-                )
-            snapshot, store = self._local_exclusion_store()
-            assert snapshot.space_id is not None
-            changed = store.include(agent_id, snapshot.space_id)
-            registrar = getattr(self._app, "_agent_cell_registrar", None)
-            if changed and registrar is not None:
-                registrar.exclusions_changed(agent_id)
+        result = self._dispatch(_op)
+        if expected_space_id is None:
             self._republish_member_agents_best_effort()
-            self._refresh_snapshot()
-            return {
-                "org": self._org,
-                "spaceId": snapshot.space_id,
-                "agentId": agent_id,
-                "excluded": False,
-                "changed": changed,
-            }
+        return result
 
-        return self._dispatch(_op)
-
-    def agent_exclusions(self) -> tuple[str, ...]:
+    def agent_exclusions(self, *, expected_space_id: str | None = None) -> tuple[str, ...]:
         """Return sorted agent ids excluded locally from this org."""
 
         def _op() -> tuple[str, ...]:
-            snapshot, store = self._local_exclusion_store()
+            snapshot, store = self._local_exclusion_store(expected_space_id=expected_space_id)
             assert snapshot.space_id is not None
             return tuple(sorted(store.excluded_agent_ids(snapshot.space_id)))
 
