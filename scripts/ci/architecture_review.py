@@ -673,7 +673,7 @@ def run_replay(path, pull, files):
     paths = [{'filename': file['filename'], 'previous_filename': file.get('previous_filename')} for file in files]
     request = {'manifest': path, 'base': pull['base']['sha'], 'head': pull['head']['sha'],
                'merge': pull.get('merge_commit_sha'), 'files': paths}
-    env = {key: os.environ[key] for key in ('PATH', 'LANG', 'HOME', 'TMPDIR') if key in os.environ}
+    env = {key: os.environ[key] for key in ('PATH', 'LANG', 'HOME', 'TMPDIR', 'GITHUB_ACTIONS') if key in os.environ}
     env['GIT_TERMINAL_PROMPT'] = '0'
     start = time.monotonic()
     outcome = 'did not complete'
