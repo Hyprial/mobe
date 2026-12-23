@@ -271,6 +271,8 @@ from mobe.kernel.interface import (
     terminate_process_tree as terminate_process_tree,
     process_birth_identity as process_birth_identity,
     process_exited_unreaped as process_exited_unreaped,
+    kill_leaderless_process_group as kill_leaderless_process_group,
+    leads_own_process_group as leads_own_process_group,
     PROCESS_CPU_PROBE_TIMEOUT_SECONDS as PROCESS_CPU_PROBE_TIMEOUT_SECONDS,
     PROCESS_FORCE_KILL_SECONDS as PROCESS_FORCE_KILL_SECONDS,
     PROCESS_FORCE_TERM_SECONDS as PROCESS_FORCE_TERM_SECONDS,

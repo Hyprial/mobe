@@ -242,6 +242,8 @@ def test_every_close_budget_in_the_source_is_declared_in_the_guarantee() -> None
             "service-connect",
             "org-request-mailbox-worker",
             "agent-directory-revision",
+            "actor-hosts",
+            "harness-member-process-cleanup",
         }
     )
     assert spent_here == declared_here, (
