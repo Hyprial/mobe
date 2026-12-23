@@ -24,12 +24,13 @@ from mobe.core.domain.cells.kinds.user.device import (
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from tests.support.org_registry_claim.backend import UID as UID, FakeOrgRegistryBackend as FakeOrgRegistryBackend
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.org_keys.service import OrgNetworkApp
 
 OWNER = "alice@example"
 OTHER_UID = "22222222-2222-4222-8222-222222222222"
 
 
-class IsolatedOrgApp:
+class IsolatedOrgApp(OrgNetworkApp):
     """Minimal isolated daemon application harness with real OrgFsRuntime and fake Tailnet."""
 
     def __init__(

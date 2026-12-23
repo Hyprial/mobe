@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "ed3a95ffd2ec97362f39a033938c5c090c46f361",
+  "rules": [
+    {
+      "rule_id": "mesh.local.LEFT_ORGS_RELPATH",
+      "kind": "import_symbol",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Move offline organization record imports to the shared storage interface (#2312).",
+      "old_module": "mobe.core.edge.services.tailnet",
+      "new_module": "mobe.core.runtime.ports",
+      "old_symbol": "LEFT_ORGS_RELPATH",
+      "new_symbol": "LEFT_ORGS_RELPATH"
+    },
+    {
+      "rule_id": "mesh.local.left_orgs_path",
+      "kind": "import_symbol",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Move offline organization record imports to the shared storage interface (#2312).",
+      "old_module": "mobe.core.edge.services.tailnet",
+      "new_module": "mobe.core.runtime.ports",
+      "old_symbol": "left_orgs_path",
+      "new_symbol": "left_orgs_path"
+    },
+    {
+      "rule_id": "mesh.local.read_left_orgs",
+      "kind": "import_symbol",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Move offline organization record imports to the shared storage interface (#2312).",
+      "old_module": "mobe.core.edge.services.tailnet",
+      "new_module": "mobe.core.runtime.ports",
+      "old_symbol": "read_left_orgs",
+      "new_symbol": "read_left_orgs"
+    }
+  ]
+}
