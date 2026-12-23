@@ -115,7 +115,10 @@ restore a current or saved key, retire a revoked current record in any state,
 and clean up recovery copies. If neither a current record nor a usable recovery
 copy exists, it reports `USER_KEY_ABSENT`. An unrecoverable current record stays
 quarantined or retired. Offline startup recovery and its retries neither
-generate nor bind a signing key. Offline recovery creates a recovery copy or
+generate nor bind a signing key. After each recovery or login key step that leaves
+a usable key, the serving daemon asks again to hand the public key to its sidecar,
+because an earlier hand-over that met a quarantined key has already ended.
+Offline recovery creates a recovery copy or
 public archive only when it switches away from a current record to restore a
 saved key. Startup uses the login key step, including binding when available,
 when it provisions the device. A delayed startup attempt also uses that step

@@ -126,6 +126,11 @@
 #   returns even if startup has reached the accept loop. Once startup releases
 #   its ownership, later steps acquire with a bounded wait and skip on busy.
 #   Key readiness is independent of whether device recovery completes.
+# - ``user_key_ready`` runs after each key step that left a usable key, once the
+#   identity transaction is released. A hand-over of the public key that met a
+#   quarantined record has already ended, and a switch to a saved key changes
+#   the public key, so the daemon marks a new hand-over here. A failure of the
+#   callback is logged and never changes the result of the key step.
 """Complete unfinished device registration and initialize when serving starts."""
 
 from __future__ import annotations
@@ -221,6 +226,7 @@ class ServingRecovery:
         self._journal_reader = journal_reader
         self._provisioner = provisioner
         self._scheduler = scheduler
+        self.user_key_ready: Callable[[], None] | None = None
         self._lock = threading.Lock()
         self._run_lock = threading.Lock()
         self._retry_queue_lock = threading.Lock()
@@ -632,6 +638,7 @@ class ServingRecovery:
         if self._identity_unreadable(current_identity):
             self._schedule_identity_retry("existing-device" if existing_only else "full")
             return None
+        answer: dict[str, Any] | None = None
         try:
             with self._key_transaction(borrow_identity):
                 if self._owner() != owner:
@@ -648,12 +655,18 @@ class ServingRecovery:
                     result = self._user_key(self._home, state_dir, owner, device, current_identity)
                 if isinstance(result, dict) and isinstance(result.get("state"), str):
                     _LOG.info("user key state: %s", result["state"])
-                    return {"state": result["state"], "code": result.get("code")}
+                    answer = {"state": result["state"], "code": result.get("code")}
         except IdentityTransactionBusy:
             _LOG.info("user key skipped: the identity transaction is busy")
         except Exception as error:
             _LOG.warning("user key was not ensured: %s", type(error).__name__)
-        return None
+            answer = None
+        if answer is not None and answer["state"] != "unavailable" and self.user_key_ready is not None:
+            try:
+                self.user_key_ready()
+            except Exception as error:
+                _LOG.warning("user key hand-over was not requested: %s", type(error).__name__)
+        return answer
 
     def _complete(self, record: OperationRecord, owner: str) -> None:
         try:
