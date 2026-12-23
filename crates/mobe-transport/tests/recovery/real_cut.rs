@@ -30,7 +30,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::real_support::{INBOX, READY, SHORT_LEASE_MS, Pair, Relay, RelaySnapshot, unique, wait_until};
+use super::real_support::{
+    INBOX, Pair, READY, Relay, RelaySnapshot, SHORT_LEASE_MS, unique, wait_until,
+};
 
 /// How long a message published during the cut is given to arrive. On the
 /// loopback between two linked sessions a message arrives within
@@ -73,8 +75,7 @@ fn both_sides_silent(pair: &Pair, stage: &str) -> [bool; 2] {
     let transport_to_peer = pair.missed_peer(&to_peer, SILENCE);
     println!(
         "  {stage}: peer to transport arrived={} transport to peer arrived={}",
-        !peer_to_transport,
-        !transport_to_peer
+        !peer_to_transport, !transport_to_peer
     );
     [peer_to_transport, transport_to_peer]
 }
@@ -91,7 +92,10 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
 
     let before = relay.snapshot();
     print_snapshot("before the cut", before);
-    assert_eq!(before.connections, 1, "exactly one connection before the cut");
+    assert_eq!(
+        before.connections, 1,
+        "exactly one connection before the cut"
+    );
     assert_eq!(before.open, 1, "that connection is open");
     assert!(
         before.bytes_to_listening > 0 && before.bytes_from_listening > 0,
@@ -108,7 +112,10 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
     let at_cut = relay.at_cut();
     println!("the relay is cut: it does not listen and drops every byte");
     print_snapshot("at the cut", at_cut);
-    assert_eq!(at_cut.open, 1, "the connection that was black-holed is open");
+    assert_eq!(
+        at_cut.open, 1,
+        "the connection that was black-holed is open"
+    );
 
     let right_after = both_sides_silent(&pair, "right after the cut");
     assert!(
@@ -121,24 +128,28 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
         cut_duration() + CLOSE_MARGIN,
         || relay.closed_at().is_some(),
     );
-    let closed_after = relay.closed_at().map(|closed| closed.duration_since(cut_at));
+    let idle_at_close = relay.idle_at_close();
     println!(
-        "  both sessions closed their side of the connection {:?} after the cut (the lease is {SHORT_LEASE_MS} ms)",
-        closed_after
+        "  both sessions closed their side of the connection {idle_at_close:?} after the last forwarded byte (the lease is {SHORT_LEASE_MS} ms)"
     );
     assert!(expired, "a session kept its side of the connection open");
     assert!(
-        closed_after.is_some_and(|closed| closed >= Duration::from_millis(SHORT_LEASE_MS)),
-        "the connection closed before the lease could run out: was the cut silent?"
+        idle_at_close.is_some_and(|idle| idle >= Duration::from_millis(SHORT_LEASE_MS)),
+        "the connection closed less than a lease after the last forwarded byte: was the cut silent?"
     );
 
-    let lasted = wait_until("the cut has lasted long enough", cut_duration() + CLOSE_MARGIN, || {
-        cut_at.elapsed() >= cut_duration()
-    });
+    let lasted = wait_until(
+        "the cut has lasted long enough",
+        cut_duration() + CLOSE_MARGIN,
+        || cut_at.elapsed() >= cut_duration(),
+    );
     assert!(lasted, "the cut did not last long enough");
     let during = relay.snapshot();
     print_snapshot("during the cut", during);
-    println!("  the cut has lasted {:?} when it is restored", cut_at.elapsed());
+    println!(
+        "  the cut has lasted {:?} when it is restored",
+        cut_at.elapsed()
+    );
     assert_eq!(
         during.connections, at_cut.connections,
         "no new connection during the cut"
@@ -168,9 +179,11 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
         cut_at.elapsed()
     );
 
-    let reconnected = wait_until("the dialing session connects to the relay again", READY, || {
-        relay.snapshot().connections > during.connections
-    });
+    let reconnected = wait_until(
+        "the dialing session connects to the relay again",
+        READY,
+        || relay.snapshot().connections > during.connections,
+    );
     assert!(reconnected, "no new connection after the restore");
     println!(
         "  a new connection reached the relay {:?} after the restore",
@@ -184,8 +197,21 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
         "exactly one new connection"
     );
     assert_eq!(after.open, 1, "one connection is open again");
-    assert!(after.bytes_to_listening > during.bytes_to_listening);
-    assert!(after.bytes_from_listening > during.bytes_from_listening);
+    let carried = wait_until(
+        "the relay carries bytes in both directions again",
+        READY,
+        || {
+            let now = relay.snapshot();
+            now.bytes_to_listening > during.bytes_to_listening
+                && now.bytes_from_listening > during.bytes_from_listening
+        },
+    );
+    let after = relay.snapshot();
+    assert!(
+        carried,
+        "the new connection carried nothing: {:?} against {:?} during the cut",
+        after, during
+    );
     assert!(
         after.bytes_discarded == during.bytes_discarded,
         "the black-holed connection came back to life"
@@ -194,12 +220,6 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
     assert!(
         pair.every_proof("after the restore"),
         "a declaration does not work after the restore"
-    );
-    let told_again = pair.told_again();
-    println!(
-        "  after the restore the observers held an event about the old token: transport's={} peer's={}",
-        told_again.0,
-        told_again.1
     );
     let end = relay.snapshot();
     print_snapshot("at the end", end);

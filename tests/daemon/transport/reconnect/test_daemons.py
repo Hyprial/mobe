@@ -10,6 +10,14 @@ Decision record (file header; no inline comments by repository rule):
   report itself isolated, and it never touches a user service or a production
   home. The executable is the one of this checkout's virtual environment, so
   the daemons run the transport this task tests.
+- Both daemons run the implementation the ``impl`` fixture names, on python
+  and on rust. The fixture's value is put into each daemon's own environment,
+  and after the start each daemon's live ``mobe ps`` output must report that
+  implementation in ``zenoh.transport.impl``; the value is printed. Reading
+  the test process's own environment would not prove anything: the package
+  conftest deletes ``MOBE_TRANSPORT_IMPL`` before a daemon test could read it.
+  Each daemon's process id is read from its own state file before the cut and
+  compared after it, so "without a restart" is asserted, not assumed.
 - The fault is the same real relay as the transport-level test
   (``relay.py``): the right daemon dials the relay, the relay dials the left
   daemon, and the cut silently drops every byte until the lease runs out. No
@@ -22,14 +30,24 @@ Decision record (file header; no inline comments by repository rule):
   acknowledged with ``message.ack``. During the cut each receiver's pending
   list must stay empty, which does not depend on whether the sender accepted
   the message into its outbox. After the restore, the messages accepted during
-  the cut must arrive, and new messages must arrive both ways.
+  the cut must arrive, and new messages must arrive both ways. A send during
+  the cut may be refused, which is reported separately; the backlog claim is
+  made only for deliveries the send really accepted, and at least one such
+  delivery is required, so the claim cannot be vacuously true.
 - Online declarations are read the way an operator reads them: the remote
   actor appears in ``mobe message targets``. Queries are read through the
-  delivery-status pull (``mobe message delivery``), which asks the other
-  holders over the mesh for the terminal record of one message; the answer
-  must name the message that was just delivered.
+  delivery-status pull (``mobe message delivery status``), which asks the
+  other holders over the mesh for the terminal record of one message. That
+  answer echoes the asked message id even when nothing was found, so the
+  assertion requires a ``fetched`` record for that id whose holder is one of
+  the mesh holders the answer names, with at least one mesh responder. An
+  echoed id alone does not pass.
 - Both daemons are stopped at the end and the stop is printed, including the
-  runner's full teardown boundary (the daemon lock is free).
+  runner's full teardown boundary (the daemon lock is free). Cleanup goes
+  through an ExitStack, so the daemons, the relay and the temporary root are
+  dealt with however the test ends. If a stop fails, the runner's ``sigterm``
+  fallback is used on that daemon's own recorded pid, the daemon's folder is
+  kept for forensics instead of deleted, and the failure is raised.
 - Linux only: the issue's acceptance asks for one run with two isolated
   daemons on Linux and an honest UNKNOWN for macOS and Windows. Skipping on
   another platform is that UNKNOWN, not a pass.
@@ -39,18 +57,18 @@ Decision record (file header; no inline comments by repository rule):
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 
 from .conftest import CONNECT_RETRY_INITIAL_MS, CONNECT_RETRY_MAX_MS, LEASE_MS
 from .relay import Relay, endpoint, free_port, nothing_listens
-from .support import snapshot_text
+from .support import closing, snapshot_text
 from .test_cut import _cut_for_longer_than_the_lease
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -143,16 +161,38 @@ def still_nothing(daemon: IsolatedDaemon, actor: str, stage: str) -> None:
 
 
 def delivery_query(daemon: IsolatedDaemon, sender: str, message_id: str) -> None:
+    """Require a fetched record from another holder, not an echoed message id."""
+
     result = daemon.command(
         "message", "delivery", "status", "--from", sender, "--message-id", message_id,
         "--json", timeout=60.0,
     )
-    if result.get("ok") is not True or message_id not in json.dumps(result):
-        raise AssertionError(f"the delivery-status query did not return the message: {result}")
-    print(f"  the delivery-status query on {sender} returned the message {message_id}", flush=True)
+    diagnostics = result.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    holders = {str(holder) for holder in diagnostics.get("meshHolders") or []}
+    responders = {str(holder) for holder in diagnostics.get("meshResponders") or []}
+    raw_records = result.get("records")
+    records = [item for item in raw_records or [] if isinstance(item, dict)]
+    fetched = [
+        item
+        for item in records
+        if item.get("messageId") == message_id
+        and item.get("state") == "fetched"
+        and str(item.get("holder")) in holders
+    ]
+    if result.get("ok") is not True or not fetched or not responders:
+        raise AssertionError(
+            f"the delivery-status query did not fetch {message_id} from another holder: "
+            f"{json.dumps(result)[:2000]}"
+        )
+    print(
+        f"  the delivery-status query on {sender} fetched {message_id} from holder "
+        f"{fetched[0].get('holder')}; mesh responders: {sorted(responders)}",
+        flush=True,
+    )
 
 
-def isolated(root: Path, node: str, *, listen: str | None, connect: str | None) -> IsolatedDaemon:
+def isolated(root: Path, node: str, impl: str, *, listen: str | None, connect: str | None) -> IsolatedDaemon:
     daemon = IsolatedDaemon(mobe_executable(), root, node, listen=listen, connect=connect)
     home = root / "user-home"
     home.mkdir(parents=True, exist_ok=True)
@@ -161,12 +201,24 @@ def isolated(root: Path, node: str, *, listen: str | None, connect: str | None) 
     daemon.env["MOBE_ZENOH_LEASE_MS"] = str(LEASE_MS)
     daemon.env["MOBE_ZENOH_CONNECT_RETRY_INITIAL_MS"] = str(CONNECT_RETRY_INITIAL_MS)
     daemon.env["MOBE_ZENOH_CONNECT_RETRY_MAX_MS"] = str(CONNECT_RETRY_MAX_MS)
-    implementation = os.environ.get("MOBE_TRANSPORT_IMPL")
-    if implementation:
-        daemon.env["MOBE_TRANSPORT_IMPL"] = implementation
-    else:
-        daemon.env.pop("MOBE_TRANSPORT_IMPL", None)
+    daemon.env["MOBE_TRANSPORT_IMPL"] = impl
     return daemon
+
+
+def daemon_pid(daemon: IsolatedDaemon) -> int:
+    metadata = json.loads((daemon.root / "state" / "daemon.json").read_text(encoding="utf-8"))
+    pid = metadata.get("pid")
+    assert isinstance(pid, int) and pid > 0, f"the daemon's state file names no pid: {metadata}"
+    return pid
+
+
+def running_transport(daemon: IsolatedDaemon, impl: str) -> None:
+    """Assert from the live daemon which transport implementation it runs."""
+
+    status = daemon.ps()
+    info = status.get("zenoh", {}).get("transport", {})
+    print(f"  {daemon.node_id}: ps zenoh.transport={json.dumps(info)}", flush=True)
+    assert info.get("impl") == impl, f"{daemon.node_id} runs {info.get('impl')}, not {impl}"
 
 
 def stop_and_show(daemon: IsolatedDaemon) -> None:
@@ -176,6 +228,7 @@ def stop_and_show(daemon: IsolatedDaemon) -> None:
 
 
 def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
+    impl: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("MOBE_E2E_EXPECT_SHA", raising=False)
@@ -183,19 +236,51 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
     executable = Path(sys.executable).with_name("mobe")
     assert executable.exists(), f"this checkout's mobe executable is missing: {executable}"
     monkeypatch.setenv("MOBE_BIN", str(executable))
-    root = Path(tempfile.mkdtemp(prefix="mobe-reopen-daemons-"))
-    target = free_port()
-    relay = Relay(target)
-    left = isolated(root / "left", "reopen-left", listen=endpoint(target), connect=None)
-    right = isolated(root / "right", "reopen-right", listen=None, connect=relay.endpoint())
-    try:
+    stop_failures: list[Exception] = []
+    keep_root = False
+    with ExitStack() as cleanup:
+        root = Path(tempfile.mkdtemp(prefix="mobe-reopen-daemons-"))
+
+        def remove_root() -> None:
+            if keep_root:
+                print(f"  a daemon stop failed, so its folder was kept: {root}", flush=True)
+            else:
+                shutil.rmtree(root, ignore_errors=True)
+
+        cleanup.callback(remove_root)
+        target = free_port()
+        relay = cleanup.enter_context(closing(Relay(target)))
+        left = isolated(root / "left", "reopen-left", impl, listen=endpoint(target), connect=None)
+        right = isolated(root / "right", "reopen-right", impl, listen=None, connect=relay.endpoint())
+
+        def stop_daemons() -> None:
+            nonlocal keep_root
+            for daemon in (right, left):
+                try:
+                    stop_and_show(daemon)
+                except Exception as error:  # noqa: BLE001 - both stops are attempted and reported
+                    keep_root = True
+                    stop_failures.append(error)
+                    print(f"  {daemon.node_id}: stop failed: {error}", flush=True)
+                    try:
+                        daemon.sigterm()
+                        daemon.wait_stopped(timeout=60.0)
+                        print(f"  {daemon.node_id}: stopped through the sigterm fallback", flush=True)
+                    except Exception as fallback:  # noqa: BLE001 - reported, not hidden
+                        print(f"  {daemon.node_id}: the sigterm fallback failed: {fallback}", flush=True)
+
+        cleanup.callback(stop_daemons)
         print(
-            f"the right daemon dials the relay on port {relay.port}; the relay dials the left daemon "
-            f"on port {relay.target_port}; transport={os.environ.get('MOBE_TRANSPORT_IMPL', 'default')}",
+            f"the right daemon ({impl}) dials the relay on port {relay.port}; the relay dials the left "
+            f"daemon ({impl}) on port {relay.target_port}",
             flush=True,
         )
         left.start()
         right.start()
+        running_transport(left, impl)
+        running_transport(right, impl)
+        pids_before = {daemon.node_id: daemon_pid(daemon) for daemon in (left, right)}
+        print(f"  daemon process ids before the cut: {pids_before}", flush=True)
         left_name = label("left-actor")
         right_name = label("right-actor")
         left_actor = attach(left, left_name)
@@ -227,8 +312,21 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
             text = label(stage)
             result = send(daemon, sender, receiver_actor, text, exits=(0, 1))
             print(f"  a send during the cut returned: {json.dumps(result)[:400]}", flush=True)
-            if result.get("ok") is True and result.get("messageId"):
-                accepted.append((receiver_daemon, receiver_actor, str(result["messageId"]), text))
+            if result.get("ok") is True:
+                deliveries = [item for item in result.get("deliveries") or [] if isinstance(item, dict)]
+                accepted_ids = [
+                    str(item["messageId"])
+                    for item in deliveries
+                    if item.get("accepted") is True and item.get("messageId")
+                ]
+                message_id = str(result.get("messageId"))
+                assert accepted_ids, f"an accepted send named no accepted delivery: {result}"
+                assert message_id in accepted_ids, f"the accepted message id is not accepted: {result}"
+                accepted.append((receiver_daemon, receiver_actor, message_id, text))
+            else:
+                assert result.get("ok") is False, f"an unexpected send result: {result}"
+                print("  the send was refused, which a cut may legitimately cause", flush=True)
+        assert accepted, "no send was accepted during the cut, so the backlog claim would be empty"
 
         still_nothing(right, right_actor, "right after the cut")
         still_nothing(left, left_actor, "right after the cut")
@@ -248,10 +346,15 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
             timeout=RECOVER_SECONDS,
         ) is not None, "no new connection after the restore"
         print(f"  a new connection reached the relay {relay.seconds_since_restore():.3f}s after the restore", flush=True)
+        pids_after = {daemon.node_id: daemon_pid(daemon) for daemon in (left, right)}
+        print(f"  daemon process ids after the cut: {pids_after}", flush=True)
+        assert pids_after == pids_before, "a daemon was restarted"
+        running_transport(left, impl)
+        running_transport(right, impl)
 
         for receiver_daemon, receiver_actor, message_id, text in accepted:
             receive(receiver_daemon, receiver_actor, message_id, text)
-        print("  every message accepted during the cut arrived after the restore", flush=True)
+        print(f"  all {len(accepted)} messages accepted during the cut arrived after the restore", flush=True)
 
         text = label("after-left-to-right")
         sent = send(left, left_name, right_actor, text)
@@ -267,19 +370,14 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
         print("  after the restore both daemons see the other's actor again", flush=True)
         delivery_query(left, left_name, left_message)
         delivery_query(right, right_name, right_message)
+        carried = relay.wait_until(
+            "the relay carries bytes in both directions again",
+            lambda snapshot: snapshot.to_listening > during.to_listening
+            and snapshot.from_listening > during.from_listening,
+            timeout=RECOVER_SECONDS,
+        )
         after = relay.snapshot()
         print(snapshot_text("after the restore", after), flush=True)
-        assert after.to_listening > during.to_listening, "nothing went to the left daemon after the restore"
-        assert after.from_listening > during.from_listening, "nothing came from it after the restore"
-    finally:
-        stop_error = None
-        for daemon in (right, left):
-            try:
-                stop_and_show(daemon)
-            except Exception as error:  # noqa: BLE001 - both stops must be attempted and reported
-                stop_error = error
-                print(f"  {daemon.node_id}: stop failed: {error}", flush=True)
-        relay.close()
-        shutil.rmtree(root, ignore_errors=True)
-        if stop_error is not None:
-            raise stop_error
+        assert carried is not None, f"the new connection carried nothing: {after} against {during}"
+    if stop_failures:
+        raise stop_failures[0]

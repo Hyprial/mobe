@@ -31,15 +31,18 @@ Decision record (file header; no inline comments by repository rule):
   The registrations are the ones made before the fault, so they work only if
   they were replayed on the new session.
 - The rebuild hooks of the authority are asserted in one test of their own,
-  marked expected to fail. Measured on both implementations: a reopening the
-  authority did not ask for replays the declarations but runs neither
-  ``on_rebuild`` nor ``on_rebuild_complete``, while the same reopening asked
-  through ``authority.reconfigure_connect`` runs both. The passing tests print
-  the hook counters so the gap stays visible, and assert everything else, so
-  the expected failure is about the hooks alone. The presence consequence is
-  measured in the task's report: LivelinessDirectory is corrected by those
-  hooks, so a peer that leaves across such a reopening stays online in the
-  projection. Follow-up issue #2374; this task writes no fix.
+  marked expected to fail with ``raises=MissingRebuildHooks``. That exception
+  is raised only when both counters are still zero after every other assertion
+  passed; a partial, duplicated or reordered hook run is an ordinary failure,
+  so the expected failure cannot hide a different defect. The hooks record
+  their order, which is printed either way. Measured on both implementations:
+  a reopening the authority did not ask for replays the declarations but runs
+  neither ``on_rebuild`` nor ``on_rebuild_complete``, while the same reopening
+  asked through ``authority.reconfigure_connect`` runs both. The presence
+  consequence is measured in the task's report: LivelinessDirectory is
+  corrected by those hooks, so a peer that leaves across such a reopening
+  stays online in the projection. Follow-up issue #2374; this task writes no
+  fix.
 - The companion path, where the authority itself asks for a redial and both
   the new and the old configuration fail, is covered here too, on both
   transports. Measured before writing it: an unreachable or malformed connect
@@ -55,15 +58,35 @@ Decision record (file header; no inline comments by repository rule):
   ``LivelinessDirectory`` must forget a peer that dropped its token during the
   outage. No stand-in session and no port-stealing race: the failing bind is a
   real operating-system error, identical on both implementations.
-- Every wait has a deadline.
+- That redial test watches two peers, one that stays and one that leaves. The
+  departing peer dials the transport's own unix listen endpoint, so both are
+  direct peers of the transport rather than neighbours through a third
+  session. Both are seen online before the fault, and the redial asks for a
+  connect target that differs from the old one. The failure message must carry the bind error
+  of the requested open and of the fallback open, and the recovered session
+  must hold the restored (old) configuration. After the background recovery
+  the test waits for the transport's callbacks to be current, then requires
+  the staying peer to be online, in the projection and answering a liveliness
+  query, and the departed peer to be absent from all three; both are checked
+  again after more traffic. Without the staying peer the departed peer's
+  absence would also hold for an empty directory.
+- The unix socket path is kept short (a socket path is limited to about 108
+  bytes), and the test is skipped on Windows, where a unix socket listen
+  endpoint does not exist.
+- Every wait has a deadline. Cleanup goes through an ExitStack, so sessions,
+  tokens, the directory and the socket directory are released however a test
+  ends.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -73,8 +96,9 @@ from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.session_recovery import session_closed
 from mobe.core.runtime.ports import KeySpace
 
+from .conftest import open_session
 from .relay import endpoint, free_port
-from .support import ANSWER_SECONDS, Collector, Pair, unique, unique_name, wait_until
+from .support import ANSWER_SECONDS, Collector, Pair, closing, unique, unique_name, wait_until
 
 CONCURRENT = 8
 HOOK_SECONDS = 5.0
@@ -84,6 +108,11 @@ HOOK_REASON = (
     "#2374: the authority does not run its rebuild hooks after a reopening it did not ask for; "
     "declarations are replayed but on_rebuild and on_rebuild_complete stay at zero."
 )
+SOCKET_PATH_LIMIT = 100
+
+
+class MissingRebuildHooks(AssertionError):
+    """Both rebuild hook counters stayed at zero; the only expected failure."""
 
 
 def _publishes(put, key: str, payload: bytes) -> bool:
@@ -172,8 +201,8 @@ def reopen_native_directly(pair: Pair, stage: str) -> None:
 
 
 def test_a_real_session_closed_behind_a_used_transport_is_reopened_once() -> None:
-    pair = a_pair_that_works()
-    try:
+    with ExitStack() as cleanup:
+        pair = cleanup.enter_context(closing(a_pair_that_works()))
         generation_before = pair.health()["generation"]
         closed_session = close_and_prove(pair)
 
@@ -188,13 +217,11 @@ def test_a_real_session_closed_behind_a_used_transport_is_reopened_once() -> Non
         assert pair.to_peer.wait_for_payload(payload), "the message put right after the close reached the peer"
 
         assert all(pair.every_proof("after the reopen")), "a declaration did not work after the reopen"
-    finally:
-        pair.close()
 
 
 def test_a_declaration_on_the_closed_real_session_also_reopens_once() -> None:
-    pair = a_pair_that_works()
-    try:
+    with ExitStack() as cleanup:
+        pair = cleanup.enter_context(closing(a_pair_that_works()))
         generation_before = pair.health()["generation"]
         closed_session = close_and_prove(pair)
 
@@ -205,6 +232,7 @@ def test_a_declaration_on_the_closed_real_session_also_reopens_once() -> None:
         seen = Collector()
         started = time.monotonic()
         registration = pair.transport.subscribe(inbox_all, seen)
+        cleanup.callback(registration.close)
         print(
             f"  a subscribe on the closed session returned after {(time.monotonic() - started) * 1000:.1f} ms",
             flush=True,
@@ -218,14 +246,11 @@ def test_a_declaration_on_the_closed_real_session_also_reopens_once() -> None:
         ), "the subscription declared on the closed session does not receive"
 
         assert all(pair.every_proof("after the declaration")), "a declaration did not work after the reopen"
-        registration.close()
-    finally:
-        pair.close()
 
 
 def test_eight_threads_meeting_the_closed_real_session_cause_one_reopening() -> None:
-    pair = a_pair_that_works()
-    try:
+    with ExitStack() as cleanup:
+        pair = cleanup.enter_context(closing(a_pair_that_works()))
         generation_before = pair.health()["generation"]
         closed_session = close_and_prove(pair)
 
@@ -254,13 +279,11 @@ def test_eight_threads_meeting_the_closed_real_session_cause_one_reopening() -> 
         assert all(pair.every_proof("after the concurrent reopen")), (
             "a declaration did not work after the reopen"
         )
-    finally:
-        pair.close()
 
 
 def test_a_native_reopening_behind_the_rust_authority_replays_every_declaration() -> None:
-    pair = a_pair_that_works("rust")
-    try:
+    with ExitStack() as cleanup:
+        pair = cleanup.enter_context(closing(a_pair_that_works("rust")))
         reopen_native_directly(pair, "after the native reopening")
 
         assert all(pair.every_proof("after the native reopening")), (
@@ -269,17 +292,17 @@ def test_a_native_reopening_behind_the_rust_authority_replays_every_declaration(
         assert all(pair.messages_both_ways("after the native reopening")), (
             "a message did not arrive after the native reopening"
         )
-    finally:
-        pair.close()
 
 
-@pytest.mark.xfail(strict=True, reason=HOOK_REASON)
+@pytest.mark.xfail(strict=True, raises=MissingRebuildHooks, reason=HOOK_REASON)
 @pytest.mark.parametrize("mechanism", ["python-real-close", "rust-native-reconfigure"])
 def test_the_authority_runs_its_rebuild_hooks_after_a_reopening_it_did_not_ask_for(
     mechanism: str,
 ) -> None:
-    pair = a_pair_that_works("python" if mechanism == "python-real-close" else "rust")
-    try:
+    with ExitStack() as cleanup:
+        pair = cleanup.enter_context(
+            closing(a_pair_that_works("python" if mechanism == "python-real-close" else "rust"))
+        )
         if mechanism == "python-real-close":
             generation_before = pair.health()["generation"]
             closed_session = close_and_prove(pair)
@@ -291,39 +314,73 @@ def test_the_authority_runs_its_rebuild_hooks_after_a_reopening_it_did_not_ask_f
             "a declaration did not work; this expected failure would not be about the hooks"
         )
         print(f"  hook counters right after the reopening: {pair.hooks.counts()}", flush=True)
-        arrived = wait_until(lambda: pair.hooks.counts() == (1, 1), timeout=HOOK_SECONDS)
-        print(
-            f"  hook counters after {HOOK_SECONDS:.0f}s: {pair.hooks.counts()}",
-            flush=True,
-        )
-        assert arrived, (
-            f"neither rebuild hook ran within {HOOK_SECONDS:.0f}s of a reopening the authority "
-            f"did not ask for: {pair.hooks.counts()}"
-        )
-    finally:
-        pair.close()
+        wait_until(lambda: pair.hooks.counts() == (1, 1), timeout=HOOK_SECONDS)
+        counts = pair.hooks.counts()
+        order = pair.hooks.order()
+        print(f"  hook counters after {HOOK_SECONDS:.0f}s: {counts}, order: {order}", flush=True)
+        if counts == (0, 0):
+            raise MissingRebuildHooks(
+                f"neither rebuild hook ran within {HOOK_SECONDS:.0f}s of a reopening the authority "
+                f"did not ask for: {counts}"
+            )
+        assert counts == (1, 1), f"the rebuild hooks ran partially or twice: {counts}, order {order}"
+        assert order == ["before", "after"], f"the rebuild hooks ran out of order: {order}"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the failing listen endpoint is a unix socket, which Windows does not have",
+)
 def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_departed_peer(
     impl: str,
 ) -> None:
-    socket_dir = Path(tempfile.mkdtemp(prefix="mobe-reopen-"))
-    socket_file = socket_dir / "session.sock"
-    listen = (f"unixsock-stream/{socket_file}",)
-    target = free_port()
-    pair = Pair(impl, dial=endpoint(target), target=target, listen=listen)
-    directory = LivelinessDirectory(pair.transport, actor_host_fallback=standalone_actor_host_registry)
-    departed = unique_name("departed")
-    departed_key = pair.keys.actor_liveliness(departed)
-    token = None
-    try:
+    with ExitStack() as cleanup:
+        socket_dir = Path(tempfile.mkdtemp(prefix="zr-"))
+        cleanup.callback(shutil.rmtree, socket_dir, True)
+        socket_file = socket_dir / "s.sock"
+        assert len(os.fsencode(socket_file)) < SOCKET_PATH_LIMIT, (
+            f"the unix socket path is too long to bind: {len(os.fsencode(socket_file))} bytes"
+        )
+        listen = (f"unixsock-stream/{socket_file}",)
+        old_target = free_port()
+        new_target = free_port()
+        assert new_target != old_target, "the redial must ask for another target"
+        pair = cleanup.enter_context(
+            closing(Pair(impl, dial=endpoint(old_target), target=old_target, listen=listen))
+        )
+        directory = cleanup.enter_context(
+            closing(LivelinessDirectory(pair.transport, actor_host_fallback=standalone_actor_host_registry))
+        )
+        staying = unique_name("staying")
+        departed = unique_name("departed")
+        staying_key = pair.keys.actor_liveliness(staying)
+        departed_key = pair.keys.actor_liveliness(departed)
+        departing = open_session(impl, connect=listen)
+        departing_closed = False
+
+        def close_departing() -> None:
+            nonlocal departing_closed
+            if not departing_closed:
+                departing_closed = True
+                departing.close()
+
+        cleanup.callback(close_departing)
+        departed_token = departing.declare_liveliness(departed_key)
+
+        def close_departed_token() -> None:
+            if not departing_closed:
+                departed_token.close()
+
+        cleanup.callback(close_departed_token)
+        cleanup.enter_context(closing(pair.peer.declare_liveliness(staying_key)))
+
         assert all(pair.every_proof("before the redial")), "the pair does not work before the redial"
         assert socket_file.exists(), "the transport is not listening on its unix socket"
-        token = pair.peer.declare_liveliness(departed_key)
-        assert pair.proof(
-            "before the redial: the directory sees the peer's actor online",
-            lambda: directory.actor_online(departed),
-        ), "the directory never saw the actor; the case cannot be measured"
+        for stage, actor in (("staying", staying), ("departed", departed)):
+            assert pair.proof(
+                f"before the redial: the directory sees the {stage} peer online",
+                lambda actor=actor: directory.actor_online(actor),
+            ), f"the directory never saw the {stage} peer; the case cannot be measured"
         generation_before = pair.health()["generation"]
         pair.report("before the redial")
 
@@ -332,60 +389,79 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
         print(f"  the listen socket's parent directory was removed: {socket_dir.name}", flush=True)
         started = time.monotonic()
         with pytest.raises(Exception) as failure:
-            pair.transport.reconfigure_connect((endpoint(target),))
+            pair.transport.reconfigure_connect((endpoint(new_target),))
         message = str(failure.value)
         print(
             f"  the redial failed after {(time.monotonic() - started):.2f}s: "
             f"{type(failure.value).__name__}: {message}",
             flush=True,
         )
+        bind_error = f"Can not create a new UnixSocketStream listener on {socket_file}"
         assert "requested open" in message, "the requested configuration's failure is not reported"
         assert "fallback open" in message, "the old configuration's failure is not reported"
+        requested, _, fallback = message.partition("fallback open")
+        assert bind_error in requested, "the requested open did not fail with the real bind error"
+        assert bind_error in fallback, "the fallback open did not fail with the real bind error"
         health = pair.health()
         print(f"  after the failed redial: {health}", flush=True)
         assert health["state"] == "degraded", "both opens failed, so the session must be degraded"
         pair.report("after the failed redial")
         assert pair.hooks.counts()[0] >= 1, "a failed reconfigure must run the before hooks"
 
-        token.close()
-        token = None
-        print("  the peer dropped the watched actor's token during the outage", flush=True)
+        close_departing()
+        print("  the departing peer closed its session during the outage", flush=True)
         socket_dir.mkdir()
         print("  the listen socket's parent directory exists again", flush=True)
 
-        assert wait_until(
-            lambda: pair.health()["state"] == "open" and pair.hooks.counts()[1] >= 1,
-            timeout=RECOVERY_SECONDS,
-        ), (
-            f"no background recovery within {RECOVERY_SECONDS:.0f}s: "
-            f"health={pair.health()} hooks={pair.hooks.counts()}"
+        def recovered() -> bool:
+            projection = pair.transport.projection()
+            return (
+                pair.health()["state"] == "open"
+                and pair.hooks.counts()[1] >= 1
+                and not projection.closed
+                and projection.callbacks_complete
+            )
+
+        assert wait_until(recovered, timeout=RECOVERY_SECONDS), (
+            f"no background recovery with current callbacks within {RECOVERY_SECONDS:.0f}s: "
+            f"health={pair.health()} hooks={pair.hooks.counts()} projection={pair.transport.projection()}"
         )
         pair.report("after the background recovery")
         assert pair.health()["generation"] > generation_before, "the recovery did not reopen the session"
+        restored = tuple(pair.transport._native.config.connect)
+        print(f"  the recovered session's connect configuration: {restored}", flush=True)
+        assert restored == (endpoint(old_target),), (
+            f"the recovery did not restore the old configuration: {restored}"
+        )
         assert pair.proof(
             "after the recovery: the transport listens on its unix socket again",
             socket_file.exists,
         ), "the recovered session did not bind its listen endpoint"
         assert all(pair.every_proof("after the recovery")), "a declaration does not work after the recovery"
 
-        def offline() -> bool:
+        assert pair.proof(
+            "after the recovery: the staying peer is online in the directory",
+            lambda: directory.actor_online(staying),
+        ), "the peer that stayed is not online after the recovery"
+        assert staying in directory.presence_projection().actors, "the staying peer is not in the projection"
+        assert [sample.key for sample in pair.transport.get_liveliness(staying_key, timeout=ANSWER_SECONDS)] == [
+            staying_key
+        ], "the staying peer does not answer a liveliness query"
+
+        def departed_offline() -> bool:
             return (
                 not directory.actor_online(departed)
                 and departed not in directory.presence_projection().actors
+                and pair.transport.get_liveliness(departed_key, timeout=ANSWER_SECONDS) == []
             )
 
-        assert pair.proof("after the recovery: the departed actor is offline in the directory", offline), (
-            "a peer that left during the outage is still online after the recovery"
+        assert pair.proof("after the recovery: the departed peer is absent everywhere", departed_offline), (
+            "a peer that left during the outage is still present after the recovery"
         )
         assert all(pair.messages_both_ways("after the recovery")), "messages do not flow after the recovery"
-        assert offline(), "the departed actor came back online while other traffic flowed"
-        assert pair.transport.get_liveliness(departed_key, timeout=ANSWER_SECONDS) == [], (
-            "the departed actor still answers a liveliness query; it did not really leave"
-        )
+        assert departed_offline(), "the departed peer came back while other traffic flowed"
+        assert directory.actor_online(staying), "the staying peer went offline while traffic flowed"
+        assert [sample.key for sample in pair.transport.get_liveliness(staying_key, timeout=ANSWER_SECONDS)] == [
+            staying_key
+        ], "the staying peer stopped answering liveliness queries"
         print(f"  the directory at the end: {directory.presence_projection().actors}", flush=True)
-    finally:
-        if token is not None:
-            token.close()
-        directory.close()
-        pair.close()
-        shutil.rmtree(socket_dir, ignore_errors=True)

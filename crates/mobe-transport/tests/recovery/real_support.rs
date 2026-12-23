@@ -11,10 +11,11 @@
 //!   connection is gone, so the link between them ends only when the lease
 //!   runs out, as after a cable is pulled. `restore` listens again on the
 //!   same port and forwards again.
-//! - `WitnessFactory` opens real sessions and hands each one to the owner
-//!   behind `WitnessSession`, which forwards every call unchanged. The
-//!   factory keeps a handle to each real session, so a test can close that
-//!   real session while the transport keeps using it.
+//! - `WitnessFactory` opens real sessions, keeps an `Arc` to each one and
+//!   hands the same `Arc` to the owner: no wrapper, so the owner drives the
+//!   real session and a test can close that session while the transport
+//!   keeps using it. The factory only forwards `open`, `close` and
+//!   `close_for_rebuild`, to stay thin against factory changes elsewhere.
 //! - `Pair` is the transport under test, which dials, and a peer that
 //!   listens, with every kind of declaration made on both. Its proofs are
 //!   polled with a deadline: a declaration reaches the other session only
@@ -35,9 +36,8 @@ use std::time::{Duration, Instant};
 
 use mobe_transport::session::ZenohSessionFactory;
 use mobe_transport::{
-    LinkCounters, QueryHandler, QueryableHandler, Registration, Session, SessionFactory,
-    SessionState, Sink, Transport, TransportConfig, TransportError, TransportEvent,
-    TransportResult, TransportSample,
+    Registration, SampleKind, Session, SessionFactory, SessionState, Sink, Transport,
+    TransportConfig, TransportError, TransportEvent, TransportResult, TransportSample,
 };
 
 pub const LOCALHOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -52,9 +52,7 @@ const INBOX_ALL: &str = "mobe/v1/inbox/actor/*";
 const RECEIPT: &str = "mobe/v1/custody-receipt/sender/message";
 const FEED: &str = "mobe/v1/feed-read/device";
 const TOKEN: &str = "mobe/v1/liveliness/actor/transport";
-const TRANSPORT_TOKEN_LATER: &str = "mobe/v1/liveliness/actor/transport-later";
 const PEER_TOKEN: &str = "mobe/v1/liveliness/actor/peer";
-const PEER_TOKEN_LATER: &str = "mobe/v1/liveliness/actor/peer-later";
 const PROBE_TRANSPORT: &str = "mobe/v1/liveliness/actor/probe-transport";
 const PROBE_PEER: &str = "mobe/v1/liveliness/actor/probe-peer";
 const TOKENS: &str = "mobe/v1/liveliness/actor/*";
@@ -86,12 +84,20 @@ impl Received {
         self.until(wait, |sample| sample.payload == payload)
     }
 
-    /// Wait until a sample with this key arrives; others are kept.
-    pub fn key(&self, key: &str, wait: Duration) -> Option<TransportSample> {
-        self.until(wait, |sample| sample.key == key)
+    /// Wait until a PUT with this key arrives; others are kept. A DELETE
+    /// left over from an earlier token never satisfies this, which is why
+    /// every observer proof asks for a PUT of a key made for its stage.
+    pub fn put(&self, key: &str, wait: Duration) -> Option<TransportSample> {
+        self.until(wait, |sample| {
+            sample.key == key && sample.kind == SampleKind::Put
+        })
     }
 
-    fn until(&self, wait: Duration, matches: impl Fn(&TransportSample) -> bool) -> Option<TransportSample> {
+    fn until(
+        &self,
+        wait: Duration,
+        matches: impl Fn(&TransportSample) -> bool,
+    ) -> Option<TransportSample> {
         let receiver = self.receiver.lock().unwrap();
         let deadline = Instant::now() + wait;
         let mut kept = Vec::new();
@@ -129,6 +135,16 @@ pub fn channel() -> (Arc<ChannelSink>, Received) {
 pub fn unique(label: &str) -> Vec<u8> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!("{label}-{}", NEXT.fetch_add(1, Ordering::Relaxed)).into_bytes()
+}
+
+/// A liveliness key used by exactly one stage of one test, so an event left
+/// over from another stage can never be its proof.
+pub fn unique_token_key(side: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "mobe/v1/liveliness/actor/{side}-later-{}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 pub fn free_port() -> u16 {
@@ -197,6 +213,8 @@ pub struct RelayCounters {
     /// The counters when the relay was last cut, read after the listener
     /// stopped, so that a comparison with them covers the cut only.
     at_cut: Mutex<RelaySnapshot>,
+    /// When the relay last forwarded a byte in either direction.
+    last_activity: Mutex<Option<Instant>>,
     bytes_to_listening: AtomicU64,
     bytes_from_listening: AtomicU64,
     bytes_discarded: AtomicU64,
@@ -215,7 +233,7 @@ impl RelayCounters {
 }
 
 pub struct Relay {
-    port: u16,
+    port: Mutex<u16>,
     target: SocketAddr,
     counters: Arc<RelayCounters>,
     forwarding: Arc<AtomicBool>,
@@ -225,20 +243,29 @@ pub struct Relay {
     epoch: Arc<AtomicU64>,
     accept: Mutex<Option<thread::JoinHandle<()>>>,
     cut_at: Mutex<Option<Instant>>,
+    /// Held around the liveness check, the write and the counters of one
+    /// chunk, and around the cut's own flag and snapshot: a chunk is either
+    /// wholly before the cut or wholly after it, never half forwarded.
+    write_guard: Arc<Mutex<()>>,
+    bridges: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    streams: Arc<Mutex<Vec<TcpStream>>>,
 }
 
 impl Relay {
-    /// Listen on a free loopback port; every connection is bridged to
-    /// `target_port` until the relay is cut.
+    /// Listen on a loopback port the operating system assigns; every
+    /// connection is bridged to `target_port` until the relay is cut.
     pub fn start(target_port: u16) -> Self {
         let relay = Self {
-            port: free_port(),
+            port: Mutex::new(0),
             target: SocketAddr::from((LOCALHOST, target_port)),
             counters: Arc::new(RelayCounters::default()),
             forwarding: Arc::new(AtomicBool::new(true)),
             epoch: Arc::new(AtomicU64::new(0)),
             accept: Mutex::new(None),
             cut_at: Mutex::new(None),
+            write_guard: Arc::new(Mutex::new(())),
+            bridges: Arc::new(Mutex::new(Vec::new())),
+            streams: Arc::new(Mutex::new(Vec::new())),
         };
         relay.restore();
         relay
@@ -246,12 +273,12 @@ impl Relay {
 
     /// The loopback port the relay listens on while it is not cut.
     pub fn port(&self) -> u16 {
-        self.port
+        *self.port.lock().unwrap()
     }
 
     /// The endpoint a dialing session connects to.
     pub fn endpoint(&self) -> String {
-        endpoint(self.port)
+        endpoint(self.port())
     }
 
     pub fn snapshot(&self) -> RelaySnapshot {
@@ -260,7 +287,10 @@ impl Relay {
 
     /// The instant of the most recent cut, as the relay saw it.
     pub fn cut_at(&self) -> Instant {
-        self.cut_at.lock().unwrap().expect("the relay was cut at least once")
+        self.cut_at
+            .lock()
+            .unwrap()
+            .expect("the relay was cut at least once")
     }
 
     /// Stop listening and black-hole the connections already open: the
@@ -268,13 +298,16 @@ impl Relay {
     /// byte. No end of stream reaches either session, so the link ends only
     /// when the lease runs out.
     pub fn cut(&self) {
-        self.forwarding.store(false, Ordering::Release);
-        *self.cut_at.lock().unwrap() = Some(Instant::now());
-        *self.counters.closed_at.lock().unwrap() = None;
-        *self.counters.at_cut.lock().unwrap() = self.counters.snapshot();
+        {
+            let _write = self.write_guard.lock().unwrap();
+            self.forwarding.store(false, Ordering::Release);
+            *self.cut_at.lock().unwrap() = Some(Instant::now());
+        }
         if let Some(accept) = self.accept.lock().unwrap().take() {
             let _ = accept.join();
         }
+        *self.counters.closed_at.lock().unwrap() = None;
+        *self.counters.at_cut.lock().unwrap() = self.counters.snapshot();
     }
 
     /// The counters as they were when the relay was cut, after its
@@ -289,11 +322,27 @@ impl Relay {
         *self.counters.closed_at.lock().unwrap()
     }
 
+    /// How long after the last byte the relay forwarded the sessions had
+    /// closed every connection. The lease runs from the last traffic, not
+    /// from the cut, so this is the duration to compare with it.
+    pub fn idle_at_close(&self) -> Option<Duration> {
+        let closed = self.closed_at()?;
+        let last = *self.counters.last_activity.lock().unwrap();
+        last.and_then(|last| closed.checked_duration_since(last))
+    }
+
     /// Listen again on the same port. Connections accepted from now on are
-    /// forwarded; those black-holed by the cut never are.
+    /// forwarded; those black-holed by the cut never are. Forwarding is
+    /// enabled before the accept thread starts, so the thread cannot exit
+    /// immediately on a flag that is still false.
     pub fn restore(&self) {
-        self.epoch.fetch_add(1, Ordering::Release);
-        let listener = TcpListener::bind((LOCALHOST, self.port)).unwrap();
+        {
+            let _write = self.write_guard.lock().unwrap();
+            self.epoch.fetch_add(1, Ordering::Release);
+            self.forwarding.store(true, Ordering::Release);
+        }
+        let listener = TcpListener::bind((LOCALHOST, self.port())).unwrap();
+        *self.port.lock().unwrap() = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
         let accept = thread::Builder::new()
             .name("test-relay-accept".to_owned())
@@ -302,10 +351,23 @@ impl Relay {
                 let target = self.target;
                 let forwarding = Arc::clone(&self.forwarding);
                 let epoch = Arc::clone(&self.epoch);
-                move || Self::accept_loop(listener, target, counters, forwarding, epoch)
+                let write_guard = Arc::clone(&self.write_guard);
+                let bridges = Arc::clone(&self.bridges);
+                let streams = Arc::clone(&self.streams);
+                move || {
+                    Self::accept_loop(
+                        listener,
+                        target,
+                        counters,
+                        forwarding,
+                        epoch,
+                        write_guard,
+                        bridges,
+                        streams,
+                    )
+                }
             })
             .unwrap();
-        self.forwarding.store(true, Ordering::Release);
         *self.accept.lock().unwrap() = Some(accept);
     }
 
@@ -315,6 +377,9 @@ impl Relay {
         counters: Arc<RelayCounters>,
         forwarding: Arc<AtomicBool>,
         epoch: Arc<AtomicU64>,
+        write_guard: Arc<Mutex<()>>,
+        bridges: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+        streams: Arc<Mutex<Vec<TcpStream>>>,
     ) {
         loop {
             let dialed = match listener.accept() {
@@ -334,15 +399,22 @@ impl Relay {
             let upstream = TcpStream::connect(target).expect("the relay reaches its target");
             counters.connections.fetch_add(1, Ordering::Relaxed);
             counters.open.fetch_add(1, Ordering::Relaxed);
-            thread::Builder::new()
+            {
+                let mut kept = streams.lock().unwrap();
+                kept.push(dialed.try_clone().unwrap());
+                kept.push(upstream.try_clone().unwrap());
+            }
+            let bridge = thread::Builder::new()
                 .name("test-relay-bridge".to_owned())
                 .spawn({
                     let counters = Arc::clone(&counters);
                     let forwarding = Arc::clone(&forwarding);
                     let epoch = Arc::clone(&epoch);
-                    move || Self::bridge(dialed, upstream, counters, forwarding, epoch)
+                    let write_guard = Arc::clone(&write_guard);
+                    move || Self::bridge(dialed, upstream, counters, forwarding, epoch, write_guard)
                 })
                 .unwrap();
+            bridges.lock().unwrap().push(bridge);
         }
     }
 
@@ -356,21 +428,43 @@ impl Relay {
         counters: Arc<RelayCounters>,
         forwarding: Arc<AtomicBool>,
         epoch: Arc<AtomicU64>,
+        write_guard: Arc<Mutex<()>>,
     ) {
         let _ = dialed.set_nodelay(true);
         let _ = upstream.set_nodelay(true);
         let accepted_in = epoch.load(Ordering::Acquire);
         let dialed_read = dialed.try_clone().unwrap();
         let upstream_write = upstream.try_clone().unwrap();
-        let state = (&*forwarding, &*epoch);
+        let state = (&*forwarding, &*epoch, &*write_guard);
         thread::scope(|scope| {
             let counters = &counters;
             let state = state;
-            scope.spawn(move || Self::pump(dialed_read, upstream_write, true, counters, state.0, state.1, accepted_in));
-            Self::pump(upstream, dialed, false, counters, state.0, state.1, accepted_in);
+            scope.spawn(move || {
+                Self::pump(
+                    dialed_read,
+                    upstream_write,
+                    true,
+                    counters,
+                    state.0,
+                    state.1,
+                    state.2,
+                    accepted_in,
+                )
+            });
+            Self::pump(
+                upstream,
+                dialed,
+                false,
+                counters,
+                state.0,
+                state.1,
+                state.2,
+                accepted_in,
+            );
         });
         drop(forwarding);
         drop(epoch);
+        drop(write_guard);
         if counters.open.fetch_sub(1, Ordering::Relaxed) == 1 {
             *counters.closed_at.lock().unwrap() = Some(Instant::now());
         }
@@ -387,6 +481,7 @@ impl Relay {
         counters: &RelayCounters,
         forwarding: &AtomicBool,
         epoch: &AtomicU64,
+        write_guard: &Mutex<()>,
         accepted_in: u64,
     ) {
         let mut buffer = [0_u8; PUMP_BUFFER];
@@ -395,20 +490,23 @@ impl Relay {
                 Ok(0) | Err(_) => return,
                 Ok(read) => read,
             };
-            let live = forwarding.load(Ordering::Acquire) && epoch.load(Ordering::Acquire) == accepted_in;
-            if !live {
-                counters.bytes_discarded.fetch_add(read as u64, Ordering::Relaxed);
-                continue;
-            }
-            if to.write_all(&buffer[..read]).is_err() {
-                return;
-            }
-            let forwarded = if towards_listening {
-                &counters.bytes_to_listening
+            let _guard = write_guard.lock().unwrap();
+            if forwarding.load(Ordering::Acquire) && epoch.load(Ordering::Acquire) == accepted_in {
+                if to.write_all(&buffer[..read]).is_err() {
+                    return;
+                }
+                let forwarded = if towards_listening {
+                    &counters.bytes_to_listening
+                } else {
+                    &counters.bytes_from_listening
+                };
+                forwarded.fetch_add(read as u64, Ordering::Relaxed);
+                *counters.last_activity.lock().unwrap() = Some(Instant::now());
             } else {
-                &counters.bytes_from_listening
-            };
-            forwarded.fetch_add(read as u64, Ordering::Relaxed);
+                counters
+                    .bytes_discarded
+                    .fetch_add(read as u64, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -416,6 +514,12 @@ impl Relay {
 impl Drop for Relay {
     fn drop(&mut self) {
         self.cut();
+        for stream in self.streams.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        for bridge in self.bridges.lock().unwrap().drain(..) {
+            let _ = bridge.join();
+        }
     }
 }
 
@@ -427,8 +531,8 @@ pub struct Opened {
     pub opens: AtomicU64,
 }
 
-/// Opens real sessions and wraps each in `WitnessSession`, which forwards
-/// every call to it unchanged.
+/// Opens real sessions and retains an `Arc` to each, so a test can close
+/// the real session behind the transport's back.
 pub struct WitnessFactory {
     real: ZenohSessionFactory,
     pub opened: Arc<Opened>,
@@ -454,7 +558,7 @@ impl SessionFactory for WitnessFactory {
         let real = self.real.open(config)?;
         self.opened.opens.fetch_add(1, Ordering::Relaxed);
         self.opened.real.lock().unwrap().push(Arc::clone(&real));
-        Ok(Arc::new(WitnessSession { real }))
+        Ok(real)
     }
 
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
@@ -467,135 +571,6 @@ impl SessionFactory for WitnessFactory {
         deadline: Option<Duration>,
     ) -> TransportResult<Option<TransportError>> {
         self.real.close_for_rebuild(session, deadline)
-    }
-}
-
-/// Forwards every call to the real session it was opened with.
-struct WitnessSession {
-    real: Arc<dyn Session>,
-}
-
-impl Session for WitnessSession {
-    fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
-        self.real.close(deadline)
-    }
-
-    fn is_closed(&self) -> bool {
-        self.real.is_closed()
-    }
-
-    fn pause_query_admission(&self) {
-        self.real.pause_query_admission();
-    }
-
-    fn resume_query_admission(&self) {
-        self.real.resume_query_admission();
-    }
-
-    fn stop_query_admission(&self) {
-        self.real.stop_query_admission();
-    }
-
-    fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
-        self.real.wait_for_rebuild_queries(deadline)
-    }
-
-    fn callback_overflow_count(&self) -> u64 {
-        self.real.callback_overflow_count()
-    }
-
-    fn query_status(&self) -> Vec<(usize, usize)> {
-        self.real.query_status()
-    }
-
-    fn event_count(&self, event: TransportEvent) -> usize {
-        self.real.event_count(event)
-    }
-
-    fn set_event_sink(&self, sink: Arc<dyn Fn(TransportEvent) + Send + Sync>) {
-        self.real.set_event_sink(sink);
-    }
-
-    fn set_endpoint_peers(&self, peers: Vec<(String, String)>) {
-        self.real.set_endpoint_peers(peers);
-    }
-
-    fn link_diagnostic_counters(&self) -> LinkCounters {
-        self.real.link_diagnostic_counters()
-    }
-
-    fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
-        self.real.put(key, payload)
-    }
-
-    fn get(
-        &self,
-        key: &str,
-        timeout: Duration,
-        all_replies: bool,
-        errors: Option<&mut Vec<String>>,
-    ) -> TransportResult<Vec<TransportSample>> {
-        self.real.get(key, timeout, all_replies, errors)
-    }
-
-    fn query(
-        &self,
-        key: &str,
-        payload: &[u8],
-        timeout: Duration,
-        all_replies: bool,
-        errors: Option<&mut Vec<String>>,
-    ) -> TransportResult<Vec<TransportSample>> {
-        self.real.query(key, payload, timeout, all_replies, errors)
-    }
-
-    fn subscribe(&self, key: &str, sink: Arc<dyn Sink>, generation: u64) -> TransportResult<Registration> {
-        self.real.subscribe(key, sink, generation)
-    }
-
-    fn declare_queryable(
-        &self,
-        key: &str,
-        handler: QueryableHandler,
-        generation: u64,
-    ) -> TransportResult<Registration> {
-        self.real.declare_queryable(key, handler, generation)
-    }
-
-    fn declare_query_handler(
-        &self,
-        key: &str,
-        handler: QueryHandler,
-        generation: u64,
-    ) -> TransportResult<Registration> {
-        self.real.declare_query_handler(key, handler, generation)
-    }
-
-    fn declare_streaming_query_handler(
-        &self,
-        key: &str,
-        handler: Box<mobe_transport::StreamingQueryHandler>,
-        generation: u64,
-    ) -> TransportResult<Registration> {
-        self.real.declare_streaming_query_handler(key, handler, generation)
-    }
-
-    fn get_liveliness(&self, key: &str, timeout: Duration) -> TransportResult<Vec<TransportSample>> {
-        self.real.get_liveliness(key, timeout)
-    }
-
-    fn declare_liveliness(&self, key: &str, generation: u64) -> TransportResult<Registration> {
-        self.real.declare_liveliness(key, generation)
-    }
-
-    fn observe_liveliness(
-        &self,
-        key: &str,
-        sink: Arc<dyn Sink>,
-        history: bool,
-        generation: u64,
-    ) -> TransportResult<Registration> {
-        self.real.observe_liveliness(key, sink, history, generation)
     }
 }
 
@@ -737,7 +712,10 @@ impl Pair {
         assert!(
             self.proof(
                 "setup: the peer's observer is installed (it saw a probe token of the transport)",
-                |pair| pair.peer_sees_tokens.key(PROBE_TRANSPORT, ANSWER_WAIT).is_some(),
+                |pair| pair
+                    .peer_sees_tokens
+                    .put(PROBE_TRANSPORT, ANSWER_WAIT)
+                    .is_some(),
             ),
             "the peer's observer never saw a token; the pair cannot be set up"
         );
@@ -748,7 +726,10 @@ impl Pair {
         assert!(
             self.proof(
                 "setup: the transport's observer is installed (it saw a probe token of the peer)",
-                |pair| pair.transport_sees_tokens.key(PROBE_PEER, ANSWER_WAIT).is_some(),
+                |pair| pair
+                    .transport_sees_tokens
+                    .put(PROBE_PEER, ANSWER_WAIT)
+                    .is_some(),
             ),
             "the transport's observer never saw a token; the pair cannot be set up"
         );
@@ -823,29 +804,31 @@ impl Pair {
     /// Whether a message with this payload has arrived at the peer's
     /// subscription; waits up to `ANSWER_WAIT` for it.
     pub fn reached_peer(&self, payload: &[u8]) -> bool {
-        self.transport_to_peer.payload(payload, ANSWER_WAIT).is_some()
+        self.transport_to_peer
+            .payload(payload, ANSWER_WAIT)
+            .is_some()
     }
 
     /// A new message each way, through subscriptions that already exist.
     pub fn messages_both_ways(&self, stage: &str) -> [bool; 2] {
         let payload = unique(&format!("{stage}-peer-to-transport"));
         let label = format!("{stage}: the subscription on the transport receives a new message");
-        let first = self.proof(
-            &label,
-            |pair| {
-                pair.peer.put(INBOX, &payload).is_ok()
-                    && pair.peer_to_transport.payload(&payload, ANSWER_WAIT).is_some()
-            },
-        );
+        let first = self.proof(&label, |pair| {
+            pair.peer.put(INBOX, &payload).is_ok()
+                && pair
+                    .peer_to_transport
+                    .payload(&payload, ANSWER_WAIT)
+                    .is_some()
+        });
         let payload = unique(&format!("{stage}-transport-to-peer"));
         let label = format!("{stage}: the subscription on the peer receives a new message");
-        let second = self.proof(
-            &label,
-            |pair| {
-                pair.transport.put(INBOX, &payload).is_ok()
-                    && pair.transport_to_peer.payload(&payload, ANSWER_WAIT).is_some()
-            },
-        );
+        let second = self.proof(&label, |pair| {
+            pair.transport.put(INBOX, &payload).is_ok()
+                && pair
+                    .transport_to_peer
+                    .payload(&payload, ANSWER_WAIT)
+                    .is_some()
+        });
         [first, second]
     }
 
@@ -853,23 +836,17 @@ impl Pair {
     /// query from the peer.
     pub fn queries(&self, stage: &str) -> [bool; 2] {
         let label = format!("{stage}: the queryable on the transport answers the peer");
-        let queryable = self.proof(
-            &label,
-            |pair| {
-                pair.peer
-                    .get(RECEIPT, ANSWER_WAIT, None, false)
-                    .is_ok_and(|samples| samples.len() == 1 && samples[0].payload == b"receipt")
-            },
-        );
+        let queryable = self.proof(&label, |pair| {
+            pair.peer
+                .get(RECEIPT, ANSWER_WAIT, None, false)
+                .is_ok_and(|samples| samples.len() == 1 && samples[0].payload == b"receipt")
+        });
         let label = format!("{stage}: the query handler on the transport answers the peer");
-        let handler = self.proof(
-            &label,
-            |pair| {
-                pair.peer
-                    .query(FEED, b"ask", ANSWER_WAIT, None, false)
-                    .is_ok_and(|samples| samples.len() == 1 && samples[0].payload == b"feed")
-            },
-        );
+        let handler = self.proof(&label, |pair| {
+            pair.peer
+                .query(FEED, b"ask", ANSWER_WAIT, None, false)
+                .is_ok_and(|samples| samples.len() == 1 && samples[0].payload == b"feed")
+        });
         [queryable, handler]
     }
 
@@ -877,14 +854,11 @@ impl Pair {
     /// query.
     pub fn transport_token_is_queried(&self, stage: &str) -> bool {
         let label = format!("{stage}: the liveliness token on the transport is seen by the peer");
-        self.proof(
-            &label,
-            |pair| {
-                pair.peer
-                    .get_liveliness(TOKEN, ANSWER_WAIT)
-                    .is_ok_and(|samples| samples.len() == 1 && samples[0].key == TOKEN)
-            },
-        )
+        self.proof(&label, |pair| {
+            pair.peer
+                .get_liveliness(TOKEN, ANSWER_WAIT)
+                .is_ok_and(|samples| samples.len() == 1 && samples[0].key == TOKEN)
+        })
     }
 
     /// The peer declares another token, and the observer the transport
@@ -895,14 +869,14 @@ impl Pair {
         let label = format!(
             "{stage}: the liveliness observer on the transport sees a token the peer declares now"
         );
+        let key = unique_token_key("peer");
         let mut token = self
             .peer
-            .declare_liveliness(PEER_TOKEN_LATER, GEN)
-            .expect("the peer declares a second token");
-        let held = self.proof(
-            &label,
-            |pair| pair.transport_sees_tokens.key(PEER_TOKEN_LATER, ANSWER_WAIT).is_some(),
-        );
+            .declare_liveliness(&key, GEN)
+            .expect("the peer declares another token");
+        let held = self.proof(&label, |pair| {
+            pair.transport_sees_tokens.put(&key, ANSWER_WAIT).is_some()
+        });
         token.close();
         held
     }
@@ -915,30 +889,16 @@ impl Pair {
         let label = format!(
             "{stage}: the liveliness observer on the peer sees a token the transport declares now"
         );
+        let key = unique_token_key("transport");
         let mut token = self
             .transport
-            .declare_liveliness(TRANSPORT_TOKEN_LATER, GEN)
-            .expect("the transport declares a second token");
-        let held = self.proof(
-            &label,
-            |pair| {
-                pair.peer_sees_tokens
-                    .key(TRANSPORT_TOKEN_LATER, ANSWER_WAIT)
-                    .is_some()
-            },
-        );
+            .declare_liveliness(&key, GEN)
+            .expect("the transport declares another token");
+        let held = self.proof(&label, |pair| {
+            pair.peer_sees_tokens.put(&key, ANSWER_WAIT).is_some()
+        });
         token.close();
         held
-    }
-
-    /// Whether each observer holds an event it was not waiting for about
-    /// the token the other side declared before a fault: zenoh telling it
-    /// again after a link came back. Nothing is awaited.
-    pub fn told_again(&self) -> (bool, bool) {
-        (
-            self.transport_sees_tokens.key(PEER_TOKEN, Duration::ZERO).is_some(),
-            self.peer_sees_tokens.key(TOKEN, Duration::ZERO).is_some(),
-        )
     }
 
     /// Every declaration proved, each with something that crosses the link
@@ -975,10 +935,27 @@ impl Pair {
 
     /// What a single reopen looks like from outside.
     pub fn assert_reopened_once(&self, generation_before: u64, stage: &str) {
-        assert_eq!(self.state(), SessionState::Open, "{stage}: the transport is not open");
-        assert_eq!(self.generation(), generation_before + 1, "{stage}: generation plus one");
+        assert_eq!(
+            self.state(),
+            SessionState::Open,
+            "{stage}: the transport is not open"
+        );
+        assert_eq!(
+            self.generation(),
+            generation_before + 1,
+            "{stage}: generation plus one"
+        );
         assert_eq!(self.reopened(), 1, "{stage}: one reopening");
-        assert_eq!(self.hook_counts(), (1, 1), "{stage}: each rebuild hook ran once");
+        let hooks_ran = wait_until(
+            &format!("{stage}: each rebuild hook ran once"),
+            READY,
+            || self.hook_counts() == (1, 1),
+        );
+        assert!(
+            hooks_ran,
+            "{stage}: the rebuild hooks did not both run: {:?}",
+            self.hook_counts(),
+        );
         assert_eq!(self.opens(), 2, "{stage}: the first open and one reopen");
     }
 }

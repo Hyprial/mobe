@@ -35,7 +35,11 @@ const CONCURRENT: usize = 8;
 /// A pair that works, with every declaration proved, before any fault.
 fn a_pair_that_works() -> Pair {
     let pair = Pair::direct();
-    assert_eq!(pair.generation(), 0, "a fresh transport reports generation zero");
+    assert_eq!(
+        pair.generation(),
+        0,
+        "a fresh transport reports generation zero"
+    );
     assert!(
         pair.every_proof("before the close"),
         "the pair did not work before the close; nothing after it can be judged"
@@ -64,8 +68,8 @@ fn close_and_prove(pair: &Pair) -> String {
 }
 
 #[test]
-fn a_real_session_closed_behind_a_used_transport_is_reopened_once_and_every_declaration_works_again(
-) {
+fn a_real_session_closed_behind_a_used_transport_is_reopened_once_and_every_declaration_works_again()
+ {
     let pair = a_pair_that_works();
     let generation_before = pair.generation();
     close_and_prove(&pair);
@@ -75,7 +79,10 @@ fn a_real_session_closed_behind_a_used_transport_is_reopened_once_and_every_decl
     pair.transport
         .put(INBOX, &payload)
         .expect("the first operation after the close reopens the session and succeeds");
-    println!("  first put after the close returned Ok after {:?}", started.elapsed());
+    println!(
+        "  first put after the close returned Ok after {:?}",
+        started.elapsed()
+    );
     pair.assert_reopened_once(generation_before, "after the reopen");
     assert!(
         pair.reached_peer(&payload),
@@ -109,10 +116,13 @@ fn a_declaration_on_the_closed_real_session_also_reopens_once() {
 
     let payload = unique("declared-after-the-close");
     assert!(
-        pair.proof("after the declaration: the subscription declared on the closed session receives", |_| {
-            pair.peer.put(OTHER_INBOX, &payload).is_ok()
-                && received.payload(&payload, ANSWER_WAIT).is_some()
-        }),
+        pair.proof(
+            "after the declaration: the subscription declared on the closed session receives",
+            |_| {
+                pair.peer.put(OTHER_INBOX, &payload).is_ok()
+                    && received.payload(&payload, ANSWER_WAIT).is_some()
+            }
+        ),
         "the subscription declared after the close does not receive"
     );
 
@@ -137,16 +147,24 @@ fn eight_threads_meeting_the_closed_real_session_cause_one_reopening() {
             let results = &results;
             let transport = &pair.transport;
             scope.spawn(move || {
-                let outcome = transport.put(INBOX, payload).map_err(|error| error.to_string());
+                let outcome = transport
+                    .put(INBOX, payload)
+                    .map_err(|error| error.to_string());
                 results.lock().unwrap().push(outcome);
             });
         }
     });
     let results = results.into_inner().unwrap();
-    let failed: Vec<String> = results.iter().filter_map(|result| result.clone().err()).collect();
+    let failed: Vec<String> = results
+        .iter()
+        .filter_map(|result| result.clone().err())
+        .collect();
     assert!(failed.is_empty(), "some concurrent puts failed: {failed:?}");
     for payload in &payloads {
-        assert!(pair.reached_peer(payload), "a concurrent put did not reach the peer");
+        assert!(
+            pair.reached_peer(payload),
+            "a concurrent put did not reach the peer"
+        );
     }
     pair.assert_reopened_once(generation_before, "after the concurrent reopen");
     assert!(

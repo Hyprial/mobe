@@ -23,10 +23,14 @@ Decision record (file header; no inline comments by repository rule):
   its session was replaced.
 - Every message a proof waits for has a payload no earlier call used, so a
   sample from before a fault cannot pass a check made after it.
-- ``report`` prints what the transport says about its session. The numbers
+- ``report`` prints what the transport says about its session, and first
+  asserts and prints which implementation is really running: the numbers
   that tell a reopen (generation up by one, each rebuild hook once) from a
   link that zenoh healed itself (all unchanged) are the evidence of which
-  mechanism healed a fault.
+  mechanism healed a fault, and they are meaningless if the implementation
+  is not the one the test was parameterised with.
+- The hooks record the order they ran in, not only how often, so the hook
+  test can tell "never ran" from "ran twice" or "ran backwards".
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 
 from mobe.core.runtime.ports import KeySpace, TransportSample
 
@@ -74,10 +79,6 @@ class Collector:
         with self._condition:
             return any(sample.key == key and sample.kind == kind for sample in self.items)
 
-    def holds_key_nowait(self, key: str) -> bool:
-        with self._condition:
-            return any(sample.key == key for sample in self.items)
-
     def wait_for_key(self, key: str, *, timeout: float = ANSWER_SECONDS) -> bool:
         deadline = time.monotonic() + timeout
         with self._condition:
@@ -99,6 +100,16 @@ class Collector:
             return True
 
 
+@contextmanager
+def closing(resource):
+    """Enter a resource with a ``close`` method into an ExitStack."""
+
+    try:
+        yield resource
+    finally:
+        resource.close()
+
+
 def wait_until(check: Callable[[], bool], *, timeout: float = READY_SECONDS) -> bool:
     deadline = time.monotonic() + timeout
     while True:
@@ -110,24 +121,31 @@ def wait_until(check: Callable[[], bool], *, timeout: float = READY_SECONDS) -> 
 
 
 class Hooks:
-    """How often each rebuild hook of the transport ran."""
+    """How often each rebuild hook of the transport ran, and in which order."""
 
     def __init__(self) -> None:
         self.before = 0
         self.after = 0
+        self._order: list[str] = []
         self._guard = threading.Lock()
 
     def ran_before(self) -> None:
         with self._guard:
             self.before += 1
+            self._order.append("before")
 
     def ran_after(self) -> None:
         with self._guard:
             self.after += 1
+            self._order.append("after")
 
     def counts(self) -> tuple[int, int]:
         with self._guard:
             return self.before, self.after
+
+    def order(self) -> list[str]:
+        with self._guard:
+            return list(self._order)
 
 
 class Pair:
@@ -135,6 +153,7 @@ class Pair:
 
     def __init__(self, impl: str, *, dial: str, target: int, listen: tuple[str, ...] = ()) -> None:
         keys = KeySpace()
+        self.impl = impl
         self.keys = keys
         self.actor = unique_name("transport")
         self.peer_actor = unique_name("peer")
@@ -235,8 +254,11 @@ class Pair:
         before, after = self.hooks.counts()
         counters = health.get("counters")
         link_delete = counters.get("zenoh_link_delete") if isinstance(counters, dict) else None
+        reported = self.transport.transport_info()["impl"]
+        assert reported == self.impl, f"the pair runs {reported}, not {self.impl}"
         print(
-            f"  {stage}: generation={health.get('generation')} state={health.get('state')} "
+            f"  {stage}: impl={reported} generation={health.get('generation')} "
+            f"state={health.get('state')} "
             f"recoveryAttempts={health.get('recoveryAttempts')} before_hook={before} "
             f"after_hook={after} zenoh_link_delete={link_delete}",
             flush=True,
@@ -353,15 +375,6 @@ class Pair:
         )
         return [silent_to_transport, silent_to_peer]
 
-    def told_again(self) -> tuple[bool, bool]:
-        """Whether each observer holds an event about the other side's first token."""
-
-        return (
-            self.seen_by_transport.holds_key_nowait(self.peer_token()),
-            self.seen_by_peer.holds_key_nowait(self.token),
-        )
-
-
 def snapshot_text(stage: str, snapshot) -> str:
     return (
         f"  the relay {stage}: connections={snapshot.connections} open={snapshot.open} "
@@ -379,6 +392,7 @@ __all__ = [
     "Hooks",
     "Pair",
     "KeySpace",
+    "closing",
     "free_port",
     "snapshot_text",
     "unique",

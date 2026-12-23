@@ -17,6 +17,18 @@ Decision record (file header; no inline comments by repository rule):
   stay black-holed: a repaired cable does not bring back the connections that
   died with it, so a connection forwards only while the relay is forwarding
   and the connection was accepted in the current epoch.
+- The first listener binds port zero, so the OS assigns the port; later
+  restores bind the port that first listener got. Nothing probes a port and
+  releases it for someone else to take.
+- One write guard covers the forwarding check, the write, the byte counter and
+  the time of the last forwarded byte, and also the cut's flag, timestamp and
+  snapshot. No chunk is half forwarded across a cut, so the last forwarded byte
+  is really the last byte either session received before the cut. Each session
+  closes its side no earlier than one lease after the last byte it received, so
+  ``idle_at_close`` (the close of the last open connection minus the last
+  forwarded byte) is at least the lease, with no timing margin.
+- Every thread and every accepted socket is registered, and ``close`` cuts,
+  shuts the sockets down and joins the threads, so nothing outlives the test.
 - Every wait in this module has a deadline.
 """
 
@@ -35,6 +47,8 @@ JOIN_SECONDS = 5.0
 
 
 def free_port() -> int:
+    """A port for a zenoh peer to listen on; a relay binds port zero instead."""
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
@@ -71,18 +85,22 @@ class Relay:
     """Listen on a free loopback port and bridge every connection to ``target``."""
 
     def __init__(self, target: int) -> None:
-        self.port = free_port()
+        self.port = 0
         self.target_port = target
         self._target = ("127.0.0.1", target)
         self._snapshot = Snapshot()
         self._guard = threading.Lock()
+        self._write_guard = threading.Lock()
         self._forwarding = threading.Event()
         self._epoch = 0
         self._listener: socket.socket | None = None
         self._accepting: threading.Thread | None = None
+        self._bridges: list[threading.Thread] = []
+        self._streams: list[socket.socket] = []
         self.cut_at: float | None = None
         self.restored_at: float | None = None
         self.closed_at: float | None = None
+        self.last_activity: float | None = None
         self.at_cut = Snapshot()
         self.restore()
 
@@ -103,8 +121,9 @@ class Relay:
     def cut(self) -> None:
         """Stop listening and black-hole every open connection."""
 
-        self.cut_at = time.monotonic()
-        self._forwarding.clear()
+        with self._write_guard:
+            self._forwarding.clear()
+            self.cut_at = time.monotonic()
         listener, self._listener = self._listener, None
         if listener is not None:
             listener.close()
@@ -117,7 +136,7 @@ class Relay:
             self.at_cut = self._snapshot
 
     def restore(self) -> None:
-        """Listen again on the same port."""
+        """Listen again, on the port the first listener was given."""
 
         with self._guard:
             self._epoch += 1
@@ -127,6 +146,7 @@ class Relay:
         listener.bind(("127.0.0.1", self.port))
         listener.listen(8)
         listener.settimeout(POLL_SECONDS)
+        self.port = int(listener.getsockname()[1])
         self._listener = listener
         self._forwarding.set()
         self.restored_at = time.monotonic()
@@ -137,7 +157,24 @@ class Relay:
         accepting.start()
 
     def close(self) -> None:
+        """Cut, then end every connection and join every thread."""
+
         self.cut()
+        with self._guard:
+            streams, self._streams = self._streams, []
+        for stream in streams:
+            try:
+                stream.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            stream.close()
+        with self._guard:
+            bridges, self._bridges = self._bridges, []
+        deadline = time.monotonic() + JOIN_SECONDS
+        for bridge in bridges:
+            bridge.join(timeout=max(0.0, deadline - time.monotonic()))
+        alive = [bridge.name for bridge in bridges if bridge.is_alive()]
+        assert not alive, f"the relay's bridge threads did not stop: {alive}"
 
     def _accept_loop(self, listener: socket.socket, epoch: int) -> None:
         while self._forwarding.is_set():
@@ -158,12 +195,17 @@ class Relay:
             upstream.settimeout(None)
             dialed.settimeout(None)
             self._add(connections=1, open=1)
-            threading.Thread(
+            with self._guard:
+                self._streams.extend([dialed, upstream])
+            bridge = threading.Thread(
                 target=self._bridge,
                 args=(dialed, upstream, epoch),
                 name="test-relay-bridge",
                 daemon=True,
-            ).start()
+            )
+            with self._guard:
+                self._bridges.append(bridge)
+            bridge.start()
 
     def _bridge(self, dialed: socket.socket, upstream: socket.socket, epoch: int) -> None:
         connection = _Connection()
@@ -174,9 +216,12 @@ class Relay:
             finally:
                 self._direction_ended(connection, dialed, upstream)
 
-        threading.Thread(
+        pump = threading.Thread(
             target=direction, args=(dialed, upstream, True), name="test-relay-pump", daemon=True
-        ).start()
+        )
+        with self._guard:
+            self._bridges.append(pump)
+        pump.start()
         direction(upstream, dialed, False)
 
     def _direction_ended(self, connection: _Connection, dialed: socket.socket, upstream: socket.socket) -> None:
@@ -186,7 +231,10 @@ class Relay:
         if not last:
             return
         for sock in (dialed, upstream):
-            sock.close()
+            try:
+                sock.close()
+            except OSError:
+                pass
         with self._guard:
             closed = self._snapshot.open - 1
             self._snapshot = replace(self._snapshot, open=closed)
@@ -202,14 +250,16 @@ class Relay:
                 return
             if not data:
                 return
-            if not self._forwarding.is_set() or epoch != self._epoch:
-                self._add(discarded=len(data))
-                continue
-            try:
-                sink.sendall(data)
-            except OSError:
-                return
-            self._add(**{counter: len(data)})
+            with self._write_guard:
+                if not self._forwarding.is_set() or epoch != self._epoch:
+                    self._add(discarded=len(data))
+                    continue
+                try:
+                    sink.sendall(data)
+                except OSError:
+                    return
+                self._add(**{counter: len(data)})
+                self.last_activity = time.monotonic()
 
     def seconds_since_cut(self) -> float:
         assert self.cut_at is not None, "the relay was not cut"
@@ -227,6 +277,13 @@ class Relay:
         if self.closed_at is None or self.cut_at is None:
             return None
         return self.closed_at - self.cut_at
+
+    def idle_at_close(self) -> float | None:
+        """Silence before the last connection closed: close minus last forwarded byte."""
+
+        if self.closed_at is None or self.last_activity is None:
+            return None
+        return self.closed_at - self.last_activity
 
     def wait_until(
         self, what: str, holds: Callable[[Snapshot], bool], *, timeout: float
