@@ -313,7 +313,10 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
         returned.append(process)
         return process
 
-    def not_ready(_spec, _wait_seconds):
+    prepare_calls = []
+
+    def not_ready(launch_spec, wait_seconds, *_):
+        prepare_calls.append((launch_spec.name, wait_seconds))
         raise AgentSdkDependencyPending("still downloading")
 
     with monkeypatch.context() as fault:
@@ -323,6 +326,9 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
         now += 11.0
         client.reconcile()
         wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
+    if restart == "deferred":
+        assert prepare_calls == [(spec.name, 0.0)]
+        assert isinstance(harness._records[key].completed_start.error, AgentSdkDependencyPending)
     assert len(returned) == (restart == "succeeded") and all(process.running for process in returned)
     assert list(harness._start_inflight.values()) == ["worker"]
 
