@@ -5,7 +5,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 
 from . import priority_approval as approval
 from . import sync as s
@@ -202,6 +202,18 @@ def projection(issue, pulls, status, pm):
     return desired
 
 
+def pulls_with_open_refresh(api):
+    listed = api.pulls()
+    fresh_open = api.open_pulls()
+    by_number = {pr["number"]: pr for pr in listed}
+    missing = [pr["number"] for pr in fresh_open if pr["number"] not in by_number]
+    if missing:
+        read_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        print(f"Open PR GraphQL refresh at {read_at}: " + " ".join(map(str, missing)), flush=True)
+    by_number.update({pr["number"]: pr for pr in fresh_open})
+    return [by_number[number] for number in sorted(by_number)]
+
+
 @dataclass
 class Snapshot:
     issues: list
@@ -223,7 +235,7 @@ def snapshot(api, *, records=None, use_members=True, use_pulls=True):
         api.validate_progress_schema(table)
     state = Snapshot(issues, api.feedback_records() if records is None else records,
                      api.project_fields(), api.feedback_schema(), api.project_items(),
-                     index_prs(api.pulls()) if use_pulls else {}, table, api.progress_records(table) if table else [],
+                     index_prs(pulls_with_open_refresh(api)) if use_pulls else {}, table, api.progress_records(table) if table else [],
                      member_map(api.member_records()) if use_members else {})
     candidates = {}
     if use_pulls:

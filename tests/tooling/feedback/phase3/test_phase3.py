@@ -43,6 +43,7 @@ def sample_cloud():
                    负责人=[{"id": "ou_mapped"}, {"id": "ou_unmapped"}])
     api.issues.return_value = [one]
     api.pulls.return_value = [pull(25, "Issue: #10")]
+    api.open_pulls.return_value = []
     api.feedback_records.return_value = [("recLinked", row)]
     api.feedback_record.return_value = ("recLinked", row)
     api.member_records.return_value = [("recMember", {"飞书人员": [{"id": "ou_mapped"}],
@@ -157,7 +158,8 @@ class Handlers(unittest.TestCase):
         stamp = "2026-12-23T02:51:21Z" if changed_during_run else "2026-12-23T02:40:00Z"
         pr["created_at"] = pr["updated_at"] = stamp
         api.issues.return_value = [one]
-        api.pulls.return_value = [pr]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = [pr]
         api.feedback_records.return_value = []
         api.project_items.return_value = {one["html_url"]: {"id": "itemA", "values": {"Status": "Todo"}}}
         api.progress_records.return_value = [("recDev", p.projection(one, [pr], "In progress", {}))]
@@ -228,6 +230,42 @@ class Handlers(unittest.TestCase):
                     with self.assertRaises(s.Failure):
                         self.consistency_audit(api, started)
                 api.write_project.assert_not_called()
+
+    def test_graphql_open_pr_refresh_prevents_todo_downgrade(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = [pull(25, "Issue: #10")]
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "In progress"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            p.reconcile(api)
+        status_writes = [change for change in api.write_project.call_args.args[0] if change[1] == p.STATUS]
+        self.assertNotIn(("itemA", p.STATUS, "Todo"), status_writes)
+        _, created, _ = api.write_progress.call_args.args
+        self.assertEqual(created[0][p.DEV_STATUS], p.DEV["In progress"])
+        self.assertRegex(output.getvalue(), r"Open PR GraphQL refresh at .*25")
+
+    def test_no_open_pr_in_either_source_still_allows_todo(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = []
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "In progress"
+        p.reconcile(api)
+        self.assertIn(("itemA", p.STATUS, "Todo"), api.write_project.call_args.args[0])
+
+    def test_pr_read_failure_stops_before_writes(self):
+        for source in ("pulls", "open_pulls"):
+            with self.subTest(source=source):
+                api = sample_cloud()
+                api.pulls.return_value = []
+                getattr(api, source).side_effect = s.Failure(s.FailureCode.GITHUB_GRAPHQL_ERROR)
+                with self.assertRaises(s.Failure):
+                    p.reconcile(api)
+                api.write_project.assert_not_called()
+                api.write_progress.assert_not_called()
+                api.set_assignees.assert_not_called()
 
     def test_dry_run_plans_without_writes_and_audit_reports_actual_drift(self):
         api = sample_cloud()
