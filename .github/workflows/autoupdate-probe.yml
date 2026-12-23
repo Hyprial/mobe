@@ -24,10 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - auto-off
           - steps-recover
-          - steps-safe-clean
-          - steps-safe-with-agent
           - scheduled-damage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

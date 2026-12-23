@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -528,6 +529,8 @@ def _setup_0562_with_data(
         result.update(status="VOID", failedStep="target_check", reason=f"target offers {target.version}, same as baseline")
         return result, None
 
+    for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR"):
+        os.environ.pop(name, None)
     base_env = ap._clean_base_env()
     step_box["step"] = "install_baseline"
     ok_base, mobe_bin, tool_dir, result["baselineInstall"] = wr._run_tag_installer(repo_root, base_env, track="stable", uninstall_first=True)
@@ -575,6 +578,7 @@ def _setup_0562_with_data(
             if isinstance(shift_details.get("afterLocal"), str):
                 expected_local_date = shift_details["afterLocal"].split("T", 1)[0]
 
+    result["toolDirTail"] = "/".join(tool_dir.parts[-2:])
     ctx = {
         "base_env": base_env, "cli_env": cli_env, "daemon_env": daemon_env,
         "mobe_bin": mobe_bin, "tool_dir": tool_dir, "mobe_home": mobe_home,
