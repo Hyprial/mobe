@@ -206,3 +206,15 @@ def test_rpc_responses_flow_past_a_deferred_consent(socket_root: Path) -> None:
         if connection is not None:
             connection.close()
         server.stop()
+
+
+def test_a_request_is_always_readable_text(socket_root: Path) -> None:
+    server = _RecordingAppServer(socket_root / "app.sock")
+    server.start()
+    connection = open_app_server_connection(server.socket_path, timeout=5.0)
+    try:
+        connection.request("transport-probe", {"text": "a\ud800b \u4e2d \U0001f600"}, 1)
+        assert server.snapshot()[0]["params"] == {"text": "a\ufffdb \u4e2d \U0001f600"}
+    finally:
+        connection.close()
+        server.stop()

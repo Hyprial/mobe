@@ -87,7 +87,8 @@ PYTHON_WORKER_KINDS = frozenset({"jev"})
 
 
 def _encode_frame(frame: dict[str, object]) -> bytes:
-    return json.dumps(frame, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
+    encoded = json.dumps(frame, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return encoded.encode("utf-8") + b"\n"
 
 
 def _encode_call(delivery: HarnessDelivery) -> bytes:
@@ -500,7 +501,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                     self._protocol_failure("worker emitted an unsupported protocol frame")
                     return
                 self._handle_frame(frame)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             self._protocol_failure(f"worker output failed: {type(error).__name__}")
 
     def _handle_frame(self, frame: dict[str, object]) -> None:

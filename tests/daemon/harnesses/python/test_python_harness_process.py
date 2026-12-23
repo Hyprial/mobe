@@ -324,6 +324,59 @@ def test_text_that_is_not_encoded_as_json_is_written_as_text(reserving, monkeypa
     assert _payloads(written) == [text, {"message": "next"}]
 
 
+@pytest.mark.parametrize("text", ['{"state":NaN}', '{"state":1e999}'])
+def test_content_that_is_not_parsed_is_passed_as_text(reserving, text) -> None:
+    process, use = reserving
+    written = use(_Input())
+    assert process.enqueue(_call("opaque", text))
+    assert process.enqueue(_call("next"))
+    assert _payloads(written) == [text, {"message": "next"}]
+
+
+def _settled(process: PythonHarnessProcess, count: int) -> dict[str, tuple[object, str | None]]:
+    results: dict[str, tuple[object, str | None]] = {}
+    deadline = time.monotonic() + 10
+    while len(results) < count and time.monotonic() < deadline:
+        results.update((item.delivery_id, (item.status, item.failure_code)) for item in process.drain_results())
+        time.sleep(0.01)
+    return results
+
+
+@pytest.mark.parametrize("text", ['{"state":NaN}', '{"state":"","\\ud800":""}'])
+def test_the_worker_answers_every_call_and_keeps_running(tmp_path: Path, text: str) -> None:
+    process = _process(tmp_path)
+    try:
+        assert process.enqueue(_call("opaque", text))
+        first = _settled(process, 1)
+        assert process.enqueue(_call("next"))
+        refused = (HarnessResultStatus.FAILED, "PROVIDER_INVALID_REQUEST")
+        assert first | _settled(process, 1) == {"opaque": refused, "next": refused}
+        assert process.running
+        assert process.last_error is None
+    finally:
+        process.stop()
+
+
+def test_a_frame_that_is_not_read_is_a_protocol_failure(tmp_path: Path, monkeypatch) -> None:
+    process = _process(tmp_path)
+    parse = json.loads
+
+    def refuse(value, *args, **kwargs):
+        if '"type":"error"' in value:
+            raise RecursionError("sample frame")
+        return parse(value, *args, **kwargs)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(json, "loads", refuse)
+            assert process.enqueue(_call("opaque"))
+            results = _settled(process, 1)
+        assert results == {"opaque": (HarnessResultStatus.FAILED, "HARNESS_TRANSIENT_FAILURE")}
+        assert process.last_error == "worker protocol failure: worker output failed: RecursionError"
+    finally:
+        process.stop()
+
+
 @pytest.mark.parametrize("error", [ValueError, RuntimeError, MemoryError])
 def test_a_call_that_is_not_written_is_not_reserved(reserving, error) -> None:
     process, use = reserving
