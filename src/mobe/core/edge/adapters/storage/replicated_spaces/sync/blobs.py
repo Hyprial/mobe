@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import (
     ORGFS_BLOB_CHUNK_BYTES,
     BlobError,
+    BlobMissing,
     assemble,
     decode_chunk,
     encode_request,
@@ -93,10 +94,28 @@ class SyncBlobMixin:
             if not self.host.requester_allowed(author):
                 reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
                 raise QueryRefused("not-a-member", "requester is not a current member", reason=reason)
-            if self.blob_store is None:
-                raise QueryRefused("unknown-blob", "blob store is unavailable")
+            store = self.blob_store
+            if store is None:
+                raise QueryRefused("unavailable", "blob store is unavailable")
             with self._query_place():
-                return self.blob_store.get_chunk(request)
+                digest = request["digest"]
+                try:
+                    chunk = store.get_referenced_chunk(request)
+                    if chunk is not None:
+                        return chunk
+                    found, version = self.host.blob_node_snapshot(digest, allow_cached_hit=True)
+                    if found:
+                        return store.get_chunk(request)
+                    chunk = store.get_referenced_chunk(request)
+                    if chunk is not None:
+                        return chunk
+                except BlobMissing:
+                    self.host.blob_node_snapshot(digest)
+                    raise
+                found, current_version = self.host.blob_node_snapshot(digest)
+                if found or current_version is not version:
+                    raise QueryRefused("busy", "the space's nodes changed")
+                raise QueryRefused("unknown-blob", "the named space does not reference this block")
 
     def _put_temporary_blob(self, update: bytes) -> str | None:
         store = self.blob_store

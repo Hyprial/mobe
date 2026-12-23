@@ -154,8 +154,9 @@ Refusal:
 be parsed.
 
 The codes of `orgfs-error` are `invalid-argument`, `unknown-space`,
-`unavailable`, `not-a-member` and `busy`, and two more: `unknown-blob` (this node does not hold the block) and `out-of-range` (`offset`
-or `length` is not allowed, or lies outside the block).
+`unavailable`, `not-a-member` and `busy`, and two more: `unknown-blob` (this
+node lacks the block or the named space does not reference it) and
+`out-of-range` (`offset` or `length` is not allowed, or lies outside the block).
 
 ## Refusals
 
@@ -171,6 +172,7 @@ decides:
 | The author was never a member | `not-a-member` | `not-a-member` |
 | The author is a removed member | served, `meta` only | `not-a-member` |
 | Two requests of this space are being answered, or one has taken more than 0.5 s | `busy` | `busy` |
+| A block request needs a node lookup and cannot acquire its locks, or no reference was found and the nodes changed during the check | — | `busy` |
 | Any failure while answering, or the space was removed meanwhile | `unavailable` | `unavailable` |
 
 - Membership is checked before `busy`, against the member table of the space
