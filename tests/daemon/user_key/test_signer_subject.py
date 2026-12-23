@@ -280,6 +280,31 @@ def test_an_unreadable_machine_and_an_unknown_or_stale_account_tells_nothing(wor
         assert world.key.read_bytes() == fresh
 
 
+@pytest.mark.parametrize("account", ["empty", "set-up-again", "current"])
+def test_an_unreadable_machine_keeps_the_error_of_a_quarantined_key(world, account):
+    signer = compose(world.app)
+    if account == "set-up-again":
+        _set_up_again(world)
+    record = json.loads(world.key.read_text())
+    atomic_json_write(world.key, {**record, "state": "quarantined"})
+    world.key.chmod(0o600)
+    world.reading[0] = UNREADABLE
+    if account == "set-up-again":
+        signer.store.fingerprint, signer.store.identity_status = None, "unreadable"
+    else:
+        world.app._user_key_signer = None
+        if account == "empty":
+            _break(world, "missing")
+        signer = compose(world.app)
+    before = world.key.read_bytes()
+    with pytest.raises(UserKey.Error) as refused:
+        signer.store.load_for_signing()
+    assert refused.value.code == "USER_KEY_QUARANTINED" and "try again" not in str(refused.value)
+    assert world.key.read_bytes() == before
+    if account == "set-up-again":
+        assert world.app._user_key_signer is None
+
+
 def test_a_known_other_machine_is_quarantined_even_without_the_account(world):
     record = json.loads(world.key.read_text())
     atomic_json_write(world.key, {**record, "machineFingerprint": "another-machine"})

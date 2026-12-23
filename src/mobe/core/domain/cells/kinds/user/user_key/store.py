@@ -22,7 +22,8 @@
 # - The machine comparison keeps the rules of #1937 (KNOWN / ABSENT /
 #   UNREADABLE); it does not need the account. With an UNREADABLE machine a
 #   device or subject mismatch is refused, never written: USER_KEY_QUARANTINED
-#   against a known, current pair, ``AccountUnavailable`` otherwise.
+#   for an already quarantined record or against a known, current pair,
+#   ``AccountUnavailable`` otherwise.
 """Fenced daemon-state key storage; login is the only generation operation."""
 from __future__ import annotations
 
@@ -189,7 +190,7 @@ class Store:
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
         if self.fingerprint is None:
             if record.device_uid != self.device_uid or record.subject != self.subject:
-                if self._stale():
+                if self._stale() and record.state != "quarantined":
                     raise AccountUnavailable
                 raise Error(ipc_errors.USER_KEY_QUARANTINED)
             return record
