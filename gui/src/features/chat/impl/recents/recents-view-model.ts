@@ -16,7 +16,7 @@
  */
 import { defaultMobeLook, type AvatarSubject, type MobeLook } from '../../../../components/avatar';
 import { avatarKey, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
-import type { ConversationHead, GroupHead } from '../../../chat-channels';
+import { directNames, type ConversationHead, type DirectoryListing, type GroupHead } from '../../../chat-channels';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import type { ConversationUnreadItem } from '../ports';
 
@@ -61,12 +61,14 @@ export interface RecentsSource {
   readonly status: 'loading' | 'ready' | 'error';
   readonly error?: string;
   readonly targets: readonly SessionTarget[];
+  readonly listing?: DirectoryListing;
   readonly sessions: readonly ConversationHead[];
   readonly groups: readonly GroupHead[];
   readonly groupsUnknown?: boolean;
 }
 
 export interface RecentsEnrichment {
+  readonly names?: ReadonlyMap<string, string>;
   readonly unread?: ReadonlyMap<string, ConversationUnreadItem>;
   readonly avatars?: ReadonlyMap<AvatarKey, ResolvedAvatar>;
 }
@@ -151,10 +153,11 @@ function mergeRecentRow(rows: Map<string, RecentRow>, row: RecentRow): void {
 
 /** Builds sorted recent object rows from directory heads, optional unread summaries, and optional avatars. */
 export function recentRows(
-  source: Pick<RecentsSource, 'targets' | 'sessions' | 'groups'>,
+  source: Pick<RecentsSource, 'targets' | 'listing' | 'sessions' | 'groups'>,
   enrichment?: RecentsEnrichment,
 ): RecentRow[] {
   const targets = new Map(source.targets.map(target => [target.id, target]));
+  const names = directNames(source.sessions.map(head => head.peer), source.targets, source.listing, enrichment?.names);
   const rows = new Map<string, RecentRow>();
   for (const head of source.sessions) {
     const target = targets.get(head.peer);
@@ -167,7 +170,7 @@ export function recentRows(
       conversationId: head.documentId,
       conversationIds: [head.documentId],
       kind: 'direct',
-      title: target?.displayName || head.peer,
+      title: names.get(head.peer)!.title,
       avatar: buildAvatar(person ? 'person' : 'agent', stableId, key, enrichment?.avatars),
       lastMessageAtMs: head.lastMessageAtMs,
       ...summary,

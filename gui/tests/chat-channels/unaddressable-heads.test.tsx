@@ -4,10 +4,12 @@
  * recents and opens read-only: its history loads, there is no composer, and one line says why. A listed agent stays
  * sendable. jsdom evidence with hand-written ports only.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
-import { ChatView, ConnectedRecents, useChatController } from '../../src/features/chat';
+import { ChatView, ConnectedRecents, useChatController, type ConversationPorts } from '../../src/features/chat';
+import { directNames, targetOf } from '../../src/features/chat-channels/impl/direct-targets';
 import { ConnectedChatController, type ChatSendApi, type MessageReadApi } from '../../src/features/chat-channels';
 import type { HostLinkPort } from '../../src/features/settings';
 import type { GuiRoute } from '../../src/state/routes';
@@ -72,12 +74,13 @@ function capabilities(phone: boolean, dir: Directory = phone ? { users: 'refused
   };
 }
 
-function ChatShell({ caps }: { readonly caps: GuiCapabilities }) {
+function ChatShell({ caps, people }: { readonly caps: GuiCapabilities; readonly people?: ConversationPorts['people'] }) {
+  const ports = useMemo(() => ({ avatar: {}, recap: {}, ...(people ? { people } : {}) }) as ConversationPorts, [people]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const navigate = (route: GuiRoute) => { if (route.page === 'chat') setConversationId(route.conversationId ?? null); };
-  const chat = useChatController({ capabilities: caps, route: conversationId ? { conversationId } : {}, navigate });
+  const chat = useChatController({ capabilities: caps, readPorts: ports, route: conversationId ? { conversationId } : {}, navigate });
   return <>
-    <ConnectedRecents capabilities={caps} ports={{ avatar: {} }} selectedId={conversationId} onOpen={setConversationId} />
+    <ConnectedRecents capabilities={caps} ports={ports} selectedId={conversationId} onOpen={setConversationId} />
     <ChatView {...chat} />
   </>;
 }
@@ -90,7 +93,7 @@ async function open(name: RegExp) {
 describe('direct heads the connection cannot address (#1487)', () => {
   it('keeps a removed agent listed and read-only on the desktop', async () => {
     render(<ChatShell caps={capabilities(false)} />);
-    await open(new RegExp(GONE));
+    await open(/^未知 Agent/);
     expect(await screen.findByText('history of c.gone')).toBeVisible();
     expect(screen.getByText('这个 Agent 已不在目录中，只能查看。')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
@@ -98,9 +101,10 @@ describe('direct heads the connection cannot address (#1487)', () => {
 
   it('keeps a person DM listed and read-only on the phone', async () => {
     render(<ChatShell caps={capabilities(true)} />);
-    await open(new RegExp(BOB));
+    await open(/^联系人/);
     expect(await screen.findByText('history of c.bob')).toBeVisible();
     expect(screen.getByText('不能从手机给联系人发消息，只能查看。')).toBeVisible();
+    expect(screen.getByRole('heading', { name: '联系人' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
   });
 
@@ -114,23 +118,67 @@ describe('direct heads the connection cannot address (#1487)', () => {
 
   it('keeps a listed person sendable on the desktop', async () => {
     render(<ChatShell caps={capabilities(false, { users: [listedBob] })} />);
-    await open(new RegExp(BOB));
+    await open(/^联系人/);
     expect(await screen.findByRole('textbox', { name: '发消息' })).toBeVisible();
     expect(screen.queryByText(/只能查看/)).toBeNull();
   });
 
   it('says a person cannot be read when the desktop cannot read people', async () => {
     render(<ChatShell caps={capabilities(false, { users: 'refused' })} />);
-    await open(new RegExp(BOB));
+    await open(/^联系人/);
     expect(await screen.findByText('当前连接读不到联系人目录，只能查看。')).toBeVisible();
   });
 
   it('says a listed agent cannot receive rather than calling it removed', async () => {
     const parked = { targetKind: 'agent', targetUri: GONE, deliverable: false, actor: GONE };
     render(<ChatShell caps={capabilities(false, { agents: [worker, parked] })} />);
-    await open(new RegExp(GONE));
+    await open(/^未知 Agent/);
     expect(await screen.findByText('这个 Agent 现在不能接收消息，只能查看。')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+  });
+});
+
+describe('names of direct conversations (#1487, t1rd ruling 2026-12-24)', () => {
+  const parked = { targetKind: 'agent', targetUri: GONE, deliverable: false, actor: GONE, displayName: 'parked-name' };
+
+  it.each([['phone', true], ['desktop', false]] as const)('names a listed agent that cannot receive now on the %s', async (_name, phone) => {
+    const { container } = render(<ChatShell caps={capabilities(phone, { agents: [worker, parked], ...(phone ? { users: 'refused' as const } : {}) })} />);
+    await open(/^parked-name/);
+    expect(await screen.findByRole('heading', { name: 'parked-name' })).toBeInTheDocument();
+    expect(await screen.findByText('这个 Agent 现在不能接收消息，只能查看。')).toBeVisible();
+    expect(container.textContent).not.toContain(GONE);
+    expect(screen.queryByText('高级')).toBeNull();
+  });
+
+  it('never shows an address on the phone outside 高级, where it can be copied', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    try {
+      const { container } = render(<ChatShell caps={capabilities(true)} />);
+      const nav = await screen.findByRole('navigation', { name: '最近对话' });
+      await within(nav).findByRole('button', { name: /^联系人/ });
+      expect(container.textContent).not.toMatch(/agent:|user:/);
+      await open(/^未知 Agent/);
+      const advanced = (await screen.findByText('高级')).closest('details')!;
+      expect(advanced).not.toHaveAttribute('open');
+      expect(within(advanced).getByText(GONE)).toBeInTheDocument();
+      fireEvent.click(within(advanced).getByText('复制地址'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(GONE));
+      expect(await within(advanced).findByText('已复制')).toBeInTheDocument();
+      expect(screen.queryByText(/已移除/)).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('reads a person name from the member list the desktop can read', async () => {
+    const people = async () => [{ owner: BOB.slice('user:'.length), displayName: 'Bob Li' }] as never;
+    render(<ChatShell caps={capabilities(false)} people={people} />);
+    await open(/^Bob Li/);
+    expect(await screen.findByRole('heading', { name: 'Bob Li' })).toBeInTheDocument();
+  });
+
+  it('tells unnamed conversations of one kind apart by the end of the address', () => {
+    const names = directNames([GONE, 'agent:owner:node:lost', BOB, WORKER, WORKER], [targetOf(worker as never)], undefined);
+    expect([...names.values()].map(row => row.title)).toEqual(['未知 Agent · gone', '未知 Agent · lost', '联系人', 'worker-name']);
   });
 });
 

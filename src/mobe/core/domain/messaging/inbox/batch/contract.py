@@ -120,6 +120,7 @@ class BatchSelection:
     deferred: tuple[BatchMember, ...] = ()
     predecessor_digest: str | None = None
     origin_claim_seq: int | None = None
+    new_origin_claim_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

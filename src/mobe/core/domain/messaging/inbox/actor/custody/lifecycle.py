@@ -459,7 +459,8 @@ class DeliveryCustodyLifecycleMixin:
             )
             return
         if isinstance(command, BatchSnapshotCommand):
-            captured_seq: list[int | None] = [None]
+            captured_seq: int | None = None
+            new_claim_ids: tuple[str, ...] = ()
             claim_filter = None
             if command.origin_claim is not None:
                 claimant = command.origin_claim
@@ -467,12 +468,15 @@ class DeliveryCustodyLifecycleMixin:
                 def _batch_claim_filter(
                     messages: tuple[InboxMessage, ...],
                 ) -> tuple[InboxMessage, ...]:
-                    claimed = self._origin_claims.claim_origins(
-                        tuple(m.message_id for m in messages),
-                        claimant,
-                    )
-                    captured_seq[0] = claimed.claim_seq
-                    allowed = frozenset(claimed.claimed_ids)
+                    nonlocal captured_seq, new_claim_ids
+                    ids = tuple(m.message_id for m in messages)
+                    if command.require_all_members:
+                        allowed = frozenset(self._origin_claims.confirmable_origins(ids, claimant))
+                    else:
+                        claimed = self._origin_claims.claim_origins(ids, claimant)
+                        captured_seq = claimed.claim_seq
+                        new_claim_ids = claimed.new_claim_ids
+                        allowed = frozenset(claimed.claimed_ids)
                     return tuple(m for m in messages if m.message_id in allowed)
 
                 claim_filter = _batch_claim_filter
@@ -488,9 +492,12 @@ class DeliveryCustodyLifecycleMixin:
                     only=command.only,
                     mark_fetched=command.mark_fetched,
                     claim_filter=claim_filter,
+                    require_all_members=command.require_all_members,
                 )
-            if captured_seq[0] is not None:
-                selection = replace(selection, origin_claim_seq=captured_seq[0])
+            if captured_seq is not None:
+                selection = replace(
+                    selection, origin_claim_seq=captured_seq, new_origin_claim_ids=new_claim_ids,
+                )
             self._publish(
                 BatchSnapshotCompleted(
                     command.correlation_id,
@@ -577,10 +584,11 @@ class DeliveryCustodyLifecycleMixin:
             )
             return
         if isinstance(command, ReleaseOriginClaimsCommand):
-            released = self._origin_claims.release_headless_claims(
+            released = self._origin_claims.release_claims(
                 command.message_ids,
                 owner_actor=command.owner_actor,
                 claim_seq=command.claim_seq,
+                session_ref=command.session_ref,
             )
             self._publish_bool(
                 command.correlation_id,

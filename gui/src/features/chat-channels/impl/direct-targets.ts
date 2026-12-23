@@ -3,6 +3,10 @@
  * whether the person read answered, so a conversation the connection cannot address stays listed read-only and
  * `directReadonlyReason` says truthfully why: an agent or person no longer listed, one listed but not deliverable,
  * or a connection that cannot read people at all (the phone, whose `targets` admits agents only).
+ * Decision update (#1487, 2026-12-24, t1rd ruling): the listing keeps the name of every listed row, so a listed agent
+ * that cannot receive now still shows its name. `directNames` never uses an address as a title: without a name a
+ * person is 「联系人」 and an agent 「未知 Agent」, since no read proves that an agent was removed. Several unnamed
+ * conversations of one kind add the last four characters of the address.
  */
 import { isCanonicalUserUri } from '../../../lib/user-address';
 import { historyBlockMetadata, type HistoryPage } from './message-read-api';
@@ -24,6 +28,33 @@ export type ReadChatTargets = (kind: 'agent' | 'user') => Promise<readonly Conne
 export interface DirectoryListing {
   readonly agents: readonly string[];
   readonly users: readonly string[] | null;
+  readonly names: ReadonlyMap<string, string>;
+}
+
+export interface DirectName {
+  readonly title: string;
+  readonly named: boolean;
+}
+
+/** Titles for direct peers: the directory's name, then `known`, then a label that never contains the whole address. */
+export function directNames(
+  peers: readonly string[],
+  targets: readonly SessionTarget[],
+  listing: DirectoryListing | undefined,
+  known?: ReadonlyMap<string, string>,
+): ReadonlyMap<string, DirectName> {
+  const listed = new Map(targets.map(row => [row.id, row.displayName]));
+  const nameOf = (peer: string) => [listed.get(peer), listing?.names.get(peer), known?.get(peer)]
+    .find(name => name?.trim() && name !== peer);
+  const label = (peer: string) => peer.startsWith('user:') ? '联系人' : '未知 Agent';
+  const unique = [...new Set(peers)];
+  const unnamed = unique.filter(peer => !nameOf(peer)).map(label);
+  return new Map(unique.map((peer): [string, DirectName] => {
+    const name = nameOf(peer);
+    if (name) return [peer, { title: name, named: true }];
+    const alone = unnamed.filter(row => row === label(peer)).length === 1;
+    return [peer, { title: alone ? label(peer) : `${label(peer)} · ${peer.slice(-4)}`, named: false }];
+  }));
 }
 
 /** Why a direct conversation with `peer` cannot be written to, or null when the directory has it as a target. */
@@ -50,6 +81,7 @@ export async function readDirectTargets(read: ReadChatTargets, identity?: string
   const users = userRead ?? [];
   const listing: DirectoryListing = {
     agents: agents.map(row => row.targetUri), users: userRead ? userRead.map(row => row.targetUri) : null,
+    names: new Map([...agents, ...users].map(row => [row.targetUri, agentTargetDisplayName(row)])),
   };
   const eligible = agents.filter(row => row.targetKind === 'agent' && row.deliverable && isCanonicalAgentUri(row.targetUri));
   const bound = userAddress(identity);

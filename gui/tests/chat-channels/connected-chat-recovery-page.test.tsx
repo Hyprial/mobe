@@ -164,7 +164,7 @@ it('offers one retry for a failed chat directory read instead of a dead page', a
       if (kind === 'user') return [];
       attempts += 1;
       if (attempts === 1) throw new Error('READ_FAILED');
-      return [{ targetUri, targetKind: 'agent', deliverable: true, actor: targetUri }];
+      return [{ targetUri, targetKind: 'agent', deliverable: true, actor: targetUri, displayName: 'worker' }];
     },
   };
   render(<Harness capabilities={failing} route={{ targetUri }} />);
@@ -268,8 +268,8 @@ it('unblocks the target whose unknown send was abandoned from another target rou
   const caps: GuiCapabilities = {
     ...capabilities(send),
     chatTargets: async () => [
-      { targetUri, targetKind: 'agent', deliverable: true, actor: targetUri },
-      { targetUri: otherUri, targetKind: 'agent', deliverable: true, actor: otherUri },
+      { targetUri, targetKind: 'agent', deliverable: true, actor: targetUri, displayName: 'worker' },
+      { targetUri: otherUri, targetKind: 'agent', deliverable: true, actor: otherUri, displayName: 'reviewer' },
     ],
     messageRead: {
       ...read,
@@ -289,7 +289,7 @@ it('unblocks the target whose unknown send was abandoned from another target rou
   expect(sent).toHaveLength(1);
 
   view.rerender(<Harness capabilities={caps} route={{ targetUri: otherUri }} />);
-  expect(await screen.findByRole('heading', { name: otherUri })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'reviewer' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '放弃该操作键' }));
   await waitFor(() => expect(readKey()).toBeNull());
   expect(sent).toHaveLength(1);
@@ -326,8 +326,8 @@ it('keeps a late key lookup result on its owning target after the owner switches
   const caps: GuiCapabilities = {
     ...capabilities(send),
     chatTargets: async () => [
-      { targetUri, targetKind: 'agent', deliverable: true, actor: targetUri },
-      { targetUri: otherUri, targetKind: 'agent', deliverable: true, actor: otherUri },
+      { targetUri, targetKind: 'agent', deliverable: true, actor: targetUri, displayName: 'worker' },
+      { targetUri: otherUri, targetKind: 'agent', deliverable: true, actor: otherUri, displayName: 'reviewer' },
     ],
     messageRead: {
       ...read,
@@ -348,7 +348,7 @@ it('keeps a late key lookup result on its owning target after the owner switches
   fireEvent.click(screen.getByRole('button', { name: '查询原消息结果' }));
   await lookupStarted;
   view.rerender(<Harness capabilities={caps} route={{ targetUri: otherUri }} />);
-  expect(await screen.findByRole('heading', { name: otherUri })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'reviewer' })).toBeInTheDocument();
   finishLookup({ status: 'unknown', reason: 'not-found' });
 
   expect(await screen.findByText(CHAT_SEND_RECOVERY_UNKNOWN_NOTICE)).toBeInTheDocument();
