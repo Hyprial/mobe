@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from mobe.core.domain.cells.codec import encode
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node
 from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_space_name
 from tests.daemon.cells.runtime.cell_runtime_support import ORG, write_as_older_release
@@ -541,7 +542,7 @@ def test_retirement_waits_for_unreadable_excluded_copy(pub, monkeypatch, layout,
 
 @pytest.mark.parametrize("layout", ["current", "old"])
 @pytest.mark.parametrize("code", ["unknown-doc", "not-found"])
-def test_retirement_skips_excluded_copy_that_vanished_after_listing(
+def test_retirement_retries_excluded_copy_that_vanished_after_listing(
     pub, monkeypatch, layout, code
 ):
     w = pub
@@ -559,7 +560,156 @@ def test_retirement_skips_excluded_copy_that_vanished_after_listing(
     rt.run_once()
     assert removed == [(w.space, f"id:{node.node_id}")]
     absent(w, path)
+    assert CID in rt.dirty() and w.cache.load()[CID] == (gone, True)
+    rt.run_once()
     assert not rt.dirty() and w.cache.load()[CID] == (gone, False)
+    assert not w.history and not w.cache.withdrawals()
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+@pytest.mark.parametrize("change", ["replace", "move"])
+def test_retirement_retries_a_changed_node_before_read(
+    pub, monkeypatch, layout, change
+):
+    w = pub
+    rt, gone = _retiring(w, layout)
+    path, other = (w.old, w.path) if layout == "old" else (w.path, w.old)
+    node = w.fs.stat(w.space, path)
+    read = w.fs.read_text_snapshot
+    changed = []
+
+    def race(sid, ref):
+        if not changed and ref == f"id:{node.node_id}":
+            changed.append(ref)
+            if change == "replace":
+                w.fs.remove(sid, ref, expect_version=node.version)
+                live = replace(gone, name="replacement", retired=False, revision=3)
+                write_as_older_release(w.fs, sid, path, encode(live), w.fs.author)
+                w.history.clear()
+            else:
+                w.fs.move(sid, ref, other)
+        return read(sid, ref)
+
+    monkeypatch.setattr(w.fs, "read_text_snapshot", race)
+    rt.run_once()
+    assert changed and CID in rt.dirty() and w.cache.load()[CID] == (gone, True)
+    target = path if change == "replace" else other
+    assert (w.fs.stat(w.space, target).node_id == node.node_id) is (change == "move")
+    assert not w.history and not w.cache.withdrawals()
+    _written_only_after_withdrawal(w, rt, target)
+    absent(w, other if change == "replace" else path)
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+def test_retirement_cannot_miss_a_move_while_listing_layouts(pub, monkeypatch, layout):
+    w = pub
+    rt, gone = _retiring(w, layout)
+    source, target = (w.old, w.path) if layout == "old" else (w.path, w.old)
+    node = w.fs.stat(w.space, source)
+    writer = w.fs.stat(w.space, w.path.rpartition("/")[0])
+    listing = w.fs.listdir
+    documents = rt._mirror.documents
+    moved = []
+
+    def move_after_listing(sid, ref, **kwargs):
+        rows = listing(sid, ref, **kwargs)
+        if not moved and (ref == f"id:{writer.node_id}" or kwargs.get("recursive")):
+            moved.append(w.fs.move(sid, f"id:{node.node_id}", target).path)
+        return rows
+
+    def during_flush(*args):
+        with monkeypatch.context() as patch:
+            patch.setattr(w.fs, "listdir", move_after_listing)
+            return documents(*args)
+
+    monkeypatch.setattr(rt._mirror, "documents", during_flush)
+    rt.run_once()
+    assert moved == [target] and CID in rt.dirty() and not w.history
+    _written_only_after_withdrawal(w, rt, target)
+    assert w.cache.load()[CID] == (gone, False)
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_retirement_rechecks_a_rejected_version_that_changed(pub, monkeypatch, when):
+    w = pub
+    rt, gone = _retiring(w)
+    live = w.fs.read_text(w.space, w.path)[0]
+    node = w.fs.write_text(w.space, w.path, '{"schema":"mobe-cell/v2"}')
+    read = w.fs.read_text_snapshot
+    changed = []
+
+    def race(sid, ref):
+        if changed or ref != f"id:{node.node_id}":
+            return read(sid, ref)
+        previous = read(sid, ref) if when == "after" else None
+        changed.append(w.fs.write_text(sid, ref, live, expect_version=node.version))
+        w.history.clear()
+        return previous or read(sid, ref)
+
+    monkeypatch.setattr(w.fs, "read_text_snapshot", race)
+    rt.run_once()
+    assert changed and CID in rt.dirty() and not w.history
+    assert w.fs.stat(w.space, w.path).version == changed[0].version
+    _written_only_after_withdrawal(w, rt, w.path)
+    assert w.cache.load()[CID] == (gone, False)
+
+
+def test_retirement_rechecks_an_empty_directory_after_a_move_to_a_duplicate(
+    pub, monkeypatch
+):
+    w = pub
+    rt, gone = _retiring(w)
+    parent = w.fs.stat(w.space, "cells")
+    agent = w.fs.stat(w.space, "cells/agent")
+    node = w.fs.stat(w.space, w.path)
+    listing = w.fs.listdir
+    moved = []
+
+    def move_to_duplicate(sid, ref, **kwargs):
+        if not moved and ref == f"id:{agent.node_id}" and kwargs.get("recursive"):
+            w.fs._space(sid).nodes["second"] = _Node(
+                node_id="second",
+                parent=parent.node_id,
+                name="agent",
+                kind="dir",
+                version="1",
+                modified_by=w.fs.author,
+            )
+            moved.append(w.fs.move(sid, f"id:{node.node_id}", "id:second").path)
+        return listing(sid, ref, **kwargs)
+
+    monkeypatch.setattr(w.fs, "listdir", move_to_duplicate)
+    rt.run_once()
+    assert moved == [w.old] and CID in rt.dirty() and not w.history
+    _written_only_after_withdrawal(w, rt, f"id:{node.node_id}")
+    assert w.cache.load()[CID] == (gone, False)
+
+
+@pytest.mark.parametrize("place", ["duplicate", "foreign"])
+def test_retirement_finishes_with_a_stable_misplaced_document(pub, place):
+    w = pub
+    rt, gone = _retiring(w)
+    w.fs.remove(w.space, w.path)
+    if place == "duplicate":
+        parent = w.fs.stat(w.space, "cells/agent")
+        w.fs._space(w.space).nodes["duplicate"] = _Node(
+            node_id="duplicate",
+            parent=parent.node_id,
+            name=w.path.split("/")[-2],
+            kind="dir",
+            version="1",
+            modified_by=w.fs.author,
+        )
+        ref = f"id:duplicate/{CID}.json"
+        w.fs.write_text(w.space, ref, '{"schema":"mobe-cell/v2"}', create_only=True)
+    else:
+        ref = f"cells/agent/other/{CID}.json"
+        write_as_older_release(w.fs, w.space, ref, encode(gone), w.fs.author)
+    node = w.fs.stat(w.space, ref)
+    w.history.clear()
+    rt.run_once()
+    assert not rt.dirty() and w.cache.load()[CID] == (gone, False)
+    assert w.fs.stat(w.space, ref).version == node.version
     assert not w.history and not w.cache.withdrawals()
 
 

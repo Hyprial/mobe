@@ -267,14 +267,15 @@ class AgentCopies:
         cid, sid = cell.cell_id, space.space_id
         found: tuple[ReadResult, ...] = ()
         try:
-            current = rt._mirror.stat(space, cell.kind, cid)
             if writer_of is not None and cell.retired:
-                found = rt._mirror.documents(space, cid, writer_of)
+                present, found = rt._mirror.documents(space, cid, writer_of)
+            else:
+                present = rt._mirror.stat(space, cell.kind, cid) is not None
         except Exception:
             self._stat_failed(cell, sid)
             return False
         self.written.pop((cid, sid), None)
-        if current is None and sid in rt._cache.copies(cid):
+        if not present and sid in rt._cache.copies(cid):
             rt._cache.drop_copy(cid, sid)
         verified = [
             copy for copy in found

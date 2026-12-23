@@ -115,11 +115,13 @@ for that space. The scan decides which verified copies to withdraw.
 
 A retired cell that is not written yet is the exception to the last rule. It
 holds the Agent only until it counts as written, and no later scan would
-withdraw for it. Before it counts as written in an excluded space, the device
-therefore reads the cell's documents there in both layouts and withdraws each
-verified copy. Until that withdrawal has finished the cell stays unwritten,
-also across a restart. A document that cannot be verified stays untouched
-and does not block completion.
+withdraw for it. In an excluded space it counts as written only after a pass
+that lists both layouts together, reads each listed document at its listed
+node, path and version, finds the same listing again and needs no withdrawal.
+A failed read, a changed listing or a withdrawal leaves retirement pending
+for another pass, also across a restart. A document read in place that fails
+verification stays untouched and does not block completion. This check cannot
+cover a copy another device publishes after the last stable listing.
 
 A pass may skip work based on its settings snapshot. Adoption, conflict
 correction, repair and old-layout removal require a fresh check outside the

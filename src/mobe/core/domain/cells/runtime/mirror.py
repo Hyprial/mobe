@@ -35,8 +35,11 @@ Decision notes (phase A, S3):
 - A write takes two checks from its caller and runs both once it knows the
   version it writes over or that the path is empty: ``before_directory`` ahead
   of creating the writer's directory, ``before_write`` ahead of the document.
-- ``documents`` reads one Agent cell in both layouts without the skips of a
-  scan, for the one caller that must know every copy before it stops looking.
+- A pending retirement lists both Agent layouts together so a move cannot
+  fall between them. Each snapshot must match its listed location and version.
+  List again after the reads. A rejected document can be replaced, and an
+  empty directory can mean a move to a newly arrived duplicate. If the Agent
+  directory itself is duplicated, list from their common root in one call.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from mobe.core.domain.cells.model import Cell, CellError
 from mobe.core.domain.cells.ports import CellIdentity, SpaceRef
 from mobe.core.domain.cells.runtime.layout import cell_filename, cell_path
 from mobe.core.domain.cells.runtime.places import (
+    ROOT,
     cell_documents,
     kind_directories,
     make_writer_directory,
@@ -258,35 +262,45 @@ class CellMirror:
 
     def documents(
         self, space: SpaceRef, cell_id: str, writer_of: WriterOf
-    ) -> tuple[ReadResult, ...]:
-        """Every document of one Agent cell, in the writer's directory and the old layout."""
+    ) -> tuple[bool, tuple[ReadResult, ...]]:
+        """Return current-layout presence and both layouts' reads for a retirement."""
 
         sid = space.space_id
+        current = cell_path("agent", cell_id, self._writer(space))
+        legacy = cell_path("agent", cell_id)
+
+        def listing() -> dict[str, tuple[str, str]]:
+            directories = kind_directories(self._fs, sid, "agent", space.owner)
+            if not directories:
+                return {}
+            parent = directories[0] if len(directories) == 1 else ROOT
+            return {
+                row.node_id: (row.path, row.version)
+                for row in self._fs.listdir(sid, parent, recursive=True)
+                if not row.deleted
+                and row.kind == "doc"
+                and row.path in (current, legacy)
+            }
+
+        listed = listing()
         found: list[ReadResult] = []
-        for old, directories in (
-            (False, self._directories(space, "agent")),
-            (True, kind_directories(self._fs, sid, "agent", space.owner)),
-        ):
-            for row in cell_documents(self._fs, sid, directories).get(cell_id, ()):
-                if row.kind != "doc":
-                    continue
-                try:
-                    copy = self._read_node(
-                        space,
-                        "agent",
-                        str(row.node_id),
-                        cell_id,
-                        writer_of,
-                        old=old,
-                        strict=True,
-                    )
-                except StorageError as error:
-                    if error.code in _VANISHED:
-                        continue
-                    raise
-                if copy is not None:
-                    found.append(replace(copy, old_layout=old))
-        return tuple(found)
+        for node_id, location in listed.items():
+            old = location[0] == legacy
+            copy = self._read_node(
+                space,
+                "agent",
+                node_id,
+                cell_id,
+                writer_of,
+                old=old,
+                strict=True,
+                listed=location,
+            )
+            if copy is not None:
+                found.append(replace(copy, old_layout=old))
+        if listing() != listed:
+            raise StorageError("publication-deferred")
+        return any(path == current for path, _ in listed.values()), tuple(found)
 
     def stat(self, space: SpaceRef, kind: str, cell_id: str) -> tuple[str, str] | None:
         """Check current-layout metadata by node id without reading document bodies."""
@@ -326,8 +340,17 @@ class CellMirror:
         return next((copy for copy in found if copy is not None), None)
 
     def _read_node(
-        self, space: SpaceRef, kind: str, node_id: str, cell_id: str, writer_of: WriterOf,
-        blanks: list[WithdrawalBlank] | None = None, *, old: bool = False, strict: bool = False,
+        self,
+        space: SpaceRef,
+        kind: str,
+        node_id: str,
+        cell_id: str,
+        writer_of: WriterOf,
+        blanks: list[WithdrawalBlank] | None = None,
+        *,
+        old: bool = False,
+        strict: bool = False,
+        listed: tuple[str, str] | None = None,
     ) -> ReadResult | None:
         path = f"id:{node_id}"
         try:
@@ -336,6 +359,11 @@ class CellMirror:
             if not strict and not old and error.code in _ABSENT_CODES:
                 return None
             raise
+        if listed is not None and (
+            snapshot.node.node_id != node_id
+            or (snapshot.node.path, snapshot.version) != listed
+        ):
+            raise StorageError("publication-deferred")
         if kind == "agent":
             writer = self._writer(space)
             expected = cell_path(kind, cell_id, None if old else writer)
