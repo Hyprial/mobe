@@ -164,6 +164,7 @@ from mobe.core.app.composition.cells.own_member import (
     POLICY_UNAVAILABLE_EVENT,
     OwnMemberEffects,
     SelfStarting,
+    WaitingChanges,
     harnesses_marked_for_download,
 )
 from mobe.core.app.lifecycle_manager import _LifecycleStore
@@ -311,14 +312,15 @@ def nudge_member_reconcile(app: Any, actor: str, member: str | None = None) -> N
 def recheck_started_members(app: Any) -> None:
     """Recheck members whose start failed but whose harness then came up by itself.
 
-    Such a member waited for a dependency (#2237): its ensure ended before the
-    harness actor could launch, and no operator launch follows to nudge it.
+    Such a member waited for a dependency (#2237) and no operator launch follows
+    to nudge it.  Changed settings that wait for one are looked after here too.
     """
 
-    settle = getattr(getattr(app, "_cell_reconcile_effects", None), "settle_self_starting", None)
-    if callable(settle):
-        for started in settle():
+    effects = getattr(app, "_cell_reconcile_effects", None)
+    if isinstance(effects, AppMemberEffectPort):
+        for started in effects.settle_self_starting():
             nudge_member_reconcile(app, *started)
+        effects.follow_waiting_changes()
 
 
 class AppLocalMemberFacts(LocalMemberFactsPort):
@@ -431,6 +433,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         self._drift_exhausted: dict[tuple[str, str], str] = {}
         self._self_starting: dict[str, SelfStarting] = {}
         self._deferred_attempts: dict[str, tuple[str, str]] = {}
+        self._waiting_changes = WaitingChanges(app, nudge_member_reconcile)
         self._ordinal_counter = 0
 
     def bind_coordinator(self, coordinator: CellReconcileCoordinator) -> None:

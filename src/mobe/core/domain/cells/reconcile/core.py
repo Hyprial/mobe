@@ -35,9 +35,11 @@ Decision notes (I6-5 critic V2, P1-A/P1-B):
   member.
 - ``recheck`` names members an operator relaunched: on a revision already
   applied they are planned again when they are failed, or kept running
-  after a failed ENSURE, and have no effect in flight.  A rolled-back policy
-  apply is not rechecked: it stays degraded until a later revision.  Plain index generations never recheck, so a
-  persistent fault does not restart a member on every generation.
+  after a failed ENSURE or policy apply, and have no effect in flight.
+  Plain index generations never recheck, so a persistent fault does not
+  restart a member on every generation.
+- #2237: the effect port names a member as well, once, when what its
+  refused restart waited for is ready.
 - KP-286 (t1rd ruling 2026-12-07): a recheck that names a member with an
   effect in flight is not dropped.  The member keeps one deferred-recheck
   mark (repeated rechecks merge into it, nothing queues), and the
@@ -408,7 +410,11 @@ class _CellReconcileCore:
             if (slot := self.members.get(name)) is not None
             and slot.pending_intent is None
             and not slot.removing
-            and (slot.phase is ReconcileMemberPhase.FAILED or slot.ensure_failed)
+            and (
+                slot.phase is ReconcileMemberPhase.FAILED
+                or slot.ensure_failed
+                or slot.policy_failed
+            )
         )
 
     def _defer_rechecks(self, names: frozenset[str]) -> None:

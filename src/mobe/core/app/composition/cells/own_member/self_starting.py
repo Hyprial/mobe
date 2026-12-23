@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mobe.core.app.composition.cells.own_member.waiting_change import WaitingChanges
 from mobe.kernel import ipc_errors
 
 _LAUNCH_SETTINGS = (
@@ -49,6 +50,8 @@ class MemberEffect(Protocol):
 class SelfStartingMembers:
     """Bookkeeping of ``AppMemberEffectPort`` (mixed into it)."""
 
+    _waiting_changes: WaitingChanges
+
     def _start_failure(
         self, intent: MemberEffect, harness_id: str, error: BaseException
     ) -> tuple[str, str]:
@@ -56,6 +59,14 @@ class SelfStartingMembers:
 
         self._note_deferred_start(intent, harness_id, getattr(error, "deferred_start", None))
         return _error_code(error), str(error)[:300]
+
+    def follow_waiting_changes(self) -> None:
+        """Look after the changes that wait for a dependency, on an effect thread."""
+
+        with self._lock:
+            if self._closed or not self._waiting_changes.begin_following():
+                return
+            self._executor.submit(self._waiting_changes.follow)
 
     def _note_deferred_start(
         self, intent: MemberEffect, harness_id: str, deferred_start: str | None
@@ -72,6 +83,7 @@ class SelfStartingMembers:
         """A new effect decides anew: an earlier failure of its member is over."""
 
         actor = self._agent_actor(intent.agent_id)
+        self._waiting_changes.forget(actor, intent.fence.member)
         with self._lock:
             for harness_id, entry in tuple(self._self_starting.items()):
                 if (entry.actor, entry.member) == (actor, intent.fence.member):

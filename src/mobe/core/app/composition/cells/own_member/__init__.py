@@ -12,6 +12,10 @@ from mobe.core.app.composition.cells.own_member.self_starting import (
     SelfStarting,
     harnesses_marked_for_download,
 )
+from mobe.core.app.composition.cells.own_member.waiting_change import (
+    WaitingChange,
+    WaitingChanges,
+)
 
 __all__ = [
     "OWN_HARNESS_MISMATCH",
@@ -21,5 +25,7 @@ __all__ = [
     "POLICY_APPLY_STARTED_EVENT",
     "POLICY_UNAVAILABLE_EVENT",
     "SelfStarting",
+    "WaitingChange",
+    "WaitingChanges",
     "harnesses_marked_for_download",
 ]

@@ -39,6 +39,7 @@ class _Shared:
         self.answers: list[BaseException | None] = []
         self.caller = threading.Thread(target=self._replace)
         self.storing, self.stored = threading.Event(), threading.Event()
+        self.may_ask = threading.Event()
         self.mark = life.store.mark_harnesses_failed
         self.uv.fill_cache()
         life.store.upsert_harness(claude("incumbent"))
@@ -71,12 +72,12 @@ class _Shared:
     def hold_the_question_of(self, *names: str) -> threading.Event:
         """Keep the starts of these Agents just before they ask."""
 
-        may_ask, go_on = ProcessIoPort._may_download, threading.Event()
+        may_ask, go_on = ProcessIoPort._may_download, self.may_ask
 
-        def asked(port: ProcessIoPort, *args: object) -> bool:
+        def asked(port: ProcessIoPort, *args: object, **marks: bool) -> bool:
             if str(args[2]).removeprefix("claude:") in names:
                 assert go_on.wait(20.0)
-            return may_ask(port, *args)
+            return may_ask(port, *args, **marks)
 
         self.monkeypatch.setattr(ProcessIoPort, "_may_download", asked)
         return go_on
@@ -101,6 +102,7 @@ def _shared(life: _Life, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Shared]:
     shared = _Shared(life, monkeypatch)
     yield shared
     shared.stored.set()
+    shared.may_ask.set()
     life.uv.finish_downloads()
     life.end()
     if shared.caller.ident is not None:
@@ -172,6 +174,45 @@ def test_a_later_attempt_waits_for_an_agent_that_came_in_the_pause(shared: _Shar
     ask.set()
     uv.finish_downloads()
     life.until(lambda: states(life.store) == _UNMARKED, "both crashed agents")
+
+
+def _follow(shared: _Shared) -> BaseException | None:
+    """What a change of a running Agent does while it waits for the SDK."""
+
+    try:
+        shared.life.runtime._actor.follow_preparation(replace(claude("incumbent"), model="opus"))
+    except Exception as error:  # noqa: BLE001 - the test reads the answer
+        return error
+    return None
+
+
+def test_a_change_that_carries_the_download_on_has_new_waiting_agents_stored(
+    shared: _Shared,
+) -> None:
+    life, uv = shared.life, shared.uv
+    uv.finish_downloads(broken=True)
+    life.until(lambda: "第 1 次未成功" in str(_follow(shared)), "the first failure")
+    assert states(life.store) == _UNMARKED
+    ask = shared.hold_the_question_of("first")
+    (uv.control / "release").unlink()
+    shared.crash("first")
+    life.until(lambda: "first" in shared.starting(), "the start of the crashed agent")
+    life.pauses_passed += 31.0
+    assert getattr(_follow(shared), "start_deferred", False)
+    life.until(lambda: len(uv.downloads()) == 2, "the second attempt")
+    assert states(life.store) == {**_UNMARKED, "first": "failed"}
+    shared.assert_the_old_process_works()
+    ask.set()
+    uv.finish_downloads()
+    life.until(lambda: states(life.store) == _UNMARKED, "the crashed agent")
+    assert _follow(shared) is None
+
+
+def test_a_change_of_an_agent_that_has_ended_downloads_nothing(shared: _Shared) -> None:
+    assert shared.life.runtime.remove("claude", "incumbent")
+    assert getattr(_follow(shared), "start_deferred", False)
+    shared.life.tick(seconds=0.5)
+    assert shared.uv.downloads() == []
 
 
 def test_a_mark_that_cannot_be_stored_blocks_nobody_for_long(shared: _Shared) -> None:

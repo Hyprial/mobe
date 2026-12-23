@@ -620,6 +620,15 @@ class HarnessPortClient:
             HarnessLivenessBound,
         ).changed
 
+    def follow_preparation(self, spec: HarnessLaunchSpec) -> None:
+        """Carry on what ``spec`` needs without starting it, and return when it is there.
+
+        Awaits no download.  The error is marked ``start_deferred`` while the
+        work continues and ``permanent_start_failure`` once it has ended.
+        """
+
+        self.actor.follow_preparation(spec)
+
     def renew_preparation(self, spec: HarnessLaunchSpec) -> None:
         """Let the start the user asks for try a failed dependency again."""
 

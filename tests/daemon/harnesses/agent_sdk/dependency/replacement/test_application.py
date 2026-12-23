@@ -245,5 +245,3 @@ def test_a_policy_restart_waits_with_the_old_worker_running(download: _Download)
     assert member.running is True and member.policy_digest == _digest(allow, deny)
     assert _BY_HAND in member.last_error
     download.assert_old_worker_runs()
-    download.finish_late()
-    download.assert_old_worker_runs()

@@ -258,7 +258,8 @@ class HarnessDownloadNeededCommand:
 
     It prepares ``spec``, for a start or for the replacement of a running
     process.  ``reason`` is what a user reads if the daemon ends before a start
-    that waits for this download does.
+    that waits for this download does.  ``following`` tells that nothing starts
+    when it is ready: the settings of a process that works on wait for it.
     """
 
     correlation_id: str
@@ -267,6 +268,7 @@ class HarnessDownloadNeededCommand:
     start_id: str
     reason: str
     spec: HarnessLaunchSpec
+    following: bool = False
 
 
 @dataclass(frozen=True, slots=True)

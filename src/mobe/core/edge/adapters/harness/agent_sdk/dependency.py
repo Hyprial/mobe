@@ -167,15 +167,17 @@ class AgentSdkDependencyPending(RuntimeError):
 class AgentSdkDependencyFailed(RuntimeError):
     """The dependency is not coming: only a start by the user tries again.
 
-    ``stored_reason`` is what a later daemon still shows for this failure.
+    ``stored_reason`` is what a later daemon still shows for this failure;
+    ``short_reason`` is only the fixed name of the cause.
     """
 
     start_precondition_failure = True
     permanent_start_failure = True
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, short_reason: str = _UNKNOWN_REASON) -> None:
         super().__init__(message)
         self.stored_reason = message
+        self.short_reason = short_reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,7 +368,7 @@ class AgentSdkDependency:
             return AgentSdkDependencyPending(f"daemon 正在停止，依赖 {name} 的准备已中断")
         if self._phase == _ENDED:
             return AgentSdkDependencyFailed(
-                f"下载依赖 {name} 失败，请手动启动：{self._reason}"
+                f"下载依赖 {name} 失败，请手动启动：{self._reason}", self._reason
             )
         if self._phase == _FAILED:
             pause = max(1, math.ceil(self._retry_at - self._clock()))

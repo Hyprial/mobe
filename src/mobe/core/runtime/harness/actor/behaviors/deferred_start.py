@@ -252,6 +252,8 @@ class _DeferredStartBehavior:
 
         if self._closing:
             return False
+        if command.following:
+            return self._runs(self._records.get(command.harness_id))
         replacement = self._replacements.get(command.harness_id)
         if replacement is not None and replacement.preparation_id == command.start_id:
             return True
@@ -357,6 +359,11 @@ class _DeferredStartBehavior:
         if record is not None:
             self._harvest_automatic_start(key, record)
         assert self._io is not None
+        if command.restart and key in self._lifecycle_effect_resources:
+            self._reject_correlation(
+                command.correlation_id, REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN
+            )
+            return
         if (
             not self._runs(record)
             or key in self._lifecycle_effect_resources

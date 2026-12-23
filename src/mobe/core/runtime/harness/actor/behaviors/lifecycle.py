@@ -365,6 +365,13 @@ class _LifecycleBehavior:
             self._io.close_preparation(timeout)
 
 
+    def follow_preparation(self, spec: HarnessLaunchSpec) -> None:
+        """Carry on a preparation no start asks for; raises while it is not ready."""
+
+        if self._io is not None:
+            self._io.follow_preparation(self._key(_launch_spec(spec)), spec)
+
+
     def renew_preparation(self, spec: HarnessLaunchSpec) -> None:
         """A start by the user may try again what has finally failed."""
 

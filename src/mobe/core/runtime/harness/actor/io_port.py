@@ -343,6 +343,22 @@ class ProcessIoPort:
             lambda reason: self._may_download(start_id, generation, harness_id, reason, spec),
         )
 
+    def follow_preparation(self, harness_id: str, spec: HarnessLaunchSpec) -> None:
+        """Carry on the preparation of ``spec`` on the calling thread, awaiting no download.
+
+        Its next attempt needs the same permission as one for a start.
+        """
+
+        if self.prepares_starts:
+            follow_id = f"harness:follow:{uuid.uuid4().hex}"
+            self._launcher.prepare_start(
+                spec,
+                0.0,
+                lambda reason: self._may_download(
+                    follow_id, 0, harness_id, reason, spec, following=True
+                ),
+            )
+
     def _may_download(
         self,
         start_id: str,
@@ -350,6 +366,8 @@ class ProcessIoPort:
         harness_id: str,
         reason: str,
         spec: HarnessLaunchSpec,
+        *,
+        following: bool = False,
     ) -> bool:
         """Await the actor's answer on this I/O thread; without one it is no."""
 
@@ -360,7 +378,7 @@ class ProcessIoPort:
             admission = self._observe(
                 HarnessDownloadNeededCommand(
                     f"harness:download:{uuid.uuid4().hex}",
-                    generation, harness_id, start_id, reason, spec,
+                    generation, harness_id, start_id, reason, spec, following,
                 )
             )
             return admission is AdmissionResult.ACCEPTED and answer.result(

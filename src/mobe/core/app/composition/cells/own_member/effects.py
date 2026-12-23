@@ -88,6 +88,13 @@ Decision notes:
   The loop guard of Critic V2 P1-B holds unchanged: reconcile's own launch
   still never names the member for a recheck, and only an operator launch
   does.
+- #2237: a restart whose dependency is still downloaded is refused by the
+  preflight and leaves a ``WaitingChange``; once the download has finished,
+  the member is rechecked.  Any other launch until then, by the user or after
+  a crash, reads the document.  A refusal of that kind has not spent the one
+  drift restart.  A restart that finds its harness gone was overtaken by a
+  stop or a removal and starts nothing; a POLICY_APPLY whose policy the
+  running process already acknowledged (an operator launched it) adopts it.
 """
 
 from __future__ import annotations
@@ -113,11 +120,17 @@ from mobe.core.app.composition.cells.member_rows import (
     _agent_for_id,
     _matching_desired_spec,
 )
-from mobe.core.runtime.harness import REPLACEMENT_OVERTAKEN_CODE
+from mobe.core.runtime.harness import REPLACEMENT_OVERTAKEN, REPLACEMENT_OVERTAKEN_CODE
 from mobe.core.app.composition.cells.own_member.self_starting import (
     SelfStartingMembers,
     _error_code,
 )
+from mobe.core.app.composition.cells.own_member.waiting_change import (
+    DependencyState,
+    WaitingChange,
+    WaitingChanges,
+)
+from mobe.kernel import ipc_errors
 
 
 POLICY_UNAVAILABLE_EVENT = "cell.member_policy_unavailable"
@@ -151,6 +164,8 @@ class _Before:
 
 class OwnMemberEffects(SelfStartingMembers):
     """Own-member effects of ``AppMemberEffectPort`` (mixed into it)."""
+
+    _waiting_changes: WaitingChanges
 
     def own_launch_in_progress(self, actor: str) -> bool:
         """Whether the caller runs inside reconcile's own ``lifecycle.start`` for *actor*."""
@@ -251,12 +266,16 @@ class OwnMemberEffects(SelfStartingMembers):
                 f"{own.harness_id} runs {own.spec.harness}; the document names {spec.harness}; "
                 "switch harnesses with 'mobe agent start --harness'",
             )
+        live = self._own_live(intent, spec, harnesses, own)
+        if live is not None and live[0] == spec.config_digest and (
+            intent.action is MemberEffectAction.ENSURE
+            or spec.policy is not None
+            or (before.known and before.launch is None)
+        ):
+            with self._lock:
+                self._drift_exhausted.pop(restart_key, None)
+            return self._own_adopt(intent, spec, own, policies, live)
         if intent.action is MemberEffectAction.ENSURE:
-            live = self._own_live(intent, spec, harnesses, own)
-            if live is not None and live[0] == spec.config_digest:
-                with self._lock:
-                    self._drift_exhausted.pop(restart_key, None)
-                return self._own_adopt(intent, spec, own, policies, live)
             if live is not None and not armed:
                 return MemberEffectCompletion(
                     fence=intent.fence,
@@ -272,10 +291,11 @@ class OwnMemberEffects(SelfStartingMembers):
         else:
             self._policy_event("info", POLICY_APPLY_STARTED_EVENT, intent, spec, previous=previous)
         completion = self._own_cycle(intent, spec, previous, harnesses, own, policies, before)
+        waits_on = self._waiting_changes.holds(intent.attempt_id)
         with self._lock:
             if completion.reported_digest == spec.config_digest:
                 self._drift_exhausted.pop(restart_key, None)
-            elif intent.action is MemberEffectAction.ENSURE:
+            elif intent.action is MemberEffectAction.ENSURE and not waits_on:
                 self._drift_exhausted[restart_key] = spec.config_digest
         return completion
 
@@ -339,11 +359,13 @@ class OwnMemberEffects(SelfStartingMembers):
         before: _Before,
     ) -> MemberEffectCompletion:
         action = "apply" if intent.action is MemberEffectAction.POLICY_APPLY else "ensure"
-        refusal, replaces = self._own_preflight(harnesses, own)
+        refusal, replaces = self._own_preflight(intent, harnesses, own)
         if refusal is None:
             own = replace(own, replaces=replaces)
         else:
             code, detail = refusal
+            if self._waiting_changes.holds(intent.attempt_id):
+                policies.release(own.key, version=intent.fence.revision)
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec, previous=previous,
                                code=code, detail=detail, rolledBack=False, action=action,
                                restarted=False)
@@ -509,7 +531,7 @@ class OwnMemberEffects(SelfStartingMembers):
         return {} if own.replaces is None else {"replaces": own.replaces}
 
     def _own_preflight(
-        self, harnesses: Any, own: _OwnHarness
+        self, intent: MemberEffectIntent, harnesses: Any, own: _OwnHarness
     ) -> tuple[tuple[str, str] | None, str | None]:
         """Refuse a restart that cannot succeed, before it stops anything.
 
@@ -522,16 +544,42 @@ class OwnMemberEffects(SelfStartingMembers):
 
         session_ref = getattr(own.spec, "session_ref", None)
         check = getattr(self._app, "_require_resumable_session", None)
-        prepare = getattr(harnesses, "prepare_replacement", None)
-        replaces = None
         try:
             if session_ref and callable(check):
                 check(own.spec, session_ref)
-            if callable(prepare):
-                replaces = prepare(own.spec, restart=True)
+            replaces = self._own_replacement(intent, harnesses, own)
         except Exception as error:  # noqa: BLE001 - a refusal stops nothing
             return (_error_code(error), str(error)[:300]), None
-        return None, replaces if isinstance(replaces, str) else None
+        restarts = (
+            intent.previous is not None or intent.action is MemberEffectAction.POLICY_APPLY
+        )
+        if replaces is None and restarts and harnesses.actor.read_harness(own.harness_id) is None:
+            return (REPLACEMENT_OVERTAKEN_CODE, REPLACEMENT_OVERTAKEN), None
+        return None, replaces
+
+    def _own_replacement(
+        self, intent: MemberEffectIntent, harnesses: Any, own: _OwnHarness
+    ) -> str | None:
+        """The credential for replacing what runs, once its dependency is ready.
+
+        A dependency that became ready just after the refusal is asked for once
+        more, because nothing would wait for it any longer.
+        """
+
+        prepare = getattr(harnesses, "prepare_replacement", None)
+        if not callable(prepare):
+            return None
+        change = WaitingChange(own.actor, intent.fence.member, intent.attempt_id, own.spec)
+        for last in (False, True):
+            try:
+                replaces = prepare(own.spec, restart=True)
+                return replaces if isinstance(replaces, str) else None
+            except Exception as error:  # noqa: BLE001 - raised again unless it can be asked again
+                state = self._waiting_changes.note(harnesses, own.harness_id, change)
+                asked_again = _error_code(error) == ipc_errors.HARNESS_START_FAILED and not last
+                if state is not DependencyState.READY or not asked_again:
+                    raise
+        return None
 
     def _own_down(self, own: _OwnHarness, *, keep_intent: bool = False) -> None:
         self._app.lifecycle_down(
