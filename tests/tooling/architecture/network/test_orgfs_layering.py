@@ -27,6 +27,7 @@ def check(root, base, code=0):
 @pytest.fixture
 def tree(tmp_path):
     for name in (PY, WIRE, 'src/mobe/core/edge/services/tailnet/lifecycle/service.py', GO,
+                 'src/mobe/core/domain/a.py', 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py',
                  *(f'sidecar/mobe-tailcat/internal/{p}.go' for p in ['membership/operations', 'serve/serve', 'engine/clients'])):
         file = tmp_path / name
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -36,6 +37,34 @@ def tree(tmp_path):
 def test_live():
     out = check(ROOT, subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip())
     assert all(name in out for name in ['fetch_dm_roster', 'ServeControl', 'dm-roster-read'])
+
+@pytest.mark.parametrize('code', [
+    '# TaIlCaT', 'from mobe.core.edge.services import tailnet as impl',
+    'import mobe.core.edge.services.forwarding.slots as impl', 'app._forwarding_supervisor',
+    'getattr(backend, "controller")', 'bind_peer_slot(app, peer, address)',
+    'rpc.request("status", {})', 'getattr(rpc, "request")("roster-fetch", {})',
+    'getattr(x, "membership_request")("org-roster-open", {})', 'client.membership_request("map-peer", {})',
+    'def use(client: SidecarRpc): client.request("status", {})', 'backend.controller.map_peer(a, b, c)',
+])
+def test_mesh_dependency(tree, code):
+    root, _ = tree
+    file = root / 'src/mobe/core/domain/a.py'
+    file.write_text(code + '\n')
+    base = snapshot(root)
+    file.write_text((code + '\n') * 2)
+    assert 'mesh' in check(root, base, 1)
+    file.write_text('mesh.status(binding)\nhttp.request(config(), {})')
+    check(root, base)
+    (root / 'src/mobe/core/edge/adapters/storage/replicated_spaces/a.py').write_text(code)
+    assert 'mesh' in check(root, base, 1)
+
+def test_mesh_path_and_missing_root(tree):
+    root, base = tree
+    file = root / 'src/mobe/core/domain/a.py'
+    renamed = file.rename(file.with_name('TailCat.py'))
+    assert 'TailCat.py' in check(root, base, 1)
+    renamed.unlink()
+    check(root, base, 2)
 
 def test_network(tree):
     root, base = tree

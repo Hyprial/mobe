@@ -24,10 +24,38 @@ PORTS = {name: op for op, names in {
 OPS = set(PORTS.values()) | {'dm-roster-description', 'org-admission-description'}
 LOCAL_ROSTER = {'org-roster-evidence', 'org-roster-seal', 'org-roster-open'}
 
+UPPER = (f'{PY}/core/domain/', f'{PY}/core/edge/adapters/storage/replicated_spaces/')
+CONCRETE = re.compile(r'(?:^|\.)(?:edge\.services\.(?:forwarding|tailnet)|edge\.adapters\.transport\.network)(?:\.|$)')
+DIRECT = set('''ForwardingSidecarController ForwardingSidecarSupervisor ForwardingController SidecarRpc
+controller _controller _forwarding_supervisor _start_forwarding_supervisor membership_request _start_membership
+SlotAssignments bind_peer_slot unbind_peer_slot reconcile_slot_bindings slot_store_for_app slot_locators
+slot_endpoint slot_endpoints slot_locator slot_socket_path slot_socket_paths slot_specs map_peer unmap_peer'''.split())
+
+def mesh_site(node, receivers):
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        prefix = (node.module or '') + '.' if isinstance(node, ast.ImportFrom) else ''
+        if any(CONCRETE.search(prefix + item.name) or item.name in DIRECT for item in node.names):
+            return 'import'
+    if isinstance(node, ast.Name) and node.id in DIRECT and isinstance(node.ctx, ast.Load):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner, name = node.value, node.attr
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) >= 2:
+        owner, key = node.args[:2]
+        name = key.value if isinstance(key, ast.Constant) else None
+    else:
+        return None
+    if name in DIRECT:
+        return name
+    if name in {'request', '_send', 'slots'} and ast.unparse(owner).split('.')[-1] in receivers | {'sidecar', 'supervisor', 'forwarding'}:
+        return name
+
 def sources(root, sha):
     def git(*args, data=None):
         return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=root, input=data)
     def wanted(path):
+        if path.startswith(UPPER) and path.endswith(('.json', '.yaml', '.yml', '.sql', '.js', '.html', '.md', '.txt')):
+            return True
         return path.endswith('.py') if path.startswith(PY + '/') else path.endswith('.go') and not path.endswith('_test.go')
     if sha is not None:
         if not re.fullmatch('[0-9a-f]{40}', sha) or git('cat-file', '-t', sha) != b'commit\n':
@@ -61,7 +89,9 @@ def sources(root, sha):
                 if wanted(rel := path.relative_to(root).as_posix()):
                     yield rel, path.read_text(encoding='utf-8')
 
-def python_sites(node, add, scope, receivers, forwarding):
+def python_sites(node, add, scope, receivers, forwarding, upper, call=None):
+    if upper and (purpose := mesh_site(node, receivers)):
+        add(scope, 'mesh', purpose, ast.unparse(call or node))
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         scope += '.' + node.name
         receivers = receivers.copy()
@@ -92,12 +122,14 @@ def python_sites(node, add, scope, receivers, forwarding):
         if isinstance(node, ast.If) and not (ast.unparse(node.test) == 'roster' and '_admission_source' in ast.unparse(node)):
             position += '/test' if child is node.test else ('/if:' if child in node.body else '/else:') + ast.unparse(node.test)
         if not (isinstance(node, ast.Subscript) and child is node.slice and isinstance(child, ast.Constant)):
-            python_sites(child, add, position, receivers, forwarding)
+            parent = node if isinstance(node, ast.Call) and child is node.func else None
+            python_sites(child, add, position, receivers, forwarding, upper, parent)
 
 def scan(files):
     required = {f'{PY}/core/edge/services/forwarding/membership/wire.py', f'{PY}/core/edge/services/tailnet/lifecycle/service.py',
                 *(f'{GO}/internal/{p}.go' for p in ['membership/runtime', 'membership/operations', 'serve/serve', 'engine/clients'])}
-    if required - files.keys() or not any(p.startswith(PY + '/core/app/') for p in files):
+    if required - files.keys() or any(not any(p.startswith(root) and p.endswith('.py') for p in files)
+                                      for root in (*UPPER, f'{PY}/core/app/')):
         raise ValueError('missing scan sources')
     rows = Counter()
     go = {p: text for p, text in files.items() if p.endswith('.go')}
@@ -124,7 +156,16 @@ def scan(files):
                 direction = 'callback' if op.endswith(('-read', '-description', '<callback>')) else 'request'
                 rows[path, scope, op, direction, purpose, site] += 1
         if path not in go:
-            python_sites(ast.parse(text, path), add, '<module>', {'rpc', '_rpc'}, path.startswith(f'{PY}/core/edge/services/forwarding/'))
+            upper = path.startswith(UPPER)
+            if upper:
+                if 'tailcat' in path.lower():
+                    add('<module>', 'mesh', 'path', path)
+                for line in text.splitlines():
+                    for _ in range(line.lower().count('tailcat')):
+                        add('<module>', 'mesh', 'text', line.strip())
+            if path.endswith('.py'):
+                python_sites(ast.parse(text, path), add, '<module>', {'rpc', '_rpc'},
+                             path.startswith(f'{PY}/core/edge/services/forwarding/'), upper)
         else:
             if not isinstance(manifest[path], list):
                 raise ValueError(path)
