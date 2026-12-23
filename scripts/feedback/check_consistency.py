@@ -169,21 +169,52 @@ def summary(data):
 
 
 
-def audit(api, phase_api, *, gate=False):
-    records = list(api.records())
-    issues = api.mobe_issues()
-    board = api.board_items()
-    data = build(records, issues, board, {})
-    from .phase3 import AUDIT_CATEGORIES, audit as phase_audit
+def audit(api, phase_api, *, gate=False, started_at=None):
+    from . import phase3
 
-    findings = phase_audit(phase_api)
-    if set(findings) != set(AUDIT_CATEGORIES):
-        raise s.Failure(FailureCode.FEEDBACK_AUDIT_SCHEMA_ERROR)
-    data["counts"].update({name: len(items) for name, items in findings.items()})
-    text = summary(data)
-    print(text)
-    s.write_step_summary(text)
-    if gate:
-        baseline = json.loads(Path(__file__).with_name("baseline.json").read_text(encoding="utf-8"))
-        if regressions(data, baseline):
+    repaired = False
+    while True:
+        records = list(api.records())
+        issues = api.mobe_issues()
+        board = api.board_items()
+        data = build(records, issues, board, {})
+        findings = phase3.audit(phase_api)
+        if set(findings) != set(phase3.AUDIT_CATEGORIES):
+            raise s.Failure(FailureCode.FEEDBACK_AUDIT_SCHEMA_ERROR)
+        data["counts"].update({name: len(items) for name, items in findings.items()})
+        text = summary(data)
+        print(text)
+        s.write_step_summary(text)
+        baseline = json.loads(Path(__file__).with_name("baseline.json").read_text(encoding="utf-8")) if gate else {}
+        failures = regressions(data, baseline) if gate else []
+        labels = findings["9_dev_status_mismatches"]
+        only_changed_status = (
+            failures and all(item.startswith("9_dev_status_mismatches:") for item in failures)
+            and not any(
+                count and name != "9_dev_status_mismatches" and name.startswith(STRICT_PREFIXES)
+                and name not in PHASE3_INFORMATIONAL
+                for name, count in data["counts"].items()
+            )
+        )
+        if labels and started_at is not None and (not gate or (
+            not repaired and only_changed_status and len(labels) <= 5
+        )):
+            changed = phase3.dev_status_changes_during_run(
+                phase_api, [int(label) for label in labels], started_at
+            )
+            if not gate:
+                if changed:
+                    print("Development status changed during run: " + " ".join(map(str, changed)))
+                return
+            if len(changed) == len(labels):
+                print(
+                    "Development status changed during run; targeted reconciliation: "
+                    + " ".join(map(str, changed)), flush=True,
+                )
+                for number in changed:
+                    phase3.issue_change(phase_api, number, check=False)
+                repaired = True
+                continue
+        if failures:
             raise s.Failure(FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        return

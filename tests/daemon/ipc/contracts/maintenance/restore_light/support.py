@@ -38,6 +38,7 @@ from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
 from mobe.identity import AuthProfile
 from mobe.kernel import connect_local_ipc, daemon_request_once
 from tests.support.actor_hosts import new_actor_host
+from tests.support.application_port.daemon import FakeDaemonPort
 from tests.support.runtime._tmp import mobe_test_tmp_root
 from tests.support.runtime.environment import home_with_node_id
 
@@ -160,7 +161,7 @@ class BlockedRestore:
         self.finished.set()
 
 
-class MinimalRestoreRouter(_IpcDispatchMixin):
+class MinimalRestoreRouter(_IpcDispatchMixin, FakeDaemonPort):
     """Minimal router stand-in without business services for early-dispatch checks."""
 
     def __init__(self, *, restoring: bool = True, epoch: str = "epoch-min") -> None:
@@ -178,6 +179,9 @@ class MinimalRestoreRouter(_IpcDispatchMixin):
             self._restore_done.set()
         self._readiness_first_round = threading.Event()
         self.stops: list[str] = []
+
+    def is_restore_complete(self) -> bool:
+        return self._restore_done.is_set()
 
     def _storage_health_status(self) -> dict[str, Any]:
         return {

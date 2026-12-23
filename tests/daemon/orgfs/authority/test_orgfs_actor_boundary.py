@@ -139,11 +139,16 @@ def test_one_blob_authority_serializes_cross_space_reference_lifecycle(tmp_path)
             ("space-b", digest, "replica"),
         )
 
-        blobs.release("space-a", digest)
-        assert not blobs.delete_if_unreferenced(digest)
+        blobs.queue_reclaims("space-a", (digest,))
+        processed, receipt = blobs.try_reclaim((digest,), (), time.monotonic() + 1)
+        assert processed == 1 and blobs.reclaim_finished(receipt, 1)
         assert blobs.get("space-b", digest) == payload
-        blobs.release("space-b", digest)
-        assert blobs.delete_if_unreferenced(digest)
+        assert blobs.reclaim_candidates() == ()
+        blobs.queue_reclaims("space-b", (digest,))
+        processed, receipt = blobs.try_reclaim((digest,), (), time.monotonic() + 1)
+        assert processed == 1 and blobs.reclaim_finished(receipt, 1)
+        assert not blobs.contains(digest)
+        assert blobs.reclaim_candidates() == ()
     finally:
         blobs.close()
 

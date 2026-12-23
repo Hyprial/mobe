@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import functools
 
@@ -362,7 +363,9 @@ class FacadeEffects:
             waiter.wait(60.0)
 
 
-    def detach_space(self, space_id: str, timeout: float = 5.0) -> bool:
+    def detach_space(
+        self, space_id: str, timeout: float = 5.0, *, before_drop: Callable[[], None] | None = None,
+    ) -> bool:
         """Fence one space, drain its command loop and effects, and drop its facade state."""
 
         deadline = time.monotonic() + timeout
@@ -406,6 +409,8 @@ class FacadeEffects:
         else:
             return False
         with self._space_lock(space_id):
+            if before_drop is not None:
+                before_drop()
             with self._lock:
                 space = self._spaces.pop(space_id, None)
                 if space is not None:

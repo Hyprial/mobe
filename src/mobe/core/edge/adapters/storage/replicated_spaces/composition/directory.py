@@ -741,22 +741,12 @@ class RuntimeDirectory:
     def _announcement_spaces(self) -> tuple[dict[str, object], ...]:
         with self._resource_lock:
             bound = frozenset(self._meshes)
-        spaces: list[dict[str, object]] = []
-        for info in sorted(self.facade.spaces(), key=lambda item: item.space_id):
-            if info.space_id not in bound:
-                continue
-            mode = next(
-                (
-                    member.mode
-                    for member in self.facade.members(info.space_id)
-                    if member.user == self.author
-                ),
-                None,
-            )
-            if mode is None:
-                continue
-            spaces.append({"spaceId": info.space_id, "roles": ["member"], "mode": mode})
-        return tuple(spaces)
+        members = self.facade._local_member_modes(self.author)
+        return tuple(
+            {"spaceId": info.space_id, "roles": ["member"], "mode": mode}
+            for info, mode in sorted(members, key=lambda pair: pair[0].space_id)
+            if info.space_id in bound
+        )
 
     def _on_announce(self, sample: TransportSample) -> None:
         self._process_announce(sample)

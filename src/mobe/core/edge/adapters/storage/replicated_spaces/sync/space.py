@@ -171,6 +171,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         *,
         announcement_source: AnnouncementSource | None = None,
         holder_discovery: HolderDiscovery | None = None,
+        retry_blob_reclaims: Callable[[], None] | None = None,
         asks_by_itself: bool = True,
         stop: Callable[[], bool] | None = None,
     ) -> None:
@@ -206,7 +207,9 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._priority: list[str] = []
         self._known_peers: dict[str, None] = {}
         self._dependency_retries: dict[str, int] = {}
+        self._temporary_blob_lock = Lock()
         self._temporary_blobs: dict[str, float] = {}
+        self._retry_blob_reclaims = retry_blob_reclaims
         self._worker_futures: set[Future[object]] = set()
         self._worker_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix=f"orgfs3-sync-{space_id[:12]}"
