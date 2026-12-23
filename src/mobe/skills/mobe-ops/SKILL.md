@@ -170,9 +170,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   成员表只由边车维护；Directory 是发布副本，不是准入来源。一次性离线迁移遇到
   `MIGRATION_AUTHORITY_MISSING` 时补齐明确的 owner 设备 pin，禁止任意选择设备（0.5.5.1.1）：
   先 `mobe org migration-status --json` 看每个 org space 的 pin/回执/accepted-rejected-dropped/
-  lastError 与 skipReason；再 `mobe org pin-authority <spaceId> --device <deviceId> --yes`
-  （离线可用，daemon 停或不停都行；只写 settings.json 的 pin；边车成员表已存在时拒绝
-  `MEMBERSHIP_ALREADY_INITIALIZED`，此时用 `org repin`）；然后重启 daemon，authority 设备先起。
+  lastError、skipReason 与检查失败的 `skippedSpaces`；查询在 daemon 运行或停止时均为只读。
+  停止 daemon 后再运行 `mobe org pin-authority <spaceId> --device <deviceId> --yes`，
+  确认期间持有 daemon 状态锁，`daemon.lock` 缺失时由锁机制创建。确认后写入 settings.json 的 pin。
+  边车成员表已存在时拒绝 `MEMBERSHIP_ALREADY_INITIALIZED`，此时用 `org repin`。设置完成后启动 daemon，authority 设备先起。
   成员节点同样要先 pin（authority 是本机事实，远端 owner 行哪怕只有一行也不自动选用）。
   0.5.5.1 留下的 `pending` 回执每次启动都按当前本地文件重算并改写（旧请求在
   `diagnostics.supersededParams`），该跳过的空间回执改为 `skipped`；只有 `complete` 回执是权威的。

@@ -24,12 +24,8 @@ def left_orgs_path(home: Path) -> Path:
 def read_left_orgs(home: Path) -> list[str]:
     """The orgs this node has left; an absent or corrupt file means none."""
     try:
-        raw = left_orgs_path(home).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    try:
-        value = json.loads(raw)
-    except ValueError:
+        value = json.loads(left_orgs_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return []
     if not isinstance(value, list):
         return []

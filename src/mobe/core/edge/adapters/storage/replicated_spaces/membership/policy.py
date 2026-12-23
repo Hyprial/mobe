@@ -43,7 +43,7 @@ from typing import Any, Mapping
 
 from pycrdt import Doc, Map
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import AdmissionView
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import DocKind
 from mobe.core.runtime.ports import PathRules, SpaceProtectedDocument, SpaceProtectedSection
@@ -106,6 +106,14 @@ def read_space(doc: Doc) -> dict[str, Any]:
     """The meta document's ``space`` root."""
 
     return dict(doc.get(SPACE_ROOT, type=Map).to_py() or {})
+
+
+def read_space_info(space_id: str, doc: Doc) -> SpaceInfo | None:
+    raw = read_space(doc)
+    owner = raw.get("owner")
+    if not isinstance(owner, str) or not owner:
+        return None
+    return SpaceInfo(space_id, str(raw.get("name", space_id)), owner, str(raw.get("createdAt", "")))
 
 
 def read_member_rows(doc: Doc) -> dict[str, MemberRow]:

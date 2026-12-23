@@ -43,6 +43,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     put_member,
     read_member_rows,
     read_space,
+    read_space_info,
     readded_at,
     vector_covers,
     write_space,
@@ -226,10 +227,14 @@ class StateSpaces:
             raise OrgFsError("invalid-argument", {"message": "not a text document"})
         store = registry.store
         update = store.preview_content(item.doc_id) if isinstance(store, FileStateStore) else store.load(item.doc_id)
+        return self._read_preview_content(info.space_id, path, item, update)
+
+    @staticmethod
+    def _read_preview_content(space_id: str, path: str, item: _Node, update: bytes | None) -> str:
         content = _ContentDocument(update=update)
         frontier = item.required_content_frontier
         if frontier is not None and not vector_covers(content.doc.get_state(), frontier):
-            raise OrgFsError(ORGFS_CONTENT_PENDING, {"spaceId": info.space_id, "node": path})
+            raise OrgFsError(ORGFS_CONTENT_PENDING, {"spaceId": space_id, "node": path})
         return content.value()
 
     def _write_new_space(self, space_id: str, name: str, registry: DocRegistry, preserve_saved: bool) -> SpaceInfo:
@@ -626,9 +631,8 @@ class StateSpaces:
                     "unavailable",
                     {"spaceId": space_id, "reason": "invalid-admission-record", "message": "cannot decode the local admission record"},
                 ) from error
-            raw = read_space(registry.meta)
-            owner = raw.get("owner")
-            if not isinstance(owner, str) or not owner:
+            info = read_space_info(space_id, registry.meta)
+            if info is None:
                 if registry.tree.row("root") is not None or (
                     isinstance(store, FileStateStore) and (store.has_tree_payload() or store.has_document_payload())
                 ):
@@ -637,12 +641,6 @@ class StateSpaces:
                         "message": "local data was kept. Restore the metadata or join from an online holder",
                     })
                 raise OrgFsError("unknown-space", {"spaceId": space_id})
-            info = SpaceInfo(
-                space_id,
-                str(raw.get("name", space_id)),
-                owner,
-                str(raw.get("createdAt", "")),
-            )
             space = self._new_space(info, registry)
             with self._lock:
                 self._registries[space_id] = registry

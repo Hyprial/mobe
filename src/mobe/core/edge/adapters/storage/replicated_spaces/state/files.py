@@ -169,6 +169,8 @@ class FileStateStore:
         self._logger = logger
         self._scans = _ScanCache()
         self._catalog_preview: dict[str, bytes | None] | None = None
+        self._complete_preview = False
+        self._catalog_redo: Batch | None = None
         self._closed = False
         self._broken: str | None = None
 
@@ -204,7 +206,9 @@ class FileStateStore:
     @classmethod
     def open_catalog_preview(
         cls, path: Path, *, logger: _Logger | None = None, require_docs: bool = False,
+        require_complete: bool = False,
     ) -> FileStateStore:
+        store = cls._open_preview(path, logger)
         docs = path / DOCS_DIR
         try:
             docs_mode = docs.lstat().st_mode
@@ -214,9 +218,11 @@ class FileStateStore:
         else:
             if not stat.S_ISDIR(docs_mode):
                 raise unsupported(path.name, "invalid-directory")
-        store = cls._open_preview(path, logger)
         store._check_preview_file(path / _ADMISSION_FILE)
-        store._catalog_preview = store._preview_catalog()
+        batch = store._preview_batch(require_complete)
+        store._complete_preview = require_complete
+        store._catalog_redo = batch if require_complete else None
+        store._catalog_preview = store._preview_catalog(batch, require_complete=require_complete)
         return store
 
     @classmethod
@@ -250,7 +256,7 @@ class FileStateStore:
         """Read durable metadata and its redo without opening the tree or content."""
         store = cls._open_preview(path, refusal=refusal)
         try:
-            return store._preview_document("meta")
+            return store._preview_document("meta", store._preview_batch(False))
         finally:
             store.close()
 
@@ -272,16 +278,14 @@ class FileStateStore:
         finally:
             store.close()
 
-    def _preview_document(self, doc_id: str) -> bytes | None:
-        pending = self._read_pending()
-        batch = pending[1] if pending is not None else None
+    def _preview_document(self, doc_id: str, batch: Batch | None, *, require_complete: bool = False) -> bytes | None:
         for file in document_paths(self._dir, doc_id):
             self._check_preview_file(file)
         if batch is not None:
             validate_batch(batch)
             if doc_id in batch.deletes:
                 return None
-        update = self.load(doc_id, repair_tail=False)
+        update = self.load(doc_id, repair_tail=False, require_complete=require_complete)
         extra = [data for key, data in batch.appends if key == doc_id] if batch is not None else []
         return merge(extra if update is None else [update, *extra])
 
@@ -289,24 +293,33 @@ class FileStateStore:
         """Project one content document, including durable redo, on a preview store."""
         if self._catalog_preview is None:
             raise RuntimeError("content preview requires a read-only store")
-        return self._preview_document(doc_id)
+        batch = self._catalog_redo if self._complete_preview else self._preview_batch(False)
+        return self._preview_document(doc_id, batch, require_complete=self._complete_preview)
 
-    def _preview_catalog(self) -> dict[str, bytes | None]:
+    def _preview_batch(self, require_complete: bool) -> Batch | None:
         pending = self._read_pending()
+        if pending is None:
+            return None
+        if pending[1] is None and require_complete:
+            raise self._corrupt(self._dir / PENDING_FILE, CorruptStateFile("incomplete redo record"))
+        return pending[1]
+
+    def _preview_catalog(self, batch: Batch | None, *, require_complete: bool) -> dict[str, bytes | None]:
         appends: dict[str, list[bytes]] = {doc_id: [] for doc_id in DIRECTORY_DOC_IDS}
-        if pending is not None and pending[1] is not None:
-            batch = pending[1]
+        if batch is not None:
             validate_batch(batch)
             for doc_id, update in batch.appends:
-                appends.setdefault(doc_id, []).append(update)
-            for doc_id in batch.deletes:
-                for file in document_paths(self._dir, doc_id):
-                    self._check_preview_file(file)
+                if not require_complete or doc_id in appends:
+                    appends.setdefault(doc_id, []).append(update)
+            if not require_complete:
+                for doc_id in batch.deletes:
+                    for file in document_paths(self._dir, doc_id):
+                        self._check_preview_file(file)
         catalog = {}
         for doc_id, extra in appends.items():
             for file in document_paths(self._dir, doc_id):
                 self._check_preview_file(file)
-            update = self.load(doc_id, repair_tail=False)
+            update = self.load(doc_id, repair_tail=False, require_complete=require_complete)
             merged = merge(extra if update is None else [update, *extra])
             if doc_id in DIRECTORY_DOC_IDS:
                 catalog[doc_id] = merged

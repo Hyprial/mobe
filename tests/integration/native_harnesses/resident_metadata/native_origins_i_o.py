@@ -411,4 +411,5 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/org/network/device_key/__init__.py": ("resident", ("new-module: service grant S1 device encryption key reader",)),
     "daemon/impl/org/network/device_key/pair.py": ("resident", ("new-module: service grant S1 published encryption key pair",)),
     "daemon/impl/org/network/device_key/cache.py": ("resident", ("new-module: service grant S1 cached published encryption key",)),
+    "daemon/impl/orgfs/membership_preview/__init__.py": ("resident", ("new-module: offline membership catalog inspection (#2346)",)),
 }

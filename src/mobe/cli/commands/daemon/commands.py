@@ -200,13 +200,14 @@ def _acquire_daemon_fence(
         wait_for_state_ownership,
     )
 
+    busy_message = "Daemon state ownership is held by a running or starting daemon or an offline maintenance command."
     pause = sleep or time.sleep
     if yield_identity is None:
         try:
             return DaemonStateOwnershipFence.acquire(state_dir, timeout=timeout)
         except DaemonOwnershipBusy as error:
             if not wait_while_healthy:
-                raise services.CliError(error.code, str(error)) from error
+                raise services.CliError(error.code, busy_message) from error
         nap = pause
     else:
         def nap(seconds: float) -> None:
@@ -220,7 +221,7 @@ def _acquire_daemon_fence(
             except DaemonOwnershipBusy as error:
                 if time.monotonic() >= deadline:
                     if not wait_while_healthy:
-                        raise services.CliError(error.code, str(error)) from error
+                        raise services.CliError(error.code, busy_message) from error
                     break
             nap(0.1)
 
@@ -246,7 +247,7 @@ def _acquire_daemon_fence(
             log=report,
         )
     except DaemonOwnershipBusy as error:
-        raise services.CliError(error.code, str(error)) from error
+        raise services.CliError(error.code, busy_message) from error
 
 
 def _report_lock_wait(event: dict[str, object], *, json_output: bool) -> None:
