@@ -20,13 +20,19 @@ import sys
 import threading
 import time
 import inspect
+from types import SimpleNamespace
 import pytest
 from mobe.core.engine import ActorState, AdmissionResult
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
-from mobe.kernel import ActorSpec, HarnessLaunchSpec, LifecycleMutationRequest
+from mobe.kernel import (
+    ActorSpec,
+    HarnessLaunchSpec,
+    LifecycleMutationRequest,
+)
 from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessProjection, HarnessRuntimeActor, HarnessRuntimeClosed, HarnessRuntimeFacade, ProcessIdentity, ProcessIoPort
+from mobe.core.app.composition.harness_ports import CorrelatedDomainEvents, HarnessPortClient
 from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessCallIoCompleted, HarnessesStopped, HarnessLaunchProjection
@@ -92,6 +98,22 @@ def test_managed_harness_runtime_forwards_an_optional_host(actor_host) -> None:
         assert managed._actor._host is actor_host
     finally:
         assert managed._actor.close_runtime(2.0)
+
+
+def test_real_harness_port_stop_does_not_cleanup_closed_registry(actor_host) -> None:
+    events = CorrelatedDomainEvents()
+    actor = HarnessRuntimeActor(
+        _Launcher(),
+        actor_host=actor_host,
+        event_sink=events,
+        orphan_processes_factory=OrphanProcessAuthority,
+        process_owner_factory=own_process,
+    )
+    port = HarnessPortClient(actor, events, actor_host=actor_host)
+
+    port.stop(timeout=2.0)
+
+    assert port.drain_complete is True
 
 
 def test_missing_cwd_lifecycle_fails_fast_with_code_and_path(tmp_path) -> None:
@@ -732,7 +754,7 @@ def test_stop_deadline_fails_pending_caller_and_reports_incomplete_drain() -> No
     )
 
 
-def test_failed_process_stop_is_retained_for_later_full_drain() -> None:
+def test_failed_process_stop_retries_until_full_drain() -> None:
     _assert_retry_stop_drains()
 
 
@@ -795,9 +817,9 @@ def _assert_retry_stop_drains(monkeypatch: pytest.MonkeyPatch | None = None) -> 
 
     try:
         supervisor.stop(timeout=timeout)
-        assert supervisor.drain_complete is False
-        assert launcher.process.stops == 1
-        assert actor._handle is not None
+        assert supervisor.drain_complete is True
+        assert launcher.process.stops == 2
+        assert actor._handle is None
         assert actor._failed_events == []
         assert [entry for entry in logs if entry[1] == "harness.stop_failed"] == [
             (
@@ -808,15 +830,8 @@ def _assert_retry_stop_drains(monkeypatch: pytest.MonkeyPatch | None = None) -> 
         ]
         if monkeypatch is not None:
             assert first_processed.wait(WAIT_TIMEOUT_SECONDS)
-            assert not release_first.is_set()
-
-        supervisor.stop(timeout=timeout)
-        if monkeypatch is not None:
             assert not hold_expired.is_set()
             assert retry_custody == [2]
-        assert supervisor.drain_complete is True
-        assert launcher.process.stops == 2
-        assert actor._handle is None
     finally:
         release_first.set()
         if actor._handle is not None:
@@ -850,3 +865,119 @@ def test_reverse_mutations_cover_receipt_stop_and_immutable_session_ref() -> Non
     assert "session ref dynamically reads process" in _safety_contract_errors(
         handoff, stop, session_refs + "\nprocess.session_ref"
     )
+
+
+@pytest.mark.parametrize("facade_kind", ["runtime", "composition"])
+def test_stop_retries_until_a_transient_member_drain_completes(
+    facade_kind: str,
+) -> None:
+    responses = iter((False, True))
+    calls: list[float] = []
+
+    if facade_kind == "runtime":
+        facade = object.__new__(HarnessRuntimeFacade)
+        facade._pending_lock = threading.Lock()
+        facade._pending = {}
+        facade._reply_timeout = 5.0
+        facade._actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        request_name = "_request"
+    else:
+        facade = object.__new__(HarnessPortClient)
+        facade._orphan_collection = None
+        facade.drain_complete = True
+        facade.actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        request_name = "call"
+
+    def request(*_args: object, timeout: float) -> HarnessesStopped:
+        calls.append(timeout)
+        return HarnessesStopped("stop", 1, 1, ("worker",), next(responses))
+
+    setattr(facade, request_name, request)
+    facade.stop(timeout=5.0)
+
+    assert len(calls) == 2
+    assert facade.drain_complete is True if facade_kind == "composition" else facade._last_drain_complete is True
+
+
+@pytest.mark.parametrize("facade_kind", ["runtime", "composition"])
+def test_stop_uses_the_whole_deadline_when_a_member_never_drains(
+    facade_kind: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    calls: list[float] = []
+
+    if facade_kind == "runtime":
+        import mobe.core.runtime.harness.actor.facade as module
+
+        facade = object.__new__(HarnessRuntimeFacade)
+        facade._pending_lock = threading.Lock()
+        facade._pending = {}
+        facade._reply_timeout = 5.0
+        facade._actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        request_name = "_request"
+    else:
+        import mobe.core.app.composition.harness_ports as module
+
+        facade = object.__new__(HarnessPortClient)
+        facade._orphan_collection = None
+        facade.drain_complete = True
+        facade.actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        request_name = "call"
+
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+
+    def request(*_args: object, timeout: float) -> HarnessesStopped:
+        calls.append(timeout)
+        clock[0] += 1.0
+        return HarnessesStopped("stop", 1, 1, ("worker",), False)
+
+    setattr(facade, request_name, request)
+    facade.stop(timeout=5.0)
+
+    assert len(calls) == 5
+    assert clock[0] == 5.0
+    assert facade.drain_complete is False if facade_kind == "composition" else facade._last_drain_complete is False
+
+
+@pytest.mark.parametrize("facade_kind", ["runtime", "composition"])
+def test_stop_pauses_between_immediate_failed_attempts(
+    facade_kind: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    calls: list[float] = []
+    sleeps: list[float] = []
+
+    if facade_kind == "runtime":
+        import mobe.core.runtime.harness.actor.facade as module
+
+        facade = object.__new__(HarnessRuntimeFacade)
+        facade._pending_lock = threading.Lock()
+        facade._pending = {}
+        facade._reply_timeout = 5.0
+        facade._actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        request_name = "_request"
+    else:
+        import mobe.core.app.composition.harness_ports as module
+
+        facade = object.__new__(HarnessPortClient)
+        facade._orphan_collection = None
+        facade.drain_complete = True
+        facade.actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        request_name = "call"
+
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        module.time,
+        "sleep",
+        lambda duration: (sleeps.append(duration), clock.__setitem__(0, clock[0] + duration)),
+    )
+
+    def request(*_args: object, timeout: float) -> HarnessesStopped:
+        calls.append(timeout)
+        return HarnessesStopped("stop", 1, 1, ("worker",), False)
+
+    setattr(facade, request_name, request)
+    facade.stop(timeout=0.05)
+
+    assert len(calls) == 5
+    assert sleeps == [0.01] * 5

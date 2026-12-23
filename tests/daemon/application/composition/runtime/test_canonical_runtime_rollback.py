@@ -18,6 +18,7 @@ import pytest
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.core.app import application as application_module
 from mobe.core.app.application.actors.agents_admin.adapters import _AdapterAdminMixin
+from mobe.core.app.shutdown.steps import ShutdownCloseSteps, close_result
 from tests.daemon.startup.test_startup_event_reconciliation import _native_application_source
 
 
@@ -83,6 +84,35 @@ class Owner:
         return None
 
 
+class FailureOwner(Owner):
+    def __init__(self, name: str, events: list[str], operation: str) -> None:
+        super().__init__(name, events)
+        self.operation = operation
+
+    def _fail(self, operation: str) -> None:
+        self.events.append(f"{self.name}.{operation}")
+        if self.operation == operation:
+            raise RuntimeError(f"synthetic {self.name} {operation} failure")
+
+    def seal(self) -> None:
+        self._fail("seal")
+
+    def close_registrations(self) -> None:
+        self._fail("close_registrations")
+
+    def shutdown(self, *_args: object, **_kwargs: object) -> bool:
+        self._fail("shutdown")
+        return True
+
+    def drain(self, *_args: object, **_kwargs: object) -> bool:
+        self._fail("drain")
+        return True
+
+    def close(self, *_args: object, **_kwargs: object) -> bool:
+        self._fail("close")
+        return True
+
+
 class Runtime(Owner):
     def __init__(self, events: list[str], stop_results: tuple[object, ...]) -> None:
         super().__init__("runtime", events)
@@ -104,7 +134,7 @@ class Runtime(Owner):
 
 
 class Harnesses(Owner):
-    def __init__(self, events: list[str], drain_results: tuple[bool, ...]) -> None:
+    def __init__(self, events: list[str], drain_results: tuple[bool | None, ...]) -> None:
         super().__init__("harnesses", events)
         self.drain_results = list(drain_results)
         self.drain_complete = True
@@ -114,6 +144,10 @@ class Harnesses(Owner):
         self.stop_count += 1
         self.events.append(f"harnesses.stop.{self.stop_count}")
         self.drain_complete = self.drain_results.pop(0) if self.drain_results else True
+
+    def cleanup_member_processes(self, _timeout: float) -> bool:
+        self.events.append("harnesses.cleanup-member-processes")
+        return True
 
 
 class Wakes(Owner):
@@ -158,11 +192,12 @@ class Scenario:
         source: str,
         *,
         runtime_stop: tuple[object, ...] = (None,),
-        harness_drains: tuple[bool, ...] = (True,),
+        harness_drains: tuple[bool | None, ...] = (True,),
         wake_closes: tuple[bool, ...] = (True,),
     ) -> None:
         self.source = source
         self.events: list[str] = []
+        self.traces: list[tuple[tuple[object, ...], dict[str, object]]] = []
         self.runtime = Runtime(self.events, runtime_stop)
         self.harnesses = Harnesses(self.events, harness_drains)
         self.wakes = Wakes(self.events, wake_closes)
@@ -239,14 +274,26 @@ class Scenario:
             "_quota_watchdog", "_inbox_watchdog", "_duplicate_watch", "_actor_token",
         ):
             setattr(self.app, name, None)
+        self.app._harnesses = self.harnesses
+        self.app._member_terminal_supervisor = None
+        self.app._member_terminal_connector = None
+        self.app._fetch_receipt_publisher = None
+        self.app._forwarding_supervisor = None
+        self.app._forwarding_discovery = None
+        self.app._lock_stream = None
+        self.app._home_guard = None
+        self.app._actor_hosts = None
+        self.app._transport = self.owners["transport"]
         for name in (
-            "_arm_shutdown_stall_dump_if_owned", "_log_trace", "_join_restore_thread",
+            "_arm_shutdown_stall_dump_if_owned", "_join_restore_thread",
             "_close_ipc_clients", "_flush_agent_activity", "_close_home_lease",
             "_stop_grant_recheck",
         ):
             setattr(self.app, name, lambda *_args, **_kwargs: None)
+        self.app._log_trace = lambda *args, **kwargs: self.traces.append((args, kwargs))
         harness_close, _ = _method(self.source, "_close_harnesses_before_agent_domains")
-        self.app._close_harnesses_before_agent_domains = lambda: harness_close(self.app)
+        self.app._close_harnesses_before_agent_domains = lambda **kwargs: harness_close(self.app, **kwargs)
+        self.close_final = lambda: close_method(self.app, final=True)
         self.app._provider_auth = None
         self.app._agent_session_domains = None
 
@@ -305,6 +352,21 @@ def test_runtime_false_and_exception_retain_all_owners_for_retry() -> None:
         assert scenario.events.count("transport.close") == 1
 
 
+def test_close_accepts_optional_drain_results_and_closes_later_owners() -> None:
+    scenario = Scenario(_candidate_source(), runtime_stop=(None,), harness_drains=(None,))
+    with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
+        scenario.exercise()
+    scenario.prepare_close()
+
+    scenario.close()
+
+    assert scenario.app._runtime is None
+    assert scenario.app._harnesses is None
+    assert "wakes.close.1" in scenario.events
+    assert "complete.close" in scenario.events
+    assert "transport.close" in scenario.events
+
+
 def test_harness_incomplete_retains_wake_and_transport_until_retry() -> None:
     scenario = Scenario(_candidate_source(), harness_drains=(False, True))
     with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
@@ -322,6 +384,109 @@ def test_harness_incomplete_retains_wake_and_transport_until_retry() -> None:
     assert scenario.events.count("directory.close") == 1
     assert scenario.events.count("inbox.shutdown") == 1
     assert scenario.events.count("transport.close") == 1
+
+
+def test_promoted_close_retries_the_failed_step_and_skips_completed_steps() -> None:
+    scenario = Scenario(_candidate_source(), harness_drains=(False,))
+    with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
+        scenario.exercise()
+    scenario.prepare_close()
+    scenario.app._shutdown_completed_steps = set()
+    scenario.app._autoupdate = Owner("autoupdate", scenario.events)
+    scenario.app._remote_workflow = FailureOwner("remote-workflow", scenario.events, "shutdown")
+
+    with pytest.raises(RuntimeError, match="remote workflow handlers did not drain"):
+        scenario.close()
+    assert "harnesses.cleanup-member-processes" not in scenario.events
+
+    errors = scenario.close_final()
+
+    assert any("remote workflow handlers did not drain" in str(error) for error in errors)
+    assert scenario.events.count("autoupdate.stop") == 1
+    assert scenario.events.count("remote-workflow.close_registrations") == 1
+    assert scenario.events.count("remote-workflow.shutdown") == 2
+    assert "harnesses.cleanup-member-processes" in scenario.events
+    assert "inbox.shutdown" in scenario.events
+    assert "transport.close" in scenario.events
+
+
+def test_retry_close_collects_independent_writer_failures_and_logs_the_cause() -> None:
+    traces: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    steps = ShutdownCloseSteps(lambda *args, **kwargs: traces.append((args, kwargs)), final=False)
+
+    def fail() -> bool:
+        raise ValueError("writer is unavailable")
+
+    for resource in ("state-persistence", "gateway-logger", "logger", "usage-cache"):
+        assert not close_result(steps, fail, resource, f"{resource} did not drain")
+
+    assert len(steps.errors) == 4
+    failures = [entry for entry in traces if entry[0][1] == "daemon.close.failed"]
+    assert len(failures) == 4
+    assert all(entry[1]["originalErrorType"] == "ValueError" for entry in failures)
+    assert all(entry[1]["originalError"] == "writer is unavailable" for entry in failures)
+
+
+def test_final_close_continues_after_harness_drain_failure() -> None:
+    scenario = Scenario(_candidate_source(), harness_drains=(False,))
+    with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
+        scenario.exercise()
+    scenario.prepare_close()
+
+    errors = scenario.close_final()
+
+    assert len(errors) == 1
+    assert "harness domain did not drain" in str(errors[0])
+    assert "inbox.shutdown" in scenario.events
+    assert "transport.close" in scenario.events
+    assert "harnesses.cleanup-member-processes" in scenario.events
+    failures = [
+        entry for entry in scenario.traces
+        if entry[0][1] == "daemon.close.failed"
+    ]
+    assert any(entry[1].get("resource") == "harnesses" for entry in failures)
+
+
+@pytest.mark.parametrize(
+    ("target", "operation"),
+    [
+        ("subscriptions", "seal"),
+        ("grant-recheck", "close"),
+        ("remote-workflow", "close_registrations"),
+        ("workflow-service", "close"),
+        ("route-registration", "close_registrations"),
+    ],
+)
+def test_final_close_runs_later_steps_after_each_direct_close_failure(
+    target: str, operation: str
+) -> None:
+    scenario = Scenario(_candidate_source(), harness_drains=(False,))
+    with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
+        scenario.exercise()
+    scenario.prepare_close()
+    failure = FailureOwner(target, scenario.events, operation)
+    if target == "subscriptions":
+        scenario.app._subscriptions = failure
+    elif target == "grant-recheck":
+        scenario.app._stop_grant_recheck = failure.close
+    elif target == "remote-workflow":
+        scenario.app._remote_workflow = failure
+    elif target == "workflow-service":
+        scenario.app._workflow_service = failure
+    else:
+        scenario.app._route_registration = failure
+
+    errors = scenario.close_final()
+
+    assert any(f"synthetic {target} {operation} failure" in str(error) for error in errors)
+    assert "harnesses.cleanup-member-processes" in scenario.events
+    assert "inbox.shutdown" in scenario.events
+    assert "transport.close" in scenario.events
+    failures = [
+        entry for entry in scenario.traces
+        if entry[0][1] == "daemon.close.failed"
+    ]
+    assert any(entry[1].get("errorType") == "RuntimeError" for entry in failures)
 
 
 def test_partial_runtime_owner_allocation_is_drained_by_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host) -> None:
