@@ -57,7 +57,7 @@ class _Download:
         self.stored = self._stored()
         monkeypatch.setattr(self.launcher, "prepare_start", self._prepare, raising=False)
 
-    def _prepare(self, _spec: Any, wait_seconds: float) -> bool:
+    def _prepare(self, _spec: Any, wait_seconds: float, _before_download: Any) -> bool:
         self.waiting.set()
         try:
             if self.finished.wait(min(wait_seconds, self.wait_limit)):

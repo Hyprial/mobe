@@ -10,10 +10,12 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 
+from mobe.core.runtime.agent.interface import DesiredStateOperation
 from mobe.core.runtime.harness.runtime.ports import (
     REPLACEMENT_OVERTAKEN,
     REPLACEMENT_OVERTAKEN_CODE,
     EnsureHarnessCommand,
+    HarnessDownloadNeededCommand,
     HarnessReplacementPrepared,
     HarnessStartPreparedCommand,
     PrepareHarnessReplacementCommand,
@@ -92,11 +94,15 @@ class _DeferredStartBehavior:
     def _settle_deferred_start(
         self, key: str, record: _Record, error: BaseException
     ) -> None:
-        """Settle the caller of a deferred start; the start itself stays due."""
+        """Settle the caller of a deferred start; the start itself stays due.
+
+        A restored harness still has only the one attempt of its restore.
+        """
 
         self._defer_start(record, error)
         batch_id = record.restore_batch
         correlation_id = record.explicit_correlation_id
+        record.single_attempt = record.single_attempt or batch_id is not None
         record.restore_batch = None
         record.explicit_correlation_id = None
         if correlation_id is not None:
@@ -113,17 +119,27 @@ class _DeferredStartBehavior:
 
 
     def _awaits_dependency(self, request: object) -> bool:
-        """Whether this ensure ended because its start was deferred.
+        """Whether this ensure ended because its start was deferred."""
 
-        Repeating the whole ensure would only repeat the wait, so the caller
-        gets its answer after the first one.
-        """
+        record = self._ended_start(request)
+        return record is not None and record.start_deferred
 
+
+    def _ended_without_dependency(self, request: object) -> bool:
+        """Whether repeating this ensure would only repeat its answer."""
+
+        record = self._ended_start(request)
+        return record is not None and (
+            record.start_deferred or record.failure_reason is not None
+        )
+
+
+    def _ended_start(self, request: object) -> _Record | None:
         payload = getattr(request, "payload", None)
         if not isinstance(payload, EnsureHarnessCommand):
-            return False
+            return None
         record = self._records.get(self._key(payload.spec))
-        return record is not None and record.start_deferred and not record.starting
+        return None if record is None or record.starting else record
 
 
     def _keep_desired_start(
@@ -132,16 +148,147 @@ class _DeferredStartBehavior:
         """Keep retrying after a failed ensure when the harness was wanted before.
 
         A first start that did not finish leaves no intent, so nothing is kept
-        for it and the caller has to start it again.
+        for it and the caller has to start it again.  A row that is ``failed``
+        only because of the download of this wait counts as wanted.
         """
 
+        wanted = ("running", "failed") if record.download_mark else ("running",)
         for spec in desired:
-            if spec.status == "running" and self._key(spec) == key:
-                record.spec = spec
+            if spec.status in wanted and self._key(spec) == key:
+                record.spec = replace(spec, status="running")
                 record.restart_after = self._clock() + _DEFERRED_START_RETRY_SECONDS
                 self._records[key] = record
                 return True
         return False
+
+
+    def _on_download_needed(self, command: HarnessDownloadNeededCommand) -> None:
+        """Store that these harnesses did not come back, then allow the download.
+
+        A daemon that ends before their start did leaves them ``failed``, so
+        the next one neither starts them nor downloads for them.  Everything
+        that waits for the same download is marked together: a harness that is
+        still queued has the same fate.
+        """
+
+        record = self._records.get(command.harness_id)
+        if not self._asks_for_download(record, command):
+            self._answer_download(command, False)
+            return
+        if self._desired_state is None:
+            self._answer_download(command, True)
+            return
+        waiting = tuple(
+            (key, other)
+            for key, other in self._records.items()
+            if other is record
+            or (
+                (other.spec.harness, other.spec.headless)
+                == (record.spec.harness, record.spec.headless)
+                and other.process is None
+                and other.download_mark is None
+                and (other.starting or other.start_deferred or other.restore_batch is not None)
+            )
+        )
+        targets = tuple((key, item.incarnation) for key, item in waiting)
+        self._announce_download_marks(targets, coming=True)
+        if not self._persist_desired(
+            DesiredStateOperation.MARK_HARNESSES_FAILED,
+            command,
+            (
+                tuple((item.spec.harness, item.spec.name, item.spec.member) for _, item in waiting),
+                command.reason,
+            ),
+            context=("download_mark", command, targets),
+        ):
+            self._on_download_mark_refused(command, targets)
+
+
+    def _announce_download_marks(
+        self, targets: tuple[tuple[str, str], ...], *, coming: bool
+    ) -> None:
+        """Publish the marks before they are stored.
+
+        Whoever reads a ``failed`` row can then always tell that its harness
+        only waits.
+        """
+
+        for key, incarnation in targets:
+            record = self._records.get(key)
+            if record is not None and record.incarnation == incarnation:
+                record.download_mark_coming = coming
+        self._publish()
+
+
+    def _on_download_mark_refused(
+        self, command: HarnessDownloadNeededCommand, targets: tuple[tuple[str, str], ...]
+    ) -> None:
+        self._announce_download_marks(targets, coming=False)
+        self._answer_download(command, False)
+
+
+    def _on_download_marked(
+        self,
+        command: HarnessDownloadNeededCommand,
+        waiting: tuple[tuple[str, str], ...],
+        outcomes: tuple[tuple[str, bool] | None, ...],
+    ) -> None:
+        """Remember the marks of harnesses that were wanted, and answer the start."""
+
+        for (key, incarnation), outcome in zip(waiting, outcomes, strict=True):
+            record = self._records.get(key)
+            if record is None or record.incarnation != incarnation or outcome is None:
+                continue
+            token, was_running = outcome
+            if was_running or record.download_mark is not None:
+                record.download_mark = token
+        self._announce_download_marks(waiting, coming=False)
+        self._answer_download(
+            command, self._asks_for_download(self._records.get(command.harness_id), command)
+        )
+
+
+    def _asks_for_download(
+        self, record: _Record | None, command: HarnessDownloadNeededCommand
+    ) -> bool:
+        return (
+            record is not None
+            and record.starting
+            and record.attempt_correlation_id == command.start_id
+            and not self._closing
+        )
+
+
+    def _answer_download(self, command: HarnessDownloadNeededCommand, allowed: bool) -> None:
+        if self._io is not None:
+            self._io.answer_download(command.start_id, allowed)
+
+
+    def _take_back_download_mark(self, key: str, record: _Record) -> None:
+        """Store a marked harness that runs as ``running`` again; repeated until settled."""
+
+        if record.download_mark is None or record.download_mark_leaving:
+            return
+        spec = record.spec
+        target = (spec.harness, spec.name, spec.member, record.download_mark)
+        record.download_mark_leaving = self._persist_desired(
+            DesiredStateOperation.MARK_HARNESS_RUNNING,
+            target,
+            target,
+            context=("download_mark_back", key, record.incarnation, record.download_mark),
+        )
+
+
+    def _on_download_mark_taken_back(
+        self, mark: tuple[str, str, str], *, settled: bool
+    ) -> None:
+        key, incarnation, token = mark
+        record = self._records.get(key)
+        if record is None or record.incarnation != incarnation:
+            return
+        record.download_mark_leaving = False
+        if settled and record.download_mark == token:
+            record.download_mark = None
 
 
     def _init_replacements(self) -> None:

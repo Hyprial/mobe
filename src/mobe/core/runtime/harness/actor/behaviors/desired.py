@@ -105,6 +105,12 @@ class _DesiredBehavior:
         if kind == 'mark_failed':
             self._handle_desired_mark_failed(context, command, completion)
             return
+        if kind == 'download_mark':
+            self._on_download_marked(command, context[2], completion.result)
+            return
+        if kind == 'download_mark_back':
+            self._on_download_mark_taken_back(context[1:], settled=True)
+            return
         if kind == 'restore_mark_failed':
             self._handle_desired_restore_mark_failed(context, command, completion)
             return
@@ -168,6 +174,12 @@ class _DesiredBehavior:
             )
             return
         if kind == "mark_failed":
+            return
+        if kind == "download_mark":
+            self._on_download_mark_refused(command, context[2])
+            return
+        if kind == "download_mark_back":
+            self._on_download_mark_taken_back(context[1:], settled=False)
             return
         if kind == "session_refs":
             self._publish_event(
@@ -579,7 +591,7 @@ class _DesiredBehavior:
         if (
             event.code not in _PERMANENT_LIFECYCLE_CODES
             and not ended
-            and not self._awaits_dependency(request)
+            and not self._ended_without_dependency(request)
             and result < retry_budget
             and not self._closing
         ):

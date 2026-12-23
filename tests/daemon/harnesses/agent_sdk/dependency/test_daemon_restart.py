@@ -11,6 +11,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,6 +33,7 @@ from mobe.core.domain.cells.reconcile import (
     ReconcileMemberKey,
     ReconcileMemberPhase,
 )
+from mobe.core.edge.adapters.harness.agent_sdk.dependency import AgentSdkDependencyFailed
 from mobe.core.edge.adapters.harness.agent_sdk.interface import AgentSdkDependencyPending
 from mobe.error.domain import DomainCommandError
 from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonRequestError
@@ -61,6 +63,18 @@ from tests.identity.agents.registry.entity.support import (
 )
 
 _PENDING = "正在下载依赖 claude-agent-sdk 1.2.3，完成后自动启动"
+_NOT_COMING = "下载依赖 claude-agent-sdk 1.2.3 失败，请手动启动：网络错误"
+_INTERRUPTED = "上次启动时依赖 claude-agent-sdk 没有下载完，请手动启动"
+
+
+def _edit_model(app: Any) -> None:
+    runtime, agent, cell = _cell(app, "foo")
+    members = dict(cell.param("cell.members") or {})
+    members[agent.uri] = {**members.get(agent.uri, {}), "model": "opus"}
+    current = {key: cell.param(key) for key in cell.params}
+    runtime.update(
+        cell.cell_id, params={**current, "cell.members": members}, expect_revision=cell.revision
+    )
 
 
 def _stop(app: Any) -> None:
@@ -70,10 +84,6 @@ def _stop(app: Any) -> None:
 def _destroy(app: Any) -> None:
     preview = app.handle("agent.destroy.preview", {"name": "foo"})
     assert app.handle("agent.destroy", {"operationId": preview["operationId"]})["ok"] is True
-
-
-class _Exhausted(RuntimeError):
-    permanent_start_failure = True
 
 
 class _Waiting:
@@ -89,12 +99,16 @@ class _Waiting:
         self.asked = 0
         monkeypatch.setattr(self.launcher, "prepare_start", self._prepare, raising=False)
 
-    def _prepare(self, _spec: Any, wait_seconds: float) -> bool:
+    def _prepare(self, _spec: Any, wait_seconds: float, before_download: Any) -> bool:
         self.asked += 1
+        if self.downloaded.is_set():
+            return False
+        if before_download is not None and not self.exhausted:
+            assert before_download(_INTERRUPTED)
         if self.downloaded.wait(min(wait_seconds, 0.1)):
             return wait_seconds > 0
         if self.exhausted:
-            raise _Exhausted("下载依赖 claude-agent-sdk 失败，请手动启动")
+            raise AgentSdkDependencyFailed(_NOT_COMING)
         raise AgentSdkDependencyPending(_PENDING)
 
     def tick(self) -> None:
@@ -196,13 +210,16 @@ def test_a_member_that_starts_before_anybody_reads_its_harness_recovers(
             raise
 
     monkeypatch.setattr(waiting.app, "_ipc_lifecycle_start", lifecycle_start)
+    _edit_model(waiting.app)
     cell = waiting.restore()
     wait_until(started.is_set, timeout=30.0)
-    wait_until(
-        lambda: _settled(waiting.app, cell.cell_id, _digest(*_template_rules())), timeout=15.0
-    )
-    [launch] = waiting.launcher.launches
-    assert launch[2].running
+
+    def recovered() -> bool:
+        waiting.tick()
+        return _settled(waiting.app, cell.cell_id, _digest(*_template_rules()))
+
+    wait_until(recovered, timeout=30.0)
+    assert sum(launch[2].running for launch in waiting.launcher.launches) == 1
     assert [item.status for item in _durable_rows(waiting.app)] == ["running"]
 
 
@@ -282,11 +299,17 @@ def test_an_explicit_start_names_a_wait_of_its_own_and_its_retries_keep_it(
 
 
 class _Declared:
-    """One declared member whose starts fail with the errors in ``failures``."""
+    """One declared member whose starts fail with the errors in ``failures``.
+
+    Its harness waits from the first start on, with other launch settings than
+    the document has, so that every effect issues a start of its own.
+    """
 
     def __init__(self, *failures: BaseException) -> None:
         self.failures = list(failures)
-        self.row = self.harness("d1")
+        self.starts = 0
+        self.row: Any = None
+        self.waiting_spec: Any = None
         self.failed: queue.Queue[Any] = queue.Queue()
         self.rechecked: list[tuple[str, ...]] = []
         self.before_failure: Callable[[], None] = lambda: None
@@ -300,7 +323,12 @@ class _Declared:
             state_db=None,
             _harnesses=SimpleNamespace(
                 start=self._refuse,
-                actor=SimpleNamespace(read_harness=lambda _harness_id: self.row),
+                actor=SimpleNamespace(
+                    read_harness=lambda _harness_id: self.row,
+                    projection=SimpleNamespace(
+                        read_launch_spec=lambda _harness_id: self.waiting_spec
+                    ),
+                ),
             ),
             _cell_runtime=SimpleNamespace(lookup=lambda cell_id: cell_id),
             _cell_reconcile_coordinator=SimpleNamespace(
@@ -322,9 +350,13 @@ class _Declared:
         return SimpleNamespace(
             running=running, starting=False, state=None if running else "retrying",
             awaits_dependency=not running, deferred_start=deferred_start,
+            error=None if running else _PENDING,
         )
 
-    def _refuse(self, _spec: Any) -> bool:
+    def _refuse(self, spec: Any) -> bool:
+        self.starts += 1
+        self.row = self.harness("d1")
+        self.waiting_spec = replace(spec, model="another")
         self.before_failure()
         raise self.failures.pop(0)
 
@@ -428,6 +460,19 @@ def test_an_earlier_effect_does_not_take_the_entry_of_a_new_one(
     assert member.effects.settle_self_starting(attempt_id="a2") == [("a.foo", "w1")]
 
 
+def test_a_member_whose_harness_already_waits_is_left_to_that_start(
+    declared: Callable[..., _Declared],
+) -> None:
+    member = declared(_waits())
+    member.ensure("a1")
+    member.waiting_spec = replace(member.waiting_spec, model=None)
+    member.ensure("a2")
+    member.effects.close()
+    assert member.starts == 1
+    member.come_up()
+    assert member.rechecked == [("w1",)]
+
+
 @pytest.mark.parametrize("ended", ["removed", "started anew", "failed"])
 def test_an_entry_ends_with_the_wait_it_was_made_for(
     declared: Callable[..., _Declared], ended: str
@@ -451,14 +496,8 @@ def test_a_model_edited_while_down_is_applied_although_the_first_start_waited(
     waiting: _Waiting,
 ) -> None:
     booted = waiting.app
-    runtime, agent, cell = _cell(booted, "foo")
-    members = dict(cell.param("cell.members") or {})
-    members[agent.uri] = {**members.get(agent.uri, {}), "model": "opus"}
-    current = {key: cell.param(key) for key in cell.params}
-    runtime.update(
-        cell.cell_id, params={**current, "cell.members": members}, expect_revision=cell.revision
-    )
-    waiting.restore()
+    _edit_model(booted)
+    cell = waiting.restore()
     wait_until(lambda: waiting.member_failed(cell), timeout=30.0)
     waiting.downloaded.set()
 
@@ -486,10 +525,8 @@ def test_agent_waiting_for_its_sdk_after_a_restart_comes_up_by_itself(
     [top] = booted.handle("top.snapshot", {})["actors"]
     assert _top_state_label(top, 0) == f"× stopped: {_PENDING}"
     [listed] = booted.handle("agent.list", {})["agents"]
-    assert listed["startupFailure"]["message"] == (
-        "正在下载依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
-    )
-    assert [item.status for item in _durable_rows(booted)] == ["running"]
+    assert "startupFailure" not in listed
+    assert [item.status for item in _durable_rows(booted)] == ["failed"]
     assert relauncher.launches == []
 
     waiting.downloaded.set()

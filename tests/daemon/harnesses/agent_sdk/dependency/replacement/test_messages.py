@@ -5,6 +5,9 @@ around stand-in workers.  A message counts as handled when a worker has ended
 its turn and the inbox has taken the result.  A message whose turn the old
 worker had begun and not ended is recorded as fetched: the daemon never injects
 it a second time, and it stays pending in the inbox for the Agent to answer.
+Whatever a worker is offered again after it took it counts as ``repeated``; a
+refusal by a worker that no longer runs is the daemon's ordinary retry and does
+not.
 """
 
 from __future__ import annotations
@@ -63,13 +66,16 @@ class _Worker(base._Process):
         self.dispatch_ready = True
         self.busy = False
         self.taken: list[str] = []
+        self.repeated: list[str] = []
         self.ended: list[str] = []
         self._open: list[HarnessDelivery] = []
         self._results: list[HarnessResult] = []
 
     def enqueue(self, delivery: HarnessDelivery) -> bool:
         members = delivery.message_ids or (delivery.delivery_id,)
-        if not self.running or any(member in self.taken for member in members):
+        repeated = [member for member in members if member in self.taken]
+        self.repeated.extend(repeated)
+        if not self.running or repeated:
             return False
         self.taken.extend(members)
         self._open.append(delivery)
@@ -228,6 +234,7 @@ def test_every_message_around_a_policy_change_is_handled_once(mail: _Mail) -> No
     assert old.taken == ["first", "second", "open"] and old.ended == ["first", "second"]
     assert new.taken == new.ended == ["behind", "afterwards"]
     assert mail.left_to_the_agent("open")
+    assert old.repeated == new.repeated == []
 
 
 def test_the_old_worker_takes_messages_after_a_policy_change_was_deferred(mail: _Mail) -> None:
@@ -247,6 +254,7 @@ def test_the_old_worker_takes_messages_after_a_policy_change_was_deferred(mail: 
     mail.pump_until(lambda: mail.handled("open") and mail.handled("next"))
     assert mail.workers() == [old] and old.running
     assert old.taken == old.ended == ["open", "next"]
+    assert old.repeated == []
 
 
 def test_every_message_around_a_start_is_handled_once(mail: _Mail) -> None:
@@ -274,3 +282,4 @@ def test_every_message_around_a_start_is_handled_once(mail: _Mail) -> None:
     assert old.taken == ["first", "second", "open"] and old.ended == ["first", "second"]
     assert new.taken == new.ended == ["behind", "afterwards"]
     assert mail.left_to_the_agent("open")
+    assert old.repeated == new.repeated == []

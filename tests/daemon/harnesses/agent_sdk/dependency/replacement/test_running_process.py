@@ -42,7 +42,9 @@ class _Launcher:
     def hold(self) -> None:
         self.released.clear()
 
-    def prepare_start(self, _spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
+    def prepare_start(
+        self, _spec: HarnessLaunchSpec, wait_seconds: float, _before_download: object
+    ) -> bool:
         if self.released.is_set() and self.failure is None:
             return False
         self.preparing.set()

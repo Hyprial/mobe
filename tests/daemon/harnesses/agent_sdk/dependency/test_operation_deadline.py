@@ -44,7 +44,7 @@ class _SlowDependency:
         self.timer = threading.Timer(_READY_AFTER, self._ready.set)
         monkeypatch.setattr(launcher, "prepare_start", self._prepare, raising=False)
 
-    def _prepare(self, _spec: Any, wait_seconds: float) -> bool:
+    def _prepare(self, _spec: Any, wait_seconds: float, _before_download: Any) -> bool:
         self.waits.append(wait_seconds)
         if self._ready.wait(wait_seconds):
             return True

@@ -266,6 +266,9 @@ class OwnMemberEffects(SelfStartingMembers):
                     reported_digest=live[0],
                     adopted=exhausted != spec.config_digest,
                 )
+            waits = self._left_to_waiting_start(intent, harnesses, own.harness_id, own.spec)
+            if waits is not None:
+                return waits
         else:
             self._policy_event("info", POLICY_APPLY_STARTED_EVENT, intent, spec, previous=previous)
         completion = self._own_cycle(intent, spec, previous, harnesses, own, policies, before)
@@ -355,7 +358,7 @@ class OwnMemberEffects(SelfStartingMembers):
             digest = self._live_digest(intent, spec, harnesses, own.harness_id)
             return self._completion(intent, digest, None, None)
         if own.replaces is not None and code == REPLACEMENT_OVERTAKEN_CODE:
-            policies.release(own.key)
+            policies.release(own.key, version=intent.fence.revision)
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec, previous=previous,
                                code=code, detail=detail, rolledBack=False, action=action)
             return self._own_kept(intent, previous, harnesses, own, before, code, detail)
@@ -369,7 +372,7 @@ class OwnMemberEffects(SelfStartingMembers):
             )
         else:
             if self._start_was_deferred(intent):
-                policies.release(own.key)
+                policies.release(own.key, version=intent.fence.revision)
             else:
                 if self._own_running(harnesses, own):
                     self._own_down(own)

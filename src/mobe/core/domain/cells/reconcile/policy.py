@@ -256,11 +256,17 @@ class MemberLaunchPolicies:
         with self._lock:
             self._current[key] = launch
 
-    def release(self, key: PolicyKey) -> None:
-        """Drop the published entry of *key*: later launches read the document again."""
+    def release(self, key: PolicyKey, *, version: int | None = None) -> None:
+        """Drop the published entry of *key*: later launches read the document again.
+
+        With *version* only the entry of that revision is dropped: an effect that
+        ends late leaves what a newer one has published (#2237).
+        """
 
         with self._lock:
-            self._current.pop(key, None)
+            current = self._current.get(key)
+            if version is None or current is None or current.version == max(1, int(version)):
+                self._current.pop(key, None)
 
     def note_launch(self, spec: object, launch: LaunchPolicy | None) -> None:
         """Record the policy a launch of *spec* received."""

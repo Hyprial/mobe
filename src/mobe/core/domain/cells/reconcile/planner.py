@@ -45,7 +45,9 @@ Decision notes (cell model slice I6-2, plan §H.2, CONTRACT-OC0-v4 §4.2 #3):
   revision counting it needed.  A row only turns ``failed`` after the
   harness exhausted its restart budget, so a held member that reconcile
   still records as running gets the ordinary ``fail-missing-facts`` stop of
-  a process that is already down.
+  a process that is already down.  A row that is ``failed`` only while its
+  start waits for a dependency download (#2237) is no result yet: the facts
+  port does not report it as held.
 """
 
 from __future__ import annotations

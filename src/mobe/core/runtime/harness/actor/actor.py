@@ -56,6 +56,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     HarnessProjectionsRefreshed,
     HarnessReadinessDrained,
     HarnessSessionRefsProjection,
+    HarnessDownloadNeededCommand,
     HarnessStartPreparedCommand,
     HarnessStartTimerElapsedCommand,
     HarnessStatusProjection,
@@ -792,6 +793,8 @@ class HarnessRuntimeActor(
             self._on_start_timeout(command)
         elif isinstance(command, HarnessStartPreparedCommand):
             self._on_start_prepared(command)
+        elif isinstance(command, HarnessDownloadNeededCommand):
+            self._on_download_needed(command)
         elif isinstance(command, RefreshHarnessProjectionsCommand):
             self._publish()
             self._emit_event(

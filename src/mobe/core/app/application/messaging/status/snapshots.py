@@ -68,11 +68,10 @@ def _sdk_download_message(error: str) -> str:
             if failed
             else f"正在{step}依赖 claude-agent-sdk，{step}在后台继续，完成后请再次启动"
         )
-    return (
-        "下载依赖 claude-agent-sdk 失败，会自动重试；原因见 mobe agent top"
-        if failed
-        else f"正在{step}依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
-    )
+    if not failed:
+        return f"正在{step}依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
+    outcome = "不会再自动重试，请手动启动" if "手动启动" in state else "会自动重试"
+    return f"下载依赖 claude-agent-sdk 失败，{outcome}；原因见 mobe agent top"
 
 
 class _WorkerSnapshotMixin:

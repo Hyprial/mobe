@@ -32,6 +32,14 @@ _NAME = "claude-agent-sdk 1.2.3"
             f"下载依赖 {_NAME} 失败，请在 5 秒后再次启动：secret=do-not-display",
             "下载依赖 claude-agent-sdk 失败，请稍后再次启动",
         ),
+        (
+            f"下载依赖 {_NAME} 失败，请手动启动：磁盘空间不足：再次启动 secret=do-not-display",
+            "下载依赖 claude-agent-sdk 失败，不会再自动重试，请手动启动；原因见 mobe agent top",
+        ),
+        (
+            f"下载依赖 {_NAME} 失败，请处理后再次启动：secret=do-not-display",
+            "下载依赖 claude-agent-sdk 失败，请稍后再次启动",
+        ),
     ],
 )
 def test_message_names_the_outcome_and_the_next_step(error: str, message: str) -> None:

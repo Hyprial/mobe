@@ -518,6 +518,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 suppress_alarm=bool(
                     getattr(event.error, "suppress_retry_alarm", False)
                 ),
+                reason=getattr(event.error, "stored_reason", None),
             )
             self._finish_start_attempt(event.harness_id, record, False, event.error)
             return
@@ -526,6 +527,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         record.identity = ProcessIdentity(event.pid, event.identity_marker)
         record.last_error = None
         record.start_deferred = False
+        record.single_attempt = False
         record.failures = 0
         record.started_at = self._clock()
         record.restart_after = None

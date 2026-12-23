@@ -169,11 +169,19 @@ class FailHarnessRemoval:
 
 
 @dataclass(frozen=True, slots=True)
-class MarkHarnessFailed:
+class MarkHarnessesFailed:
+    correlation_id: str
+    targets: tuple[tuple[str, str, str | None], ...]
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MarkHarnessRunning:
     correlation_id: str
     harness: str
     name: str
-    member: str | None = None
+    member: str | None
+    resource_token: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,7 +367,8 @@ StateCommand = (
     | RecordHarnessLifecycleFailure
     | RollbackHarnessLifecycle
     | FailHarnessRemoval
-    | MarkHarnessFailed
+    | MarkHarnessesFailed
+    | MarkHarnessRunning
     | ShelveTerminalLaunch
     | UpsertHarness
     | RemoveHarness

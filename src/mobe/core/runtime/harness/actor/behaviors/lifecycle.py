@@ -365,6 +365,13 @@ class _LifecycleBehavior:
             self._io.close_preparation(timeout)
 
 
+    def renew_preparation(self, spec: HarnessLaunchSpec) -> None:
+        """A start by the user may try again what has finally failed."""
+
+        if self._io is not None:
+            self._io.renew_preparation(spec)
+
+
     def close_runtime(self, timeout: float) -> bool:
         self._projection.lifecycle_observations.close()
         deadline = time.monotonic() + max(0.0, timeout)
@@ -744,6 +751,7 @@ class _LifecycleBehavior:
         # An explicit start is the documented way out of both failed
         # states (budget-exhausted and the U0b restore verdict).
         record.restore_failed_terminal = False
+        record.single_attempt = False
         record.explicit_correlation_id = correlation_id
         self._begin_start(
             key,

@@ -30,6 +30,10 @@ from mobe.kernel import ReadinessReport
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence, _LIFECYCLE_SETTLED_CAPACITY, _PendingCall, _Record
 
+def _stored_reason(record: _Record) -> tuple[tuple[str, object], ...]:
+    return () if record.failure_reason is None else (("reason", record.failure_reason),)
+
+
 def _failure_target(record: _Record) -> tuple[str, ...]:
     spec = record.spec
     if spec.member and spec.member != spec.name:
@@ -127,6 +131,7 @@ class _ProcessEventsBehavior:
                 if prepared
                 else self._explicit_prepare_wait() if kind == "explicit" else 0.0
             ),
+            announce_download=kind == "explicit" or record.download_mark is None,
         )
         if allow_lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)
@@ -204,18 +209,23 @@ class _ProcessEventsBehavior:
         permanent: bool = False,
         consume_budget: bool = True,
         suppress_alarm: bool = False,
+        reason: str | None = None,
     ) -> None:
+        """``reason`` is the part of a final failure that is stored for the user."""
+
         record.last_error = detail
+        record.failure_reason = reason
         record.start_deferred = False
         was_failed = self._is_failed(record)
         if consume_budget:
             record.failures += 1
-        if permanent:
+        if permanent or record.single_attempt:
             record.restore_failed_terminal = True
         if suppress_alarm:
             record.suppress_failure_alarm = True
         if self._is_failed(record):
             record.restart_after = None
+            record.download_mark = None
             if not was_failed and not record.suppress_failure_alarm and (
                 record.restore_batch is None or self._desired_state is None
             ):
@@ -235,6 +245,7 @@ class _ProcessEventsBehavior:
                         DesiredStateOperation.MARK_HARNESS_FAILED,
                         target,
                         target,
+                        kwargs=_stored_reason(record),
                         context=("mark_failed", *target),
                     )
             return
@@ -403,6 +414,7 @@ class _ProcessEventsBehavior:
             owner_version=self._version,
             operation=DesiredStateOperation.MARK_HARNESS_FAILED,
             args=_failure_target(record),
+            kwargs=_stored_reason(record),
             context=(
                 "restore_mark_failed", batch_id, key,
                 record.incarnation, record.generation,

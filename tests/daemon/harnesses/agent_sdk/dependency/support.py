@@ -2,7 +2,7 @@
 
 The fake keeps its state in a control directory: every call is appended to
 ``calls``, an offline check blocks while ``stuck`` exists, a download blocks until ``release`` appears and then fills the cache
-unless ``broken`` exists.  Run as the worker it reports readiness and stays.
+unless ``broken`` exists, whose text it fails with.  Run as the worker it reports readiness and stays.
 """
 
 from __future__ import annotations
@@ -27,6 +27,18 @@ from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.kernel import HarnessLaunchSpec
 
 WAIT_SECONDS = 20.0
+CONNECTION_RESET = (
+    "error: Failed to fetch: `https://user:secret@files.example/sdk.whl`\n"
+    "  Caused by: connection reset"
+)
+DISK_FULL = (
+    "Downloading claude-agent-sdk (5.7MiB)\n"
+    "error: Failed to download `claude-agent-sdk==0.2.178`\n"
+    "  cause: Failed to extract archive: claude_agent_sdk-0.2.178-py3-none-any.whl\n"
+    "  cause: I/O operation failed during extraction\n"
+    "  cause: failed to write to file `/small/cache/.tmppjFEm0/claude_agent_sdk/blob`:"
+    " No space left on device (os error 28)"
+)
 
 _FAKE_UV = '''#!{python} -I
 import json, os, pathlib, sys, time
@@ -46,7 +58,7 @@ if not (cache / "sdk").exists():
     while not (control / "release").exists():
         time.sleep(0.01)
     if (control / "broken").exists():
-        sys.exit("error: Failed to fetch: `https://user:secret@files.example/sdk.whl`\\n  Caused by: connection reset")
+        sys.exit((control / "broken").read_text())
     cache.mkdir(parents=True, exist_ok=True)
     (cache / "sdk").touch()
 if "-c" in argv:
@@ -102,10 +114,10 @@ class FakeUv:
         log = self.control / "downloads"
         return [int(line) for line in log.read_text().split()] if log.exists() else []
 
-    def finish_downloads(self, *, broken: bool = False) -> None:
+    def finish_downloads(self, *, broken: bool = False, text: str = CONNECTION_RESET) -> None:
         marker = self.control / "broken"
         if broken:
-            marker.touch()
+            marker.write_text(text)
         else:
             marker.unlink(missing_ok=True)
         (self.control / "release").touch()

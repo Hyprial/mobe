@@ -620,6 +620,11 @@ class HarnessPortClient:
             HarnessLivenessBound,
         ).changed
 
+    def renew_preparation(self, spec: HarnessLaunchSpec) -> None:
+        """Let the start the user asks for try a failed dependency again."""
+
+        self.actor.renew_preparation(spec)
+
     def stop(self, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + max(0.0, timeout)
         self.actor.close_preparation(max(0.0, timeout))

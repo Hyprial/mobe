@@ -311,6 +311,11 @@ class _Record:
     start_deferred: bool = False
     deferred_start: str | None = None
     first_start_error: str | None = None
+    single_attempt: bool = False
+    failure_reason: str | None = None
+    download_mark: str | None = None
+    download_mark_coming: bool = False
+    download_mark_leaving: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +485,9 @@ class HarnessProjection:
                     startup_warnings=tuple(getattr(process, "startup_warnings", ())),
                     awaits_dependency=record.start_deferred,
                     deferred_start=record.deferred_start,
+                    download_marked=(
+                        record.download_mark_coming or record.download_mark is not None
+                    ),
                 )
             )
             if error is not None:

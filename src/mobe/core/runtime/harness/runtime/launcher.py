@@ -74,7 +74,11 @@ _CREDENTIAL_SUFFIXES = ("API_KEY", "APIKEY", "_TOKEN", "SECRET_KEY", "_PASSWORD"
 class StartDependency(Protocol):
     """Something a headless start needs that may take longer than a start."""
 
-    def prepare(self, wait_seconds: float) -> bool: ...
+    def prepare(
+        self, wait_seconds: float, before_download: Callable[[str], bool] | None = None
+    ) -> bool: ...
+
+    def renew(self) -> None: ...
 
     def close(self, timeout: float) -> bool: ...
 
@@ -388,17 +392,32 @@ class HarnessLauncher:
             actor_host_fallback=self._actor_host_fallback,
         )
 
-    def prepare_start(self, spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
+    def prepare_start(
+        self,
+        spec: HarnessLaunchSpec,
+        wait_seconds: float,
+        before_download: Callable[[str], bool] | None = None,
+    ) -> bool:
         """Prepare what ``spec`` needs before its start is timed.
 
         Returns whether the caller had to wait.  A dependency that is not ready
-        in time raises an error marked ``start_deferred``.
+        in time raises an error marked ``start_deferred``.  ``before_download``
+        is asked before a download runs for this start.
         """
 
-        dependency = self._agent_sdk_dependency
-        if dependency is None or spec.harness != "claude" or not spec.headless:
-            return False
-        return dependency.prepare(wait_seconds)
+        dependency = self._start_dependency(spec)
+        return dependency is not None and dependency.prepare(wait_seconds, before_download)
+
+    def renew_preparation(self, spec: HarnessLaunchSpec) -> None:
+        """Let a start by the user try again what has finally failed."""
+
+        dependency = self._start_dependency(spec)
+        if dependency is not None:
+            dependency.renew()
+
+    def _start_dependency(self, spec: HarnessLaunchSpec) -> StartDependency | None:
+        needed = spec.harness == "claude" and spec.headless
+        return self._agent_sdk_dependency if needed else None
 
     def close_preparation(self, timeout: float) -> None:
         """Stop a running preparation and wake the starts that wait for it."""

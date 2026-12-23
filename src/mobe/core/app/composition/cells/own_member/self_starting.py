@@ -16,6 +16,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mobe.kernel import ipc_errors
+
+_LAUNCH_SETTINGS = (
+    "harness", "headless", "model", "model_provider", "model_binding", "cwd", "args",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class SelfStarting:
@@ -90,6 +96,30 @@ class SelfStartingMembers:
             self._drift_exhausted.pop((intent.agent_id, intent.fence.member), None)
             return True
 
+    def _left_to_waiting_start(
+        self, intent: MemberEffect, harnesses: Any, harness_id: str, wanted: Any
+    ) -> Any | None:
+        """The completion of a member whose harness already waits and starts by itself.
+
+        A start issued here would take its place with a budget of its own; a
+        restored harness has the one attempt of its restore.  The policy is
+        looked up at the launch.  Only other launch settings need a new start.
+        """
+
+        row = harnesses.actor.read_harness(harness_id)
+        if row is None or getattr(row, "deferred_start", None) is None or not _still_waits(row):
+            return None
+        waiting = harnesses.actor.projection.read_launch_spec(harness_id)
+        if any(
+            getattr(waiting, name, None) != getattr(wanted, name, None)
+            for name in _LAUNCH_SETTINGS
+        ):
+            return None
+        self._note_deferred_start(intent, harness_id, row.deferred_start)
+        return self._completion(
+            intent, None, ipc_errors.HARNESS_START_FAILED, str(row.error or "")[:300]
+        )
+
     def settle_self_starting(self, *, attempt_id: str | None = None) -> list[tuple[str, str]]:
         """End the entries whose wait is over; the agents and members that now run.
 
@@ -107,7 +137,7 @@ class SelfStartingMembers:
             row = self._app._harnesses.actor.read_harness(harness_id)
             same = row is not None and row.deferred_start == entry.deferred_start
             running = same and row.running
-            if same and not running and (row.starting or row.state == "retrying"):
+            if same and _still_waits(row):
                 continue
             with self._lock:
                 if self._self_starting.get(harness_id) is not entry:
@@ -118,9 +148,22 @@ class SelfStartingMembers:
         return started
 
 
+def _still_waits(row: Any) -> bool:
+    return not row.running and (row.starting or row.state == "retrying")
+
+
+def harnesses_marked_for_download(app: Any) -> frozenset[str]:
+    """Harnesses whose row is ``failed`` only until their waiting start succeeds."""
+
+    read = getattr(getattr(getattr(app, "_harnesses", None), "actor", None), "read_harnesses", None)
+    if not callable(read):
+        return frozenset()
+    return frozenset(row.harness_id for row in read() if row.download_marked)
+
+
 def _error_code(error: BaseException) -> str:
     code = getattr(error, "code", None)
     return code if isinstance(code, str) and code else type(error).__name__
 
 
-__all__ = ["SelfStarting", "SelfStartingMembers"]
+__all__ = ["SelfStarting", "SelfStartingMembers", "harnesses_marked_for_download"]

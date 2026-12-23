@@ -164,6 +164,7 @@ from mobe.core.app.composition.cells.own_member import (
     POLICY_UNAVAILABLE_EVENT,
     OwnMemberEffects,
     SelfStarting,
+    harnesses_marked_for_download,
 )
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.error.codes import HARNESS_START_FAILED
@@ -353,6 +354,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         loader = getattr(desired_state, "load", None)
         if not callable(loader):
             return None
+        marked = harnesses_marked_for_download(self._app)
         try:
             harnesses = tuple(loader().harnesses)
         except Exception:  # noqa: BLE001 - unreadable desired state degrades affected member
@@ -383,11 +385,25 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
             approval=approval,
             custody=CUSTODY_DAEMON,
             launch_member=member_name(spec),
-            held=getattr(spec, "status", "running") != "running",
+            held=self._held(spec, marked),
             model_binding=spec.model_binding,
             headless=spec.headless,
             waived_deny=waived_deny_rules(agent),
         )
+
+    def _held(self, spec: Any, marked: frozenset[str]) -> bool:
+        """Whether the row's last result keeps reconcile from starting the member.
+
+        A row that is ``failed`` only while its harness waits for a download is
+        no result (#2237).  *marked* was read before the row: a mark that is set
+        or ends during the reading is seen on one side.
+        """
+
+        status = getattr(spec, "status", "running")
+        if status != "failed":
+            return status != "running"
+        waiting = marked | harnesses_marked_for_download(self._app)
+        return f"{spec.harness}:{member_name(spec)}" not in waiting
 
 
 class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
@@ -560,6 +576,9 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
         if not adopted:
+            waits = self._left_to_waiting_start(intent, harnesses, harness_id, launch_spec)
+            if waits is not None:
+                return waits
             if policies is not None:
                 policies.publish(key, spec.policy, version=intent.fence.revision)
             harnesses.start(launch_spec)
@@ -652,6 +671,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
     def _persist_document_fields(
         self, intent: MemberEffectIntent, row: Any | None, launch_spec: Any
     ) -> None:
+        """Keep the document's model in the row, except while that is marked (#2237)."""
+
         if launch_spec.model_binding is not None:
             return
         if row is None or row.harness != launch_spec.harness or row.model == launch_spec.model:
@@ -661,7 +682,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             return
         try:
             current = _desired_row(self._app, intent.agent_id, intent.fence.member)
-            if current is None or current.harness != row.harness:
+            if current is None or current.harness != row.harness or current.status == "failed":
                 return
             upsert(replace(current, model=launch_spec.model))
         except Exception as error:  # noqa: BLE001 - a lost write is recomputed by adoption drift

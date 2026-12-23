@@ -8,7 +8,10 @@ from mobe.core.app.composition.cells.own_member.effects import (
     POLICY_UNAVAILABLE_EVENT,
     OwnMemberEffects,
 )
-from mobe.core.app.composition.cells.own_member.self_starting import SelfStarting
+from mobe.core.app.composition.cells.own_member.self_starting import (
+    SelfStarting,
+    harnesses_marked_for_download,
+)
 
 __all__ = [
     "OWN_HARNESS_MISMATCH",
@@ -18,4 +21,5 @@ __all__ = [
     "POLICY_APPLY_STARTED_EVENT",
     "POLICY_UNAVAILABLE_EVENT",
     "SelfStarting",
+    "harnesses_marked_for_download",
 ]

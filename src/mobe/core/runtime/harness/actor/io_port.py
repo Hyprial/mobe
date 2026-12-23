@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections.abc import Callable
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -34,6 +35,7 @@ from mobe.kernel import (
 )
 from mobe.core.runtime.harness.runtime.ports  import (
     HarnessCallIoCompleted,
+    HarnessDownloadNeededCommand,
     HarnessProcessStarted,
     HarnessStartPreparedCommand,
     HarnessStopIoCompleted,
@@ -43,6 +45,7 @@ from .contracts import HarnessRuntimeClosed, ProcessIdentity, _CompletionReceipt
 
 
 _WATCHER_JOIN_TIMEOUT_SECONDS = 0.2
+_DOWNLOAD_ANSWER_SECONDS = 5.0
 
 
 class HarnessCwdMissingError(RuntimeError):
@@ -114,6 +117,7 @@ class ProcessIoPort:
         self._condition = threading.Condition(self._lock)
         self._in_flight: set[_CompletionReceipt] = set()
         self._process_owners: set[object] = set()
+        self._download_answers: dict[str, Future[bool]] = {}
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
 
     def start(
@@ -126,6 +130,7 @@ class ProcessIoPort:
         *,
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         prepare_wait_seconds: float | None = 0.0,
+        announce_download: bool = False,
     ) -> None:
         """Stop the process to replace, prepare the new one and launch it.
 
@@ -135,7 +140,13 @@ class ProcessIoPort:
         waits for a dependency ends without a launch.  It is therefore reaped
         before the preparation: nobody would do it afterwards.  The start timer
         covers both, so the stop shortens the wait.
+
+        With ``announce_download`` no download runs for this start before the
+        actor has answered :class:`HarnessDownloadNeededCommand`.
         """
+
+        def may_download(reason: str) -> bool:
+            return self._may_download(correlation_id, generation, harness_id, reason)
 
         def operation() -> HarnessProcessStarted:
             try:
@@ -161,7 +172,9 @@ class ProcessIoPort:
                         raise RuntimeError(detail or "incumbent harness did not stop")
                     stopping = time.monotonic() - began
                 if prepare_wait_seconds is not None and self.prepare(
-                    validated_spec, max(0.0, prepare_wait_seconds - stopping)
+                    validated_spec,
+                    max(0.0, prepare_wait_seconds - stopping),
+                    may_download if announce_download else None,
                 ):
                     self._observe(
                         HarnessStartPreparedCommand(
@@ -313,8 +326,44 @@ class ProcessIoPort:
 
         return callable(getattr(self._launcher, "prepare_start", None))
 
-    def prepare(self, spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
-        return self.prepares_starts and self._launcher.prepare_start(spec, wait_seconds)
+    def prepare(
+        self,
+        spec: HarnessLaunchSpec,
+        wait_seconds: float,
+        before_download: Callable[[str], bool] | None = None,
+    ) -> bool:
+        return self.prepares_starts and self._launcher.prepare_start(
+            spec, wait_seconds, before_download
+        )
+
+    def _may_download(
+        self, start_id: str, generation: int, harness_id: str, reason: str
+    ) -> bool:
+        """Await the actor's answer on this I/O thread; without one it is no."""
+
+        answer: Future[bool] = Future()
+        with self._lock:
+            self._download_answers[start_id] = answer
+        try:
+            admission = self._observe(
+                HarnessDownloadNeededCommand(
+                    f"harness:download:{uuid.uuid4().hex}", generation, harness_id, start_id, reason
+                )
+            )
+            return admission is AdmissionResult.ACCEPTED and answer.result(
+                _DOWNLOAD_ANSWER_SECONDS
+            )
+        except TimeoutError:
+            return False
+        finally:
+            with self._lock:
+                self._download_answers.pop(start_id, None)
+
+    def answer_download(self, start_id: str, allowed: bool) -> None:
+        with self._lock:
+            answer = self._download_answers.pop(start_id, None)
+        if answer is not None:
+            answer.set_result(allowed)
 
     def stop(
         self,
@@ -377,9 +426,18 @@ class ProcessIoPort:
             ),
         )
 
+    def renew_preparation(self, spec: HarnessLaunchSpec) -> None:
+        renew = getattr(self._launcher, "renew_preparation", None)
+        if callable(renew):
+            renew(spec)
+
     def close_preparation(self, timeout: float) -> None:
         """Stop a dependency preparation; waiting starts settle at once."""
 
+        with self._lock:
+            unanswered = tuple(self._download_answers)
+        for start_id in unanswered:
+            self.answer_download(start_id, False)
         close = getattr(self._launcher, "close_preparation", None)
         if callable(close):
             close(timeout)

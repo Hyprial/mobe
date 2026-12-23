@@ -129,6 +129,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
             fence["retained_stopped_launch"] = retained
         if exclude_stored_pi_approval:
             fence["exclude_stored_pi_approval"] = True
+        if (renew := getattr(app._harnesses, "renew_preparation", None)) is not None:
+            renew(spec)
         started = app._ipc_lifecycle_start("lifecycle.start", launch, **fence)
         if (
             spec.session_ref is not None

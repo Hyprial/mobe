@@ -13,6 +13,7 @@ from mobe.core.runtime.agent.desired_state.documents import (
     _with_external_resource,
     check_harness_member_owner,
     harness_receipt_in_flight,
+    without_start_failure,
 )
 
 import sqlite3
@@ -339,7 +340,7 @@ class DesiredStateStore(
                         raise StoppedHarnessSuperseded("The stopped member changed before resume.")
                     resource = replace(resource, active=False)
                 changed, created, resource = _apply_create_resource(
-                    resource,
+                    without_start_failure(resource),
                     request.expected_resource_token,
                     desired.to_json(),
                 )
@@ -466,63 +467,6 @@ class DesiredStateStore(
                     ),
                 )
             )
-            return True
-
-    def mark_harness_failed(self, harness: str, name: str, member: str | None = None) -> bool:
-        """Persist "ran before, did not come back" for an existing row.
-
-        U0b/Allen 2026-09-03: a harness whose last known result was running
-        and whose (re)start did not come up is recorded as ``failed`` --
-        displayed, never auto-retried. Missing or stopped rows return False.
-        An unsuccessful resume must leave the stopped session intact.
-        """
-
-        return self._mark_harness_status(harness, name, member, "failed")
-
-    def mark_harness_stopped(self, harness: str, name: str, member: str | None = None) -> bool:
-        """Shelve an existing launch row without losing its session reference."""
-
-        return self._mark_harness_status(harness, name, member, "stopped")
-
-    def shelve_terminal_launch(self, spec: HarnessLaunchSpec, resource_token: str) -> bool:
-        """Stop only the interactive launch observed before reading its terminal."""
-        if spec.headless or spec.status != "running" or not resource_token:
-            return False
-        return self._mark_harness_status(
-            spec.harness, spec.name, spec.member, "stopped", expected=(spec, resource_token)
-        )
-
-    def _mark_harness_status(
-        self, harness: str, name: str, member: str | None, status: str,
-        *, expected: tuple[HarnessLaunchSpec, str] | None = None,
-    ) -> bool:
-        with self._lock:
-            state = self.load()
-            harnesses = {
-                MemberLaunchKey(item.member or item.name, item.harness): item
-                for item in state.harnesses
-            }
-            key = MemberLaunchKey(member or name, harness)
-            current = harnesses.get(key)
-            if current is None or current.name != name:
-                return False
-            if expected is not None:
-                observed, token = expected
-                resource = _resource_map(state).get(("harness", f"harness:{harness}:{key.member}"))
-                if (current != observed or resource is None or not resource.active
-                        or resource.resource_token != token or harness_receipt_in_flight(state, resource)):
-                    return False
-            if current.status == status:
-                return True
-            if status == "failed" and current.status != "running":
-                return False
-            harnesses[key] = updated_spec = replace(current, status=status)
-            updated = replace(state, harnesses=tuple(harnesses[item] for item in sorted(harnesses)))
-            if status == "stopped":
-                updated = _with_external_resource(
-                    updated, "harness", f"harness:{harness}:{key.member}", True, updated_spec.to_json(),
-                )
-            self.save(updated)
             return True
 
     def record_harness_lifecycle_failure(

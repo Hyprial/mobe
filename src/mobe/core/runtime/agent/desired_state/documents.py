@@ -36,6 +36,10 @@ SCHEMA_VERSION = 3
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
 
 
+_START_FAILURE = "startFailure"
+_START_FAILURE_CHARACTERS = 200
+
+
 ROLLBACK_GUARD_PROVIDER = "__mobe_desired_state_schema_v1__"
 
 
@@ -371,6 +375,47 @@ def harness_receipt_in_flight(state: DesiredState, resource: StoredLifecycleReso
         and item.provenance.resource_token == resource.resource_token and not item.completed
         for item in state.lifecycle_receipts
     )
+
+
+def without_start_failure(resource: StoredLifecycleResource) -> StoredLifecycleResource:
+    """``resource`` without the reason of an earlier start; its fence stays."""
+
+    if _START_FAILURE not in resource.payload:
+        return resource
+    payload = {key: value for key, value in resource.payload.items() if key != _START_FAILURE}
+    return replace(resource, payload=payload)
+
+
+def with_start_failure(
+    resource: StoredLifecycleResource, message: str, at_ms: int
+) -> StoredLifecycleResource:
+    """``resource`` with the reason why its harness did not start; its fence stays."""
+
+    failure = {"message": message[:_START_FAILURE_CHARACTERS], "atMs": at_ms}
+    return replace(resource, payload={**resource.payload, _START_FAILURE: failure})
+
+
+def stored_start_failure(
+    state: DesiredState, spec: HarnessLaunchSpec
+) -> tuple[str, int] | None:
+    """Why the ``failed`` harness of ``spec`` did not start, and when.
+
+    Only a reason fit for users is stored (#2237); every other failure has none.
+    A start that begins, a stop, a removal and new settings drop it.
+    """
+
+    if spec.status != "failed":
+        return None
+    resource = _resource_map(state).get(
+        ("harness", f"harness:{spec.harness}:{spec.member or spec.name}")
+    )
+    failure = None if resource is None else resource.payload.get(_START_FAILURE)
+    if not isinstance(failure, dict) or not resource.active:
+        return None
+    message, at_ms = failure.get("message"), failure.get("atMs")
+    if not isinstance(message, str) or type(at_ms) is not int:
+        return None
+    return message, at_ms
 
 
 def _with_external_resource(

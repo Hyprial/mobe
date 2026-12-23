@@ -74,6 +74,9 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
     dependency wait, and ``_DEFERRED_START_RETRY_SECONDS``, the pause before reconcile
     retries a deferred start. Both name their owner, stop and limit: 79 + 2 = 81,
     digest re-pinned for exactly those added records.
+    A round of downloads now ends (#2237, 2026-12-23): the reason of
+    ``_DEFERRED_START_RETRY_SECONDS`` names three attempts and two hours; the count
+    stays 81 and the digest is re-pinned for exactly that reason edit.
     """
 
     expected = {
@@ -94,7 +97,7 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
         # scrub (allenwoods -> alicesmith); count unchanged at 75.
         # Ten reviewed adapter owner sites were added to the manifest by this
         # CI repair; the count and non-path digest pin their exact metadata.
-        'supervision_exemptions.json': (81, '25a0e98d1d500cd74de4414d3d758033a12857beb339dba04d8fab9d776a6de2'),
+        'supervision_exemptions.json': (81, '83ff16d2fc100485b731148174525d4c5ac2be1c22eb815ff754d17168c1b27d'),
         'actor_boundary_exemptions.json': (3, '4c426d223750ef7ee1469e896222d5544a782e98169130c0baa6c85df017ab24'),
         # WP8 (send links): +3 wire-contract evaluator cases WG-032/033/037 that seed an
         # isolated InboxService like WG-001..029; the only growth, flagged in #1457.

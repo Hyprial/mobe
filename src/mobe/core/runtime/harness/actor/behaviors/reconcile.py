@@ -102,6 +102,7 @@ class _ReconcileBehavior:
                         False,
                     )
                 ),
+                reason=getattr(completed.error, "stored_reason", None),
             )
             self._report_readiness(
                 key,
@@ -115,6 +116,7 @@ class _ReconcileBehavior:
             )
             record.last_error = None
             record.start_deferred = False
+            record.single_attempt = False
             record.failures = 0
             record.started_at = self._clock()
             record.restart_after = None
@@ -192,6 +194,7 @@ class _ReconcileBehavior:
                 continue
             process = record.process
             if process is not None and process.running:
+                self._take_back_download_mark(key, record)
                 if record.started_at is not None and now - record.started_at >= 60.0:
                     record.early_exits = 0
                 continue

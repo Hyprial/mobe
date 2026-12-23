@@ -116,7 +116,7 @@ class _StubDesiredState:
         )
 
     def mark_harness_failed(
-        self, harness: str, name: str, member: str | None = None
+        self, harness: str, name: str, member: str | None = None, reason: str | None = None,
     ) -> bool:
         key = (harness, name, member)
         with self._lock:

@@ -233,7 +233,7 @@
       "kind": "module constant",
       "owner": "mobe-developer",
       "card": "#2237",
-      "reason": "依赖(claude-agent-sdk)未就绪而推迟的启动,2 秒后由现有 reconcile 再试;不新建线程或计时器,不计入失败预算,harness 不再需要时随记录删除而停止。下载本身由 AgentSdkDependency 拥有:每个 daemon 同时最多一个后台线程和一个 uv 子进程组,检查上限 15 秒,下载上限 30 分钟,daemon 关闭时由 close() 在 2 秒内中断。"
+      "reason": "依赖(claude-agent-sdk)未就绪而推迟的启动,2 秒后由现有 reconcile 再试;不新建线程或计时器,不计入失败预算,harness 不再需要时随记录删除而停止。下载本身由 AgentSdkDependency 拥有:每个 daemon 同时最多一个后台线程和一个 uv 子进程组,检查上限 15 秒;一轮最多下载三次、共两小时,单次上限 30 分钟,之后只有手动启动会再下载;daemon 关闭时由 close() 在 2 秒内中断。"
     },
     {
       "path": "src/mobe/core/runtime/harness/actor/behaviors/delivery/__init__.py",

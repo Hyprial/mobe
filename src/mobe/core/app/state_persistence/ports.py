@@ -51,7 +51,8 @@ from .commands import (
     FailHarnessRemoval,
     InterruptRunningLifecycle,
     JournalQuery,
-    MarkHarnessFailed,
+    MarkHarnessesFailed,
+    MarkHarnessRunning,
     ShelveTerminalLaunch,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
@@ -318,8 +319,13 @@ class _Generation:
                     command.attempt_token, command.resource_token
                 )
                 self.projection.publish(self.desired.published_state())
-            elif isinstance(command, MarkHarnessFailed):
-                result = self.desired.mark_harness_failed(command.harness, command.name, command.member)
+            elif isinstance(command, MarkHarnessesFailed):
+                result = self.desired.mark_harnesses_failed(command.targets, command.reason)
+                self.projection.publish(self.desired.published_state())
+            elif isinstance(command, MarkHarnessRunning):
+                result = self.desired.mark_harness_running(
+                    command.harness, command.name, command.member, command.resource_token
+                )
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, ShelveTerminalLaunch):
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
@@ -465,7 +471,8 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, ShelveTerminalLaunch, UpsertHarness, RemoveHarness,
+                                    MarkHarnessesFailed, MarkHarnessRunning, ShelveTerminalLaunch,
+                                    UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
                                     SetMailboxRole, UpdateZenohEndpoints,
@@ -656,12 +663,24 @@ class _DesiredPort(ServiceDesiredPortMixin):
             )
         )
 
-    def mark_harness_failed(self, harness: str, name: str, member: str | None = None) -> bool:
+    def mark_harness_failed(
+        self, harness: str, name: str, member: str | None = None, reason: str | None = None
+    ) -> bool:
+        return bool(self.mark_harnesses_failed(((harness, name, member),), reason)[0])
+
+    def mark_harnesses_failed(
+        self, targets: tuple[tuple[str, str, str | None], ...], reason: str | None = None
+    ) -> tuple[tuple[str, bool] | None, ...]:
         return self._owner._call(
-            MarkHarnessFailed(
-                f"state-harness-failed-{uuid4().hex}", harness, name, member,
-            )
+            MarkHarnessesFailed(f"state-harness-failed-{uuid4().hex}", targets, reason)
         )
+
+    def mark_harness_running(
+        self, harness: str, name: str, member: str | None, resource_token: str
+    ) -> bool:
+        return self._owner._call(MarkHarnessRunning(
+            f"state-harness-running-{uuid4().hex}", harness, name, member, resource_token,
+        ))
 
     def shelve_terminal_launch(self, spec: HarnessLaunchSpec, resource_token: str) -> bool:
         return self._owner._call(ShelveTerminalLaunch(

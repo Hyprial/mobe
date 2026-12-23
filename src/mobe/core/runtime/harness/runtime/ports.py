@@ -253,6 +253,20 @@ class HarnessStartPreparedCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class HarnessDownloadNeededCommand:
+    """The start ``start_id`` depends on a download and waits for permission.
+
+    ``reason`` is what a user reads if the daemon ends before that start does.
+    """
+
+    correlation_id: str
+    generation: int
+    harness_id: str
+    start_id: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class RefreshHarnessProjectionsCommand:
     """Republish the cached harness projection.  Never reads native facts."""
 
@@ -369,6 +383,7 @@ HarnessCommand: TypeAlias = (
     | BindHarnessLivenessCommand
     | HarnessStartTimerElapsedCommand
     | HarnessStartPreparedCommand
+    | HarnessDownloadNeededCommand
     | RefreshHarnessProjectionsCommand
     | ObserveHarnessRuntimeFactsCommand
     | ReconcileHarnessSessionRefsCommand
@@ -402,6 +417,7 @@ class HarnessStatusProjection:
     startup_warnings: tuple[str, ...] = ()
     awaits_dependency: bool = False
     deferred_start: str | None = None
+    download_marked: bool = False
 
     @property
     def quarantined(self) -> bool:

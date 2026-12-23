@@ -27,6 +27,8 @@ class DesiredStateOperation(StrEnum):
     ROLLBACK_HARNESS_LIFECYCLE = "rollback_harness_lifecycle"
     FAIL_HARNESS_REMOVAL = "fail_harness_removal"
     MARK_HARNESS_FAILED = "mark_harness_failed"
+    MARK_HARNESSES_FAILED = "mark_harnesses_failed"
+    MARK_HARNESS_RUNNING = "mark_harness_running"
     UPSERT_HARNESS = "upsert_harness"
     REMOVE_ADAPTER_REGISTRATION = "remove_adapter_registration"
     RESTORE_ADAPTER_REGISTRATION = "restore_adapter_registration"

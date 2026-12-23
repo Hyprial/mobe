@@ -69,6 +69,14 @@ def _reconciled(runtime: ManagedHarnessRuntime, count: int):
     return check
 
 
+def _stored_as_running(runtime: ManagedHarnessRuntime, store: DesiredStateStore):
+    def check() -> bool:
+        runtime.reconcile()
+        return set(states(store).values()) == {"running"}
+
+    return check
+
+
 def test_restored_agents_outlast_a_download_longer_than_the_start_timeout(
     uv: FakeUv, store: DesiredStateStore
 ) -> None:
@@ -91,11 +99,12 @@ def test_restored_agents_outlast_a_download_longer_than_the_start_timeout(
             runtime.reconcile()
             time.sleep(0.05)
         assert workers == []
+        assert states(store) == {"first": "failed", "second": "failed"}
         uv.finish_downloads()
         wait_for(_reconciled(runtime, 2), "both agents")
 
         assert len(uv.downloads()) == 1
-        assert states(store) == {"first": "running", "second": "running"}
+        wait_for(_stored_as_running(runtime, store), "the wish to run them")
         assert runtime.drain_failed_events() == ()
         assert {report.verdict for report in runtime.drain_readiness_reports()} == {"ready"}
         assert not any(row.get("error") or row.get("state") for row in _rows(runtime).values())
@@ -201,7 +210,7 @@ def test_downloads_hold_two_starts_and_leave_room_for_another_agent(
         uv.finish_downloads()
         wait_for(_reconciled(runtime, 5), "every agent")
         assert len(uv.downloads()) == 1
-        assert {states(store)[name] for name in names} == {"running"}
+        wait_for(_stored_as_running(runtime, store), "the wish to run them")
         assert len(workers) == 4
     finally:
         runtime.stop(5.0)
@@ -237,15 +246,16 @@ def test_agents_recover_after_a_failed_download(uv: FakeUv, store: DesiredStateS
 
         def shows_reason() -> bool:
             runtime.reconcile()
-            return all("connection reset" in str(row["error"]) for row in _rows(runtime).values())
+            return all("网络错误" in str(row["error"]) for row in _rows(runtime).values())
 
         wait_for(shows_reason, "the download failure in the status")
         assert {row["state"] for row in _rows(runtime).values()} == {"retrying"}
-        assert states(store) == {"first": "running", "second": "running"}
+        assert states(store) == {"first": "failed", "second": "failed"}
 
         uv.finish_downloads()
         pauses_passed = 60.0
         wait_for(_reconciled(runtime, 2), "both agents")
+        wait_for(_stored_as_running(runtime, store), "the wish to run them")
         assert len(uv.downloads()) == 2
         assert runtime.drain_failed_events() == ()
     finally:
@@ -316,7 +326,9 @@ class _WaitingLauncher:
         self.processes: list[_Process] = []
         self.most_running = 0
 
-    def prepare_start(self, _spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
+    def prepare_start(
+        self, _spec: HarnessLaunchSpec, wait_seconds: float, _before_download: object
+    ) -> bool:
         self.waits.append(wait_seconds)
         if self.ready.is_set():
             return False
@@ -451,11 +463,13 @@ def test_stop_never_waits_longer_than_its_caller_allows(store: DesiredStateStore
     assert elapsed < 1.5
 
 
-def _lifecycle_actor(launcher: object, store: DesiredStateStore, clock):
+def _lifecycle_actor(
+    launcher: object, store: DesiredStateStore, clock, *, start_timeout_seconds: float = 1.0
+):
     events = _Events()
     actor = HarnessRuntimeActor(
         launcher, event_sink=events, desired_state=store, clock=clock,
-        start_timeout_seconds=1.0, failure_budget=3,
+        start_timeout_seconds=start_timeout_seconds, failure_budget=3,
         actor_host_fallback=standalone_actor_host_registry,
         desired_state_io_factory=DesiredStateIoPort,
         orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
