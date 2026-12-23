@@ -25,6 +25,7 @@ from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
+from mobe.core.app.composition import AgentIdentityProjectionView
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.kernel import StateDatabase
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
@@ -182,7 +183,7 @@ def _boot(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Launcher, 
     app._expire_previous_generation_lifecycle_state()
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     app._harnesses = client  # type: ignore[assignment]
     app._lifecycle_manager = None  # type: ignore[assignment]

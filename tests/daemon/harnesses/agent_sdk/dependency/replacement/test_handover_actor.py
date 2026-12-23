@@ -157,6 +157,24 @@ def test_an_exited_process_comes_back_as_it_was(rig: _Prepared, reconciled: bool
     assert [spec.model for spec in rig.store.load().harnesses] == [None]
 
 
+def test_an_exit_while_the_change_is_recorded_is_an_exit(
+    rig: _Prepared, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apply = rig.store.apply_harness_lifecycle
+
+    def exits_meanwhile(*args: object, **options: object) -> object:
+        applied = apply(*args, **options)
+        rig.exit()
+        return applied
+
+    monkeypatch.setattr(rig.store, "apply_harness_lifecycle", exits_meanwhile)
+    rig.assert_refused(rig.start("change", rig.prepare()))
+    rig.settle()
+    assert rig.launcher.running() == [None]
+    assert rig.launcher.models() == [None, None]
+    assert [spec.model for spec in rig.store.load().harnesses] == [None]
+
+
 def test_the_holder_may_stop_the_old_process_itself(rig: _Prepared) -> None:
     token = rig.prepare()
     rig.events.wait(rig.stop("own stop", token), 20.0)
