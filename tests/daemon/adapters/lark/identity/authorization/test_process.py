@@ -18,13 +18,27 @@ from mobe.core.edge.adapters.platform.lark.interface import create_lark_authoriz
 from mobe.kernel import create_owned_process_group
 from mobe.core.edge.adapters.platform.lark.credentials.authorization.process import AuthorizationEffect
 from tests.daemon.adapters.lark.identity.authorization.test_service import home as home
+from tests.support.runtime.parked_calls import (
+    ParkedCall,
+    assert_still_parked,
+    returns_while_parked,
+)
 
 
 class Standin:
+    """Loopback stand-in for the accounts and open APIs.
+
+    ``parked`` holds a request until the test releases it.  ``hung`` and
+    ``release`` are its events under their older names; ``parked.returned``
+    says the handler left the park, which is how a test tells "the other side
+    is still stuck" without a stopwatch (#1975).
+    """
+
     def __init__(self):
         self.approve = threading.Event()
-        self.release = threading.Event()
-        self.hung = threading.Event()
+        self.parked = ParkedCall()
+        self.release = self.parked.release
+        self.hung = self.parked.entered
         self.fail = None
         self.hang = None
         self.malformed = False
@@ -33,8 +47,7 @@ class Standin:
 
     def response(self, path, form):
         if self.hang and (self.hang == path or form.get("action", [None])[0] == self.hang):
-            self.hung.set()
-            self.release.wait(5)
+            self.parked()
         if path.endswith("tenant_access_token/internal"):
             return {"code": 0, "tenant_access_token": "fixture-tenant-token"}
         if path.endswith("application/v6/scopes"):
@@ -199,14 +212,29 @@ def test_real_hung_sdk_is_cancelled_and_reaped(home, tmp_path, standin):
 
 
 def test_inventory_network_deadline_does_not_leave_a_worker(home, tmp_path, standin):
+    """A hung scope query yields "unconfirmed" while the other side is still stuck.
+
+    #1975: judged by the event, not by "status() took under 5s".  The stand-in
+    holds the scope request until this test releases it, so it cannot answer on
+    its own; status() must come back while that request is still parked.  A
+    slower machine changes only when status() comes back.  A product that waited
+    for the answer would not return within the guard's bound, which fails with
+    the stand-in's state.  That the request arrived is asserted as before.
+    """
+
     standin.hang = "/open-apis/application/v6/scopes"
     service = create_lark_authorization_service(home, tmp_path, inventory_timeout=3)
     try:
-        before = time.monotonic()
-        result = service.status("test")
+        result = returns_while_parked(
+            service.status,
+            "test",
+            parked=standin.parked,
+            patience=3.0,
+            patience_name="inventory_timeout",
+        )
         assert standin.hung.is_set()
+        assert_still_parked(standin.parked, "scope inventory request")
         assert result["authorization"] == "unconfirmed"
-        assert time.monotonic() - before < 5
     finally:
         standin.release.set()
         service.close()
