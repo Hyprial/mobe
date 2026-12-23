@@ -349,7 +349,7 @@ def test_posix_syntax():
 
 def test_powershell_static_contract():
     text = (ROOT / "install.ps1").read_text()
-    for token in ["MOBE_TRACK", "MOBE_DL_BASE", "SHA256SUMS", "win_amd64",
+    for token in ["MOBE_TRACK", "MOBE_DL_BASE", "SHA256SUMS.v2", "SHA256SUMS", "win_amd64",
                   "Get-FileHash", "SHA256", "tool install --force", "finally",
                   "SHA-256 mismatch", "Expected exactly one wheel", "$LASTEXITCODE",
                   "tool list", "ConvertTo-Json", "install.json", "installed_version",
@@ -357,6 +357,12 @@ def test_powershell_static_contract():
         assert token in text
     assert "Invoke-Expression" not in text
     assert "https://dl.hyprial.com" in text
+    assert text.index("SHA256SUMS.v2") < text.index("SHA256SUMS missing for track")
+    assert "PSObject.Properties['Response']" in text
+    assert "PSObject.Properties['StatusCode']" in text
+    assert "-eq 404" in text
+    assert "??" not in text
+    assert "SHA256SUMS.v2" not in (ROOT / "install.sh").read_text()
 
 
 def test_powershell_parse_when_available():
@@ -406,3 +412,95 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
     assert receipt["installed_version"] == version
     assert receipt["wheel_asset_name"] == name
     assert receipt["wheel_sha256"] == line.split()[0]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
+@pytest.mark.parametrize("case", ["v2-over-held-v1", "v2-404-fallback", "v2-403-no-fallback", "v2-500-no-fallback"])
+def test_powershell_reads_v2_and_falls_back_only_on_404(tmp_path, case):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    web = tmp_path / "web"
+    v2_name, v2_line = wheel(web, "win_amd64", track="stable", version="0.5.6.3", abi="cp312-abi3")
+    v1_name, v1_line = wheel(web, "win_amd64", track="stable", version="0.5.5.7", abi="cp312-abi3")
+    v2_body = (web / "wheel/stable" / v2_name).read_bytes()
+    v1_body = (web / "wheel/stable" / v1_name).read_bytes()
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            if self.path == "/wheel/stable/SHA256SUMS.v2":
+                if case == "v2-over-held-v1":
+                    body = v2_line.encode()
+                    self.send_response(200)
+                else:
+                    code = {"v2-404-fallback": 404, "v2-403-no-fallback": 403, "v2-500-no-fallback": 500}[case]
+                    self.send_response(code)
+                    self.end_headers()
+                    return
+            elif self.path == "/wheel/stable/SHA256SUMS":
+                body = v1_line.encode()
+                self.send_response(200)
+            elif self.path == f"/wheel/stable/{v2_name}":
+                body = v2_body
+                self.send_response(200)
+            elif self.path == f"/wheel/stable/{v1_name}":
+                body = v1_body
+                self.send_response(200)
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        expected_version = "0.5.6.3" if case == "v2-over-held-v1" else "0.5.5.7"
+        stub = tmp_path / "bin" / "uv.cmd"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        tool_dir = tmp_path / "tools"
+        (tool_dir / "mobe" / "Scripts").mkdir(parents=True, exist_ok=True)
+        (tool_dir / "mobe" / "Scripts" / "python.exe").write_bytes(b"")
+        stub.write_text(
+            f'@echo off\nif "%2"=="list" echo mobe v{expected_version}\n'
+            f'if "%2"=="dir" echo {tool_dir}\nexit /b 0\n'
+        )
+        home = tmp_path / "home"
+        home.mkdir()
+        env = {
+            **os.environ,
+            "HOME": str(home), "USERPROFILE": str(home),
+            "XDG_CONFIG_HOME": str(tmp_path / "config"), "TEMP": str(tmp_path), "TMP": str(tmp_path),
+            "MOBE_TRACK": "stable", "MOBE_DL_BASE": f"http://127.0.0.1:{server.server_port}",
+            "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+            "PATH": str(stub.parent) + os.pathsep + os.environ["PATH"],
+        }
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        assert shell
+        result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                 "Bypass", "-File", str(ROOT / "install.ps1")],
+                                capture_output=True, text=True, env=env, timeout=45)
+        if case in ("v2-403-no-fallback", "v2-500-no-fallback"):
+            assert result.returncode != 0
+            assert seen == ["/wheel/stable/SHA256SUMS.v2"]
+            assert not (tmp_path / "config/mobe/install.json").exists()
+        else:
+            assert result.returncode == 0, result.stderr
+            receipt = json.loads((tmp_path / "config/mobe/install.json").read_text())["install"]
+            assert receipt["installed_version"] == expected_version
+            if case == "v2-over-held-v1":
+                assert "/wheel/stable/SHA256SUMS" not in seen
+            else:
+                assert seen[:2] == ["/wheel/stable/SHA256SUMS.v2", "/wheel/stable/SHA256SUMS"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

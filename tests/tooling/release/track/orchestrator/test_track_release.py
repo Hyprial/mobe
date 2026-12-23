@@ -196,6 +196,38 @@ def test_wheels_of_an_older_commit_do_not_block_the_release(hub) -> None:
     assert build(module, tmp_path) == 0
 
 
+def test_v2_five_equal_wheels_with_held_0_5_5_7_legacy_admits_next_internal_release(hub) -> None:
+    module, fake, repo, tmp_path = hub
+    older = repo[2][0]
+    v2 = wheel_sums(older)
+    held_legacy = v2.replace(
+        f"mobe-0.5.6+g{older[:7]}-cp312-abi3-win_amd64.whl".encode(),
+        b"mobe-0.5.5.7-cp312-abi3-win_amd64.whl",
+    )
+    fake.public["https://dl.hyprial.com/wheel/internal/SHA256SUMS.v2"] = v2
+    fake.public["https://dl.hyprial.com/wheel/internal/SHA256SUMS"] = held_legacy
+    assert build(module, tmp_path) == 0
+
+
+def test_v2_non_404_error_does_not_fall_back_to_legacy_manifest(hub, monkeypatch) -> None:
+    import urllib.error
+
+    module, fake, repo, tmp_path = hub
+    fake.public["https://dl.hyprial.com/wheel/internal/SHA256SUMS"] = wheel_sums(repo[2][0])
+    seen: list[str] = []
+
+    def fail_v2(url: str) -> bytes:
+        seen.append(url)
+        if url.endswith("/wheel/internal/SHA256SUMS.v2"):
+            raise urllib.error.HTTPError(url, 500, "error", {}, None)
+        return fake.public_manifest(url)
+
+    monkeypatch.setattr(module, "public_manifest", fail_v2)
+    with pytest.raises(urllib.error.HTTPError):
+        build(module, tmp_path)
+    assert "https://dl.hyprial.com/wheel/internal/SHA256SUMS" not in seen
+
+
 def test_a_failed_part_leaves_an_incomplete_manifest_and_no_staged_binding(hub) -> None:
     module, fake, _repo, tmp_path = hub
     fake.conclusions["testflight.yml"] = "failure"

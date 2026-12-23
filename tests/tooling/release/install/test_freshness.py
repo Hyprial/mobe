@@ -33,6 +33,7 @@ def test_mid_upload_move_preserves_manifest(wheels, source_repo, tmp_path, s3, m
 
     names = distribution(tmp_path, track, source_repo.old)
     prefix = f"wheel/{track}/"
+    s3.objects[prefix + "SHA256SUMS.v2"] = b"previous v2\n"
     s3.objects[prefix + "SHA256SUMS"] = b"previous manifest\n"
     original = r2_upload.verify_public
 
@@ -45,8 +46,31 @@ def test_mid_upload_move_preserves_manifest(wheels, source_repo, tmp_path, s3, m
     with pytest.raises(RuntimeError, match=f"stale run: {track} now at {source_repo.new}"):
         wheels["publish"](tmp_path, track, CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
     assert [key for method, key in s3.events if method == "PUT"] == [prefix + name for name in names]
+    assert s3.objects[prefix + "SHA256SUMS.v2"] == b"previous v2\n"
     assert s3.objects[prefix + "SHA256SUMS"] == b"previous manifest\n"
     assert s3.events[-1][0] == "LIST", "partial upload still requires the bucket scope guard"
+
+
+def test_track_move_between_v2_and_legacy_stops_before_legacy(wheels, source_repo, tmp_path, s3, monkeypatch):
+    import r2_upload
+
+    distribution(tmp_path, "internal", source_repo.old)
+    prefix = "wheel/internal/"
+    s3.objects[prefix + "SHA256SUMS"] = b"previous manifest\n"
+    original = r2_upload.verify_public
+
+    def move_after_v2(obj, public_base):
+        original(obj, public_base)
+        if obj.key == prefix + "SHA256SUMS.v2":
+            source_repo.move("internal", source_repo.new)
+
+    monkeypatch.setattr(r2_upload, "verify_public", move_after_v2)
+    with pytest.raises(RuntimeError, match=f"stale run: internal now at {source_repo.new}"):
+        wheels["publish"](tmp_path, "internal", CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
+    assert ("PUT", prefix + "SHA256SUMS.v2") in s3.events
+    assert ("PUT", prefix + "SHA256SUMS") not in s3.events
+    assert s3.objects[prefix + "SHA256SUMS"] == b"previous manifest\n"
+    assert s3.events[-1][0] == "LIST"
 
 
 @pytest.mark.parametrize("failure", ["missing", "unreachable"])
@@ -61,11 +85,12 @@ def test_unresolvable_track_has_no_uploads(wheels, source_repo, tmp_path, s3, fa
     assert s3.events == []
 
 
-def test_manifest_retry_rechecks_track_after_backoff(wheels, source_repo, tmp_path, s3, monkeypatch):
+@pytest.mark.parametrize("name", ["SHA256SUMS.v2", "SHA256SUMS"])
+def test_manifest_retry_rechecks_track_after_backoff(wheels, source_repo, tmp_path, s3, monkeypatch, name):
     import r2_upload
 
     distribution(tmp_path, "internal", source_repo.old)
-    key = "wheel/internal/SHA256SUMS"
+    key = f"wheel/internal/{name}"
     s3.objects[key] = b"previous manifest\n"
     s3.fail_put = key
     sleeps = []

@@ -44,6 +44,7 @@ import urllib.parse
 import zipfile
 
 from publish_wheels import require_current_track
+from r2_upload import public_wheel_manifest
 from internal_publish import (
     GH_ERRORS, PublishError, gh, gh_bytes, manifest_digest, public_manifest, published_sha7, read_run, repo,
     report, wait_for,
@@ -174,7 +175,7 @@ def require_unpublished_wheels(track: str, sha: str, own_digest: str | None) -> 
     """Refuse when the public wheels already carry ``sha`` from a stage this release does not record."""
 
     try:
-        body = public_manifest(f"{PUBLIC_BASE}/wheel/{track}/SHA256SUMS")
+        body = public_wheel_manifest(track, public_base=PUBLIC_BASE, fetch=public_manifest)
     except FileNotFoundError:
         return
     if published_sha7(body) != sha[:7]:

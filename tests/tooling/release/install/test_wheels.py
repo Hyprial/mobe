@@ -60,7 +60,11 @@ def distribution(tmp_path, track, commit, base="0.0.1", abi="cp312-abi3", remote
 def test_native_wheel_names_are_accepted_without_relabelling(wheels, tmp_path, source_repo, track):
     names = distribution(tmp_path, track, source_repo.old)
     objects = wheels["wheel_objects"](tmp_path, track, source_repo.old)
-    assert [obj.key for obj in objects] == [f"wheel/{track}/{name}" for name in names + ["SHA256SUMS"]]
+    assert [obj.key for obj in objects] == [
+        f"wheel/{track}/{name}" for name in names + ["SHA256SUMS.v2", "SHA256SUMS"]
+    ]
+    assert objects[-2].body == objects[-1].body
+    assert objects[-2].content_type == objects[-1].content_type == "text/plain; charset=utf-8"
 
 @pytest.mark.parametrize("remote", ["ssh://git@git.internal.invalid/org/repo.git", ""])
 
@@ -96,11 +100,16 @@ def test_wheels_verified_before_sums_switch(wheels, tmp_path, s3, track, source_
     wheels["publish"](tmp_path, track, CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
     prefix = f"wheel/{track}/"
     assert [key for method, key in s3.events if method == "PUT"] == [
-        prefix + name for name in names + ["SHA256SUMS"]]
-    switch = s3.events.index(("PUT", prefix + "SHA256SUMS"))
+        prefix + name for name in names + ["SHA256SUMS.v2", "SHA256SUMS"]]
+    v2_switch = s3.events.index(("PUT", prefix + "SHA256SUMS.v2"))
+    v1_switch = s3.events.index(("PUT", prefix + "SHA256SUMS"))
     for name in names:
-        assert s3.events.index(("GET", prefix + name)) < switch
-    assert ("GET", prefix + "SHA256SUMS") in s3.events[switch:]
+        assert s3.events.index(("GET", prefix + name)) < v2_switch
+    assert v2_switch < s3.events.index(("GET", prefix + "SHA256SUMS.v2")) < v1_switch
+    assert ("GET", prefix + "SHA256SUMS") in s3.events[v1_switch:]
+    assert s3.objects[prefix + "SHA256SUMS.v2"] == s3.objects[prefix + "SHA256SUMS"]
+    assert s3.metadata[prefix + "SHA256SUMS.v2"] == ("max-age=60, must-revalidate", "text/plain; charset=utf-8")
+    assert s3.metadata[prefix + "SHA256SUMS"] == ("max-age=60, must-revalidate", "text/plain; charset=utf-8")
     assert s3.events[0][0] == s3.events[-1][0] == "LIST"
     assert s3.objects["unrelated/old"] == b"keep"
 
@@ -140,6 +149,7 @@ def test_failed_wheel_never_switches_manifest(wheels, tmp_path, s3, failure, sou
         s3.fail_put = key
     with pytest.raises(RuntimeError):
         wheels["publish"](tmp_path, "internal", CREDS, source_sha=source_repo.old, endpoint=s3.url, public_base=s3.url)
+    assert ("PUT", "wheel/internal/SHA256SUMS.v2") not in s3.events
     assert ("PUT", "wheel/internal/SHA256SUMS") not in s3.events
     assert s3.events[-1][0] == "LIST"
 
@@ -259,3 +269,28 @@ def test_repeat_publication_preserves_existing_wheel_bytes(wheels, tmp_path, s3,
                           endpoint=s3.url, public_base=s3.url)
     assert s3.objects[first] == b"previous immutable build"
     assert not any(method == "PUT" for method, _key in s3.events)
+
+
+def test_stop_between_v2_and_legacy_manifest_repairs_on_rerun(wheels, tmp_path, s3, source_repo, monkeypatch):
+    import r2_upload
+
+    names = distribution(tmp_path, "internal", source_repo.old)
+    prefix = "wheel/internal/"
+    monkeypatch.setattr(r2_upload.time, "sleep", lambda _seconds: None)
+    s3.fail_put = prefix + "SHA256SUMS"
+    with pytest.raises(RuntimeError):
+        wheels["publish"](tmp_path, "internal", CREDS, source_sha=source_repo.old,
+                          endpoint=s3.url, public_base=s3.url)
+    assert prefix + "SHA256SUMS.v2" in s3.objects
+    assert prefix + "SHA256SUMS" not in s3.objects
+    s3.fail_put = None
+    s3.events.clear()
+    wheels["publish"](tmp_path, "internal", CREDS, source_sha=source_repo.old,
+                      endpoint=s3.url, public_base=s3.url)
+    assert [key for method, key in s3.events if method == "PUT"] == [
+        prefix + "SHA256SUMS.v2",
+        prefix + "SHA256SUMS",
+    ]
+    for name in names:
+        assert ("GET", prefix + name) in s3.events
+    assert s3.objects[prefix + "SHA256SUMS.v2"] == s3.objects[prefix + "SHA256SUMS"] == (tmp_path / "SHA256SUMS").read_bytes()

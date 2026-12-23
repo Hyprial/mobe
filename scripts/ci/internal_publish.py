@@ -102,12 +102,10 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 import zipfile
 
 from release_tracks import TrackError, Tracks
-from r2_upload import PUBLIC_BASE, NoRedirect, public_request
+from r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
 
 TRACK = "internal"
 WORKFLOW = "wheel-release.yml"
@@ -166,19 +164,6 @@ def gh_bytes(*argv: str) -> bytes:
 
 def sleep(seconds: float) -> None:
     time.sleep(seconds)
-
-
-def public_manifest(url: str) -> bytes:
-    """Read the public manifest; raise FileNotFoundError for 404 and URLError otherwise."""
-
-    try:
-        with urllib.request.build_opener(NoRedirect()).open(public_request(url), timeout=30) as response:
-            return response.read(64 * 1024 + 1)
-    except urllib.error.HTTPError as error:
-        error.close()
-        if error.code == 404:
-            raise FileNotFoundError(url) from None
-        raise
 
 
 def repo() -> str:
@@ -406,9 +391,8 @@ def main() -> int:
 
 
 def run(tracks: Tracks) -> int:
-    manifest_url = f"{PUBLIC_BASE}/wheel/{TRACK}/SHA256SUMS"
     try:
-        current = published_sha7(public_manifest(manifest_url))
+        current = published_sha7(public_wheel_manifest(TRACK, public_base=PUBLIC_BASE, fetch=public_manifest))
     except FileNotFoundError:
         current = ""
     sha = track_sha(tracks)

@@ -18,6 +18,7 @@ import pytest
 from tests.support.ci.ci_workflow_policy import unpinned_uses_offenders_in
 from tests.support.ci_download import gate_scope_policy as scope
 from tests.support.ci_download import github_gate_policy as policy
+from tests.tooling.release.desktop.test_desktop_release import TAG as DESKTOP_TAG, hub as hub
 
 WORKFLOW = "release-desktop.yml"
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
@@ -244,3 +245,31 @@ def test_package_clients_publishes_each_signing_mode_under_the_tag_release_deskt
     assert result.stdout == f"clients-stable-abc1234{suffix}"
     source = (Path(__file__).resolve().parents[4] / "scripts/ci/desktop_release.py").read_text(encoding="utf-8")
     assert 'f"clients-stable-{source_sha[:7]}" + ("-candidate" if macos_signing == "candidate" else "")' in source
+
+
+@pytest.mark.parametrize("case", ["v2", "404-fallback", "500-no-fallback"])
+def test_admit_reads_v2_manifest_and_falls_back_only_on_404(hub, monkeypatch, case) -> None:
+    import urllib.error
+
+    module, github, tracks, _files, _state = hub
+    seen: list[str] = []
+    v2 = f"{module.PUBLIC_BASE}/wheel/stable/SHA256SUMS.v2"
+    legacy = f"{module.PUBLIC_BASE}/wheel/stable/SHA256SUMS"
+
+    def fetch(url: str) -> bytes:
+        seen.append(url)
+        if url == v2:
+            if case == "404-fallback":
+                raise FileNotFoundError(url)
+            if case == "500-no-fallback":
+                raise urllib.error.HTTPError(url, 500, "boom", {}, None)
+        return github.public
+
+    monkeypatch.setattr(module, "public_manifest", fetch)
+    if case == "500-no-fallback":
+        with pytest.raises(module.PublishError, match="visibility"):
+            module.admit(tracks, DESKTOP_TAG, dry_run=True)
+        assert seen == [v2]
+    else:
+        assert module.admit(tracks, DESKTOP_TAG, dry_run=True) == 0
+        assert seen == ([v2] if case == "v2" else [v2, legacy])

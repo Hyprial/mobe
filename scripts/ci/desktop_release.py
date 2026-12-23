@@ -42,11 +42,10 @@ from internal_publish import (
     sleep,
 )
 from internal_track import require_dev_history
-from r2_upload import PUBLIC_BASE
+from r2_upload import PUBLIC_BASE, public_wheel_manifest
 from release_tracks import TrackError, Tracks
 
 WORKFLOW = "package-clients.yml"
-PUBLIC_URL = f"{PUBLIC_BASE}/wheel/stable/SHA256SUMS"
 VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+")
 EXPECTED_TEAM_ID = "X477ZWLC8H"
 MACOS_SIGNING_MODES = ("formal", "candidate")
@@ -192,7 +191,7 @@ def admit(tracks: Tracks, tag: str, *, dry_run: bool, macos_signing: str = "form
         raise PublishError(f"stable Release assets differ from the five {version} wheels and SHA256SUMS")
     try:
         release_manifest = _asset_bytes(stable_assets["SHA256SUMS"], "stable SHA256SUMS")
-        visible_manifest = public_manifest(PUBLIC_URL)
+        visible_manifest = public_wheel_manifest("stable", public_base=PUBLIC_BASE, fetch=public_manifest)
     except (OSError, urllib.error.URLError) as error:
         raise PublishError(f"could not read stable wheel visibility evidence: {error}") from error
     if visible_manifest != release_manifest:

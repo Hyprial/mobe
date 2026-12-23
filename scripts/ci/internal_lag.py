@@ -33,10 +33,12 @@ import os
 import re
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 
-PUBLIC_SUMS = "https://dl.hyprial.com/wheel/internal/SHA256SUMS"
+if __package__:
+    from .r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
+else:
+    from r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
+
 GATE_PATH = ".github/workflows/gate.yml"
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -91,18 +93,12 @@ def green_dev_push_gate(repo: str, sha: str) -> bool:
 
 
 def public_sums() -> bytes | None:
-    """Return the public internal SHA256SUMS, or None when nothing is published."""
+    """Return the complete public internal wheel manifest, or None when nothing is published."""
 
-    request = urllib.request.Request(PUBLIC_SUMS, headers={"Cache-Control": "no-cache",
-                                                           "User-Agent": "mobe-release-verify/1"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read(64 * 1024)
-    except urllib.error.HTTPError as error:
-        error.close()
-        if error.code == 404:
-            return None
-        raise
+        return public_wheel_manifest("internal", public_base=PUBLIC_BASE, fetch=public_manifest)
+    except FileNotFoundError:
+        return None
 
 
 def published_commit() -> str | None:

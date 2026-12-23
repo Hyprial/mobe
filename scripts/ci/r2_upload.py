@@ -32,6 +32,8 @@ IMMUTABLE_KEY = re.compile(
     r"|release/(?:internal|nightly)/[^/]+/release-manifest\.json"
 )
 PUBLIC_BASE = "https://dl.hyprial.com"
+WHEEL_MANIFEST_V2 = "SHA256SUMS.v2"
+WHEEL_MANIFEST_LEGACY = "SHA256SUMS"
 # Cloudflare answers urllib's default "Python-urllib/x.y" UA with 403 (error 1010).
 READ_BACK_USER_AGENT = "mobe-release-verify/1"
 SECRET_NAMES = ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
@@ -226,6 +228,38 @@ class R2:
 
 def public_request(url: str) -> Request:
     return Request(url, headers={"Cache-Control": "no-cache", "User-Agent": READ_BACK_USER_AGENT}, method="GET")
+
+
+def public_manifest(url: str, *, limit: int = 64 * 1024 + 1, timeout: float = 30) -> bytes:
+    """Read one public manifest without redirects; raise FileNotFoundError only on HTTP 404."""
+    try:
+        with build_opener(NoRedirect()).open(public_request(url), timeout=timeout) as response:
+            return response.read(limit)
+    except HTTPError as error:
+        error.close()
+        if error.code == 404:
+            raise FileNotFoundError(url) from None
+        raise
+
+
+def public_wheel_manifest(
+    track: str,
+    *,
+    public_base: str = PUBLIC_BASE,
+    fetch: Callable[[str], bytes] | None = None,
+    allow_fallback: bool = True,
+) -> bytes:
+    """Read the complete public wheel list for ``track``: v2 first, falling back only on HTTP 404."""
+    if not track or "/" in track:
+        raise ValueError(f"invalid wheel track: {track!r}")
+    base = f"{public_base.rstrip('/')}/wheel/{track}"
+    reader = fetch or public_manifest
+    try:
+        return reader(f"{base}/{WHEEL_MANIFEST_V2}")
+    except FileNotFoundError:
+        if not allow_fallback:
+            raise
+    return reader(f"{base}/{WHEEL_MANIFEST_LEGACY}")
 
 
 def verify_public(obj: Object, public_base: str = PUBLIC_BASE) -> None:

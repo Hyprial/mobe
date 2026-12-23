@@ -172,10 +172,13 @@ def hub(repo, monkeypatch, tmp_path):
         return buffer.getvalue()
 
     def public(url: str) -> bytes:
-        assert url == f"{PUBLIC_BASE}/wheel/internal/SHA256SUMS", url
-        if isinstance(state["manifest"], Exception):
-            raise state["manifest"]
-        return state["manifest"]
+        v2 = f"{PUBLIC_BASE}/wheel/internal/SHA256SUMS.v2"
+        legacy = f"{PUBLIC_BASE}/wheel/internal/SHA256SUMS"
+        assert url in (v2, legacy), url
+        target = state["manifest"] if url == v2 else state.get("legacy", FileNotFoundError(legacy))
+        if isinstance(target, Exception):
+            raise target
+        return target
 
     monkeypatch.setattr(module, "gh", gh)
     monkeypatch.setattr(module, "gh_bytes", gh_bytes)
@@ -763,7 +766,20 @@ def test_the_manifest_is_read_from_the_public_base_over_https_without_credential
 
     module.public_manifest = public
     assert module.main() == 0
-    assert seen == [f"{PUBLIC_BASE}/wheel/internal/SHA256SUMS"]
+    assert seen == [f"{PUBLIC_BASE}/wheel/internal/SHA256SUMS.v2"]
+
+
+def test_split_v2_and_held_windows_legacy_admits_next_internal_release(hub):
+    module, github, repo, files, state = hub
+    older = repo[2][0]
+    state["manifest"] = manifest_bytes(older)
+    state["legacy"] = manifest_bytes(older).replace(
+        f"mobe-{VERSION}+g{older[:7]}-cp312-abi3-win_amd64.whl".encode(),
+        b"mobe-0.5.5.7-cp312-abi3-win_amd64.whl",
+    )
+    assert module.main() == 0
+    assert len(stages(github)) == 1 and len(publishes(github)) == 1
+    assert files["output"].read_text(encoding="utf-8") == f"published={repo[2][2]}\n"
 
 
 
@@ -846,7 +862,7 @@ def test_the_script_dispatches_and_reads_but_never_publishes_by_itself():
             imported.add(node.module or "")
     assert imported == {
         "__future__", "hashlib", "io", "json", "os", "pathlib", "re", "subprocess", "sys",
-        "tempfile", "time", "urllib.error", "urllib.request", "zipfile", "release_tracks", "r2_upload",
+        "tempfile", "time", "zipfile", "release_tracks", "r2_upload",
     }
 
 

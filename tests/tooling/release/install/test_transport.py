@@ -103,6 +103,8 @@ SHORT = "max-age=60, must-revalidate"
     ("desktop/nightly/0.5.6+g0da9af5/mobe.apk", IMMUTABLE),
     ("release/internal/0.5.6.3+g0da9af5/release-manifest.json", IMMUTABLE),
     ("wheel/internal/SHA256SUMS", SHORT),
+    ("wheel/internal/SHA256SUMS.v2", SHORT),
+    ("wheel/stable/SHA256SUMS.v2", SHORT),
     ("wheel/v0.5.6/SHA256SUMS", SHORT),
     ("desktop/v0.5.6/SHA256SUMS", SHORT),
     ("desktop/nightly/0.5.6+g0da9af5/SHA256SUMS", SHORT),
@@ -122,6 +124,89 @@ def test_an_upload_stores_the_cache_and_type_the_domain_will_serve(transport, s3
     client = transport.R2({"R2_ACCESS_KEY_ID": "a", "R2_SECRET_ACCESS_KEY": "b", "R2_BUCKET": "test-bucket",
                            "R2_ENDPOINT": "https://" + "a" * 32 + ".r2.cloudflarestorage.com"}, endpoint=s3.url)
     wheel, sums = "wheel/internal/mobe-1+g0da9af5-py3-none-any.whl", "wheel/internal/SHA256SUMS"
+    sums_v2 = "wheel/internal/SHA256SUMS.v2"
     client.put(transport.Object(wheel, b"x", "application/zip"))
+    client.put(transport.Object(sums_v2, b"y", "text/plain; charset=utf-8"))
     client.put(transport.Object(sums, b"y", "text/plain; charset=utf-8"))
-    assert s3.metadata == {wheel: (IMMUTABLE, "application/zip"), sums: (SHORT, "text/plain; charset=utf-8")}
+    assert s3.metadata == {
+        wheel: (IMMUTABLE, "application/zip"),
+        sums_v2: (SHORT, "text/plain; charset=utf-8"),
+        sums: (SHORT, "text/plain; charset=utf-8"),
+    }
+
+
+def _serve_manifest(routes: dict[str, tuple[int, bytes]]):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            status, body = routes.get(self.path, (404, b""))
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}", seen
+
+
+def test_public_wheel_manifest_reads_v2_and_falls_back_only_on_404(transport, monkeypatch):
+    from urllib.error import HTTPError
+
+    for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+    server, thread, base, seen = _serve_manifest({
+        "/wheel/internal/SHA256SUMS.v2": (200, b"v2-bytes\n"),
+        "/wheel/internal/SHA256SUMS": (200, b"v1-bytes\n"),
+        "/wheel/nightly/SHA256SUMS": (200, b"legacy-nightly\n"),
+        "/wheel/stable/SHA256SUMS.v2": (500, b"boom"),
+        "/wheel/stable/SHA256SUMS": (200, b"stable-legacy\n"),
+        "/wheel/denied/SHA256SUMS.v2": (403, b"forbidden"),
+        "/wheel/denied/SHA256SUMS": (200, b"denied-legacy\n"),
+        "/wheel/malformed/SHA256SUMS.v2": (200, b"not a valid manifest\n"),
+        "/wheel/malformed/SHA256SUMS": (200, b"valid-legacy\n"),
+    })
+    try:
+        assert transport.public_wheel_manifest("internal", public_base=base) == b"v2-bytes\n"
+        assert seen == ["/wheel/internal/SHA256SUMS.v2"]
+
+        seen.clear()
+        assert transport.public_wheel_manifest("nightly", public_base=base) == b"legacy-nightly\n"
+        assert seen == ["/wheel/nightly/SHA256SUMS.v2", "/wheel/nightly/SHA256SUMS"]
+
+        seen.clear()
+        with pytest.raises(FileNotFoundError):
+            transport.public_wheel_manifest("nightly", public_base=base, allow_fallback=False)
+        assert seen == ["/wheel/nightly/SHA256SUMS.v2"]
+
+        seen.clear()
+        with pytest.raises(FileNotFoundError):
+            transport.public_wheel_manifest("absent", public_base=base)
+        assert seen == ["/wheel/absent/SHA256SUMS.v2", "/wheel/absent/SHA256SUMS"]
+
+        for track, code in (("stable", 500), ("denied", 403)):
+            seen.clear()
+            with pytest.raises(HTTPError) as exc:
+                transport.public_wheel_manifest(track, public_base=base)
+            assert exc.value.code == code
+            assert seen == [f"/wheel/{track}/SHA256SUMS.v2"]
+
+        seen.clear()
+        assert transport.public_wheel_manifest("malformed", public_base=base) == b"not a valid manifest\n"
+        assert seen == ["/wheel/malformed/SHA256SUMS.v2"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

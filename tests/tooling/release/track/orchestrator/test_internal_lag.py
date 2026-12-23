@@ -189,3 +189,59 @@ def test_a_failed_internal_release_resumes_on_its_commit_after_internal_moved_on
     monkeypatch.setattr(internal_lag, "green_dev_push_gate", lambda name, sha: False)
     with pytest.raises(module.PublishError, match="cannot be resumed"):
         build(module, tmp_path, resume=6100)
+
+
+def test_internal_lag_reads_v2_manifest_when_legacy_holds_windows_at_0_5_5_7(repo, monkeypatch) -> None:
+    import urllib.error
+
+    from tests.tooling.release.track.orchestrator.fakes import wheel_sums
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import internal_lag
+
+    work, _git, commits = repo
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(internal_lag, "green_dev_push_gate", lambda name, sha: True)
+    v2 = wheel_sums(commits[0])
+    held_legacy = v2.replace(
+        f"mobe-0.5.6+g{commits[0][:7]}-cp312-abi3-win_amd64.whl".encode(),
+        f"mobe-0.5.5.7+g{commits[2][:7]}-cp312-abi3-win_amd64.whl".encode(),
+    )
+    seen: list[str] = []
+
+    def serve(url: str) -> bytes:
+        seen.append(url)
+        if url.endswith("/wheel/internal/SHA256SUMS.v2"):
+            return v2
+        if url.endswith("/wheel/internal/SHA256SUMS"):
+            return held_legacy
+        raise AssertionError(url)
+
+    monkeypatch.setattr(internal_lag, "public_manifest", serve)
+    assert internal_lag.admitted("internal", commits[1], commits[2], "owner/repo") is True
+    assert seen == [f"{internal_lag.PUBLIC_BASE}/wheel/internal/SHA256SUMS.v2"]
+
+    seen.clear()
+
+    def v2_404(url: str) -> bytes:
+        seen.append(url)
+        if url.endswith("/wheel/internal/SHA256SUMS.v2"):
+            raise FileNotFoundError(url)
+        return v2
+
+    monkeypatch.setattr(internal_lag, "public_manifest", v2_404)
+    assert internal_lag.admitted("internal", commits[1], commits[2], "owner/repo") is True
+    assert seen == [
+        f"{internal_lag.PUBLIC_BASE}/wheel/internal/SHA256SUMS.v2",
+        f"{internal_lag.PUBLIC_BASE}/wheel/internal/SHA256SUMS",
+    ]
+
+    seen.clear()
+
+    def v2_500(url: str) -> bytes:
+        seen.append(url)
+        raise urllib.error.HTTPError(url, 500, "boom", {}, None)
+
+    monkeypatch.setattr(internal_lag, "public_manifest", v2_500)
+    assert internal_lag.admitted("internal", commits[1], commits[2], "owner/repo") is False
+    assert seen == [f"{internal_lag.PUBLIC_BASE}/wheel/internal/SHA256SUMS.v2"]

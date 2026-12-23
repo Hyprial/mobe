@@ -10,7 +10,7 @@ import re
 import subprocess
 from urllib.request import Request, urlopen
 
-from r2_upload import Object, verify_public
+from r2_upload import Object, public_manifest, public_wheel_manifest, verify_public
 from release_tracks import Tracks
 from verify_tailcat_wheels import verify_set
 
@@ -108,6 +108,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     expected = verify_release(args.tag, args.directory, args.download)
     for asset in sorted(args.directory.iterdir()):
+        if asset.name == "SHA256SUMS":
+            if public_wheel_manifest("stable", fetch=public_manifest) != asset.read_bytes():
+                raise ValueError("public stable wheel manifest differs from GitHub Release SHA256SUMS")
+            continue
         verify_public(Object(f"wheel/stable/{asset.name}", asset.read_bytes(), "application/zip"))
     if resolve(args.tag) != expected:
         raise ValueError("stable moved during R2 verification")

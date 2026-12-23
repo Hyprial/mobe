@@ -1,4 +1,7 @@
 # Public Windows amd64 wheel installer. MOBE_DL_BASE is for isolated tests.
+# Reads wheel/<track>/SHA256SUMS.v2 first and falls back to SHA256SUMS only on
+# HTTP 404 (tracks not yet republished); any other HTTP or transport error fails
+# closed without touching SHA256SUMS.
 # Native wheels pin CPython 3.12 (`--python 3.12`).  A `cpython>=3.12` request
 # can resolve to a free-threaded 3.14t build, which rejects abi3 wheels; 3.12
 # has no free-threaded variant, so the module always gets a GIL interpreter.
@@ -45,14 +48,36 @@ try {
     }
     $url = $base.TrimEnd('/') + '/wheel/' + $track
     $sumsPath = Join-Path $temp 'SHA256SUMS'
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri "$url/SHA256SUMS" -OutFile $sumsPath -TimeoutSec 120
-    } catch {
-        $response = $_.Exception.PSObject.Properties['Response']
-        if ($response -and $response.Value -and [int]$response.Value.StatusCode -eq 404) {
+    $readSums = {
+        param([string]$manifestName)
+        if (Test-Path -LiteralPath $sumsPath) {
+            Remove-Item -LiteralPath $sumsPath -Force
+        }
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "$url/$manifestName" -OutFile $sumsPath -TimeoutSec 120
+            return $true
+        } catch {
+            if (Test-Path -LiteralPath $sumsPath) {
+                Remove-Item -LiteralPath $sumsPath -Force
+            }
+            $response = $_.Exception.PSObject.Properties['Response']
+            $status = $null
+            if ($response -and $response.Value) {
+                $statusProp = $response.Value.PSObject.Properties['StatusCode']
+                if ($statusProp -and $null -ne $statusProp.Value) {
+                    $status = [int]$statusProp.Value
+                }
+            }
+            if ($status -eq 404) {
+                return $false
+            }
+            throw "$manifestName download failed for track $track"
+        }
+    }
+    if (-not (& $readSums 'SHA256SUMS.v2')) {
+        if (-not (& $readSums 'SHA256SUMS')) {
             throw "SHA256SUMS missing for track $track (HTTP 404); ask infra-ops to mirror this track."
         }
-        throw "SHA256SUMS download failed for track $track"
     }
     $candidates = @(
         foreach ($line in (Get-Content -LiteralPath $sumsPath)) {

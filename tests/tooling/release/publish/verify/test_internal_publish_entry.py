@@ -169,22 +169,33 @@ def workflow_command() -> list[str]:
 
 
 class Manifest(BaseHTTPRequestHandler):
-    """Loopback stand-in for the public ``wheel/internal/SHA256SUMS``."""
+    """Loopback stand-in for the public ``wheel/internal/SHA256SUMS(.v2)``."""
 
-    body: bytes | None = None
+    body: bytes | dict[str, bytes | int] | None = None
     paths: list[str] = []
 
     def do_GET(self):
         type(self).paths.append(self.path)
-        if type(self).body is None:
+        configured = type(self).body
+        if isinstance(configured, dict):
+            entry = configured.get(self.path, 404)
+            if isinstance(entry, int):
+                self.send_response(entry)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            payload = entry
+        elif configured is None:
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        else:
+            payload = configured
         self.send_response(200)
-        self.send_header("Content-Length", str(len(type(self).body)))
+        self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(type(self).body)
+        self.wfile.write(payload)
 
     def log_message(self, format, *args):
         return
@@ -300,7 +311,7 @@ def test_a_current_manifest_makes_the_process_print_no_publish_and_exit_zero(pub
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines() == [f"NO-PUBLISH: internal wheels already at {sha}"]
     assert calls == [] and not output.exists()
-    assert Manifest.paths == ["/wheel/internal/SHA256SUMS"]
+    assert Manifest.paths == ["/wheel/internal/SHA256SUMS.v2"]
 
 
 def test_a_manifest_of_another_sha_makes_the_process_stage_and_publish(publisher, repo):
@@ -323,7 +334,24 @@ def test_an_absent_manifest_makes_the_process_stage_and_publish(publisher, repo)
     sha = remote(repo, "internal")
     completed, calls, output = publisher(None)
     assert completed.returncode == 0, completed.stderr
-    assert Manifest.paths == ["/wheel/internal/SHA256SUMS"]
+    assert Manifest.paths == ["/wheel/internal/SHA256SUMS.v2", "/wheel/internal/SHA256SUMS"]
+    assert [call["inputs[sha]"] for call in dispatches(calls)] == [sha, sha]
+    assert output.read_text(encoding="utf-8") == f"published={sha}\n"
+
+
+def test_split_v2_with_held_windows_legacy_publishes_next_internal_commit(publisher, repo):
+    sha = remote(repo, "internal")
+    v2 = manifest_bytes(sha, seventh=OTHER_STAMP)
+    legacy = v2.replace(
+        f"mobe-{VERSION}+g{OTHER_STAMP}-cp312-abi3-win_amd64.whl".encode(),
+        b"mobe-0.5.5.7-cp312-abi3-win_amd64.whl",
+    )
+    completed, calls, output = publisher({
+        "/wheel/internal/SHA256SUMS.v2": v2,
+        "/wheel/internal/SHA256SUMS": legacy,
+    })
+    assert completed.returncode == 0, completed.stderr
+    assert Manifest.paths == ["/wheel/internal/SHA256SUMS.v2"]
     assert [call["inputs[sha]"] for call in dispatches(calls)] == [sha, sha]
     assert output.read_text(encoding="utf-8") == f"published={sha}\n"
 

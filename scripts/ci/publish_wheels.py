@@ -15,10 +15,10 @@ import zipfile
 
 if __package__:
     from .internal_lag import admitted as internal_lag_admitted
-    from .r2_upload import Object, PUBLIC_BASE, R2, publish_objects
+    from .r2_upload import Object, PUBLIC_BASE, R2, WHEEL_MANIFEST_LEGACY, WHEEL_MANIFEST_V2, publish_objects
 else:
     from internal_lag import admitted as internal_lag_admitted
-    from r2_upload import Object, PUBLIC_BASE, R2, publish_objects
+    from r2_upload import Object, PUBLIC_BASE, R2, WHEEL_MANIFEST_LEGACY, WHEEL_MANIFEST_V2, publish_objects
 
 _SOURCE_REMOTE = runpy.run_path(str(Path(__file__).with_name("wheel_source_remote.py")))
 TRACKS = frozenset({"stable", "nightly", "internal"})
@@ -82,7 +82,8 @@ def wheel_objects(directory: Path, track: str, source_sha: str) -> list[Object]:
             raise ValueError("incomplete set or mixed versions/ABIs")
     except (OSError, UnicodeError, ValueError) as error:
         raise RuntimeError("Invalid wheel set: five same-version platform wheels with valid SHA256SUMS required") from error
-    objects.append(Object(f"wheel/{track}/SHA256SUMS", manifest, "text/plain; charset=utf-8"))
+    objects.append(Object(f"wheel/{track}/{WHEEL_MANIFEST_V2}", manifest, "text/plain; charset=utf-8"))
+    objects.append(Object(f"wheel/{track}/{WHEEL_MANIFEST_LEGACY}", manifest, "text/plain; charset=utf-8"))
     return objects
 
 
@@ -125,15 +126,17 @@ def publish(directory: Path, track: str, env: dict[str, str], *, source_sha: str
     require_current_track(track, source_sha)  # Before ANY bucket upload.
     client = R2(env, endpoint=endpoint)
     prefix = f"wheel/{track}/"
+    manifest_keys = frozenset({prefix + WHEEL_MANIFEST_V2, prefix + WHEEL_MANIFEST_LEGACY})
 
     def check_manifest(obj: Object) -> None:
-        if obj.key == prefix + "SHA256SUMS":
+        if obj.key in manifest_keys:
             require_current_track(track, source_sha)
 
     publish_objects(client, objects, lambda key: key.startswith(prefix),
                     public_base=public_base, verify_each=True, before_put=check_manifest,
                     # 守卫只看本 track 的前缀: 快照级收敛,而不是把别人的写入判成我方越界。
-                    snapshot_prefix=prefix, immutable_keys=frozenset(obj.key for obj in objects[:-1]))
+                    snapshot_prefix=prefix,
+                    immutable_keys=frozenset(obj.key for obj in objects if obj.key not in manifest_keys))
 
 
 def main() -> int:
