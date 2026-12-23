@@ -280,7 +280,9 @@ def test_a_change_that_is_being_applied_is_not_in_effect_yet(
     download.finished.set()
     cell = _set_rules(download.app, "foo", **_TIGHT)
     assert reached.wait(30.0)
-    shown = _until_shown(download, lambda seen: seen["revision"] == cell.revision)
+    coordinator = download.app._cell_reconcile_coordinator
+    wait_until(lambda: coordinator.snapshot(cell.cell_id).revision == cell.revision, timeout=30.0)
+    shown = _shown(download)
     assert shown["effectiveRevision"] == download.cell.revision
     assert (shown["state"], shown["reason"]) == ("active", None)
     go_on.set()

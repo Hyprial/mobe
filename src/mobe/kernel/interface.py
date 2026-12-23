@@ -241,6 +241,7 @@ from mobe.kernel.impl.log import (
     migrate_pre_trajectory_logs,
     PRE_TRAJECTORY_ARCHIVE,
     redact,
+    redact_homes,
     route_path,
 )
 from mobe.kernel.impl.log.stamps import (
@@ -761,6 +762,7 @@ __all__ = [
     "delivery_event_payload",
     "redact_turn_excerpt",
     "redact",
+    "redact_homes",
     "release_off_turn",
     "reply_message_id",
     "require_initialized_mobe_home",

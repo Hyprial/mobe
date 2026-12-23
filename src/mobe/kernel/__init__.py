@@ -290,6 +290,7 @@ from mobe.kernel.interface import (
     is_valid_device_id as is_valid_device_id,
     resolve_node_id as resolve_node_id,
     redact as redact,
+    redact_homes as redact_homes,
     reply_message_id as reply_message_id,
     require_initialized_mobe_home as require_initialized_mobe_home,
     RESERVED_AGENT_ACTOR_NAMES as RESERVED_AGENT_ACTOR_NAMES,

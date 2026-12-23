@@ -43,6 +43,7 @@ from mobe.kernel import (
     OwnedProcessGroup,
     create_owned_process_group,
     is_windows_owned_process_group,
+    redact_homes,
     spawn_kwargs,
 )
 
@@ -61,10 +62,6 @@ _URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
 _URL = re.compile(
     r"\b([A-Za-z][A-Za-z0-9+.-]*://)(\[[0-9A-Fa-f:.]+\]|[^\s/:?#`'\"<>)]+)"
     r"(?:[^\s`'\"<>]*[^\s`'\"<>)\],;.])?"
-)
-_HOME = re.compile(
-    r"(?<![\w.-])(?:/home/[^/\s:`'\"]+|/Users/[^/\s:`'\"]+|/root(?![\w.-])"
-    r"|[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:*?\"<>|\r\n]+(?=[\\/])|[^\\/\s:`'\"]+))"
 )
 _CHILD_ENVIRONMENT_NAMES = (
     "PATH",
@@ -607,10 +604,7 @@ def _short_reason(text: str, homes: tuple[str, ...] = ()) -> str:
     """
 
     text = _URL.sub(r"\1\2", _URL_USERINFO.sub("", text))
-    for home in homes:
-        if len(Path(home).parts) > 1:
-            text = re.sub(re.escape(home.rstrip("\\/")) + r"(?![\w.-])", "~", text)
-    text = _HOME.sub("~", text)
+    text = redact_homes(text, homes)
     line = " ".join(summarize_stderr(text, max_lines=6, max_bytes=2048).split())
     return line if len(line) <= _REASON_CHARACTERS else f"…{line[-_REASON_CHARACTERS:]}"
 

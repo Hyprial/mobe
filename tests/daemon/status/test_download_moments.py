@@ -8,12 +8,16 @@ The daemons, their restart, restore and store are the product's.
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from mobe.cli.commands.daemon.top import _render_top
+from mobe.core.app.application.messaging.status import snapshots
 from mobe.core.app.status import build_actor_status_snapshot
+from mobe.core.runtime.harness.actor.contracts import HarnessProjection, _Record
+from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _rows
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     real_rig as real_rig,
@@ -162,3 +166,41 @@ def test_the_stored_reason_is_for_an_offline_actor_without_another(
         start_failures={actor: "stored"},
     )
     assert row.get("error") == shown
+
+
+@pytest.mark.parametrize(
+    ("given_up", "operation"), [(False, "starting"), (True, None)]
+)
+def test_a_harness_that_gave_up_is_not_starting_while_its_mark_is_written(
+    given_up: bool, operation: str | None
+) -> None:
+    record = _Record(HarnessLaunchSpec("claude", "foo", False))
+    record.download_mark_coming = True
+    record.restore_failed_terminal = given_up
+    projection = HarnessProjection()
+    projection.publish({"claude:foo": record}, 1)
+    [facts] = projection.read_run_facts().values()
+    assert facts.operation == operation
+
+
+@pytest.mark.parametrize(
+    ("row", "shown"),
+    [
+        ({"state": "retrying", "running": False}, _DOWNLOADING),
+        ({"state": "failed", "running": False}, _INTERRUPTED),
+        ({"state": None, "running": True}, None),
+    ],
+)
+def test_the_stored_failure_gives_way_to_a_running_download_and_to_a_running_harness(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], shown: str | None
+) -> None:
+    """The row of a harness that has just come up is still stored as ``failed``."""
+
+    monkeypatch.setattr(snapshots, "stored_start_failure", lambda *_: (_INTERRUPTED, 7))
+    spec = HarnessLaunchSpec("claude", "foo", False, status="failed")
+    snapshot = SimpleNamespace(
+        desired=SimpleNamespace(harnesses=(spec,)),
+        statuses=({"id": "claude:foo", "error": _PENDING, **row},),
+    )
+    failure = snapshots._download_start_failure(snapshot, SimpleNamespace(actor="foo"))
+    assert (None if failure is None else failure[1]) == shown

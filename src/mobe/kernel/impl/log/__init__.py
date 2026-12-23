@@ -22,7 +22,7 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +77,11 @@ _JWT = re.compile(
     r"[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])"
 )
 
+_HOME = re.compile(
+    r"(?<![\w.-])(?:/home/[^/\s:`'\"]+|/Users/[^/\s:`'\"]+|/root(?![\w.-])"
+    r"|[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:*?\"<>|\r\n]+(?=[\\/])|[^\\/\s:`'\"]+))"
+)
+
 _thread_locks_guard = threading.Lock()
 _thread_locks: dict[Path, threading.RLock] = {}
 
@@ -126,6 +131,15 @@ def _redact_text(value: str) -> str:
     value = _NAMED_CREDENTIAL.sub(r"\1[REDACTED]", value)
     value = _BARE_API_KEY.sub("[REDACTED]", value)
     return _JWT.sub("[REDACTED_TOKEN]", value)
+
+
+def redact_homes(text: str, homes: Iterable[str] = ()) -> str:
+    """Put ``~`` for every home directory, those in *homes* included, in *text*."""
+
+    for home in homes:
+        if len(Path(home).parts) > 1:
+            text = re.sub(re.escape(home.rstrip("\\/")) + r"(?![\w.-])", "~", text)
+    return _HOME.sub("~", text)
 
 
 def redact(value: Any, *, key: str | None = None) -> Any:
@@ -501,5 +515,6 @@ __all__ = [
     "RotationHook",
     "migrate_pre_trajectory_logs",
     "redact",
+    "redact_homes",
     "route_path",
 ]

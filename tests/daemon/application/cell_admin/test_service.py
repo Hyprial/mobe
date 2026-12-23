@@ -190,6 +190,19 @@ def _make_snapshot(*, revision: int = 7, effective_revision: int = 7) -> CellAct
     )
 
 
+def _reconciled(snapshot: CellActorSnapshot, *members: Any) -> Any:
+    """Reconcile has applied the document that the cell actor shows."""
+
+    return SimpleNamespace(
+        cell_id=CELL_ID,
+        agent_id=AGENT_ID,
+        revision=snapshot.revision,
+        effective_revision=snapshot.effective_revision,
+        effective_document_digest=snapshot.effective_document_digest,
+        members=members,
+    )
+
+
 def _make_app(
     *,
     cell: Cell | None = None,
@@ -227,6 +240,9 @@ def _make_app(
         agents=_FakeAgents({"worker": agent, AGENT_URI: agent, "mobe-user": user_agent}),
         _cell_runtime=runtime,
         _cell_actor_registry=_FakeActorRegistry({CELL_ID: snapshot} if snapshot else {}),
+        _cell_reconcile_coordinator=_FakeActorRegistry(
+            {CELL_ID: _reconciled(snapshot)} if snapshot else {}
+        ),
         _require_orgfs_runtime=require_orgfs,
     )
     app.agent_cell_get = lambda params, *, trusted_message_origin=None: get_agent_cell(
@@ -280,9 +296,8 @@ def test_get_observes_only_the_blocked_members_pending_restart():
     identity = SimpleNamespace(read_agent=lambda _: agent, read_binding_key=lambda _: (3, None, None, None))
     app._agent_session_domains = SimpleNamespace(agent=identity)
     pending = SimpleNamespace(name="editor", waiting_for_restart_turn=True, settings=None,
-                              applied_revision=0, policy_digest=None)
-    app._cell_reconcile_coordinator = SimpleNamespace(snapshot=lambda _: SimpleNamespace(
-        cell_id=CELL_ID, agent_id=AGENT_ID, revision=7, effective_revision=7, members=(pending,)))
+                              applied_revision=0, policy_digest=None, last_error=None)
+    app._cell_reconcile_coordinator = _FakeActorRegistry({CELL_ID: _reconciled(snap, pending)})
     own, editor = get_agent_cell(app, {"name": "worker"})["snapshot"]["members"]
     assert "terminal" not in own
     assert editor["terminal"] == {"status": "blocked", "statusKind": "auth", "statusSinceMs": 240,

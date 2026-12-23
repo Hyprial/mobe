@@ -11,8 +11,11 @@ the key only when it is a string.  No daemon code reads the key.
 
 Decision (#2237): ``effectiveRevision``, ``effectiveDocumentDigest`` and
 ``appliedRevision`` name the newest document every running member has
-acknowledged, not the one the cell actor has read.  Settings that are being
-applied leave the state ``active``.  Settings that could not be applied make it
+acknowledged, not the one the cell actor has read; 0 when there is none yet.
+As long as nothing is known about the members under the document that was read,
+the state is ``degraded`` without a ``reason`` in ``agent.cell.get`` and
+``unknown`` in ``agent.cell.update``.  Settings that are being applied to a
+member with acknowledged ones leave it ``active``.  Settings that could not be applied make it
 ``degraded``, with the cause in ``reason`` and the member's ``lastError``; its
 ``policyRevision`` and ``policyDigest`` stay those of the policy in force.
 """

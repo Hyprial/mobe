@@ -136,7 +136,10 @@ class ReconcileMemberSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class CellReconcileSnapshot:
-    """Published reconcile snapshot for one agent cell."""
+    """Published reconcile snapshot for one agent cell.
+
+    ``effective_document_digest`` is the digest of ``effective_revision``.
+    """
 
     cell_id: str
     agent_id: str
@@ -149,6 +152,7 @@ class CellReconcileSnapshot:
     members: tuple[ReconcileMemberSnapshot, ...] = ()
     admitting_members: frozenset[str] = frozenset()
     stale_completions_ignored: int = 0
+    effective_document_digest: str = ""
 
 
 @dataclass(slots=True)
@@ -250,6 +254,7 @@ class _CellReconcileCore:
     observed_revision: int = 0
     observed_digest: str = ""
     effective_revision: int = 0
+    effective_digest: str = ""
     effective_entry: str | None = None
     conflict: bool = False
     problems: tuple[str, ...] = ()
@@ -319,6 +324,7 @@ class _CellReconcileCore:
         self.conflict = False
         self.problems = ()
         self.effective_revision = cell.revision
+        self.effective_digest = plan.document_digest
         self.effective_entry = plan.entry_member
         if plan.retiring:
             self.retired_seen = True
@@ -716,6 +722,7 @@ class _CellReconcileCore:
             ),
             admitting_members=admitting,
             stale_completions_ignored=self.stale_completions_ignored,
+            effective_document_digest=self.effective_digest,
         )
 
     def _compute_state(self) -> tuple[CellReconcileState, str | None]:
