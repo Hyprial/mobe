@@ -40,7 +40,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { changedPaths, isDocumentation,
+import { changedPaths, isDocumentation, inGitHubActions,
   ComparisonError, comparisonInitialDepth, comparisonMaxDepth } from './ci-scope.mjs';
 import { readGitFlow } from './git-flow.mjs';
 
@@ -133,6 +133,27 @@ function fetchIntegration(root, after, depth) {
   }
 }
 
+function fetchLocalIntegration(root, after) {
+  const tracking = 'refs/remotes/origin/dev';
+  try {
+    git(root, 'fetch', '--no-tags', '--refmap=', '--no-prune', '--no-recurse-submodules',
+      'origin', 'refs/heads/dev', after);
+    const dev = git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+    let previous;
+    try {
+      previous = git(root, 'rev-parse', '--verify', '--quiet', tracking);
+    } catch (error) {
+      if (error.status !== 1) throw error;
+      previous = '0'.repeat(40);
+    }
+    if (previous !== dev && (/^0+$/.test(previous) || ancestor(root, previous, dev))) {
+      git(root, 'update-ref', tracking, dev, previous);
+    }
+  } catch {
+    throw new ComparisonError('comparison fetch failed');
+  }
+}
+
 function independentDevReference(root, after) {
   let candidates;
   try {
@@ -162,8 +183,21 @@ function integrationMergeBase(root, reference, after) {
 function integrationComparison(event, root, fetch) {
   const after = event.after;
   if (!/^[a-f0-9]{40}$/.test(after ?? '') || /^0+$/.test(after)) throw new ComparisonError('invalid head');
+  const shallow = fetch && inGitHubActions();
+  if (fetch && !shallow) {
+    try {
+      return integrationPaths(root, after, false);
+    } catch (error) {
+      if (!(error instanceof ComparisonError)) throw error;
+      fetchLocalIntegration(root, after);
+    }
+  }
+  return integrationPaths(root, after, shallow);
+}
+
+function integrationPaths(root, after, shallow) {
   let depth = comparisonInitialDepth;
-  if (fetch) fetchIntegration(root, after, depth);
+  if (shallow) fetchIntegration(root, after, depth);
   for (;;) {
     // A push range includes changes imported from dev. Route ownership instead
     // concerns the complete branch delta relative to an independent dev base.
@@ -182,8 +216,8 @@ function integrationComparison(event, root, fetch) {
       }
       return { paths, comparisonBase: base, comparisonHead: after, comparisonKind: 'integration-vs-dev' };
     }
-    if (!fetch || depth >= comparisonMaxDepth) {
-      throw new ComparisonError(fetch
+    if (!shallow || depth >= comparisonMaxDepth) {
+      throw new ComparisonError(shallow
         ? `comparison merge base unavailable at depth ${depth}`
         : 'comparison merge base unavailable');
     }

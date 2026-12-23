@@ -8,12 +8,20 @@ again without requiring a new remote PUT.
 """
 
 from __future__ import annotations
+
+import json
+from unittest.mock import Mock
+
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.domain.messaging.inbox import (
+    DeliveryCustodyCoordinator,
+    DeliveryCustodyFacade,
     DeliveryLifecycle,
     InboxMessage,
     InboxService,
@@ -25,6 +33,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports import (
     WakeOutboxRecipientCommand,
 )
 from mobe.core.domain.messaging.inbox.links.io import CorrelatedInboxEventRouter
+from mobe.core.domain.messaging.inbox.links.zenoh_link import ZenohDeliveryTransport
 from mobe.kernel import PortAdmission
 from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
@@ -32,6 +41,7 @@ from mobe.core.edge.adapters.transport.transport import (
     TransportSample,
 )
 from mobe.core.edge.adapters.transport.transport.zenoh import presence as presence_module
+from tests.daemon.inbox.authority.full_writer.support import _Events
 from tests.support.actor_hosts import new_actor_host
 
 
@@ -202,6 +212,129 @@ def test_remote_outbox_recovers_after_rebuild_misses_presence(tmp_path) -> None:
         unbind()
         assert wakes.close(1.0)
         sender.close()
+        directory.close()
+
+
+@pytest.mark.parametrize("kind", ["actor", "mailbox"])
+@pytest.mark.parametrize("segment", ["~!", "~_w", "~", "~ICAg", "~YQ"])
+def test_presence_ignores_invalid_device_names(kind, segment, caplog):
+    session = Session()
+    keys = KeySpace()
+    observations = []
+    directory = LivelinessDirectory(
+        session,
+        keys,
+        observation_sink=observations.append,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    key_for = keys.actor_liveliness if kind == "actor" else keys.mailbox_liveliness
+    online = directory.online_actors if kind == "actor" else directory.online_mailboxes
+    projection_field = "actors" if kind == "actor" else "mailboxes"
+    observed = dict(session.observers)[f"{keys.prefix}/liveliness/{kind}/*"]
+    names = ("device-a", "device-β")
+    expected = frozenset(names)
+
+    def observe(key, change="put"):
+        observed(TransportSample(key, b"", change, session.generation))
+
+    def projected_names():
+        return getattr(directory.presence_projection(), projection_field)
+
+    def observe_directory():
+        generation = directory.presence_projection().generation
+        observe(key_for(names[0]))
+        observe(f"{keys.prefix}/liveliness/{kind}/{segment}")
+        observe(f"{keys.prefix}/liveliness/{kind}/{segment}", "delete")
+        observe(key_for(names[1]))
+        wait(lambda: expected <= projected_names())
+        assert projected_names() == expected
+        assert directory.presence_projection().generation == generation
+
+    try:
+        session.live.update(map(key_for, names))
+        observe_directory()
+        assert online() == names
+        session.begin_rebuild()
+        assert online() == ()
+        observe_directory()
+        session.finish_rebuild()
+        assert online() == names
+        assert [entry.identity for entry in observations] == list(names) * 2
+        assert [
+            record.getMessage() for record in caplog.records if record.name == presence_module.__name__
+        ] == ["ignore invalid device names in presence"]
+    finally:
+        directory.close()
+
+
+class MailboxSession(Session):
+    """Records published messages and confirms the ones it holds."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.published: list[tuple[str, str]] = []
+
+    def put(self, key, payload):
+        self.published.append((key, json.loads(payload)["message_id"]))
+
+    def get(self, key, *, timeout=1.0):
+        held = {message_id for _key, message_id in self.published}
+        return [TransportSample(key, b"ack")] if key.rsplit("/", 1)[-1] in held else []
+
+
+@pytest.mark.parametrize("mailbox", ["node-m", "Team Mac β"])
+@pytest.mark.parametrize("segment", ["~", "~ICAg", "~YQ", "~!"])
+def test_mailbox_delivery_lists_only_valid_device_names(tmp_path, segment, mailbox):
+    """Real decoding and dispatch with valid and invalid device names.
+
+    Older daemons announce the mailbox name without encoding it.
+    """
+
+    session, keys = MailboxSession(), KeySpace()
+    directory = LivelinessDirectory(
+        session, keys, actor_host_fallback=standalone_actor_host_registry
+    )
+    observed = dict(session.observers)[keys.mailbox_liveliness_all()]
+    coordinator = DeliveryCustodyCoordinator(
+        tmp_path / "sender.sqlite3",
+        ZenohDeliveryTransport(session, directory, receipt_timeout=0.05, origin_node="node-a"),
+        _Events(),
+        node_id="node-a",
+        actor_host=new_actor_host(),
+        service_options={"logger": Mock()},
+    )
+    sender = DeliveryCustodyFacade(coordinator, tmp_path / "sender.sqlite3")
+    message_ids = [f"queued-{index}" for index in range(3)]
+    try:
+        for name in (segment, mailbox):
+            key = f"{keys.prefix}/liveliness/mailbox/{name}"
+            observed(TransportSample(key, b"", "put", session.generation))
+        wait(lambda: mailbox in directory.online_mailboxes())
+        assert directory.online_mailboxes() == (mailbox,)
+        for message_id in message_ids:
+            assert sender.submit(
+                InboxMessage(
+                    message_id=message_id,
+                    conversation_id="dm:sender:remote",
+                    sender="agent:owner:node-a:sender",
+                    recipient=RECIPIENT,
+                    payload=b"cross-node message",
+                    intent="request",
+                    lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+                    created_at_ms=1,
+                ),
+                now_ms=1,
+                defer_direct=True,
+            ).accepted
+        results = sender.retry_due(now_ms=2)
+        assert [(item.accepted, item.queued, item.code) for item in results] == [(True, False, None)] * 3
+        assert session.published == [
+            (keys.custody(mailbox, message_id), message_id) for message_id in message_ids
+        ]
+        assert sender.outbox_count() == 0
+    finally:
+        sender.shutdown()
+        coordinator.drain(5)
         directory.close()
 
 

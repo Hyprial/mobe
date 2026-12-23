@@ -607,12 +607,29 @@ class BlobStore:
     ) -> bytes:
         """Serve a validated request as one encoded chunk or raise BlobError."""
 
+        return self._read_chunk(decode_request(request))
+
+    def get_referenced_chunk(
+        self,
+        request: bytes | Mapping[str, Any],
+    ) -> bytes | None:
+        """Read a chunk if the ledger has a pin for the request's space."""
+
         value = decode_request(request)
-        space_id = value["spaceId"]
+        with self._db_lock:
+            pinned = self._db.execute(
+                "SELECT 1 FROM blob_refs WHERE spaceId = ? AND sha = ? LIMIT 1",
+                (value["spaceId"], value["digest"]),
+            ).fetchone()
+            if pinned is None:
+                return None
+            return self._read_chunk(value)
+
+    def _read_chunk(self, value: Mapping[str, Any]) -> bytes:
         digest = value["digest"]
         offset = value["offset"]
         length = value["length"]
-        raw = self.get(space_id, digest)
+        raw = self.get(value["spaceId"], digest)
         if offset > len(raw):
             raise BlobRangeError("chunk request lies outside the blob")
         # The default request asks for the wire maximum because a caller may

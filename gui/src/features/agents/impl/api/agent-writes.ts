@@ -297,6 +297,8 @@ const DESTROY_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   LIFECYCLE_OPERATION_UNSETTLED: '删除指令已发出但结果未知；请核对 Agent 列表，不要盲目重试。',
   MODEL_CONFIGURATION_INCOMPLETE: '删除时的模型绑定清理未确认，删除结果未知；请核对 Agent 列表。',
   MAIN_AGENT_UNDELETABLE: '主 Agent 不能删除，删除未执行。可以停用或重置它。',
+  ROUTINE_UNAVAILABLE: '无法读取这个 Agent 的定时任务，删除没有完成。请恢复定时任务服务后重试。',
+  TARGET_UNRESOLVED: '找不到这个 Agent（可能已删除），删除未执行。请刷新 Agent 列表。',
 };
 
 const RESET_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {

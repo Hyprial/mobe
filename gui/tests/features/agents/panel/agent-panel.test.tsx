@@ -475,6 +475,15 @@ describe('Agent panel on fake ports', () => {
     expect(shell.toast).not.toHaveBeenCalled();
   });
 
+  it.each(['online', 'offline'] as const)('shows 正在删除 ahead of the %s run label while a deletion is in progress', async (runtime) => {
+    mount({ list: async () => [row(runtime, { deleting: true })] });
+    await screen.findByRole('heading', { name: 'Worker' });
+    expect(screen.getByText('正在删除')).toBeTruthy();
+    expect(screen.queryByText('运行中 · 本机')).toBeNull();
+    expect(screen.queryByText('已停止')).toBeNull();
+    expect(screen.queryByText('状态未知')).toBeNull();
+  });
+
   it.each(['preview', 'execute'] as const)('presents a late %s refusal without dismissing or reporting a deleted Agent', async (stage) => {
     const denied = async () => { throw new AgentRequestError('CALLER_NOT_AUTHORIZED', 'opaque denial', 'dispatched'); };
     const previewDestroy = vi.fn(stage === 'preview' ? denied : async () => preview(Number.MAX_SAFE_INTEGER));

@@ -1572,6 +1572,18 @@
     "params": {
      "operationId": "expired"
     }
+   },
+   {
+    "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+    "error": {
+     "code": "ROUTINE_UNAVAILABLE",
+     "message": "Scheduled tasks cannot be read."
+    },
+    "kind": "domain-error",
+    "name": "routines-unreadable",
+    "params": {
+     "operationId": "example-destroy-operation"
+    }
    }
   ],
   "agent.destroy.preview": [
@@ -1650,6 +1662,18 @@
     "name": "main-agent-by-agent-id",
     "params": {
      "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   {
+    "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+    "error": {
+     "code": "ROUTINE_UNAVAILABLE",
+     "message": "Scheduled tasks cannot be read."
+    },
+    "kind": "domain-error",
+    "name": "routines-unreadable",
+    "params": {
+     "name": "worker"
     }
    }
   ],
@@ -21296,6 +21320,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -21918,6 +21943,21 @@
      "code": "MAIN_AGENT_UNDELETABLE",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "ROUTINE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": {
@@ -22167,6 +22207,21 @@
     },
     {
      "code": "MAIN_AGENT_UNDELETABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ROUTINE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
      "dataSchema": null,
      "description": ""
     },
@@ -23086,6 +23141,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -24546,6 +24602,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -25240,6 +25297,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -26167,6 +26225,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -27426,6 +27485,7 @@
          "type": "object"
         },
         "status": {
+         "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
          "minLength": 1,
          "type": "string"
         },
@@ -31234,6 +31294,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },

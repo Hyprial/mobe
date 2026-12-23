@@ -418,6 +418,7 @@ class IsolatedDaemon:
                 # specific owner assign env["MOBE_OWNER"] after construction.
                 "MOBE_OWNER": "e2e",
                 "MOBE_HOME": str(root / "home"),
+                "MOBE_SERVICE_AUTOINSTALL": "0",
                 "HARNESS_STATE_DIR": str(root / "state"),
                 "MOBE_NODE_ID": node_id,
                 # An isolated daemon must never discover the host's production

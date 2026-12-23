@@ -21,6 +21,13 @@ a half-published one; it is not retried and nothing is undone. stable and
 nightly keep their fixed names. A dry run prints the name it would set and
 calls no one: that run needs no credential and the name follows from the
 argument alone.
+
+Uploads (#2208): an upload that got no answer, a 429 or a 5xx is tried up to
+three times, 10 s and 30 s apart. Such an upload may still have arrived, so the
+release is read before every repeat: the same size and digest count as done, an
+unfinished ``starter`` asset is removed, other bytes stop the run untouched, and
+an unreadable release sends nothing. Any other refusal is final, except a 422 on
+a repeat, which can mean the earlier upload finished late.
 """
 
 from __future__ import annotations
@@ -136,26 +143,92 @@ def _release(repo: str, tag: str, token: str, *, dry_run: bool) -> dict[str, obj
     return json.loads(body)
 
 
-def _upload(upload_url: str, token: str, data: bytes, name: str, *, dry_run: bool) -> dict[str, object] | None:
+def _retryable(status: int) -> bool:
+    """No answer, a rate limit or a server error; every other status is a decision."""
+
+    return status in (0, 429) or 500 <= status <= 599
+
+
+def _find_asset(repo: str, release_id: object, name: str, token: str) -> tuple[bool, dict[str, object] | None]:
+    """Return whether the release could be read, and its asset called ``name`` if there is one."""
+
+    page = 1
+    while True:
+        status, body, _ = _http(
+            f"https://api.github.com/repos/{repo}/releases/{release_id}/assets?per_page=100&page={page}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        )
+        if status != 200:
+            print(f"looking for {name} in the release returned {status}", file=sys.stderr)
+            return False, None
+        items = json.loads(body)
+        found = next((item for item in items if item.get("name") == name), None)
+        if found is not None or len(items) < 100:
+            return True, found
+        page += 1
+
+
+def _same_content(asset: dict[str, object], data: bytes, token: str) -> bool:
+    if asset.get("size") != len(data):
+        return False
+    digest = hashlib.sha256(data).hexdigest()
+    if asset.get("digest"):
+        return asset["digest"] == f"sha256:{digest}"
+    body = _asset_bytes(asset, token)
+    return body is not None and hashlib.sha256(body).hexdigest() == digest
+
+
+def _upload(
+    repo: str,
+    release_id: object,
+    upload_url: str,
+    token: str,
+    data: bytes,
+    name: str,
+    *,
+    dry_run: bool,
+    sleep=time.sleep,
+) -> dict[str, object] | None:
+    """Upload one asset; repeat only after reading the release shows it did not arrive."""
+
     if dry_run:
         print(f"DRY RUN: would upload {name}")
         return {"id": -1, "name": name, "url": "dry-run"}
     base = upload_url.split("{", 1)[0]
     url = f"{base}?name={urllib.parse.quote(name)}&label={urllib.parse.quote(name)}"
-    status, body, _ = _http(
-        url, method="POST", data=data,
-        headers={"Authorization": f"Bearer {token}",
-                 "Accept": "application/vnd.github+json",
-                 "Content-Type": "application/octet-stream",
-                 "Content-Length": str(len(data))},
-    )
-    if status in (200, 201):
-        asset = json.loads(body)
-        if asset.get("name") == name:
-            return asset
-        print(f"FAIL: GitHub did not preserve asset name {name}", file=sys.stderr)
-        return None
-    print(f"FAIL: uploading {name} returned {status}", file=sys.stderr)
+    may_send = True
+    for attempt in range(1, NETWORK_RETRY_ATTEMPTS + 1):
+        if may_send:
+            status, body, _ = _http(
+                url, method="POST", data=data,
+                headers={"Authorization": f"Bearer {token}",
+                         "Accept": "application/vnd.github+json",
+                         "Content-Type": "application/octet-stream",
+                         "Content-Length": str(len(data))},
+            )
+            if status in (200, 201):
+                asset = json.loads(body)
+                if asset.get("name") == name:
+                    return asset
+                print(f"FAIL: GitHub did not preserve asset name {name}", file=sys.stderr)
+                return None
+            print(f"FAIL: uploading {name} returned {status} "
+                  f"(attempt {attempt}/{NETWORK_RETRY_ATTEMPTS})", file=sys.stderr)
+            if not _retryable(status) and not (status == 422 and attempt > 1):
+                return None
+        if attempt < NETWORK_RETRY_ATTEMPTS:
+            sleep(_backoff_for(attempt, NETWORK_RETRY_BACKOFF))
+        readable, found = _find_asset(repo, release_id, name, token)
+        if found is None:
+            may_send = readable
+        elif found.get("state") == "starter":
+            may_send = _delete_asset(repo, int(found["id"]), token, dry_run=False)
+        elif _same_content(found, data, token):
+            print(f"{name} had arrived although its upload was not confirmed")
+            return found
+        else:
+            print(f"FAIL: uploaded asset {name} has unexpected bytes; left in place", file=sys.stderr)
+            return None
     return None
 
 
@@ -506,7 +579,7 @@ def main() -> int:
                 print(f"FAIL: existing candidate asset {name} has unexpected bytes; previous manifest unchanged", file=sys.stderr)
                 return 1
             continue
-        asset = _upload(upload_url, token, wheel_body, name, dry_run=args.dry_run)
+        asset = _upload(args.github_repo, release.get("id"), upload_url, token, wheel_body, name, dry_run=args.dry_run)
         if asset is None:
             for made in created:
                 _delete_asset(args.github_repo, int(made["id"]), token, dry_run=args.dry_run)
@@ -550,7 +623,7 @@ def main() -> int:
             print(f"FAIL: stale staging manifest {stage_name} has unexpected bytes", file=sys.stderr)
             return 1
     else:
-        staged = _upload(upload_url, token, desired_sums, stage_name, dry_run=args.dry_run)
+        staged = _upload(args.github_repo, release.get("id"), upload_url, token, desired_sums, stage_name, dry_run=args.dry_run)
         if staged is None:
             print("FAIL: staging manifest upload failed; previous complete manifest remains selected", file=sys.stderr)
             return 1

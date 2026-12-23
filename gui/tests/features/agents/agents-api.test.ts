@@ -131,6 +131,21 @@ describe('agents read api mapping', () => {
     await expect(api.list()).resolves.toEqual([]);
   });
 
+  it('deleting wins over online: the flag is passed on its own and leaves the run facts alone', async () => {
+    const [online, ...rest] = AGENTS_LIST_ROWS_DATA;
+    const { port } = portWith([{ ...online, status: 'deleting' }, ...rest]);
+    const api = createAgentsApi(port);
+    const rows = await api.list();
+
+    expect(rows[0].deleting).toBe(true);
+    expect(rows[1].deleting).toBeUndefined();
+    expect('deleting' in rows[1]).toBe(false);
+    expect(directoryRowToView(rows[0]).deleting).toBe(true);
+    expect(directoryRowToView(rows[1]).deleting).toBeUndefined();
+    expect(directoryRowToView(rows[0]).availability).toBe('available');
+    expect(directoryRowToExtension(rows[0]).runtime).toBe('online');
+  });
+
   it('maps run state honestly: observed shows, inferred marks, incomplete/stale stays unknown', async () => {
     const { port } = portWith(AGENTS_LIST_ROWS_DATA);
     const api = createAgentsApi(port);
