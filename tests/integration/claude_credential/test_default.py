@@ -62,10 +62,18 @@ def test_pac_default_missing_and_resident_native():
     fake, audit = prepare_bait_worker(root, Path(node.environment["HOME"]),
                                      REPO / "tests/fixtures/harnesses/fake_claude_sdk.py")
     node.environment["CLAUDE_CONFIG_DIR"] = str(Path(node.environment["HOME"]) / ".claude")
+    fake_site = root / "fake-sdk-site"
+    fake_site.mkdir()
+    (fake_site / "claude_agent_sdk.py").write_text("")
+    python = (uv, "run", "--no-project", "--python", sys.executable, "python")
     bootstrap = root / "daemon.py"
     bootstrap.write_text(audit +
         "from mobe.core.edge.adapters.harness import agent_sdk\n"
-        f"agent_sdk.sdk_worker_command = lambda **kw: {(uv, 'run', '--no-project', '--python', sys.executable, 'python', str(fake))!r}\n"
+        "def fake_sdk_command(*, program=None, **_kw):\n"
+        f" if program is None: return {(*python, str(fake))!r}\n"
+        " flag, source = program\n"
+        f" return (*{python!r}, flag, 'import sys; sys.path.insert(0, {str(fake_site)!r}); ' + source)\n"
+        "agent_sdk.sdk_worker_command = fake_sdk_command\n"
         "from mobe.cli.runtime.entry import main\nmain()\n"
     )
     identity = {"actor": f"user:{OWNER}"}
@@ -139,6 +147,7 @@ def test_pac_default_missing_and_resident_native():
         assert node.ipc("agent.secret.list", {"actor": "resident"})["grants"] == []
         assert not (root / "host-bait-accessed").exists()
         events = log_events()
+        assert not any(str(event.get("event")).startswith("daemon.agent_sdk.download_") for event in events)
         assert all(token not in json.dumps(event) for event in events)
         sources = {event.get("credentialSource") for event in events if event.get("event") == "worker.claude.credential_source"}
         assert {"env-grant", "missing", "agent-native"} <= sources

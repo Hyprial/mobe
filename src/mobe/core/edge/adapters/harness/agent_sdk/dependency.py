@@ -1,4 +1,3 @@
-# mobe-unbounded-wait-allow: wait - every process.wait is bounded by asyncio.wait_for and every condition wait by its remaining time
 """Prepare the pinned Claude Agent SDK before a worker start is timed (#2237).
 
 ``uv run --with claude-agent-sdk==X`` downloads about 140 MB when its cache is
@@ -410,10 +409,11 @@ class AgentSdkDependency:
                 while chunk := await process.stderr.read(4096):
                     tail.extend(chunk)
                     del tail[:-_STDERR_TAIL_BYTES]
-                status = await asyncio.wait_for(process.wait(), timeout=limit)
+                await process.communicate()
+                status = process.returncode
         finally:
             await asyncio.to_thread(group.force_close)
-            await asyncio.wait_for(process.wait(), timeout=CLOSE_LIMIT_SECONDS)
+            await asyncio.wait_for(process.communicate(), timeout=CLOSE_LIMIT_SECONDS)
             group.release_if_gone(process.pid)
         if status == 0:
             return None

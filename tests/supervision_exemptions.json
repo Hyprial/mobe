@@ -220,6 +220,22 @@
       "reason": "harness actor 自建第二套 start timer 与失败预算(与 supervisor 并存)。迁移时须保住 test_daemon_reconcile_watchdog.py 的既有变异契约。"
     },
     {
+      "path": "src/mobe/core/runtime/harness/actor/behaviors/process_events.py",
+      "symbol": "_arm_start_timer",
+      "kind": "function",
+      "owner": "mobe-developer",
+      "card": "#2237",
+      "reason": "从 _begin_start 原样抽出的 start timer 启动处:依赖等待结束后要为同一次启动重新计时。拥有者是 harness runtime actor;每次启动最多一个 daemon 线程,重新计时前先由 _cancel_start_timer 取消上一个,启动结束或关闭时同样取消;上限是 start_timeout_seconds(默认 60 秒)。随 _cancel_start_timer 一起迁移。"
+    },
+    {
+      "path": "src/mobe/core/runtime/harness/actor/behaviors/deferred_start.py",
+      "symbol": "_DEFERRED_START_RETRY_SECONDS",
+      "kind": "module constant",
+      "owner": "mobe-developer",
+      "card": "#2237",
+      "reason": "依赖(claude-agent-sdk)未就绪而推迟的启动,2 秒后由现有 reconcile 再试;不新建线程或计时器,不计入失败预算,harness 不再需要时随记录删除而停止。下载本身由 AgentSdkDependency 拥有:每个 daemon 同时最多一个后台线程和一个 uv 子进程组,检查上限 15 秒,下载上限 30 分钟,daemon 关闭时由 close() 在 2 秒内中断。"
+    },
+    {
       "path": "src/mobe/core/runtime/harness/actor/behaviors/delivery/__init__.py",
       "symbol": "_on_start_timeout",
       "kind": "function",

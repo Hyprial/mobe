@@ -68,6 +68,12 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
     site, not a reclassification. The count grows by one against a manifest whose policy
     is shrinking-only, so the entry records why no actor_runtime capability covers it:
     78 + 1 = 79, digest re-pinned for exactly that added record.
+    Preparing the Claude SDK before the start timer (#2237, 2026-12-23) adds two
+    supervision records of the harness actor: ``_arm_start_timer``, the start timer code
+    moved out of ``_begin_start`` so that one start can be timed again after its
+    dependency wait, and ``_DEFERRED_START_RETRY_SECONDS``, the pause before reconcile
+    retries a deferred start. Both name their owner, stop and limit: 79 + 2 = 81,
+    digest re-pinned for exactly those added records.
     """
 
     expected = {
@@ -88,7 +94,7 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
         # scrub (allenwoods -> alicesmith); count unchanged at 75.
         # Ten reviewed adapter owner sites were added to the manifest by this
         # CI repair; the count and non-path digest pin their exact metadata.
-        'supervision_exemptions.json': (79, '78971412d7f0f3e5db7b87d71b7f4455e749c910f9b0a0f1424cbd419abdee91'),
+        'supervision_exemptions.json': (81, '25a0e98d1d500cd74de4414d3d758033a12857beb339dba04d8fab9d776a6de2'),
         'actor_boundary_exemptions.json': (3, '4c426d223750ef7ee1469e896222d5544a782e98169130c0baa6c85df017ab24'),
         # WP8 (send links): +3 wire-contract evaluator cases WG-032/033/037 that seed an
         # isolated InboxService like WG-001..029; the only growth, flagged in #1457.
