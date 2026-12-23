@@ -6,7 +6,9 @@ from mobe.core.domain.messaging.inbox.actor.internal.receipts import (
     _CompletionReceipts,
     _DurableCompletionHandoffs,
     _DurableSubmissionReceipt,
+    _NOTICE_LOG_EVENTS,
     _PendingDispatch,
+    _REASSOCIATED_KINDS,
     _SubmissionReceiptConflict,
 )
 
@@ -14,5 +16,5 @@ __all__ = [
     "OriginCustody",
     "_EventFanout", "_ProjectionState", "_SystemReply", "_ActorOwnedInboxService",
     "_NoStateActorIo", "_CompletionReceipts", "_DurableCompletionHandoffs",
-    "_DurableSubmissionReceipt", "_PendingDispatch", "_SubmissionReceiptConflict",
+    "_DurableSubmissionReceipt", "_NOTICE_LOG_EVENTS", "_PendingDispatch", "_REASSOCIATED_KINDS", "_SubmissionReceiptConflict",
 ]

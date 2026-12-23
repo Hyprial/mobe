@@ -28,6 +28,8 @@ from ..events import (
     _alarm_failure,
 )
 from ..internal import (
+    _NOTICE_LOG_EVENTS,
+    _REASSOCIATED_KINDS,
     _PendingDispatch,
 )
 
@@ -40,13 +42,7 @@ class DeliveryCustodyRetryMixin:
             self._reject_stale(command.correlation_id)
             return False
         completion_kind = command.request.completion_kind
-        if completion_kind not in {
-            "submit",
-            "progress",
-            "alarm",
-            "explicit_alarm",
-            "expiry_notice",
-        }:
+        if completion_kind not in _REASSOCIATED_KINDS:
             self._reject_stale(command.correlation_id)
             return False
         request = replace(
@@ -315,7 +311,7 @@ class DeliveryCustodyRetryMixin:
                 delivered,
             )
             return True
-        if pending.completion_kind == "expiry_notice":
+        if pending.completion_kind in _NOTICE_LOG_EVENTS:
             outcomes = {outcome.message_id: outcome for outcome in event.outcomes}
             for item in pending.request.items:
                 message_id = item.message.message_id
@@ -324,6 +320,7 @@ class DeliveryCustodyRetryMixin:
                     item.source_message_id or item.message.message_id,
                     item.target_node,
                     bool(outcome and outcome.recipient_online),
+                    event=_NOTICE_LOG_EVENTS[pending.completion_kind],
                 )
             self._publish(event)
             return True
@@ -404,12 +401,13 @@ class DeliveryCustodyRetryMixin:
                 False,
             )
             return True
-        if pending.completion_kind == "expiry_notice":
+        if pending.completion_kind in _NOTICE_LOG_EVENTS:
             for item in pending.request.items:
                 self._service._log_expired_sender_notice(
                     item.source_message_id or item.message.message_id,
                     item.target_node,
                     False,
+                    event=_NOTICE_LOG_EVENTS[pending.completion_kind],
                 )
             return True
         if pending.completion_kind == "custody_retry":

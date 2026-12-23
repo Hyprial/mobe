@@ -75,6 +75,17 @@ class _CompletionReceipts:
     def is_settled(self, token: str) -> bool:
         with self._condition:
             return self._states.get(token) is CompletionReceiptState.SETTLED
+
+
+_NOTICE_LOG_EVENTS = {
+    "expiry_notice": "inbox.expired_sender_notice",
+    "link_unknown_notice": "inbox.link_unknown_notice",
+}
+_REASSOCIATED_KINDS = frozenset(
+    {"submit", "progress", "alarm", "explicit_alarm", *_NOTICE_LOG_EVENTS}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class _PendingDispatch:
     request: DispatchIoRequested
