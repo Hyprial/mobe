@@ -178,7 +178,7 @@ def test_registered_batch_preserves_reserved_actor_error_over_real_ipc(
     app = durable_application(tmp_path / actor)
     params = {"actor": actor, "sessionRef": "synthetic-session"}
     with pytest.raises(DaemonRequestError) as direct:
-        app._ipc_message_pending_batch(  # noqa: SLF001
+        app.batch_pending_messages(
             "message.pending.batch", params, _trusted_message_origin="ipc"
         )
     assert direct.value.code == "INVALID_AGENT_NAME"
@@ -242,7 +242,7 @@ def test_registered_batch_preserves_unresolved_sender_error_over_real_ipc(
     try:
         params = {"from": "user:op", "onBehalfOf": "nobody-here"}
         with pytest.raises(DaemonRequestError) as direct:
-            app._ipc_message_pending_batch(  # noqa: SLF001
+            app.batch_pending_messages(
                 "message.pending.batch", params, _trusted_message_origin="ipc"
             )
         assert direct.value.code == ipc_errors.SENDER_UNRESOLVED
@@ -269,7 +269,7 @@ def test_registered_batch_preserves_ambiguous_target_error_over_real_ipc(
         app.handle("agent.create", {"name": "moved"})
         params = {"from": "user:op", "onBehalfOf": "moved"}
         with pytest.raises(DaemonRequestError) as direct:
-            app._ipc_message_pending_batch(  # noqa: SLF001
+            app.batch_pending_messages(
                 "message.pending.batch", params, _trusted_message_origin="ipc"
             )
         assert direct.value.code == ipc_errors.AMBIGUOUS_TARGET

@@ -36,7 +36,7 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
-import { ContactsScreen, createContactUsersPort, type ContactUsersPort } from '../../features/account';
+import { ContactsScreen, createContactUsersPort, useAccountSettings, type ContactUsersPort } from '../../features/account';
 import type { GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type RouteContext } from './types';
@@ -89,6 +89,12 @@ function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['s
   return <OrgSwitcherScreen shell={shell} manage={manage} roster={roster} />;
 }
 
+function OrgDialogRoute({ ctx, request }: { readonly ctx: RouteContext<OrgPorts>; readonly request?: boolean }) {
+  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const accountName = account.status === 'authenticated' ? account.username?.trim() || account.owner?.trim() || null : null;
+  return <OrgDialogScreen shell={ctx.shell} accountName={accountName} initialMode={request ? 'request' : 'create'} />;
+}
+
 export const orgModule = defineRouteModule<OrgPorts>({
   id: 'org',
   createPorts: (input) => ({
@@ -109,8 +115,8 @@ export const orgModule = defineRouteModule<OrgPorts>({
   },
   popovers: {
     'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
-    'org-dialog': ({ shell }) => <OrgDialogScreen shell={shell} />,
-    'org-request-dialog': ({ shell }) => <OrgDialogScreen shell={shell} initialMode="request" />,
+    'org-dialog': (ctx) => <OrgDialogRoute ctx={ctx} />,
+    'org-request-dialog': (ctx) => <OrgDialogRoute ctx={ctx} request />,
   },
   objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,
   sidebar: {

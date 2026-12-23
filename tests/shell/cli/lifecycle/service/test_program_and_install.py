@@ -324,7 +324,7 @@ def lost_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):  # type: igno
 
         manager = SimpleNamespace(
             capture_unit_state=lambda: calls.append("capture") or ("old", True),
-            install=lambda: calls.append("install") or SimpleNamespace(changed=True),
+            install=lambda **_kwargs: calls.append("install") or SimpleNamespace(changed=True),
             wait_for_custody=lost,
             revert_install=revert,
         )

@@ -10,6 +10,7 @@ from tests.support.runtime._owned_applications import owned_applications as owne
 
 import base64
 import json
+import threading
 import urllib.error
 from pathlib import Path
 
@@ -801,6 +802,28 @@ def test_payloads_never_contain_token_material(tmp_path: Path) -> None:
         (home / ".codex" / "auth.json").read_text(encoding="utf-8")
     )["tokens"]["access_token"]
     assert codex_token not in serialized
+
+
+def test_stop_reports_whether_the_usage_worker_has_exited(tmp_path: Path) -> None:
+    assert UsageCache(home=tmp_path).stop() is True
+
+    cache = UsageCache(home=tmp_path)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def observe_refresh() -> None:
+        entered.set()
+        release.wait(10.0)
+
+    cache.set_refresh_observer(observe_refresh)
+    cache.start()
+    try:
+        assert entered.wait(5.0)
+        assert cache.stop(timeout=0.0) is False
+    finally:
+        release.set()
+        stopped = cache.stop(timeout=5.0)
+    assert stopped is True
 
 
 # ---------------------------------------------------------------------------

@@ -386,7 +386,8 @@ export class HttpTransport {
       if (status === 401 || (TRANSPORT_HTTP_CODES.has(status) && reportedDispatch === 'not-dispatched')) {
         throw this.#remember(new HttpError(code, message, status, errorDiagnostics));
       }
-      throw this.#remember(new DomainError(code, message, parsed.data, errorDiagnostics));
+      throw this.#remember(new DomainError(code, message, parsed.data, errorDiagnostics,
+        parsed.method === method ? method : undefined));
     }
 
     if (parsed.method !== method) {

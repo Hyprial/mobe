@@ -48,6 +48,7 @@ def test_a_remote_blob_reports_its_arrival_once(peers: Peers) -> None:
     member = peers.add("node-member", MEMBER)
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, MEMBER, "rw")
+    owner.sync(space_id)
     member.fs.join(space_id)
     seen = _Seen(member, space_id)
 

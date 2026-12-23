@@ -45,6 +45,8 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
 
+from .org_reregistration import OrgReregistration, is_missing_row
+
 
 def claim_and_create_default_org_for_app(
     app: Any,
@@ -116,6 +118,7 @@ class OrgRegistryLifecycle:
     def __init__(self, admission: Any) -> None:
         self.admission = admission
         self.app = admission.app
+        self.reregistration = OrgReregistration(self)
 
     @property
     def enabled(self) -> bool:
@@ -254,7 +257,7 @@ class OrgRegistryLifecycle:
         principal = self.admission.principal()
         if bound_principal is not None and principal != bound_principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
-        known = {record.org_id: record for record in registry.list_orgs()}
+        known, undecided = self.reregistration.recover(registry, principal)
         default = next((row for row in known.values() if row.is_default_for_creator), None)
         local = local_organizations(self.app)
         left = left_organization_ids(self.app)
@@ -274,7 +277,9 @@ class OrgRegistryLifecycle:
             return activate_authority(self.admission, registry, row, principal, replica)
 
         default_name = self._default_creation_name(principal.uid)
-        if default is None:
+        if default is None and undecided:
+            pass
+        elif default is None:
             outcome = claim(default_name)
             if outcome.created is not None:
                 self._created_default(principal, registry, outcome, outcome.winning_org, fresh=True)
@@ -458,13 +463,20 @@ class OrgRegistryLifecycle:
             if registry is None:
                 return
             record = registry.get_org(space_id)
-            if record is not None and record.creator is not None:
+            if record is None:
+                known, _ = self.reregistration.recover(registry, bound_principal or self.admission.principal())
+                record = known.get(space_id)
+            if record is None:
+                self.reregistration.request_check(space_id)
+                return
+            if record.creator is not None:
                 if registry_directory_id(self.app, org) != space_id:
                     raise OrgRegistryUnavailable("response-mismatch")
                 locator = self.admission.address(org)["address"] if accept else None
                 if bound_principal is not None:
                     self.require_current(bound_principal)
-                registry.set_join_address(space_id, locator)
+                if locator != record.join_address:
+                    registry.set_join_address(space_id, locator)
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
 
@@ -498,7 +510,13 @@ class OrgRegistryLifecycle:
             if registry is None:
                 return
             if action in {"create", "join"}:
-                registry.upsert_self(org_id)
+                try:
+                    registry.upsert_self(org_id)
+                except OrgRegistryError as error:
+                    if action == "create" or not is_missing_row(error):
+                        raise
+                    self.app._log("info", "org", "org.registry.member_pending", orgId=org_id)
+                    self.reregistration.request_check(org_id)
             elif action == "leave":
                 registry.delete_self(org_id)
             elif action in {"remove", "delete"}:

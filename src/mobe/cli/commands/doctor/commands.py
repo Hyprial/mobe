@@ -34,7 +34,7 @@ from mobe.cli.commands.doctor.checks.org_metadata import (
 from mobe.cli.commands.doctor.checks.start_failures import start_failures_doctor_checks
 from mobe.cli.commands.doctor.checks.redemption import redemption_doctor_check
 from mobe.cli.commands.doctor.zenoh import _zenoh_doctor_check
-from mobe.cli.commands.doctor.upgrade_steps import _upgrade_steps_doctor_check
+from mobe.cli.commands.doctor.upgrade_steps import _upgrade_steps_doctor_check, auto_upgrade_doctor_check
 from mobe.cli.commands.doctor.render import render_doctor
 from mobe.cli.output import CliResult
 
@@ -195,6 +195,9 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             version_check = cli_daemon_version_doctor_check(result)
             if version_check is not None:
                 checks.append(version_check)
+            upgrade_check = auto_upgrade_doctor_check(services)
+            if upgrade_check is not None:
+                checks.append(upgrade_check)
             checks.append(_model_catalog_doctor_check(services))
             checks.append(_zenoh_doctor_check(result))
             route_session_check = _route_session_doctor_check()

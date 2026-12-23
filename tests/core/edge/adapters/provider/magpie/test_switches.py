@@ -37,13 +37,13 @@ class MockManagement:
     def __init__(self, rows=None, *, version=PINNED, handler=None):
         self.rows, self.version, self.handler, self.calls = ([_row()] if rows is None else deepcopy(rows)), version, handler, []
 
-    def open_session(self):
+    def open_session(self, *, connect_only=False):
         return SimpleNamespace(version=self.version, request=self.request)
 
     def snapshot(self):
         return {"providers": deepcopy(self.rows), "gateway": {"status": "raw-internal"}}
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, *, connect_only=False):
         self.calls.append((path, deepcopy(body)))
         if self.handler is not None and (reply := self.handler(self, path, body)) is not None:
             return reply
@@ -93,7 +93,8 @@ def fake_http(monkeypatch, tmp_path):
         p.chmod(0o600)
         monkeypatch.setattr(admin, "discover", lambda *, require_receipt: receipt_factory())
         monkeypatch.setattr(admin, "command", lambda *a, **kw: pytest.fail("unexpected CLI"))
-        return MagpieManagement(SimpleNamespace(directory=tmp_path, ready=lambda: (receipt_factory(), ()))), requests
+        provider = SimpleNamespace(directory=tmp_path, ready=lambda *, connect_only: (receipt_factory(), ()))
+        return MagpieManagement(provider), requests
 
     return build
 

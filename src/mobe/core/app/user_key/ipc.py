@@ -4,38 +4,104 @@ Decision (#1637, owner 2026-12-21, d-agent-acts-as-user): every ``ipc`` caller
 is the operator, Agent sessions included, and identity params do not change
 that.  The daemon's own calls (``daemon`` or no origin) stay internal; any
 other origin is refused with LOCAL_OPERATOR_REQUIRED before the signer sees it.
+
+Decision (#1854, 2026-12-22): a signer is kept only when the account and the
+device uid were read. Otherwise it serves one call, which refuses to sign, and
+the next call reads the records again; no daemon restart is needed.
+
+Decision (#1854 round 2, 2026-12-23): before the store marks a record
+quarantined it reads the account and device record again (``current``). If they
+are now incomplete or name another device, the snapshot is stale: the store
+refuses, writes nothing, and this signer is forgotten if it is still the cached
+one. A signer is cached only when none is, so a late result never replaces a
+newer one. The rate count and the signing lock belong to the daemon generation
+(``app``), not to one signer, so short-lived signers count too.
 """
 from __future__ import annotations
 
 from functools import partial
 from pathlib import Path
+import threading
 
-from mobe.identity import IdentityRecordError, UserKey, machine_fingerprint, read_onboarding_identity
-from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, canonical_user_uri, ipc_errors
-from .policy import Caller
+from mobe.kernel import (
+    canonical_user_uri,
+    IdempotencySpec,
+    ipc_errors,
+    machine_identity,
+    MachineIdentity,
+    MethodError,
+    MethodSpec,
+)
+from mobe.identity import IdentityRecordError, UserKey, read_onboarding_identity
+from .policy import Caller, RateLimiter
 from .service import Signer
 
 METHODS = frozenset({"userKey.sign", "userKey.status", "userKey.rotate", "userKey.revoke", "userKey.renew"})
 
 
-def compose(app) -> Signer:
-    sub = uid = ""
+_GUARD = threading.Lock()
+
+
+def _identity(app) -> tuple[str, str] | None:
+    """This device's (subject, device uid) as the records say now; ``None`` unless both are known."""
     try:
         identity, _, subject = read_onboarding_identity(Path(app.mobe_home))
-        if identity.owner == app.owner and subject is not None:
-            sub, uid = subject.user_id, subject.device_uid
+        if identity.owner == app.owner and subject is not None and subject.user_id and subject.device_uid:
+            return subject.user_id, subject.device_uid
     except (IdentityRecordError, OSError, ValueError, TypeError, AttributeError):
         pass
-    store = UserKey.Store(state_dir=app.state_dir, owner=app.owner, subject=sub,
-                          device_uid=uid, fingerprint=machine_fingerprint())
+    return None
+
+
+def _shared(app) -> tuple[RateLimiter, threading.RLock]:
+    with _GUARD:
+        if getattr(app, "_user_key_shared", None) is None:
+            app._user_key_shared = (RateLimiter(), threading.RLock())
+        return app._user_key_shared
+
+
+def _forget(app, signer) -> None:
+    with _GUARD:
+        if getattr(app, "_user_key_signer", None) is signer:
+            app._user_key_signer = None
+
+
+def compose(app, *, machine_reading: MachineIdentity | None = None) -> Signer:
+    """Build this device's signer; keep it on ``app`` only with a complete account and when none is kept."""
+    found = _identity(app)
+    sub, uid = found or ("", "")
+    limiter, lock = _shared(app)
+    signer = None
+
+    def current():
+        fresh = _identity(app)
+        if fresh != found:
+            _forget(app, signer)
+        return fresh
+
+    reading = machine_reading if machine_reading is not None else machine_identity()
+    store = UserKey.Store(state_dir=app.state_dir, owner=app.owner, subject=sub, device_uid=uid,
+                          identity=reading, current=current)
     # Local verification does not activate production. No settings/IPC field
     # can inject an issuer, trust source or signing activation.
-    app._user_key_signer = Signer(store)
-    return app._user_key_signer
+    signer = Signer(store, limiter=limiter, lock=lock)
+    if found:
+        with _GUARD:
+            if getattr(app, "_user_key_signer", None) is None:
+                app._user_key_signer = signer
+    return signer
 
 
 def signer_for(app) -> Signer:
-    return getattr(app, "_user_key_signer", None) or compose(app)
+    signer = getattr(app, "_user_key_signer", None)
+    current = machine_identity()
+    if signer is None:
+        return compose(app, machine_reading=current)
+    store = getattr(signer, "store", None)
+    if store is not None and current.status != "unreadable" and current.fingerprint != store.fingerprint:
+        _forget(app, signer)
+        return compose(app, machine_reading=current)
+    return signer
 
 
 def preauthorize(method, app, params, *, trusted_message_origin=None):

@@ -101,6 +101,17 @@ LAYOUT_UNSUPPORTED_ERRORS = (
     ),
 )
 
+SPACES_FULL_ERROR = MethodError(
+    ipc_errors.ORGFS_SPACES_FULL,
+    {
+        "type": "object",
+        "properties": {"spaceId": String},
+        "required": ["spaceId"],
+        "additionalProperties": False,
+    },
+    description="this device already syncs as many spaces as its transport can hold",
+)
+
 ORG_SPACE_MEMBERSHIP_DATA = {
     "type": "object",
     "properties": {
@@ -219,6 +230,7 @@ SPACE_STATUS = {
         "holders_online": {"type": "array", "items": String},
         "content_pending": {"type": "integer", "minimum": 0},
         "rejected_updates": {"type": "integer", "minimum": 0},
+        "sync_blocked": {"enum": ["registrations-full", "bind-failed", None]},
     },
     "required": [
         "space_id",
@@ -226,6 +238,7 @@ SPACE_STATUS = {
         "holders_online",
         "content_pending",
         "rejected_updates",
+        "sync_blocked",
     ],
     "additionalProperties": False,
 }

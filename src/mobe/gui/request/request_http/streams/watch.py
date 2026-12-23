@@ -22,6 +22,11 @@ watcher, so its first frame wakes the watcher as an end does.  A view is
 proved only after one probe or fetch that began after the open frame, because the
 frames carry no readiness.  A stream that cannot open leaves the probe in place
 and is retried with backoff from 1 s to 30 s.
+
+Successful fallback probes are shared by requests that entered refresh before
+the probe started and still have the same binding, catalog view and stream
+session. A request served by another's probe still goes through the owner
+check when required.
 """
 
 from __future__ import annotations
@@ -38,7 +43,7 @@ from mobe.kernel import canonical_user_uri, connect_local_ipc, ipc_errors
 from ..errors import HttpFailure
 
 if TYPE_CHECKING:
-    from ..catalog import CatalogView
+    from ..catalog import Backend, CatalogView
     from ..server import RequestHttpServer, _Binding
 
 HEALTH_SECONDS = 45.0
@@ -100,6 +105,35 @@ def _state(packet: Any) -> tuple[Any, ...] | None:
     return kind, epoch, phase, seq
 
 
+class SharedProbe:
+    """The last probe, for requests that were waiting when it began; guarded by ``_refresh_lock``.
+
+    Only ``started`` is read without the lock, by a request before it waits.
+    """
+
+    def __init__(self) -> None:
+        self.started = 0
+        self.kept: tuple[_Binding, CatalogView, int, Backend] | None = None
+
+    def begin(self) -> None:
+        self.started += 1
+        self.kept = None
+
+    def keep(self, binding: _Binding, view: CatalogView, session: int, backend: Backend) -> None:
+        self.kept = (binding, view, session, backend)
+
+    def serves(self, seen: int, binding: _Binding, view: CatalogView, session: int) -> Backend | None:
+        if self.kept is None or self.started <= seen:
+            return None
+        kept_binding, kept_view, kept_session, backend = self.kept
+        if kept_binding is not binding or kept_view is not view or kept_session != session:
+            return None
+        return backend
+
+    def discard(self) -> None:
+        self.kept = None
+
+
 class HostStream:
     """State of the internal subscription; every field is guarded by the server's ``_refresh_lock``."""
 
@@ -111,6 +145,7 @@ class HostStream:
         self._last = 0.0
         self._state: tuple[str, str] | None = None
         self._proved: tuple[int, CatalogView] | None = None
+        self.probes = SharedProbe()
         self._frames: Any = None
         self._wake = threading.Event()
         self.ended = threading.Event()

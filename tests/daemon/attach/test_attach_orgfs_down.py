@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.identity import org_space_name
 from tests.daemon.acceptance.acceptance_support import (
@@ -112,5 +113,6 @@ def test_fs_raises_records_locally_and_flushes_on_return(golden_daemon, monkeypa
     runtime.run_once()
     assert agent.cell_id not in runtime.dirty()
     space = next(info for info in cells.inner.spaces() if info.name == org_space_name(ORG))
-    content, _ = cells.inner.read_text(space.space_id, f"cells/agent/{agent.cell_id}.json")
+    path = cell_path("agent", agent.cell_id, cells.inner.author)
+    content, _ = cells.inner.read_text(space.space_id, path)
     assert CUSTODY_PARAM in content and agent.uri in content

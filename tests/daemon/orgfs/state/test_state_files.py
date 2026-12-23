@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import struct
 import uuid
 import zlib
@@ -20,9 +21,13 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     is_space_directory_name,
     space_directory_kind,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError, document_file_stem
 
 from .conftest import SPACE_ID, StoreFactory, Writer, content_doc_id, invite_doc_id, materialize
+
+
+_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="requires POSIX permission bits")
 
 
 def _record(update: bytes) -> bytes:
@@ -65,6 +70,41 @@ def test_space_json_is_created_with_layout_three(file_factory: StoreFactory) -> 
     assert isinstance(value["createdAt"], str) and value["createdAt"]
     assert (file_factory.space_dir / "docs").is_dir()
     assert not (file_factory.space_dir / "journal.sqlite3").exists()
+
+
+@_POSIX_ONLY
+def test_space_creation_flushes_parent_before_writing_space_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert os.geteuid() != 0
+    spaces = tmp_path / "spaces"
+    spaces.mkdir()
+    space_dir = spaces / SPACE_ID
+    original_mode = spaces.stat().st_mode & 0o777
+    spaces.chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            FileStateStore.open(space_dir, create=True)
+        assert not (space_dir / "space.json").exists()
+        with pytest.raises(PermissionError):
+            FileStateStore.open(space_dir, create=True)
+        assert not (space_dir / "space.json").exists()
+
+        spaces.chmod(original_mode)
+        target = os.stat(spaces)
+        flushed: list[int] = []
+        real_fsync = os.fsync
+
+        def recording_fsync(descriptor: int) -> None:
+            if os.path.samestat(os.fstat(descriptor), target):
+                flushed.append(descriptor)
+            real_fsync(descriptor)
+
+        monkeypatch.setattr("mobe.kernel.impl.manysys.fs.durability.os.fsync", recording_fsync)
+        FileStateStore.open(space_dir, create=True).close()
+        assert flushed
+    finally:
+        spaces.chmod(original_mode)
 
 
 def test_reopening_keeps_the_original_space_json(file_factory: StoreFactory) -> None:
@@ -244,6 +284,123 @@ def test_a_leftover_pending_temp_file_is_removed_on_open(file_factory: StoreFact
     store = file_factory.open()
     assert not temp.exists()
     assert store.recovered_batch is False and store.load("meta") is None
+
+
+@_POSIX_ONLY
+def test_a_refused_docs_directory_fails_before_pending_is_removed(file_factory: StoreFactory) -> None:
+    assert os.geteuid() != 0
+    store = file_factory.open()
+    docs = file_factory.space_dir / "docs"
+    original_mode = docs.stat().st_mode & 0o777
+    docs.chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            store.commit(
+                Batch(
+                    appends=(
+                        ("doc-a", Writer(1).put("a", 1)),
+                        ("doc-b", Writer(2).put("b", 2)),
+                    )
+                )
+            )
+        assert (file_factory.space_dir / "batch.pending").exists()
+    finally:
+        docs.chmod(original_mode)
+
+
+@_POSIX_ONLY
+def test_fileops_fsync_dir_runs_a_real_directory_flush(
+    monkeypatch: pytest.MonkeyPatch, file_factory: StoreFactory
+) -> None:
+    target = file_factory.space_dir / "docs"
+    file_factory.open().close()
+    target_stat = os.stat(target)
+    steps: list[str] = []
+    flushed: list[int] = []
+    real_fsync = os.fsync
+
+    def recording_fsync(descriptor: int) -> None:
+        if os.path.samestat(os.fstat(descriptor), target_stat):
+            flushed.append(descriptor)
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(FileOps, "before", lambda _ops, step: steps.append(step))
+    monkeypatch.setattr(
+        "mobe.kernel.impl.manysys.fs.durability.os.fsync", recording_fsync
+    )
+    assert FileOps().fsync_dir(target, "docs.fsync-dir") is None
+    assert steps == ["docs.fsync-dir"]
+    assert len(flushed) == 1
+
+
+def test_fileops_write_rejects_zero_progress_without_looping(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def zero_progress(_fd: int, _data: memoryview) -> int:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise AssertionError("FileOps.write looped after zero progress")
+        return 0
+
+    monkeypatch.setattr("mobe.core.edge.adapters.storage.replicated_spaces.state.fileops.os.write", zero_progress)
+    with pytest.raises(OSError, match="no bytes"):
+        FileOps().write(1, b"data", "test.write")
+    assert calls == 1
+
+
+def test_fileops_write_keeps_short_nonzero_writes_and_empty_writes_noop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lengths: list[int] = []
+    payloads: list[bytes] = []
+
+    def short_write(_fd: int, data: memoryview) -> int:
+        lengths.append(len(data))
+        payloads.append(bytes(data))
+        return min(2, len(data))
+
+    monkeypatch.setattr("mobe.core.edge.adapters.storage.replicated_spaces.state.fileops.os.write", short_write)
+    ops = FileOps()
+    ops.write(1, b"abcd", "test.write")
+    ops.write(1, b"", "test.empty-write")
+    assert lengths == [4, 2]
+    assert payloads == [b"abcd", b"cd"]
+
+
+def test_file_state_store_zero_progress_is_proven_not_written_and_recoverable(
+    file_factory: StoreFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = file_factory.open()
+    writer = Writer(1)
+    store.commit(Batch(appends=(("meta", writer.put("old", 1)),)))
+    delta = file_factory.space_dir / "meta.delta"
+    original = delta.read_bytes()
+    calls: list[bytes] = []
+    real_write = os.write
+
+    def five_then_zero(fd: int, data: memoryview) -> int:
+        calls.append(bytes(data))
+        if len(calls) == 1:
+            assert len(data) > 5
+            return real_write(fd, data[:5])
+        if len(calls) == 2:
+            return 0
+        raise AssertionError("FileOps.write was not bounded after zero progress")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "mobe.core.edge.adapters.storage.replicated_spaces.state.fileops.os.write",
+            five_then_zero,
+        )
+        with pytest.raises(CommitNotWritten) as raised:
+            store.commit(Batch(appends=(("meta", Writer(2).replace_text("new" * 30)),)))
+    assert isinstance(raised.value.__cause__, OSError)
+    assert [len(payload) for payload in calls] == [len(calls[0]), len(calls[0]) - 5]
+    assert delta.read_bytes() == original
+
+    store.commit(Batch(appends=(("meta", Writer(3).put("next", 1)),)))
+    assert materialize(store.load("meta"))["m"] == {"old": 1, "next": 1}
 
 
 def test_the_layout_code_is_the_registered_wire_code() -> None:

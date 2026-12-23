@@ -7,6 +7,7 @@ the daemon advertises a duplicate identity.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -17,7 +18,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from mobe.kernel import is_identity_id_segment
+from mobe.kernel import (
+    is_identity_id_segment,
+    log_machine_identity_change,
+    machine_fallback_fingerprint,
+    machine_identity,
+    warn_changed_fallback,
+)
 
 from .binary import (
     SIDECAR_PROTOCOL_VERSION,
@@ -31,12 +38,6 @@ if TYPE_CHECKING:
 
 _GENKEY_TIMEOUT_SECONDS = 15.0
 _DEVICE_NAME_ENV = "MOBE_DEVICE_NAME"
-
-
-def machine_fingerprint() -> str:
-    from mobe.identity import machine_fingerprint as read_fingerprint
-
-    return read_fingerprint()
 
 
 def ensure_device_key(
@@ -59,34 +60,50 @@ def ensure_device_key(
     home = Path(home)
     existing = read_device_record(home)
     binding = _read_binding(home)
-    fingerprint = machine_fingerprint()
-    stable_existing = (
+    identity = machine_identity()
+    fingerprint = identity.fingerprint
+    same_device = (
         existing is not None
         and device_key_path(home).is_file()
         and existing.owner == owner
         and existing.device_id == device_id
-        and (name is None or existing.name == name.strip())
     )
+    if identity.status == "unreadable":
+        if same_device:
+            return existing
+        raise TailcatSidecarError("KEYGEN_FAILED", "machine identity unavailable")
+    stable_existing = same_device and (name is None or existing.name == name.strip())
     if binding is not None and binding.machine_fingerprint != fingerprint:
-        return _provision(
-            home,
-            owner=owner,
-            device_id=device_id,
-            name=name,
-            environ=environ,
-            force=True,
-            existing=existing,
-            binding=binding,
-            fingerprint=fingerprint,
-            reason="copied-home",
-        )
+        if identity.status == "absent":
+            warn_changed_fallback()
+        elif binding.machine_fingerprint == machine_fallback_fingerprint():
+            old_source = binding.machine_source or "fallback-host-node"
+            binding = replace(binding, machine_fingerprint=fingerprint, machine_source=identity.source)
+            write_machine_binding(home, binding)
+            log_machine_identity_change("updated", old_source, identity.source)
+        else:
+            log_machine_identity_change("replaced", binding.machine_source, identity.source)
+            return _provision(
+                home,
+                owner=owner,
+                device_id=device_id,
+                name=name,
+                environ=environ,
+                force=True,
+                existing=existing,
+                binding=binding,
+                fingerprint=fingerprint,
+                machine_source=identity.source,
+                reason="copied-home",
+            )
     if stable_existing:
-        if binding is None:
+        if binding is None and fingerprint is not None:
             write_machine_binding(
                 home,
                 MachineBinding(
                     machine_fingerprint=fingerprint,
                     last_reason="adopted",
+                    machine_source=identity.source,
                 ),
             )
         return existing
@@ -100,14 +117,16 @@ def ensure_device_key(
         existing=existing,
         binding=binding,
         fingerprint=fingerprint,
+        machine_source=identity.source,
         reason="adopted" if existing is not None else "created",
     )
-    if binding is None:
+    if binding is None and fingerprint is not None:
         write_machine_binding(
             home,
             MachineBinding(
                 machine_fingerprint=fingerprint,
                 last_reason="adopted" if existing is not None else "created",
+                machine_source=identity.source,
             ),
         )
     return record
@@ -138,6 +157,12 @@ def reissue_device_key(
     binding = _read_binding(home)
     if binding is not None and binding.last_conflict_token == conflict_token:
         return None
+    identity = machine_identity()
+    fingerprint = identity.fingerprint
+    if identity.status == "unreadable":
+        return None
+    if fingerprint is None and binding is not None:
+        fingerprint = binding.machine_fingerprint
     return _provision(
         home,
         owner=existing.owner,
@@ -147,7 +172,8 @@ def reissue_device_key(
         force=True,
         existing=existing,
         binding=binding,
-        fingerprint=machine_fingerprint(),
+        fingerprint=fingerprint,
+        machine_source=identity.source,
         reason=reason,
         conflict_token=conflict_token,
     )
@@ -163,7 +189,8 @@ def _provision(
     force: bool,
     existing: DeviceRecord | None,
     binding: MachineBinding | None,
-    fingerprint: str,
+    fingerprint: str | None,
+    machine_source: str | None,
     reason: str,
     conflict_token: str | None = None,
 ) -> DeviceRecord:
@@ -203,21 +230,27 @@ def _provision(
             address_path(home).unlink()
         except FileNotFoundError:
             pass
-        write_machine_binding(
-            home,
-            MachineBinding(
-                machine_fingerprint=fingerprint,
-                first_published_at=None,
-                last_conflict_token=conflict_token,
-                last_reason=reason,
-                pending_event={
-                    "deviceId": device_id,
-                    "oldIdentityHash": _identity_hash(existing),
-                    "newIdentityHash": _identity_hash(record),
-                    "reason": reason,
-                },
-            ),
-        )
+        if fingerprint is not None or binding is not None:
+            write_machine_binding(
+                home,
+                MachineBinding(
+                    machine_fingerprint=(
+                        fingerprint
+                        if fingerprint is not None
+                        else binding.machine_fingerprint
+                    ),
+                    first_published_at=None,
+                    last_conflict_token=conflict_token,
+                    last_reason=reason,
+                    machine_source=machine_source,
+                    pending_event={
+                        "deviceId": device_id,
+                        "oldIdentityHash": _identity_hash(existing),
+                        "newIdentityHash": _identity_hash(record),
+                        "reason": reason,
+                    },
+                ),
+            )
     return record
 
 

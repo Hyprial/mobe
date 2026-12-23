@@ -7,6 +7,11 @@ from mobe.core.domain.cells.service_grants import handle_service_grants
 from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from .schemas import GRANT_PARAMS, MAPPING_ERRORS, NAME, RESULTS
+from ..daemon.declared import outcome_unknown_error
+
+SERVICE_OUTCOME_UNKNOWN_ERROR = outcome_unknown_error(
+    "the service grant write may or may not be saved; read the grant state before writing again"
+)
 
 _ERRORS = tuple(MethodError(code) for code in (
     *MAPPING_ERRORS,
@@ -24,7 +29,7 @@ _GRANT_ERRORS = {
         ipc_errors.DAEMON_RESTORING,
         ipc_errors.DAEMON_NOT_READY,
         ipc_errors.DAEMON_ERROR,
-    )),
+    )) + (SERVICE_OUTCOME_UNKNOWN_ERROR,),
     "service.revoke": tuple(MethodError(code) for code in (
         ipc_errors.INVALID_ARGUMENT,
         ipc_errors.SERVICE_NOT_REGISTERED,
@@ -35,7 +40,7 @@ _GRANT_ERRORS = {
         ipc_errors.DAEMON_RESTORING,
         ipc_errors.DAEMON_NOT_READY,
         ipc_errors.DAEMON_ERROR,
-    )),
+    )) + (SERVICE_OUTCOME_UNKNOWN_ERROR,),
     "service.grants": tuple(MethodError(code) for code in (
         ipc_errors.INVALID_ARGUMENT,
         ipc_errors.SERVICE_NOT_REGISTERED,

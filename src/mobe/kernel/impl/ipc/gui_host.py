@@ -308,13 +308,17 @@ class GuiRuntimeHost:
         self.daemon_owner = owner if isinstance(owner, str) and owner else None
 
     def _require_attached(self) -> None:
-        if not self._stale:
+        with self._lock:
+            stale = self._stale
+        if not stale:
             ping = self._probe_daemon()
-            if ping is None or (
-                _is_bootstrap_ping(ping) and ping.get("epoch") == self.epoch
-            ):
-                return
-            self._stale = True
+            changed = ping is not None and (
+                not _is_bootstrap_ping(ping) or ping.get("epoch") != self.epoch
+            )
+            with self._lock:
+                self._stale = self._stale or changed
+                if not self._stale:
+                    return
         raise ipc_errors.DaemonUnavailableError(
             "the bootstrap daemon changed phase; the GUI entry is being reopened"
         )
@@ -400,12 +404,13 @@ class GuiRuntimeHost:
                 raise refused(reason, "the GUI owner cannot be verified")
 
         def current_epoch():
-            self._check_admission(socket_path)
             try:
                 ping = self._serving_ping(catalog=True, timeout=remaining(PROBE_TIMEOUT_SECONDS))
             except ipc_errors.DaemonUnavailableError as error:
                 remaining()
-                _log_targets("targets_refused", "phase-changed" if self._stale
+                with self._lock:
+                    stale = self._stale
+                _log_targets("targets_refused", "phase-changed" if stale
                              else "ping-timeout" if _timed_out(error) else "ping-failed")
                 raise
             if ping.get("phase") not in {"serving", "reconciled"} or not ping.get("epoch"):
@@ -417,25 +422,32 @@ class GuiRuntimeHost:
         token = proof() if proof is not None else None
         while True:
             with self._lock:
+                self._check_admission(socket_path)
                 revision = self._identity_revision
-                if token is None:
-                    epoch = current_epoch()
-                else:
-                    self._check_admission(socket_path)
-                    verified_owner()
+            epoch = None
+            if token is None:
+                epoch = current_epoch()
+            else:
+                verified_owner()
             duration = remaining()
             before_send = False
             result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
             proved = token is not None and proof() == token
+            observed_epoch = epoch
+            if proved:
+                verified_owner()
+            elif token is None:
+                with self._lock:
+                    self._check_admission(socket_path)
+                observed_epoch = current_epoch()
             with self._lock:
-                if proved:
-                    verified_owner()
-                if self._identity_revision != revision:
-                    raise refused("identity-changed", "the GUI binding changed during target discovery")
-                if token is None and current_epoch() != epoch:
-                    raise refused("epoch-changed", "the GUI binding changed during target discovery")
-                if token is None or proved:
-                    return result
+                identity_changed = self._identity_revision != revision
+            if identity_changed:
+                raise refused("identity-changed", "the GUI binding changed during target discovery")
+            if observed_epoch != epoch:
+                raise refused("epoch-changed", "the GUI binding changed during target discovery")
+            if token is None or proved:
+                return result
             _log_targets("targets_retried", "proof-lapsed")
             token = None
 
@@ -446,51 +458,44 @@ class GuiRuntimeHost:
             self._check_admission(socket_path)
             if method in ("auth.logout", "auth.relogin", "auth.login.begin"):
                 self._identity_revision += 1
-            if method == "ping" and params and params.get("catalogReadiness") is True:
-                if self.forwarding:
-                    ping = daemon_request_once(method, params, socket_path=self.socket_path, timeout=timeout)
-                    if self._stale or not _is_bootstrap_ping(ping) or ping.get("epoch") != self.epoch:
-                        self._stale = True
-                        raise ipc_errors.DaemonUnavailableError("the bootstrap binding changed")
-                    return ping
-                budget = timeout if timeout is not None else 10
-                ping = self._serving_ping(catalog=True, timeout=budget)
-                try:
-                    owner = _status_owner(self.socket_path, budget)
-                except (_StatusPending, OnboardingGatewayError) as error:
-                    if (ping.get("phase") == "restoring" and ping.get("owner") == self.owner
-                            and isinstance(error.__cause__, ipc_errors.DaemonRestoringError)):
-                        return ping
-                    raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified") from error
-                if owner != self.owner:
-                    raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
-                return ping
+        if method == "ping" and params and params.get("catalogReadiness") is True:
             if self.forwarding:
-                if method == "daemon.catalog":
-                    return self._bootstrap_catalog()
-                if method != "ping":
-                    self._require_attached()
-                return daemon_request_once(
-                    method,
-                    params or {},
-                    socket_path=self.socket_path,
-                    timeout=timeout,
-                )
+                ping = daemon_request_once(method, params, socket_path=self.socket_path, timeout=timeout)
+                changed = not _is_bootstrap_ping(ping) or ping.get("epoch") != self.epoch
+                with self._lock:
+                    self._stale = self._stale or changed
+                    stale = self._stale
+                if stale:
+                    raise ipc_errors.DaemonUnavailableError("the bootstrap binding changed")
+                return ping
+            budget = timeout if timeout is not None else 10
+            ping = self._serving_ping(catalog=True, timeout=budget)
+            try:
+                owner = _status_owner(self.socket_path, budget)
+            except (_StatusPending, OnboardingGatewayError) as error:
+                if (ping.get("phase") == "restoring" and ping.get("owner") == self.owner
+                        and isinstance(error.__cause__, ipc_errors.DaemonRestoringError)):
+                    return ping
+                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified") from error
+            if owner != self.owner:
+                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+            return ping
+        if self.forwarding:
+            if method == "daemon.catalog":
+                return self._bootstrap_catalog()
+            if method != "ping":
+                self._require_attached()
+        else:
             if method == "ping":
                 return self._serving_ping()
             if method == "daemon.catalog":
                 return self._catalog()
-            # Everything, the account surface included, is the daemon's own: one
-            # ordinary request over the local daemon socket as the local
-            # operator, exactly the way the CLI calls it.  No local port, no
-            # allowlist, no second dispatcher and no error re-mapping: a daemon
-            # code reaches the caller unchanged.
-            return daemon_request_once(
-                method,
-                params or {},
-                socket_path=self.socket_path,
-                timeout=timeout,
-            )
+        return daemon_request_once(
+            method,
+            params or {},
+            socket_path=self.socket_path,
+            timeout=timeout,
+        )
 
     # -- projections -------------------------------------------------------
 
@@ -514,7 +519,8 @@ class GuiRuntimeHost:
                 "the daemon is not reachable"
             ) from error
         if _is_bootstrap_ping(ping) or ping.get("owner") != self.daemon_owner:
-            self._stale = True
+            with self._lock:
+                self._stale = True
             raise ipc_errors.DaemonUnavailableError(
                 "the daemon changed phase; the GUI entry is rebinding"
             )

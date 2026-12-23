@@ -72,6 +72,12 @@ class _AuthorityMailbox:
     def lookup_mailbox_for_org(self, org_id):
         return self._mailbox.lookup_mailbox_for_org(org_id)
 
+    def local_mailboxes(self):
+        return self._mailbox.local_mailboxes()
+
+    def forget_mailbox_capability(self, mailbox_id):
+        return self._mailbox.forget_mailbox_capability(mailbox_id)
+
     def list_requests(self, mailbox_id, **options):
         return self._mailbox.list_requests(mailbox_id, **options)
 
@@ -137,7 +143,23 @@ class OrgRequestAdmission:
     def address(self, org):
         return ipc_org_address(self.app, {"org": org})
 
-    def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None):
+    def renew(self, org, mailbox_id):
+        """Replace a public mailbox the issuer closed, and publish the new address."""
+
+        return self.set_policy(org, True, replacing=mailbox_id)
+
+    def publish_address(self, org):
+        """Write the current address of an accepting organization to the registry when it differs."""
+
+        from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
+
+        lifecycle = self.registry_lifecycle
+        if lifecycle is None or not lifecycle.enabled:
+            return
+        with self._registry_policy_lock:
+            lifecycle.policy_committed(org, True, registry_directory_id(self.app, org))
+
+    def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None, replacing=None):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
         from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
@@ -147,8 +169,9 @@ class OrgRequestAdmission:
             space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
             if lifecycle is not None and bound_principal is not None:
                 lifecycle.require_current(bound_principal)
-            result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
-            if lifecycle is not None:
+            options = {} if replacing is None else {"replacing": replacing}
+            result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept}, **options)
+            if lifecycle is not None and result is not None:
                 lifecycle.policy_committed(
                     org, accept, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
                 )
@@ -192,13 +215,14 @@ class OrgRequestAdmission:
             verified_default_org_id=verified_default_org_id,
         )
 
-    def request(self, address, *, deadline_seconds, bound_principal=None):
-        return self._requester(deadline_seconds, bound_principal).request(address)
+    def request(self, address, *, deadline_seconds, bound_principal=None, declared_errors=()):
+        return self._requester(deadline_seconds, bound_principal, declared_errors).request(address)
 
-    def accept_invitation(self, link, *, deadline_seconds):
-        return self._requester(deadline_seconds).accept_invitation(link, wait=self.app.stop_event.wait)
+    def accept_invitation(self, link, *, deadline_seconds, declared_errors=()):
+        requester = self._requester(deadline_seconds, declared_errors=declared_errors)
+        return requester.accept_invitation(link, wait=self.app.stop_event.wait)
 
-    def _requester(self, deadline_seconds, bound_principal=None):
+    def _requester(self, deadline_seconds, bound_principal=None, declared_errors=()):
         entered = time.monotonic()
         if self.app.stop_event.is_set():
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "the daemon is stopping")
@@ -226,7 +250,7 @@ class OrgRequestAdmission:
             home=self.app.mobe_home, mailbox=mailbox, principal=current,
             derive_key=supervisor.derive_client_key,
             open_reply=supervisor.mailbox_open,
-            join=lambda link: join_approved_request(self.app, link),
+            join=lambda link: join_approved_request(self.app, link, declared_errors=declared_errors),
             budget=budget, log=self.app._log, replica_app=self.app,
         )
 

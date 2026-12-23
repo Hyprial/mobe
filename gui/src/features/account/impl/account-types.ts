@@ -9,6 +9,8 @@ import type { MethodRefusal } from '../../../client';
 import type { AccountCredentialValues } from '../../../components/forms';
 import type { AuthCancelResult, AuthOpenResult } from '../../../platform/auth';
 
+export type LoginEnding = 'failed' | 'denied' | 'expired' | 'cancelled' | 'stopped';
+
 export type AccountActionResult =
   | { readonly status: 'unauthenticated'; readonly message?: string }
   | {
@@ -21,6 +23,7 @@ export type AccountActionResult =
       readonly status: 'failed';
       readonly message: string;
       readonly retryable?: boolean;
+      readonly loginEnding?: LoginEnding;
     }
   | { readonly status: 'unknown'; readonly message: string; readonly pendingAuthorization?: AccountProgress | null }
   | { readonly status: 'unavailable'; readonly message?: string; readonly refusal?: MethodRefusal };
@@ -63,6 +66,7 @@ export interface AccountSnapshot {
   readonly account: AccountActionResult;
   readonly device: DeviceActionResult;
   readonly pendingLogin?: { readonly operationId: string };
+  readonly endedLogins?: readonly { readonly operationId: string; readonly ending: LoginEnding }[];
 }
 
 export interface AccountLogoutResult {
@@ -79,6 +83,12 @@ export interface AccountLogoutResult {
 
 export type AccountEntryMode = 'login' | 'register';
 
+export interface LoginAttemptOptions {
+  readonly signal?: AbortSignal;
+  /** The accepted operation ID, or null when no new login was started. */
+  readonly onOperation?: (id: string | null) => void;
+}
+
 export interface AccountActions {
   /** Public state only; never returns access/refresh tokens. */
   readonly getAccountState?: () => Promise<AccountSnapshot>;
@@ -93,7 +103,7 @@ export interface AccountActions {
   readonly authenticateAccount?: (
     values: AccountCredentialValues,
     mode: AccountEntryMode,
-    options?: { readonly signal?: AbortSignal },
+    options?: LoginAttemptOptions,
   ) => Promise<AccountActionResult>;
   readonly initializeDevice?: () => Promise<DeviceActionResult>;
   readonly logoutAccount?: () => Promise<AccountLogoutResult>;

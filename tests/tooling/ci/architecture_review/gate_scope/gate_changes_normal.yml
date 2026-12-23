@@ -1,0 +1,446 @@
+# Parts of real gate.yml changes, one entry per commit or pull request.
+# Each side keeps only what differs between the two versions: identical jobs,
+# steps and settings are left out, identical scripts read "unchanged", and long
+# scripts are cut to the lines that changed.  The reasons are what the comparison
+# gives for the full files, and it gives the same for these parts.  For the pull
+# requests, dev had the same gate.yml as the parent.
+- commit: b7af27856d3
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: CRDT access (OrgFS documents)
+          env:
+            CRDT_ACCESS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${CRDT_ACCESS_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${CRDT_ACCESS_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "Invalid CRDT access base SHA from the GitHub event" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "${CRDT_ACCESS_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_crdt_access.py \
+              --base-ref "${CRDT_ACCESS_BASE_SHA}"
+- commit: 226c6a7a76b
+  reasons: []
+  parent: |
+    jobs:
+      gui-unit:
+        steps: []
+      gate:
+        if: always()
+        needs:
+        - static
+        - pytest
+        - actor-turn-audit
+        - gui-unit
+        runs-on: ubuntu-latest
+        timeout-minutes: '5'
+        steps:
+        - name: Require every job to have succeeded
+          env:
+            STATIC: ${{ needs.static.result }}
+            PYTEST: ${{ needs.pytest.result }}
+            AUDIT: ${{ needs.actor-turn-audit.result }}
+            GUI_UNIT: ${{ needs.gui-unit.result }}
+          run: |
+            set -euo pipefail
+            echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT}"
+            test "${STATIC}" = success
+            test "${PYTEST}" = success
+            test "${AUDIT}" = success
+            test "${GUI_UNIT}" = success
+  new: |
+    jobs:
+      gui-unit:
+        steps:
+        - name: Build and stage the native engine
+          run: |
+            set -euo pipefail
+            rustup toolchain install "${RUST_VERSION}" --profile minimal
+            bash scripts/build/build_native_engine.sh
+            uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      gate:
+        if: always()
+        needs:
+        - static
+        - pytest
+        - actor-turn-audit
+        - gui-unit
+        - native-conformance
+        runs-on: ubuntu-latest
+        timeout-minutes: '5'
+        steps:
+        - name: Require every job to have succeeded
+          env:
+            STATIC: ${{ needs.static.result }}
+            PYTEST: ${{ needs.pytest.result }}
+            AUDIT: ${{ needs.actor-turn-audit.result }}
+            GUI_UNIT: ${{ needs.gui-unit.result }}
+            NATIVE_CONFORMANCE: ${{ needs.native-conformance.result }}
+          run: |
+            set -euo pipefail
+            echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT} native-conformance=${NATIVE_CONFORMANCE}"
+            test "${STATIC}" = success
+            test "${PYTEST}" = success
+            test "${AUDIT}" = success
+            test "${GUI_UNIT}" = success
+            test "${NATIVE_CONFORMANCE}" = success
+      native-conformance:
+        runs-on: ubuntu-latest
+        timeout-minutes: '20'
+        steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          with:
+            fetch-depth: '2'
+            persist-credentials: 'false'
+        - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+          with:
+            version: ${{ env.UV_VERSION }}
+        - name: Decide whether an engine input changed
+          id: scope
+          run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py scope
+- commit: a263561f6dc
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Port conformance (pyright)
+          env:
+            PORT_CONFORMANCE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${PORT_CONFORMANCE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${PORT_CONFORMANCE_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "Invalid port conformance base SHA from the GitHub event" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "${PORT_CONFORMANCE_BASE_SHA}"
+            uv run --locked --no-sync python scripts/ci/check_port_conformance.py \
+              --base-ref "${PORT_CONFORMANCE_BASE_SHA}"
+- commit: a39b1409244
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+      gui-unit:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Remind about new inline comments (warning only)
+          env:
+            INLINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${INLINE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${INLINE_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "no base commit for this event: nothing to compare"
+              exit 0
+            fi
+            git fetch --no-tags --depth=1 origin "${INLINE_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_inline_comments.py \
+              --base "${INLINE_BASE_SHA}" --head HEAD --annotations
+      gui-unit:
+        steps:
+        - name: Check GUI request paths and mock source against the base
+          env:
+            GUI_LEDGER_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            node --test scripts/ci/check_gui_request_paths.selftest.mjs
+            node --test scripts/ci/check_gui_mock_source.selftest.mjs
+            args=()
+            if [[ "${GUI_LEDGER_BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${GUI_LEDGER_BASE_SHA}" =~ ^0+$ ]]; then
+              git fetch --no-tags --depth=1 origin "${GUI_LEDGER_BASE_SHA}"
+              args=(--base-ref "${GUI_LEDGER_BASE_SHA}")
+            else
+              echo "no base commit for this event: the ledgers are checked, not compared"
+            fi
+            node scripts/ci/check_gui_request_paths.mjs "${args[@]}"
+            node scripts/ci/check_gui_mock_source.mjs "${args[@]}"
+- commit: 24ab04d7925
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Signing certificate expiry (warns only)
+          run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_signing_cert_expiry.py expiry
+- commit: f8670b729ad
+  reasons: []
+  parent: |
+    jobs:
+      gui-unit:
+        steps: []
+  new: |
+    jobs:
+      gui-unit:
+        steps:
+        - name: Check GUI web APIs against the WebView floor
+          run: node scripts/ci/check_gui_webview_floor.mjs
+        - name: Self-test the WebView floor gate
+          run: node --test scripts/ci/check_gui_webview_floor.selftest.mjs
+- commit: 02e26a33a7f
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Application port (edge.api)
+          env:
+            APPLICATION_PORT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${APPLICATION_PORT_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${APPLICATION_PORT_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "Invalid application port base SHA from the GitHub event" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "${APPLICATION_PORT_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_application_port.py \
+              --base-ref "${APPLICATION_PORT_BASE_SHA}"
+- commit: 276f9efa5b6
+  reasons: []
+  parent: |
+    jobs:
+      gui-unit:
+        steps: []
+  new: |
+    jobs:
+      gui-unit:
+        steps:
+        - name: Test GUI motion rules
+          run: node --test scripts/ci/check_gui_motion.selftest.mjs
+        - name: Check GUI motion tokens and imports
+          run: node scripts/ci/check_gui_motion.mjs
+- commit: 972b15fc618
+  reasons: []
+  parent: |
+    #   checked by pr-hygiene.yml, the second required check. It is a new workflow, not
+    #   (invariant 2). The body is still checked on every edit, by pr-hygiene.yml,
+    jobs:
+      static:
+        steps:
+        - run: unchanged
+  new: |
+    #   checked by contributing-rules.yml. This is a new workflow, not
+    #   (invariant 2). The body is still checked on every edit, by contributing-rules.yml,
+    jobs:
+      static:
+        steps:
+        - run: unchanged
+- commit: 1c7801f0283
+  reasons: []
+  parent: |
+    jobs:
+      gui-unit:
+        steps: []
+  new: |
+    jobs:
+      gui-unit:
+        steps:
+        - name: Check long text and action reachability in Chrome
+          run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text
+- commit: 88635c878b5
+  reasons: []
+  parent: |
+    #   and main remain the full-suite backstop, and nightly-full.yml is an independent
+    #   scheduled full-suite backstop. Each shard runs every file given to it, and
+    jobs:
+      static:
+        steps:
+        - run: unchanged
+  new: |
+    #   and main remain the full-suite backstop, and nightly-auto.yml dispatches
+    #   nightly-full.yml for new candidates. Each shard runs every file given to it, and
+    jobs:
+      static:
+        steps:
+        - run: unchanged
+- commit: 8b6a0cb785c
+  reasons: []
+  parent: |
+    jobs:
+      gui-unit:
+        steps: []
+  new: |
+    jobs:
+      gui-unit:
+        steps:
+        - name: Check sidebar popovers in Chrome
+          run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" MOBE_PARITY_REBUILD=1 npm --prefix gui run test:popover
+- commit: 875e26ae4e3
+  reasons: []
+  parent: |
+    jobs:
+      gate:
+        if: always()
+        needs:
+        - static
+        - pytest
+        - actor-turn-audit
+        runs-on: ubuntu-latest
+        timeout-minutes: '5'
+        steps:
+        - name: Require every job to have succeeded
+          env:
+            STATIC: ${{ needs.static.result }}
+            PYTEST: ${{ needs.pytest.result }}
+            AUDIT: ${{ needs.actor-turn-audit.result }}
+          run: |
+            set -euo pipefail
+            echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT}"
+            test "${STATIC}" = success
+            test "${PYTEST}" = success
+            test "${AUDIT}" = success
+  new: |
+    jobs:
+      gate:
+        if: always()
+        needs:
+        - static
+        - pytest
+        - actor-turn-audit
+        - gui-unit
+        runs-on: ubuntu-latest
+        timeout-minutes: '5'
+        steps:
+        - name: Require every job to have succeeded
+          env:
+            STATIC: ${{ needs.static.result }}
+            PYTEST: ${{ needs.pytest.result }}
+            AUDIT: ${{ needs.actor-turn-audit.result }}
+            GUI_UNIT: ${{ needs.gui-unit.result }}
+          run: |
+            set -euo pipefail
+            echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT}"
+            test "${STATIC}" = success
+            test "${PYTEST}" = success
+            test "${AUDIT}" = success
+            test "${GUI_UNIT}" = success
+      gui-unit:
+        runs-on: ubuntu-latest
+        timeout-minutes: '30'
+        steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          with:
+            persist-credentials: 'false'
+        - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+          with:
+            node-version: '24'
+            package-manager-cache: 'false'
+        - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+          with:
+            version: ${{ env.UV_VERSION }}
+- pull: '1348'
+  reasons: []
+  parent: |
+    jobs:
+      gui-unit:
+        steps: []
+  new: |
+    jobs:
+      gui-unit:
+        steps:
+        - name: Test GUI motion rules
+          run: node --test scripts/ci/check_gui_motion.selftest.mjs
+        - name: Check GUI motion tokens and imports
+          run: node scripts/ci/check_gui_motion.mjs
+- pull: '1507'
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Signing certificate expiry (warns only)
+          run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_signing_cert_expiry.py expiry
+- pull: '1691'
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: CRDT access (OrgFS documents)
+          env:
+            CRDT_ACCESS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${CRDT_ACCESS_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${CRDT_ACCESS_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "Invalid CRDT access base SHA from the GitHub event" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "${CRDT_ACCESS_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_crdt_access.py \
+              --base-ref "${CRDT_ACCESS_BASE_SHA}"
+- pull: '1775'
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Test modules that leave actor engines open (ledger only shrinks)
+          env:
+            ENGINE_LEAKS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${ENGINE_LEAKS_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${ENGINE_LEAKS_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "Invalid engine leak ledger base SHA from the GitHub event" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "${ENGINE_LEAKS_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_engine_leaks.py \
+              --base-ref "${ENGINE_LEAKS_BASE_SHA}"
+- pull: '1610'
+  reasons: []
+  parent: |
+    jobs:
+      static:
+        steps: []
+  new: |
+    jobs:
+      static:
+        steps:
+        - name: Zenoh transport guards
+          env:
+            ZENOH_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          run: |
+            set -euo pipefail
+            if [[ ! "${ZENOH_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${ZENOH_BASE_SHA}" =~ ^0+$ ]]; then
+              echo "Invalid Zenoh ledger base SHA from the GitHub event" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "${ZENOH_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gen_transport_families.py --check
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_no_python_zenoh.py \
+              --base-ref "${ZENOH_BASE_SHA}"
+            uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_rust_zenoh_deps.py

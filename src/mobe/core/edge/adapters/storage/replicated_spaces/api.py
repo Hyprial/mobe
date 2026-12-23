@@ -66,6 +66,7 @@ ORGFS_ERROR_CODES = frozenset(
         ipc_errors.ORGFS_CROSS_SPACE_URI,
         "invalid-argument",
         ipc_errors.ORGFS_INVALID_URI,
+        ipc_errors.ORGFS_SPACES_FULL,
         "no-holder-online",
         "not-a-member",
         "not-owner",
@@ -128,13 +129,17 @@ class NodeInfo:
 
 @dataclass(frozen=True, slots=True)
 class TextReadSnapshot:
-    """One immutable observation. Recorded authors are unsigned storage metadata."""
+    """One immutable observation. Recorded authors are unsigned storage metadata.
+
+    ``atomic_json`` says that the document is stored as one whole JSON value.
+    """
 
     content: str
     version: str
     node: NodeInfo
     content_revision: str | None = None
     recorded_authors: tuple[str, ...] = ()
+    atomic_json: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +157,8 @@ class SpaceStatus:
     ``synced`` is decided by observations of current members' online nodes.
     ``rejected_updates`` counts updates this node refused (admission
     rejections and broadcasts from a node whose owner is not a current
-    member), not updates it is missing.
+    member), not updates it is missing.  ``sync_blocked`` names why this node
+    does not sync the space at all; None when it does or is offline.
     """
 
     space_id: str
@@ -160,6 +166,7 @@ class SpaceStatus:
     holders_online: tuple[str, ...]
     content_pending: int
     rejected_updates: int
+    sync_blocked: str | None = None
 
 
 class Registration(Protocol):

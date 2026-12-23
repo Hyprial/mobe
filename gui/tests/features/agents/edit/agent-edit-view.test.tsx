@@ -10,7 +10,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { DomainError, TransportError } from '../../../../src/client';
+import { DomainError, HttpTransport, TransportError } from '../../../../src/client';
+import { createGeneratedClient } from '../../../../src/client/generated';
+import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import { ShellLayoutContext } from '../../../../src/components/shell';
 import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
 import {
@@ -78,6 +80,8 @@ function model(overrides: Partial<AgentEditSource> = {}): AgentEditViewModel {
 
 function actions(overrides: Partial<AgentEditActions> = {}): AgentEditActions {
   return {
+    providerTools: { inspect: async ({ tool }) => ({ tool, state: 'installed', service: 'running', version: '0.1.6569',
+      automatic: false, compatibility: 'supported', platform: 'Darwin/arm64' }) },
     onTab: vi.fn(),
     onName: vi.fn(),
     onOpenMember: vi.fn(),
@@ -267,6 +271,147 @@ describe('AgentEditView', () => {
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
   });
 
+  it('asks once on a confirmed old model request refusal and preserves the selected harness', async () => {
+    const sent: unknown[] = [];
+    const client = createGeneratedClient(new HttpTransport({
+      baseUrl: 'http://127.0.0.1:47831/', token: 'test',
+      fetch: async (_input, init) => {
+        const params = JSON.parse(String(init?.body));
+        sent.push(params);
+        const receipt = { schemaVersion: 1, method: 'user.provider.models', requestId: 'req' };
+        if (params.connectOnly) return Response.json({ ...receipt, ok: false, code: 'INVALID_ARGUMENT',
+          dispatch: 'not-dispatched', message: 'private diagnostic' }, { status: 400 });
+        return Response.json({ ...receipt, ok: true, dispatch: 'dispatched',
+          result: { models: [{ kind: 'group', id: 'group/one', name: 'One' }] } });
+      },
+    }));
+    const { readModelChoices } = createAgentPorts({ client, methodAccess: () => ({ available: true }) }).model;
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({ tool, service: 'running', state: 'installed' }));
+    const onSetModel = vi.fn();
+    const onPublish = vi.fn();
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel, onPublish, readModelChoices, providerTools: { inspect } })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    const open = () => fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    const approval = () => dialog.findByRole('button', { name: '允许并读取模型' });
+    const strict = { harness: 'codex', connectOnly: true };
+    open();
+    const stale = await approval();
+    expect(document.body).toHaveTextContent('后台未接受这次读取参数，请核对客户端与后台版本');
+    expect(document.body).not.toHaveTextContent('private diagnostic');
+    expect(sent).toEqual([strict]);
+    fireEvent.keyDown(stale, { key: 'Escape' });
+    fireEvent.click(stale);
+    open();
+    const allow = await approval();
+    expect(sent).toEqual([strict, strict]);
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+    expect(await dialog.findByText('group/one')).toBeVisible();
+    expect(sent).toEqual([strict, strict, { harness: 'codex' }]);
+    expect(onSetModel).not.toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it('checks Codex and Magpie before a model read that may register the service, and drops consent on close', async () => {
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({ tool, service: tool === 'magpie' ? 'unregistered' : 'on-demand',
+      version: tool === 'magpie' ? '0.1.6569' : '0.174.0', state: 'installed', compatibility: 'unknown' }));
+    const readModelChoices = vi.fn().mockResolvedValue({ models: [{ kind: 'group', id: 'group/one', name: 'One' }] });
+    const onSetModel = vi.fn();
+    const onPublish = vi.fn();
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel, onPublish, readModelChoices, providerTools: { inspect } })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    const open = () => fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    const approval = () => dialog.findByRole('button', { name: '允许并读取模型' });
+    expect(inspect).not.toHaveBeenCalled();
+    open();
+    expect(await approval()).toBeVisible();
+    expect(inspect.mock.calls.map(([input]) => input.tool)).toEqual(['magpie', 'codex']);
+    expect(dialog.getByText(/服务未注册/)).toBeVisible();
+    expect(dialog.getByText(/Codex 0.174.0/)).toBeVisible();
+    expect(dialog.queryByRole('searchbox')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '重新检查' }));
+    expect(await approval()).toBeVisible();
+    expect(inspect.mock.calls.map(([input]) => input.tool)).toEqual(['magpie', 'codex', 'magpie', 'codex']);
+    expect(readModelChoices).not.toHaveBeenCalled();
+    fireEvent.keyDown(await approval(), { key: 'Escape' });
+    expect(dialog.getByRole('button', { name: '选择模型' })).toHaveFocus();
+    expect(readModelChoices).not.toHaveBeenCalled();
+    open();
+    fireEvent.click(await approval());
+    expect(await dialog.findByText('group/one')).toBeVisible();
+    expect(readModelChoices).toHaveBeenCalledTimes(1);
+    expect(onSetModel).not.toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it('drops pending consent when the harness changes and refuses an unverified gateway on retry', async () => {
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({
+      tool, service: tool === 'magpie' ? 'stopped' : 'on-demand',
+      state: tool === 'codex' ? 'missing' : 'installed', version: '0.1.6569', compatibility: 'unknown',
+    }));
+    const read = vi.fn().mockRejectedValue(new DomainError('SERVICE_UNAVAILABLE', 'private',
+      { reason: 'gateway-identity' }, diagnostics));
+    const onSetModel = vi.fn();
+    const controls = actions({ onSetModel, providerTools: { inspect }, readModelChoices: read });
+    const mount = (harness: 'codex' | 'pi') =>
+      <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>
+        <AgentEditView model={model({
+          tab: 'members', editor: { kind: 'member', ref: 'lead' },
+          modelEditor: { selection: { harness, mode: 'headless', model: '' }, active: null, saveBlocked: null },
+        })} actions={controls} />
+      </ShellLayoutContext.Provider>;
+    const { rerender } = render(mount('codex'));
+    const open = () => fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+    const approve = () => screen.findByRole('button', { name: '允许并读取模型' });
+    open();
+    expect(await screen.findByText('Codex 未安装')).toBeVisible();
+    const stale = await approve();
+    rerender(mount('pi'));
+    expect(stale).not.toBeInTheDocument();
+    fireEvent.click(stale);
+    open();
+    expect(await screen.findByText('Pi 0.1.6569')).toBeVisible();
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(await approve());
+    expect(await screen.findByText(/本机模型网关的身份核对失败/)).toBeVisible();
+    expect(screen.queryByText(/private/)).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0][0]).toBe('pi');
+    fireEvent.click(screen.getByText('重试'));
+    expect(await approve()).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(onSetModel).not.toHaveBeenCalled();
+  });
+
+  it('keeps stale models out of the chooser when the new connection needs permission', async () => {
+    const view = model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    });
+    const read = vi.fn().mockResolvedValue({ models: [{ kind: 'group', id: 'group/old', name: 'Old' }] });
+    const nextRead = vi.fn().mockResolvedValue({ models: [] });
+    const mount = (props: Partial<AgentEditActions>) =>
+      <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>
+        <AgentEditView model={view} actions={actions({ onSetModel: vi.fn(), ...props })} />
+      </ShellLayoutContext.Provider>;
+    const { rerender } = render(mount({ readModelChoices: read }));
+    fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+    expect(await screen.findByText('group/old')).toBeVisible();
+    rerender(mount({ readModelChoices: nextRead, providerTools: undefined }));
+    expect(await screen.findByRole('button', { name: '允许并读取模型' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '刷新模型' })).toBeNull();
+    expect(nextRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '允许并读取模型' }));
+    expect(screen.queryByText('group/old')).toBeNull();
+    expect(await screen.findByText('当前引擎没有可用模型。')).toBeVisible();
+  });
+
   it('chooses a listed decision model and keeps the current binding visible while editing Jev', async () => {
     const onSetModel = vi.fn();
     const onSetModelMode = vi.fn();
@@ -347,12 +492,13 @@ describe('AgentEditView', () => {
 
   it.each([
     ['gateway-timeout', '模型网关未及时响应'],
-    ['authorization-rejected', 'Magpie 拒绝了 mobe 的管理密钥'],
+    ['authorization-rejected', 'Magpie 拒绝了访问请求，请核对本机网关的访问权限'],
+    ['management-unavailable', '无法核对 Magpie 管理密钥，请检查本机的管理授权'],
     ['gateway-offline', '模型网关没有运行'],
     ['directory-invalid', '模型网关返回的目录格式无法识别'],
     ['unknown', '模型服务返回了未登记的错误'],
   ])('names the daemon reason %s and retries the same read', async (reason, text) => {
-    const refusal = new DomainError('SERVICE_UNAVAILABLE', 'unavailable', { reason }, diagnostics);
+    const refusal = new DomainError('SERVICE_UNAVAILABLE', 'private diagnostic', { reason }, diagnostics);
     const readModelChoices = vi.fn().mockRejectedValueOnce(refusal)
       .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }], partial: true });
     inShell(<AgentEditView model={model({
@@ -361,7 +507,11 @@ describe('AgentEditView', () => {
     })} actions={actions({ onSetModel: vi.fn(), readModelChoices })} />);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent(`模型目录读取失败：${text}（${reason}）。`);
+    const alert = await dialog.findByRole('alert');
+    expect(alert).toHaveTextContent(`模型目录读取失败：${text}（${reason}）。`);
+    expect(alert).not.toHaveTextContent('private diagnostic');
+    if (reason === 'authorization-rejected') expect(alert).not.toHaveTextContent('管理密钥');
+    expect(readModelChoices).toHaveBeenCalledTimes(1);
     fireEvent.click(dialog.getByRole('button', { name: '重试' }));
     expect(await dialog.findByText('group/new')).toBeVisible();
     expect(dialog.getByText('部分服务商或模型的数据格式不符，已跳过。')).toBeVisible();

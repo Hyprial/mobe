@@ -28,7 +28,7 @@ def test_delivery_plane_slow_operations_are_individually_named_startup_phases():
                 elif isinstance(nested.func, ast.Name):
                     wrapped[nested.func.id] = phase.attr
     expected = {
-        'bind_transport': 'ACTOR_RUNTIME_ORGFS_TRANSPORT',
+        '_bind_orgfs_transport': 'ACTOR_RUNTIME_ORGFS_TRANSPORT',
         'start_before_transport': 'ACTOR_RUNTIME_FORWARDING_RECONFIGURE',
         '_open_transport': 'ACTOR_RUNTIME_TRANSPORT',
     }
@@ -40,7 +40,7 @@ def test_delivery_plane_slow_operations_are_individually_named_startup_phases():
     calls = {node.func.id: node.lineno for node in ast.walk(tree)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
     bind = next(node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute) and node.func.attr == 'bind_transport')
+                and isinstance(node.func, ast.Attribute) and node.func.attr == '_bind_orgfs_transport')
     assert calls['start_before_transport'] < calls['_open_transport'] < bind
     runtime = ast.parse(textwrap.dedent(inspect.getsource(DaemonApplication._start_runtime)))
     stages = {node.func.attr: node.lineno for node in ast.walk(runtime)
