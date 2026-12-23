@@ -532,10 +532,13 @@ def main() -> int:
         return 2
     try:
         objects = wheel_objects(args.directory, args.tag, args.source_sha)
-        wheels = {Path(obj.key).name: obj.body for obj in objects[:-1]}
+        wheels = {Path(obj.key).name: obj.body for obj in objects if obj.key.endswith(".whl")}
         names = list(wheels)
         asset_plan(names, args.version)
-        desired_sums = objects[-1].body
+        complete_manifests = [obj.body for obj in objects if Path(obj.key).name == "SHA256SUMS.v2"]
+        if len(complete_manifests) != 1:
+            raise RuntimeError("wheel_objects must provide exactly one SHA256SUMS.v2 manifest")
+        desired_sums = complete_manifests[0]
         if args.dry_run:
             print(f"DRY RUN: verified {len(wheels)} wheels and SHA256SUMS for {args.tag}")
             intended = release_name_for(args.tag, args.source_sha)

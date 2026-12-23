@@ -393,8 +393,15 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
     web, isolated = sandbox
     name, line = wheel(web, "win_amd64", track=track, version=version, abi="cp312-abi3")
     sums(web, line, track)
+    tool_dir = tmp_path / "tools"
+    (tool_dir / "mobe" / "Scripts").mkdir(parents=True, exist_ok=True)
+    (tool_dir / "mobe" / "Scripts" / "python.exe").write_bytes(b"")
     stub = tmp_path / "bin" / "uv.cmd"
-    stub.write_text('@echo off\nif "%2"=="list" echo mobe v%TEST_VERSION%\nexit /b 0\n')
+    stub.parent.mkdir(parents=True, exist_ok=True)
+    stub.write_text(
+        f'@echo off\r\nif "%2"=="list" echo mobe v%TEST_VERSION%\r\n'
+        f'if "%2"=="dir" echo {tool_dir}\r\nexit /b 0\r\n'
+    )
     env = {
         **os.environ, **isolated, "USERPROFILE": isolated["HOME"],
         "XDG_CONFIG_HOME": str(tmp_path / "config"), "TEMP": str(tmp_path),
@@ -412,6 +419,7 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
     assert receipt["installed_version"] == version
     assert receipt["wheel_asset_name"] == name
     assert receipt["wheel_sha256"] == line.split()[0]
+    assert receipt["tool_dir"] == str(tool_dir)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")

@@ -691,3 +691,34 @@ def test_one_lost_connection_during_the_uploads_does_not_stop_the_publication(mo
     assert {item["name"]: item["body"] for item in assets} == {
         path.name: path.read_bytes() for path in tmp_path.iterdir()
     }
+
+
+def test_attach_selects_wheels_and_v2_manifest_by_name_never_uploading_v2(monkeypatch, tmp_path) -> None:
+    module = _module()
+    write_artifacts(tmp_path, "0.5.6.3")
+    complete = (tmp_path / "SHA256SUMS").read_bytes()
+    real_wheel_objects = module.wheel_objects
+
+    def split_objects(directory, track, source_sha):
+        items = list(real_wheel_objects(directory, track, source_sha))
+        return [
+            type(obj)(obj.key, b"different-legacy-bytes\n", obj.content_type)
+            if obj.key.endswith("/SHA256SUMS")
+            else obj
+            for obj in items
+        ]
+
+    monkeypatch.setattr(module, "wheel_objects", split_objects)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), *_args(tmp_path, version="0.5.6.3")])
+    monkeypatch.setenv("GH_TOKEN", "fixture")
+    monkeypatch.setattr(module, "require_current_track", lambda *args: None)
+    assets: list[dict[str, object]] = [
+        {"id": 99, "name": "SHA256SUMS", "body": b"previous", "url": "https://asset.invalid/99"},
+    ]
+    uploads: list[str] = []
+    monkeypatch.setattr(module, "_http", _asset_api(assets, uploads, []))
+    assert module.main() == 0
+    uploaded_by_name = {str(item["name"]): item["body"] for item in assets}
+    assert "SHA256SUMS.v2" not in uploaded_by_name
+    assert len(uploaded_by_name) == 6
+    assert uploaded_by_name["SHA256SUMS"] == complete

@@ -30,14 +30,22 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
-if __package__:
-    from .r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
-else:
-    from r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
+try:
+    if __package__:
+        from .r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
+    else:
+        from r2_upload import PUBLIC_BASE, public_manifest, public_wheel_manifest
+except ModuleNotFoundError:
+    _r2 = runpy.run_path(str(Path(__file__).resolve().with_name("r2_upload.py")))
+    PUBLIC_BASE = _r2["PUBLIC_BASE"]
+    public_manifest = _r2["public_manifest"]
+    public_wheel_manifest = _r2["public_wheel_manifest"]
 
 GATE_PATH = ".github/workflows/gate.yml"
 SHA = re.compile(r"[0-9a-f]{40}")

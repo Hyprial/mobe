@@ -245,3 +245,42 @@ def test_internal_lag_reads_v2_manifest_when_legacy_holds_windows_at_0_5_5_7(rep
     monkeypatch.setattr(internal_lag, "public_manifest", v2_500)
     assert internal_lag.admitted("internal", commits[1], commits[2], "owner/repo") is False
     assert seen == [f"{internal_lag.PUBLIC_BASE}/wheel/internal/SHA256SUMS.v2"]
+
+
+def test_internal_lag_works_as_script_package_and_run_path_from_another_cwd(tmp_path) -> None:
+    import os
+    import sys
+
+    from tests.tooling.release.track.test_release_tracks import ROOT
+
+    script = ROOT / "scripts" / "ci" / "internal_lag.py"
+    sha = "a" * 40
+    direct = subprocess.run(
+        [sys.executable, str(script), "internal", sha, sha],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30,
+    )
+    assert direct.returncode == 1 and "The internal track names" in direct.stderr, direct.stderr
+
+    as_package = subprocess.run(
+        [
+            sys.executable, "-c",
+            "import scripts.ci.internal_lag as m; "
+            "assert m.admitted('internal', 'a'*40, 'a'*40, '') is False; "
+            "assert callable(m.public_wheel_manifest)",
+        ],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(ROOT)},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert as_package.returncode == 0, as_package.stderr
+
+    via_run_path = subprocess.run(
+        [
+            sys.executable, "-c",
+            f"import runpy; ns = runpy.run_path({str(script)!r}); "
+            "assert ns['admitted']('internal', 'a'*40, 'a'*40, '') is False; "
+            "assert callable(ns['public_wheel_manifest'])",
+        ],
+        cwd=tmp_path, env={"PATH": os.environ["PATH"]},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert via_run_path.returncode == 0, via_run_path.stderr
