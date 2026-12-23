@@ -2,6 +2,7 @@
 
 from scripts.feedback import phase3 as p
 import io
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
@@ -207,6 +208,73 @@ class PureFacts(unittest.TestCase):
         reported = [line for line in output.getvalue().splitlines() if line.startswith("Untrusted Issue lines:")]
         self.assertEqual(reported, ["Untrusted Issue lines: issue=10 25:fork",
                                     "Untrusted Issue lines: issue=11 25:fork"], output.getvalue())
+
+    def test_check_reports_actual_status_directions_and_regressions_with_pr_refs(self):
+        api = sample_cloud()
+        stored = {10: "In progress", 11: "In progress", 12: "Done", 13: "In progress",
+                  14: "Todo", 15: "Done", 16: "private-status-value"}
+        api.issues.return_value = [issue(number) for number in stored]
+        api.project_items.return_value = {
+            s.DEST + str(number): {"id": f"item{number}", "values": {p.STATUS: status}}
+            for number, status in stored.items()
+        }
+        api.feedback_records.return_value = []
+        api.pulls.return_value = [pull(25, "Issue: #10\nIssue: #14\nIssue: #15"),
+                                  pull(26, "Issue: #11", "closed"),
+                                  pull(27, "Issue: #12\nIssue: #13", "closed", "2026-01-01", "CONTRIBUTOR")]
+        api.open_pulls.return_value = [from_fork(pull(28, "Issue: #13", association="CONTRIBUTOR"))]
+        api.issue_is_closed.side_effect = lambda number: number == 15
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = p.reconcile(api, check=True)
+        details = self.check_details(output)
+        self.assertEqual(details["progress"]["clears"], 0)
+        evidence = details["project_status"]
+        self.assertEqual(evidence["direction_counts"], {
+            "Done -> Todo": 1, "In progress -> Todo": 2, "Todo -> In progress": 1, "other -> Todo": 1,
+        })
+        self.assertEqual(evidence["issues_by_direction"], {
+            "Done -> Todo": [12], "In progress -> Todo": [11, 13],
+            "Todo -> In progress": [14], "other -> Todo": [16],
+        })
+        self.assertEqual(evidence["regressions"], {
+            "11": "no-open-or-merged-pr-reference", "12": "merged-pr-reference",
+            "13": "open-and-merged-pr-reference",
+        })
+        self.assertEqual(evidence["regressions_with_pr_refs"], 2)
+        self.assertEqual(sum(evidence["direction_counts"].values()), result["changes"]["project.Status"])
+        self.assertNotIn("private-status-value", output.getvalue())
+        api.write_project.assert_not_called()
+
+    @staticmethod
+    def check_details(output):
+        prefix = "Check plan details: "
+        line, = [line for line in output.getvalue().splitlines() if line.startswith(prefix)]
+        return json.loads(line.removeprefix(prefix))
+
+    def test_check_progress_fields_count_creates_updates_and_clears_without_values(self):
+        api = sample_cloud()
+        first, second = issue(10), issue(11)
+        api.issues.return_value = [first, second]
+        api.pulls.return_value = []
+        api.feedback_records.return_value = []
+        row = p.projection(first, [], "Todo", {})
+        row.update({p.PRS: "private-old-pr-value", p.TITLE: "private-old-title"})
+        api.progress_records.return_value = [("recPrivate", row)]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = p.reconcile(api, check=True)
+        evidence = self.check_details(output)["progress"]
+        self.assertEqual(evidence["create_fields"], {
+            p.NUMBER: 1, p.TITLE: 1, p.LINK: 1, s.GH_STATE: 1, p.DEV_STATUS: 1,
+        })
+        self.assertEqual(evidence["update_fields"], {p.PRS: 1, p.TITLE: 1})
+        self.assertEqual(evidence["clears"], 1)
+        self.assertEqual(result["changes"]["progress.creates"], 1)
+        self.assertEqual(result["changes"]["progress.updates"], 1)
+        for value in ("recPrivate", "private-old-pr-value", "private-old-title", first["html_url"], first["title"]):
+            self.assertNotIn(value, output.getvalue())
+        api.write_progress.assert_not_called()
 
     def test_merged_design_does_not_complete_even_an_auto_closed_issue(self):
         merged = pull(25, "Issue: #10", "closed", "2026-01-01T00:00:00Z")
