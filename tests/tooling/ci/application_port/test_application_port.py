@@ -91,10 +91,15 @@ def test_gate_fails_when_no_files_are_scanned(tmp_path: Path, capsys: pytest.Cap
     }
 
 
-def test_gate_fails_when_no_port_classes_are_found(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    write(repo, f"{API}/ports/__init__.py", "")
+@pytest.mark.parametrize("ports_folder", [True, False], ids=["no-classes", "no-folder"])
+def test_gate_fails_when_no_port_classes_are_found(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ports_folder: bool,
+) -> None:
+    write(tmp_path, f"{API}/handler.py", "")
+    if ports_folder:
+        write(tmp_path, f"{API}/ports/__init__.py", "")
 
-    assert gate.main(["--root", str(repo)]) == 1
+    assert gate.main(["--root", str(tmp_path)]) == 1
     assert json.loads(capsys.readouterr().out) == {
         "status": "FAIL", "scanned_files": 1, "occurrences": 0, "violations": [],
         "errors": [f"No port classes found under {API}/ports"],
@@ -129,9 +134,9 @@ def test_gate_rejects_each_kind_with_the_workflow_option(
     }
 
 
-def test_repository_scan_has_zero_violations() -> None:
-    root = Path(gate.__file__).resolve().parents[2]
-    report = gate.check(root)
+def test_the_repository_passes_through_the_command_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert gate.main([]) == 0
+    report = json.loads(capsys.readouterr().out)
     assert report.pop("scanned_files") > 0
     assert report == {"status": "PASS", "occurrences": 0, "violations": [], "errors": []}
 
