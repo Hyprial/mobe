@@ -98,6 +98,169 @@ def test_destroy_stops_a_real_runtime_member_without_a_desired_row(real_rig, mon
     assert app.agents.find_destroy_plan(agent.agent_id) is None
 
 
+@pytest.mark.parametrize("interruption", ["stop-failed", "backoff", "restart-returned"])
+def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, interruption):
+    from tests.daemon.cells.actor.actor_support import wait_until
+
+    app, launcher = real_rig
+    harness = app._harnesses.actor
+    monkeypatch.setattr(harness, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
+    now = 100.0
+    monkeypatch.setattr(harness, "_clock", lambda: now)
+    monkeypatch.setattr(harness, "_restart_backoff_seconds", 10.0)
+    app.handle("agent.create", {"name": "worker"})
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    sentinel = workspace / "retained"
+    sentinel.touch()
+    key = "pi:helper"
+    assert app._harnesses.start(HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace))
+    process = launcher.launches[-1][2]
+    assert harness.read_harness(key).running and not app.desired_state.load().harnesses
+
+    if interruption == "stop-failed":
+        with monkeypatch.context() as fault:
+            def fail_stop():
+                raise OSError("injected stop failure")
+
+            fault.setattr(process, "stop", fail_stop)
+            with pytest.raises(DaemonRequestError):
+                destroy_agent(app, "worker")
+        assert sentinel.is_file() and process.running
+        assert app.agents.find_destroy_plan("worker")[0].step == "1"
+    else:
+        process.stop()
+
+        def entered_backoff():
+            app._harnesses.reconcile()
+            return harness._records[key].restart_after == now + 10.0
+
+        wait_until(entered_backoff, timeout=3.0)
+        assert not harness.read_harness(key).running
+        if interruption == "restart-returned":
+            now += 11.0
+            app._harnesses.reconcile()
+            wait_until(lambda: harness._records[key].completed_start is not None, timeout=3.0)
+            process = launcher.launches[-1][2]
+            assert process.running and harness.read_harness(key).starting
+            with pytest.raises(DaemonRequestError):
+                destroy_agent(app, "worker")
+            assert sentinel.is_file() and process.running
+            app._harnesses.reconcile()
+            assert harness.read_harness(key).running
+
+    assert destroy_agent(app, "worker")["destroyed"]
+    assert not process.running and not sentinel.exists()
+    assert harness.read_harness(key) is None
+    now += 11.0
+    launches = len(launcher.launches)
+    assert app._harnesses.reconcile() == 0
+    assert len(launcher.launches) == launches
+
+
+@pytest.mark.parametrize(("action", "core"), [
+    ("destroy", "absent"), ("destroy", "holder"), ("destroy", "unreachable"),
+    ("destroy", "denied"), ("destroy", "timeout"), ("destroy", "subscribed"),
+    ("destroy", "stopped-core-retry"), ("reset", "absent"),
+])
+def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_path_factory, action, core):
+    from uuid import uuid4
+
+    from mobe.core.app.terminals.client import rpc
+    from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+    from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
+
+    app, launcher = real_rig
+    monkeypatch.setattr(app._harnesses.actor, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
+    call(app, "agent.create", {"name": "worker"})
+    agent = app.agents.require("worker")
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    sentinel = workspace / "workspace-file"
+    sentinel.touch()
+    spec = HarnessLaunchSpec("codex", agent.actor, False, member="helper", cwd=str(workspace))
+    app.desired_state.upsert_harness(spec)
+    assert app._harnesses.actor.read_harness("codex:helper") is None
+
+    def never_acquire():
+        pytest.fail("Terminal verification must not acquire or start a core")
+
+    home = tmp_path_factory.mktemp("hc")
+    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    supervisor = PrivateCoreSupervisor(
+        home, lock=_lock(), acquirer=never_acquire, cleanup=lambda _: (),
+        active_launch_rows=[{"agent_id": agent.agent_id, "member": spec.member}],
+    )
+    monkeypatch.setattr(app, "_member_terminal_supervisor", supervisor, raising=False)
+    server = FakeHcServer(endpoint) if core in {"subscribed", "stopped-core-retry"} else None
+    try:
+        if server is not None:
+            generation = uuid4()
+            for role in ("app-server", "tui"):
+                supervisor.ensure_running_and_run_terminal(
+                    ["codex"], agent_id=agent.agent_id, member=spec.member, role=role,
+                    spec_digest="digest", launch_id=generation,
+                )
+            assert supervisor.snapshot().running and supervisor._subscription is not None
+            assert len(supervisor.snapshot().tracked_terminals) == 2
+            monkeypatch.setattr(server, "emit_event", lambda *args, **kwargs: 0)
+
+        def execute():
+            preview = call(app, f"agent.{action}.preview", {"name": agent.actor})
+            return call(app, f"agent.{action}", {"operationId": preview["operationId"]})
+
+        def assert_paused():
+            assert sentinel.is_file() and app.desired_state.load().harnesses == (spec,)
+            assert app.agents.find_destroy_plan(agent.agent_id)[0].step == "1"
+
+        connection_errors = {
+            "unreachable": ConnectionRefusedError, "denied": PermissionError, "timeout": TimeoutError,
+        }
+        if core == "holder" or core in connection_errors:
+            obstacle = endpoint.with_name("hc.holder.deadbeef.sock") if core == "holder" else endpoint
+            obstacle.parent.mkdir(parents=True, exist_ok=True)
+            obstacle.touch()
+
+            def reject_connect(path, timeout):
+                assert path == endpoint
+                raise connection_errors[core]("injected private endpoint connection failure")
+
+            with monkeypatch.context() as fault:
+                if core in connection_errors:
+                    fault.setattr(rpc, "connect_local_ipc", reject_connect)
+                with pytest.raises(DaemonRequestError, match="deletion did not complete"):
+                    execute()
+            assert_paused()
+            obstacle.unlink()
+        elif core == "stopped-core-retry":
+            def interrupt_deactivation(operation):
+                assert server.stopped and not supervisor.snapshot().running
+                raise OSError("injected failure after the private core stopped")
+
+            with monkeypatch.context() as fault:
+                fault.setattr(app, "_run_lifecycle_operation", interrupt_deactivation)
+                with pytest.raises(DaemonRequestError, match="deletion did not complete"):
+                    execute()
+            assert_paused()
+            endpoint.unlink(missing_ok=True)
+
+        result = execute()
+        if server is not None:
+            methods = [frame["method"] for frame in server.frames]
+            assert methods.count("terminal.kill") == methods.count("terminal.rm") == 2
+            assert "server.stop" in methods and server.stopped
+        assert not launcher.launches and not app.desired_state.load().harnesses
+        if action == "destroy":
+            assert result["destroyed"] and not sentinel.exists()
+            assert app.agents.find_destroy_plan(agent.agent_id) is None
+        else:
+            assert result["reset"] and sentinel.is_file()
+            assert app.agents.require(agent.actor).entity_token == agent.entity_token
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        if server is not None:
+            server.close()
+
+
 def _revoke_then_interrupt_cleanup(app, monkeypatch, name):
     def fail_cleanup(*args, **kwargs):
         raise OSError("synthetic cleanup I/O failure")
@@ -128,6 +291,40 @@ def test_continued_preview_warns_about_unverified_files_after_revocation(app, mo
     assert result["workspace"]["deleted"] is True
     assert result["workspace"].get("absent") is not True
     assert not probe.exists()
+
+
+def test_cli_confirmation_warns_that_unverified_files_may_be_deleted(app, monkeypatch):
+    from typer.testing import CliRunner
+
+    from mobe.cli.commands.common import support
+    from mobe.cli.commands.common.root import app as cli
+    from mobe.cli.commands.common.services import get_services
+    import mobe.cli.runtime.entry  # noqa: F401
+
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    sentinel = workspace / "still-here.txt"
+    sentinel.write_text("files", encoding="utf-8")
+    _revoke_then_interrupt_cleanup(app, monkeypatch, "worker")
+    preview = call(app, "agent.destroy.preview", {"name": "worker"})
+    assert preview["workspace"]["files"] == 0 and preview["workspace"]["unreadableEntries"] == 1
+    assert sentinel.is_file()
+
+    def request(method, params):
+        if method == "agent.destroy.preview":
+            assert params == {"name": "worker"}
+            return preview
+        assert method == "agent.destroy" and params == {"operationId": preview["operationId"]}
+        return call(app, method, params)
+
+    services = get_services()
+    monkeypatch.setattr(services, "require_initialized_mobe_home", lambda: None)
+    monkeypatch.setattr(services, "_stdin_isatty", lambda: True)
+    monkeypatch.setattr(support, "_daemon_request", request)
+    answer = CliRunner().invoke(cli, ["agent", "destroy", "worker"], input="y\n")
+    assert answer.exit_code == 0, answer.output
+    assert not sentinel.exists()
+    assert "文件数量未知" in answer.output and "仍可能删除文件" in answer.output
+    assert "0 个文件、0 字节" not in answer.output
 
 
 @pytest.mark.parametrize("revoked", [False, True], ids=["live", "revoked"])

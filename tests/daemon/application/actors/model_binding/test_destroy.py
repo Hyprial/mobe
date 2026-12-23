@@ -51,7 +51,8 @@ def test_destroy_marker_exists_before_effect_without_a_binding(app, monkeypatch)
     agent = app.agents.require("worker")
     observed = []
 
-    def stop_runtime(_actor, *, keep):
+    def stop_runtime(_actor, *, keep, deleting):
+        assert keep is None and deleting
         marker = app.desired_state.model_binding_store.status(
             agent.agent_id, "other"
         ).cleanup
