@@ -268,7 +268,7 @@
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 已修复（unreleased (dev)，#640） |
 | KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理）；核实 2026-12-14 |
 | KP-433 | 慢网络下 uv 读取依赖响应体超时，macOS DMG 首开和 CLI 安装可能失败 | 待修（2026-12-12；进程级 `UV_HTTP_TIMEOUT` 临时规避；DMG 改离线种子，CLI 在线安装另行处理超时和镜像）；核实 2026-12-14 |
-| KP-434 | GUI 请求架构检查在基线上已有差异，当前 dev 门未执行该脚本 | 已登记（2026-12-12）。接入 CI 前按每个切片的干净基线逐字节比较，禁止新增条目或扩容账本；核实 2026-12-14 |
+| KP-434 | GUI 请求架构检查在基线上已有差异，当前 dev 门未执行该脚本 | 已修复（2026-12-23，#1878）。`gate.yml` 的 `gui-unit` 已运行该检查、`check_gui_unavailable_copy.mjs` 和两者的自测。修正误判规则，删除 4 条过期账本；3 处合理用法登记为带理由的例外 |
 | KP-436 | OrgFS join 错误排序用例偶发返回 `supplier-not-online` | 已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败；核实 2026-12-14 |
 | KP-437 | 首次登录测试在驱动首次轮询前检查 `identity.polls`，偶发读到空列表 | 待修（2026-12-13）。在 dev 和 #743 上将驱动延后 250 ms，均复现第 93 行失败；核实 2026-12-14 |
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过；核实 2026-12-14 |
@@ -314,11 +314,15 @@
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
-| KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
+| KP-484 | Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败 | 已修复（只改测试，#2071，unreleased (dev)），2026-12-22 |
 | KP-485 | 旧组织升级脚本无法读回目录或完成 Agent 消息往返 | 待核实，2026-12-22 |
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
+| KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
+| KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
+| KP-493 | 清理一个空间或退出组织时，另一个空间仍在用的相同文件可能被删除；本机是最后一份时内容丢失 | 修复中（#2103）；规避：修好前不要清理与其他空间有相同文件的空间；核实 2026-12-23 |
+| KP-494 | `HARNESS_STATE_DIR` 经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件，此后加入该空间一律被拒 | 只登记，不修（#1833 不改删除逻辑）；规避：用解析后的真实路径；核实 2026-12-22 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -376,6 +380,7 @@
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息）；核实 2026-12-14 |
 | KP-428 | 三个升级跑者的候选端使用脚本轨道，旧版 CLI 自身仍使用 Git | E2E-005 本地 Linux 通过，部署连续性和自动重启待实测（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
+| KP-486 | 发给另一节点上已创建但未启动的 agent，消息一直留在发送端，`run-dual-instance-roundtrip.py` 因此失败 | 待修（agent 列表线，在其 S1 至 S3 之后）；登记 2026-12-22 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -1346,6 +1351,7 @@
   - 后续复测：同一隔离 runner 使用当前 daemon，不设置 Go binary override 时为 31.548–31.580 秒；设置从当前 base 构建的 `MOBE_TAILCAT_BINARY` 与 `MOBE_TAILCAT_LABRELAY` 时为 31.555–31.565 秒，均四项 PASS。该 runner 使用 Python fixture sidecar；worker 隔离环境清除继承的 `MOBE_*` 并只设置 `MOBE_BIN`，因此 Go overrides 与此 E2E 无关。
   - 归因边界：更早归档的 39.37–39.47 秒结果虽记录 Go sidecar binaries，但 runner 日志显示 `MOBE_BIN` 指向旧 daemon checkout，sidecar 构建 revision 为 `e7ff932804af6f4abd31b4d616f5fd1eb11f768b`，不能将差异归因于 Go binaries。匹配对照显示约 8 秒差异发生在旧会话删除之前；具体根因与修复提交均 UNKNOWN，不据此断言某项代码改动为唯一修复。
   - 其他历史项：E2E-004 按原记录单独 PASS 16/16；E2E-010 由 KP-428 另行跟踪；E2E-006 与历史 macOS lane 未在本次对照重跑。具体 correcting commit 与 macOS timing 仍为 UNKNOWN。
+- 2026-12-23 补充 macOS arm64 观测（#2087）。旧连接重学的 38 秒断言在同一版上有时通过、有时失败。基线 `749cda882d` 四种模式首次均为 31.741–32.125 秒，复测均为 39.751–39.959 秒。候选 `aa94d9b47d` 也出现这两档时间。两版消息都双向送达并确认。此项使用 Python 转发夹具，未运行候选的 Go 名册调度。保留超时失败，单独记录在[复测](../notes/verified-join-roster-1281-2026-12-23/README.md)，不调整时限或此前的关闭决定。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
@@ -4947,16 +4953,17 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   ```
 
 - 原对照与决定：同一目标 wheel 配合已核验的本地依赖目录及 uv 离线模式，升级用时 19 秒，工具根目录不变，回执更新成功。该对照未验证在线依赖源可用性。联网升级问题仍按 KP-433 跟踪。本次不改下载策略，daemon 侧下载路径接入 `MOBE_PROXY` 由 provider-proxy 的 N3 切片处理。
+- 状态变化（2026-12-22）：[自动升级](../guides/upgrade-tracks.md#自动升级)采用 30 秒的缺省读取时限、900 秒的 uv 安装总时限，并对可恢复故障安排补试。离线回归覆盖下载超时与旧版保留，慢网在线首次安装仍待验证。
 
 ## KP-434 GUI 请求架构脚本在基线上已有差异，dev 门未执行
 
-- 决定：已登记（2026-12-12）。接入 CI 前按每个切片的干净基线逐字节比较，禁止新增条目或扩容账本；核实 2026-12-14
+- 决定：已修复（2026-12-23，#1878）。`gate.yml` 的 `gui-unit` 已运行该检查、`check_gui_unavailable_copy.mjs` 和两者的自测。修正误判规则，删除 4 条过期账本；3 处合理用法登记为带理由的例外
 - 核实依据：本次用锁文件指定的 TypeScript 5.9.3 在未改动的基线上运行 `scripts/ci/check_gui_request_architecture.mjs`，返回 1，报告 13 项违规。`.github/workflows/gate.yml:161-170` 未调用该脚本。
 
 - 现象：2026-12-12 在干净 dev 提交 `b300a4f389dbd60326678a1f4f32addd8387d869` 运行 `node scripts/ci/check_gui_request_architecture.mjs --base-ref b300a4f389dbd60326678a1f4f32addd8387d869 --json`，退出码 1，报告 24 条 violations。完整标准输出 SHA256 为 `225fc8973381db742972e11bd3946cba0b1672769a88a403781bdc2b7835db06`。该数字包括脚本对差异的多种报告。
 - 影响：该提交的 `.github/workflows/gate.yml` 和相关工作流没有运行此脚本。CI 通过不能证明浏览器存储、请求扇出等差异已清除。请求路径、单一 mock 来源和模块边界检查各自独立。
 - 规避：为待审切片固定完整基线 SHA。用相同依赖分别在该 SHA 的干净工作树和候选树运行上述命令，两次传入同一 `--base-ref`。保留退出码和原始 JSON，比较 SHA256 并用 `cmp` 确认逐字节相同。不得删减输出、扩大账本、跳过其他门或把存量失败写成 PASS。差异变化须另行审查。
-- 原决定：在维护者将此脚本接入 CI 前，集成分支采用各自基线输出完全相同的临时规则。协调者确认 t2fj、t2ft、t2f3 分别在其树上沿用该规则，各线报告为 24、7、7+3 条。各树和比较参数不同，不能共用固定数量或哈希作为放行条件。
+- 原决定（接入 CI 后不再适用）：在维护者将此脚本接入 CI 前，集成分支采用各自基线输出完全相同的临时规则。协调者确认 t2fj、t2ft、t2f3 分别在其树上沿用该规则，各线报告为 24、7、7+3 条。各树和比较参数不同，不能共用固定数量或哈希作为放行条件。
 - 依据：上述 dev 基线与移动线 #664、#670、#682 的脚本实测输出一致。其他线的条数来自协调者报告。
 - 负责人：GUI 与 CI 维护者，移动线登记。
 
@@ -5446,14 +5453,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。2026-12-21 的 [#1281 双端复查](../notes/invite-mailbox-limit-1281-2026-12-21/integration.md) 使用 `e5457d09a` 与 Chrome 159。管理端一次手动重读恢复，双方重开后可核对原会话。账号观察见 `gui/src/features/account/impl/connected-account-actions.ts`，组织入口的账号条件见 `gui/src/app/shell/Shell.tsx`。
 - 负责人。jjkysy。
 
-## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
+## KP-484 Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败
 
 - 现象。2026-12-21，#1727 的 PR gate `50790492179`、pytest (1) 作业 `156741336446` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_discard_refusal_keeps_original_operation_recoverable[success]` 在 `w.enroll(h)` 处报 `TransportClientError: AUTHORITY_UNAVAILABLE`，抛出点是客户端 TLS 握手（`user/device/client/http.py:350`）。该分片 1 项失败、10,640 项通过。#1727 不改 Python 文件。与 KP-459 同文件，但用例和错误都不同。
-- 影响。偶发使 pytest 分片和 `gate` 失败。产品影响：未发现，超时在测试的服务端。
+- 影响。偶发使 pytest 分片和 `gate` 失败，未发现产品影响。
 - 规避。确认是同一用例、同一错误后，只重跑失败的分片。
-- 决定。已登记为偶发 CI 失败；保留原断言。
-- 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
-- 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
+- 决定。已修复（只改测试，#2071，unreleased (dev)）。服务端相关用例的首次连接和握手放宽到 2 秒，后续连接默认等 2 秒；客户端连接和握手放宽到 5 秒，读写仍为 1 秒。保留原断言。
+- 依据。首次 TCP 连接后延迟 0.7 秒再握手，旧服务端握手超时；第二次 TCP 连接前延迟 0.7 秒，旧服务端等不到连接；服务端建 TLS 上下文前延迟 1.2 秒，旧客户端握手超时。放宽对应等待后均通过。原 CI 慢在哪一步、实际等了多久仍未知。
 - 负责人。Tailnet 凭据维护者（#1759）。
 
 ## KP-485 旧组织升级脚本无法读回目录或完成 Agent 消息往返
@@ -5465,6 +5471,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。#1831 的[复测记录](../notes/verified-roster-1281-2026-12-22/README.md)。基线 `b7af27856` 和候选 `d805ac664` 三项均失败，失败步骤分别相同。
 - 负责人。jjkysy 记录及跟踪复现。
 
+## KP-486 发给另一节点上已创建但未启动的 agent，消息一直留在发送端
+
+- 现象。两个隔离 daemon 经 loopback 相连，各自执行 `agent create`，左侧向右侧的 agent 发送消息。`message send` 返回 `target-not-visible`，投递项为 `actor-unknown`，发送端记录 `outbox.offline_hold`，等待 100 秒仍未投递。`contract/e2e/run-dual-instance-roundtrip.py` 因此失败。
+- 影响。发往其他节点上从未启动过的 agent 的消息。两个节点互相可见，链路正常。该脚本不在 `contract/run-all.sh` 中，CI 不会发现。
+- 规避。先在目标节点启动该 agent。已启动的 agent 会公告自己。
+- 决定。待修。脚本的意图正确：daemon 持有 inbox，已创建且有 cell 的 agent 应能收到消息。
+- 依据。2026-12-22 在 `dev` 的 `b7af27856d` 与 `intg/zenoh-rust` 上用默认 Python transport 复现，发送结果相同，因此与 Rust transport 无关。100 秒的等待只在后者上测过。发送端以目标的 actor liveliness 判断可达，而该公告只在启动 harness 时由 `lifecycle_ops.py` 的 `_lifecycle_spec` 声明。
+- 负责人。agent 列表线。
+
 ## KP-487 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError`
 
 - 决定：已修复（只改测试与 CI 检查，unreleased (dev)）
@@ -5474,6 +5489,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 修复。新增 `scripts/ci/probe_dirs.py`：`PROBE_DIR_PREFIXES` 列出三个前缀，`is_probe_path` 判断仓库路径是否在 `tests/` 下一层的 probe 目录里，`files_under` 用 `os.walk` 遍历并在进入 probe 目录之前把它去掉。七处扫描都改用它。更深层的同名目录与同名文件照常扫描。
 - 复现与验证（macOS arm64）。新的标记检查用例修复前失败、修复后通过；旧名检查的新用例用 dev 上的脚本失败、修复后通过。压力复现：另一线程不停地建、删 probe 目录，20 秒内旧遍历 58 次中 52 次报 `FileNotFoundError`，新遍历 51 次中 0 次。三个建 probe 的自测与全部读取方并行跑：修复前改名契约三项因读不到 `fd-guard-probe-*`、`appclose-probe-*` 下的文件而失败，修复后通过。
 - 今后。新增在 `tests/` 下建临时目录的自测，须把前缀加入 `PROBE_DIR_PREFIXES`。
+
+## KP-488 主 Agent 的 Codex 无人值守时，危险命令的审批请求一律被拒绝
+
+- 现象。主 Agent 的 Codex 会话没有沙箱（#1652），但仍以 `on-request` 审批策略运行。Codex 判为危险的命令（如 `rm -f`、`rm -rf`）和命中 `prompt` 执行规则的命令会先请求审批。headless 会话由 mobe 应答，一律回 `decline`：命令不执行，回合仍以 `is_error=false` 结束，mobe 不另作提示。普通 `rm` 与 `printf` 不请求审批，直接执行。
+- 影响。用户在对话里已同意，主 Agent 在无人值守时仍可能做不成这类操作。反过来，这个拒绝也不是可靠的保护：不带 `-f` 的 `rm` 照常删除。交互会话由 Codex 自己的界面询问，不走这条路径。
+- 规避。需要执行这类命令时，由用户在自己的终端运行，或在交互会话里批准。
+- 决定。暂不修，也不加提示（负责人裁定，协调者 2026-12-22 转达）。授权相关的操作以后统一设计，不只适配 Codex，等产品用户流程，见 [ROADMAP G8](../../ROADMAP.md)。
+- 依据。2026-12-22 在 dev `33f86940d81da0ed64ec7857588f8faf212a067a`、macOS 上，用真实 codex-cli 0.178.0、本地假模型和隔离 home 实测 headless app-server：三次运行共 4 个审批请求，全部是 `item/commandExecution/requestApproval`，全部被拒绝，`rm -f` 的目标文件都还在。应答代码在 `src/mobe/core/edge/adapters/harness/codex/native_env.py` 的 `_server_request_response`。真实模型、交互界面、额外权限与 MCP 的各分支、其他平台和其他 Codex 版本未测（UNKNOWN）。
+- 负责人。main-agent 线；统一设计归 ROADMAP G8。
 
 ## KP-489 耗时长的入网操作可能被 daemon 自己中断
 
@@ -5517,3 +5541,43 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
   第一段打印 `unraisable: ...` 和 `[['a']]`；把 `elsewhere(held.clear)` 换成 `held.clear()`，两者都不出现。第二段在线程里抛出 `PanicException`。守卫测试是 `tests/daemon/orgfs/block_journal/test_threads.py`。
 - 负责人。OrgFS 存储维护者（#1667）。
+
+## KP-491 机器标识缺失时，复制的 home 发现不了，或误换一次身份
+
+- 现象。机器标识指 Linux 的 machine-id、macOS 的 IOPlatformUUID、Windows 的 MachineGuid。没有标识时用主机名和网卡算出的备用值。
+  1. 漏检：home 从有标识的机器复制到没有标识的机器（例如容器），只记一条警告，不更换设备和用户密钥。
+  2. 误换：机器原来没有标识，后来有了，同时又改过主机名或网卡。存储的备用值与本机现在算出的不同，按另一台机器处理，更换一次设备密钥。用户签名密钥下次登录时换新，原私钥无法找回；加密密钥会停在隔离状态。
+- 影响。第 1 项影响把 home 复制进容器或精简系统的用户。第 2 项需要两种变化同时发生，预计少见，没有统计。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。第 2 项可在改主机名或网卡之前，先让 daemon 在有标识的状态下启动一次。
+- 决定。已接受。第 1 项不能简单收紧：同一台 Linux 机器的标识文件也可能一时为空，误换会丢失签名私钥。等 #1938 让被隔离的密钥可以恢复后，再考虑收紧。
+- 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
+- 依据。#1937 的协调者裁定，见[决策](decisions.md#d-machine-identity-unknown)。读代码与单元测试得出，没有在真实容器中复现。
+- 负责人。#1937、#1938 的负责线。
+
+## KP-492 隔离契约检查缺少状态刷新器所需的 actor_host
+
+- 运行 `./contract/run-all.sh --isolated-only` 时，`exercise_status_projection` 在创建 `CoalescedRefreshAuthority` 时抛出 `TypeError`，缺少必填的 `actor_host`。生命周期场景提前退出，整套检查失败。
+- 2026-12-23 在 macOS arm64 分别对照 `749cda882d` 与 `aa94d9b47d`、`e2f181eb66` 与 `9e97c88ed9`，四次均在 `contract/daemon-lifecycle/run.py` 第 145 行失败。此处未传入状态刷新器所需的参数。KP-057 另有早期同名参数缺失的记录，本次只跟踪这个构造调用。
+- 可单独运行后续的 HTTP 请求、MCP 工具和 Python worker 契约检查，遗漏的状态刷新步骤仍无法验证。
+- #2087 仅处理核验加入后的名册读取，保留本条失败。修复时需在状态刷新场景独立创建并收尾运行环境，再复跑整套隔离检查。
+- 由 jjkysy 跟踪复测。
+
+## KP-493 清理一个空间时，另一个空间仍在用的相同文件可能被删除
+
+- 现象。同一台设备上的两个空间有内容完全相同的二进制文件。清理其中一个后，另一个仍列出这个文件，但显示内容未到，读取失败，重新启动后不恢复。
+- 条件。留下的空间里，这个文件从别的设备同步而来，内容当时已因另一个空间存在于本机。之后运行 `mobe org fs purge run`，或退出组织时清理本机副本。大块更新的临时内容到期也走同样的删除，要求内容恰好相同，很少见。文本文档不受影响。
+- 影响。别的在线设备还有这份内容时，下次读取会重新取回；本机是最后一份时，内容丢失。
+- 规避。修好前不要清理与其他空间有相同文件的空间，或先确认另一台设备还有副本。
+- 决定。修复中，见 #2103：删除内容之前，确认本机没有其他空间还在用它。
+- 依据。2026-12-23 在隔离环境用两个真实的 OrgFS 实例实测 28 例；最近一次发布的版本只核对了代码，没有运行。
+- 负责人。由 agent t3b8@hq 跟踪。
+
+## KP-494 状态目录经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件
+
+- 现象。加入空间时，调用方在应答前离开，#1833 起本机会删除这次加入刚写下的空间文件。删除逻辑拒绝经过符号链接的上级目录（原因 `unsafe-ancestry`，"purge ancestor is not a real directory"），文件留下；此后加入同一空间都报 "an earlier join left files that could not be removed"。
+- 可达情形。`MOBE_HOME` 不受影响：系统链接（macOS 的 `/tmp`、`/var`、`/etc`）在 OrgFS 拿到路径之前已被解析；经过用户自建链接的 `MOBE_HOME` 在初始化检查处即被拒（`unsafe-directory`）。仍可达的是 `HARNESS_STATE_DIR` 指向经过用户自建符号链接的路径：这个路径不解析，私有目录检查也接受它。
+- 复现（macOS，测试脚本实测）。脚本把经过符号链接的状态目录直接交给 OrgFS（绕过上面两处检查），让临时拉取变慢，调用方先离开：删除每次都被拒，下一次加入失败。同一脚本换成真实路径后，删除成功，下一次加入成功。没有在真实 daemon 中运行。
+- 影响。只在上述配置下：该空间在本机无法再加入。
+- 规避。`HARNESS_STATE_DIR` 使用解析后的真实路径，不经过符号链接。
+- 决定。只登记，不修。#1833 不改删除逻辑；是否放宽对链接的检查另行决定。
+- 依据。#1833 的实测记录（2026-12-22）。

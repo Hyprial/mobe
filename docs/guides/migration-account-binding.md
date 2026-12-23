@@ -9,6 +9,8 @@
 > [!IMPORTANT]
 > 本说明里的「离线」一律指先执行 `mobe daemon stop`，再用 `mobe daemon status` 确认已无运行中的 daemon 进程之后再检查或移动文件。切勿在 daemon 运行期间修改 `settings.json` 或 `state/` 下任何文件。
 
+设置了 `HARNESS_STATE_DIR` 时，下文的 `<MOBE_HOME>/state` 还包括该变量指向的目录，备份、盘点和处置时两处都要看。
+
 ## 1. 升级前备份
 
 1. 停掉目标 home 的 daemon 并确认停止：

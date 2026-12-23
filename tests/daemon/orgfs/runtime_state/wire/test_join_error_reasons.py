@@ -6,6 +6,10 @@ the join step.  The error then takes the way of the request: the org handler,
 for ``org.request`` and account invitations the mailbox port, and
 ``METHOD_REGISTRY.invoke``, which folds an error that does not match its
 declaration into ``DAEMON_ERROR``.
+
+A holder that answers ``unavailable`` cannot serve the space now.  For a join
+that means "no holder", which the organization join repeats until its own
+limit (#1833), so the client reads ``no-holder-online``.
 """
 
 from __future__ import annotations
@@ -104,7 +108,7 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path) -> SimpleNamespace:
 
 
 REASONS = {
-    "unavailable": "unavailable", "not-a-member": "not-a-member",
+    "unavailable": "no-holder-online", "not-a-member": "not-a-member",
     "invalid-argument": "invalid-argument", "lock-timeout": "unavailable",
 }
 
@@ -158,7 +162,7 @@ def test_an_orgfs_join_names_the_reason(failing_join, request) -> None:
         return failing_join()
 
     with pytest.raises((DaemonRequestError, OrgFsError)) as refused:
-        binding.handler(SimpleNamespace(_handle_orgfs=handle), {}, trusted_message_origin=None)
+        binding.handler(SimpleNamespace(dispatch_orgfs=handle), {}, trusted_message_origin=None)
     details = getattr(refused.value, "details", None) or getattr(refused.value, "data", None)
     error = DaemonRequestError(refused.value.code, str(refused.value), details)
     METHOD_REGISTRY._check_declared_error(binding, error)  # noqa: SLF001 - as invoke does

@@ -9,6 +9,9 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
+
+from mobe.core.edge.adapters.platform.worker.daemon_link import WorkerDisconnected
 from mobe.core.edge.adapters.platform.worker.process import (
     ERROR,
     AdapterWorkerLauncher,
@@ -68,6 +71,22 @@ def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> N
     assert outcome.returncode == 0
 
 
+def test_listener_timeout_uses_worker_loading_diagnostic(tmp_path: Path, actor_host) -> None:
+    launcher = AdapterWorkerLauncher(
+        state_dir=tmp_path,
+        command=[sys.executable, "-c", "import time; time.sleep(5)"],
+        env={},
+        startup_timeout=0.05,
+        actor_host=actor_host,
+    )
+
+    with pytest.raises(
+        WorkerDisconnected,
+        match=r"worker loading timed out after .*\(limit 0.05s\)",
+    ):
+        launcher.spawn(WorkerLaunchSpec("instance", "fake", 1))
+
+
 def test_ready_timeout_releases_unclaimed_control_socket_and_preserves_cause(actor_host):
     ready, ready_peer = socket.socketpair()
     control, control_peer = socket.socketpair()
@@ -88,6 +107,8 @@ def test_ready_timeout_releases_unclaimed_control_socket_and_preserves_cause(act
             state = worker.wait_ready(5.0)
             assert ready.fileno() == control.fileno() == -1
             assert state == ERROR
-            assert worker.error == "WorkerWireError: worker frame read timed out"
+            assert worker.error is not None
+            assert "worker loading timed out after" in worker.error
+            assert "(limit 0s)" in worker.error
         finally:
             worker.close()

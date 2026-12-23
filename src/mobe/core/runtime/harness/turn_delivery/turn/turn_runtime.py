@@ -28,12 +28,12 @@ import logging
 from typing import TYPE_CHECKING
 from uuid import uuid4
 from .observation import NoticedTurnProjection, read_turn_facts
-
 from mobe.kernel import (
     PROCESS_LIFECYCLE,
     ActorEvent,
     ActorEventKind,
     ActorSpec,
+    ActorState,
     AdmissionResult,
     ExpectedActorError,
 )
@@ -949,6 +949,8 @@ class TurnRuntime:
             with self._projection.lock:
                 in_flight = self._projection.in_flight
                 self._projection.in_flight = None
+            if self._handle.snapshot().state in {ActorState.STOPPING, ActorState.STOPPED}:
+                return
             failed_delivery_id = in_flight.delivery_id if in_flight is not None else None
             failed_generation = event.generation
 

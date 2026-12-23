@@ -37,6 +37,8 @@ export const FEED_COPY = {
   copied: '链接已复制。',
   unpublished: '已从动态下架。',
   replyUnknown: '续写结果未知；请在对话中确认是否已发出。',
+  unknownWriteRead: '操作结果未知，已重新读取当前状态。',
+  unknownWriteReadFailed: '操作结果未知，暂时无法读取当前状态，请稍后刷新核对。',
   replyNotMember: '只有来源群成员可以续写。',
   repliesFailed: '评论加载失败',
   writeFailed: '操作未完成，已恢复为 daemon 的状态。',
@@ -60,6 +62,7 @@ export function writeFailure<T>(error: unknown, method: string): FeedWriteOutcom
   const refusal = methodRefusal(error);
   if (refusal !== null) return { status: 'method-refused', code: refusal.code, source: refusal.source ?? method };
   if (error instanceof ClientError && error.dispatch === 'not-dispatched') return { status: 'not-started', code: error.code };
+  if (error instanceof ClientError && error.code === 'SUBMIT_OUTCOME_UNKNOWN') return { status: 'unknown' };
   if (error instanceof ClientError && error.kind === 'domain') return { status: 'refused', code: error.code };
   return { status: 'unknown' };
 }

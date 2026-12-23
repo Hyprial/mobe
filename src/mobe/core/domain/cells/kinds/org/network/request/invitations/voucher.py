@@ -8,9 +8,9 @@ import hmac
 import json
 import secrets
 
-from ..address import OrgAddressV2, decode_address_v2, encode_address_v2, validate_nodekey
+from mobe.kernel import ACCOUNT_INVITATION_PREFIXES, account_invitation_payload
 
-_PREFIXES = ("mobe://join#v4.", "mobe-invite:v4:", "v4.")
+from ..address import OrgAddressV2, decode_address_v2, encode_address_v2, validate_nodekey
 MAX_AGE_MS = 3_600_000
 
 
@@ -18,19 +18,8 @@ def _base64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _payload(value: object) -> str | None:
-    if isinstance(value, str):
-        text = value.strip()
-        if len(text) > 1 and text[0] in ("'", '"') and text[-1] == text[0]:
-            text = text[1:-1].strip()
-        for prefix in _PREFIXES:
-            if text.startswith(prefix):
-                return text[len(prefix):]
-    return None
-
-
 def is_account_invitation(value: str) -> bool:
-    return _payload(value) is not None
+    return account_invitation_payload(value) is not None
 
 
 def request_nonce(verifier: bytes, address: OrgAddressV2, expires: int, sub: str, owner: str, key: str) -> str:
@@ -64,15 +53,15 @@ class AccountInvitation:
 
     @property
     def link(self) -> str:
-        return _PREFIXES[0] + self._payload()
+        return ACCOUNT_INVITATION_PREFIXES[0] + self._payload()
 
     @property
     def code(self) -> str:
-        return _PREFIXES[1] + self._payload()
+        return ACCOUNT_INVITATION_PREFIXES[1] + self._payload()
 
 
 def open_invitation(value: str) -> AccountInvitation:
-    payload = _payload(value)
+    payload = account_invitation_payload(value)
     if not payload or len(payload) > 8192:
         raise ValueError("Invalid account invitation")
     try:

@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field as dataclass_field
 from uuid import uuid4
 from pathlib import Path
@@ -123,6 +123,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         stop_timeout_seconds: float = 5.0,
         logger: Logger | None = None,
         on_turn_completed: TurnCompletedObserver | None = None,
+        on_created: Callable[[Any], None] | None = None,
         delivery_gate: DeliveryEnqueueGate,
     ) -> None:
         if spec.harness not in PYTHON_WORKER_KINDS or not spec.headless:
@@ -167,6 +168,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         self._delivery_gate = delivery_gate
         self._delivery_projection_failure_kinds: set[str] = set()
         self._on_turn_completed = on_turn_completed
+        self._on_created = on_created
         self._stop_timeout_seconds = stop_timeout_seconds
         self._lock = threading.RLock()
         self._write_lock = threading.Lock()
@@ -394,6 +396,8 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             raise HarnessStartError(self.kind, self.command, str(error)) from error
         self._spawned_at = time.monotonic()
         self._spawned_at_ms = int(time.time() * 1000)
+        if self._on_created is not None:
+            self._on_created(self)
         assert self._process.stdout is not None
         assert self._process.stderr is not None
         self._reader_thread = threading.Thread(target=self._read_stdout, name=f"mobe-{self.kind}-reader-{self.spec.name}", daemon=True)

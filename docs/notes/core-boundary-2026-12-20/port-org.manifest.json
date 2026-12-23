@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "3633f9197152b016bbce4d84637c969f82e9decc",
+  "rules": [
+    {
+      "rule_id": "port-org.member-rename.fetch_org_context",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication organization members to public OrgPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_org_fetch",
+      "new_name": "fetch_org_context",
+      "paths": [
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/org/__init__.py",
+        "tests/daemon/ipc/contracts/org/test_org_specs.py",
+        "tests/daemon/organizations/org/test_hosts_org_batch_liveness.py"
+      ]
+    },
+    {
+      "rule_id": "port-org.member-rename.publish_org_context",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication organization members to public OrgPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_org_publish",
+      "new_name": "publish_org_context",
+      "paths": [
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/org/network_specs.py",
+        "tests/daemon/contract_mock/example_management/test_other_producers.py",
+        "tests/daemon/ipc/contracts/org/test_org_network_specs.py"
+      ]
+    },
+    {
+      "rule_id": "port-org.member-rename.list_hosts",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication organization members to public OrgPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_hosts",
+      "new_name": "list_hosts",
+      "paths": [
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/org/view_specs.py",
+        "tests/daemon/contract_mock/example_management/test_other_producers.py",
+        "tests/daemon/ipc/contracts/org/test_view_specs.py",
+        "tests/daemon/organizations/org/test_hosts_org_batch_liveness.py"
+      ]
+    },
+    {
+      "rule_id": "port-org.member-rename.read_top_snapshot",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Rename DaemonApplication organization members to public OrgPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_top_snapshot",
+      "new_name": "read_top_snapshot",
+      "paths": [
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/org/view_specs.py",
+        "tests/daemon/ipc/contracts/org/test_view_specs.py",
+        "tests/daemon/ipc/contracts/top/test_top_inspect_spec.py"
+      ]
+    },
+    {
+      "rule_id": "port-org.member-rename.inspect_top_snapshot",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication organization members to public OrgPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_top_inspect",
+      "new_name": "inspect_top_snapshot",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/org/view_specs.py",
+        "tests/daemon/ipc/contracts/top/test_top_inspect_spec.py"
+      ]
+    },
+    {
+      "rule_id": "port-org.member-rename.dispatch_orgfs",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 105,
+      "reason": "Rename DaemonApplication organization members to public OrgPort names (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/orgfs_bridge.py",
+      "class_name": "_OrgFsBridgeMixin",
+      "old_name": "_handle_orgfs",
+      "new_name": "dispatch_orgfs",
+      "paths": [
+        "src/mobe/core/app/application/messaging/orgfs_bridge.py",
+        "src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py",
+        "src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py",
+        "tests/daemon/application/ports/test_daemon_capability_wiring.py",
+        "tests/daemon/ipc/contracts/fallback_guard/test_orgfs_prefix.py",
+        "tests/daemon/ipc/contracts/org/test_orgfs_read_specs.py",
+        "tests/daemon/ipc/contracts/org/test_orgfs_write_specs.py",
+        "tests/daemon/org_membership/context/test_current.py",
+        "tests/daemon/orgfs/addressing/test_orgfs_uri.py",
+        "tests/daemon/orgfs/contracts/test_orgfs_acl_gate.py",
+        "tests/daemon/orgfs/contracts/test_orgfs_surface_rework.py",
+        "tests/daemon/orgfs/document/test_post_commit_async.py",
+        "tests/daemon/orgfs/hydration/test_orgfs_d4_verified_content.py",
+        "tests/daemon/orgfs/mesh/test_orgfs_device_row_owner.py",
+        "tests/daemon/pac/projection/test_pac_overview.py",
+        "tests/integration/actor_preservation/orgfs/test_actor_preserved_orgfs_uri.py",
+        "tests/integration/orgfs/commands/test_orgfs_checkout_cli.py",
+        "tests/integration/orgfs/commands/test_orgfs_cli_daemon.py"
+      ]
+    }
+  ]
+}

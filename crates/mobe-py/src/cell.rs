@@ -116,6 +116,18 @@ pub(crate) struct CellInner {
     pub failure: Option<FailureInfo>,
 }
 
+impl CellInner {
+    pub(crate) fn stop_requested(&self) -> bool {
+        self.stop.requested || self.state == CellState::Stopped
+    }
+
+    pub(crate) fn restart_pending(&self, generation: u64) -> bool {
+        !self.stop_requested()
+            && self.state == CellState::RestartPending
+            && self.generation == generation
+    }
+}
+
 pub(crate) struct Cell {
     pub id: String,
     pub name: String,

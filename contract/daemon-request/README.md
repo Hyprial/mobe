@@ -436,6 +436,24 @@ response remains `dispatch=unknown` and is recovered by `message.send.key_lookup
 never by an automatic resend. Generated clients and Contract Mock consume the
 same projected schema.
 
+`targets` builds an organization's agent rows from the agent cell documents in
+its directory space that pass the writer check, against the members and devices
+read on each call. During the transition from the per-device
+`agents-<device>.json` lists, a cell written by a device on an earlier version
+is listed only if that device's list also names it, and an agent known only
+from such a list is still listed. A retired cell is never listed.
+`orgDirectoryStatus` keeps its three values:
+
+- `unavailable`: the space, its members, its devices or its cells could not be
+  read. None of that organization's agents are listed.
+- `partial`: the organization's writers are not confirmed, or were carried over
+  from an earlier check; a current member's document has not arrived or failed
+  the check; two owners claim one agent id (neither row is listed); a device has
+  no agent cell; an agent is known only from a per-device list; the first scan
+  has not finished; or no other replica is online to compare with. "No agents
+  on this device" and "not synced yet" look the same, so both are `partial`.
+- `ok`: none of the above.
+
 A standalone `targets` read has a 45-second deadline. The daemon verifies
 membership across the available organizations, which can take several
 network round trips. The GUI keeps other requests responsive during
@@ -885,7 +903,11 @@ On the private local operator IPC path, `message.query` with `view: inbox` and `
 `autoupdate.status` reports effective `autoUpgradeEnabled`, `installKind`, `track`
 and `supportedTracks` alongside scheduler observations. The daemon matches
 the running wheel to its installer receipt. Developer installations always
-report false, a null track and an empty list of choices.
+report false, a null track and an empty list of choices. `retryAt` is the
+scheduled retry time or null. `nextRunAt` reports the earlier of the pending
+retry and the daily schedule. A `lastRun.code` of `UPGRADE_INTERRUPTED` means
+an upgrade run ended without a result. `autoupdate.trigger` returns the same
+scheduler fields in its `scheduler` object.
 
 An admitted local operator can send `autoupdate.configure` once with exactly
 one of `{"enabled": false}` (a boolean for this home) or `{"track": "stable"}`
@@ -1004,9 +1026,12 @@ trims the value and rejects empty text, controls, unpaired surrogates and
 line or paragraph separators. The acknowledgement returns the committed
 name and revision. An unchanged value keeps its revision. Concurrent writes
 with an old revision return HTTP 409 (`PROFILE_REVISION_CONFLICT`) with the current
-profile in `data`. If the outcome is unknown, read the profile before
-considering another write. Changing this label leaves login, organization
-membership, device identity and delivery addresses unchanged.
+profile in `data`. The request commits the local User Cell cache and schedules
+OrgFS replication asynchronously. A lost response can still leave the request
+outcome unknown, so read `user.profile.get` before another profile write. A
+background replication failure is recovered by the cell runtime and does not
+change the successful local request outcome. Changing this label leaves login,
+organization membership, device identity and delivery addresses unchanged.
 
 ## Conversation recaps and the feed
 
@@ -1020,7 +1045,9 @@ All ten `feed.blocks.*` methods are live. `feed.blocks.publish` sets
 The pair `(conversationId, blockId)` identifies that same block in history,
 in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
 updates the published view. Unpublishing removes it from the feed and
-leaves the block in the conversation.
+leaves the block in the conversation. A write whose OrgFS result cannot be
+established returns `SUBMIT_OUTCOME_UNKNOWN` with `commitState` set to `saved`
+or `unknown`. The GUI reads the block again and does not resend the write.
 
 For a feed continuation in a group, pass the source recap ID as
 `feedBlockId` to `conversations.post`. Pass the recap or a message in

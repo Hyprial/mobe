@@ -193,6 +193,7 @@ class _OnboardingAssemblyMixin:
             profile_resolver=default_profile_resolver,
             identity_factory=IdentityCredentialService,
             transport=transport,
+            scheduler=getattr(self, "_maintenance_scheduler", None),
         )
         gateway._relogin_driver.discover_organizations = self._discover_organizations_on_login
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)

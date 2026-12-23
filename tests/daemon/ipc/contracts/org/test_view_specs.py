@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 
 from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
+from tests.support.application_port.organization import FakeOrgPort
 
 
 def _plain(value: Any) -> Any:
@@ -36,13 +37,14 @@ def test_view_methods_are_read_only_http() -> None:
 def test_hosts_forwards_to_the_status_view() -> None:
     calls: list[dict[str, Any]] = []
 
-    class App:
-        def _ipc_hosts(self, params: dict[str, Any]) -> dict[str, Any]:
-            calls.append(dict(params))
-            return {"hosts": []}
+    def hosts(params: dict[str, Any]) -> dict[str, Any]:
+        calls.append(dict(params))
+        return {"hosts": []}
 
+    app = FakeOrgPort()
+    app.list_hosts = hosts
     result = MethodRegistry.from_bindings(ORG_BINDINGS).invoke(
-        App(), "hosts", {"refresh": True}
+        app, "hosts", {"refresh": True}
     )
     assert result == {"hosts": []}
     assert calls == [{"refresh": True}]
@@ -51,27 +53,26 @@ def test_hosts_forwards_to_the_status_view() -> None:
 def test_top_snapshot_forwards_to_the_status_view() -> None:
     calls: list[str] = []
 
-    class App:
-        def _ipc_top_snapshot(self) -> dict[str, Any]:
-            calls.append("top")
-            return {
-                "daemon": {
-                    "pid": 1,
-                    "nodeId": "node-1",
-                    "owner": "user:owner",
-                    "epoch": "e1",
-                    "dispatchWithoutPacCount": 0,
-                    "dispatchConversationCount": 0,
-                },
-                "nowMs": 1,
-                "actors": [],
-                "stranded": [],
-                "quota": {"sources": []},
-            }
+    def snapshot() -> dict[str, Any]:
+        calls.append("top")
+        return {
+            "daemon": {
+                "pid": 1,
+                "nodeId": "node-1",
+                "owner": "user:owner",
+                "epoch": "e1",
+                "dispatchWithoutPacCount": 0,
+                "dispatchConversationCount": 0,
+            },
+            "nowMs": 1,
+            "actors": [],
+            "stranded": [],
+            "quota": {"sources": []},
+        }
 
-    result = MethodRegistry.from_bindings(ORG_BINDINGS).invoke(
-        App(), "top.snapshot", {}
-    )
+    app = FakeOrgPort()
+    app.read_top_snapshot = snapshot
+    result = MethodRegistry.from_bindings(ORG_BINDINGS).invoke(app, "top.snapshot", {})
     assert result["daemon"]["nodeId"] == "node-1"
     assert calls == ["top"]
 

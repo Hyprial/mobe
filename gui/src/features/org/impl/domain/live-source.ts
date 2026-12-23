@@ -8,6 +8,7 @@
  *   `org` 保留为稳定 ID，`name` 只来自回执或列表；名称未到显示“名称同步中”，不从 ID 推导。
  * - org.list 的 current 只用于首次本地选择。保留仍在列表里的旧选择，否则取 daemon 当前行或第一行；
  *   这不代表后端已设置当前组织；设置动作只更改 GUI 本地选择。
+ * - #1281 同步名册时仅重读原组织的成员。新一轮详情读取、目录切换或离开页面会使旧响应失效。
  * - org.fetch 是写：只在用户点“同步组织配置”时调用；超时或中断返回“结果未知”，
  *   不自动重试，也不把候选写成已采信。
  * - org.list 的主读路径把读取状态写进快照：请求前置 loading，成功置 ready，失败置 error
@@ -113,12 +114,13 @@ import type {
   OrgRole,
   OrgSpace,
   OrgSummary,
+  PendingRoster,
 } from './types';
 import type { OrgNetworkResult, OrgfsMembersResult } from '../../../../client/generated/types';
 import { networkViewFor } from './network/network-view';
 import {
   createOrgfsRequestApi,
-  type OrgfsMemberView,
+  type OrgfsRequestApi,
   type OrgfsNodeView,
   type OrgfsSpaceView,
 } from '../api/orgfs-request-api';
@@ -165,11 +167,16 @@ const IDENTITY_FAILURES: Record<NonNullable<OrgfsMembersResult['identityError']>
   MEMBER_CONFLICT: '成员身份记录不一致。请联系组织所有者核对。',
   MEMBER_UNKNOWN: `管理设备未找到匹配的成员身份。${ORG_COPY.memberVerification}`,
   PEER_UPGRADE_REQUIRED: '双方设备的协议版本不兼容。请更新客户端后重试。',
-  ROSTER_ROLLBACK: '身份名册版本不一致。请等待同步后重试。',
+  ROSTER_ROLLBACK: '身份名册版本不一致。可等待同步或手动重新读取。',
   ROSTER_CHANGED: '核验期间成员列表已变化。请重新读取。',
   ROSTER_INVALID: '身份名册未通过本机校验。请稍后重试或联系组织所有者。',
   ROSTER_UNAVAILABLE: '暂时无法获取身份名册。请稍后重试。',
 };
+
+function identityMessage(code: OrgfsMembersResult['identityError']): string | undefined {
+  if (!code) return undefined;
+  return Object.hasOwn(IDENTITY_FAILURES, code) ? IDENTITY_FAILURES[code] : IDENTITY_FAILURES.ROSTER_UNAVAILABLE;
+}
 
 function identityFailure(error: unknown): string {
   if (error instanceof DomainError) {
@@ -332,7 +339,7 @@ function detailFor(
     readonly status: 'online' | 'unknown';
   }[],
   spaces: readonly OrgfsSpaceView[],
-  members: readonly OrgfsMemberView[] | null,
+  members: Awaited<ReturnType<OrgfsRequestApi['members']>> | null,
   agents: readonly OrgAgentRecord[] | null,
   nodes: readonly OrgfsNodeView[],
   filesStatus: 'ready' | 'error',
@@ -375,7 +382,7 @@ function detailFor(
       ? agents
       : agents.map((agent) => ({ ...agent, mine: sameUser(agent.ownerLabel, selfOwner) }));
   const people = peopleFromMembers({
-    members,
+    members: members?.rows ?? null,
     spaceOwner,
     devices: rows,
     selfOwner,
@@ -383,6 +390,8 @@ function detailFor(
   });
   return {
     people,
+    pendingRoster: members?.identityError === 'ROSTER_ROLLBACK' && spaceId && spaceOwner && selfOwner
+      ? { spaceId, spaceOwner, selfOwner } : undefined,
     agents: placedAgents,
     machines,
     network: networkViewFor(org, network),
@@ -460,7 +469,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           network,
           hostsR.status === 'fulfilled' ? hostsR.value.hosts : [],
           spacesR.status === 'fulfilled' ? spacesR.value : [],
-          membersR.status === 'fulfilled' ? membersR.value?.rows ?? null : null,
+          membersR.status === 'fulfilled' ? membersR.value : null,
           agents,
           nodesR.status === 'fulfilled' ? nodesR.value : [],
           nodesR.status === 'fulfilled' ? 'ready' : 'error',
@@ -469,11 +478,41 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         );
         const code = membersR.status === 'fulfilled' ? membersR.value?.identityError : undefined;
         const identityIssue = membersR.status === 'rejected' ? identityFailure(membersR.reason)
-          : code ? (Object.hasOwn(IDENTITY_FAILURES, code) ? IDENTITY_FAILURES[code] : IDENTITY_FAILURES.ROSTER_UNAVAILABLE)
+          : code ? identityMessage(code)
           : networkR.status === 'rejected' ? '未能读取组织设备信息。请检查网络后重试。'
           : spacesR.status === 'rejected' || !spaceId ? '未能读取组织目录。请刷新组织列表后重试。'
           : undefined;
         return { detail: identityIssue ? { ...detail, identityIssue } : detail, policyWrite };
+      }
+
+      async function recheckRoster(orgId: string, pending: PendingRoster, signal: AbortSignal): Promise<OrgResult> {
+        const generation = detailLoadGeneration.get(orgId);
+        const stale: OrgResult = { kind: 'skipped', message: '' };
+        const current = () => !signal.aborted && store.get().status === 'ready'
+          && store.get().details[orgId]?.pendingRoster === pending
+          && spaceByOrg.get(orgId) === pending.spaceId && detailLoadGeneration.get(orgId) === generation;
+        if (!current()) return stale;
+        const [read] = await Promise.allSettled([orgfs.members(pending.spaceId)]);
+        if (!current()) return stale;
+        const result = read.status === 'fulfilled' ? read.value : null;
+        store.update(state => {
+          const detail = state.details[orgId];
+          const people = peopleFromMembers({
+            members: result?.rows ?? null,
+            spaceOwner: pending.spaceOwner,
+            selfOwner: pending.selfOwner,
+            devices: (detail.machines ?? []).map(machine => ({ deviceId: machine.id, owner: machine.ownerLabel })),
+            agents: detail.agents,
+          });
+          const next = {
+            ...detail,
+            people,
+            identityIssue: read.status === 'rejected' ? identityFailure(read.reason) : identityMessage(read.value.identityError),
+            pendingRoster: result?.identityError === 'ROSTER_ROLLBACK' ? pending : undefined,
+          };
+          return { ...state, details: { ...state.details, [orgId]: next } };
+        });
+        return { kind: 'ok', value: undefined };
       }
 
       let membershipRead: Promise<OrgResult> | undefined;
@@ -679,7 +718,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       return {
         refresh,
         ...requestActions,
-        async loadOrgDetail(orgId) {
+        async loadOrgDetail(orgId, recheck) {
+          if (recheck) return recheckRoster(orgId, recheck.roster, recheck.signal);
           const generation = beginDetailRead(orgId);
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
@@ -806,7 +846,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'failed', unknown: true, message: ORG_COPY.joinUnknown };
           } catch (error) {
             if (errorCode(error) === 'INVITE_INVALID' && !unknownOutcome(error)) {
-              return { kind: 'failed', code: 'INVITE_INVALID', message: '邀请已失效，请重新核对。' };
+              return failed(error);
             }
             const read = await refresh(null);
             const found = read.kind === 'ok' && store.get().orgs?.some((org) => org.spaceId === preview.spaceId);

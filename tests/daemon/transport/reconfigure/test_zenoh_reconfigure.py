@@ -14,14 +14,19 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 import socket
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from threading import Timer
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+from mobe.kernel import GenerationScheduler
 
 
 def _endpoint() -> str:
@@ -266,6 +271,61 @@ def test_a_publish_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> 
         assert opened.puts == [("probe/receipt", b"ack")]
     finally:
         a.close()
+
+
+class _SubscriberSession(_FakeSession):
+    def __init__(self) -> None:
+        super().__init__()
+        self.subscribers: dict[str, Callable[[object], None]] = {}
+
+    def declare_subscriber(self, key, callback):
+        self.subscribers[key] = callback
+        return SimpleNamespace(undeclare=lambda: self.subscribers.pop(key, None))
+
+
+@pytest.mark.parametrize("fail_start", [False, True], ids=["timer-starts", "timer-fails"])
+def test_publish_reopens_and_replays_subscription_if_reopen_timer_cannot_start(
+    monkeypatch, caplog, fail_start,
+) -> None:
+    old, opened = _SubscriberSession(), _SubscriberSession()
+    sessions = iter((old, opened))
+    monkeypatch.setattr(transport_module.zenoh, "open", lambda _config: next(sessions))
+    monkeypatch.setattr(transport_module.zenoh.handlers, "Callback", lambda callback, **_: callback)
+    started = []
+
+    class ReopenTimer(Timer):
+        def start(self):
+            started.append(next(iter(self.args)))
+            if fail_start and len(started) == 1:
+                raise RuntimeError("can't start new thread")
+
+    scheduler = GenerationScheduler(timer_factory=ReopenTimer)
+    native = ZenohTransport()
+    owner = TransportSessionAuthority(
+        native, actor_host_fallback=standalone_actor_host_registry, scheduler=scheduler,
+    )
+    received = Future()
+    try:
+        owner.subscribe("live", received.set_result)
+        assert set(old.subscribers) == {"live"}
+        old.put_error = RuntimeError("session closed")
+        owner.put("send", b"body")
+        assert native._session is opened
+        assert opened.puts == [("send", b"body")]
+        assert set(opened.subscribers) == {"live"}
+        opened.subscribers["live"](SimpleNamespace(
+            key_expr="live", payload=SimpleNamespace(to_bytes=lambda: b"replayed"),
+        ))
+        sample = received.result(2)
+        assert (sample.key, sample.payload) == ("live", b"replayed")
+        assert started == ["callback-history-reopen"]
+        assert list(scheduler._entries) == ([] if fail_start else started)
+        warnings = [message for message in caplog.messages if "can't start new thread" in message]
+        assert len(warnings) == int(fail_start)
+        assert all("callback-history-reopen" in message for message in warnings)
+    finally:
+        owner.close()
+        scheduler.shutdown()
 
 
 class _AlwaysClosedSession(_FakeSession):

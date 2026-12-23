@@ -398,6 +398,31 @@ describe('contacts', () => {
     expect(port.calls.some(call => ['message.send', 'org.join', 'org.request'].includes(call.method))).toBe(false);
   });
 
+  it('recovers verified contacts after a roster version mismatch without reading the whole directory again', async () => {
+    let outcome: 'unverified' | 'pending' | 'verified' = 'unverified';
+    const port = backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+        ...(outcome === 'verified' ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
+      ...(outcome === 'pending' ? { identityError: 'ROSTER_ROLLBACK' } : {}),
+    }) });
+    const members = within(group(await openContacts(port), 'members'));
+    await members.findByRole('button', { name: '重新读取成员身份' });
+    vi.useFakeTimers();
+    try {
+      outcome = 'pending';
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重读组织列表' })); });
+      expect(members.getByText(/名册版本不一致/)).toBeInTheDocument();
+      const before = port.calls.length;
+      outcome = 'verified';
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(members.getByRole('button', { name: '给 Bob Chen 发消息' })).toBeEnabled();
+      expect(port.calls.slice(before).map(call => call.method)).toEqual(['orgfs.members']);
+      expect(shellRecord.routes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rechecks the current roster without leaving contacts or sending a message', async () => {
     let verified = false;
     const port = backend({ 'orgfs.members': (_, params) => ({
