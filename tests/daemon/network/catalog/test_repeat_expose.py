@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.application import DaemonApplication
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import json
 import threading
@@ -82,6 +83,8 @@ class _Controller:
 
 
 class _Host(_IpcDispatchMixin):
+    dispatch_service_grants = DaemonApplication.dispatch_service_grants
+
     def __init__(self, home, controller):
         self.mobe_home = home
         self.owner = f"user:{ALICE_NODE.owner}"
