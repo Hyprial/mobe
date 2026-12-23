@@ -180,7 +180,65 @@ def test_cleanup_defers_until_all_space_projections_are_readable(peers, conditio
     elif condition in {"unloaded", "refused"}:
         (directory / "journal.sqlite3").unlink()
         directory.rmdir()
+    if condition == "refused":
+        seen = []
+        reclaim_until(runtime, lambda: "space-refused" in seen, attempt=lambda: runtime._maintain_spaces(0), reasons=seen)
+        assert runtime.blobs.contains(digest)
+        assert runtime.blobs.reclaim_candidates() == (digest,)
+        runtime = local.reopen()
     reclaim_until(runtime, lambda: not runtime.blobs.contains(digest), attempt=lambda: runtime._maintain_spaces(0))
+
+
+@pytest.mark.parametrize("fault", ["startup", "runtime"])
+def test_shared_rowless_file_survives_purge_while_catalog_is_unreadable(peers, monkeypatch, fault):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from mobe.kernel import ipc_errors
+
+    local = peers.add("local", OWNER)
+    source = peers.add("source", OWNER)
+    target = local.fs.create_space("cleanup").space_id
+    digest = local.fs.write_bytes(target, "local.bin", PAYLOAD).blob_hash
+    other = source.fs.create_space("shared").space_id
+    source.fs.write_bytes(other, "shared.bin", PAYLOAD)
+    _join(source, local, other)
+    source.close()
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+    assert local.runtime.blobs.references(digest=digest) == ((target, digest, "own-write"),)
+
+    def unreadable(*_args):
+        raise TimeoutError("catalog device is unreadable")
+
+    with monkeypatch.context() as patch:
+        if fault == "startup":
+            delta = local.spaces_root / other / "tree.delta"
+            read = Path.read_bytes
+            patch.setattr(Path, "read_bytes", lambda path: unreadable() if path == delta else read(path))
+            runtime = local.reopen()
+            assert local.fs.has_refused_space(other)
+        else:
+            runtime = local.runtime
+            registry = local.fs._registry(other)
+            patch.setattr(registry.store, "commit", unreadable)
+            factory = local.fs._store_factory
+            patch.setattr(local.fs, "_store_factory", lambda sid, create: unreadable() if sid == other else factory(sid, create))
+            with pytest.raises(OrgFsError) as failure:
+                local.fs.mkdir(other, "runtime-failure")
+            assert failure.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+            assert registry.broken
+            with pytest.raises(OrgFsError, match="unavailable"):
+                local.fs.mkdir(other, "still-unreadable")
+        assert runtime.purge_space(target)["purged"]
+        reason = "space-refused" if fault == "startup" else "space-unreadable"
+        seen = []
+        reclaim_until(runtime, lambda: reason in seen, attempt=lambda: runtime._maintain_spaces(0), reasons=seen)
+        assert runtime.blobs.references(digest=digest) == ()
+        assert runtime.blobs.reclaim_candidates() == (digest,)
+        assert runtime.blobs.contains(digest)
+
+    runtime = local.reopen()
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+    assert runtime.blobs.references(digest=digest) == ()
+    assert runtime.blobs.reclaim_candidates() == ()
 
 
 def test_second_purge_releases_the_last_catalog_reference(peers):
@@ -677,7 +735,7 @@ def test_failed_projection_load_is_retried_and_keeps_shared_bytes(peers, monkeyp
 
 
 @pytest.mark.parametrize("action", ["purge", "leave"])
-@pytest.mark.parametrize("damage", ["legacy", "invalid", "missing-meta", "unavailable"])
+@pytest.mark.parametrize("damage", ["legacy", "invalid", "missing-meta", "unavailable", "admission", "update"])
 def test_prepared_cleanup_finishes_when_target_cannot_be_loaded(peers, monkeypatch, action, damage):
     from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
     from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import document_paths
@@ -723,6 +781,13 @@ def test_prepared_cleanup_finishes_when_target_cannot_be_loaded(peers, monkeypat
     elif damage == "missing-meta":
         for file in document_paths(path, "meta"):
             file.unlink(missing_ok=True)
+    elif damage == "admission":
+        (path / "admission.json").write_bytes(b"{")
+    elif damage == "update":
+        from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import encode_record
+
+        delta = document_paths(path, "tree")[1]
+        delta.write_bytes(delta.read_bytes() + encode_record(b"\xff"))
     else:
         facade_type = type(runtime.facade)
         from functools import wraps
@@ -737,12 +802,16 @@ def test_prepared_cleanup_finishes_when_target_cannot_be_loaded(peers, monkeypat
             return load(facade, space_id)
 
         monkeypatch.setattr(facade_type, "_load_space", refuse)
-    for _ in range(2):
+    for restart in range(2):
         runtime = local.reopen()
         assert not path.exists()
         assert not intent.exists()
         assert not runtime.blobs.references(space, digest)
-        assert not runtime.blobs.contains(digest)
+        if damage == "unavailable" and restart == 0:
+            assert runtime.blobs.contains(digest)
+            assert runtime.blobs.reclaim_candidates() == (digest,)
+        else:
+            assert not runtime.blobs.contains(digest)
         if action == "leave":
             assert json.loads(runtime._member_departure_path(space).read_text())["complete"]
     assert [fields["spaceId"] for name, fields in local.events.seen if name == "orgfs.space-purge.projection-unreadable"] == [space]

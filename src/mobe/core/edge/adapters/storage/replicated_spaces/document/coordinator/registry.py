@@ -75,7 +75,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     materialize_tree,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import load_snapshot
-from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore, apply_stored_update
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 CONTENT_CAPACITY = 256
@@ -237,9 +237,12 @@ class DocRegistry:
         meta = Doc(client_id=self.client_id)
         meta_state = self.store.load("meta")
         if meta_state:
-            meta.apply_update(meta_state)
+            apply_stored_update(meta, meta_state)
+        tree = Doc(client_id=self.client_id)
         tree_state = self.store.load("tree")
-        self.tree.rebind(StateTree(client_id=self.client_id, update=tree_state).doc)
+        if tree_state:
+            apply_stored_update(tree, tree_state)
+        self.tree.rebind(tree)
         self._install_meta(meta)
         self.staged_meta.reset(meta.get_update())
         self.staged_tree.reset(self.tree.doc.get_update())

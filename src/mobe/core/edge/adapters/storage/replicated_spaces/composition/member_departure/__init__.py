@@ -62,7 +62,9 @@ class RuntimeMemberDeparture:
                 fsync_directory(path.parent.parent)
             self._finish_member_departure(path, record)
 
-    def _finish_member_departure(self, path: Path, record: dict[str, str]) -> None:
+    def _finish_member_departure(
+        self, path: Path, record: dict[str, str], *, completed_purges: frozenset[str] = frozenset(),
+    ) -> None:
         directory_id, acl_id, owner = record["directory"], record["acl"], record["owner"]
         self._validate_space_id(acl_id)
         if (
@@ -81,20 +83,23 @@ class RuntimeMemberDeparture:
                 or (space_id == acl_id and acl_id in directories)
             ):
                 raise OrgFsError("space-purge-refused", {"spaceId": space_id, "reason": "org-binding"})
-            self._discard_member_replica(space_id)
+            if space_id in completed_purges:
+                self._space_purge_readback(space_id)
+            else:
+                self._discard_member_replica(space_id)
             self._forget_device_index(space_id)
         atomic_json_write(path, {**record, "complete": True})
         fsync_directory(path.parent)
         with self._resource_lock:
             self._purging_spaces.difference_update((directory_id, acl_id))
 
-    def _resume_member_departures(self) -> None:
+    def _resume_member_departures(self, completed_purges: frozenset[str]) -> None:
         directory = self.state_dir / "orgfs" / "member-departures"
         for path in sorted(directory.glob("*.json")):
             try:
                 record = json.loads(path.read_text("utf-8"))
                 if not record.get("complete"):
-                    self._finish_member_departure(path, record)
+                    self._finish_member_departure(path, record, completed_purges=completed_purges)
             except Exception as error:
                 if self.logger is not None:
                     self.logger("error", "orgfs.member-departure.resume-failed", detail=str(error))

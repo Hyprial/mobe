@@ -200,6 +200,7 @@ class StateCommit:
         with self._lock:
             registry = self._registries.get(space_id)
         if registry is None:
+            self._raise_space_refusal(space_id)
             raise OrgFsError("unknown-space", {"spaceId": space_id})
         if registry.broken:
             raise OrgFsError("unavailable", {"spaceId": space_id, "message": "state store is broken"})

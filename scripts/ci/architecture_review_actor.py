@@ -26,17 +26,11 @@
 #      trigger rather than miss). A product path that is missing from the
 #      tree it must be read from fails closed instead of counting as
 #      untouched.
-#   3. Gate results: a touched PR gets its exact merge commit scanned here with
-#      the trusted AST scanner and that commit's ledger. The gate's "Actor turn
-#      guard (<merge>)" step must succeed in every "pytest (N)" shard job, with
-#      at least one shard. The static AST result is only an early gate hint and
-#      is not consumed here. A failed merge fetch or scan fails closed.
-#      No gate run for the exact pair and a gate run with stale trusted inputs
-#      both fail, with different hints (t2dp 2026-12-07). Stale inputs are
-#      reported like generated-file reproduction inputs (#372): the changed
-#      paths with the merge and base SHAs, and "rebase onto current dev and
-#      rerun the gate". The commit status description (140 characters at most)
-#      carries only that reason; the paths stay in the report.
+#   3. A touched PR gets its merge commit scanned with the trusted AST
+#      scanner and that commit's ledger. The required gate enforces the
+#      runtime guard. The review compares trusted inputs before relying on
+#      that requirement. It has no dependency on the gate run or its steps.
+#      Failed fetches, scan failures and changed trusted inputs fail closed.
 # - A failure becomes the non-waivable review status "no-new-blocking-waits": the
 #   author's /architecture-review accept cannot release it; only an owner
 #   forced merge can (section 4.4). The same verdict is published as its own
@@ -47,20 +41,7 @@
 #   use the owner account, so no technical check can tell the owner from
 #   another session; the rule is a convention: whoever sees the mark stops and
 #   hands the merge to the owner (AGENTS.md, PR body known limits).
-# - Name matching facts for trusted gate results:
-#   commit status contexts are case-insensitive according to
-#   https://docs.github.com/en/rest/commits/statuses#create-a-commit-status;
-#   the check-runs check_name filter is case-sensitive, measured on
-#   2026-12-22, as documented at
-#   https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference;
-#   required-check matching case sensitivity is UNKNOWN because the
-#   documentation at
-#   https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
-#   does not specify it. This review therefore matches trusted run job and
-#   step names exactly, case-sensitively, and rejects job names that duplicate
-#   after NFKC normalization, case folding, trimming and inner-whitespace
-#   collapsing.
-"""Actor turn wait check for the architecture review (trigger, ledger growth, gate results)."""
+"""Actor turn wait check for the architecture review (trigger, ledger growth and trusted merge scan)."""
 
 from __future__ import annotations
 
@@ -69,7 +50,6 @@ import hashlib
 import json
 import re
 import subprocess
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -78,8 +58,6 @@ from scripts.ci import actor_turn_waits as ledger_rules
 from scripts.ci import actor_turn_waits_ast as scanner
 
 CONTEXT = "no-new-blocking-waits"
-GUARD_STEP = "Actor turn guard"
-SHARD_JOB = "pytest ("
 OWNER_CONFIRM = "需 owner 确认"
 TRIGGER_PATHS = (
     "src/mobe/*/cell_actor/*",
@@ -98,7 +76,7 @@ TRUSTED_INPUTS = (
     "tests/support/turn_guard/plugin.py",
     "src/mobe/core/engine/turn_observer/__init__.py",
 )
-GATE_MISSING = "no completed gate run for this exact head and merge commit; rerun the gate"
+NO_REQUIRED_GATE = "no required gate runs for this base"
 STALE = "trusted actor turn inputs changed; rebase onto current dev and rerun the gate"
 GATE_WORKFLOW = ".github/workflows/gate.yml"
 OWNER_HINT = "gate protected parts changed by this PR; owner merge required"
@@ -106,12 +84,8 @@ REBASE_HINT = "gate.yml is older than dev; rebase and rerun the gate"
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
-def normalized_name(name: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", name).casefold().strip().split())
-
-
 class StaleInputs(Exception):
-    """The gate ran with actor turn checker inputs that differ from the trusted checkout's."""
+    """The merge tree carries actor turn inputs that differ from the trusted checkout."""
 
     def __init__(self, paths: list[str], merge: str, base: str) -> None:
         self.reason = REBASE_HINT if paths == [GATE_WORKFLOW] else STALE
@@ -157,7 +131,7 @@ class Verdict:
         if self.problems:
             detail = self.reason or f"first: {self.problems[0]}"
             return "failure", f"{prefix}{len(self.problems)} problem(s); {detail}"[:140]
-        return "success", prefix + ("touched; ledger, AST and guard passed" if self.touched else "未触及")
+        return "success", prefix + ("touched; ledger and scan passed; guard enforced by gate" if self.touched else "未触及")
 
 
 def changed_lines(patch: str) -> tuple[set[int], set[int]]:
@@ -335,23 +309,8 @@ def scan_merge(objects: Objects, merge: str, verdict: Verdict) -> None:
     verdict.notes.append(f"merge actor turn scan: {elapsed:.2f} s")
 
 
-def gate_results(jobs: dict[str, dict[str, str]] | None, merge: str | None) -> list[str]:
-    """Check the guard step of every pytest shard job."""
-
-    if jobs is None or not merge:
-        return [GATE_MISSING]
-    shards = sorted(name for name in jobs if name.startswith(SHARD_JOB))
-    wanted = [(name, GUARD_STEP) for name in shards or [f"{SHARD_JOB}*)"]]
-    problems = []
-    for job, name in wanted:
-        conclusion = jobs.get(job, {}).get(f"{name} ({merge})")
-        if conclusion != "success":
-            problems.append(f"gate step {name} ({merge}) in {job}: {conclusion or 'missing'}")
-    return problems
-
-
 def check(pull: dict, files: list[dict], mappings: list[dict], *, objects, root: Path,
-          steps: Callable[[dict], dict[str, dict[str, str]] | None]) -> Verdict:
+          required_gate: bool, check_inputs: Callable[[dict], None]) -> Verdict:
     """Run the whole actor turn check for one PR; never raises for PR data problems."""
 
     verdict = Verdict()
@@ -389,20 +348,22 @@ def check(pull: dict, files: list[dict], mappings: list[dict], *, objects, root:
             verdict.problems.append(f"fail closed: {error}")
         except Exception as error:
             verdict.problems.append(f"fail closed: {type(error).__name__}")
-        try:
-            jobs = steps(pull)
-        except StaleInputs as stale:
-            verdict.reason = stale.reason
-            verdict.problems.insert(0, str(stale))
-        except ProtectedGateChange as protected:
-            verdict.reason = OWNER_HINT
-            verdict.problems[:0] = [f"{OWNER_HINT}: {reason}" for reason in protected.reasons]
-        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
-            verdict.problems.append(f"fail closed: {error}")
-        except Exception as error:
-            verdict.problems.append(f"fail closed: {type(error).__name__}")
+        if not required_gate:
+            verdict.reason = NO_REQUIRED_GATE
+            verdict.problems.append(NO_REQUIRED_GATE)
         else:
-            verdict.problems.extend(gate_results(jobs, merge))
+            try:
+                check_inputs(pull)
+            except StaleInputs as stale:
+                verdict.reason = stale.reason
+                verdict.problems.insert(0, str(stale))
+            except ProtectedGateChange as protected:
+                verdict.reason = OWNER_HINT
+                verdict.problems[:0] = [f"{OWNER_HINT}: {reason}" for reason in protected.reasons]
+            except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+                verdict.problems.append(f"fail closed: {error}")
+            except Exception as error:
+                verdict.problems.append(f"fail closed: {type(error).__name__}")
     verdict.notes.append(f"base {base_sha} head {head_sha} ledger digest "
                          + hashlib.sha256(head_bytes).hexdigest()[:12])
     return verdict

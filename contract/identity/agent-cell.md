@@ -14,10 +14,20 @@ from `subject_cell_id("agent", agentId)` and check the filename.
 | `name`, `members`, `permissions`, `params` | Display name, member records including the harness when attached, permissions and shared parameters |
 | `revision`, `updatedAtMs`, `retired` | Revision, update time in milliseconds and retirement flag |
 
-Registration copies `machine` from the Agent registry record into
-`params["agent.device"]`. Older documents can omit it. When registering an
-existing cell, the holder fills a missing or mismatched value and preserves
-other owner settings. A machine rename leaves the subject ID unchanged.
+The daemon owns `params["agent.device"]`. Registration copies `machine` from
+the Agent registry record and repairs a missing or mismatched device in an
+existing cell while preserving owner settings. A machine rename leaves the
+subject ID unchanged.
+
+`agent.cell.update` leaves `params` unchanged when omitted. A supplied object
+replaces the whole map. If the record has a machine, callers may omit
+`agent.device`, supply the registered machine, or repeat the value stored
+at `expectedRevision`. The daemon uses the registered machine in all three
+cases, correcting any outdated value in the same write as the edit. If the
+stored map lacks the key, only omission or the registered machine is accepted.
+Any other value fails with `INVALID_ARGUMENT` before any write. This rule
+applies before the user Agent's adapter checks. Without a registered machine,
+the supplied map follows the usual cell rules.
 
 ## Writer and readers
 

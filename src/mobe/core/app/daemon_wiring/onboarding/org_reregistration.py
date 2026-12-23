@@ -50,7 +50,9 @@ def is_missing_row(error: Exception) -> bool:
     return isinstance(error, OrgRegistryUnavailable) and error.detail == "organization-not-registered"
 
 
-def choose_types(missing: list[Any], has_default: bool) -> tuple[Any | None, list[Any], list[Any]]:
+def choose_types(
+    missing: list[Any], has_default: bool, *, refused_space: bool = False,
+) -> tuple[Any | None, list[Any], list[Any]]:
     """Split missing organizations into the default, the ordinary ones and the undecided ones."""
 
     unreadable = [item for item in missing if not item.readable]
@@ -66,7 +68,7 @@ def choose_types(missing: list[Any], has_default: bool) -> tuple[Any | None, lis
         default, undecided = inferred[0], []
     else:
         default, undecided = None, unmarked
-    if unreadable and default is not None and default.account_default is not True:
+    if (unreadable or refused_space) and default is not None and default.account_default is not True:
         default, undecided = None, unmarked
     held = {item.space_id for item in undecided}
     if default is not None:
@@ -160,13 +162,13 @@ class OrgReregistration:
                 self._mark(item, record)
             elif org_id not in left and committed_org_deletion(self._app.mobe_home, item.name) is None:
                 missing.append(item)
-        if not missing:
-            return known, False, True
+        fs = self._app._require_orgfs_runtime().facade
 
         def has_default() -> bool:
             return any(record.is_default_for_creator for record in known.values())
 
-        default, ordinary, undecided = choose_types(missing, has_default())
+        refused = not has_default() and fs.has_refused_space()
+        default, ordinary, undecided = choose_types(missing, has_default(), refused_space=refused)
         if default is not None:
             self._register(registry, principal, default, "personal", known)
             if default.space_id not in known:
@@ -176,9 +178,13 @@ class OrgReregistration:
                     undecided.append(default)
         for item in ordinary[:_PASS_LIMIT]:
             self._register(registry, principal, item, "group", known)
-        if undecided:
-            self._app._log("warn", "org", "org.registry.undecided", count=len(undecided))
-        return known, bool(undecided) and not has_default(), not undecided and len(ordinary) <= _PASS_LIMIT
+        refused_default = refused and not has_default()
+        incomplete = bool(undecided) or refused_default
+        if incomplete:
+            self._app._log(
+                "warn", "org", "org.registry.undecided", count=len(undecided), refusedSpace=refused_default,
+            )
+        return known, incomplete and not has_default(), not incomplete and len(ordinary) <= _PASS_LIMIT
 
     def _register(self, registry: Any, principal: Any, item: Any, org_type: str, known: dict) -> None:
         self._lifecycle.require_current(principal)

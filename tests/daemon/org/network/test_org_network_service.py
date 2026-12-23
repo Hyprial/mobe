@@ -102,6 +102,9 @@ class FakeFs:
     def spaces(self) -> tuple[Any, ...]:
         return tuple(self.spaces_listing())
 
+    def has_refused_space(self, space_id: str | None = None) -> bool:
+        return False
+
     def space_meta(self, space_id: str) -> dict[str, object]:
         return dict(self.metadata[space_id])
 

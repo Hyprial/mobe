@@ -72,11 +72,20 @@ def encode_snapshot(value: SpaceAdmissionSnapshot) -> bytes:
     return _canonical({"schema": 1, "snapshot": payload, "digest": value.digest})
 
 
+class InvalidAdmissionRecord(ValueError):
+    """A persisted space admission record could not be decoded."""
+
+
 def load_snapshot(store: object, space_id: str) -> SpaceAdmissionSnapshot | None:
     if not isinstance(store, AdmissionState):
         return None
     raw = store.load_admission()
-    return None if raw is None else decode_snapshot(raw, space_id)
+    if raw is None:
+        return None
+    try:
+        return decode_snapshot(raw, space_id)
+    except (TypeError, ValueError) as error:
+        raise InvalidAdmissionRecord(str(error)) from error
 
 
 def decode_snapshot(raw: bytes, space_id: str) -> SpaceAdmissionSnapshot:

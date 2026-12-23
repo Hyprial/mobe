@@ -37,7 +37,8 @@ def github(*, status="success", creator="github-actions[bot]", path=audit.REVIEW
         f"commits/{AFTER}": {"parents": [{"sha": sha} for sha in parents]},
         f"commits/{AFTER}/pulls": [pull] * pulls,
         f"commits/{HEAD}/statuses?per_page=100": statuses,
-        f"actions/runs/{REVIEW_RUN}": {"path": path, "head_branch": "dev"},
+        f"actions/runs/{REVIEW_RUN}": {"path": path, "head_branch": "dev", "event": "workflow_run",
+                                      "status": "in_progress", "conclusion": None},
         "pulls/9/commits?per_page=100&page=1": [{"sha": HEAD}],
     }
 
