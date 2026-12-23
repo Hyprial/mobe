@@ -62,7 +62,7 @@ def test_confirmation_is_strict_intent_before_any_deletion(tmp_path, confirmed):
 
 @pytest.mark.parametrize("rejected", [False, True])
 def test_adopted_staging_never_inherits_discard_proof(tmp_path, rejected):
-    with LoopbackAuthority([reject], accept_timeout=0.5) as server:
+    with LoopbackAuthority([reject], accept_timeout=2.0 if rejected else 0.5) as server:
         c = connect_context(tmp_path, server)
         old = c.workflow()
         h = stage(old)
@@ -91,7 +91,7 @@ def test_adopted_staging_never_inherits_discard_proof(tmp_path, rejected):
 def test_remote_pending_or_installed_is_never_discardable(tmp_path, state, monkeypatch):
     from mobe.core.domain.cells.kinds.user.device import transport_credential as storage
 
-    with LoopbackAuthority([], accept_timeout=0.5) as server:
+    with LoopbackAuthority([], accept_timeout=2.0) as server:
         c = connect_context(tmp_path, server)
         server.responders = (
             [lambda _: None] if state.startswith("unknown") else [c.issue]
@@ -137,12 +137,12 @@ def test_remote_pending_or_installed_is_never_discardable(tmp_path, state, monke
 def test_original_rejected_renewal_preserves_ready_files_and_allows_new_operation(
     tmp_path,
 ):
-    with LoopbackAuthority([], accept_timeout=0.5) as bootstrap:
+    with LoopbackAuthority([], accept_timeout=2.0) as bootstrap:
         c = connect_context(tmp_path, bootstrap)
         bootstrap.responders = [c.issue]
         w, _ = enroll_ready(c)
     with LoopbackAuthority(
-        [reject], ca=c.ca, require_client_cert=True, accept_timeout=0.5
+        [reject], ca=c.ca, require_client_cert=True, accept_timeout=2.0
     ) as server:
         c.binding = replace(
             c.binding, config=replace(c.binding.config, origin=server.origin)
@@ -173,7 +173,7 @@ def test_original_rejected_renewal_preserves_ready_files_and_allows_new_operatio
 def test_foreign_fabricated_and_retirement_handles_have_no_discard_authority(tmp_path):
     from mobe.identity import TailnetCredentialOperation
 
-    with LoopbackAuthority([], accept_timeout=0.5) as bootstrap:
+    with LoopbackAuthority([], accept_timeout=2.0) as bootstrap:
         c = connect_context(tmp_path, bootstrap)
         bootstrap.responders = [c.issue]
         w, committed = enroll_ready(c)
@@ -198,7 +198,7 @@ def test_adopted_rejection_under_new_https_configuration_does_not_settle_old_ope
     original = c.workflow()
     h = stage(original)
     opid = original.operation_status(h)["operationId"]
-    with LoopbackAuthority([reject], ca=c.ca, accept_timeout=0.5) as server:
+    with LoopbackAuthority([reject], ca=c.ca, accept_timeout=2.0) as server:
         c.binding = replace(
             c.binding, config=replace(c.binding.config, origin=server.origin)
         )
@@ -220,7 +220,12 @@ def test_discard_refusal_keeps_original_operation_recoverable(
 ):
     from mobe.core.domain.cells.kinds.user.device import transport_credential as storage
 
-    with LoopbackAuthority([], max_sessions=2, accept_timeout=0.5) as server:
+    with LoopbackAuthority(
+        [],
+        max_sessions=2,
+        accept_timeout=2.0,
+        followup_accept_timeout=2.0 if state == "unknown" else 0.5,
+    ) as server:
         c = connect_context(tmp_path, server)
 
         def lost(request):

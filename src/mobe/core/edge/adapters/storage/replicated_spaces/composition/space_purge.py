@@ -12,7 +12,7 @@
 #   the startup scan refused for its layout answers ``ORGFS_LAYOUT_UNSUPPORTED``
 #   with its data, like every other space lookup (design §2.7), instead of the
 #   silent ``purged: false`` of an unknown space; its directory is left as is.
-#   Only that code is passed through: an unknown space keeps the no-op answer.
+#   An unknown space keeps the no-op answer.
 """Crash-resumable, local-only removal of one OrgFS space replica."""
 
 from __future__ import annotations
@@ -99,12 +99,7 @@ class RuntimeSpacePurge:
     def _fsync_directory(path: Path) -> None:
         fsync_directory(path)
 
-    def _write_space_purge_intent(
-        self,
-        space_id: str,
-        state: str,
-        cleanup_digests: tuple[str, ...] = (),
-    ) -> None:
+    def _write_space_purge_intent(self, space_id: str, state: str) -> None:
         directory = self._intent_directory()
         directory.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
@@ -116,7 +111,7 @@ class RuntimeSpacePurge:
                 "schemaVersion": 2,
                 "spaceId": space_id,
                 "state": state,
-                "cleanupDigests": list(cleanup_digests),
+                "cleanupDigests": [],
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -178,13 +173,6 @@ class RuntimeSpacePurge:
             (item for item in self.facade.spaces() if item.space_id == space_id),
             None,
         )
-
-    def _raise_layout_refusal(self, space_id: str) -> None:
-        try:
-            self.facade.space_meta(space_id)
-        except OrgFsError as exc:
-            if exc.code == ipc_errors.ORGFS_LAYOUT_UNSUPPORTED:
-                raise
 
     def _record_deleted_org(self, org: str) -> None:
         self._validate_space_id(org)
@@ -300,7 +288,24 @@ class RuntimeSpacePurge:
             creation = self._mesh_creations.get(space_id)
         if creation is not None and not creation.done.wait(5.0):
             raise TimeoutError("orgfs mesh creation did not detach")
-        if not self.facade.detach_space(space_id, timeout=5.0):
+
+        def save_node_digests() -> None:
+            with self.facade._lock:
+                if space_id not in self.facade._spaces:
+                    return
+                registry = self.facade._registries.get(space_id)
+                unreadable = (
+                    space_id in self.facade._refused_spaces
+                    or registry is None or registry.broken or registry.suspect
+                )
+            if unreadable:
+                self._log_unreadable_purge_projection(space_id, "unreadable-projection")
+                return
+            digests = self.facade.retained_blob_digests(space_id)
+            if digests:
+                self.blobs.queue_reclaims(None, digests)
+
+        if not self.facade.detach_space(space_id, timeout=5.0, before_drop=save_node_digests):
             raise TimeoutError("orgfs facade did not detach")
         with self._resource_lock:
             mesh = self._meshes.pop(space_id, None)
@@ -318,7 +323,8 @@ class RuntimeSpacePurge:
         store = self.stores.detach(space_id)
         if store is not None:
             store.close()
-        self._announce_all()
+        self._forget_binding(space_id)
+        self._request_announce()
 
     @staticmethod
     def _directory_identity(value: os.stat_result) -> _DirectoryIdentity:
@@ -444,9 +450,7 @@ class RuntimeSpacePurge:
     ) -> None:
         for fence in fences:
             self._remove_fenced_tree(fence, space_id)
-        for digest in digests:
-            self.blobs.release(space_id, digest)
-            self.blobs.delete_if_unreferenced(digest)
+        self.blobs.queue_reclaims(space_id, digests)
 
     def _space_purge_readback(self, space_id: str) -> None:
         space_path, replica_path = self._space_storage_paths(space_id)
@@ -466,6 +470,27 @@ class RuntimeSpacePurge:
         ):
             raise RuntimeError("orgfs space purge readback found local residue")
 
+    def _log_unreadable_purge_projection(self, space_id: str, reason: str) -> None:
+        self._log("warn", "orgfs.space-purge.projection-unreadable", spaceId=space_id, reason=reason)
+
+    def _load_purge_projection(self, space_id: str) -> None:
+        """Recover node candidates on prepared replay when the target is readable."""
+        try:
+            self.facade._load_space(space_id)
+        except OrgFsError as error:
+            with self.facade._lock:
+                refused = space_id in self.facade._refused_spaces
+            unusable = error.details.get("reason") in (
+                "undecodable-update", "invalid-admission-record", "join-incomplete",
+            )
+            if error.code not in {"unknown-space", ipc_errors.ORGFS_LAYOUT_UNSUPPORTED} and not (
+                error.code == "unavailable" and (refused or unusable)
+            ):
+                raise
+            self._log_unreadable_purge_projection(space_id, error.code)
+        except (OSError, RuntimeError, ValueError) as error:
+            self._log_unreadable_purge_projection(space_id, getattr(error, "code", type(error).__name__))
+
     def _finish_space_purge(
         self, space_id: str, intent_state: _SpacePurgeIntent
     ) -> None:
@@ -474,15 +499,20 @@ class RuntimeSpacePurge:
         fences = self._space_storage_fences(space_id)
         try:
             if intent_state.state != "detached":
+                with self.facade._lock:
+                    needs_load = (
+                        space_id not in self.facade._spaces
+                        and space_id not in self.facade._detached_spaces
+                    )
+                if needs_load and self._verified_deletion_target(fences[0], space_id):
+                    self._load_purge_projection(space_id)
                 self._detach_space(space_id)
-            current_digests = {
-                digest
-                for _space, digest, _reason in self.blobs.references(space_id)
-            }
-            digests = tuple(
-                sorted(current_digests | set(intent_state.cleanup_digests))
-            )
-            self._write_space_purge_intent(space_id, "detached", digests)
+            if intent_state.cleanup_digests:
+                self.blobs.queue_reclaims(None, intent_state.cleanup_digests)
+            digests = tuple(sorted({
+                digest for _space, digest, _reason in self.blobs.references(space_id)
+            }))
+            self._write_space_purge_intent(space_id, "detached")
             self._delete_space_storage(space_id, fences, digests)
         finally:
             for fence in reversed(fences):
@@ -492,13 +522,16 @@ class RuntimeSpacePurge:
         intent.unlink(missing_ok=True)
         if intent.parent.is_dir():
             self._fsync_directory(intent.parent)
+        self._retry_blob_reclaims()
 
-    def _resume_space_purges(self) -> None:
+    def _resume_space_purges(self) -> frozenset[str]:
+        completed = set()
         for space_id in self._pending_space_purge_ids():
             try:
                 intent_state = self._read_space_purge_intent(space_id)
                 if intent_state is not None:
                     self._finish_space_purge(space_id, intent_state)
+                    completed.add(space_id)
             except Exception as error:
                 if self.logger is not None:
                     self.logger(
@@ -507,13 +540,14 @@ class RuntimeSpacePurge:
                         spaceId=space_id,
                         detail=str(error),
                     )
+        return frozenset(completed)
 
     def _discard_member_replica(self, space_id: str) -> None:
         """Use the deletion fence after member departure has validated the binding."""
         intent = self._read_space_purge_intent(space_id)
         if intent is None:
             if self._space_info(space_id) is None:
-                self._raise_layout_refusal(space_id)
+                self.facade._raise_space_refusal(space_id)
                 self._space_purge_readback(space_id)
                 return
             self._validate_space_storage_paths(space_id)
@@ -539,7 +573,7 @@ class RuntimeSpacePurge:
             return {"spaceId": space_id, "purged": True, "localOnly": True}
         info = self._space_info(space_id)
         if info is None:
-            self._raise_layout_refusal(space_id)
+            self.facade._raise_space_refusal(space_id)
             return {"spaceId": space_id, "purged": False, "localOnly": True}
         self._validate_space_storage_paths(space_id)
         self._validate_space_purge_policy(space_id, info)

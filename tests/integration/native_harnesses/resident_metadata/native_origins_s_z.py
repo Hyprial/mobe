@@ -188,4 +188,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/terminals/supervisor/environment.py": ("resident", ("new-module: private hc core supervisor",)),
     "daemon/impl/terminals/supervisor/naming.py": ("resident", ("new-module: private hc core supervisor",)),
     "daemon/impl/terminals/supervisor/supervisor.py": ("resident", ("new-module: private hc core supervisor",)),
+    "daemon/impl/shutdown/__init__.py": ("resident", ("split: daemon shutdown package boundary",)),
+    "daemon/impl/shutdown/close_budget.py": ("resident", ("split: shutdown close budget constants",)),
+    "daemon/impl/shutdown/steps.py": ("resident", ("split: ordered shutdown close step runner",)),
 }

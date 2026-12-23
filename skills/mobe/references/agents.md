@@ -32,10 +32,10 @@ Read the current revisions, then save the exact model:
 
 ```text
 mobe agent model status NAME --json
-mobe agent model configure NAME --harness HARNESS --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
+mobe agent model configure NAME --harness HARNESS --mode headless --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
 ```
 
-Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
+Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. `--mode` must match how the agent will start: `headless` with `mobe agent start ... --headless`, `interactive` without it; a start in the other mode is refused. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
 
 ## Per-agent native login or key grant
 
@@ -73,7 +73,7 @@ mobe agent destroy NAME --yes --json
 
 `reset` returns an agent to the state of a freshly created main agent: it stops the agent and clears its harness choices, model bindings, launch settings, harness arguments and working directory. Its address, name, avatar, memory, conversations, groups and main-agent marker stay; pick a harness again afterwards. It works on every agent and is how the main agent, which cannot be deleted, goes back to no harness. The command shows what is cleared and kept and asks before it acts; a non-interactive run needs `--yes`, which you pass only after the user has confirmed that agent.
 
-`destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. The main agent refuses with `MAIN_AGENT_UNDELETABLE`; reset or stop it instead.
+`destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. The main agent refuses with `MAIN_AGENT_UNDELETABLE`; reset or stop it instead. While a deletion is in progress the agent is listed with the status `正在删除`.
 
 An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. The main agent can then run them itself. An ordinary member agent often cannot: its managed Claude session denies `mobe agent destroy`, and its Codex sandbox blocks the daemon connection. When a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
 

@@ -4,13 +4,26 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from .daemon import (
+    DaemonPort,
+    DaemonProxyPort,
+    DaemonProxyService,
+    DaemonServiceReadinessPort,
+)
+from .messaging.conversations import ConversationsPort
+from .messaging.feed import FeedPort
+from .messaging.message import MessagePort
 from .node.adapter import AdapterPort, AdapterRemoval
 from .node.agent import AgentDirectory, AgentPort
 from .node.identity import IdentityPort
 from .node.maintenance import MaintenancePort
+from .node.mobile import MobilePort
 from .node.network import NetworkPort
+from .organization import OrgPort, OrgRequestService
+from .pac.control import PacControlPort
 from .pac.routine import RoutinePort
 from .pac.workflow import WorkflowPort
+from .service_connect import ServiceConnectPort
 
 
 @runtime_checkable
@@ -23,10 +36,22 @@ __all__ = [
     "AdapterRemoval",
     "AgentDirectory",
     "AgentPort",
+    "ConversationsPort",
+    "DaemonPort",
+    "DaemonProxyPort",
+    "DaemonProxyService",
+    "DaemonServiceReadinessPort",
+    "FeedPort",
     "IdentityPort",
     "MaintenancePort",
+    "MessagePort",
+    "MobilePort",
     "NetworkPort",
+    "OrgPort",
+    "OrgRequestService",
+    "PacControlPort",
     "RoutinePort",
     "RoutineWorkflowPort",
+    "ServiceConnectPort",
     "WorkflowPort",
 ]

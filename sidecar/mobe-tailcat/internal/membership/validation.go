@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"github.com/tailscale/tailcat"
 	"go4.org/mem"
@@ -489,9 +490,20 @@ func integerParams(data []byte) error {
 		}
 	}
 }
+
+const maxResultBytes = MaxFrame - 1024
+
+func bounded(v any) (json.RawMessage, error) {
+	b := marshal(v)
+	if len(b) > maxResultBytes {
+		return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
+	}
+	return b, nil
+}
+
 func DecodeFields(data []byte, v any) error { return decodeParams(data, v) }
 func (out DMRoster) fingerprint() string {
-	out.Revision = ""
+	out.Revision, out.SigningRevision, out.SigningKeys = "", "", nil
 	out.Members = append([]dmMember(nil), out.Members...)
 	for i := range out.Members {
 		out.Members[i].Revision = ""
@@ -531,7 +543,7 @@ func decodeDMRoster(data []byte) (DMRoster, error) {
 	if !found {
 		return out, fail("AUTHORITY_PIN_MISMATCH")
 	}
-	return out, nil
+	return out, out.checkSigningKeys(data)
 }
 
 func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {
@@ -596,13 +608,15 @@ func ValidateResult(op string, data []byte) error {
 	case dmRosterOp:
 		_, err := decodeDMRoster(data)
 		return err
-	case admissionFetchOp:
-		var result AdmissionFetchResult
-		if err := decodeParams(data, &result); err != nil {
-			return err
+	case signingKeySetOp:
+		var result signingkeys.Key
+		if decodeFields(data, &result, true) != nil || !result.Valid() {
+			return fail("BAD_REQUEST")
 		}
-		if !ID(result.TailnetID, 1024) || !ID(result.SpaceID, 1024) || !ID(result.AuthorityDeviceID, 1024) ||
-			len(result.Description) == 0 || result.Description[0] != '{' {
+		return nil
+	case memberSigningKeyOp:
+		var result SigningKey
+		if decodeFields(data, &result, true) != nil || !ID(result.DeviceID, 1024) || !result.key().Valid() {
 			return fail("BAD_REQUEST")
 		}
 		return nil
@@ -665,7 +679,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, admissionFetchOp, dmRosterOp:
+	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp:
 		return true
 	}
 	return false
@@ -683,7 +697,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if err := Decode(data, &r); err != nil {
 		return r, err
 	}
-	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw" || r.Op == dmRosterOp || checkOp(r.Op)
+	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw" || r.Op == dmRosterOp || r.Op == memberSigningKeyOp || checkOp(r.Op)
 	if err := requireFields(data, reflect.TypeOf(Request{}), exact); err != nil {
 		return r, err
 	}
@@ -710,11 +724,11 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", previewOp, confirmOp, admissionFetchOp, dmRosterOp:
+		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", previewOp, confirmOp, dmRosterOp, memberSigningKeyOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
-	} else if r.Sender != nil {
+	} else if r.Sender != nil || r.Op == memberSigningKeyOp {
 		return r, fail("BAD_REQUEST")
 	}
 	var p any
@@ -759,14 +773,15 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		p = &ShutdownParams{}
 	case "tailnet-forget":
 		p = &ForgetParams{}
-	case admissionFetchOp, dmRosterOp:
-		p = &AdmissionFetchParams{}
+	case dmRosterOp:
+		p = &DMRosterParams{}
+	case signingKeySetOp:
+		p = &signingkeys.Key{}
+	case memberSigningKeyOp:
+		p = &SigningKeyParams{}
 	}
 	if err := decodeFields(r.Params, p, exact); err != nil {
 		return r, err
-	}
-	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
-		return r, fail("BAD_REQUEST")
 	}
 	if create, ok := p.(*CreateParams); ok && (!ID(create.SpaceID, 1024) ||
 		!validInviteBinding(create.BoundOwner, create.BoundSubject, create.BoundClientPublic, create.ExistingMember)) {
@@ -779,6 +794,18 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	json.Unmarshal(r.Params, &fields)
 	if exact {
 		switch params := p.(type) {
+		case *DMRosterParams:
+			if !ID(params.SpaceID, 1024) || (fields["signingKeys"] != nil && !params.SigningKeys) {
+				return r, fail("BAD_REQUEST")
+			}
+		case *signingkeys.Key:
+			if !params.Valid() {
+				return r, fail("BAD_REQUEST")
+			}
+		case *SigningKeyParams:
+			if !params.key().Valid() {
+				return r, fail("BAD_REQUEST")
+			}
 		case *ProjectionParams:
 			if !validProjection(*params, r.Op, fields) {
 				return r, fail("BAD_REQUEST")

@@ -42,8 +42,8 @@ if TYPE_CHECKING:
         apply_runtime_environment_profile, assess_agent_readiness, bootstrap_yaml, check_org_context, check_shared_path, compose_worker_child_launch, consume_rotation_event, decode_invite,
         default_bootstrap, default_role_grants_document, derived_proxy_environment, desired_generation, device_key_path, device_record_path, directory_device_path, directory_owner_principal,
         encode_invite, explain, explain_target, id_form_minting, identity_credential_path, identity_slug, inspect_logout_artifacts, install_native_credential, install_native_credential_set,
-        invite_deep_link, is_inactive, is_org_acl_space, is_org_directory_space, home_account_conflict_message, legacy_business_data_present, load_packaged_support_matrix, machine_binding_path,
-        machine_fingerprint, mark_first_published, may_send, migrate_legacy_agent_keep_list, name_taken_remedy, native_secrets_root, node_owner_or_none, normalize_capabilities,
+        invite_deep_link, is_inactive, is_org_acl_space, is_org_directory_space, home_account_conflict_message, legacy_business_data_present, load_packaged_support_matrix,
+        machine_binding_path, mark_first_published, may_send, migrate_legacy_agent_keep_list, name_taken_remedy, native_secrets_root, node_owner_or_none, normalize_capabilities,
         normalize_harness_args, normalize_issuer, official_agent_uri, option_value, org_from_space_name, org_space_name, parse_bootstrap_yaml, parse_principal, parse_protected_directory_doc_id,
         parse_protected_directory_node_id, parse_tool_declaration, preflight_codex_credential, prepare_legacy_claude_native_root, principal_kind, principal_matches_local_actor,
         protected_directory_author_allowed, protected_directory_doc_id, protected_directory_node_id, read_device_record, read_home_binding, read_identity_admission, read_identity_credential,
@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.agent.actor.ports import (
         AgentHarnessArgsUpdated, SetHarnessArgsCommand,
     )
+    from mobe.core.domain.cells.kinds.agent.interface import DestroyPlan, ReplaceAgentDestroyPlanCommand, SaveAgentDestroyPlanCommand
     from mobe.core.domain.cells.kinds.user.interface import (
         OIDC_IDENTITY_MODE, MailboxCapabilityMissing, MailboxClosed, MailboxClosedError, MailboxConflict, MailboxCreated, MailboxError, MailboxHttpRequest, MailboxNotFound,
         MailboxNotLoggedIn, MailboxPrincipal, MailboxPrincipalMismatch, MailboxRateLimited, MailboxReplyReceipt, MailboxRequestItem, MailboxRequestPage, MailboxRequestReceipt,
@@ -369,6 +370,9 @@ _FACADE_EXPORTS = {
     'agent_config_digest': ('mobe.core.domain.cells.kinds.agent.registry.config_binding', 'agent_config_digest'),
     'UpdateAgentCommand': ('mobe.core.domain.cells.kinds.agent.actor.ports', 'UpdateAgentCommand'),
     'RenameAgentCommand': ('mobe.core.domain.cells.kinds.agent.actor.ports', 'RenameAgentCommand'),
+    'DestroyPlan': ('mobe.core.domain.cells.kinds.agent.interface', 'DestroyPlan'),
+    'ReplaceAgentDestroyPlanCommand': ('mobe.core.domain.cells.kinds.agent.interface', 'ReplaceAgentDestroyPlanCommand'),
+    'SaveAgentDestroyPlanCommand': ('mobe.core.domain.cells.kinds.agent.interface', 'SaveAgentDestroyPlanCommand'),
     'UserHomeError': ('mobe.core.domain.cells.kinds.user.users.home', 'UserHomeError'),
     'UserStore': ('mobe.core.domain.cells.kinds.user.users.store._store', 'UserStore'),
     'UserStoreError': ('mobe.core.domain.cells.kinds.user.users.store._base', 'UserStoreError'),
@@ -406,7 +410,6 @@ _FACADE_EXPORTS = {
     'device_key_path': ('mobe.core.domain.cells.kinds.user.device', 'device_key_path'),
     'device_record_path': ('mobe.core.domain.cells.kinds.user.device', 'device_record_path'),
     'machine_binding_path': ('mobe.core.domain.cells.kinds.user.device', 'machine_binding_path'),
-    'machine_fingerprint': ('mobe.core.domain.cells.kinds.user.device', 'machine_fingerprint'),
     'mark_first_published': ('mobe.core.domain.cells.kinds.user.device', 'mark_first_published'),
     'encode_invite': ('mobe.core.domain.cells.kinds.org.org_directory', 'encode_invite'),
     'explain': ('mobe.core.domain.cells.kinds.agent.runtime.enforcement', 'explain'),
@@ -716,6 +719,7 @@ __all__ = [
     'ReleaseAgentDestroyReservationCommand',
     'ReleaseAgentRuntimeLaunchCommand',
     'RenameAgentCommand',
+    'DestroyPlan', 'ReplaceAgentDestroyPlanCommand', 'SaveAgentDestroyPlanCommand',
     'ReserveAgentDestroyCommand',
     'RestorePolicyAuthority',
     'RestorePolicyError',
@@ -793,7 +797,6 @@ __all__ = [
     'legacy_business_data_present',
     'load_packaged_support_matrix',
     'machine_binding_path',
-    'machine_fingerprint',
     'mark_first_published',
     'may_send',
     'migrate_legacy_agent_keep_list',

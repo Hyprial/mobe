@@ -80,6 +80,8 @@ class LivelinessDirectory:
         )
         self._legacy_online_unbind: Callable[[], None] | None = None
         self._session_generation = getattr(session, "projection", None)
+        self._invalid_name_guard = threading.Lock()
+        self._invalid_name_warned = False
         # A rebuilt session re-learns presence from the replayed observers'
         # history; carrying the old sets over would keep departed peers online.
         self._stop_rebuild_hook: Callable[[], None] = lambda: None
@@ -139,13 +141,26 @@ class LivelinessDirectory:
         self._update("actor", sample)
 
     def _confirm_present(self, kind: str, identity: str, timeout: float) -> bool:
-        key = (
-            self._keys.actor_liveliness(identity)
-            if kind == "actor"
-            else self._keys.mailbox_liveliness(identity)
-        )
-        samples = self._session.get_liveliness(key, timeout=timeout)
-        return any(sample.key == key and sample.kind == "put" for sample in samples)
+        """Query the current token; a mailbox name may be announced unencoded.
+
+        Older daemons declare the raw mailbox name.  It is queried only when
+        the encoded key has no token and the raw name is one valid segment.
+        """
+
+        if kind == "actor":
+            keys = (self._keys.actor_liveliness(identity),)
+        else:
+            keys = self._keys.mailbox_liveliness_keys(identity)
+        deadline = time.monotonic() + timeout
+        remaining = timeout
+        for key in keys:
+            samples = self._session.get_liveliness(key, timeout=remaining)
+            if any(sample.key == key and sample.kind == "put" for sample in samples):
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+        return False
 
     def _mailbox_event(self, sample: TransportSample) -> None:
         self._update("mailbox", sample)
@@ -153,7 +168,14 @@ class LivelinessDirectory:
     def _update(self, kind: str, sample: TransportSample) -> None:
         observed_at_ms = time.time_ns() // 1_000_000
         generation = self._authority.projection().generation
-        identity = self._keys.decode_identity(sample.key.rsplit("/", 1)[-1])
+        identity = self._keys.announced_identity(sample.key.rsplit("/", 1)[-1])
+        if identity is None:
+            with self._invalid_name_guard:
+                if self._invalid_name_warned:
+                    return
+                self._invalid_name_warned = True
+            logger.warning("ignore invalid device names in presence")
+            return
         transport_projection = None
         if sample.generation is not None and self._session_generation is not None:
             transport_projection = self._session_generation()

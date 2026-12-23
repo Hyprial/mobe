@@ -17,6 +17,7 @@ from mobe.core.app.application.messaging.delivery.sends import _require_delivera
 from mobe.core.app.identity.impl.alias_resolver import AliasKind, AliasStatus, AliasValidationError
 from mobe.kernel import DaemonRequestError, ipc_errors, validate_method_example_set
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
+from tests.support.application_port import stub_message_port
 
 
 def _module():
@@ -93,7 +94,7 @@ def test_binding_preserves_handler_authority_for_legacy_params() -> None:
         "deliveries": [{"target": "agent:alice:node:worker", "messageId": "message-1",
                         "accepted": True, "queued": False}],
     }
-    app = SimpleNamespace(_ipc_message_send=lambda method, params, _trusted_message_origin=None:
+    app = stub_message_port(submit_message=lambda method, params, _trusted_message_origin=None:
                           calls.append((method, params, _trusted_message_origin)) or result)
     request = _request()
     assert registry.invoke(app, "message.send", request, trusted_message_origin="operator") == result
@@ -115,8 +116,8 @@ def test_unknown_top_level_ipc_field_reaches_the_send_handler() -> None:
             "accepted": True, "queued": False,
         }],
     }
-    app = SimpleNamespace(
-        _ipc_message_send=lambda _method, raw, _trusted_message_origin=None:
+    app = stub_message_port(
+        submit_message=lambda _method, raw, _trusted_message_origin=None:
         calls.append(raw) or result
     )
     params = {**_request(), "legacyExtension": {"kept": True}}
@@ -145,7 +146,7 @@ def test_real_early_handler_errors_keep_legacy_order_and_data() -> None:
         _queue_agent_activity=lambda *args: None,
         agents=None,
     )
-    app._ipc_message_send = MethodType(_MessageSendMixin._ipc_message_send, app)
+    app.submit_message = MethodType(_MessageSendMixin.submit_message, app)
     for params, code, reason in (
         ({"summary": 123}, ipc_errors.SUMMARY_REQUIRED, "not_string"),
         ({"to": "bad"}, ipc_errors.SUMMARY_REQUIRED, "missing"),
@@ -153,7 +154,7 @@ def test_real_early_handler_errors_keep_legacy_order_and_data() -> None:
         ({"summary": "valid", "to": "bad"}, ipc_errors.INVALID_ARGUMENT, None),
     ):
         with pytest.raises(DaemonRequestError) as original:
-            app._ipc_message_send("message.send", params)
+            app.submit_message("message.send", params)
         assert original.value.code == code
         if reason is not None:
             assert original.value.data["reason"] == reason
@@ -171,10 +172,10 @@ def test_authentication_error_precedes_missing_summary_for_legacy_ipc() -> None:
     app._authenticated_message_caller = MethodType(
         _VisibilityMixin._authenticated_message_caller, app,
     )
-    app._ipc_message_send = MethodType(_MessageSendMixin._ipc_message_send, app)
+    app.submit_message = MethodType(_MessageSendMixin.submit_message, app)
     for params in ({}, {"actor": 123}, {"actor": ""}):
         with pytest.raises(DaemonRequestError) as original:
-            app._ipc_message_send("message.send", params)
+            app.submit_message("message.send", params)
         with pytest.raises(DaemonRequestError) as registered:
             registry.invoke(app, "message.send", params)
         assert registered.value.code == original.value.code == ipc_errors.INVALID_ARGUMENT
@@ -185,7 +186,7 @@ def test_real_target_helper_error_keeps_target_data() -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
     def refuse(method, params, _trusted_message_origin=None):
         _require_deliverable_send_target(params["to"][0])
-    app = SimpleNamespace(_ipc_message_send=refuse)
+    app = stub_message_port(submit_message=refuse)
     with pytest.raises(DaemonRequestError) as original:
         _require_deliverable_send_target("host:alice:node")
     with pytest.raises(DaemonRequestError) as registered:
@@ -203,7 +204,7 @@ def test_alias_ambiguity_keeps_legacy_alias_data() -> None:
     def refuse(method, params, _trusted_message_origin=None):
         raise DaemonRequestError(alias.code, str(alias), alias.data)
     with pytest.raises(DaemonRequestError) as registered:
-        registry.invoke(SimpleNamespace(_ipc_message_send=refuse), "message.send", _request())
+        registry.invoke(stub_message_port(submit_message=refuse), "message.send", _request())
     assert registered.value.code == ipc_errors.AMBIGUOUS_TARGET
     assert registered.value.data == alias.data
 
@@ -214,7 +215,7 @@ def test_real_authentication_refusal_keeps_claimed_identity_data() -> None:
     def refuse(method, params, _trusted_message_origin=None):
         raise _VisibilityMixin._sender_not_authenticated(claimed)
     with pytest.raises(DaemonRequestError) as registered:
-        registry.invoke(SimpleNamespace(_ipc_message_send=refuse), "message.send", _request())
+        registry.invoke(stub_message_port(submit_message=refuse), "message.send", _request())
     assert registered.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
     assert registered.value.data == {"claimedIdentity": claimed}
 
@@ -228,7 +229,7 @@ def test_dispatch_diagnostic_overload_keeps_transient_error_code() -> None:
     def refuse(method, params, _trusted_message_origin=None):
         raise ipc_errors.DaemonUnavailableError("dispatch diagnostic authority is overloaded")
     with pytest.raises(DaemonRequestError) as registered:
-        registry.invoke(SimpleNamespace(_ipc_message_send=refuse), "message.send", _request())
+        registry.invoke(stub_message_port(submit_message=refuse), "message.send", _request())
     assert registered.value.code == ipc_errors.DAEMON_UNAVAILABLE
 
 
@@ -249,7 +250,7 @@ def _agent_push_app(user_delivery) -> SimpleNamespace:
         _local_delivery=None,
         _thread_bind=lambda *args, **kwargs: None,
     )
-    app._ipc_message_send = MethodType(_MessageSendMixin._ipc_message_send, app)
+    app.submit_message = MethodType(_MessageSendMixin.submit_message, app)
     return app
 
 
@@ -420,7 +421,7 @@ def test_a_refused_route_target_keeps_its_target_data_through_the_registry() -> 
 
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(
-            SimpleNamespace(_ipc_message_send=refuse), "message.send",
+            stub_message_port(submit_message=refuse), "message.send",
             {**_request(), "to": ["route:feishu:group"]},
         )
     assert registered.value.code == ipc_errors.UNSUPPORTED_TARGET
@@ -459,7 +460,7 @@ def test_user_delivery_refusal_is_declared_with_receipt_identity(code: str) -> N
         )
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(
-            SimpleNamespace(_ipc_message_send=overloaded), "message.send",
+            stub_message_port(submit_message=overloaded), "message.send",
             {**_request(), "to": ["user:alice"]},
         )
     assert registered.value.code == code
@@ -515,8 +516,8 @@ def test_c1_key_lookup_binding_preserves_authenticated_handler() -> None:
     module = _module()
     registry = MethodRegistry.from_bindings(module.MESSAGE_SEND_KEY_LOOKUP_BINDINGS)
     calls = []
-    app = SimpleNamespace(
-        _ipc_message_send_key_lookup=lambda method, params, _trusted_message_origin=None:
+    app = stub_message_port(
+        lookup_message_by_key=lambda method, params, _trusted_message_origin=None:
         calls.append((method, params, _trusted_message_origin)) or
         {"status": "unknown", "reason": "not-found"},
     )

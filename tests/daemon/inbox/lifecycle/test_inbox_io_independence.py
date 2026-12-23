@@ -11,7 +11,7 @@ from mobe.core.domain.messaging.inbox.actor import (
 )
 
 
-def test_blocked_recipient_preserves_its_fifo_without_blocking_another():
+def test_blocked_recipient_preserves_its_fifo_without_blocking_another(actor_host):
     entered, release, second = threading.Event(), threading.Event(), threading.Event()
     calls, completions = [], []
 
@@ -32,6 +32,7 @@ def test_blocked_recipient_preserves_its_fifo_without_blocking_another():
         SimpleNamespace(is_online=lambda recipient: True, deliver=deliver),
         complete,
         lambda *args: False,
+        actor_host=actor_host,
         capacity=3,
     )
 

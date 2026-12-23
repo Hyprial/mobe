@@ -15,7 +15,8 @@
 #   not named by a UUID) closes what the constructor already opened.
 # - Close (D1 report §11, design §9 R15): fence admissions, drain the
 #   lifecycle, checkouts and directory ingress as before, publish the empty
-#   announce with ``"protocol": 3``, drain the publication queues, close every
+#   announce with ``"protocol": 3``, retire the node's query handlers and wait
+#   for the requests in progress, drain the publication queues, close every
 #   ``SpaceSync`` (after which no host call happens), then the facade's
 #   effects (which close the stores), the blob authority and the actor host.
 # - F1 (design, node gate ruling): the optional ``device_owner_hint`` is the
@@ -37,7 +38,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import json
 from pathlib import Path
 import threading
 from threading import Lock, RLock
@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any
 from mobe.kernel import ActorCell, EffectRequest, ipc_errors, release_off_turn
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.runtime.ports import PathRules, SpaceAdmissionSnapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
@@ -55,8 +55,11 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle imp
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge import RuntimeSpacePurge
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.reclaims import RuntimeBlobReclaims
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
     OrgFsActorHostCustody,
     _DirectoryEffectBatch,
@@ -70,6 +73,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout_autho
 from mobe.core.edge.adapters.storage.replicated_spaces.state import FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
 from mobe.core.edge.adapters.transport.transport import KeySpace, Registration
 from mobe.core.runtime.ports import ControlledTransportSession
 
@@ -84,10 +88,13 @@ class OrgFsRuntime(
     StateLifecycle,
     StateContent,
     RuntimeDirectory,
+    RuntimeBinding,
+    RuntimeNodeQueries,
     RuntimeLifecycle,
     RuntimeCheckout,
     RuntimeSpacePurge,
     RuntimeMemberDeparture,
+    RuntimeBlobReclaims,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -107,6 +114,8 @@ class OrgFsRuntime(
         actor_host_factory: Callable[[], Any] | None = None,
         device_owner_hint: Callable[[str], str | None] | None = None,
         on_remote_document: Callable[[str], None] | None = None,
+        scheduler: WindowTimer | None = None,
+        path_rules: PathRules | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.node_id = node_id
@@ -137,9 +146,15 @@ class OrgFsRuntime(
             actor_host=self._actor_hosts.host,
             logger=logger,
             on_remote_document=on_remote_document,
+            path_rules=path_rules,
         )
         self.facade.mesh = self
+        self.facade.space_room = self
+        self.facade._before_space_load = self._check_space_load
+        self.facade._unbind_failed_load = self.stores.detach
         self._resource_lock = RLock()
+        self._init_binding(scheduler)
+        self._init_node_queries()
         self._closing = False
         self._closed = False
         self._closed_event = threading.Event()
@@ -196,8 +211,13 @@ class OrgFsRuntime(
         self._directory_capacity = self._directory_mailbox_capacity()
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
         self._member_departure_lock = Lock()
-        self._resume_space_purges()
-        self._resume_member_departures()
+        self._blob_reclaim_lock = Lock()
+        self._blob_reclaim_cursor = ""
+        self._blob_reclaim_page = None
+        completed_purges = self._resume_space_purges()
+        self._resume_member_departures(completed_purges)
+        self._retry_blob_reclaims()
+        self.facade._on_space_ready = self._retry_blob_reclaims
 
     def admission_description(self, space_id: str, requester: str) -> bytes:
         """Read committed data for a requester authenticated by the control transport."""
@@ -227,10 +247,20 @@ class OrgFsRuntime(
         self._closed = True
 
     def _open_store(self, space_id: str, create: bool) -> FileStateStore:
+        if create:
+            self.facade._raise_space_refusal(space_id)
         store = FileStateStore.open(
             self._spaces_root / space_id, create=create, logger=self.logger
         )
         return self.stores.record(space_id, store)
+
+    def _check_space_load(self, space_id: str) -> None:
+        self._require_space_id(space_id)
+        try:
+            self._join_marker(space_id).lstat()
+        except FileNotFoundError:
+            return
+        raise _join_incomplete(space_id, "the space has an unfinished join")
 
     def _discard_space_directory(self, space_id: str) -> None:
         """Remove an unconfirmed space directory through the purge fence (§9 R6)."""
@@ -265,6 +295,9 @@ class OrgFsRuntime(
                     f"unexpected directory under {self._spaces_root}: {entry.path}; "
                     "space directories must be UUIDs",
                 )
+            if entry.verdict == "unavailable":
+                self._refuse_space_io(space_id, entry.reason or "space directory cannot be read")
+                continue
             if entry.verdict == "discard":
                 self._discard_unfinished(space_id, entry.reason or "uninitialized")
                 continue
@@ -283,10 +316,24 @@ class OrgFsRuntime(
                     spaceId=space_id,
                     reason=exc.details.get("reason"),
                 )
+            except OSError as exc:
+                self._refuse_space_io(space_id, str(exc))
             except OrgFsError as exc:
-                if exc.code != "unknown-space":
+                reason = exc.details.get("reason")
+                if exc.code == "unavailable" and reason in (
+                    "undecodable-update", "invalid-admission-record", "join-incomplete",
+                ):
+                    self._refuse_space_io(space_id, exc.message, reason=reason)
+                elif exc.code == "unknown-space":
+                    self._discard_unfinished(space_id, "meta-without-space-root")
+                else:
                     raise
-                self._discard_unfinished(space_id, "meta-without-space-root")
+
+    def _refuse_space_io(self, space_id: str, detail: str, *, reason: str | None = None) -> None:
+        reasons = {"reason": reason} if reason is not None else {}
+        message = "space storage could not be opened during startup" if reason is None else detail
+        self.facade.refuse_space(space_id, "unavailable", {"spaceId": space_id, "message": message, **reasons})
+        self._log("warn", "orgfs.space.unavailable", spaceId=space_id, detail=detail, **reasons)
 
     def _discard_unfinished(self, space_id: str, reason: str) -> None:
         self._discard_space_directory(space_id)
@@ -325,12 +372,16 @@ class OrgFsRuntime(
                 raise TimeoutError("orgfs checkout I/O did not drain")
         with self._checkout_lock:
             self._checkouts.clear()
+        if not self._announce_window.close_window(CLOSE_TIMEOUT_SECONDS):
+            raise TimeoutError("orgfs announce did not drain")
         self._withdraw_announcement()
         for name in ("_announce_registration", "_liveliness_registration"):
             registration = getattr(self, name)
             if registration is not None:
                 registration.close()
                 setattr(self, name, None)
+        if not self._node_queries.close(CLOSE_TIMEOUT_SECONDS):
+            raise TimeoutError("orgfs queries did not drain")
         if not self._close_directory_ingress(timeout=CLOSE_TIMEOUT_SECONDS):
             raise TimeoutError("orgfs directory effects did not drain")
         with self._resource_lock:
@@ -364,18 +415,10 @@ class OrgFsRuntime(
     def _withdraw_announcement(self) -> None:
         if self._session is None:
             return
-        payload = {
-            "schemaVersion": 1,
-            "type": "orgfs-announce",
-            "protocol": 3,
-            "node": self.node_id,
-            "durable": True,
-            "spaces": [],
-        }
         try:
             self._session.put(
                 KeySpace().orgfs_announce(self.node_id),
-                json.dumps(payload, separators=(",", ":")).encode(),
+                announce_payload(self.node_id, ()),
             )
         except Exception:
             pass

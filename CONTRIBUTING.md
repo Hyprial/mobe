@@ -137,9 +137,10 @@ GitHub 原生关闭关键字仍可能生效。不批量迁移旧议题。
    `Contract-Impact: <为什么这次放行是安全的>`。`contributing-rules` 按 PR 自身增量逐字判定
    （scripts/verify/check_contract_impact.py），不满足即红。
 5. <a id="changelog"></a>面向用户的改动（使用 CLI、GUI、桌面或手机应用、安装与升级时能察觉的变化）在
-   [CHANGELOG.md](CHANGELOG.md) 的 `## [Next]` 下按 Added / Changed / Fixed / Removed 加一行：写给用户看，
+   `docs/changelog/next/` 下加一个片段文件 `<名称>.<added|changed|fixed|removed>.md`，写法见
+   [说明](docs/changelog/README.md)，不直接改 CHANGELOG.md：写给用户看，
    末尾带 PR 号，如 `（#1459）`。不面向用户的改动不写；改了产品路径但不需要时在正文写
-   `Changelog: not-needed: <理由>`。`contributing-rules` 只提醒，不阻断；发版时 `[Next]` 改为版本节。
+   `Changelog: not-needed: <理由>`。`contributing-rules` 只提醒，不阻断；发版时汇总成版本节。
 6. 实现设计或调查文档描述的行为时，在同一 PR 更新该文档的状态行，规则见 [docs/README.md](docs/README.md#status-line)。
 7. 进 `dev` 的 PR 在 `gate` 对最新 head 为 success 后，由负责人（或经其授权的协调者）发 ready 评论，再由合并值守
    合入；作者不合自己的 PR。只有签名、凭据和发布相关的 workflow 改动须负责人本人合入。

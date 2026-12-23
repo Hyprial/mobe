@@ -79,6 +79,7 @@ GOLDEN_ARGUMENTS = {
     "actor_liveliness": ("a.safe",),
     "mailbox_liveliness": ("n.safe",),
     "mailbox_liveliness_all": (),
+    "mailbox_liveliness_keys": ("n safe",),
     "daemon_liveliness": ("n.safe", "g.safe"),
     "daemon_liveliness_for_node": ("n.safe",),
     "user_delivery": ("u.safe", "m.safe"),
@@ -97,12 +98,13 @@ GOLDEN_ARGUMENTS = {
     "orgfs_blob_any": (),
     "orgfs_announce": ("n.safe",),
     "orgfs3_sync": ("s.safe", "n.safe"),
+    "orgfs3_sync_any": ("n.safe",),
     "orgfs3_update": ("s.safe",),
     "message_status_root": ("a.safe",),
     "message_status": ("a.safe", "m.safe"),
     "message_status_any": (),
 }
-SAFE_ONLY_BUILDERS = frozenset({"orgfs_blob", "orgfs3_sync", "orgfs3_update", "orgfs_announce"})
+SAFE_ONLY_BUILDERS = frozenset({"orgfs_blob", "orgfs3_sync", "orgfs3_sync_any", "orgfs3_update", "orgfs_announce"})
 
 
 def _load_module(path: Path, name: str):
@@ -125,7 +127,7 @@ def keyspace_builder_names(root: Path) -> list[str]:
     return sorted(
         name
         for name, _value in inspect.getmembers(module.KeySpace, inspect.isfunction)
-        if not name.startswith("_") and name not in {"encode_identity", "decode_identity"}
+        if not name.startswith("_") and name not in {"encode_identity", "decode_identity", "announced_identity"}
     )
 
 
@@ -269,7 +271,7 @@ def _operation_cases(root: Path) -> list[OperationCase]:
     keyspace("orgfs-announce", "put", "orgfs_announce", "n.safe")
     keyspace("orgfs-announce", "subscribe", "orgfs_announce", "n.safe")
     keyspace("orgfs3-sync", "query", "orgfs3_sync", "s.safe", "n.safe")
-    keyspace("orgfs3-sync", "declare_query_handler", "orgfs3_sync", "s.safe", "n.safe")
+    keyspace("orgfs3-sync", "declare_query_handler", "orgfs3_sync_any", "n.safe")
     keyspace("orgfs3-update", "put", "orgfs3_update", "s.safe")
     keyspace("orgfs3-update", "subscribe", "orgfs3_update", "s.safe")
     keyspace("msg-status", "get", "message_status_root", "a.safe")
@@ -392,11 +394,9 @@ def golden_rows(root: Path = ROOT) -> list[dict]:
             for actual in (arguments, unsafe):
                 if actual is None:
                     continue
-                rows.append({
-                    "builder": builder,
-                    "arguments": list(actual),
-                    "key": getattr(keys, builder)(*actual),
-                })
+                built = getattr(keys, builder)(*actual)
+                for key in (built,) if isinstance(built, str) else built:
+                    rows.append({"builder": builder, "arguments": list(actual), "key": key})
     return sorted(rows, key=lambda row: (row["builder"], row["arguments"], row["key"]))
 
 

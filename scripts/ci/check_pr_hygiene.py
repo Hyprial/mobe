@@ -705,6 +705,35 @@ def identity_errors(
     return [f"submitted-by: {reason}. {fix}"], []
 
 
+def dependabot_body_exempt(pr: object, files: object, repo: str) -> bool:
+    """Recognize only a same-repository Dependabot PR with a complete dependency-only diff."""
+    if not repo or not isinstance(pr, dict) or not isinstance(files, list):
+        return False
+    count = pr.get("changed_files")
+    if type(count) is not int or not files or len(files) != count:
+        return False
+    author = pr.get("user")
+    if not isinstance(author, dict) or author.get("login") != "dependabot[bot]" or author.get("type") != "Bot":
+        return False
+    for endpoint in (pr.get("head"), pr.get("base")):
+        origin = endpoint.get("repo") if isinstance(endpoint, dict) else None
+        if not isinstance(origin, dict) or origin.get("full_name") != repo:
+            return False
+    allowed = ("uv.lock", "pyproject.toml")
+    seen = set()
+    for row in files:
+        if not isinstance(row, dict):
+            return False
+        filename = row.get("filename")
+        if filename not in allowed or filename in seen:
+            return False
+        if "previous_filename" in row or row.get("status") in ("renamed", "copied"):
+            if row.get("previous_filename") not in allowed:
+                return False
+        seen.add(filename)
+    return True
+
+
 def source_branch_errors(base_ref: str, head_ref: str) -> list[str]:
     """Retain old workflow compatibility after release-first admission retires."""
 
@@ -762,6 +791,8 @@ def main(argv: list[str] | None = None) -> int:
     identity.add_argument("--config", type=Path, default=IDENTITY_CONFIG)
     identity.add_argument("--pr-number", default=None)
     identity.add_argument("--created-at", default=None)
+    identity.add_argument("--pr-file", type=Path)
+    identity.add_argument("--files-file", type=Path)
     section = sub.add_parser("architecture-section")
     section.add_argument("--body-file", type=Path, required=True)
     section.add_argument("--files-file", type=Path, required=True)
@@ -785,6 +816,12 @@ def main(argv: list[str] | None = None) -> int:
             files = json.loads(args.files_file.read_text(encoding="utf-8"))
             return _print(architecture_section_errors(args.body_file.read_text(encoding="utf-8"), files), [])
         if args.rule == "submitted-by":
+            if args.pr_file and args.files_file:
+                pr = json.loads(args.pr_file.read_text(encoding="utf-8"))
+                files = json.loads(args.files_file.read_text(encoding="utf-8"))
+                if dependabot_body_exempt(pr, files, os.environ.get("GITHUB_REPOSITORY", "")):
+                    print("submitted-by: trusted dependency-only Dependabot PR")
+                    return 0
             errors, warnings = identity_errors(
                 args.body_file.read_text(encoding="utf-8"),
                 args.config,

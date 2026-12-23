@@ -465,7 +465,7 @@ class FacadeContent:
         self, space_id: str, glob: str, callback: Callable[[ChangeEvent], None]
     ) -> _Watch:
         watcher = _Watch(glob, callback)
-        self._space(space_id).watches.append(watcher)
+        self._readable_space(space_id).watches.append(watcher)
         with self._lock:
             self._watchers[watcher.watch_id] = watcher
         return watcher

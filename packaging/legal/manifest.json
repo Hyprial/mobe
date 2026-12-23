@@ -1435,7 +1435,7 @@
       "name": "cookie",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
-      "version": "0.18.2"
+      "version": "0.18.4"
     },
     {
       "artifacts": [
@@ -15596,9 +15596,9 @@
   ],
   "inputs": {
     "clients/native/Cargo.lock": "ee9df2289841b15fdfb4c0ee4d46680f37dc99d1b24b25adda4d63c53bd01f50",
-    "clients/native/src-tauri/Cargo.lock": "e093097c324b88e0f9025ddbb1742d658e47b2903f66b5a300e45b15819a4afb",
+    "clients/native/src-tauri/Cargo.lock": "5bee1d7c2d8767039d1851e962487c823d75f58555b612a9ffb905e03284ffa2",
     "crates/Cargo.lock": "8b559d8c1c89ee62cd03560fd329b3d0dc2379012144c4363235cb6c20d57c4f",
-    "gui/package-lock.json": "8453abd00ce57f54e9290e55de243f6991443095a9a6d49d1dc04b0247cb1734",
+    "gui/package-lock.json": "2bff009c540623db856768b42db205b6a5b850c5284c1d3277f6d3b42a05510a",
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",
     "packaging/legal/overrides.json": "c4f0a555fe9d600c0e4221ed226bbf9d68518a0849ec2f145275e51ff10a952b",
     "packaging/legal/vendored.json": "e32e55fd2f7cdf80d2737b204e2469de8c4837a3e1c3ff5fb65427e97f9d9d70",

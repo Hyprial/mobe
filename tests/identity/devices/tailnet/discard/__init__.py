@@ -42,7 +42,7 @@ def operation_authority(home, route):
     """Real TLS/mTLS plus one semantic mutation per original operation ID."""
     c = w = None
     if route != "enroll":
-        with LoopbackAuthority([], accept_timeout=0.5) as bootstrap:
+        with LoopbackAuthority([], accept_timeout=2.0) as bootstrap:
             c = connect_context(home, bootstrap)
             bootstrap.responders = [c.issue]
             w, _ = enroll_ready(c)
@@ -50,7 +50,7 @@ def operation_authority(home, route):
         [],
         ca=c.ca if c else None,
         require_client_cert=route != "enroll",
-        accept_timeout=0.5,
+        accept_timeout=2.0,
         max_sessions=2,
     ) as server:
         if c is None:

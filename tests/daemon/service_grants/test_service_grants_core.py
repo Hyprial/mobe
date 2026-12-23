@@ -36,8 +36,8 @@ from mobe.core.domain.cells.service_grants import (
     is_grant_effective,
     load_org_service_grants,
 )
+from mobe.kernel import DaemonRequestError, ipc_errors, MachineIdentity, write_private_file_atomic
 from mobe.identity import DirectoryDevice, EncryptionKey, SealedEnvelope
-from mobe.kernel import DaemonRequestError, ipc_errors, write_private_file_atomic
 from tests.daemon.service_grants.binding import bound_grantor, pin_account
 
 SYNTHETIC_SECRET = "SYNTHETIC-SERVICE-GRANT-TEST-KEY-9876543210"
@@ -92,7 +92,7 @@ def _make_key_store(state_dir: Path, *, sub: str, device_uid: str) -> Any:
         kind="user",
         subject=sub,
         device_uid=device_uid,
-        fingerprint=f"fp-{device_uid}",
+        identity=MachineIdentity("known", "test", f"fp-{device_uid}"),
     )
 
 

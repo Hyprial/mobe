@@ -948,10 +948,10 @@ func TestExistingMemberWithdrawalOrdering(t *testing.T) {
 				t.Fatalf("withdrawal of wrong generation: %v", err)
 			}
 			receipt(lost, "withdraw-first", false)
-			if got := finishProof(t, conn, req, challenge); got.Code != "INVITE_INVALID" {
+			if got := finishProof(t, conn, req, challenge); got.Code != "INVITE_WITHDRAWN" {
 				t.Fatalf("in-flight redemption after withdrawal: %+v", got)
 			}
-			if got := sendControlRedeem(t, m, b, peer, lost); got.Code != "INVITE_INVALID" {
+			if got := sendControlRedeem(t, m, b, peer, lost); got.Code != "INVITE_WITHDRAWN" {
 				t.Fatalf("redemption replay after withdrawal: %+v", got)
 			}
 			m.mu.Lock()

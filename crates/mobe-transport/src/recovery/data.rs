@@ -4,7 +4,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::close::SESSION_CLOSE_BUDGET;
 use super::{
     ensure_accepting, lock_poison, short_error, validate_rebuild, Declaration, Inner,
     ReplayDeclaration, SessionOwner,
@@ -219,13 +218,7 @@ impl SessionOwner {
                 return;
             }
         };
-        let inner = lock_poison(&self.shared.inner);
-        if validate_rebuild(&inner, generation).is_err() {
-            drop(inner);
-            let _ = factory.close(session, Some(SESSION_CLOSE_BUDGET));
-            return;
-        }
-        self.finish_install(inner, session, TransportEvent::SessionReopened);
+        let _ = self.install_session(session, config, TransportEvent::SessionReopened, generation);
     }
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {

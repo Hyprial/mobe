@@ -385,7 +385,9 @@ def test_a_rebuild_hook_that_raises_fails_the_rebuild_and_raises_to_the_caller(l
     nothing afterwards; and ``session_health`` still reports an open session
     that is not rebuilding, so the failure is visible only through the error.
     The test asserts that behaviour: it records what the daemon sees when one
-    of its rebuild hooks is broken.
+    of its rebuild hooks is broken. The hook runs more than once: the reopen
+    wakes recovery (#1934), which tries again at once and then backs off, so
+    the number of calls at any moment is a matter of timing.
     """
 
     owner, peer = linked.owner, linked.peer
@@ -404,7 +406,7 @@ def test_a_rebuild_hook_that_raises_fails_the_rebuild_and_raises_to_the_caller(l
     with pytest.raises(ValueError, match="hook failure"):
         peer.reconfigure_connect((linked.endpoint,))
 
-    assert calls == ["rebuild"]
+    assert calls
     assert still_receives(owner, seen, keys, actor, probes=20) is None, (
         "the registration still works after a failed rebuild"
     )
@@ -736,3 +738,39 @@ def test_a_dead_native_session_fails_closed_for_data_and_declarations(
     assert projection.registrations == 0
     assert projection.pending == 0
     listener.close()
+
+
+def test_the_authority_is_woken_by_a_reopen_of_the_native_session(listener) -> None:
+    """The wake-up of #1934: without the hook, recovery waits for its timer.
+
+    The authority looks the hook up with ``getattr`` and goes on without it,
+    so a transport that lacks it fails nowhere else.
+    """
+
+    assert listener._native_rebuild_unhook is not None
+
+
+def test_the_native_reopen_hook_runs_after_the_new_session_is_installed(listener) -> None:
+    """The generation shows it: recovery declares again on what it finds then.
+
+    The state is not asserted. The Python transport still reports
+    ``rebuilding`` here, because it runs the hook before its replay.
+    """
+
+    native = listener._native
+    keys = KeySpace()
+    generations: list[int] = []
+
+    def record() -> None:
+        generations.append(native.session_health()["generation"])
+
+    before = native.session_health()["generation"]
+    remove = native.on_rebuild(record)
+    listener.reconfigure_connect((free_endpoint(),))
+    assert wait_until(lambda: bool(generations)), "the hook did not run after the reopen"
+    assert generations == [before + 1]
+
+    getattr(remove, "close", remove)()
+    listener.reconfigure_connect((free_endpoint(),))
+    listener.put(keys.inbox(unique_actor("actor"), "after"), b"")
+    assert len(generations) == 1, "the hook ran after it was removed"

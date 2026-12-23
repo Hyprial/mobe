@@ -14,7 +14,7 @@ Decision notes (feed/recap #746 §4 & §5, 2026-12-13):
   remaining nine query and interaction methods (``list``, ``get``, ``like.set``,
   ``save.set``, ``read``, ``related.list``, ``status``, ``replies.list``,
   ``ref.resolve``) are bound to ``mobe.core.app.application.messaging.feed``
-  via ``app._ipc_feed_request``. The old post-based methods have been removed.
+  via ``FeedPort.dispatch_feed_request``. The old post-based methods have been removed.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ....ports import FeedPort
 from ...conversations import _HTTP, _IDENTITY, CALLER_ERRORS
 from ...conversations.blocks import (
     BLOCK_NOT_FOUND_ERROR,
@@ -44,10 +45,15 @@ from ...daemon.declared import (
     STRING,
     UNAVAILABLE_ERROR,
     domain_error,
+    outcome_unknown_error,
     nullable,
     obj,
     page,
     text,
+)
+
+FEED_OUTCOME_UNKNOWN_ERROR = outcome_unknown_error(
+    "the feed write may or may not be saved; read the block state before writing again"
 )
 
 OWNER = "daemon.feed"
@@ -138,7 +144,7 @@ def _live_spec(
         owner=OWNER,
         params_schema=params,
         result_schema=result,
-        errors=(*_COMMON, *errors),
+        errors=(*_COMMON, *errors, *((FEED_OUTCOME_UNKNOWN_ERROR,) if mutates else ())),
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
@@ -183,6 +189,7 @@ PUBLISH_SPEC = MethodSpec(
         BLOCK_NOT_FOUND_ERROR,
         NOT_AUTHORIZED,
         BLOCK_NOT_PUBLISHABLE_ERROR,
+        FEED_OUTCOME_UNKNOWN_ERROR,
         UNAVAILABLE_ERROR,
     ),
     mode="unary",
@@ -271,18 +278,18 @@ REF_RESOLVE_SPEC = _live_spec(
 
 
 def feed_blocks_publish(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: FeedPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> dict[str, Any]:
-    return app._ipc_feed_blocks_publish(
+    return app.publish_feed_block(
         dict(params), _trusted_message_origin=trusted_message_origin
     )
 
 
 def _feed_handler(method: str):
     def handle(
-        app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+        app: FeedPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
     ) -> dict[str, Any]:
-        return app._ipc_feed_request(
+        return app.dispatch_feed_request(
             method, dict(params), _trusted_message_origin=trusted_message_origin,
         )
 

@@ -10,9 +10,13 @@ Decision record (S6 slice A3, 2026-12-22):
   and remain unchanged.
 """
 
+from contextlib import ExitStack
 from dataclasses import replace
+from queue import Queue
+import threading
 import time
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -21,6 +25,7 @@ from mobe.core.domain.messaging.inbox import (
     ZenohDeliveryTransport, ZenohInboxEndpoint,
 )
 from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
+from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.kernel import canonical_agent_uri, canonical_user_uri, reply_message_id
 from tests.daemon.transport.inbox.test_zenoh_inbox_integration import (
     _Presence, _RecordingSession, _actor_owned_sender,
@@ -67,55 +72,121 @@ def answer():
     )
 
 
-@pytest.mark.parametrize(
-    ("left_impl", "right_impl"),
-    [
-        ("python", "python"),
-        ("rust", "rust"),
-        ("python", "rust"),
-        ("rust", "python"),
-    ],
+class _ReadinessEndpoint(ZenohInboxEndpoint):
+    """Check the actual subscription and receipt route with a disposable key."""
+
+    def __init__(self, session, service, actor, *, receipt_sender, **kwargs):
+        probe_id = f"readiness-{uuid4().hex}"
+        keys = KeySpace()
+        self._probe_inbox = keys.inbox(actor, probe_id)
+        self._probe_receipt = keys.receipt(receipt_sender, probe_id)
+        self._probe_seen = threading.Event()
+        super().__init__(session, service, actor, **kwargs)
+
+    def _on_inbox(self, sample):
+        if str(sample.key) == self._probe_inbox and sample.payload == b"readiness":
+            self._probe_seen.set()
+            return
+        super()._on_inbox(sample)
+
+    def _receipt(self, selector):
+        if selector == self._probe_receipt:
+            return b"ready" if self._probe_seen.is_set() else None
+        return super()._receipt(selector)
+
+    def wait_for_route_from(self, sender):
+        deadline = time.monotonic() + 10
+        while (remaining := deadline - time.monotonic()) > 0:
+            sender.put(self._probe_inbox, b"readiness")
+            if self._probe_seen.wait(min(0.1, remaining)) and any(
+                sample.payload == b"ready"
+                for sample in sender.get(self._probe_receipt, timeout=min(0.2, remaining))
+            ):
+                return
+            if self._probe_seen.is_set():
+                time.sleep(min(0.01, remaining))
+        pytest.fail(f"inbox and receipt route did not become ready for {self._actor}")
+
+
+@pytest.fixture(
+    params=[("python", "python"), ("rust", "rust"), ("python", "rust"), ("rust", "python")],
     ids=["python-python", "rust-rust", "python-rust", "rust-python"],
 )
-def test_user_return_uses_device_transport_and_committed_receipt(
-    tmp_path, left_impl: str, right_impl: str
-):
+def return_endpoints(request, tmp_path):
+    left_impl, right_impl = request.param
     endpoint = free_endpoint()
-    left = open_transport_session(left_impl, listen=(endpoint,))
-    try:
+    with ExitStack() as cleanup:
+        left = open_transport_session(left_impl, listen=(endpoint,))
+        cleanup.callback(left.close)
         right = open_transport_session(right_impl, connect=(endpoint,))
-    except BaseException:
-        left.close()
-        raise
-    wait_pair_connected(left, right)
-    requester = _actor_owned_sender(
-        tmp_path / "ask.db", ZenohDeliveryTransport(left, _Presence(AGENT), origin_node=HERE),
-    )
-    respondent = InboxService(
-        tmp_path / "answer.db",
-        ZenohDeliveryTransport(right, _Presence(HERE), origin_node=THERE, receipt_timeout=2),
-        node_id=THERE,
-    )
-    agent = ZenohInboxEndpoint(right, respondent, AGENT)
-    user = ZenohInboxEndpoint(left, requester, HERE, bound_uid=lambda: UID)
+        cleanup.callback(right.close)
+        wait_pair_connected(left, right)
+        requester = _actor_owned_sender(
+            tmp_path / "ask.db", ZenohDeliveryTransport(left, _Presence(AGENT), origin_node=HERE),
+        )
+        cleanup.callback(requester.close)
+        respondent = InboxService(
+            tmp_path / "answer.db",
+            ZenohDeliveryTransport(right, _Presence(HERE), origin_node=THERE, receipt_timeout=2),
+            node_id=THERE,
+        )
+        cleanup.callback(respondent.close)
+        agent = _ReadinessEndpoint(right, respondent, AGENT, receipt_sender=ASKER)
+        cleanup.callback(agent.close)
+        user = _ReadinessEndpoint(left, requester, HERE, receipt_sender=AGENT, bound_uid=lambda: UID)
+        cleanup.callback(user.close)
+        agent.wait_for_route_from(left)
+        user.wait_for_route_from(right)
+        yield requester, respondent
+
+
+def test_user_return_uses_device_transport_and_committed_receipt(return_endpoints):
+    requester, respondent = return_endpoints
+    assert not requester.submit(question()).queued
+    original, = respondent.pending_messages(AGENT)
+    assert original.origin_node == HERE
+    reply = replace(answer(), reply_device=original.origin_node, origin_node=None)
+    assert not respondent.submit(reply).queued
+    assert not respondent.outbox_count()
+    received, = requester.pending_messages(ASKER)
+    assert received == replace(reply, reply_device=None, origin_node=THERE)
+    assert not requester.pending_messages(HERE)
+
+
+def test_late_request_commit_is_queued_and_retry_deduplicates(return_endpoints, monkeypatch):
+    requester, respondent = return_endpoints
+    receive = respondent.receive
+    entered = threading.Event()
+    release = threading.Event()
+    deliveries = Queue()
+
+    def receive_after_release(message):
+        entered.set()
+        assert release.wait(15), "test did not release the inbox commit"
+        result = receive(message)
+        deliveries.put(result)
+        return result
+
+    monkeypatch.setattr(respondent, "receive", receive_after_release)
+    original = question()
     try:
-        time.sleep(0.5)
-        assert not requester.submit(question()).queued
-        original, = respondent.pending_messages(AGENT)
-        assert original.origin_node == HERE
-        reply = replace(answer(), reply_device=original.origin_node, origin_node=None)
-        assert not respondent.submit(reply).queued
-        assert not respondent.outbox_count()
-        received, = requester.pending_messages(ASKER)
-        assert received == replace(reply, reply_device=None, origin_node=THERE)
-        assert not requester.pending_messages(HERE)
+        submitted = requester.submit(original)
+        assert submitted.accepted and submitted.queued
+        assert entered.wait(10), "the original did not reach the recipient"
+        assert not respondent.has_received(original.message_id)
+        queued, = requester.outbox_items()
+        assert queued.message == original
     finally:
-        user.close()
-        agent.close()
-        respondent.close()
-        requester.close()
-        right.close()
-        left.close()
+        release.set()
+
+    committed = deliveries.get(timeout=10)
+    assert committed.acknowledged and not committed.duplicate
+    retried, = requester.retry_due(now_ms=queued.next_attempt_ms)
+    assert retried.accepted and not retried.queued
+    assert not requester.outbox_count()
+    duplicate = deliveries.get(timeout=10)
+    assert duplicate.acknowledged and duplicate.duplicate
+    assert respondent.pending_messages(AGENT) == (replace(original, origin_node=HERE),)
 
 
 @pytest.mark.parametrize("impl", IMPLEMENTATIONS)

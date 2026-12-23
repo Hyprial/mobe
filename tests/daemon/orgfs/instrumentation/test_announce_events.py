@@ -4,6 +4,8 @@
 #   held-space re-announce) is ``RuntimeDirectory``'s, which
 #   ``OrgFsRuntime`` composes unchanged, so the switch and the
 #   logger-failure isolation still matter and run on the state runtime.
+# - #1808 O1: the directory sends the announce itself, so the double is the
+#   session and not the sync of one space.
 # - Samples carry ``protocol: 3`` (the state runtime drops other protocols).
 # - ``announce.published`` was logged by the journal mesh's ``announce``;
 #   ``StateSpaceSync.announce`` has no instrumentation, so the expected event
@@ -32,12 +34,12 @@ _ANNOUNCE_EVENTS = {
 }
 
 
-class _Announcer:
+class _Session:
     def __init__(self) -> None:
-        self.calls = 0
+        self.puts: list[str] = []
 
-    def announce(self) -> None:
-        self.calls += 1
+    def put(self, key: str, _payload: bytes) -> None:
+        self.puts.append(key)
 
 
 def _sample(node: str, space_id: str) -> TransportSample:
@@ -84,14 +86,12 @@ def _exercise_announce_events(
         )
         runtime._execute_directory_effect(_DirectoryEffectBatch(tuple(received)))
 
-        announcer = _Announcer()
-        runtime._session = object()  # read-only presence sentinel; no socket is opened
-        runtime._meshes["space-promoted"] = announcer  # type: ignore[assignment]
+        session = _Session()
+        runtime._session = session  # type: ignore[assignment]
         runtime._announce_all()
-        assert announcer.calls == 1
+        assert session.puts == [KeySpace().orgfs_announce("reader-node")]
     finally:
         runtime._session = None
-        runtime._meshes.clear()
         runtime.close()
     return events
 
@@ -127,12 +127,10 @@ def test_announce_instrumentation_logger_failure_cannot_change_observed_flow(
         runtime._execute_directory_effect(_DirectoryEffectBatch(tuple(effects)))
         assert runtime._holder_snapshot("space-promoted") == ("live-node",)
 
-        announcer = _Announcer()
-        runtime._session = object()
-        runtime._meshes["space-promoted"] = announcer  # type: ignore[assignment]
+        session = _Session()
+        runtime._session = session  # type: ignore[assignment]
         runtime._announce_all()
-        assert announcer.calls == 1
+        assert session.puts == [KeySpace().orgfs_announce("reader-node")]
     finally:
         runtime._session = None
-        runtime._meshes.clear()
         runtime.close()

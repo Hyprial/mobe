@@ -297,6 +297,35 @@ def test_join_reconciliation_stops_at_space_deadline(monkeypatch):
     assert waits == [0.5, 0.25]
 
 
+@pytest.mark.parametrize(
+    "elapsed,space_timeout,with_budget", [(104.25, 30.0, True), (0.0, 0.75, True), (0.0, 0.75, False)],
+)
+def test_last_roster_refusal_survives_the_lifecycle_wait_exhausting_the_budget(
+    monkeypatch, elapsed, space_timeout, with_budget,
+):
+    roster_error = OrgFsError("not-a-member", {"reason": "roster-unavailable"})
+    service, calls, waits = _retry_service(monkeypatch, [roster_error], elapsed=elapsed, with_budget=with_budget)
+    service._join_timeout_seconds = space_timeout
+    first_join = service._fs.join
+    sleep = service._sleep
+
+    def join(space, *, timeout=None):
+        if not calls:
+            first_join(space, timeout=timeout)
+        assert timeout == 0.25
+        sleep(timeout)
+        raise OrgFsError("unavailable", {
+            "leg": "join-orgfs", "budgetSeconds": timeout, "message": "OrgFS lifecycle wait timed out",
+        })
+
+    service._fs.join = join
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory")
+    assert caught.value is roster_error
+    assert calls == [("directory", 0.75 if with_budget else None)]
+    assert waits == [0.5, 0.25]
+
+
 @pytest.mark.parametrize("reason", ["supplier-not-member", "not-invited", "unknown-denial"])
 def test_join_reconciliation_preserves_denials(monkeypatch, reason):
     error = OrgFsError("not-a-member", {"reason": reason})

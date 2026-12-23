@@ -43,7 +43,9 @@ from .policy import (
     confirmed_admission,
     exposure_wire_request,
     parse_derp_map,
+    remote_cause,
 )
+from .replies import ReplyDispatcher, ReplyWaiter, UntaggedMode
 from .services import (
     ServiceControlError,
     decode_service_response,
@@ -63,10 +65,10 @@ from .slots.telemetry import (
 
 _DEFAULT_TIMEOUT = 10.0
 _STDERR_TAIL_LINES = 12
-_STALE_SERVICE_REQUEST_CAPACITY = 64
-_STALE_SERVICE_REQUEST_MAX_AGE_SECONDS = 60.0
-_RESPONSE_BUFFER_CAPACITY = 128
-_RESPONSE_BUFFER_MAX_AGE_SECONDS = 60.0
+
+
+class _ProtocolMismatch(ValueError):
+    pass
 
 
 class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, MailboxWireMixin):
@@ -80,7 +82,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         environ: Mapping[str, str] | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
-        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> None:
         if not command:
@@ -107,7 +108,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             raise ValueError("forwarding sidecar up request must name an addressFile")
         self._timeout = timeout
         self._on_exit = on_exit
-        self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = admission_source
         self._dm_roster_source = dm_roster_source
         self._expose_capable = False
         self._mobile_expose_capable = False
@@ -117,15 +117,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._client_key_derivation_capable = False
         self._forwarding_request_ids = False
         self._service_wire_failed = False
-        self._stale_service_requests: dict[str, float] = {}
         self._write_lock = threading.Lock()
         self._service_lock = threading.Lock()
-        self._response_condition = threading.Condition()
-        self._response_buffer: deque[tuple[float, dict[str, Any]]] = deque()
-        self._response_reader = False
-        self._reader_fatal: ForwardingSidecarError | None = None
-        self._active_service_request_id: str | None = None
-        self._dropped_service_responses = 0
+        self._replies = ReplyDispatcher()
         self._service_timeout = SERVICE_CONTROL_TIMEOUT_SECONDS
         # None means the sidecar has not yet reported peer/slot state.
         self.peers_reported: bool | None = None
@@ -136,7 +130,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._closing = False
         self._interrupted = threading.Event()
         self._startup_complete = False
-        self._events: queue.Queue[bytes | None] = queue.Queue()
         self._stderr_tail: deque[str] = deque(maxlen=_STDERR_TAIL_LINES)
         self.child_environment = _child_environment(
             os.environ if environ is None else environ
@@ -150,6 +143,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             env=self.child_environment,
             **no_console_window_kwargs(),
         )
+        startup_waiter = self._register_reply(None, untagged="all")
         self._stdout_thread = threading.Thread(
             target=self._read_stdout, daemon=True, name="forward-sidecar-stdout"
         )
@@ -159,7 +153,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._stdout_thread.start()
         self._stderr_thread.start()
         try:
-            self._start()
+            self._start(startup_waiter)
         except BaseException:
             self._terminate_owned_process()
             raise
@@ -175,7 +169,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         environ: Mapping[str, str],
         *,
         on_exit: Callable[[int], None] | None = None,
-        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> Self:
         try:
@@ -183,7 +176,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             up = json.loads(environ[FORWARDING_UP_ENV])
         except (KeyError, TypeError, ValueError) as error:
             raise ForwardingSidecarError(
-                "forwarding sidecar environment is incomplete or invalid"
+                "forwarding sidecar environment is incomplete or invalid", code="FORWARD_PROTOCOL",
+                cause="invalid-request",
             ) from error
         if (
             not isinstance(command, list)
@@ -191,18 +185,19 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             or not all(isinstance(item, str) and item for item in command)
         ):
             raise ForwardingSidecarError(
-                "forwarding sidecar command must be a non-empty JSON string array"
+                "forwarding sidecar command must be a non-empty JSON string array", code="FORWARD_PROTOCOL",
+                cause="invalid-request",
             )
         if not isinstance(up, dict):
             raise ForwardingSidecarError(
-                "forwarding sidecar up request must be a JSON object"
+                "forwarding sidecar up request must be a JSON object", code="FORWARD_PROTOCOL",
+                cause="invalid-request",
             )
         return cls(
             command,
             up,
             environ=environ,
             on_exit=on_exit,
-            admission_source=admission_source,
             dm_roster_source=dm_roster_source,
         )
 
@@ -218,10 +213,33 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         assert self._process.stdout is not None
         try:
             for line in self._process.stdout:
-                if not self._reply_to_admission_read(line):
-                    self._events.put(line)
+                if self._reply_to_admission_read(line):
+                    continue
+                try:
+                    if len(line) > 1024 * 1024:
+                        raise ValueError("frame exceeds 1 MiB")
+                    event = json.loads(line, object_pairs_hook=unique_object)
+                    if not isinstance(event, dict) or event.get("v") != FORWARD_PROTOCOL_VERSION:
+                        observed = event.get("v") if isinstance(event, dict) else None
+                        raise _ProtocolMismatch(
+                            "forwarding sidecar protocol mismatch: "
+                            f"expected v{FORWARD_PROTOCOL_VERSION}, saw v{observed}"
+                        )
+                except _ProtocolMismatch as error:
+                    self._record_reader_fatal(
+                        str(error), code="SIDECAR_PROTOCOL_MISMATCH", cause="protocol-mismatch"
+                    )
+                except (UnicodeDecodeError, ValueError):
+                    self._record_reader_fatal(
+                        "forwarding sidecar emitted invalid JSON", cause="invalid-reply"
+                    )
+                else:
+                    self._replies.deliver(event)
         finally:
-            self._events.put(None)
+            code = self._process.poll()
+            self._record_reader_fatal(
+                f"forwarding sidecar closed stdout with status {code}", cause="pipe-closed"
+            )
 
     def _drain_stderr(self) -> None:
         # Keep the bounded tail so protocol failures retain sidecar diagnostics.
@@ -247,7 +265,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         # Do not replace the forwarding fault with a diagnostic AttributeError.
         tail = " | ".join(getattr(self, "_stderr_tail", ()))
         return ForwardingSidecarError(
-            message if not tail else f"{message} (sidecar stderr: {tail})"
+            message if not tail else f"{message} (sidecar stderr: {tail})", code="FORWARD_PROTOCOL",
+            cause="invalid-reply",
         )
 
     def _monitor_exit(self) -> None:
@@ -260,7 +279,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
     def _send(self, payload: Mapping[str, object]) -> None:
         if self._process.poll() is not None:
             raise ForwardingSidecarError(
-                f"forwarding sidecar exited with status {self._process.returncode}"
+                f"forwarding sidecar exited with status {self._process.returncode}", code="FORWARD_PROTOCOL",
+                cause="sidecar-exited",
             )
         try:
             assert self._process.stdin is not None
@@ -269,20 +289,31 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             )
             self._process.stdin.flush()
         except (BrokenPipeError, OSError) as error:
-            raise ForwardingSidecarError("forwarding sidecar stdin closed") from error
+            raise ForwardingSidecarError(
+                "forwarding sidecar stdin closed", code="FORWARD_PROTOCOL", cause="pipe-closed"
+            ) from error
 
-    def _record_reader_fatal(self, message: str, *, code='BAD_REQUEST') -> ForwardingSidecarError:
-        with self._response_condition:
-            self._reader_fatal = self._reader_fatal or ForwardingSidecarError(message, code=code)
-            self._response_condition.notify_all()
-            return self._reader_fatal
+    def _register_reply(
+        self, request_id: str | None, *, untagged: UntaggedMode = "none"
+    ) -> ReplyWaiter:
+        return self._replies.register(request_id, untagged=untagged)
 
-    def _next(self, *, deadline: float, startup_stage: str | None = None) -> dict[str, Any]:
+    def _unregister_reply(self, waiter: ReplyWaiter) -> None:
+        self._replies.unregister(waiter)
+
+    def _record_reader_fatal(self, message: str, *, code="BAD_REQUEST", cause: str) -> None:
+        self._replies.fail(ForwardingSidecarError(message, code=code, cause=cause))
+
+    def _next(
+        self,
+        waiter: ReplyWaiter,
+        *,
+        deadline: float,
+        startup_stage: str | None = None,
+    ) -> dict[str, Any]:
         remaining = deadline - time.monotonic()
         try:
-            if remaining <= 0:
-                raise queue.Empty
-            raw = self._events.get(timeout=remaining)
+            result = waiter.mailbox.get(timeout=max(0.0, remaining))
         except queue.Empty as error:
             if startup_stage is not None:
                 raise ForwardingSidecarError(
@@ -290,180 +321,92 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     code="FORWARDING_UNAVAILABLE",
                     details={"startupStage": startup_stage},
                 ) from error
-            raise ForwardingSidecarError("forwarding sidecar response timed out") from error
-        if raw is None:
-            code = self._process.poll()
-            raise self._record_reader_fatal(
-                f"forwarding sidecar closed stdout with status {code}"
-            )
-        try:
-            if len(raw) > 1024 * 1024:
-                raise ValueError("frame exceeds 1 MiB")
-            event = json.loads(raw, object_pairs_hook=unique_object)
-        except (UnicodeDecodeError, ValueError) as error:
-            raise self._record_reader_fatal(
-                "forwarding sidecar emitted invalid JSON"
+            raise ForwardingSidecarError(
+                "forwarding sidecar response timed out", code="FORWARD_PROTOCOL", cause="response-timeout"
             ) from error
-        if not isinstance(event, dict) or event.get("v") != FORWARD_PROTOCOL_VERSION:
-            observed = event.get("v") if isinstance(event, dict) else None
-            raise self._record_reader_fatal(
-                "forwarding sidecar protocol mismatch: "
-                f"expected v{FORWARD_PROTOCOL_VERSION}, saw v{observed}", code='SIDECAR_PROTOCOL_MISMATCH'
-            )
-        return event
+        if isinstance(result, BaseException):
+            if isinstance(result, ForwardingSidecarError):
+                raise ForwardingSidecarError(
+                    str(result), code=result.code, cause=result.cause
+                ) from result
+            raise result
+        assert isinstance(result, dict)
+        return result
 
     @staticmethod
     def _forwarding_error(event: Mapping[str, object]) -> ForwardingSidecarError:
         code = str(event.get("code") or "FORWARD_PROTOCOL")
-        message = str(event.get("message") or "forwarding sidecar error")
-        return ForwardingSidecarError(f"{code}: {message}", code=code)
+        message = f"{code}: {str(event.get('message') or 'forwarding sidecar error')}"
+        return ForwardingSidecarError(message, code=code, cause=remote_cause(code))
 
-    def _ensure_response_state(self) -> None:
-        if not hasattr(self, "_response_condition"):
-            self._response_condition = threading.Condition()
-            self._response_buffer = deque()
-            self._response_reader = False
-            self._reader_fatal = None
-        if not hasattr(self, "_active_service_request_id"):
-            self._active_service_request_id = None
-        if not hasattr(self, "_dropped_service_responses"):
-            self._dropped_service_responses = 0
-
-    def _await_response(
-        self,
-        match: Callable[[Mapping[str, object]], bool],
-        *,
-        deadline: float,
-    ) -> dict[str, Any]:
-        """Demultiplex the shared stream without holding an operation lock."""
-
-        self._ensure_response_state()
-        condition = self._response_condition
-        while True:
-            with condition:
-                fatal = self._reader_fatal
-                if fatal is not None:
-                    raise ForwardingSidecarError(str(fatal), code=fatal.code) from fatal
-                stale = getattr(self, "_stale_service_requests", {})
-                now = time.monotonic()
-                if isinstance(stale, set):
-                    stale = {request_id: now for request_id in stale}
-                    self._stale_service_requests = stale
-                cutoff = now - _STALE_SERVICE_REQUEST_MAX_AGE_SECONDS
-                for request_id, recorded_at in tuple(stale.items()):
-                    if recorded_at < cutoff:
-                        stale.pop(request_id, None)
-                response_cutoff = now - _RESPONSE_BUFFER_MAX_AGE_SECONDS
-                while (
-                    self._response_buffer
-                    and self._response_buffer[0][0] < response_cutoff
-                ):
-                    self._response_buffer.popleft()
-                selected: int | None = None
-                discarded: list[int] = []
-                for index, (_recorded_at, event) in enumerate(self._response_buffer):
-                    request_id = event.get("requestId")
-                    if isinstance(request_id, str) and request_id in stale:
-                        discarded.append(index)
-                    elif (
-                        str(event.get("event", "")).startswith("service-")
-                        and request_id != self._active_service_request_id
-                    ):
-                        discarded.append(index)
-                        self._dropped_service_responses += 1
-                    elif selected is None and match(event):
-                        selected = index
-                for index in reversed(discarded):
-                    request_id = self._response_buffer[index][1].get("requestId")
-                    stale.pop(request_id, None)
-                    del self._response_buffer[index]
-                    if selected is not None and index < selected:
-                        selected -= 1
-                if selected is not None:
-                    event = self._response_buffer[selected][1]
-                    del self._response_buffer[selected]
-                    return event
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ForwardingSidecarError(
-                        "forwarding sidecar response timed out"
-                    )
-                if self._response_reader:
-                    condition.wait(remaining)
-                    continue
-                self._response_reader = True
-            event = None
-            try:
-                event = self._next(deadline=deadline)
-            finally:
-                with condition:
-                    if event is not None:
-                        self._response_buffer.append((time.monotonic(), event))
-                        while len(self._response_buffer) > _RESPONSE_BUFFER_CAPACITY:
-                            self._response_buffer.popleft()
-                    self._response_reader = False
-                    condition.notify_all()
-
-    def _start(self) -> None:
+    def _start(self, waiter: ReplyWaiter) -> None:
         deadline = time.monotonic() + self._timeout
-        hello = self._next(deadline=deadline, startup_stage="hello")
-        if hello.get("event") != "hello" or not hello.get("sidecar"):
-            raise ForwardingSidecarError(
-                f"forwarding sidecar v{FORWARD_PROTOCOL_VERSION} hello mismatch",
-                code='SIDECAR_PROTOCOL_MISMATCH',
-            )
-        capabilities = hello.get("capabilities")
-        capability_set = (
-            set(capabilities)
-            if isinstance(capabilities, list)
-            and all(isinstance(item, str) for item in capabilities)
-            else set()
-        )
-        if not CAPABILITIES <= capability_set or "allow" in capability_set:
-            raise ForwardingSidecarError(
-                f"Sidecar v{FORWARD_PROTOCOL_VERSION} membership capabilities required.",
-                code="SIDECAR_PROTOCOL_MISMATCH",
-            )
-        self._expose_capable = {"expose", "unexpose", "peer-key"} <= capability_set
-        self._mobile_expose_capable = {
-            "mobile-expose-v1",
-            "mobile-local-v1",
-            "forwarding-request-id-v1",
-        } <= capability_set
-        self._invite_preview_capable = "invite-preview-v1" in capability_set
-        self._service_capable = "service-connect-v1" in capability_set
-        self._forwarding_request_ids = "forwarding-request-id-v1" in capability_set
-        self._client_key_derivation_capable = {
-            "client-key-derivation-v1",
-            "forwarding-request-id-v1",
-        } <= capability_set
-        self._send(self._up)
-        while True:
-            event = self._next(deadline=deadline, startup_stage="running")
-            if event.get("event") == "error":
-                raise self._forwarding_error(event)
-            if event.get('event') in ('membership-changed', 'readiness'):
-                continue
-            if event.get("event") != "state":
+        try:
+            hello = self._next(waiter, deadline=deadline, startup_stage="hello")
+            if hello.get("event") != "hello" or not hello.get("sidecar"):
                 raise ForwardingSidecarError(
-                    f"unexpected forwarding startup event {event.get('event')!r}"
+                    f"forwarding sidecar v{FORWARD_PROTOCOL_VERSION} hello mismatch",
+                    code='SIDECAR_PROTOCOL_MISMATCH',
                 )
-            if event.get("state") == "Running":
-                if not isinstance(event.get("serverPublic"), str) or not isinstance(
-                    event.get("clientPublic"), str
-                ):
+            capabilities = hello.get("capabilities")
+            capability_set = (
+                set(capabilities)
+                if isinstance(capabilities, list)
+                and all(isinstance(item, str) for item in capabilities)
+                else set()
+            )
+            if not CAPABILITIES <= capability_set or "allow" in capability_set:
+                raise ForwardingSidecarError(
+                    f"Sidecar v{FORWARD_PROTOCOL_VERSION} membership capabilities required.",
+                    code="SIDECAR_PROTOCOL_MISMATCH",
+                )
+            self._expose_capable = {"expose", "unexpose", "peer-key"} <= capability_set
+            self._mobile_expose_capable = {
+                "mobile-expose-v1",
+                "mobile-local-v1",
+                "forwarding-request-id-v1",
+            } <= capability_set
+            self._invite_preview_capable = "invite-preview-v1" in capability_set
+            self._signing_key_capable = "member-signing-key-v1" in capability_set
+            self._service_capable = "service-connect-v1" in capability_set
+            self._forwarding_request_ids = "forwarding-request-id-v1" in capability_set
+            self._client_key_derivation_capable = {
+                "client-key-derivation-v1",
+                "forwarding-request-id-v1",
+            } <= capability_set
+            self._send(self._up)
+            while True:
+                event = self._next(waiter, deadline=deadline, startup_stage="running")
+                if event.get("event") == "error":
+                    raise self._forwarding_error(event)
+                if event.get('event') in ('membership-changed', 'readiness'):
+                    continue
+                if event.get("event") != "state":
                     raise ForwardingSidecarError(
-                        "forwarding sidecar Running state lacks its public keys"
+                        f"unexpected forwarding startup event {event.get('event')!r}",
+                        code="FORWARD_PROTOCOL",
+                        cause="invalid-reply",
                     )
-                self.server_public = event["serverPublic"]
-                self.client_public = event["clientPublic"]
-                self._validate_running_membership(event)
-                if not isinstance(event.get("peers"), list):
-                    raise ForwardingSidecarError(
-                        "forwarding sidecar Running state lacks a peers list"
-                    )
-                self._note_slots_reported(event)
-                return
+                if event.get("state") == "Running":
+                    if not isinstance(event.get("serverPublic"), str) or not isinstance(
+                        event.get("clientPublic"), str
+                    ):
+                        raise ForwardingSidecarError(
+                            "forwarding sidecar Running state lacks its public keys", code="FORWARD_PROTOCOL",
+                            cause="invalid-reply",
+                        )
+                    self.server_public = event["serverPublic"]
+                    self.client_public = event["clientPublic"]
+                    self._validate_running_membership(event)
+                    if not isinstance(event.get("peers"), list):
+                        raise ForwardingSidecarError(
+                            "forwarding sidecar Running state lacks a peers list", code="FORWARD_PROTOCOL",
+                            cause="invalid-reply",
+                        )
+                    self._note_slots_reported(event)
+                    return
+        finally:
+            self._unregister_reply(waiter)
 
     def _request(self, payload: Mapping[str, object], expected: str) -> dict[str, Any]:
         with self._lock:
@@ -472,30 +415,26 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             if getattr(self, "_forwarding_request_ids", False):
                 request_id = uuid.uuid4().hex
                 request["requestId"] = request_id
-            write_lock = getattr(self, "_write_lock", self._lock)
-            with write_lock:
-                self._send(request)
-            deadline = time.monotonic() + self._timeout
-
-            def matches(candidate: Mapping[str, object]) -> bool:
-                candidate_id = candidate.get("requestId")
-                if request_id is None:
-                    return candidate_id is None
-                return candidate_id == request_id or (
-                    candidate_id is None and candidate.get("event") == "error"
-                )
-
-            event = self._await_response(
-                matches,
-                deadline=deadline,
+            waiter = self._register_reply(
+                request_id, untagged="any" if request_id is None else "error"
             )
-            if event.get("event") == "error":
-                raise self._forwarding_error(event)
-            if event.get("event") != expected:
-                raise ForwardingSidecarError(
-                    f"expected forwarding event {expected!r}; got {event.get('event')!r}"
-                )
-            return event
+            try:
+                write_lock = getattr(self, "_write_lock", self._lock)
+                with write_lock:
+                    self._send(request)
+                deadline = time.monotonic() + self._timeout
+                event = self._next(waiter, deadline=deadline)
+                if event.get("event") == "error":
+                    raise self._forwarding_error(event)
+                if event.get("event") != expected:
+                    raise ForwardingSidecarError(
+                        f"expected forwarding event {expected!r}; got {event.get('event')!r}",
+                        code="FORWARD_PROTOCOL",
+                        cause="invalid-reply",
+                    )
+                return event
+            finally:
+                self._unregister_reply(waiter)
 
     def _note_slots_reported(self, event: Mapping[str, object]) -> None:
         """Remember the slot ids a ``state`` event names (tcp transport)."""
@@ -545,14 +484,16 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         """
         if not isinstance(address, str) or not address.startswith("tc"):
             raise ForwardingSidecarError(
-                "BAD_REQUEST: address must be a tailcat address"
+                "BAD_REQUEST: address must be a tailcat address",
+                code="FORWARD_PROTOCOL", cause="invalid-request",
             )
         if not isinstance(slot, str) or not (
             slot.startswith("/") or slot.startswith("tcp:")
         ):
             raise ForwardingSidecarError(
                 "BAD_REQUEST: slot must be an absolute socket path "
-                "or a tcp:127.0.0.1:<port> spec"
+                "or a tcp:127.0.0.1:<port> spec", code="FORWARD_PROTOCOL",
+                cause="invalid-request",
             )
         event = self._request(
             {
@@ -572,7 +513,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             else answered == slot
         )
         if event.get("peer") != peer or not matches or "localPort" in event:
-            raise ForwardingSidecarError("peer-mapped event does not match request")
+            raise ForwardingSidecarError(
+                "peer-mapped event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
+            )
         assert isinstance(answered, str)
         return answered
 
@@ -582,13 +525,17 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             "peer-unmapped",
         )
         if event.get("peer") != peer:
-            raise ForwardingSidecarError("peer-unmapped event does not match request")
+            raise ForwardingSidecarError(
+                "peer-unmapped event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
+            )
 
     def _require_expose_capability(self) -> None:
         if not self._expose_capable:
             raise ForwardingSidecarError(
                 "SIDECAR_EXPOSE_UNSUPPORTED: forwarding sidecar does not advertise "
-                "expose, unexpose, and peer-key; install a sidecar with inbound exposure support"
+                "expose, unexpose, and peer-key; install a sidecar with inbound exposure support",
+                code="FORWARD_PROTOCOL",
+                cause="invalid-request",
             )
 
     def expose(
@@ -601,7 +548,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         wire = exposure_wire_request(normalized, admission, keys)
         event = self._request({"v": FORWARD_PROTOCOL_VERSION, "op": "expose", **wire}, "exposed")
         if not confirmed_admission(event, wire):
-            raise ForwardingSidecarError("exposed event does not match request")
+            raise ForwardingSidecarError(
+                "exposed event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
+            )
         return normalized
 
     def unexpose(self, port: int) -> None:
@@ -611,7 +560,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             "unexposed",
         )
         if event.get("port") != port:
-            raise ForwardingSidecarError("unexposed event does not match request")
+            raise ForwardingSidecarError(
+                "unexposed event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
+            )
 
     def peer_key(self, address: str) -> dict[str, object]:
         """The ``peer-key`` operation: which nodekey owns ``addr``."""
@@ -622,7 +573,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             "peer-key",
         )
         if event.get("addr") != address or not isinstance(event.get("found"), bool):
-            raise ForwardingSidecarError("peer-key event does not match request")
+            raise ForwardingSidecarError(
+                "peer-key event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
+            )
         keys = ("addr", "found", "key")
         return {key: event[key] for key in keys if key in event}
 
@@ -643,7 +596,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             raise ForwardingSidecarError(
                 "SIDECAR_CLIENT_KEY_DERIVATION_UNSUPPORTED: forwarding sidecar "
                 "does not advertise client-key-derivation-v1 with "
-                "forwarding-request-id-v1"
+                "forwarding-request-id-v1", code="FORWARD_PROTOCOL",
+                cause="invalid-request",
             )
         event = self._request(
             {
@@ -659,7 +613,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             or not str(event["clientPublic"]).startswith("nodekey:")
         ):
             raise ForwardingSidecarError(
-                "client-key-derived event does not match request"
+                "client-key-derived event does not match request", code="FORWARD_PROTOCOL",
+                cause="invalid-reply",
             )
         return str(event["clientPublic"])
 
@@ -684,15 +639,13 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         service_lock = getattr(self, "_service_lock", self._lock)
         with service_lock:
             self._require_service_capability()
-            self._ensure_response_state()
-            with self._response_condition:
-                self._active_service_request_id = request_id
+            waiter = self._register_reply(request_id)
             try:
                 write_lock = getattr(self, "_write_lock", self._lock)
                 with write_lock:
                     self._send(payload)
-                event = self._await_response(
-                    lambda candidate: candidate.get("requestId") == request_id,
+                event = self._next(
+                    waiter,
                     deadline=time.monotonic() + self._service_timeout,
                 )
                 return decode_service_response(
@@ -708,23 +661,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     self._terminate_owned_process()
                 raise
             except ForwardingSidecarError as error:
-                if str(error) == "forwarding sidecar response timed out":
-                    self._ensure_response_state()
-                    with self._response_condition:
-                        stale = getattr(self, "_stale_service_requests", None)
-                        if not isinstance(stale, dict):
-                            stale = {}
-                            self._stale_service_requests = stale
-                        stale[request_id] = time.monotonic()
-                        while len(stale) > _STALE_SERVICE_REQUEST_CAPACITY:
-                            stale.pop(next(iter(stale)))
-                        cutoff = (
-                            time.monotonic() - _STALE_SERVICE_REQUEST_MAX_AGE_SECONDS
-                        )
-                        for stale_id, recorded_at in tuple(stale.items()):
-                            if recorded_at < cutoff:
-                                stale.pop(stale_id, None)
-                        self._response_condition.notify_all()
+                if error.cause == "response-timeout":
                     raise ServiceControlError(
                         ipc_errors.SERVICE_UNAVAILABLE,
                         "forwarding service request timed out",
@@ -737,10 +674,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     wire_failed=True,
                 ) from error
             finally:
-                with self._response_condition:
-                    if self._active_service_request_id == request_id:
-                        self._active_service_request_id = None
-                    self._response_condition.notify_all()
+                self._unregister_reply(waiter)
 
     def map_service(
         self,
@@ -793,19 +727,20 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                 return
             self._closing = True
             if self._process.poll() is None:
+                waiter = self._register_reply(None, untagged="any")
                 try:
                     self._send({"v": FORWARD_PROTOCOL_VERSION, "op": "down"})
                     deadline = time.monotonic() + self._timeout
-                    event = self._await_response(
-                        lambda candidate: candidate.get("requestId") is None,
-                        deadline=deadline,
-                    )
+                    event = self._next(waiter, deadline=deadline)
                     if event.get("event") != "exited":
                         raise ForwardingSidecarError(
-                            "forwarding sidecar did not acknowledge down"
+                            "forwarding sidecar did not acknowledge down", code="FORWARD_PROTOCOL",
+                            cause="shutdown",
                         )
                 except ForwardingSidecarError:
                     pass
+                finally:
+                    self._unregister_reply(waiter)
             self._terminate_owned_process()
 
     def _terminate_owned_process(self) -> None:

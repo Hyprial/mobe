@@ -374,7 +374,7 @@ class _WorkflowSurfaceMixin:
                 error.code, str(error), getattr(error, "data", None)
             ) from error
 
-    def _ipc_pac_write(self, method, params) -> Any:
+    def dispatch_pac_write(self, method: str, params: JsonObject) -> JsonObject:
         return self._handle_pac_write(method, params)
 
     def workflow_status_group(self, method, params) -> Any:

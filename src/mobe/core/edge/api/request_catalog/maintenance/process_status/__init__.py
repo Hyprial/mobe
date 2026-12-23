@@ -262,8 +262,8 @@ _ZENOH_ISOLATION_SCHEMA = _open_object(
 
 _ZENOH_TRANSPORT_SCHEMA = _open_object(
     {
-        "impl": _STRING,
-        "source": _STRING,
+        "impl": _NULLABLE_STRING,
+        "source": _NULLABLE_STRING,
         "zenohVersion": _NULLABLE_STRING,
         "runtime": _NULLABLE_STRING,
     },

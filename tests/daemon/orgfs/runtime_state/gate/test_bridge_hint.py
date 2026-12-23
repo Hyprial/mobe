@@ -16,6 +16,8 @@ import pytest
 
 from mobe.core.app.application.messaging import orgfs_bridge
 from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.core.runtime.ports import AllLocal, MembershipSnapshot, Readiness
 
 
 def _status(*members: dict[str, Any], ready: bool = True, tailnet: str = "t-1") -> dict[str, Any]:
@@ -106,19 +108,69 @@ def test_concurrent_expiry_uses_one_live_read_and_never_the_old_owner(failed):
     now = 5.0
     with ThreadPoolExecutor(max_workers=8) as pool:
         try:
-            first = pool.submit(owners, "n")
+            first = pool.submit(owners.lookup_with_status, "n")
             assert entered.wait(3)
-            others = [pool.submit(owners, "n") for _ in range(7)]
+            others = [pool.submit(owners.lookup_with_status, "n") for _ in range(7)]
             assert all_reading.wait(3)
             with owners._lock:
                 assert not any(task.done() for task in [first, *others])
         finally:
             release.set()
         expected = None if failed else "user:after"
-        assert [task.result(3) for task in [first, *others]] == [expected] * 8
+        assert [task.result(3) for task in [first, *others]] == [(expected, failed)] * 8
     assert len(reads) == 2
+    if failed:
+        assert owners("n") is None
+        assert len(reads) == 2
+        now += 1.0
     assert owners("n") == "user:after"
     assert len(reads) == (3 if failed else 2)
+
+
+def test_failed_roster_reads_back_off_and_do_not_log_or_dispatch_during_the_window() -> None:
+    clock = _Clock()
+    reads: list[int] = []
+    events: list[tuple[str, dict[str, object]]] = []
+    error = ForwardingSidecarError("sidecar down", code="FORWARD_PROTOCOL")
+    error.cause = "pipe-closed"
+
+    def status() -> dict[str, Any]:
+        reads.append(1)
+        raise error
+
+    owners = TailnetDeviceOwners(status, clock=clock, log=lambda _level, event, **fields: events.append((event, fields)))
+    for count, delay in enumerate((1.0, 2.0, 4.0, 5.0, 5.0), start=1):
+        assert owners("node") is None
+        assert len(reads) == len(events) == count
+        retry_at = clock.now + delay
+        clock.now = retry_at - 0.001
+        assert owners("node") is None
+        assert len(reads) == len(events) == count
+        clock.now = retry_at
+
+    assert events == [
+        ("orgfs.gate.roster-unavailable", {"code": "FORWARD_PROTOCOL", "cause": "pipe-closed"})
+    ] * 5
+
+
+def test_unavailable_snapshot_counts_as_a_failure_and_success_resets_backoff() -> None:
+    clock = _Clock()
+    unavailable = MembershipSnapshot("unavailable", AllLocal(), Readiness())
+    success = _status(_member("node", "owner@example"))
+    responses = iter((unavailable, unavailable, success, unavailable, success))
+    reads: list[float] = []
+
+    def status() -> Any:
+        reads.append(clock.now)
+        return next(responses)
+
+    owners = TailnetDeviceOwners(status, clock=clock)
+    for now, expected in ((0.0, None), (0.5, None), (1.0, None), (2.0, None),
+                          (3.0, "user:owner@example"), (8.0, None), (8.5, None),
+                          (9.0, "user:owner@example")):
+        clock.now = now
+        assert owners("node") == expected
+    assert reads == [0.0, 1.0, 3.0, 8.0, 9.0]
 
 
 def test_expired_hint_wait_is_bounded_and_does_not_cancel_the_reader(monkeypatch):
@@ -146,12 +198,14 @@ def test_expired_hint_wait_is_bounded_and_does_not_cancel_the_reader(monkeypatch
         try:
             reader = pool.submit(owners, "n")
             assert started.wait(3)
-            assert owners("n") is None
+            refused = owners.lookup_with_status("n")
+            assert refused == (None, True)
             assert len(reads) == 2
         finally:
             release.set()
         assert reader.result(3) == "user:current"
-    assert owners("n") == "user:current"
+    assert owners.lookup_with_status("n") == ("user:current", False)
+    assert refused == (None, True)
     assert len(reads) == 2
 
 
@@ -170,7 +224,8 @@ def test_a_failing_sidecar_and_a_conflicting_roster_give_no_principal() -> None:
         ]},
         log=lambda _level, event, **_f: events.append(event),
     )
-    assert conflicting("node-x") is None
+    assert conflicting.lookup_with_status("node-x") == (None, False)
+    assert conflicting.lookup_with_status("unknown-node") == (None, False)
     assert events == ["orgfs.gate.roster-unavailable", "orgfs.gate.roster-conflict"]
 
 

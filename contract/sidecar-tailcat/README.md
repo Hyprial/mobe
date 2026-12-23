@@ -35,11 +35,17 @@ daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投�
 
 本机 authority 支持两个下行操作，均使用 `membership-result`。`invite-decisions` 接受 `tailnetId` 和可选的排他游标 `after`，按邀请标识升序返回至多 64 个 `decisions` 和 `next`，空串表示末页。每行含网络、目标空间、邀请、代次和状态（`issued`、`redeemed`、`withdrawn`），设备审批另含 `boundSubject`。消费后保留 `owner`、`deviceId`、`peer`、`masterPublic`、`serverPublic`。未消费时这五项为空串。列表不含邀请令牌、挑战或收据内容。
 
-`invite-withdraw` 接受 `operationId`、`tailnetId`、`inviteId` 和 `generation`，返回 `withdrawn`、`consumed` 及原决定标识和消费信息。先撤回则拒绝兑换，先兑换则保留消费身份供组织层对账。组织维护任务核对当前名册，按代次写入目录和 ACL 或撤销对应授权。独立的 `org-admission-read` 仍用于描述读取。升级前请阅读 [v8 指南](../../docs/guides/migration-sidecar-protocol-v8.md)。
+`invite-withdraw` 接受 `operationId`、`tailnetId`、`inviteId` 和 `generation`，返回 `withdrawn`、`consumed` 及原决定标识和消费信息。先撤回则拒绝兑换，先兑换则保留消费身份供组织层对账。组织维护任务核对当前名册，按代次写入目录和 ACL 或撤销对应授权。升级前请阅读 [v8 指南](../../docs/guides/migration-sidecar-protocol-v8.md)。
 
 权威端本机 stdio 的 `invite-create.params.existingMember` 为可选布尔字段。省略等同于 `false`，沿用普通准入；`true` 要求同时提供有效的 `boundOwner`、`boundSubject` 和 `boundClientPublic`。权威核验签发方证明和设备公钥，将已验证的账号绑定到当前目录和 ACL 席位（隐式 owner 席位绑定到已提交的权威身份），再签发邀请。兑换只添加设备，保留原席位和角色。同一 `operationId` 重放时切换模式返回 `OPERATION_CONFLICT`；字段类型无效或绑定不完整返回 `BAD_REQUEST`。启用调用端前需要部署支持此字段的 sidecar。
 
-普通邀请在用户名已有席位时返回 `MEMBER_CONFLICT`。两种模式都拒绝对子组织重复授权同一设备，且子组织兑换仍要求该设备已是根网活动成员，并通过已绑定的 peer 验证。移除席位前，权威按邀请 ID 和代次撤回该席位签发的设备邀请。若兑换先完成，权威处理回执中记录的设备授权后才完成移除。子组织撤回保留独立根网成员资格。撤回未能确认时席位保持原样；sidecar 超时返回 `MEMBERSHIP_SIDECAR_TIMEOUT`，可用同一移除确认重试。
+未绑定的普通邀请仍在同名设备活动或留下墓碑时返回 `MEMBER_CONFLICT`。新编号仅凭账号和设备均已核验的批准才能忽略同名墓碑。已核验的保留席位可暂时没有活动设备。原编号（包括墓碑）仍被拒绝，活动设备的公钥仍查重。子组织兑换仍要求该设备已是根网活动成员并通过已绑定的 peer 验证，同一设备不能重复获得同一子组织的授权。
+
+权威在撤销账号最后一台活动根网设备的同一次提交中，撤回该账号尚未消费的已绑定批准。仍有其他活动设备时，已有批准继续有效。正确绑定的未消费批准被撤回后，兑换返回 `INVITE_WITHDRAWN`，需要新邀请。重开存储保留已记录的批准状态，移除后新签发的批准按正常有效期处理。对于升级前已移除的账号，升级前签发的邀请和单设备绑定批准沿用原有效期，最长一小时。启用这项行为只需升级权威 sidecar，原存储与对端协议格式兼容。
+
+邀请链接按用户名关闭，登录服务禁止修改已有用户名。
+
+移除席位前，权威按邀请 ID 和代次撤回该席位签发的设备邀请。若兑换先完成，权威处理回执中记录的设备授权后才完成移除。子组织撤回保留独立根网成员资格。撤回未能确认时席位保持原样。sidecar 超时返回 `MEMBERSHIP_SIDECAR_TIMEOUT`，可用同一移除确认重试。
 
 未消费的邀请到期后，读取结果为 `expired`，存储不变，消费身份必须为空。
 
@@ -155,7 +161,7 @@ invite credential, proxy URL or remote prose is included in the diagnostic.
 - `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":8,"event":…}`）。
 - `golden/invalid-commands.jsonl` 收录必须被解析器拒绝（`BAD_REQUEST`）的命令行。
   在仓库根目录运行 `uv run python -I scripts/verify/generate_tailcat_invalid_commands.py` 核对内容，
-  修改生成器后加 `--write` 重新生成。
+  `dm-roster` 缺少 `spaceId` 的负例从 `golden/commands.jsonl` 的名册请求生成。修改正例或生成器后加 `--write` 重新生成。
 
 ## PROXY v2 target admission (2026-10-30)
 
@@ -323,10 +329,6 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
   内核分配的端口并组装 connect set。
 - `allow` 不变：入站准入与出站槽位是两件事。
 
-## OrgFS admission description（协议 v8）
-
-`org-admission-fetch` 通过固定 Tailcat authority 读取已提交的整空间准入描述。请求、应答、私有 provider 回调以及成员副本的安装条件见 [固定 authority 取描述](../tailcat-admission/README.md#固定-authority-取整空间准入描述)。
-
 ## expose key-set admission（协议 v8）
 
 v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
@@ -349,6 +351,41 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - `mobile-unexpose` 严格接受 `v`、`op`、`requestId`、`port`（`1024..=65535`）。`mobile-exposed` 回显 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`；`mobile-unexposed` 回显 `v`、`event`、`requestId`、`port`。`mobile-exposed` 只确认已注册监听。与 `peerPort`、`controlPort` 或普通暴露冲突返回 `PORT_IN_USE`。同端口同目标重复暴露幂等，不同目标冲突。
 - 启用 `membership` 时仍可独立运行。对每条入站连接，先通过 `inboundPeerKey` 获取经 Tailcat 认证的非零对端公钥，再对已连接的本机端点读取内核提供的服务端 PID（POSIX 同时核对 UID）。它必须是仍然存活、由操作系统在启动时确定的父 daemon；校验失败关闭，发出零字节。校验通过后才完整写入带有对端 `nodekey:` 的 PROXY v2 `0xE0` TLV 并双向转发，配对与 Bearer 鉴权仍由 daemon 移动准入层执行。
 - `mobile-unexpose`、`down` 和父控制通道关闭取消拨号、关闭监听和连接（包括正在写头的连接）并回收转发任务；失效的暴露不交付迟到的流。
+
+## 设备签名公钥
+
+边车在 `hello.capabilities` 宣告 `member-signing-key-v1`。设备把自己的签名公钥交给每台授权设备，
+授权设备只在带 `signingKeys` 的 [dm-roster](dm-roster.md#signing-keys) 中发布。没有这项声明时 daemon 不调用以下操作。
+
+```json
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"<32 位小写十六进制>","publicKey":"<44 字符 base64>"}}
+{"v":2,"op":"member-signing-key","requestId":"k2","params":{"tailnetId":"root","deviceUid":"…","publicKey":"…"},"sender":{}}
+```
+
+- `signing-key-set` 只能从本机 stdio 调用，结果回显 `deviceUid` 和 `publicKey`。边车只把公钥放在内存里，不读密钥文件。重启后由 daemon 再交，同一把公钥可能交到两次；公钥不变时边车不再提交。
+- 上例的 `sender` 只是示意，实际必须填写完整的发送设备描述，空对象会被拒绝。
+- `member-signing-key` 是边车之间的控制操作，不能从 stdio 调用，结果回显 `deviceId`、`deviceUid`、`publicKey`。准入与远端 `dm-roster` 的成员检查相同：发送设备有效，两把节点公钥一致，实际连接的对端公钥等于成员行中已登记的那一把。不查邀请记录。没有成员行时返回 `MEMBER_UNKNOWN`，已撤销时返回 `MEMBER_REVOKED`。
+- 两种值都只接受一种写法：`deviceUid` 为 32 位小写十六进制，`publicKey` 为 32 字节的规范带填充 base64。
+
+授权设备把公钥存入 `<membershipStore>.signing-keys`，权限 0600，原子替换，内容相同时不写。提交不改变成员表和网络修订号，也不发出 `membership-changed`：
+
+```json
+{"schemaVersion":1,"tailnets":{"root":{"<deviceId>":{"deviceUid":"…","publicKey":"…","owner":"…","masterPublic":"…","serverPublic":"…"}}}}
+```
+
+- 每台设备一条，新的取代旧的。授权设备自己的公钥由本机边车直接写入。
+- 每条记下提交它的成员：`owner` 和两把节点公钥。只有这三项与当前成员行完全相同时，这条公钥才发布、才参与下面的重复检查。因此重建网络或重用 `deviceId` 后，不会出现别的成员的公钥；设备换了节点公钥时，要重新提交才会再出现。同一台设备原样回到重建的网络时，保留原来的公钥。
+- 另一台有效设备已用同一个 `deviceUid` 或公钥时，比较两者成员行的 `owner`：相同则新提交接管并删除旧的那条，不同则返回 `MEMBER_CONFLICT` 并保留原有的。发布的内容不含 `owner`。
+- 文件缺失当作空，不记日志。文件损坏（包括重复的字段名和 `null`）也当作空，并在 stderr 记一行，边车照常启动。遗忘的网络、已撤销的设备和不再对应成员行的记录在下次写文件时去掉。
+- 写文件失败时返回 `MEMBERSHIP_STORE_INVALID`。此后文件内容视为不确定，下一次提交必须真正写成功才答复成功，内容相同也不例外。名册读取不受影响。
+
+提交附在已有的名册刷新之后，没有新的定时器：
+
+- 从未提交、公钥变了，或距上次已满 60 次成功的刷新（约 1 小时）时提交。任何答复都算一次，包括拒绝。
+- 连不上时隔 1、2、4……次刷新再试，最多隔 60 次。每个网络的一轮提交最多 10 秒，各授权设备平分。
+- 公钥刚交到边车时，由已有的每秒检查立即提交。带参数的名册缺少本机当前的公钥，而该授权设备上次接受的正是这一把时，也立即重交，每次刷新最多一次。
+- 遗忘或离开网络时，清除该网络的提交记录和「对方是旧版本」的记录，之后才到的旧答复不再计入。再次加入是新的网络实例，从空记录开始。加入子空间不影响这些记录。
+- 拒绝不记为该网络的错误，不影响私聊名册。旧授权设备返回 `BAD_REQUEST`，升级后在 1 小时内自动补上。
 
 ## 首次副本同步
 

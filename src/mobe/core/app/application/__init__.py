@@ -274,6 +274,14 @@ class DaemonApplication(
     def is_restore_complete(self) -> bool:
         return self._restore_done.is_set()
 
+    @property
+    def inbox_service_ready(self) -> bool:
+        return self._inbox is not None
+
+    @property
+    def lark_service_ready(self) -> bool:
+        return self._lark_client is not None
+
     def mobile_access_store(self) -> Any:
         return self._mobile_access_store
 

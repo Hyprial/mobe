@@ -9,7 +9,7 @@ def test_shutdown_rejects_stale_epoch_without_stop():
     stops=[]
     owner=SimpleNamespace(epoch="new", _request_stop=stops.append)
     with pytest.raises(DaemonRequestError) as error:
-        _IpcDispatchMixin._ipc_shutdown(owner, {"expectedEpoch":"old"})
+        _IpcDispatchMixin.request_daemon_shutdown(owner, {"expectedEpoch":"old"})
     assert error.value.code == "DAEMON_EPOCH_MISMATCH"
     assert stops == []
 
@@ -18,7 +18,7 @@ def test_shutdown_accepts_current_epoch(tmp_path):
     stops=[]
     owner=SimpleNamespace(epoch="new", _request_stop=stops.append,
                           state_dir=tmp_path, _lock_path=tmp_path/"daemon.lock")
-    result=_IpcDispatchMixin._ipc_shutdown(owner, {"expectedEpoch":"new"})
+    result=_IpcDispatchMixin.request_daemon_shutdown(owner, {"expectedEpoch":"new"})
     assert result["stopping"] and stops == ["ipc-shutdown"]
 
 
@@ -28,6 +28,6 @@ def test_explicit_invalid_epoch_never_falls_back_to_unfenced_stop(tmp_path, valu
     owner = SimpleNamespace(epoch="new", _request_stop=stops.append,
                             state_dir=tmp_path, _lock_path=tmp_path/"daemon.lock")
     with pytest.raises(DaemonRequestError) as error:
-        _IpcDispatchMixin._ipc_shutdown(owner, {"expectedEpoch": value})
+        _IpcDispatchMixin.request_daemon_shutdown(owner, {"expectedEpoch": value})
     assert error.value.code == "INVALID_ARGUMENT"
     assert stops == []

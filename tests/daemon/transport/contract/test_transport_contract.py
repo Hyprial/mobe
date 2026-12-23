@@ -65,6 +65,17 @@ class KeySpaceContractTests(unittest.TestCase):
             "mobe/v1/liveliness/mailbox/node-a",
         )
 
+    def test_announced_identity_reads_every_valid_name_form(self) -> None:
+        for name in ("node-a", "d.0123", "device-β", "agent:op/mac:worker", " padded "):
+            self.assertEqual(self.keys.announced_identity(self.keys.encode_identity(name)), name)
+        for legacy in ("Team Mac", "device-β"):
+            self.assertEqual(self.keys.announced_identity(legacy), legacy)
+
+    def test_announced_identity_refuses_invalid_names(self) -> None:
+        for segment in ("", " ", "~", "~!", "~A", "~_w", "~ICAg", "~YQ", "~YQ=="):
+            with self.subTest(segment=segment):
+                self.assertIsNone(self.keys.announced_identity(segment))
+
     def test_system_notice_key_targets_daemon_without_receipt_namespace(self) -> None:
         key = self.keys.system_notice("node/a", "notice/1")
         self.assertTrue(key.startswith("mobe/v1/system-notice/"))

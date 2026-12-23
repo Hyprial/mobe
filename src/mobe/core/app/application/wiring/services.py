@@ -85,28 +85,28 @@ class _WiringServicesMixin:
 
         return cleanup_summary(self, agent)
 
-    def _ipc_conversations_create(
+    def create_conversation(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import create_group
 
         return create_group(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_get(
+    def get_conversation(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import get_group
 
         return get_group(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_members_add(
+    def add_conversation_member(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import add_member
 
         return add_member(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_conversations_members_remove(
+    def remove_conversation_member(
         self, params: dict[str, Any], *, trusted_origin: str | None = None
     ) -> dict[str, Any]:
         from mobe.core.app.application.messaging.inbox_surface.groups import remove_member
@@ -136,7 +136,7 @@ class _WiringServicesMixin:
 
         return operate(self, action, params)
 
-    def _ipc_top_inspect(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def inspect_top_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         from mobe.core.app.operations.top import inspect_snapshot
 
         return inspect_snapshot(snapshot)
@@ -177,7 +177,15 @@ class _WiringServicesMixin:
 
         result = local_device_state(self, params)
         if refresh_after_write and (endpoint := getattr(self, "_owner_device_endpoint", None)):
-            endpoint.restore_selected()
+            try:
+                endpoint.restore_selected()
+            except Exception as error:
+                from mobe.kernel import ipc_errors
+
+                raise ipc_errors.SubmitOutcomeUnknownError(
+                    "the device write was saved; read the device state before writing again",
+                    {"commitState": "saved"},
+                ) from error
         return result
 
     def _start_owner_device_endpoint(self, session, keys):
@@ -255,11 +263,14 @@ class _WiringServicesMixin:
             bind_body_retention_params,
         )
         from mobe.core.app.application.actors import stored_agent_uris
-        from mobe.identity import id_form_minting
+        from mobe.identity import UserKey, id_form_minting
 
         from mobe.core.app.user_key.ipc import compose as compose_user_key
 
-        compose_user_key(self)  # U1: default-off, no binding/publication network I/O.
+        try:
+            compose_user_key(self)
+        except UserKey.Error:
+            self._log("warn", "identity", "identity.signing_store_unavailable")
 
         # H5: one publisher over the same HookBus DaemonHookService owns, so
         # PAC graph/worker facts and turn facts share one bus and one daemon

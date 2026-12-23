@@ -11,7 +11,6 @@ HTTP route activation while retiring the post-based publish operation.
 from __future__ import annotations
 
 import json
-import threading
 from typing import Any
 
 import pytest
@@ -34,6 +33,7 @@ from tests.daemon.conversations.group_messages.group_message_support import (
     send,
 )
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
+from tests.support.application_port.daemon import FakeDaemonPort
 from tests.support.golden.app import ALPHA, BETA, GAMMA, golden_daemon as golden_daemon
 
 
@@ -330,12 +330,11 @@ def test_real_bindings_are_live_in_catalog_and_http_routes() -> None:
     for name in implemented:
         assert NOT_IMPLEMENTED_ERROR not in METHOD_REGISTRY.get(name).spec.errors  # type: ignore[union-attr]
 
-    class _App:
+    class _App(FakeDaemonPort):
         epoch = "epoch-1"
-        _inbox = object()
-        _restore_done = threading.Event()
+        inbox_service_ready = True
+        restore_done = True
 
-    _App._restore_done.set()
     catalog = daemon_catalog_handler(_App(), {})
     view = build_view(
         {"version": __version__, "nodeId": "node", "owner": "owner", "epoch": "epoch-1", "phase": "serving"},

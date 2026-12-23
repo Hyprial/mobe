@@ -381,7 +381,7 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
     def request(app: DaemonApplication):
         def invoke(method, params):
             try:
-                return app._handle_orgfs(method, dict(params))
+                return app.dispatch_orgfs(method, dict(params))
             except DaemonRequestError as error:
                 raise _cli_get_services().CliError(error.code, str(error)) from error
 
@@ -409,8 +409,8 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
             supplier_online=device_owners.__contains__,
             holder_candidates=lambda: ("node-owner",),
         )
-        space_id = owner_app._handle_orgfs("orgfs.create", {"name": "overview"})["space_id"]
-        owner_app._handle_orgfs("orgfs.invite", {"spaceId": space_id, "user": "user:peer@example.test", "mode": "rw"})
+        space_id = owner_app.dispatch_orgfs("orgfs.create", {"name": "overview"})["space_id"]
+        owner_app.dispatch_orgfs("orgfs.invite", {"spaceId": space_id, "user": "user:peer@example.test", "mode": "rw"})
         owner_mesh = owner_runtime._mesh(space_id)
         assert owner_mesh is not None
         owner_mesh.announce()
@@ -422,7 +422,7 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
         )
 
         def peer_sees_owner() -> bool:
-            listing = peer_app._handle_orgfs("orgfs.ls", {"spaceId": space_id, "path": "pac-overview/nodes"})
+            listing = peer_app.dispatch_orgfs("orgfs.ls", {"spaceId": space_id, "path": "pac-overview/nodes"})
             assert any(item["name"] == "node-owner.js" for item in listing["nodes"])
             return True
 
@@ -431,7 +431,7 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
         overview.publish(request(peer_app), space_id=space_id, base="pac-overview", model=peer_model, last={})
 
         def owner_sees_peer() -> bool:
-            listing = owner_app._handle_orgfs("orgfs.ls", {"spaceId": space_id, "path": "pac-overview/nodes"})
+            listing = owner_app.dispatch_orgfs("orgfs.ls", {"spaceId": space_id, "path": "pac-overview/nodes"})
             assert any(item["name"] == "node-peer.js" for item in listing["nodes"])
             return True
 
@@ -442,10 +442,10 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
         assert owner_second["nodes"] == ["node-owner.js", "node-peer.js"]
         assert owner_second["written"] == ["pac-overview/index.html"]
 
-        peer_script = owner_app._handle_orgfs(
+        peer_script = owner_app.dispatch_orgfs(
             "orgfs.read", {"spaceId": space_id, "node": "pac-overview/nodes/node-peer.js", "waitSeconds": 3},
         )
-        page = owner_app._handle_orgfs(
+        page = owner_app.dispatch_orgfs(
             "orgfs.read", {"spaceId": space_id, "node": "pac-overview/index.html", "waitSeconds": 3},
         )
         assert '"node-peer"' in base64.b64decode(peer_script["contentB64"]).decode()

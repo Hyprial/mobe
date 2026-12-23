@@ -184,6 +184,14 @@ class _ServiceConnectOpsMixin:
             install(self)
             return True
 
+    def _sidecar_installed(self) -> None:
+        """Start what every new sidecar process needs; neither step waits here."""
+
+        from .reconciliation.signing_keys import handover_for
+
+        handover_for(self).request()
+        self._service_admission_installed()
+
     def _service_admission_installed(self) -> None:
         """Re-derive admission after the sidecar is installed."""
 
@@ -388,7 +396,7 @@ class _ServiceConnectOpsMixin:
             invalid_devices=invalid_device_diagnostics(self),
         )
 
-    def _handle_service_connect(
+    def dispatch_service_connect(
         self, method: str, params: dict[str, object]
     ) -> dict[str, object]:
         manager = self._service_manager

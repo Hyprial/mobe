@@ -20,7 +20,9 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.netendpoints import endpoints as endpoints_module
 from mobe.core.app.application.wiring import graph as graph_module
-from mobe.kernel import DaemonRequestError, DaemonStartupPhase, ipc_errors
+from mobe.core.app.user_key import ipc as signing_ipc
+from mobe.identity import DeviceRecord, UserKey, write_device_record
+from mobe.kernel import DaemonRequestError, DaemonStartupPhase, atomic_json_write, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.runtime.environment import UNIT_USER_ID
 from tests.support.runtime.native_transport import warm_native_transport_runtime
@@ -110,6 +112,32 @@ def test_native_startup_keeps_actor_checkpoint_order_without_late_forwarding(
     assert begins == expected
     assert ends == [*expected[1:], expected[0]]
     assert not [row for row in records if row.get("event") == "daemon.start.failed"]
+
+
+def test_native_startup_retries_signing_store(application, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise UserKey.Error(ipc_errors.USER_KEY_QUARANTINED)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(signing_ipc, "compose", unavailable)
+        _start_native_runtime(application, monkeypatch)
+    assert application._user_key_signer_for().store.subject == ""
+    assert getattr(application, "_user_key_signer", None) is None
+    home = application.mobe_home
+    atomic_json_write(home / "settings.json", {
+        "owner": application.owner, "identityMode": "oidc",
+        "identityIssuer": "https://issuer.test.invalid", "userId": application.user_id,
+    })
+    write_device_record(home, DeviceRecord(
+        "test-node", application.owner, "nodekey:server", "nodekey:client",
+        device_uid="12345678123442348234123456789abc", name="synthetic-device",
+    ))
+    signer = application._user_key_signer_for()
+    assert signer.store.subject == application.user_id
+    assert signer is application._user_key_signer
+    warnings = [row for row in _closed_records(application) if row["event"] == "identity.signing_store_unavailable"]
+    assert len(warnings) == 1
+    assert warnings[0]["level"] == "warn"
 
 
 def test_startup_graph_has_one_canonical_definition():

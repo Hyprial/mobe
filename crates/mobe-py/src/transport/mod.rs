@@ -20,6 +20,14 @@ create_exception!(transport, TransportKeyRejected, PyValueError);
 create_exception!(transport, TransportConfigInvalid, PyValueError);
 create_exception!(transport, TransportNativeError, PyRuntimeError);
 
+const LONGEST_WAIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// Seconds from Python as a wait that can neither panic nor overflow a deadline.
+fn bounded_wait(seconds: f64) -> Duration {
+    Duration::try_from_secs_f64(seconds.max(0.0))
+        .map_or(LONGEST_WAIT, |wait| wait.min(LONGEST_WAIT))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("TRANSPORT_ABI_VERSION", 1u32)?;
     module.add("ZENOH_VERSION", mobe_transport::zenoh_version())?;
@@ -194,7 +202,7 @@ impl Transport {
         let (samples, errors) = py
             .detach(move || {
                 let mut errors = Vec::new();
-                let timeout = Duration::from_secs_f64(timeout.max(0.0));
+                let timeout = bounded_wait(timeout);
                 let samples = match payload {
                     Some(payload) => transport.query(
                         &key_expr,
@@ -228,9 +236,7 @@ impl Transport {
         let transport = Arc::clone(&self.inner);
         let key_expr = key_expr.to_owned();
         let samples = py
-            .detach(move || {
-                transport.get_liveliness(&key_expr, Duration::from_secs_f64(timeout.max(0.0)))
-            })
+            .detach(move || transport.get_liveliness(&key_expr, bounded_wait(timeout)))
             .map_err(to_py_err)?;
         Ok(samples
             .into_iter()
@@ -374,10 +380,8 @@ impl Transport {
     #[pyo3(signature = (deadline = None))]
     fn close(&self, py: Python<'_>, deadline: Option<f64>) -> PyResult<()> {
         let transport = Arc::clone(&self.inner);
-        py.detach(move || {
-            transport.close(deadline.map(|value| Duration::from_secs_f64(value.max(0.0))))
-        })
-        .map_err(to_py_err)
+        py.detach(move || transport.close(deadline.map(bounded_wait)))
+            .map_err(to_py_err)
     }
 
     fn reconfigure_connect(&self, py: Python<'_>, endpoints: Vec<String>) -> PyResult<()> {

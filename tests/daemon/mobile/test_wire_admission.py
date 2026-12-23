@@ -95,7 +95,7 @@ def _paired_app(tmp_path: Path) -> tuple[FakeDaemonApp, str, str, str]:
         mobe_home=tmp_path,
         forwarding_supervisor=FakeForwardingSupervisor(server_public=VECTOR_SERVER_PUBLIC),
     )
-    app._inbox = object()
+    app.inbox_service_ready = True
     target_host = derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
     return app, owner_uid, target_host, _pair(app, owner_uid, target_host)
 
@@ -169,7 +169,7 @@ def test_spec_section_7_4_revision_vector_and_catalog_digest_stability(tmp_path:
     )
 
     app = FakeDaemonApp(mobe_home=tmp_path)
-    app._inbox = object()
+    app.inbox_service_ready = True
     digest_ready, methods_ready = build_mobile_catalog(app)
     assert tuple(e["name"] for e in methods_ready) == MOBILE_WHITELIST
     group_read = next(item for item in methods_ready if item["name"] == "conversations.get")
@@ -190,7 +190,7 @@ def test_spec_section_7_4_revision_vector_and_catalog_digest_stability(tmp_path:
     assert "actor" not in project_mobile_params_schema(METHOD_REGISTRY.get("message.send").spec)["properties"]
     assert "actor" not in project_mobile_params_schema(METHOD_REGISTRY.get("message.send.key_lookup").spec)["properties"]
 
-    app._inbox = None
+    app.inbox_service_ready = False
     digest_no_inbox, methods_no_inbox = build_mobile_catalog(app)
     assert digest_no_inbox == digest_ready and compute_catalog_digest(methods_no_inbox) == digest_ready
     by_name = {entry["name"]: entry for entry in methods_no_inbox}
@@ -247,7 +247,7 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
         }
 
     app.handle = _status_ping
-    app._ipc_message_send = _send
+    app.submit_message = _send
     session, ok_frame = handle_hello(
         app,
         {
@@ -298,7 +298,7 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
     post_ok, _ = handle_rpc_request(app, session, _rpc("conversations.post", POST_PARAMS, rev=post_rev, op_key=OP_KEY))
     assert post_ok["ok"] is True and calls[-1][1]["from"] == canonical_user_uri(TEST_OWNER)
 
-    app._ipc_message_send = lambda *_a, **_kw: (_ for _ in ()).throw(
+    app.submit_message = lambda *_a, **_kw: (_ for _ in ()).throw(
         DaemonRequestError("CONVERSATION_NOT_FOUND", "missing /Users/secret/path $MOBE_TOKEN", data={"conversationId": GROUP_ID})
     )
     decl_resp, decl_close = handle_rpc_request(app, session, _rpc("conversations.post", POST_PARAMS, rev=post_rev, op_key=OP_KEY))
@@ -311,15 +311,15 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
     )
     assert sanitized_err["data"] == {"conversationId": GROUP_ID, "detail": "at <redacted> <redacted>"}
 
-    app._ipc_message_send = lambda *_a, **_kw: (_ for _ in ()).throw(ipc_errors.DaemonRestoringError("restoring"))
+    app.submit_message = lambda *_a, **_kw: (_ for _ in ()).throw(ipc_errors.DaemonRestoringError("restoring"))
     rest_resp, rest_close = handle_rpc_request(app, session, _rpc("conversations.post", POST_PARAMS, rev=post_rev, op_key=OP_KEY))
     assert not rest_close and rest_resp["code"] == ipc_errors.DAEMON_RESTORING and rest_resp["dispatch"] == "not-dispatched"
 
-    app._ipc_message_send = lambda *_a, **_kw: (_ for _ in ()).throw(ipc_errors.IpcTimeoutError("timed out"))
+    app.submit_message = lambda *_a, **_kw: (_ for _ in ()).throw(ipc_errors.IpcTimeoutError("timed out"))
     to_resp, to_close = handle_rpc_request(app, session, _rpc("conversations.post", POST_PARAMS, rev=post_rev, op_key=OP_KEY))
     assert to_close and to_resp["code"] == ipc_errors.IPC_TIMEOUT and to_resp["dispatch"] == "unknown"
 
-    app._ipc_message_send = lambda *_a, **_kw: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("down"))
+    app.submit_message = lambda *_a, **_kw: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("down"))
     unavail_resp, unavail_close = handle_rpc_request(app, session, _rpc("conversations.post", POST_PARAMS, rev=post_rev, op_key=OP_KEY))
     assert unavail_close and unavail_resp["code"] == ipc_errors.DAEMON_UNAVAILABLE and unavail_resp["dispatch"] == "unknown"
 
@@ -386,7 +386,7 @@ def test_targets_is_admitted_read_only_for_agents_with_the_caller_supplied_by_th
         seen.append(dict(params))
         return {"targets": [row]}
 
-    app._ipc_targets = _targets
+    app.list_message_targets = _targets
     session, ok_frame = handle_hello(
         app,
         {

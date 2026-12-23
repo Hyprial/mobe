@@ -23,6 +23,9 @@
  * Decision record (GUI rework P1 layer G, 2026-12-09): `select-target` (dispatched only by the deleted fixture chat
  * page) and `open-chat-draft` (dispatched by nothing) are removed with the old chat paths. The remaining fixture
  * chat actions that no product code dispatches any more are listed in the P1 report and are not removed here.
+ * Decision record (#2241, 2026-12-23): opening another conversation closes the object panel in the same update, so
+ * its buttons never act on the conversation just left. `move-chat` is the chat page moving within the conversation
+ * already open (its address resolved to a document, another tab of the same Agent) and keeps the panel.
  * Decision record (WP1 product composition, 2026-11-09): `applyStateSeed`
  * overlays a composition-supplied presentation seed onto the reducer state;
  * only seed keys that are present replace reducer values, so the reducer keeps
@@ -35,7 +38,7 @@
  * mock-composition identifiers (production copy gate scans dist content).
  */
 import { upsertMessage, type ConversationMessage } from './gui-view-model';
-import type { GuiRoute, ShellState } from './routes';
+import type { ChatRoute, GuiRoute, ShellState } from './routes';
 import type {
   AppAction,
   AppState,
@@ -173,8 +176,15 @@ function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> 
   };
 }
 
+function chatRoute(state: AppState, route: ChatRoute): AppState {
+  const last = state.shell?.lastChat;
+  const same = last != null && last.conversationId === route.conversationId
+    && last.targetUri === route.targetUri && last.draftId === route.draftId;
+  return withRoute(state, route, { lastChat: route, ...(same ? {} : { panel: null }) });
+}
+
 function targetChatRoute(state: AppState, targetUri: string): Pick<AppState, 'page' | 'route' | 'shell'> {
-  return withRoute(state, { page: 'chat', targetUri }, { lastChat: { page: 'chat', targetUri } });
+  return chatRoute(state, { page: 'chat', targetUri });
 }
 
 function contactsRoute(state: AppState, tab: 'detail' | 'create'): Pick<AppState, 'page' | 'route' | 'shell'> {
@@ -185,8 +195,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'navigate': {
       const { type: _type, ...route } = action;
-      return withRoute(state, route, { lastChat: route.page === 'chat' ? route : (state.shell?.lastChat ?? null) });
+      return route.page === 'chat' ? chatRoute(state, route) : withRoute(state, route);
     }
+
+    case 'move-chat':
+      return withRoute(state, action.route, { lastChat: action.route });
 
     case 'shell-popover':
       return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), popover: action.popover } };

@@ -39,6 +39,16 @@ def test_each_allowed_family_operation_classifies_the_real_built_key(case) -> No
     assert generator.classify(document, case.key, case.operation) == [case.family]
 
 
+def test_both_announced_forms_of_a_mailbox_name_are_allowed_queries() -> None:
+    document = json.loads((ROOT / generator.CONTRACT_PATH).read_text(encoding="utf-8"))
+    keys = [
+        row["key"] for row in generator.golden_rows(ROOT)
+        if row["builder"] == "mailbox_liveliness_keys" and row["arguments"] == ["n safe"]
+    ]
+    assert sorted(keys) == ["mobe/v1/liveliness/mailbox/n safe", "mobe/v1/liveliness/mailbox/~biBzYWZl"]
+    assert [generator.classify(document, key, "get_liveliness") for key in keys] == [["liveliness-mailbox"]] * 2
+
+
 def test_unknown_family_is_rejected_for_every_operation() -> None:
     document = json.loads(generator.render_families(ROOT))
     for operation in generator.OPERATIONS:

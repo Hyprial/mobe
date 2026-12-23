@@ -13,7 +13,7 @@
 # - Only catalog probes opt in to the same in-memory readiness inputs as
 #   daemon.catalog. Ordinary ping callers keep their existing response shape.
 # - shutdown result_schema matches the identical 6-key acknowledgement emitted
-#   by serving _ipc_shutdown and the bootstrap wire host.
+#   by serving request_daemon_shutdown and the bootstrap wire host.
 # - Callbacks use unique names (_handle_ping, _handle_shutdown) for static
 #   reachability scanning.
 """IPC-only MethodSpec declarations and handlers for ping and shutdown."""
@@ -25,7 +25,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
-from .daemon.catalog import onboarding_host_registered
+from ..ports import DaemonPort
 from .daemon.readiness import READINESS_PROBES
 
 JsonObject = dict[str, Any]
@@ -169,7 +169,7 @@ RESTORE_LIGHT_SPECS = (PING_SPEC, SHUTDOWN_SPEC)
 
 
 def _handle_ping(
-    app: Any,
+    app: DaemonPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -178,21 +178,21 @@ def _handle_ping(
 
     del trusted_message_origin
     if params.get("catalogReadiness") is not True:
-        return app._ipc_ping()
-    return {**app._ipc_ping(catalog_only=True), "catalogReadiness": catalog_readiness(app)}
+        return app.read_daemon_ping()
+    return {**app.read_daemon_ping(catalog_only=True), "catalogReadiness": catalog_readiness(app)}
 
 
-def catalog_readiness(app: Any) -> dict[str, bool]:
+def catalog_readiness(app: DaemonPort) -> dict[str, bool]:
     """The readiness a catalog ping reports; the subscription hub compares it after a push."""
 
     return {
-        "onboarding": onboarding_host_registered(app),
+        "onboarding": app.has_onboarding_host,
         **{name: probe(app) for name, probe in READINESS_PROBES.items()},
     }
 
 
 def _handle_shutdown(
-    app: Any,
+    app: DaemonPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -200,7 +200,7 @@ def _handle_shutdown(
     """Delegate shutdown with a shallow dict copy of the caller parameters."""
 
     del trusted_message_origin
-    return app._ipc_shutdown(dict(params))
+    return app.request_daemon_shutdown(dict(params))
 
 
 RESTORE_LIGHT_BINDINGS = (

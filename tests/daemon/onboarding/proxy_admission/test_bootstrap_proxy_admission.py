@@ -262,6 +262,33 @@ def test_proxy_methods_require_admission_in_both_phases() -> None:
         assert request_catalog.METHOD_REGISTRY.get(name).preauthorize is not None
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        "feed.blocks.publish",
+        "feed.blocks.list",
+        "service.list",
+        "pac.flag.set",
+        "pac.flag.reset",
+        "pac.graph.activate",
+        "pac.graph.close",
+        "pac.actor.stop",
+        "pac.gc.preview",
+    ],
+)
+def test_ownerless_wire_refuses_registered_serving_methods(tmp_path, monkeypatch, method):
+    host, _ = _open_seam_host(tmp_path, monkeypatch)
+    try:
+        reply = _send_via_wire(host, method, {}, peer=_operator_peer())
+        assert reply["error"] == {
+            "code": "ACCOUNT_REQUIRED",
+            "message": "this daemon has no account yet; sign in first",
+            "data": {"reason": "ACCOUNT_REQUIRED", "phase": "bootstrap", "method": method},
+        }
+    finally:
+        host.close()
+
+
 def test_wire_application_binds_admitted_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

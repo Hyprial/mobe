@@ -8,7 +8,6 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 from typing import Any
 
 from mobe.kernel import DaemonLaunchResult, file_modes_are_significant, ipc_errors
@@ -74,12 +73,11 @@ def _install_channel_wheel(
         root = Path(tool_dir)
         root = root.resolve(strict=True) if ".." in root.parts else root.absolute()
         with updates.staging.staging_directory(root) as stage:
-            with tempfile.TemporaryDirectory(prefix="mobe-upgrade-") as raw:
-                try:
-                    path = updates.download_wheel(wheel, Path(raw))
-                except updates.UpdateProbeError as error:
-                    raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
-                completed = _run_uv_install(uv, path, stage, suffix, resolved)
+            try:
+                path = updates.download_wheel(wheel, stage)
+            except updates.UpdateProbeError as error:
+                raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
+            completed = _run_uv_install(uv, path, stage, suffix, resolved)
             with updates.installation_lock():
                 if receipt is not None and updates.read_install_receipt() != receipt:
                     raise OSError("installation or track changed while preparing the upgrade")
@@ -107,15 +105,17 @@ def _run_uv_install(
     try:
         child_env = updates.uv_install_environment()
         child_env.update(UV_TOOL_DIR=str(stage), UV_TOOL_BIN_DIR=str(stage / "entrypoints"))
-        completed = subprocess.run(
-            [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
-             sys.executable, str(path)],
-            text=True,
-            capture_output=True,
-            check=False,
-            env=child_env,
-            timeout=updates.UV_INSTALL_TIMEOUT,
-        )
+        with updates.staging.install_guard(stage) as spawn_kwargs:
+            completed = subprocess.run(
+                [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
+                 sys.executable, str(path)],
+                text=True,
+                capture_output=True,
+                check=False,
+                env=child_env,
+                timeout=updates.UV_INSTALL_TIMEOUT,
+                **spawn_kwargs,
+            )
     except updates.UpdateProbeError as error:
         detail = str(error)
     except subprocess.TimeoutExpired:

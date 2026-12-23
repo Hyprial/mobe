@@ -51,11 +51,9 @@ def build_native_transport(
     actor_host=None,
     rust_module=None,
 ):
-    selected = selection or (
-        select_transport_impl()
-        if implementation is None
-        else TransportImplementationSelection(implementation, "env")
-    )
+    if selection is None and implementation is None:
+        raise TypeError("build_native_transport needs a selection or implementation from its caller")
+    selected = selection or TransportImplementationSelection(implementation, "env")
     if selected.implementation == "python":
         native = PythonTransport(
             config, event_sink=event_sink, actor_host=actor_host

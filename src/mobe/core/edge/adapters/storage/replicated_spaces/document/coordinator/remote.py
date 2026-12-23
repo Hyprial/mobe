@@ -253,6 +253,9 @@ class StateRemote:
                     and isinstance(row.get("doc_id"), str)
                     and row.get("doc_id") not in ("meta", "tree", "")
                 }))
+                self._record_removed_blobs({
+                    node.blob_hash for node_id, node in was.nodes.items() if node_id not in rows_after
+                })
         except BaseException:
             registry.suspect = True
             raise
@@ -274,8 +277,10 @@ class StateRemote:
             except BaseException as exc:
                 del self._effect_context.pending[staged:]
                 if last:
-                    raise
+                    registry.suspect = True
                 self._log_after_commit(space, "projection", exc)
+                if last:
+                    raise
                 self._require_rebuild(space, registry)
         return Accepted() if failure is None else Pending("dependency")
 

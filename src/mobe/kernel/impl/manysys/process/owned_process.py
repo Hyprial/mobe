@@ -310,9 +310,38 @@ def process_exited_unreaped(pid: int, birth_identity: str) -> bool:
     if not sys.platform.startswith("linux"):
         return False
     observed = read_linux_process_stat(pid)
-    if observed is None or f"proc:{observed[2]}" != birth_identity:
+    if observed is None or parse_process_birth_marker(birth_identity).get("proc-starttime") != observed[2]:
         return False
     return observed[0] in DEAD_PROCESS_STATES
+
+
+def kill_leaderless_process_group(pid: int, birth_identity: str, *, grace_seconds: float) -> bool:
+    """Send SIGKILL after a successful signal to the leader's own group.
+
+    Like PID signalling, the last check and signal are separate syscalls. The
+    group can empty and its ID can be reused between them, even without a pause.
+    """
+
+    if sys.platform == "win32" or os.name == "nt" or type(pid) is not int or pid <= 0:
+        return False
+    deadline = time.monotonic() + max(0.0, grace_seconds)
+    try:
+        if pid == os.getpgid(0):
+            return False
+        while (remaining := deadline - time.monotonic()) > 0:
+            os.killpg(pid, 0)
+            time.sleep(min(0.01, remaining))
+        try:
+            os.getpgid(pid)
+        except ProcessLookupError:
+            pass
+        else:
+            if not process_exited_unreaped(pid, birth_identity):
+                return False
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        return False
+    return True
 
 
 def _read_darwin_bsdinfo(pid: int) -> _DarwinProcBsdInfo | None:
@@ -660,6 +689,7 @@ def terminate_fenced_process(
     *,
     birth_marker: str | None = None,
     process_group: bool = False,
+    force: bool = False,
 ) -> bool:
     """Terminate a process or process group only while its birth marker matches."""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
@@ -673,10 +703,11 @@ def terminate_fenced_process(
     if birth_marker is not None and not _posix_birth_marker_matches(pid, birth_marker):
         return False
     try:
+        termination_signal = signal.SIGKILL if force else signal.SIGTERM
         if process_group:
-            os.killpg(pid, signal.SIGTERM)
+            os.killpg(pid, termination_signal)
         else:
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, termination_signal)
     except ProcessLookupError:
         return False
     return True

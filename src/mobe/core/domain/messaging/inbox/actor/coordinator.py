@@ -12,11 +12,19 @@
 #   engine generation.
 # - stopping (ABI v1 5.4) is terminal for the port: a stopping actor never
 #   accepts again, so CLOSED in that state latches the port closed.
+# - An abrupt error leaving _on_io_completion's tell() (2026-12-23): the
+#   completion claim returns to RETRY for its own generation before the error
+#   propagates, so the lane thread offers the result again instead of
+#   looping on a claim nobody will settle.  A copy that was queued after all
+#   is ended by the actor's same-generation rule.  Ordinary exceptions keep
+#   the OVERLOADED retry.
 from __future__ import annotations
+import logging
 import threading
 import time
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from mobe.kernel import (
     STATE_AUTHORITY,
@@ -68,6 +76,9 @@ from .internal import (
 from .worker import DeliveryIoWorker
 from mobe.kernel import ipc_errors
 
+_LOG = logging.getLogger(__name__)
+_RETRY_KINDS = frozenset({"retry", "custody_retry"})
+
 class DeliveryCustodyCoordinator(InboxProjectionPort):
     """Bounded, event-only command admission for the delivery authority."""
 
@@ -102,7 +113,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         self._factory_generation = 0
         self._active_handler: DeliveryCustody | None = None
         self._database = database
-        self._receipts = _CompletionReceipts(mailbox_capacity + io_capacity * 8)
+        self._receipts = _CompletionReceipts(io_capacity + 1)
         self._handoffs = _DurableCompletionHandoffs(io_capacity + 1, self._receipts)
         self._completion_receipt_timeout = completion_receipt_timeout
         options = dict(service_options or {})
@@ -113,6 +124,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             transport,
             self._on_io_completion,
             self._record_durable_handoff,
+            actor_host=actor_host,
             capacity=io_capacity,
             alarm_human_delivery=alarm_human_delivery,
             node_id=node_id,
@@ -143,15 +155,19 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 self._active_handler = handler
             return handler
 
-        self._cell = actor_host.spawn(
-            ActorSpec(
-                name="delivery-custody",
-                handler_factory=factory,
-                mailbox_capacity=mailbox_capacity,
-                supervision_profile=STATE_AUTHORITY,
-                undelivered_sink=self._undelivered,
+        try:
+            self._cell = actor_host.spawn(
+                ActorSpec(
+                    name="delivery-custody",
+                    handler_factory=factory,
+                    mailbox_capacity=mailbox_capacity,
+                    supervision_profile=STATE_AUTHORITY,
+                    undelivered_sink=self._undelivered,
+                )
             )
-        )
+        except BaseException:
+            self._io_worker.drain(1.0)
+            raise
         self._handle: ActorHandle = self._cell.handle
 
     def _undelivered(self, command: object, reason: str) -> None:
@@ -368,8 +384,10 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         if generation != event.generation:
             if (
                 request.kind is DispatchIoKind.DELIVERY
-                and request.completion_kind != "submit"
+                and request.completion_kind in _RETRY_KINDS
             ):
+                if self._settle_superseded_retry(request, event):
+                    return AdmissionResult.ACCEPTED
                 return AdmissionResult.CLOSED
             command: object = ReassociateIoCompletion(
                 correlation_id=event.correlation_id,
@@ -379,7 +397,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 completion=event,
             )
         else:
-            command = event
+            command = replace(event, completion_kind=request.completion_kind)
         if not event.receipt_token:
             return AdmissionResult.CLOSED
         claim = self._receipts.claim(event.receipt_token, generation)
@@ -388,11 +406,22 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         if claim is CompletionReceiptClaim.SETTLED:
             return AdmissionResult.ACCEPTED
         if claim is CompletionReceiptClaim.NEW:
-            admission = self._cell.tell(command)
+            try:
+                admission = self._cell.tell(command)
+            except Exception:
+                admission = AdmissionResult.OVERLOADED
+            except BaseException:
+                self._receipts.acknowledge(
+                    event.receipt_token,
+                    CompletionReceiptState.RETRY,
+                    generation=generation,
+                )
+                raise
             if admission is not AdmissionResult.ACCEPTED:
                 self._receipts.acknowledge(
                     event.receipt_token,
                     CompletionReceiptState.RETRY,
+                    generation=generation,
                 )
                 return admission
         receipt = self._receipts.wait(
@@ -404,6 +433,37 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         if receipt is CompletionReceiptState.RETRY:
             return AdmissionResult.CLOSED
         return AdmissionResult.OVERLOADED
+
+    def _settle_superseded_retry(
+        self,
+        request: DispatchIoRequested,
+        completion: DispatchIoCompleted | DispatchIoFailed,
+    ) -> bool:
+        """Settle a retry result that no later generation can apply.
+
+        A message that still has its row is sent again; one without a row was
+        decided. Keeping the result would only hold its worker, so it needs no
+        more than a readable database. Its receipt must settle too: a pending
+        one would fill the bounded receipt table.
+        """
+
+        table = "custody" if request.completion_kind == "custody_retry" else "outbox"
+        message_ids = tuple(item.message.message_id for item in request.items)
+        held = self._held_message_ids(table, message_ids)
+        if held is None:
+            return False
+        missing = [message_id for message_id in message_ids if message_id not in held]
+        if missing:
+            _LOG.warning(
+                "inbox.old_result.rows_missing table=%s generation=%s messageIds=%s: "
+                "settled without its rows, the actor restarted during the send",
+                table,
+                request.generation,
+                missing,
+            )
+        self._receipts.acknowledge(request.receipt_token, CompletionReceiptState.SETTLED, observed=True)
+        self._publish_handoff(completion, "retry-superseded-by-restart")
+        return True
 
     def _record_durable_handoff(
         self,
@@ -429,6 +489,18 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             return False
         if not self._handoffs.record(request.correlation_id, request.receipt_token):
             return False
+        self._publish_handoff(completion, reason)
+        with self._lifecycle_lock:
+            closing = self._closing
+        if closing:
+            self._cell.tell(ReconcileIoHandoffs(request.correlation_id))
+        return True
+
+    def _publish_handoff(
+        self,
+        completion: DispatchIoCompleted | DispatchIoFailed,
+        reason: str,
+    ) -> None:
         try:
             self._events.publish(
                 DispatchIoFailed(
@@ -441,15 +513,18 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             )
         except Exception:
             pass
-        with self._lifecycle_lock:
-            closing = self._closing
-        if closing:
-            self._cell.tell(ReconcileIoHandoffs(request.correlation_id))
-        return True
 
     def _table_holds_all(self, table: str, message_ids: tuple[str, ...]) -> bool:
         if not message_ids:
             return True
+        held = self._held_message_ids(table, message_ids)
+        return held is not None and held.issuperset(message_ids)
+
+    def _held_message_ids(
+        self, table: str, message_ids: tuple[str, ...]
+    ) -> frozenset[str] | None:
+        """The given messages that still have a row, or None when unreadable."""
+
         if table not in {"outbox", "custody"}:
             raise ValueError(f"unsupported durable handoff table: {table}")
         try:
@@ -468,9 +543,8 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             finally:
                 connection.close()
         except sqlite3.Error:
-            return False
-        held = {str(row[0]) for row in rows}
-        return all(message_id in held for message_id in message_ids)
+            return None
+        return frozenset(str(row[0]) for row in rows)
 
     def _publish_admission_rejection(
         self,

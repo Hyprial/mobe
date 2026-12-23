@@ -452,7 +452,7 @@ class _StatusViewsMixin:
                 "mailboxes": list(self._presence.online_mailboxes()),
             }
 
-    def _ipc_top_snapshot(self) -> Any:
+    def read_top_snapshot(self) -> Any:
         now_ms = int(time.time() * 1000)
         # A batch path like ps: without the request snapshot every online
         # actor's liveness probe falls back to one supervisor round trip
@@ -503,7 +503,7 @@ class _StatusViewsMixin:
             "daemonEpoch": self.epoch,
         }
 
-    def _ipc_org_publish(self) -> Any:
+    def publish_org_context(self) -> Any:
         if self._org_endpoint is None:
             raise DaemonRequestError(
                 ipc_errors.DAEMON_NOT_READY, "org-context mesh endpoint is not ready"
@@ -525,7 +525,7 @@ class _StatusViewsMixin:
             ),
         }
 
-    def _ipc_org_fetch(self, params) -> Any:
+    def fetch_org_context(self, params) -> Any:
         from mobe.core.domain.cells.kinds.org.orgfs_migration import (
             OrgMigrationError,
             read_org_fetch_source,
@@ -625,7 +625,7 @@ class _StatusViewsMixin:
 
         return chat_directory_for_app(self)
 
-    def _ipc_targets(self, params) -> Any:
+    def list_message_targets(self, params) -> Any:
         kind = params.get("kind")
         if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
             raise DaemonRequestError(
@@ -695,7 +695,7 @@ class _StatusViewsMixin:
             ),
         }
 
-    def _ipc_hosts(self, params) -> Any:
+    def list_hosts(self, params) -> Any:
         with self._worker_status_snapshot():
             current = set(self._online_host_nodes())
         prefix = "host-presence:"

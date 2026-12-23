@@ -1,6 +1,6 @@
 # zenoh 搬进 Rust：会话、断线恢复与会话管理
 
-当前状态：部分实现（#1610；S4b 已对齐运行设置，S5a 已移动 presence 并切换指定调用方；默认实现切换待完成；未实现：S5b wiring 拆分及剩余调用方、S6 测试与脚本、S7 与 S4c 删除 Python 实现）
+当前状态：未实现（第一步 S1 至 S4a 在 #1610，尚未合入；其后是 S5 调用方切换、S6 测试与脚本、S4b 默认改为 Rust、S7 与 S4c 删除 Python 实现）
 
 #1556（父议题 #1555）· 2026-12-20（2026-12-21 按评审修订）· 已批准 · [决策](../reference/decisions.md#d-zenoh-rust)
 
@@ -162,15 +162,15 @@ authority 本身对外的控制面，今天按 `getattr` 取用：`session_healt
 
 | 项 | 合同 |
 |---|---|
-| 订阅与 liveliness 观察 | 4 条通道，每条默认有界 4096。`MOBE_ZENOH_CALLBACK_QUEUE_CAPACITY` 可覆盖每条通道的容量，非正值沿用 Python 的无容量上限行为。声明时按轮转固定到一条通道，通道内 FIFO。zenoh 回调线程只复制样本并尝试入队。 |
+| 订阅与 liveliness 观察 | 4 条通道，每条有界 4096（与今天的 `CALLBACK_LANES`、`DEFAULT_CALLBACK_QUEUE_CAPACITY` 相同）。声明时按轮转固定到一条通道，通道内 FIFO。zenoh 回调线程只复制样本并 `try_send`。 |
 | 溢出 | 通道满即丢弃，按键表达式计数；第 1 次及每 100 次发 `zenoh.subscriber.overflow`；总数由 `callback_overflow_count()` 给 authority，authority 照旧标记不完整并调度 history 恢复。 |
 | 通道线程 | Rust std 线程（不是 Tokio worker）。取出样本后 attach，调用声明时传入的 Python 可调用对象（即 authority 的准入包装，它只做非阻塞准入）；调用期间不持有任何 Rust 锁（GIL-01）。 |
 | 回调异常 | 捕获，发 `zenoh.subscriber.callback_failed`，通道继续。authority 的包装自己处理业务回调失败（标记 rejected 并调度恢复）。 |
 | 代数 | 只有一个权威代数：authority 的 `_generation`。每个声明方法多一个参数 `generation: int`，authority 传入声明时的代数（今天 `_declare_native(payload, generation)` 已在闭包中捕获，`session_actor.py:704-720`）。Rust 把它存在声明登记里，原样写入该声明产生的每个 `TransportSample.generation`；原生自行重建（重开、degraded 恢复）重放声明时沿用登记中的代数，不改写。authority 用自己的当前代数判断过期，与今天相同。原生会话计数只用于 `session_health().generation`（已发布的诊断字段），任何地方不拿它与 authority 代数比较。 |
-| 查询准入 | 两种实现均由会话共享 4 个 worker，默认 512 个排队名额，可由正整数 `MOBE_ZENOH_QUERY_QUEUE_CAPACITY` 覆盖。Rust 每个声明的处理函数最多有 256 个未完成查询（排队与执行合计），Python 随 O2a（#1811）对齐该上限。任一上限耗尽即丢弃，并沿用按键计数及 `zenoh.queryable.overflow`。 |
+| 查询准入 | Rust 会话共享 4 个 worker、512 个排队名额；每个声明的处理函数最多有 256 个未完成查询（排队与执行合计）。任一上限耗尽即丢弃，并沿用按键计数及 `zenoh.queryable.overflow`；不等待 worker。Python 已由 O2a（#2082）采用相同数值：4 个 worker、512 个排队名额、每个声明的处理函数 256 个未完成查询。仍有两处不同：Python 因单个处理函数满额而丢弃时不计数、不发 `zenoh.queryable.overflow`，Rust 会；Python 的 512 可用 `MOBE_ZENOH_QUERY_QUEUE_CAPACITY` 调整，Rust 固定。 |
 | 查询托管 | `Query` 放进 Rust RAII 守卫。worker attach 调 Python 处理函数，返回后 detach，逐个应答（应答键规则见下），再 drop。处理函数抛异常时尽力 `reply_err(b"QUERY_HANDLER_FAILED")`，然后 drop。drop 失败保留清理记录并重试，不重跑处理函数。spike 实测：查询的最终响应在 drop 时发出，因此 drop 不得延后。 |
 | 重拨前排空 | `reconfigure_connect` 先暂停查询准入并等在途清零（上限 5 秒）；超时恢复准入并抛 `TimeoutError`，会话不变。 |
-| 同步操作 | put/get/query/liveliness 读由 Python 线程（authority 的 effect 通道）调用。绑定先 `py.detach`（GIL-02），再阻塞等待跑在 `ZRuntime::Application` 上的 future；等待期间不持有 Rust 锁。`MOBE_ZENOH_LOCK_WAIT_SECONDS` 默认 30 秒，值必须有限且非负。成功的 put 若耗时超过 `MOBE_ZENOH_PUT_SLOW_SECONDS`（默认 5 秒），记录 `zenoh.put.slow`，包括 `key`、`elapsedSeconds` 和 `thresholdSeconds`。 |
+| 同步操作 | put/get/query/liveliness 读由 Python 线程（authority 的 effect 通道）调用。绑定先 `py.detach`（GIL-02），再阻塞等待跑在 `ZRuntime::Application` 上的 future；等待期间不持有 Rust 锁。超时与锁等待上限同今天（`MOBE_ZENOH_LOCK_WAIT_SECONDS`）。 |
 | 重入 | 回调或查询处理函数可以经 authority 调传输操作。不会死锁的原因：zenoh 回调线程从不等待 Python；通道和查询 worker 不是 zenoh 的运行时线程；同步操作不持锁等待；查询处理函数向本会话自己的 queryable 发查询时，由另一个查询 worker 处理，4 个都忙时新查询被 drop，发起方在自己的超时内返回空结果。S4 为这几种情形各写一个测试。 |
 | 引擎 | 不经过引擎邮箱，不调 actor turn；authority 的 effect 通道照旧。S4、S5 运行 actor turn 审计，不新增阻塞等待账本行。 |
 | 自由线程 | 只用 Rust 同步原语（FREE-01）；不同通道的回调可并行（FREE-02）；模块仍声明 `gil_used = false`（FREE-03）。S4 对上述路径跑 GIL-01、GIL-02、FREE-01–03 一致性测试。 |
@@ -189,7 +189,7 @@ authority 本身对外的控制面，今天按 `getattr` 取用：`session_healt
 - `transport/native/`：`loader.py`（2.2 节）、`selection.py`（2.6 节）、`adapter.py`（实现 `NativeTransport`，只做类型转换）、`python_impl.py`（N3 删除）。`transport/transport/` 已有 7 个直接文件（结构门禁上限），新文件一律放子目录；presence 移出后放 `transport/transport/presence/`。
 - `TransportSessionAuthority` 只把原生对象的类型从 `ZenohTransport` 改为 `NativeTransport`，并声明实现 `TransportControl`。它今天继承的 `SessionRecoveryMixin`（`session_recovery.py:115-161`：`session_health`、`set_endpoint_peers`、`link_diagnostic_counters`、`_recovery_allowed`、`_replay_declarations`）不含 zenoh 调用，S4 把它留在 `session_recovery.py`（改为调用 `NativeTransport` 的方法，`_replay_declarations` 传代数参数），没有新建 `session_control.py`。该文件里的原生侧代码（`TransportRecoveryMixin`、`reopen_native_once`、`rebuild_failure` 等，只被 `zenoh/transport.py` 使用）随 S7 删除，会话控制部分保留。
 - 调用方（S5）：`status/refresh.py`、`netendpoints/forwarding.py`、`messaging/maintenance.py`、`wiring/transport.py`、OrgFS `composition/directory.py` 与 `sync/space.py`、`org/mesh.py` 改为按 `TransportControl` 取用，不再用 `getattr` 或 `isinstance`。
-- S5a 将 presence 移到 `transport/transport/presence/directory.py`，并保留 `transport.transport` 的 `LivelinessDirectory` 导出。状态、维护、转发、OrgFS 和 org mesh 经端口调用。org mesh 的订阅回调统一进入原有的 actor 与 effect lane。S5b 负责 `wiring/transport.py`。
+- presence（`zenoh/presence.py`）只用端口方法，S5 把它移到 `transport/transport/presence/directory.py`。
 
 迁移表：
 
@@ -210,9 +210,9 @@ Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(a
 | 起点 | 事件 | 动作 | 终点 |
 |---|---|---|---|
 | Open | 操作返回 `session closed` | 持重开锁比较失败的会话是否仍是当前会话；是则按当前 connect 集重拨一次，否则直接用新会话重试 | Open(gen+1) 或 Degraded |
-| Open | `reconfigure_connect(new)` | 校验端点，暂停查询并排空（5 秒）。超时则恢复准入并保留旧会话。排空后标记 Rebuilding 并关闭旧会话，确认旧监听器退役后才打开新配置。已确认退役时保留关闭错误并继续。退役未确认则返回错误并进入恢复 | Open（排空超时）或 Rebuilding 或 Degraded |
+| Open | `reconfigure_connect(new)` | 端点校验；暂停查询并排空（5 秒）；标记 Rebuilding；关旧会话（抛错只记原因，继续）；开新配置 | 见下两行 |
 | Rebuilding | 新配置打开成功 | 装诊断监听，安装会话，gen+1，重放声明与 hook，发 opened、rebuilt | Open |
-| Rebuilding | 新配置失败 | 开旧配置。成功则安装、gen+1、重放，调用方得到新配置的错误。两次打开都失败时，错误包含两次打开和已确认退役时的关闭错误 | Open（旧端点）或 Degraded |
+| Rebuilding | 新配置失败 | 开旧配置；成功则安装、gen+1、重放，调用方得到新配置的错误 | Open（旧端点）或 Degraded |
 | Rebuilding | 重放失败 | 会话保留，发 `zenoh.session.replay_failed`，清除 Rebuilding | Open |
 | Degraded | 后台恢复（1、2、4、8、16、30 秒封顶） | 开旧配置，成功则安装、gen+1、重放，发 reopened | Open；失败记 `recoveryLastError`（≤300 字）留在 Degraded |
 | 任意 | `close(deadline)` | 停止准入（新操作返回 `Closed`）；取消恢复任务；暂停查询并排空；关所有声明；关会话并发 closed；停通道与诊断线程 | Closed，或 Closing 并返回超时 |
@@ -221,8 +221,6 @@ Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(a
 | Rebuilding / Degraded | close 与恢复竞争 | 恢复在安装前再查状态；已 Closing 则立即关掉刚开的会话，原因记 `recovery-race-close` | Closed |
 
 deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩余秒数，`None` 取 5 秒，覆盖排空、关闭和线程退出。authority 的 `close(timeout)` 先排空自己的回调池，再把剩余预算放进 `CloseSession` 命令（新增字段 `deadline`，单调时钟绝对值），control effect 执行时换算成剩余秒数传给原生 close；今天无参调用（`session_actor.py:841`）随之改掉。Rust 实现满足：超时抛 `TimeoutError`，状态停在 Closing，已接收的托管不释放，下一次 `close` 从未完成的步骤继续，不重复已完成的步骤、不重复发 closed；Python 实现（N3 删除）由 `native/python_impl.py` 包装 `ZenohTransport` 提供 `NativeTransport` 的全部签名，不改 `zenoh/transport.py`。四个声明方法接受 `generation=` 关键字，不传给 `ZenohTransport`，而是包住回调，把该代数写入交给 authority 的每个样本的 `generation` 字段（今天 authority 的闭包也是这样做的），原生重放时沿用。close：它保持今天按各步自身超时执行的行为，返回后若已超出预算再抛 `TimeoutError`，重复 close 的幂等性沿用今天（`test_zenoh_transport_lock.py:249-276`）；精确的预算测试只对 Rust 实现。测试：预算耗尽在排空查询时、在原生 close 时、在线程退出时各一个，每个之后再 close 成功且只发一次 closed；authority 剩余预算为 0 时原生 close 立即超时而不阻塞。
-
-显式重拨、前台重开和后台恢复每次进入 Rebuilding 都采样新的 `rebuildingSinceMs`，其余状态返回空值。声明遇到闭会话时与数据操作共用同一次前台重开，随后只重试一次。声明成功及登记均在会话所有者的同一把锁下执行。
 
 回退兼容测试（S4a）：`tests/daemon/transport/**` 的参数化夹具对 `python` 与 `rust` 两种实现都跑声明、样本代数、重放、关闭；N1（默认 `python`）与 N2（默认 `rust`，显式选 `python`）各跑一次，证明 Python 路径接受 `generation=` 且样本代数与 authority 一致。
 

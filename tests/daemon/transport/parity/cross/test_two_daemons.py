@@ -24,6 +24,8 @@ Decision record (file header; no inline comments by repository rule):
   3. Acknowledgement on the receiving daemon (``message.ack``) and terminal
      receipt observation on the sending daemon via ``message status``
      (``state == 'fetched'`` across the mesh).
+- A daemon that does not start is reported with the start failure from its own
+  log. The CLI answer names only the phase, and the log is deleted with the home.
 """
 
 from __future__ import annotations
@@ -97,7 +99,16 @@ def _start_side(
     daemon = IsolatedDaemon(executable, root, node_id, listen=listen, connect=connect)
     daemon.env["MOBE_TRANSPORT_IMPL"] = impl
     personality = install_fake_codex(daemon.root, daemon.env)
-    daemon.start()
+    try:
+        daemon.start()
+    except AssertionError as error:
+        failures = [
+            line
+            for log in root.rglob("daemon.jsonl")
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
+            if "daemon.start.failed" in line
+        ]
+        raise AssertionError(f"{error}\n{node_id} recorded: {failures}") from error
     return daemon, personality
 
 

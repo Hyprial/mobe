@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
 
@@ -53,6 +54,7 @@ func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
 
 func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
 	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}}
+	m.rosterWake = make(chan struct{}, 1)
 	if err := m.open(path, self, validateDecisionStore); err != nil {
 		return nil, err
 	}
@@ -74,6 +76,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
+	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
 func decodeStore(data []byte, s any) error {
@@ -91,6 +94,29 @@ func decodeStore(data []byte, s any) error {
 		return err
 	}
 	return required(data, reflect.TypeOf(s))
+}
+
+func withdrawApprovalsForLastDevices(tn *Tailnet, devices []string) {
+	owners := map[string]bool{}
+	for _, device := range devices {
+		if member := tn.Members[device]; member.State == "active" {
+			owners[member.Owner] = true
+		}
+	}
+	for device, member := range tn.Members {
+		if member.State == "active" && owners[member.Owner] && !slices.Contains(devices, device) {
+			delete(owners, member.Owner)
+		}
+	}
+	if len(owners) == 0 {
+		return
+	}
+	for id, invite := range tn.Invites {
+		if invite.State == InviteStateIssued && owners[invite.BoundOwner] {
+			invite.State = InviteStateWithdrawn
+			tn.Invites[id] = invite
+		}
+	}
 }
 
 func cloneStore[I any](s membershipStore[I]) membershipStore[I] {

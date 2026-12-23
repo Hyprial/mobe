@@ -105,6 +105,11 @@ nightly 仍可升级，不比较本地段的大小。
   `mobe daemon upgrade apply` 重启 daemon；忙或读不到就保留 pending，留到下一次
   成功完成的调度再判断（自动升级被关闭或该次运行失败时不重试重启，可手动
   `mobe daemon upgrade apply`）。交互式会话在 `top` 里没有 turn 字段，见 KP 登记的缺口。
+- 定时升级遇到 `UPGRADE_CHECK_FAILED`、`UPGRADE_FAILED` 或 `UPGRADE_INTERRUPTED` 时，
+  首次失败后约 15 分钟补试一次，仍失败则在首次失败后约 1 小时再补试一次。
+  daemon 重启会恢复补试进度。关闭自动升级或进入下一次定时窗口会取消尚未开始的补试。
+  `autoupdate.status` 的 `retryAt` 给出补试时间，`nextRunAt` 给出下一次运行时间。
+  上次失败时，`mobe doctor` 的 `auto-upgrade` 检查显示失败时间、原因、补试时间和手动升级命令。
 - 手动 `mobe daemon upgrade` 走同一条通道，装完立即重启，不受 `autoUpgrade` 约束；
   `--no-restart` 只安装，之后可运行 `mobe daemon restart` 切到新版本。
 - `mobe daemon upgrade status --json` 给出 `installKind`、`track`、`currentVersion`、
@@ -124,8 +129,8 @@ daemon 启动升级任务时读取当前 home 的代理设置，用解析出的 
 修改设置后，下一个任务使用新配置。代理连接失败时，任务会报错，不会改用直连。
 单独执行 `mobe daemon upgrade` 时，下载使用当前终端的代理环境。
 
-升级时，uv 子进程的 HTTP 读取超时默认为 90 秒。设置 `UV_HTTP_TIMEOUT`
-可以调整读取时限，最高为 299 秒。整个安装步骤的时限仍为 300 秒。
+下载 wheel 及 uv 下载依赖时，默认连续 30 秒没有收到数据即超时。
+`UV_HTTP_TIMEOUT` 可覆盖 uv 的读取时限，最高 899 秒。uv 安装步骤的总时限是 900 秒。
 
 ### 被取代的规则
 

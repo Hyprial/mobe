@@ -163,8 +163,16 @@ COMMIT_STATE: JsonObject = {
 OUTCOME_UNKNOWN_ERROR = MethodError(
     ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
     obj(commitState=COMMIT_STATE),
-    description="the write may or may not be saved; read the conversation before writing again",
+    description="the write may or may not be saved; inspect the affected state before writing again",
 )
+
+
+def outcome_unknown_error(description: str) -> MethodError:
+    return MethodError(
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        obj(commitState=COMMIT_STATE),
+        description=description,
+    )
 
 
 def domain_error(code: str, description: str, **data: Any) -> MethodError:

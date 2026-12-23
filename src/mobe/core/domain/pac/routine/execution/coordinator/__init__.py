@@ -64,6 +64,11 @@ __all__ = [
 ]
 
 
+def _named_registration(registration_id: object) -> dict[str, str]:
+    """The reserve keyword for a confirmed registration; nothing for an operation without one."""
+    return {} if registration_id is None else {"expected_registration_id": str(registration_id)}
+
+
 class RoutineCoordinator:
     """Typed, durable routine add/remove saga.
 
@@ -366,6 +371,7 @@ class RoutineCoordinator:
                         name=name,
                         reservation_id=reservation_id,
                         enforce_last=bool(effect.payload.get("enforceLast")),
+                        **_named_registration(effect.payload.get("expectedRegistrationId")),
                     )
                 except RoutineServiceError as error:
                     if error.code == "ROUTINE_NOT_FOUND":
@@ -461,11 +467,13 @@ def add_command(
 
 
 def remove_command(
-    *, operation_id: str, name: str, enforce_last: bool = False
+    *, operation_id: str, name: str, enforce_last: bool = False,
+    expected_registration_id: str | None = None,
 ) -> BeginRemove:
     return BeginRemove(
         f"routine-remove-{uuid4().hex}",
         operation_id,
         name,
         enforce_last,
+        expected_registration_id,
     )

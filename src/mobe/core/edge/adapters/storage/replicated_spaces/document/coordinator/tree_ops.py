@@ -137,6 +137,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     vector_covers,
     vector_digest,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import SYNC_BLOB_REASON
 
 _REQUIRED: Any = object()
 
@@ -186,6 +187,7 @@ class _TextSnapshot:
     revision: str
     state: bytes
     size: int
+    atomic_json: bool
 
 
 class StateTreeOps:
@@ -238,11 +240,13 @@ class StateTreeOps:
         self._refresh_members(space)
         self._refresh_versions(space, list(space.nodes))
 
-    @staticmethod
-    def _bound_index(space: _Space, registry: DocRegistry) -> NodeIndex:
+    def _bound_index(self, space: _Space, registry: DocRegistry) -> NodeIndex:
+        """Bind the index and cache whether this directory has a stored root row."""
+
         index = registry.doc_index
         if index is None or index.nodes is not space.nodes:
             index = NodeIndex(space.nodes)
+            index.committed_root = self._has_committed_tree_root(space)
             registry.doc_index = index
         return index
 
@@ -377,6 +381,7 @@ class StateTreeOps:
             node=self._node_info(space, item.node_id),
             content_revision=vector_digest(document.doc.get_state()),
             recorded_authors=document_authors(document.doc) if include_recorded_authors else (),
+            atomic_json=document.is_atomic_json,
         )
 
     def _content_doc(
@@ -515,7 +520,7 @@ class StateTreeOps:
     def change_cursor(self, space_id: str) -> str:
         """An opaque ``changes_since`` cursor for the events seen so far."""
 
-        self._space(space_id)
+        self._readable_space(space_id)
         with self._lock:
             count = len(self._events.get(space_id, ()))
         return f"{CURSOR_PREFIX}{self._process_token}:{count}"
@@ -538,7 +543,7 @@ class StateTreeOps:
     ) -> tuple[ChangeEvent, ...]:
         """The polling watch projection after a cursor or a version (design §9 R2)."""
 
-        self._space(space_id)
+        self._readable_space(space_id)
         with self._lock:
             events = tuple(self._events.get(space_id, ()))
         start = self._cursor_start(events, since_version) if since_version is not None else 0
@@ -554,6 +559,7 @@ class StateTreeOps:
         item = self._one(space, node)
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
+        self._check_shared_directory_removal(space, item)
         registry = self._registry(space_id)
         old_path = self._path(space, item.node_id)
         affected = [item.node_id]
@@ -576,6 +582,7 @@ class StateTreeOps:
         item = self._one(space, node, include_deleted=True)
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
+        self._check_shared_directory_removal(space, item)
         space_id = space.info.space_id
         registry = self._registry(space_id)
         targets = [item.node_id] + [
@@ -609,6 +616,7 @@ class StateTreeOps:
                     del space.tree.nodes[node_id]
 
         doomed = [space.nodes[node_id] for node_id in targets]
+        self._record_removed_blobs(digests)
         old_paths = {item.node_id: old_path}
         self._commit_many(
             space, (("tree", operation),), deletes=doc_ids, history=(live, "removed", old_paths)
@@ -622,6 +630,10 @@ class StateTreeOps:
         registry.doc_index = None
         self._release_blobs(space_id, digests)
 
+    def _record_removed_blobs(self, digests: set[str | None]) -> None:
+        if self.blobs is not None and hasattr(self.blobs, "queue_reclaims"):
+            self.blobs.queue_reclaims(None, tuple(sorted(digest for digest in digests if digest)))
+
     def _release_blobs(self, space_id: str, digests: set[str | None]) -> None:
         """Release blob references that no remaining row retains (§9 R13)."""
 
@@ -630,7 +642,7 @@ class StateTreeOps:
         retained = set(self.retained_blob_digests(space_id))
         for digest in sorted(digest for digest in digests if digest and digest not in retained):
             try:
-                self.blobs.release(space_id, digest)
+                self.blobs.release(space_id, digest, keep_reason=SYNC_BLOB_REASON)
             except Exception as exc:
                 self._log("warn", "orgfs.blob.release-failed", spaceId=space_id, digest=digest, error=str(exc))
 
@@ -724,7 +736,7 @@ class StateTreeOps:
             if entry is not None:
                 return TextReadSnapshot(
                     content=entry.content, version=entry.version, node=entry.info,
-                    content_revision=entry.revision,
+                    content_revision=entry.revision, atomic_json=entry.atomic_json,
                 )
         if self._in_space_command():
             return self._locked_text_snapshot(
@@ -912,7 +924,7 @@ class StateTreeOps:
         state = document.doc.get_state()
         return _TextSnapshot(
             node.node_id, doc_id, node.version, self._node_info(space, node.node_id),
-            content, vector_digest(state), state, size,
+            content, vector_digest(state), state, size, document.is_atomic_json,
         )
 
     def _nodes_naming(self, space: _Space, doc_id: str) -> list[_Node]:

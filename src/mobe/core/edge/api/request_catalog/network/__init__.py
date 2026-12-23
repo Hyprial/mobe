@@ -62,6 +62,11 @@ _PEER_RESULT = {"type": "object", "properties": {
     "required": ["addr", "found"], "additionalProperties": False}
 
 
+_STORED_EXPOSURE_ERRORS = {
+    "FORWARD_PROTOCOL": "the saved network exposures cannot be read or have an unsupported format",
+}
+
+
 def _spec(name, result, properties, *, mutates):
     http = name in {"network.expose", "network.exposures", "network.modelGateway"}
     binding = HttpBinding(
@@ -71,7 +76,7 @@ def _spec(name, result, properties, *, mutates):
         name=name, owner="daemon.forwarding", params_schema={
             "type": "object", "properties": properties, "additionalProperties": False if http else _JSON,
         }, result_schema=result,
-        errors=tuple(MethodError(code) for code in (
+        errors=tuple(MethodError(code, description="" if mutates else _STORED_EXPOSURE_ERRORS.get(code, "")) for code in (
             ipc_errors.INVALID_ARGUMENT, ipc_errors.DAEMON_RESTORING, ipc_errors.DAEMON_ERROR,
             *((ipc_errors.MODEL_GATEWAY_PROXY_UNSUPPORTED,) if name == "network.expose"
               else ("FORWARD_PROTOCOL",)),

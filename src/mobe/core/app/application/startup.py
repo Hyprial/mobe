@@ -23,12 +23,14 @@ from mobe.core.app.application.start_backoff import (
 )
 from mobe.core.app.bootstrap.exit_independence import (
     exit_guards_wanted,
+    process_exit_owned,
     release_exit_guards_for_logout,
 )
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import DaemonStartupPhase
@@ -135,6 +137,39 @@ class _ContextBoundProviderAuthRunner:
             return self._runner(model_vendor, on_device_code, stop=stop)
 
 
+class _StartupIdentityTransaction:
+    """Keep a launch-owned lock alive through any recovery step already using it."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._guard = threading.Lock()
+        self._borrows = 0
+        self._closing = False
+
+    @contextmanager
+    def borrow(self) -> Iterator[bool]:
+        with self._guard:
+            held = not self._closing
+            if held:
+                self._borrows += 1
+        try:
+            yield held
+        finally:
+            if held:
+                with self._guard:
+                    self._borrows -= 1
+                    if self._closing and not self._borrows:
+                        self._stream.close()
+
+    def close(self) -> None:
+        with self._guard:
+            if self._closing:
+                return
+            self._closing = True
+            if not self._borrows:
+                self._stream.close()
+
+
 class _StartupMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
@@ -185,6 +220,7 @@ class _StartupMixin:
         identity_transaction_stream: Any | None = None,
         launch_id: str | None = None,
     ) -> None:
+        """A stop after the logout promotion check can leave without the final pass (tracked in #1948)."""
         self._launch_id = launch_id
         if ownership_stream is not None:
             if self._lock_stream is not None:
@@ -198,9 +234,13 @@ class _StartupMixin:
             # before the home guard is claimed.  A guard failure must release
             # that descriptor, but must not run the broad partial-runtime
             # shutdown path used after startup has begun.
-            if ownership_stream is not None and self._lock_stream is not None:
-                self._lock_stream.close()
-                self._lock_stream = None
+            try:
+                if ownership_stream is not None and self._lock_stream is not None:
+                    self._lock_stream.close()
+                    self._lock_stream = None
+            finally:
+                if identity_transaction_stream is not None:
+                    identity_transaction_stream.close()
             raise
         # Startup announces each phase for the same reason shutdown does, and
         # for a sharper one: everything between resolving endpoints and
@@ -224,6 +264,11 @@ class _StartupMixin:
                 )
                 raise
 
+        startup_identity = (
+            _StartupIdentityTransaction(identity_transaction_stream)
+            if identity_transaction_stream is not None else None
+        )
+        self._startup_identity_transaction = startup_identity
         run_failed = False
         failure_type: str | None = None
         failure_site: str | None = None
@@ -311,9 +356,9 @@ class _StartupMixin:
             # once this generation is ready to accept ping/shutdown, so a
             # login cannot commit into the construction window; every
             # launch path (CLI, supervisor, manual) goes through here.
-            if identity_transaction_stream is not None:
-                identity_transaction_stream.close()
-                identity_transaction_stream = None
+            self._startup_identity_transaction = None
+            if startup_identity is not None:
+                startup_identity.close()
             if endpoint := getattr(self, "_owner_device_endpoint", None):
                 endpoint.restore_selected()
             from mobe.core.domain.cells.kinds.org.interface import start_org_request_mailbox_worker_for_app
@@ -344,9 +389,11 @@ class _StartupMixin:
             frame = None
             raise
         finally:
-            if identity_transaction_stream is not None:
-                identity_transaction_stream.close()
-                identity_transaction_stream = None
+            self._startup_identity_transaction = None
+            if startup_identity is not None:
+                startup_identity.close()
+            close_final = process_exit_owned(self)
+            close_errors: tuple[BaseException, ...] = ()
             try:
                 trace = getattr(self, "_stop_request_trace", None)
                 observed = trace.last if trace is not None else None
@@ -367,8 +414,29 @@ class _StartupMixin:
                 # A blocked close must not prevent the exit guarantee from
                 # being armed. Embedded daemons still never own process exit.
                 self._arm_exit_backstop(TEARDOWN_BUDGETED_SECONDS)
-                self._close()
-                if run_failed:
+                close_final = process_exit_owned(self)
+                self._shutdown_completed_steps = set() if not close_final and exit_guards_wanted(self) else None
+                try:
+                    while True:
+                        try:
+                            close_errors += self._close(final=close_final)
+                        except BaseException as error:
+                            self._log_trace(
+                                "warn", "daemon.close.failed", resource="shutdown",
+                                errorType=type(error).__name__, error=str(error)[:500],
+                            )
+                            close_errors += (error,)
+                        if close_final:
+                            break
+                        if not process_exit_owned(self) and not (
+                            close_errors and not run_failed
+                            and exit_guards_wanted(self) and self.stop_policy.deliberate
+                        ):
+                            break
+                        close_final = True
+                finally:
+                    self._shutdown_completed_steps = None
+                if run_failed or close_errors:
                     self._wait_before_relaunch()
             finally:
                 # Replace the broad close deadline with the final exit grace,
@@ -376,10 +444,12 @@ class _StartupMixin:
                 self._arm_exit_backstop()
                 try:
                     shutdown_errors = self._finish_shutdown_and_leave(
-                        previous_handlers, failed=run_failed
+                        previous_handlers, owned=close_final, failed=run_failed,
+                        close_incomplete=bool(close_errors),
                     )
+                    shutdown_errors = close_errors + shutdown_errors
                 finally:
-                    release_exit_guards_for_logout(self)
+                    release_exit_guards_for_logout(self, owned=close_final)
                 # Reached only when this daemon does not own the process; in
                 # production `_finish_shutdown_and_leave` does not return.
                 # ⚠️ Raised rather than swallowed so a failed teardown step is

@@ -14,6 +14,14 @@
 # - Package S (2026-11-25): the two snapshot-layer tests and the journal
 #   history test were deleted with the journal store and its per-version
 #   snapshots.
+# - Lock hold and garbage collection (#2198, 2026-12-23): the lock-hold test
+#   times the work done while the space lock is held, so a garbage-collection
+#   pause is kept out of the measurement by one full collection before it and
+#   automatic collection off during it.  The 0.25 s limit does not move.  A
+#   hold that exceeds it reports its wall time and the holding thread's own
+#   CPU time side by side: wall far above CPU says the thread was not running,
+#   the two close together say real work (a collection pause is real work to
+#   both, which is why it is excluded rather than told apart afterwards).
 """One orgfs write must cost the same however large the space is.
 
 2026-10-06: every write rewrote and fsynced the state file of every document
@@ -27,6 +35,8 @@ write touches can, because a whole-space rewrite scales with the space.
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+import contextlib
+import gc
 import os
 from pathlib import Path
 import threading
@@ -122,12 +132,23 @@ class _RecordingStore:
 
 
 class _HoldProbe:
+    """Wrap the space lock and time every hold.
+
+    ``holds`` holds, for each hold, the wall time and the CPU time the holding
+    thread itself used.  #2198: the two are reported together, because a wall
+    time far above the CPU time says the thread was not running (a machine
+    pause), while the two close together say the hold did real work.  A
+    garbage-collection pause is real work to the second number as well, which
+    is why the test keeps collection out of the measurement instead.
+    """
+
     def __init__(self, lock: threading.RLock) -> None:
         self.lock = lock
         self._state_lock = threading.Lock()
         self._started: dict[int, list[float]] = {}
+        self._cpu_started: dict[int, list[float]] = {}
         self._holder_threads: dict[int, threading.Thread] = {}
-        self.holds: list[float] = []
+        self.holds: list[tuple[float, float]] = []
         self.waiters = 0
         self.holders = 0
         self.holder_alive = False
@@ -147,6 +168,7 @@ class _HoldProbe:
         with self._state_lock:
             self.waiters -= 1
             self._started.setdefault(ident, []).append(time.perf_counter())
+            self._cpu_started.setdefault(ident, []).append(time.thread_time())
             self._holder_threads[ident] = threading.current_thread()
             self.holders = len(self._holder_threads)
             self.max_holders = max(self.max_holders, self.holders)
@@ -160,9 +182,12 @@ class _HoldProbe:
         ident = threading.get_ident()
         with self._state_lock:
             started = self._started[ident].pop()
-            self.holds.append(time.perf_counter() - started)
+            self.holds.append(
+                (time.perf_counter() - started, time.thread_time() - self._cpu_started[ident].pop())
+            )
             if not self._started[ident]:
                 del self._started[ident]
+                del self._cpu_started[ident]
                 del self._holder_threads[ident]
             self.holders = len(self._holder_threads)
             self.holder_alive = bool(self._holder_threads) and all(
@@ -195,8 +220,62 @@ def test_identical_directory_documents_create_no_tree_commits() -> None:
         assert facade.close_effects()
 
 
+LOCK_HOLD_LIMIT_SECONDS = 0.250
+
+
+@pytest.fixture
+def automatic_collection_restored():
+    """Fail unless the test leaves automatic garbage collection as it found it.
+
+    #2198: collection is state of the whole process, shared with every other
+    test in the shard.  This is checked after the test body has returned or
+    raised, so a test that fails for its own reason is still caught here if it
+    also left collection off.
+    """
+
+    was_enabled = gc.isenabled()
+    yield
+    assert gc.isenabled() == was_enabled, (
+        f"automatic garbage collection was {'on' if was_enabled else 'off'} before the test "
+        f"and is {'on' if gc.isenabled() else 'off'} after it"
+    )
+
+
+@contextlib.contextmanager
+def _no_collection_while_measuring():
+    """Keep garbage-collection pauses out of the timed holds (#2198).
+
+    A full collection of a test process that holds a CI shard's worth of tests
+    takes longer than the lock-hold limit, and when it starts inside a hold it
+    is charged to that hold.  One full collection runs first, so the measurement
+    starts from a collected heap, and automatic collection stays off until the
+    block ends.  The former state is restored in ``finally``, so a failing test
+    restores it too.
+    """
+
+    gc.collect()
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
 @pytest.mark.perf_bound
-def test_space_authority_lock_hold_stays_below_250ms_during_list_write_mix() -> None:
+def test_space_authority_lock_hold_stays_below_250ms_during_list_write_mix(
+    automatic_collection_restored: None,
+) -> None:
+    """No hold of the space lock lasts 250 ms while lists and writes overlap.
+
+    #2198: the limit is on the work done while holding the lock.  A garbage
+    collection pause that begins inside a hold is not that work (#2198 measured
+    one at 0.38 s in a process with about 11,000 collected tests, next to holds
+    of about 3 ms), so collection is kept out of the measurement.  Work that
+    really holds the lock for longer still fails: the limit is unchanged.
+    """
+
     facade = LocalOrgFs(author="user:cost", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space_id = facade.create_space("lock-hold").space_id
@@ -214,20 +293,28 @@ def test_space_authority_lock_hold_stays_below_250ms_during_list_write_mix() -> 
             finally:
                 finished.set()
 
-        writer = threading.Thread(target=write, name="orgfs-lock-hold-probe")
-        writer.start()
-        while not finished.wait(0.001):
-            facade.spaces()
-            waiters, holders, holder_alive = probe.snapshot()
-            assert waiters >= 0
-            assert holders in {0, 1}
-            assert holder_alive is bool(holders)
-        writer.join(2)
-        assert not writer.is_alive()
+        with _no_collection_while_measuring():
+            writer = threading.Thread(target=write, name="orgfs-lock-hold-probe")
+            writer.start()
+            try:
+                while not finished.wait(0.001):
+                    facade.spaces()
+                    waiters, holders, holder_alive = probe.snapshot()
+                    assert waiters >= 0
+                    assert holders in {0, 1}
+                    assert holder_alive is bool(holders)
+            finally:
+                writer.join(2)
+            assert not writer.is_alive()
         assert probe.snapshot() == (0, 0, False)
         assert probe.max_holders == 1
         assert probe.max_waiters >= 1
         assert probe.holds
-        assert max(probe.holds) < 0.250, max(probe.holds)
+        wall, cpu = max(probe.holds, key=lambda hold: hold[0])
+        assert wall < LOCK_HOLD_LIMIT_SECONDS, (
+            f"the longest hold of the space lock took {wall:.4f}s wall and {cpu:.4f}s of the "
+            f"holding thread's own CPU time, limit {LOCK_HOLD_LIMIT_SECONDS}s; wall far above "
+            "CPU means the thread was not running, the two close together mean real work"
+        )
     finally:
         assert facade.close_effects()

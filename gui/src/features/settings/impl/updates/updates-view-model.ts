@@ -5,6 +5,12 @@
  *   (autoupdate.history). 「升级状态暂未就绪」 is reworded 「升级状态还没准备好」 for the unavailable-copy vocabulary.
  * - History and steps link both ways by step id: a history entry with a stepId that is in the step list points at
  *   that step, and the step shows the version and date of the entry that recorded it.
+ * - Automatic upgrade failure warning (upgrade-retry-2026-12-22.md §5, R2): reuses the existing `warning` Problem
+ *   field (no new component, colour or layout). Scheduler `lastError` takes priority; when `lastRun.ok === false` and
+ *   not skipped, maps known error codes to Chinese explanations, adds retry timing from `retryAt` only when
+ *   `autoUpgradeEnabled === true` (falling back to the daily schedule wording if `retryAt` is null or unparseable,
+ *   never reading `nextRunAt` here), and reassures that the current version still works only for known codes. Never
+ *   exposes raw `error`, paths, URLs, or the code string.
  */
 import type { AutoupdateStatusResult } from '../../../../client/generated/types';
 import type { UpdateChange } from '../api/device-apis';
@@ -14,6 +20,12 @@ import { formatDate, formatTimestamp } from '../shared/format';
 const STEP_LABELS = { 'mcp-entry-v1': '旧启动参数迁移', 'autoupdate-timer-v1': '旧自动更新定时器退役', other: '其他迁移步骤' } as const;
 const STEP_STATES = { pending: '待处理', done: '记录为完成', failed: '记录为失败', unknown: '状态未知' } as const;
 const KIND_LABELS = { install: '首次安装', 'auto-update': '自动更新', 'manual-update': '手动更新', migration: '迁移' } as const;
+const UPGRADE_FAILURE_REASONS = new Map<string, string>([
+  ['UPGRADE_CHECK_FAILED', '无法检查或下载新版本，可能是网络不通。'],
+  ['UPGRADE_FAILED', '安装没有完成，可能是下载太慢或中断。'],
+  ['UPGRADE_INTERRUPTED', '升级中途被中断。'],
+]);
+const UNKNOWN_UPGRADE_FAILURE_REASON = '升级没有完成。请运行 mobe doctor 查看原因。';
 
 export type Loaded<T> =
   | { readonly kind: 'loading' }
@@ -102,6 +114,26 @@ function scheduleText(value: AutoupdateStatusResult): string {
   return value.schedule.map((slot) => `${String(slot.hour).padStart(2, '0')}:${String(slot.minute).padStart(2, '0')}`).join('、') || '—';
 }
 
+function autoupdateWarning(value: AutoupdateStatusResult): Problem | null {
+  if (value.lastError) {
+    return { title: '调度异常', text: '请刷新核对，尚不能确认升级完成。' };
+  }
+  if (!value.lastRun || value.lastRun.ok !== false || value.lastRun.skipped === true) {
+    return null;
+  }
+  const code = typeof value.lastRun.code === 'string' ? value.lastRun.code : null;
+  const knownReason = code !== null ? UPGRADE_FAILURE_REASONS.get(code) : undefined;
+  const parts: string[] = [knownReason ?? UNKNOWN_UPGRADE_FAILURE_REASON];
+  if (value.autoUpgradeEnabled === true) {
+    const retryTime = value.retryAt ? formatTimestamp(value.retryAt) : '—';
+    parts.push(retryTime !== '—' ? `将在 ${retryTime} 再试一次。` : '下次按每日计划再试。');
+  }
+  if (knownReason !== undefined) {
+    parts.push('当前版本可以继续使用。');
+  }
+  return { title: '上次自动升级没有成功', text: parts.join('') };
+}
+
 function autoupdateModel(state: Loaded<AutoupdateStatusResult>, write?: WriteState): AutoupdateModel {
   if (state.kind === 'loading') return { kind: 'loading' };
   if (state.kind === 'not-ready') return { kind: 'problem', problem: { title: '升级状态还没准备好', text: '请稍后刷新。' } };
@@ -129,7 +161,7 @@ function autoupdateModel(state: Loaded<AutoupdateStatusResult>, write?: WriteSta
   ];
   return {
     kind: 'ready', rows, preferences, developer, write: write ?? 'idle',
-    warning: value.lastError ? { title: '调度异常', text: '请刷新核对，尚不能确认升级完成。' } : null,
+    warning: autoupdateWarning(value),
   };
 }
 

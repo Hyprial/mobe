@@ -41,9 +41,22 @@ def login(monkeypatch, tmp_path):
     return SimpleNamespace(port=port, box=box, ticket=ticket, joins=joins, clock=clock, link=link)
 
 
-def test_invitation_waits_for_one_answer_checks_device_and_does_not_rejoin(login):
+def test_invitation_waits_for_one_answer_checks_device_and_does_not_rejoin(login, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.domain.cells.kinds.org.network.request.operations import join_approved_request
+    from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC
+
     port, ticket = login.port, login.ticket
     waits = []
+    app = SimpleNamespace()
+    settle = port.join
+    monkeypatch.setattr(ipc, "_join_and_settle", lambda _app, link: settle(link))
+
+    def unexpected_public_dispatch(*args, **kwargs):
+        pytest.fail("an approved mailbox reply went through the public join handler")
+
+    monkeypatch.setattr(ipc, "ipc_org_join", unexpected_public_dispatch)
+    port.join = lambda link: join_approved_request(app, link, declared_errors=ORG_JOIN_SPEC.errors)
 
     def wait(seconds):
         waits.append(seconds)
@@ -111,7 +124,9 @@ def test_login_change_during_pending_does_not_redeem(login):
     assert not login.joins
 
 
-@pytest.mark.parametrize("reason", ["INVITE_CONSUMED", "INVITE_INVALID", "MEMBER_CONFLICT", "MEMBER_REVOKED"])
+@pytest.mark.parametrize(
+    "reason", ["INVITE_CONSUMED", "INVITE_INVALID", "INVITE_WITHDRAWN", "MEMBER_CONFLICT", "MEMBER_REVOKED"],
+)
 def test_signed_invite_rejections_do_not_fall_back(login, reason):
     login.box.view.update(status="refused", decision="rejected", error_code=reason.lower())
     raises(reason, lambda: login.port.accept_invitation(login.ticket.link))

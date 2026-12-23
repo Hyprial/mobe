@@ -2820,7 +2820,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.admin",
-      "help": "List local agents, presence and scoped cell run diagnostics.\n\nMissing runState means unsupported, not idle. Permission coverage=false\nmeans the carrier cannot report permission waits, not that none exist.\nThe 主 Agent row is labelled; --main shows only that row.",
+      "help": "List local agents, presence and scoped cell run diagnostics.\n\nMissing runState means unsupported, not idle. Permission coverage=false\nmeans the carrier cannot report permission waits, not that none exist.\nThe 主 Agent row is labelled; --main shows only that row. An agent being\ndestroyed shows the status 正在删除 ahead of its run state.",
       "params": [
         {
           "opts": [
@@ -3330,7 +3330,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.admin",
-      "help": "Reset an agent to no harness, like a fresh 主 Agent.\n\nStops the agent, then clears its 默认 harness and any other harness\nchoice, models, launch settings, harness args and working directory.\nIts address, name, avatar, memory, conversations and groups are kept;\nafterwards pick a harness again.  This is how the 主 Agent, which cannot\nbe destroyed, returns to the unconfigured state.  The daemon shows what\nis cleared and kept before you confirm; non-interactive callers must\npass --yes.",
+      "help": "Reset an agent to no harness, like a fresh 主 Agent.\n\nStops the agent, then clears its 默认 harness and any other harness\nchoice, models, launch settings, harness args and working directory.\nIts address, name, avatar, memory, conversations, groups and connected\nplatforms are kept; afterwards pick a harness again.  This is how the 主 Agent, which cannot\nbe destroyed, returns to the unconfigured state.  The daemon shows what\nis cleared and kept before you confirm; non-interactive callers must\npass --yes.",
       "params": [
         {
           "opts": [
@@ -3828,7 +3828,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.admin",
-      "help": "Permanently delete an agent. THIS CANNOT BE UNDONE.\n\nDestroying an agent stops its connectors, deletes its record, and discards\nits undelivered messages. There is no tombstone and no revival: messages\nalready sent to this agent lose a resolvable recipient, and recreating the\nsame name later gives you a new, empty agent -- not this one back.\nInteractive terminals may confirm after seeing the workspace inventory;\nnon-interactive callers must pass --yes.",
+      "help": "Permanently delete an agent. THIS CANNOT BE UNDONE.\n\nDestroying an agent stops its connectors, deletes its record, and discards\nits undelivered messages. There is no tombstone and no revival: messages\nalready sent to this agent lose a resolvable recipient, and recreating the\nsame name later gives you a new, empty agent -- not this one back. While\nthe deletion is in progress the agent is listed with the status 正在删除.\nInteractive terminals may confirm after seeing the workspace inventory;\nnon-interactive callers must pass --yes.",
       "params": [
         {
           "opts": [
@@ -11355,7 +11355,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.service.grants",
-      "help": "Grant one locally exposed service port to an org device or ``@members``.",
+      "help": "Grant one locally exposed service port to one member device or ``@members``.",
       "params": [
         {
           "opts": [
@@ -11403,7 +11403,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Recipient '<owner>/<deviceId>' or '@members'.",
+          "help": "Recipient: one device of one member as '<owner>/<deviceId>', or '@members' for every member device. A one-device grant does not follow the member to another device; grant again when they change devices.",
           "nargs": 1,
           "metavar": null,
           "default": null,

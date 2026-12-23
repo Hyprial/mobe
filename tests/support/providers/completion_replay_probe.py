@@ -1,4 +1,9 @@
-"""Only pause real EffectLane retry callbacks/worker; never fabricate events."""
+"""Deliver real EffectLane completions twice in a fixed order; never fabricate results.
+
+The lane keeps a completion pending through the owner turn, so a second copy
+never arrives by itself. The probe queues D1, H2, D2: the decision completion,
+the settled helper completion again, and the decision completion again.
+"""
 
 import pathlib
 import threading
@@ -22,8 +27,7 @@ lock = threading.Lock()
 sends = {}
 receives = {}
 selected = None
-helper_twice = threading.Event()
-decision_twice = threading.Event()
+selected_completion = None
 stale_acked = threading.Event()
 other_release = threading.Event()
 
@@ -65,27 +69,30 @@ original_apply = ProviderAuthAuthority._apply_decision
 
 
 def observed_tell(cell, event):
-    global selected
+    global selected, selected_completion
     if isinstance(event, EffectCompleted):
         if event.operation_id.startswith("helper:") and event.result:
             request, _ = event.result
             if request.provider == "kimi-coding" and request.round_no == 3:
                 selected = event.operation_id
         if selected and event.operation_id in (selected, "finished:" + selected):
-            key = event.operation_id
-            with lock:
-                sends[key] = sends.get(key, 0) + 1
-                n = sends[key]
-            # Establish H2 before D2 while owner is held at D1 before ACK.
-            if mode != "baseline" and key == "finished:" + selected and n == 2:
-                assert helper_twice.wait(3)
-            result = ActorCell.tell(cell, event)
-            record("native-completion-enqueued", operation=key, copy=n)
-            if key == selected and n == 2:
-                helper_twice.set()
-            if key == "finished:" + selected and n == 2:
-                decision_twice.set()
-            return result
+            if event.operation_id == selected:
+                selected_completion = event
+            events = (event,)
+            if mode != "baseline" and event.operation_id != selected and not sends.get(event.operation_id):
+                events = (event, selected_completion, event)
+            results = []
+            for item in events:
+                with lock:
+                    sends[item.operation_id] = n = sends.get(item.operation_id, 0) + 1
+                results.append(ActorCell.tell(cell, item))
+                record(
+                    "native-completion-enqueued",
+                    operation=item.operation_id,
+                    copy=n,
+                    admission=results[-1].value,
+                )
+            return results[0]
     return ActorCell.tell(cell, event)
 
 
@@ -135,6 +142,22 @@ def apply(self, command):
             )
 
 
+def held_helpers(self):
+    with self._helpers._condition:
+        operations = [operation for operation, _generation in self._helpers._pending]
+    with self._guard:
+        runners = {operation: self._runners.get(operation) for operation in operations}
+    return {operation: item and item[1] for operation, item in runners.items()}
+
+
+def checked_receive(self, event):
+    try:
+        return receive(self, event)
+    except BaseException as exc:
+        record("owner-error", error=repr(exc))
+        raise
+
+
 def receive(self, event):
     if not isinstance(event, EffectCompleted):
         return original_receive(self, event)
@@ -142,16 +165,23 @@ def receive(self, event):
     if selected and key == "finished:" + selected:
         receives[key] = receives.get(key, 0) + 1
         n = receives[key]
-        if mode != "baseline" and n == 1:
-            assert helper_twice.wait(3)
-            assert decision_twice.wait(3)
+        before = held_helpers(self)
+        reused_id_present = key in self._commands
         original_receive(self, event)
         record("decision-ack-applied", copy=n, **snapshot(self))
         if n == 2:
+            after = held_helpers(self)
             record(
                 "replayed-decision-ack",
-                reused_id_present=key in self._commands,
-                helper_custody=self._helpers.snapshot().outstanding,
+                reused_id_present=reused_id_present,
+                selected_held=selected in after,
+                released=sorted(set(before) - set(after)),
+                unowned=[operation for operation, request in after.items() if request is None],
+                held=[
+                    (request.provider, request.round_no)
+                    for request in after.values()
+                    if request is not None
+                ],
             )
             stale_acked.set()
             other_release.set()
@@ -192,7 +222,7 @@ def error(args):
 
 threading.excepthook = error
 ProviderAuthAuthority.__init__ = init
-ProviderAuthAuthority._receive = receive
+ProviderAuthAuthority._receive = checked_receive
 ProviderAuthAuthority._run_helper = run
 ProviderAuthAuthority._apply_decision = apply
 m._wait = observed_wait

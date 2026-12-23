@@ -83,7 +83,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.composition.cells.org_documents import OrgCellDocuments
+from mobe.core.app.composition.cells.documents import sole_authority
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
@@ -99,7 +99,13 @@ from mobe.core.app.composition.cells.reconcile import (
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.edge.services.tailnet import read_left_orgs
 from mobe.core.app.onboarding.lifecycle.user_cell import matches_home_binding
-from mobe.core.domain.cells.interface import CellRuntimeUnavailable, open_identity_cache
+from mobe.core.domain.cells.interface import (
+    CellDocuments,
+    CellRuntimeUnavailable,
+    OrgAgentView,
+    OrgBindings,
+    open_identity_cache,
+)
 from mobe.kernel import canonical_user_uri
 
 CELL_RUNTIME_CLOSE_TIMEOUT_S = 5.0
@@ -194,6 +200,33 @@ def local_cell_authority(app: Any) -> str:
     return authority
 
 
+class _RegistryHolder:
+    """Snapshot membership once per pass. Requests and snapshot misses use live reads.
+
+    A missing registry (including ``app.agents is None``) means unknown membership.
+    Keep the holder check installed so composition fails closed.
+    """
+
+    def __init__(self, agents: Any) -> None:
+        self._agents = agents
+        self._ids: set[str] | None = None
+
+    def begin_pass(self) -> None:
+        try:
+            self._ids = {agent.agent_id for agent in self._agents.list()}
+        except Exception:
+            self._ids = None
+
+    def __call__(self, agent_id: str) -> bool | None:
+        return None if self._ids is None else agent_id in self._ids
+
+    def live(self, agent_id: str) -> bool:
+        lookup = getattr(self._agents, "by_agent_id", None)
+        if callable(lookup):
+            return lookup(agent_id) is not None
+        return any(agent.agent_id == agent_id for agent in self._agents.list())
+
+
 def _no_writer_bindings() -> dict[str, str]:
     return {}
 
@@ -231,14 +264,17 @@ def _compose(app: Any) -> CellRuntime:
     )
     cache = open_identity_cache(Path(app.state_dir), identity)
     try:
+        logger = getattr(app, "_log", None)
         runtime = CellRuntime(
             fs=fs,
             spaces=CellSpaces(fs, left_orgs=lambda: read_left_orgs(home)),
             cache=cache,
             identity=identity,
             writer_bindings=_no_writer_bindings,
-            logger=getattr(app, "_log", None),
-            org_documents=OrgCellDocuments(fs, writer),
+            agent_holder=_RegistryHolder(getattr(app, "agents", None)),
+            logger=logger,
+            documents=CellDocuments(fs, writer, sole_authority(app)),
+            org_agent_view=OrgAgentView(fs, OrgBindings(fs, identity, cache, logger=logger), logger=logger),
         )
         runtime.start()
     except BaseException:

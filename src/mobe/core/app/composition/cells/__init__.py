@@ -3,6 +3,7 @@
 from mobe.core.app.composition.cells.agents import (
     CUSTODY_EXTERNAL,
     agent_custody,
+    custom_tool_rules,
     seed_launch_policy,
 )
 from mobe.core.app.composition.cells.params import cell_params
@@ -33,6 +34,7 @@ __all__ = [
     "cell_params",
     "cell_runtime",
     "close_cell_runtime",
+    "custom_tool_rules",
     "local_author",
     "nudge_member_reconcile",
     "seed_launch_policy",

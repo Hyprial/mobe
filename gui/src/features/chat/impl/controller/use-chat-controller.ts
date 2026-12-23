@@ -25,6 +25,8 @@
  * - The route's `focusMessageId` passes to the view unchanged; finding the message is the stream's.
  * - (main-agent S3a, 2026-12-20) The projection passes through `useMainAgentChat`, which changes only the main
  *   Agent's direct conversation (local contact quick action, harness prompt, quick actions).
+ * - (#1896, 2026-12-23) Wires `useMemberChangeRefresh` so new membership change events in an open group's
+ *   history refresh cached group members in the background even when the group panel is closed.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -72,6 +74,7 @@ import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
 import { useVerifiedContact } from '../assistant/use-verified-contact';
 import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
+import { useMemberChangeRefresh } from '../members/use-member-change-refresh';
 import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-agent-chat';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
@@ -397,6 +400,13 @@ function useChatProjection({
     if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
   }, [groupSelected, hasRecapBlock, groupAdmin]);
+  useMemberChangeRefresh({
+    groupId: groupSelected,
+    historyStatus: groupEntry?.historyStatus,
+    membershipStatus: groupEntry?.membershipStatus,
+    messages: groupEntry?.messages,
+    groupAdmin,
+  });
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
   const unaddressable = capabilities.chatTargets !== undefined && directSelected && state.status === 'ready'

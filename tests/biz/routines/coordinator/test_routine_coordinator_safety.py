@@ -3,15 +3,19 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sqlite3
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from mobe.kernel import ipc_errors
+from mobe.kernel import PortAdmission, ipc_errors
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.composition.cells.member_rows.rows import CellReconcileStartBarrier
-from mobe.core.domain.pac.routine.execution.service import RoutineFacade, RoutineService
-from mobe.core.domain.pac.routine.storage.store import RoutineRow, RoutineSnapshot
+from mobe.core.domain.pac.routine.execution.coordinator import RoutineCoordinator, remove_command
+from mobe.core.domain.pac.routine.execution.registry import RoutinePacEffect, RoutineRegistry
+from mobe.core.domain.pac.routine.execution.registry.core import _RegistryCore
+from mobe.core.domain.pac.routine.execution.service import RoutineFacade, RoutineService, RoutineServiceError
+from mobe.core.domain.pac.routine.storage.store import RoutineCycleRow, RoutineRow, RoutineSnapshot, RoutineStore
 from mobe.core.domain.pac.routine.templates import render_template
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine
 
@@ -110,6 +114,108 @@ def test_corrupt_projection_is_explicit_instead_of_aborting_the_read() -> None:
     assert projection["readable"] is False
     assert "canonical agent URI" in str(projection["schemaError"])
     assert projection["produces"] == "not-an-agent"
+
+
+class _Pac:
+    """The two calls a reserve, a pause and a resume need from PAC."""
+
+    def rearm_boundary(self, *, routine_name: str) -> int:
+        return 0
+
+    def status(self, *, graph_id: str) -> dict[str, object]:
+        return {"state": "running"}
+
+
+def _reserved_service(tmp_path) -> RoutineService:
+    return RoutineService(
+        pac=_Pac(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+
+
+_SELFDRIVE = dict(
+    owner="agent:test:isolated:coordinator", escalate_to="user:test",
+    tier_launches=TIER_LAUNCHES,
+)
+
+
+def test_reserve_refuses_a_registration_the_caller_did_not_confirm(tmp_path) -> None:
+    """A removal is reserved for the registration the caller confirmed, or not at all."""
+    service = _reserved_service(tmp_path)
+    text = render_template("selfdrive", **_SELFDRIVE)
+    try:
+        service.add(yaml_text=text, owner="user:test")
+        confirmed = service.status(name="selfdrive")["registrationId"]
+        service.remove(name="selfdrive")
+        service.add(yaml_text=text, owner="user:test")
+        replacement = service.status(name="selfdrive")["registrationId"]
+        assert replacement != confirmed
+
+        with pytest.raises(RoutineServiceError) as refused:
+            service.reserve_remove(
+                name="selfdrive", reservation_id="remove-1",
+                expected_registration_id=confirmed,
+            )
+        assert refused.value.code == "ROUTINE_COORDINATOR_CONFLICT"
+        assert service._projection.removal_reservation("selfdrive") is None
+        with pytest.raises(RoutineServiceError) as not_reserved:
+            service.remove(name="selfdrive", reservation_id="remove-1")
+        assert not_reserved.value.code == "ROUTINE_COORDINATOR_CONFLICT"
+
+        reserved = service.reserve_remove(
+            name="selfdrive", reservation_id="remove-2",
+            expected_registration_id=replacement,
+        )
+        assert reserved["registrationId"] == replacement
+        reservation = service._projection.removal_reservation("selfdrive")
+        assert reservation is not None and reservation.registration_id == replacement
+    finally:
+        service.close()
+
+
+def test_reserved_row_cannot_be_replaced_before_the_delete(tmp_path) -> None:
+    """Between reserve and delete no path puts another task of the same name in the row."""
+    service = _reserved_service(tmp_path)
+    text = render_template("selfdrive", **_SELFDRIVE)
+    try:
+        service.add(yaml_text=text, owner="user:test", enabled=True)
+        confirmed = service.status(name="selfdrive")["registrationId"]
+        service.reserve_remove(
+            name="selfdrive", reservation_id="remove-1", expected_registration_id=confirmed,
+        )
+
+        def still_confirmed() -> bool:
+            reservation = service._projection.removal_reservation("selfdrive")
+            return (
+                service.status(name="selfdrive")["registrationId"] == confirmed
+                and reservation is not None
+                and reservation.reservation_id == "remove-1"
+                and reservation.registration_id == confirmed
+            )
+
+        answers: dict[str, str] = {}
+        for label, attempt in (
+            ("add", lambda: service.add(yaml_text=text, owner="user:test", enabled=True)),
+            ("set", lambda: service.set(name="selfdrive", yaml_text=text)),
+            ("resume", lambda: service.resume(name="selfdrive")),
+            ("pause", lambda: service.pause(name="selfdrive")),
+            ("remove", lambda: service.remove(name="selfdrive")),
+        ):
+            try:
+                attempt()
+            except RoutineServiceError as refused:
+                answers[label] = refused.code
+            else:
+                answers[label] = "accepted"
+            assert still_confirmed(), f"{label} ({answers[label]}) replaced the reserved row"
+
+        assert answers["add"] == "ROUTINE_EXISTS"
+        assert answers["set"] == "ROUTINE_BUSY"
+        assert answers["remove"] == "ROUTINE_BUSY"
+        assert service.remove(name="selfdrive", reservation_id="remove-1")["removed"] is True
+        assert service.list() == {"routines": []}
+    finally:
+        service.close()
 
 
 def test_invalid_stored_routine_is_visible_removable_and_does_not_hide_siblings(
@@ -321,3 +427,161 @@ def test_routine_coordinator_launch_is_refused_while_the_daemon_restores(gate) -
     result = app._ensure_routine_coordinator(routine, recovering=False)
     assert len(launches) == 1
     assert result["actor"] == "agent:test:isolated:coordinator"
+
+
+
+_DUTY_YAML = (
+    "version: 2\nmode: scheduled\nname: duty\nschedule:\n  interval: 15m\n"
+    "actor: agent:o:n:duty\ntask: Check progress.\n"
+    "on_task_timeout:\n  action: escalate\n  escalate_to: user:test\n"
+)
+
+
+class _StartPac:
+    def __init__(self) -> None:
+        self.statuses: dict[str, dict[str, object]] = {}
+        self.starts: list[str] = []
+
+    def start_idempotent(self, **kwargs) -> dict[str, object]:
+        graph_id = f"routine-duty-{len(self.starts):08d}"
+        self.starts.append(graph_id)
+        self.statuses[graph_id] = {"state": "running", "target": kwargs["target"]}
+        return {"graphId": graph_id, "state": "running"}
+
+    def status(self, *, graph_id: str) -> dict[str, object]:
+        return self.statuses[graph_id]
+
+    def rearm_boundary(self, *, routine_name: str) -> int:
+        return 0
+
+
+def _wait_for(predicate, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def _claim_probe(tmp_path, monkeypatch) -> tuple[RoutineService, _StartPac, list[bool]]:
+    database = tmp_path / "routines.sqlite3"
+    seed = RoutineStore(database)
+    seed.apply(routine=RoutineRow("duty", _DUTY_YAML, "user:test", True, 999_999, 0, "[]", 0, 1))
+    seed.close()
+    claims: list[bool] = []
+    original_claim = _RegistryCore._claim_start
+
+    def claim(self, command):
+        admitted: list[bool] = []
+        publish = self._publish
+
+        def traced(output):
+            if type(output).__name__ == "RoutineStartAdmission":
+                admitted.append(output.admitted)
+            publish(output)
+
+        self._publish = traced
+        try:
+            original_claim(self, command)
+        finally:
+            self._publish = publish
+        claims.extend(admitted)
+
+    monkeypatch.setattr(_RegistryCore, "_claim_start", claim)
+    pac = _StartPac()
+    service = RoutineService(
+        pac=pac, alarm=object(), state_dir=tmp_path, source_query=lambda _filter: [],
+        load_authored=load_authored_routine,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    return service, pac, claims
+
+
+def _inject_start(service: RoutineService, tmp_path) -> None:
+    generation = service._handle.snapshot().generation
+    row = service._projection.get_routine("duty")
+    effect = RoutinePacEffect(
+        effect_id="routine-io-claim-probe", parent_correlation_id="cycle-claim-probe",
+        generation=generation, version=row.version, routine_name="duty", task_uuid="claim-probe",
+        operation="pac.start", target="agent:o:n:duty", task_text="do it",
+        escalate_to="user:test", timeout_seconds=60.0, sender="user:test",
+    )
+    writer = RoutineStore(tmp_path / "routines.sqlite3")
+    try:
+        writer.apply(
+            cycle=RoutineCycleRow(
+                "cycle-claim-probe", "duty", generation, row.version, pending_start=1,
+            ),
+            add_effects=(RoutineRegistry.effect_row(effect),),
+        )
+    finally:
+        writer.close()
+
+
+def test_reserved_start_refused_and_graph_closed(tmp_path, monkeypatch) -> None:
+    """A start claimed between reserve and pause is refused, so deletion leaves no open graph."""
+    service, pac, claims = _claim_probe(tmp_path, monkeypatch)
+    at_reserve = threading.Event()
+    release = threading.Event()
+    original_reserve = service.reserve_remove
+
+    def reserve(**kwargs):
+        result = original_reserve(**kwargs)
+        at_reserve.set()
+        assert release.wait(10.0)
+        return result
+
+    monkeypatch.setattr(service, "reserve_remove", reserve)
+    closes: list[tuple[str, str]] = []
+    coordinator = RoutineCoordinator(
+        state_dir=tmp_path, routines=service,
+        ensure_coordinator=lambda routine: {"actor": routine["actor"]},
+        retire_coordinator=lambda routine: {"actor": routine["actor"]},
+        close_graph=lambda graph_id, actor: closes.append((graph_id, actor)),
+        load_authored=load_authored_routine,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    result = None
+    try:
+        assert coordinator.begin(
+            remove_command(operation_id="remove-1", name="duty", enforce_last=False)
+        ) is PortAdmission.ACCEPTED
+        assert at_reserve.wait(3.0), "the saga did not reach reserve"
+        assert service._projection.removal_reservation("duty") is not None
+        _inject_start(service, tmp_path)
+        assert _wait_for(lambda: bool(claims), 3.0), "the start was never claimed"
+    finally:
+        release.set()
+        try:
+            result = coordinator.wait("remove-1", 5.0)
+        finally:
+            coordinator.close(3.0)
+            service.close()
+
+    assert claims and not any(claims), claims
+    assert pac.starts == []
+    assert result["removed"] is True
+    assert pac.statuses == {}
+    assert closes == []
+
+
+def test_cancelled_removal_leaves_the_task_able_to_start(tmp_path, monkeypatch) -> None:
+    """Cancelling the reservation lifts the same refusal and the pending start is admitted."""
+    service, pac, claims = _claim_probe(tmp_path, monkeypatch)
+    try:
+        service.reserve_remove(name="duty", reservation_id="remove-1")
+        _inject_start(service, tmp_path)
+        assert _wait_for(lambda: bool(claims), 3.0), "the start was never claimed"
+        reserved_claims = list(claims)
+        reserved_starts = list(pac.starts)
+        service.cancel_remove(name="duty", reservation_id="remove-1")
+        assert _wait_for(lambda: bool(pac.starts), 3.0), "the start did not resume after cancel"
+        resumed_claims = list(claims)
+    finally:
+        service.close()
+
+    assert reserved_claims and not any(reserved_claims), reserved_claims
+    assert reserved_starts == []
+    assert any(resumed_claims), resumed_claims
+    assert len(pac.starts) == 1

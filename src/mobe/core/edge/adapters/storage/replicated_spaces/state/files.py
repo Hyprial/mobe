@@ -59,11 +59,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from pycrdt import Doc
+
 from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import (
     DELTA_MAGIC,
     MAGIC_BYTES,
     CorruptStateFile,
     DeltaScan,
+    apply_stored_update,
     batch_digest,
     decode_batch,
     decode_state,
@@ -79,6 +82,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import File
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import (
     COMPACTION_BYTES,
     COMPACTION_RECORDS,
+    DIRECTORY_DOC_IDS,
     Batch,
     CommitNotWritten,
     Interrupted,
@@ -293,8 +297,8 @@ class FileStateStore:
     def _create_space(self) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
         (self._dir / DOCS_DIR).mkdir(exist_ok=True)
-        self._replace(self._dir / SPACE_FILE, space_json_bytes(self.space_id), "space")
         self._ops.fsync_dir(self._dir.parent, "space.fsync-parent")
+        self._replace(self._dir / SPACE_FILE, space_json_bytes(self.space_id), "space")
 
     def _replace(self, path: Path, data: bytes, label: str) -> None:
         temp = temp_path(path)
@@ -453,19 +457,39 @@ class FileStateStore:
         self._ops.unlink(self._dir / PENDING_FILE, "pending.unlink")
         self._ops.fsync_dir(self._dir, "pending.unlink-fsync-dir")
 
+    def _check_recovery_updates(self, batch: Batch | None) -> None:
+        """Reject undecodable directory updates before recovery changes any files."""
+        appends: dict[str, list[bytes]] = {doc_id: [] for doc_id in DIRECTORY_DOC_IDS}
+        if batch is not None:
+            for doc_id, update in batch.appends:
+                if doc_id in appends:
+                    appends[doc_id].append(update)
+        for doc_id, updates in appends.items():
+            doc = Doc()
+            state = self.load(doc_id)
+            if state:
+                apply_stored_update(doc, state)
+            for update in updates:
+                apply_stored_update(doc, update)
+
     def _recover(self) -> None:
         pending = self._dir / PENDING_FILE
-        if self._ops.unlink(temp_path(pending), "pending.discard"):
-            self._ops.fsync_dir(self._dir, "pending.discard-fsync-dir")
         try:
             raw = pending.read_bytes()
         except FileNotFoundError:
-            self._ops.fsync_dir(self._dir, "space.open-fsync-dir")
-            return
+            raw = None
+        self._ops.fsync_dir(self._dir, "space.open-fsync-dir")
         try:
-            batch = decode_batch(raw)
+            batch = None if raw is None else decode_batch(raw)
         except CorruptStateFile as exc:
             raise self._corrupt(pending, exc) from exc
+        temporary = temp_path(pending)
+        if raw is not None or temporary.exists(follow_symlinks=False):
+            self._check_recovery_updates(batch)
+        if self._ops.unlink(temporary, "pending.discard"):
+            self._ops.fsync_dir(self._dir, "pending.discard-fsync-dir")
+        if raw is None:
+            return
         if batch is None:
             self._log("warn", "orgfs.state.batch-discarded", bytes=len(raw))
             self._remove_pending()

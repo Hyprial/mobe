@@ -3,6 +3,8 @@
  * - The controller reads three sources on its own: the Agent directory (`useAgentDirectory`, through the API the
  *   route hands over), the organisation domain the shell provides, and display names through the route's users
  *   port. The feature never imports `app/`; the route passes the shell, the APIs and which pages exist.
+ * - Wait for the first local Agent read before merging organisation rows. A first failure permits the organisation
+ *   fallback, and a manual reload preserves the settled state and rows for the current source.
  * - Agent chat targets come from `targets {kind:'agent'}` (deliverable, canonical `agent:` URIs only).
  *   Targets are read only while the chat page exists. Clicking a remote Agent checks the target again.
  * - The members group follows the organisation the shell is viewing (`useViewedOrgDetail`, shared with the
@@ -52,6 +54,7 @@ export interface ContactsController {
   readonly onCreateAgent?: () => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRetryAgents: () => void;
+  readonly retryingAgents: boolean;
   readonly orgDirectoryPartial: boolean;
   readonly onRetryMembers: () => void;
   readonly memberRetryState: ReturnType<typeof useViewedOrgDetail>['retryState'];
@@ -130,10 +133,13 @@ export function useContactsController(
   sources: ContactsSources,
   access: ContactsAccess,
 ): ContactsController {
-  const directory = useAgentDirectory(sources.agents?.list ? sources.agents : undefined);
+  const directory = useAgentDirectory(sources.agents);
+  const agentStatus = directory.status === 'unwired' ? 'unwired'
+    : !directory.hasCompletedRead ? 'loading'
+      : directory.retrying || directory.error !== undefined ? 'error' : 'ready';
   const { snapshot } = useOrgDomain();
   const viewed = useViewedOrgDetail(shell, undefined);
-  const openMemberChat = useMemberChat(shell, viewed);
+  const openMemberChat = useMemberChat(shell, viewed, access.chat);
   const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined);
   const localUsers = useLocalUsers(sources.users);
   const names = localUsers.result.status === 'ready' ? memberDisplayNames(localUsers.result.rows) : null;
@@ -142,9 +148,10 @@ export function useContactsController(
 
   const orgAgents = snapshot.orgAgentDirectory;
   const views = useMemo(() => {
+    if (agentStatus === 'loading') return [];
     const local = directory.rows.map(directoryRowToView);
     return orgAgents === undefined ? local : mergeOrganizationAgents(local, orgAgents);
-  }, [directory.rows, orgAgents]);
+  }, [agentStatus, directory.rows, orgAgents]);
 
   function message(row: ContactRow, targetUri: string | undefined) {
     if (row.kind === 'person') {
@@ -165,8 +172,8 @@ export function useContactsController(
 
   const model = contactsModel({
     agents: {
-      status: directory.error === undefined ? directory.status : 'error',
-      error: directory.error === undefined ? null : '请重新读取本机 Agent。',
+      status: agentStatus,
+      error: agentStatus === 'error' ? '请重新读取本机 Agent。' : null,
       views,
       targets: agentTargets.targets,
     },
@@ -193,7 +200,9 @@ export function useContactsController(
     ...(access.agentCreate ? { onCreateAgent: () => shell.navigate({ page: 'agent-create' }) } : {}),
     ...(joinOrCreate ? { onJoinOrCreate: joinOrCreate } : {}),
     onRetryAgents: directory.reload,
-    orgDirectoryPartial: Object.values(snapshot.orgAgentDirectoryStatus ?? {}).some((status) => status !== 'ok'),
+    retryingAgents: directory.retrying === true,
+    orgDirectoryPartial: agentStatus !== 'loading'
+      && Object.values(snapshot.orgAgentDirectoryStatus ?? {}).some((status) => status !== 'ok'),
     onRetryMembers: viewed.retry,
     memberRetryState: viewed.retryState,
     memberIssue: viewed.viewedId ? snapshot.details[viewed.viewedId]?.identityIssue : undefined,

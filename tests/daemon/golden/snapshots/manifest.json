@@ -14,7 +14,7 @@
   "request_methods/pac-gc-preview uses a real PacGc, GraphWorkflowService and AgentRegistry, with the PAC GC test Application and Runtime ports instead of production cell observation composition; production projection revision is covered separately."
  ],
  "snapshots": {
-  "control/agents.json": "0a43219a4d67d325afb8b026c0b2cc258ba36e1a7d89ccd2db54aecacca34cf2",
+  "control/agents.json": "ba346ee0bcdd252b53ccfb472a5308564ecd1301e904de27b184fb2089c75055",
   "control/routines.json": "53da561be059b236fa2895e78d195bb266b07b15546ee273cb4e789da00b9af7",
   "control/workflows-live.json": "ce38cfb7267a463b68358b1c88776764a4472af032749a32f0a694a79ab99315",
   "control/workflows.json": "56d0ec6a9f40b9130aeee6be5605d23908cd0353b36d762f3de977f93e8b9bcf",

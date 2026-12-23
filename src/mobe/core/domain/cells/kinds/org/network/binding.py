@@ -50,6 +50,7 @@ from mobe.kernel import ORGFS_CONTENT_PENDING
 
 
 ACL_POLICY_DOC = "policy/role-grants.json"
+REFUSED_ACL_SPACE = "refused-acl-space"
 INVITE_SPACE_MODES = MappingProxyType({"directory": "rw", "acl": "ro"})
 JOIN_BODY_WAIT_SECONDS = 5.0
 JOIN_ACTOR_HEADROOM_SECONDS = 25.0
@@ -89,7 +90,8 @@ def resolve_org_acl_space(fs: OrgFs, org: str) -> tuple[Any | None, str | None]:
         return None, "missing-acl-binding"
     matches = [space for space in fs.spaces() if space.space_id == acl_space_id]
     if len(matches) != 1:
-        return None, "unknown-acl-space-id"
+        reason = REFUSED_ACL_SPACE if fs.has_refused_space(acl_space_id) else "unknown-acl-space-id"
+        return None, reason
     acl_space = matches[0]
     if acl_space.owner != directory.owner:
         return None, "acl-owner-mismatch"

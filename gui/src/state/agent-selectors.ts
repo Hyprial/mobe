@@ -85,6 +85,8 @@ export interface ManagedAgentView {
   readonly organizationLabel: string;
   readonly ownerLabel: string;
   readonly host: string;
+  /** 删除进行中（`agent.list` 的 `status=deleting`）；只在为真时给出，展示「正在删除」并先于运行状态。 */
+  readonly deleting?: true;
   readonly availability: AgentAvailability;
   readonly model: AgentConnectionView;
   readonly channel: AgentConnectionView;
@@ -99,9 +101,15 @@ export const AGENT_STATUS_LABELS = {
   unknown: '状态未确认',
   disabled: '已停用',
   noModel: '未指定模型',
+  deleting: '正在删除',
 } as const;
 
 export const AGENT_NOT_FOUND = '找不到该 Agent';
+
+/** The status text of one Agent: 正在删除 while a deletion is in progress, ahead of any other status. */
+export function agentStatusLabel(agent: Pick<ManagedAgentView, 'deleting'>, fallback: string): string {
+  return agent.deleting ? AGENT_STATUS_LABELS.deleting : fallback;
+}
 
 const UI_BASE = 10;
 

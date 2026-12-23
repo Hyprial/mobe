@@ -7,7 +7,7 @@ Decision notes:
   each file keeps room under the 1000-line limit.
 - ``DaemonApplication`` lists ``_MessageReplyMixin`` directly: the inbox
   authority gate binds the raw ``submit``/``ack`` sites in
-  ``_ipc_message_reply`` to the state host through that exact base.
+  ``submit_message_reply`` to the state host through that exact base.
 - Slice GC3: a pending row whose conversation is a group id is answered in
   the group (``inbox_surface.groups.messages.reply_in_group``), before any
   recipient resolution or submit, and is then acknowledged
@@ -109,7 +109,7 @@ class _MessageReplyMixin:
             raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
         return agent.uri, agent.cell_id, member[1]
 
-    def _ipc_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def submit_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
             method=method,
@@ -269,10 +269,9 @@ class _MessageReplyMixin:
         # The explicit association is stored for every reply, not only the
         # adapter bridge: the gate and the link RTT read it back (R2).
         reply_body["replyTo"] = message_id
-        recipient = canonical_user_end(
-            self._resolve_agent_alias(normalize_agent_recipient(original.sender)),
-            self.agents,
-        )
+        target = normalize_agent_recipient(original.sender)
+        deleting = self._deleting_agent_target(target)
+        recipient = canonical_user_end(deleting or self._resolve_agent_alias(target), self.agents)
         local_target = bound_inbox_target(self, uid_recipients((recipient,)))
         if classify_target_identity(recipient) == TARGET_KIND_HOST:
             raise DaemonRequestError(
@@ -282,7 +281,8 @@ class _MessageReplyMixin:
                 "not receive actor messages",
                 {"target": recipient},
             )
-        self._refuse_undeliverable_local_target(recipient)
+        if deleting is None:
+            self._refuse_undeliverable_local_target(recipient)
         if adapter_name is None and _undeliverable_outbox_recipient(recipient):
             raise DaemonRequestError(
                 ipc_errors.MESSAGE_REPLY_UNAVAILABLE,
@@ -387,6 +387,16 @@ class _MessageReplyMixin:
                 "CORRELATION_IN_FLIGHT" not in str(error)
             ):
                 raise
+            read_notes = getattr(error, "__notes__", ())
+            if read_notes:
+                self._log(
+                    "warn",
+                    "daemon",
+                    "harness.reply.receipt_read_failed",
+                    messageId=message_id,
+                    replyMessageId=reply.message_id,
+                    failure=read_notes[-1],
+                )
             # Ambiguous external completion is not failure and must not
             # ACK the inbound question.  The deterministic reply message
             # id/correlation lets the caller retry and join the same

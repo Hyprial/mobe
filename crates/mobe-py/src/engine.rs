@@ -104,7 +104,11 @@ pub(crate) struct EngineInner {
     pub(crate) test_pump_start_failure: std::sync::atomic::AtomicBool,
     #[cfg(feature = "conformance-handlers")]
     pub(crate) test_pump_hold: crate::spawn::TestPumpHold,
+    #[cfg(test)]
+    pub(crate) failure_gate: Mutex<Option<stop_tests::FailureGate>>,
 }
+#[cfg(test)]
+mod stop_tests;
 
 impl EngineInner {
     pub(crate) fn rt_block_on<F: std::future::Future>(&self, future: F) -> Option<F::Output> {
@@ -400,6 +404,8 @@ impl Engine {
             ),
             #[cfg(feature = "conformance-handlers")]
             test_pump_hold: crate::spawn::TestPumpHold::from_env(),
+            #[cfg(test)]
+            failure_gate: Mutex::new(None),
         });
 
         // Start the engine supervisor inside the runtime (6.5).
@@ -806,7 +812,7 @@ impl Engine {
         {
             let mut inner = lock(&cell.inner);
             // SUP-07: reset only from quarantined and never while draining.
-            if inner.state != CellState::Quarantined || inner.draining {
+            if inner.stop_requested() || inner.state != CellState::Quarantined || inner.draining {
                 return false;
             }
             inner.budget.clear();
@@ -838,20 +844,8 @@ impl Engine {
                 },
             );
         });
-        let cell_id = cell.id.clone();
-        // Ractor timers spawn onto the tokio runtime: they need the runtime
-        // context on this thread, not block_on.
-        let supervisor_ref = self.inner.supervisor_ref();
-        let handle = self
-            .inner
-            .with_rt_enter(|| {
-                supervisor_ref.send_after(Duration::ZERO, move || SupervisorMsg::Respawn {
-                    cell_id,
-                    generation,
-                })
-            })
-            .expect("engine runtime is shut down");
-        lock(&cell.inner).restart_timer = Some(handle);
+        self.inner
+            .with_rt_enter(|| self.inner.arm_restart(&cell, generation, Duration::ZERO));
         self.inner.notify_activity();
         true
     }
@@ -866,6 +860,7 @@ impl Engine {
         // Resolve before any state change; unknown id in the list -> KeyError.
         let (cells, pools, engine_wide) = match &actor_ids {
             None => {
+                self.inner.enter_engine_wide_drain();
                 let cells = self
                     .inner
                     .cells

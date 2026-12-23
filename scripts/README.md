@@ -21,5 +21,6 @@
   pull-retirement 缺陷留下的误报 DLQ 行的精确 ID 修复工具：需要 inbox 行与收件方
   `fetched/RECIPIENT_COMMIT` 双重证据，默认 dry-run，apply 模式需显式确认并先做
   mode-0600 SQLite 备份，仅删除选中的 DLQ 行）。
+- [`feedback/`](feedback/README.md) — 飞书反馈、GitHub Issue、PR 与 Project 同步及切换步骤。
 - `refactor/` — 深模块重构的 C0 扫描与迁移脚本套件（进行中，见
   `docs/design/refactor-c0-and-tooling-2026-10-01.md`）。

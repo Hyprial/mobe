@@ -44,6 +44,7 @@ from ..binding import store_org_invite
 from ..create.sub_org import sub_org_binding, walk_parent_chain
 from ..lifecycle.binding import refuse_deleted_or_unbound
 from .address import validate_nodekey, validate_org_id
+from .invitations.ledger import reserved_invitation_refusal
 from .ports import InvitationProof, IssuedCredentialReply
 from .store import (
     MailboxStoreError,
@@ -406,24 +407,28 @@ def issue_bound_credential(
                 )
                 write_issuance_state(service._home, {**saved, "inviteStored": True})
 
+            payload = encode_invite(link)
+            if invitation:
+                refusal = reserved_invitation_refusal(service._home, saved, now_ms=int(service._now().timestamp() * 1000))
+                if refusal:
+                    service._tailnet_port().withdraw_invitation(tailnet_id, invite_id, operation_id)
+                    raise OrgNetworkError(refusal, "Invitation can no longer be used.")
+                payload = invitation.grant_prefix + payload
+            sealed = sidecar_mailbox.mailbox_seal(
+                binding={
+                    "requestId": request_id,
+                    "mailboxId": mailbox_id,
+                    "org": org_id,
+                    "uid": verified_sub,
+                    "owner": preferred_username,
+                    "devicePublicKey": device_public_key,
+                    "expiresAtMs": effective_expires_at_ms,
+                },
+                payload=payload,
+            )
     except MailboxStoreError as error:
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
 
-    payload = encode_invite(link)
-    if invitation:
-        payload = invitation.grant_prefix + payload
-    sealed = sidecar_mailbox.mailbox_seal(
-        binding={
-            "requestId": request_id,
-            "mailboxId": mailbox_id,
-            "org": org_id,
-            "uid": verified_sub,
-            "owner": preferred_username,
-            "devicePublicKey": device_public_key,
-            "expiresAtMs": effective_expires_at_ms,
-        },
-        payload=payload,
-    )
     ciphertext = sealed.get("ciphertext") if isinstance(sealed, Mapping) else None
     if (
         not isinstance(ciphertext, str)

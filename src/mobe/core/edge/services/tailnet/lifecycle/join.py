@@ -368,6 +368,7 @@ def _resume_entry(
         raise ForwardingSidecarError(
             stale_redemption_error(stale_code),
             code=stale_code,
+            cause="remote-error",
         )
 
     existing_row = _require_status_row(

@@ -390,7 +390,7 @@ def test_confirmed_live_token_wakes_durable_outbox_without_another_put(tmp_path)
     database = tmp_path / "outbox.sqlite3"
     commands = DeliveryCustodyCoordinator(database, transport, events, actor_host=new_actor_host())
     inbox = DeliveryCustodyFacade(commands, database)
-    wakes = RecipientWakeCoordinator(commands, events, inbox, directory.presence_projection)
+    wakes = RecipientWakeCoordinator(commands, events, inbox, directory.presence_projection, actor_host=new_actor_host())
     def stop():
         pass
     try:

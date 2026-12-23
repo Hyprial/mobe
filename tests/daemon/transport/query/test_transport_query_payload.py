@@ -365,12 +365,17 @@ def test_slow_query_handler_does_not_stall_subscriber_on_same_session(pair) -> N
     sample_sub_key = keys.inbox_all(sample_actor)
     sample_pub_key = keys.inbox(sample_actor, "sample")
     handler_entered = threading.Event()
+    handler_release = threading.Event()
+    handler_finished = threading.Event()
     sample_received = threading.Event()
 
     def slow_handler(_selector: str) -> bytes:
         handler_entered.set()
-        time.sleep(2.0)
-        return b"done"
+        try:
+            handler_release.wait(30.0)
+            return b"done"
+        finally:
+            handler_finished.set()
 
     queryable = owner.declare_queryable(query_key, slow_handler)
     subscriber = owner.subscribe(sample_sub_key, lambda _sample: sample_received.set())
@@ -378,19 +383,22 @@ def test_slow_query_handler_does_not_stall_subscriber_on_same_session(pair) -> N
 
     def run_query() -> None:
         results.extend(
-            sample.payload for sample in observer.get(query_key, timeout=3.0)
+            sample.payload for sample in observer.get(query_key, timeout=40.0)
         )
 
     query_thread = threading.Thread(target=run_query, name="slow-query-client")
     try:
-        time.sleep(0.3)
-        query_thread.start()
-        assert handler_entered.wait(1.0)
-        started = time.monotonic()
-        observer.put(sample_pub_key, b"during-query")
-        assert sample_received.wait(0.5), "subscriber stalled behind slow query handler"
-        assert time.monotonic() - started < 0.75
-        query_thread.join(3.0)
+        try:
+            time.sleep(0.3)
+            query_thread.start()
+            assert handler_entered.wait(10.0)
+            observer.put(sample_pub_key, b"during-query")
+            assert sample_received.wait(20.0), "subscriber stalled behind slow query handler"
+            assert not handler_finished.is_set(), "query handler finished before subscriber delivery"
+        finally:
+            handler_release.set()
+            if query_thread.ident is not None:
+                query_thread.join(10.0)
         assert not query_thread.is_alive()
         assert results == [b"done"]
     finally:

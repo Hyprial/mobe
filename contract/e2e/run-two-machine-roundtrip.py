@@ -91,6 +91,7 @@ from _daemon_runner import (
 )
 from _image_inputs import describe as describe_inputs
 from _image_inputs import dirty_inputs, inputs_hash
+from _org_network_membership_auth import PrerequisiteUnavailable, VerifiedInviteAccounts, load_verified_invite_accounts
 from _presence_trace import PresenceTrace
 
 from _two_machine.ports import TwoMachinePorts as _TwoMachinePorts
@@ -104,7 +105,8 @@ from _two_machine.transport import diagnostics as _diagnostics
 
 def _two_machine_ports() -> _TwoMachinePorts:
     return _TwoMachinePorts(
-        ANSWERED_GHOST_ACTOR=ANSWERED_GHOST_ACTOR,
+        ANSWERED_GHOST_ACTOR=ANSWERED_GHOST_ACTOR.replace("agent:e2e:", f"agent:{_OWNERS.get(NODES[1], 'e2e')}:"),
+        verified_invites=_VERIFIED_INVITES,
         DRIVER=DRIVER,
         DockerError=DockerError,
         GHOST_ACTOR=GHOST_ACTOR,
@@ -227,6 +229,7 @@ RELAY = f"{PREFIX}-relay"
 _DERP: dict[str, object] = {}
 _ORG_NAMES: dict[str, str] = {}
 _INVITES: dict[tuple[str, str], str] = {}
+_VERIFIED_INVITES: VerifiedInviteAccounts | None = None
 NODES = (f"{PREFIX}-a", f"{PREFIX}-b")
 # Phase 6 only.  Kept out of NODES so the two-machine indexing above stays
 # exactly what it was; cleanup finds it through the shared name prefix.
@@ -843,6 +846,15 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    global _VERIFIED_INVITES
+    if not args.local:
+        try:
+            accounts = load_verified_invite_accounts(os.environ, count=4)
+            accounts.require_reachable()
+        except PrerequisiteUnavailable as blocked:
+            print(f"RESULT BLOCKED E2E-001 {blocked}")
+            return 2
+        _VERIFIED_INVITES = accounts
     _install_signal_handlers()
 
     error: BaseException | None = None
@@ -857,16 +869,18 @@ def main() -> int:
     except RunnerInterrupted as interrupt:
         aborted = True
         error = interrupt
-    except (AssertionError, DockerError, OSError, KeyError, subprocess.TimeoutExpired) as caught:
+    except (AssertionError, DockerError, OSError, KeyError, subprocess.TimeoutExpired, PrerequisiteUnavailable) as caught:
         error = caught
     finally:
         # Guaranteed: evidence first, then resource removal, then self-check.
         # Every step is isolated so a second Ctrl-C or one failing step cannot
         # skip the rest; problems are surfaced instead of swallowed silently.
+        _VERIFIED_INVITES = None
+        _INVITES.clear()
         if not args.local:
-            if error is not None:
+            if error is not None and not isinstance(error, PrerequisiteUnavailable):
                 _capture_docker_state("failure")
-            if error is not None or args.keep_evidence:
+            if not isinstance(error, PrerequisiteUnavailable) and (error is not None or args.keep_evidence):
                 try:
                     logs_dir = capture_failure(
                         "failure" if error is not None else "evidence"
@@ -898,7 +912,7 @@ def main() -> int:
             print(f"RESULT info evidence kept in {logs_dir}")
         if args.local:
             print(
-                "RESULT PASS E2E-001 two-machine-roundtrip mode=local "
+                "RESULT PASS two-machine-roundtrip-local "
                 "phases=2 endpoints=explicit restartSurvived=true roundtrips=2"
             )
         else:
@@ -917,12 +931,16 @@ def main() -> int:
                 "mailboxRecordedExpired=true mailboxVerdictPulledBySender=true"
             )
         return 0
+    if isinstance(error, PrerequisiteUnavailable):
+        print(f"RESULT BLOCKED E2E-001 {error}")
+        return 2
+    label = "two-machine-roundtrip-local" if args.local else "E2E-001"
     if aborted:
         kept = f"; logs kept in {logs_dir}" if logs_dir is not None else ""
-        print(f"RESULT ABORTED E2E-001 {error}{kept}")
+        print(f"RESULT ABORTED {label} {error}{kept}")
         return 130
     kept = f"; logs kept in {logs_dir}" if logs_dir is not None else ""
-    print(f"RESULT FAIL E2E-001 {error}{kept}")
+    print(f"RESULT FAIL {label} {error}{kept}")
     return 1
 
 

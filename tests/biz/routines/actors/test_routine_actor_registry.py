@@ -1,3 +1,11 @@
+"""Routine service and registry actor behaviour.
+
+Decision (2026-12-22, #1923): whether ``RoutineService.close`` waits for a
+blocked PAC call is judged by that call, not by time.  The fake call stays
+blocked for ``BLOCKED_PAC_SECONDS``, far longer than any wait in ``close``, so
+a call that is still blocked after ``close`` proves it on a machine of any speed.
+"""
+
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
@@ -53,6 +61,9 @@ on_task_timeout: {action: escalate, escalate_to: "user:allen"}
 """
 
 
+BLOCKED_PAC_SECONDS = 60.0
+
+
 class Clock:
     now_ms = 0
 
@@ -94,6 +105,7 @@ class IdempotentPac:
         self.closed: list[str] = []
         self.accepted = threading.Event()
         self.release = threading.Event()
+        self.unblocked = threading.Event()
         self.block_after_accept = False
         self.newer_graphs: list[str] = []
 
@@ -121,7 +133,9 @@ class IdempotentPac:
             self.statuses[graph_id] = {"state": "running", "target": target}
             self.accepted.set()
             if self.block_after_accept:
-                assert self.release.wait(5.0)
+                released = self.release.wait(BLOCKED_PAC_SECONDS)
+                self.unblocked.set()
+                assert released
         return {"graphId": graph_id, "state": self.statuses[graph_id]["state"]}
 
     def status(self, *, graph_id: str) -> dict[str, object]:
@@ -636,9 +650,8 @@ def test_remote_start_accepted_completion_lost_restart_is_still_exactly_once(
     assert pac.accepted.wait(1.0)
     if pause_before_restart:
         first.pause(name="actor-routine")
-    started_close = time.monotonic()
     first.close()
-    assert time.monotonic() - started_close < 2.5
+    assert not pac.unblocked.is_set(), "close waited for the blocked PAC call"
     # The accepted run is now older than >1000 unrelated runs. No bounded
     # list scan participates in idempotency: external_ref is the authority.
     pac.newer_graphs.extend(f"newer-{index}" for index in range(1001))

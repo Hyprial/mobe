@@ -94,6 +94,8 @@ class _RegistryLifecycleMixin:
                 )
                 key = f"agent-record:{agent_name}"
                 operation = "create" if isinstance(payload, CreateAgentCommand) else "destroy"
+                if operation == "create":
+                    self._refuse_planned_names(agent_name)
             elif isinstance(payload, (BindAgentCommand, ReleaseAgentCommand)):
                 agent, binding_uri = self.binding_target(payload.actor)
                 key = f"binding:{binding_uri}"
@@ -301,6 +303,8 @@ class _RegistryLifecycleMixin:
         effect_key = f"agent-home-effect:{request.attempt_token}"
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
+            if operation == "create":
+                self._refuse_planned_names(name)
             prior = self._db.execute(
                 "SELECT * FROM lifecycle_receipts WHERE attempt_token = ?",
                 (request.attempt_token,),
@@ -687,6 +691,7 @@ class _RegistryLifecycleMixin:
                 actor=name,
                 owner=self.owner,
                 machine=self.machine,
+                entity_token=payload.entity_token,
                 cwd=payload.cwd,
                 config=payload.config_payload(),
                 provider=payload.provider,

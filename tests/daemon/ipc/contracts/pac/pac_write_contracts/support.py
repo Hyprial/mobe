@@ -1,6 +1,6 @@
 # Decision record (file header; no inline comments by repository rule):
 # - B5b test-only slice pins the five fenced PAC write methods served by
-#   DaemonApplication._ipc_pac_write without assuming global catalog counts that
+#   DaemonApplication.dispatch_pac_write without assuming global catalog counts that
 #   parallel B5a or workflow-status workers also change.
 # - Real fixtures reuse repository helpers (daemon_dependencies,
 #   bring_member_online, PacGraphAuthority, GraphWorkflowService, RemoteWorkflow,
@@ -50,6 +50,7 @@ from mobe.identity import (
 )
 from mobe.kernel import ipc_errors
 from tests.daemon.pac.workflows.delivery.test_pac_remote_workflow import IO, Mesh
+from tests.support.application_port.pac.control import FakePacControlPort
 from tests.support.members import bring_member_online
 from tests.support.pac import load_authored_workflow
 
@@ -256,7 +257,7 @@ def result_for(method: str) -> dict[str, Any]:
     return deepcopy(values[method])
 
 
-class ProxyApp:
+class ProxyApp(FakePacControlPort):
     """Recording application stand-in for B5b declaration and folding tests."""
 
     def __init__(
@@ -271,7 +272,7 @@ class ProxyApp:
         self.error = error
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def _ipc_pac_write(self, method: str, params: dict[str, Any]) -> Any:
+    def dispatch_pac_write(self, method: str, params: dict[str, Any]) -> Any:
         self.calls.append((method, params))
         if self.error is not None:
             raise self.error

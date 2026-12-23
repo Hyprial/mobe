@@ -213,12 +213,12 @@ def _blocking_holder(owner: Peer, *, fail: bool = False) -> tuple[threading.Even
 
     assert owner.runtime is not None
     blobs = owner.runtime.blobs
-    original = blobs.get_chunk
+    original = blobs.get_referenced_chunk
     started = threading.Event()
     release = threading.Event()
     first_chunks: dict[str, int] = {}
 
-    def get_chunk(request):
+    def get_referenced_chunk(request):
         digest = str(request["digest"])
         if int(request.get("offset", 0)) == 0:
             first_chunks[digest] = first_chunks.get(digest, 0) + 1
@@ -229,7 +229,7 @@ def _blocking_holder(owner: Peer, *, fail: bool = False) -> tuple[threading.Even
                                "code": "blob-unavailable", "message": "holder lost the bytes"}).encode()
         return original(request)
 
-    blobs.get_chunk = get_chunk
+    blobs.get_referenced_chunk = get_referenced_chunk
     return started, release, first_chunks
 
 

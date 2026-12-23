@@ -45,6 +45,8 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
 
+from .org_reregistration import OrgReregistration, is_missing_row
+
 
 def claim_and_create_default_org_for_app(
     app: Any,
@@ -116,6 +118,7 @@ class OrgRegistryLifecycle:
     def __init__(self, admission: Any) -> None:
         self.admission = admission
         self.app = admission.app
+        self.reregistration = OrgReregistration(self)
 
     @property
     def enabled(self) -> bool:
@@ -254,7 +257,7 @@ class OrgRegistryLifecycle:
         principal = self.admission.principal()
         if bound_principal is not None and principal != bound_principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
-        known = {record.org_id: record for record in registry.list_orgs()}
+        known, undecided = self.reregistration.recover(registry, principal)
         default = next((row for row in known.values() if row.is_default_for_creator), None)
         local = local_organizations(self.app)
         left = left_organization_ids(self.app)
@@ -273,8 +276,29 @@ class OrgRegistryLifecycle:
             self.require_current(principal)
             return activate_authority(self.admission, registry, row, principal, replica)
 
+        fs = self.app._require_orgfs_runtime().facade
+
+        def require_default_storage(org_id: str) -> None:
+            refused_id = org_id if fs.has_refused_space(org_id) else None
+            if refused_id is None and org_id in local:
+                acl_id = fs.space_meta(org_id).get("aclSpaceId")
+                if isinstance(acl_id, str) and fs.has_refused_space(acl_id):
+                    refused_id = acl_id
+            if refused_id is not None:
+                raise DaemonRequestError(
+                    ipc_errors.ORG_STORAGE_UNAVAILABLE,
+                    "repair the storage and restart the daemon to recover the default organization",
+                    {"spaceId": refused_id},
+                )
+
         default_name = self._default_creation_name(principal.uid)
-        if default is None:
+        if default is None and undecided:
+            if fs.has_refused_space():
+                raise DaemonRequestError(
+                    ipc_errors.ORG_STORAGE_UNAVAILABLE,
+                    "repair the storage and restart the daemon to identify the default organization",
+                )
+        elif default is None:
             outcome = claim(default_name)
             if outcome.created is not None:
                 self._created_default(principal, registry, outcome, outcome.winning_org, fresh=True)
@@ -283,6 +307,7 @@ class OrgRegistryLifecycle:
                 default = outcome.winning_org
                 if default is None or default.org_id != outcome.org_id:
                     raise OrgRegistryUnavailable("response-mismatch")
+                require_default_storage(default.org_id)
                 if before_join is not None:
                     before_join(default.org_id)
                 try:
@@ -302,6 +327,8 @@ class OrgRegistryLifecycle:
                             pending=pending,
                         )
         elif not self._reconcile_teardown(default, local, registry):
+            if default.org_id not in left:
+                require_default_storage(default.org_id)
             replica = local.get(default.org_id)
             creating = default_create_intent(self.app, org_key_for_space_id(default.org_id), default.org_id)
             if not creating and automatic(default):
@@ -458,13 +485,20 @@ class OrgRegistryLifecycle:
             if registry is None:
                 return
             record = registry.get_org(space_id)
-            if record is not None and record.creator is not None:
+            if record is None:
+                known, _ = self.reregistration.recover(registry, bound_principal or self.admission.principal())
+                record = known.get(space_id)
+            if record is None:
+                self.reregistration.request_check(space_id)
+                return
+            if record.creator is not None:
                 if registry_directory_id(self.app, org) != space_id:
                     raise OrgRegistryUnavailable("response-mismatch")
                 locator = self.admission.address(org)["address"] if accept else None
                 if bound_principal is not None:
                     self.require_current(bound_principal)
-                registry.set_join_address(space_id, locator)
+                if locator != record.join_address:
+                    registry.set_join_address(space_id, locator)
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
 
@@ -498,7 +532,13 @@ class OrgRegistryLifecycle:
             if registry is None:
                 return
             if action in {"create", "join"}:
-                registry.upsert_self(org_id)
+                try:
+                    registry.upsert_self(org_id)
+                except OrgRegistryError as error:
+                    if action == "create" or not is_missing_row(error):
+                        raise
+                    self.app._log("info", "org", "org.registry.member_pending", orgId=org_id)
+                    self.reregistration.request_check(org_id)
             elif action == "leave":
                 registry.delete_self(org_id)
             elif action in {"remove", "delete"}:

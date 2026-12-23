@@ -9,7 +9,7 @@ from tests.daemon.workers.test_worker_relay import frame, isolated as isolated, 
 @pytest.mark.parametrize("method", ["orgfs", "orgfs.", "orgfs.unknown"])
 def test_unknown_orgfs_refused_without_bridge(isolated, monkeypatch, method):
     _, app, _, _ = isolated
-    monkeypatch.setattr(app, "_handle_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
+    monkeypatch.setattr(app, "dispatch_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
     response = request(app.socket_path, frame(method))
     assert response["error"] == {"code": "METHOD_NOT_FOUND", "message": f"unknown daemon method {method}"}
 
@@ -18,7 +18,7 @@ def test_missing_read_binding_refused_without_bridge(isolated, monkeypatch):
     from tests.daemon.ipc.contracts.fallback_guard.test_migrated_fallbacks import _WithoutOne
 
     _, app, _, _ = isolated
-    monkeypatch.setattr(app, "_handle_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
+    monkeypatch.setattr(app, "dispatch_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
     monkeypatch.setattr(router, "METHOD_REGISTRY", _WithoutOne(router.METHOD_REGISTRY, "orgfs.read"))
     response = request(app.socket_path, frame("orgfs.read"))
     assert response["error"] == {"code": "METHOD_NOT_FOUND", "message": "unknown daemon method orgfs.read"}
@@ -27,7 +27,7 @@ def test_missing_read_binding_refused_without_bridge(isolated, monkeypatch):
 @pytest.mark.parametrize("method", ["orgfs.spaces", "orgfs.unknown"])
 def test_restore_refuses_before_orgfs_dispatch(isolated, monkeypatch, method):
     _, app, _, _ = isolated
-    monkeypatch.setattr(app, "_handle_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
+    monkeypatch.setattr(app, "dispatch_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
     app._restore_done.clear()
     try:
         response = request(app.socket_path, frame(method))
@@ -39,7 +39,7 @@ def test_restore_refuses_before_orgfs_dispatch(isolated, monkeypatch, method):
 @pytest.mark.parametrize("method", ["orgfs.read", "orgfs.unknown"])
 def test_worker_channel_rejects_orgfs_before_dispatch(isolated, monkeypatch, method):
     _, app, _, binding = isolated
-    monkeypatch.setattr(app, "_handle_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
+    monkeypatch.setattr(app, "dispatch_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
     response = request(app.socket_path, frame("worker.channel.request", binding.envelope(frame(method))))
     assert response["error"] == {"code": "METHOD_NOT_FOUND", "message": "Method unavailable on the worker channel"}
 

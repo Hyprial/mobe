@@ -300,3 +300,20 @@ def test_ps_payload_combines_mesh_watch_and_startup_sources(
         watch.close()
         transport.close()
         app.agents.close()
+
+
+def test_watch_ignores_an_invalid_generation_name() -> None:
+    from types import SimpleNamespace
+
+    registration = SimpleNamespace(close=lambda: None)
+    session = SimpleNamespace(
+        declare_liveliness=lambda key: registration,
+        observe_liveliness=lambda key, callback, *, history: registration,
+    )
+    events = _Events()
+    watch = DuplicateInstanceWatch(session, "node-x", "gen-one", logger=events)
+    prefix = f"{KeySpace().prefix}/liveliness/daemon/node-x/"
+    for segment in ("~!", "~", "gen-two"):
+        watch._on_sample(TransportSample(prefix + segment, b""))
+    assert watch.duplicates == ("gen-two",)
+    assert len(events.duplicates()) == 1

@@ -145,11 +145,43 @@ does not provide a positive delay). Neither refusal issues a link or opens
 requests. Both methods keep `retry=never`. No mailbox addresses, credentials,
 or remote response bodies are returned with these errors.
 
+Before it reports the open mailbox limit, the daemon closes one of this home's
+invitation mailboxes whose last invitation expired at least an hour ago and
+repeats the create once.
+
+Any other mailbox failure of these two methods, and of `org.request_policy.set`
+with `accept=false`, is `SERVICE_UNAVAILABLE` with `{phase, reason}`:
+
+| `phase` | Failing part | `reason` |
+| --- | --- | --- |
+| `discovery`, `token`, `mailbox` | a request to the issuer | `timeout`, `unreachable`, `refused`, `invalid-response` |
+| `local-state` | mailbox records or locks on this device | `unavailable` |
+| `daemon` | an unexpected error | `unexpected` |
+
+Both fields are closed vocabularies. The daemon logs the same pair as
+`org.mailbox.failed`; an unexpected error adds only its class name. The data is
+absent when the mailbox service is not configured or network access is disabled.
+`AUTHORITY_UNREACHABLE` no longer covers an issuer failure.
+
 If the membership service times out during `org.invite`, the daemon returns
 `MEMBERSHIP_SIDECAR_TIMEOUT` without data (HTTP 500, `dispatch=dispatched`).
 The service's internal operation and timing details stay local. The caller
 cannot assume that no link was issued. Check the outcome before another
 submission. The invitation dialog allows closing without resubmission.
+
+### Local forwarding failures
+
+`FORWARD_PROTOCOL` means that the daemon could not complete the work through
+its local forwarding component. What it covers depends on the method:
+
+- `network.exposures` and `network.modelGateway`: the saved exposures cannot be
+  read or have an unsupported format.
+- `org.delete`: the sidecar was overloaded, exited, closed its pipe, sent an
+  invalid reply or reported an unspecified failure. A membership command that
+  the sidecar does not answer in time is `MEMBERSHIP_SIDECAR_TIMEOUT` instead.
+
+The code does not tell these apart. A client must not treat it as a version
+mismatch or as proof that a retry will succeed.
 
 ### Organization actor wait timeout
 
@@ -267,6 +299,20 @@ purge consumed message history or create a composite filesystem version.
 Missing-Agent recovery remains an internal cleanup path, not name-based public
 execute. GUI cancellation sends no execute request.
 
+While a confirmed deletion is in progress, the Agent's row in `agent.list` and
+`agent.get` carries `status` `deleting`. Clients show it as `正在删除` ahead of
+`runState`; `runState` is not rewritten, and `--json` keeps the daemon's answer.
+The `status` property remains an open string, so this value adds a state rather
+than narrowing an enum. Both destroy methods may refuse with
+`ROUTINE_UNAVAILABLE` when the Agent's scheduled tasks cannot be read: the
+deletion does not complete instead of treating an unreadable list as no
+routines. When a stopped deletion is continued, earlier steps may already have
+run, so this refusal does not mean that nothing was deleted. The
+`AGENT_EXISTS` and `TARGET_UNRESOLVED` refusals are declared here too. When a
+caller passes `expectedRegistrationId`, the removal is reserved only for that
+routine registration, so a task re-added under the same name is not removed by
+a deletion that confirmed the old one.
+
 ### Local operator topology
 
 Every process that reaches this home's private IPC socket is the local
@@ -358,16 +404,37 @@ Reset. `agent.reset.preview({name})` and `agent.reset({operationId})` are a
 confirmation pair with the same binding and replay rules as destruction
 (300-second preview, one daemon epoch, caller, transport session and Agent
 incarnation; execute accepts only the `operationId` and answers
-`PREVIEW_STALE` when the Agent changed). The preview lists `clears`
-(`harness`, `modelBindings`, `launchSpecs`, `harnessArgs`, `cwd`,
+`PREVIEW_STALE` when the Agent changed, or when a reset would now remove other
+items than the preview listed). Execute checks the removals again after stopping
+the runtime. When the cell changes before the write, it reads and compares again:
+other edits are kept, changed removals return `PREVIEW_STALE`, and so does a cell
+that keeps changing. The preview lists `clears`
+(`harness`, `modelBindings`, `cwd`, `launchSpecs`, `harnessArgs`,
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
-`runtimeCapabilities`) and `keeps`
-(`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`,
-`main`), and whether the Agent is `running`. Execute stops the runtime first,
-then removes launch specs and stored model bindings, resets the cell to the
-fresh shape (one harness member named by the Agent address, no `cell.entry`,
-no member kind or model; other cell params such as the responsibility stay,
-so extra harness members of a multi-member cell are removed), and clears the
+`runtimeCapabilities`), led by `customDeny` and then `customAllow` when a
+harness member has tool rules other than the defaults the daemon seeds.
+Clients show the list in this order: a harness chosen after the reset runs with
+the default rules, so a lost custom `deny` must be seen first. The default
+`deny` rules do not apply to the main Agent: they are ignored in this
+comparison, and after a reset it has no `deny` rule at all. Preview and
+result name the extra harness members in `removedMembers` (empty when there are
+none); `cell.entry` counts as part of the default harness. The preview also lists `keeps`
+(`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`, plus
+`adapters` when the Agent has a connected platform and `main` for the main
+Agent only), and whether the Agent is `running`. Preview
+and result carry `displayName` as `agent.list` does: `null` when none is set.
+Execute first checks what a later step would fail on: that the cell update is
+valid and the organization source reachable, and that the Agent's workspace is
+private and holds its own Git repository. A refusal (`INVALID_ARGUMENT`,
+`ORG_SOURCE_UNREACHABLE`, `AGENT_HOME_ACCESS_FAILED`) states the reason, changes
+no setting and leaves the `operationId` usable until it expires. A workspace
+refusal names no host path or file; those details are in the daemon log.
+It then stops the runtime and removes launch specs, rechecks the cell removals,
+clears stored model bindings, and resets the cell using the same cell revision
+as the last recheck. The fresh cell has one harness member named by the Agent
+address, no `cell.entry`, and no harness kind, model or tool rules. Extra harness
+members are removed; adapter members stay with their data and connections, as
+do other cell params such as the responsibility. Finally, reset clears the
 listed record fields, including the runtime facts a launch wrote into
 `capabilities` (`harness`, `interactive`, `provider`, `model`, `tier`,
 `proactive_send`, `tool_injection`, `updated_at_ms`); `cwd` returns to the daemon's
@@ -417,6 +484,24 @@ idempotency behavior. The registered HTTP write uses `retry=never`: a lost
 response remains `dispatch=unknown` and is recovered by `message.send.key_lookup`,
 never by an automatic resend. Generated clients and Contract Mock consume the
 same projected schema.
+
+`targets` builds an organization's agent rows from the agent cell documents in
+its directory space that pass the writer check, against the members and devices
+read on each call. During the transition from the per-device
+`agents-<device>.json` lists, a cell written by a device on an earlier version
+is listed only if that device's list also names it, and an agent known only
+from such a list is still listed. A retired cell is never listed.
+`orgDirectoryStatus` keeps its three values:
+
+- `unavailable`: the space, its members, its devices or its cells could not be
+  read. None of that organization's agents are listed.
+- `partial`: the organization's writers are not confirmed, or were carried over
+  from an earlier check; a current member's document has not arrived or failed
+  the check; two owners claim one agent id (neither row is listed); a device has
+  no agent cell; an agent is known only from a per-device list; the first scan
+  has not finished; or no other replica is online to compare with. "No agents
+  on this device" and "not synced yet" look the same, so both are `partial`.
+- `ok`: none of the above.
 
 A standalone `targets` read has a 45-second deadline. The daemon verifies
 membership across the available organizations, which can take several
@@ -867,7 +952,11 @@ On the private local operator IPC path, `message.query` with `view: inbox` and `
 `autoupdate.status` reports effective `autoUpgradeEnabled`, `installKind`, `track`
 and `supportedTracks` alongside scheduler observations. The daemon matches
 the running wheel to its installer receipt. Developer installations always
-report false, a null track and an empty list of choices.
+report false, a null track and an empty list of choices. `retryAt` is the
+scheduled retry time or null. `nextRunAt` reports the earlier of the pending
+retry and the daily schedule. A `lastRun.code` of `UPGRADE_INTERRUPTED` means
+an upgrade run ended without a result. `autoupdate.trigger` returns the same
+scheduler fields in its `scheduler` object.
 
 An admitted local operator can send `autoupdate.configure` once with exactly
 one of `{"enabled": false}` (a boolean for this home) or `{"track": "stable"}`
@@ -986,9 +1075,12 @@ trims the value and rejects empty text, controls, unpaired surrogates and
 line or paragraph separators. The acknowledgement returns the committed
 name and revision. An unchanged value keeps its revision. Concurrent writes
 with an old revision return HTTP 409 (`PROFILE_REVISION_CONFLICT`) with the current
-profile in `data`. If the outcome is unknown, read the profile before
-considering another write. Changing this label leaves login, organization
-membership, device identity and delivery addresses unchanged.
+profile in `data`. The request commits the local User Cell cache and schedules
+OrgFS replication asynchronously. A lost response can still leave the request
+outcome unknown, so read `user.profile.get` before another profile write. A
+background replication failure is recovered by the cell runtime and does not
+change the successful local request outcome. Changing this label leaves login,
+organization membership, device identity and delivery addresses unchanged.
 
 ## Conversation recaps and the feed
 
@@ -1002,7 +1094,9 @@ All ten `feed.blocks.*` methods are live. `feed.blocks.publish` sets
 The pair `(conversationId, blockId)` identifies that same block in history,
 in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
 updates the published view. Unpublishing removes it from the feed and
-leaves the block in the conversation.
+leaves the block in the conversation. A write whose OrgFS result cannot be
+established returns `SUBMIT_OUTCOME_UNKNOWN` with `commitState` set to `saved`
+or `unknown`. The GUI reads the block again and does not resend the write.
 
 For a feed continuation in a group, pass the source recap ID as
 `feedBlockId` to `conversations.post`. Pass the recap or a message in

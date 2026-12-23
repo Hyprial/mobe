@@ -151,3 +151,12 @@ def test_restricted_visibility_is_not_public_api() -> None:
     assert gate.source_violations("src/lanes.rs", restricted) == []
     exported_field = "pub struct Native {\n    pub session: zenoh::Session,\n}\n"
     assert [row["kind"] for row in gate.source_violations("src/lib.rs", exported_field)] == ["public-zenoh-signature"]
+
+
+def test_transport_crate_workflow_runs_once_per_commit() -> None:
+    workflow = (ROOT / ".github/workflows/transport-crate.yml").read_text(encoding="utf-8")
+    triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+    push, pull_request = triggers.split("  pull_request:\n", 1)
+    assert "    branches: [dev]\n" in push
+    assert "branches" not in pull_request
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in workflow

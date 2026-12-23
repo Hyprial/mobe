@@ -68,7 +68,7 @@ class _Controller:
         self.calls.append({"method": "expose", "exposure": dict(exposure), **state})
         if self.reject_next:
             self.reject_next = False
-            raise ForwardingSidecarError("synthetic replay rejection")
+            raise ForwardingSidecarError("synthetic replay rejection", code="FORWARD_PROTOCOL")
         self.live[exposure["port"]] = state
         return dict(exposure)
 

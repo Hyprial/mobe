@@ -705,7 +705,7 @@ impl SessionOwner {
         if let Err(error) = permission {
             let factory = Arc::clone(&inner.factory);
             drop(inner);
-            let _ = factory.close(session, Some(Duration::from_secs(5)));
+            let _ = factory.close(session, Some(close::SESSION_CLOSE_BUDGET));
             if error == TransportError::Closed {
                 lock_poison(&self.shared.inner).recovery_last_error =
                     Some("recovery-race-close".to_owned());

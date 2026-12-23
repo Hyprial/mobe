@@ -4,26 +4,29 @@
 #   on a separate single-thread executor (mesh.py:184-232, ingress.py:107-160).
 #   This package keeps the same shape with plain primitives for testability:
 #   a bounded credit counter (capacity 128) in front of a single-thread ingress
-#   executor, and a single-thread worker executor for rounds and rebuild
-#   re-declaration.  Overflow drops the broadcast and counts it; the next pull
+#   executor, and a single-thread worker executor for rounds.  Overflow drops the broadcast and counts it; the next pull
 #   recovers it.  Swapping in the actor cell / effect lane is a phase D choice.
-# - SupplierSyncMixin (network/supplier_health.py) is inherited unchanged, so
-#   schedule_sync_from's coalescing, queue limit (32), shared/local holds and
-#   retry ladder are the journal mesh's.  The mixin reads ``self.store.
-#   space_id`` for its log fields; ``store`` is a read-only value carrying the
-#   space id, not a store.
-# - Node gate (§3.5) = presence callback AND SyncHost.supplier_allowed.  The
-#   presence half is what the mixin calls _supplier_allowed (an offline peer is
-#   a global failure); a host refusal is raised inside the round with reason
-#   "supplier-not-member", which the mixin treats as space-local, no retry.
+# - SupplierSyncMixin (network/supplier_health.py) owns coalescing, the queue
+#   limit (32), holds and retries. ``store`` carries the space id for logging.
+# - Node gate (§3.5) = presence callback AND supplier membership. A resident
+#   sync uses the same gate as its host and retains the refusal reason. A
+#   roster-unavailable refusal can retry inside the scheduled pull budget
+#   without affecting health. A supplier-not-member refusal is space-local
+#   and final for the scheduled pull.
 # - close(timeout) follows mesh.close: stop admitting, close registrations,
 #   drain admitted broadcasts and in-flight query handlers, then wait for
 #   accepted worker jobs, all against one deadline, raising TimeoutError when
 #   it passes.  Rounds check the closed flag before every host call, so once
 #   close returns without raising, nothing calls the SyncHost again.
-# - Rebuild: when the session offers on_rebuild_complete, the hook only queues
-#   a re-declaration on the worker (the hook must not block); the worker closes
-#   the old registrations and declares new ones.
+# - O2a (#1833, design orgfs-space-cost-2026-12-21 §2): a space declares only
+#   its update subscription.  The two query handlers belong to the node
+#   (``composition/node_queries``), which finds the space and calls
+#   ``serve_sync`` or ``serve_blob`` here.  Both check the requester first and
+#   without the space lock, then take one of two places of the space; a third
+#   request, or any new one while an earlier one has run for more than 0.5 s,
+#   is refused as ``busy``, so one slow space cannot hold the shared query
+#   workers.  After a rebuild the transport authority replays every
+#   declaration itself; a second declaration by the space is gone.
 # - Candidate peers for read-first requests, maintain() and request_blob are
 #   holder_discovery() (optional, §4.7 revision) followed by peers this
 #   instance has synced with or received an admitted broadcast from (bounded,
@@ -63,14 +66,32 @@
 #   stays durable on its sender and the next pull of any sync of the space
 #   recovers it.  Close therefore waits only for the one apply already
 #   running and for in-flight query handlers (one page each).
+# - #1833 O2a, lead ruling r2 item 1: the temporary sync of a join asks only
+#   when the join asks it (``asks_by_itself=False``).  It schedules no round
+#   of its own, so nothing is asked after the join stopped; the joined space's
+#   own sync fetches what one round left.
+# - Lead ruling r3 item 5: such a sync may get a ``stop`` predicate.  A pull
+#   checks it where it checks its deadline, directly before the query is
+#   submitted; no lock is held across the network.  A query submitted in the
+#   same instant as a close is allowed and ends with its deadline.
+#   Lead ruling r4 item 3: the stop is ``SyncStopped``, not a refusal of a
+#   holder: nothing is counted against the holder and no other is asked.
+# - #1833 O2a, lead ruling r2 item 5: an announce that lists the space ends a
+#   peer's pause only while its cause is still "this peer lacks the space".
+#   Lead ruling r3 item 4: the cause is the latest failure reason in the
+#   peer's health state, checked and cleared in one step
+#   (``SupplierSyncHealth.forget_if``); this class keeps no copy of it.
+#   ``ABSENCE`` is the code ``sync/pull.py`` gives that failure.
 """StateSpaceSync: the protocol 3 SpaceSync implementation for one space."""
 
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Condition, Event, Lock
 import time
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.network.supplier_health import (
@@ -78,7 +99,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.network.supplier_health i
     SupplierSyncMixin,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import BlobStore
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.blobs import SyncBlobMixin, blob_wildcard
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.blobs import SyncBlobMixin
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import (
     UpdateFrame,
     decode_update,
@@ -91,10 +112,15 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     SYNC_ENVELOPE_BYTES,
     SYNC_INGRESS_CAPACITY,
     SYNC_PROTOCOL,
+    SYNC_SPACE_QUERY_LIMIT,
+    SYNC_SPACE_QUERY_SLOW_SECONDS,
     AnnouncementSource,
     HolderDiscovery,
     PeerObservation,
     PresenceGate,
+    QueryRefused,
+    SupplierGate,
+    SyncError,
     SyncHost,
     SyncLogger,
     outcome_kind,
@@ -105,11 +131,27 @@ from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, 
 from mobe.core.runtime.ports import ControlledTransportSession
 
 _KNOWN_PEER_LIMIT = 256
+ABSENCE = "unknown-space"
 
 
 @dataclass(frozen=True, slots=True)
 class _SpaceRef:
     space_id: str
+
+
+def announce_payload(node_id: str, spaces: Iterable[Mapping[str, object]]) -> bytes:
+    """The announce frame; only the space ids when the full one is too large."""
+
+    listed = [dict(space) for space in spaces]
+    header = {"schemaVersion": 1, "type": "orgfs-announce", "protocol": SYNC_PROTOCOL,
+              "node": node_id, "durable": True}
+    payload = json_bytes({**header, "spaces": listed})
+    if len(payload) <= SYNC_ENVELOPE_BYTES:
+        return payload
+    return json_bytes({**header, "spaces": [
+        {"spaceId": str(space["spaceId"])} for space in listed
+        if isinstance(space.get("spaceId"), str)
+    ]})
 
 
 class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
@@ -130,6 +172,10 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         *,
         announcement_source: AnnouncementSource | None = None,
         holder_discovery: HolderDiscovery | None = None,
+        retry_blob_reclaims: Callable[[], None] | None = None,
+        asks_by_itself: bool = True,
+        stop: Callable[[], bool] | None = None,
+        supplier_gate: SupplierGate | None = None,
     ) -> None:
         if not node_id:
             raise ValueError("node_id must not be empty")
@@ -142,9 +188,12 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self.host = host
         self.blob_store = blob_store
         self._presence = presence
+        self._supplier_gate = supplier_gate
         self._logger = logger
         self._announcement_source = announcement_source
         self._holder_discovery = holder_discovery
+        self._asks_by_itself = asks_by_itself
+        self._asking_stopped = stop
         self._blob_waiters: dict[str, list[Event]] = {}
         self._closed = False
         self._close_done = False
@@ -161,7 +210,9 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._priority: list[str] = []
         self._known_peers: dict[str, None] = {}
         self._dependency_retries: dict[str, int] = {}
+        self._temporary_blob_lock = Lock()
         self._temporary_blobs: dict[str, float] = {}
+        self._retry_blob_reclaims = retry_blob_reclaims
         self._worker_futures: set[Future[object]] = set()
         self._worker_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix=f"orgfs3-sync-{space_id[:12]}"
@@ -175,11 +226,10 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._rejected_updates = 0
         self._ingress_closing = False
         self._handlers_active = 0
-        self._registrations: list[Registration] = []
-        self._stop_rebuild: Callable[[], None] | None = None
+        self._queries_started: dict[object, float] = {}
+        self._registration: Registration | None = None
         try:
-            self._registrations = self._declare()
-            self._stop_rebuild = session.on_rebuild_complete(self._rebuild_completed)
+            self._registration = session.subscribe(keys.orgfs3_update(space_id), self._admit_update)
         except BaseException:
             self.close()
             raise
@@ -217,66 +267,38 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         if self._logger is not None:
             self._logger(level, event, **fields)
 
-    def _declare(self) -> list[Registration]:
-        registrations: list[Registration] = []
-        try:
-            registrations.append(
-                self.session.subscribe(self._keys.orgfs3_update(self.space_id), self._admit_update)
-            )
-            registrations.append(
-                self.session.declare_query_handler(
-                    self._keys.orgfs3_sync(self.space_id, self.node_id), self._handle_sync
-                )
-            )
-            if self.blob_store is not None:
-                registrations.append(
-                    self.session.declare_query_handler(blob_wildcard(self._keys), self._handle_blob)
-                )
-        except BaseException:
-            for registration in reversed(registrations):
-                registration.close()
-            raise
-        return registrations
+    @contextmanager
+    def _serving(self) -> Iterator[None]:
+        """Count one request in, so that close waits for it; refuse it once closing."""
 
-    def _rebuild_completed(self) -> None:
-        self._submit_worker(lambda _key: self._redeclare(), "rebuild")
-
-    def _redeclare(self) -> None:
-        with self._worker_lock:
-            if self._closed:
-                return
-            old, self._registrations = self._registrations, []
-        for registration in reversed(old):
-            try:
-                registration.close()
-            except Exception:  # noqa: BLE001 - a lost registration may already be gone
-                pass
-        try:
-            fresh = self._declare()
-        except Exception as exc:  # noqa: BLE001 - the next rebuild retries
-            self._log("warn", "orgfs.sync.redeclare-failed", spaceId=self.space_id, detail=str(exc))
-            return
-        with self._worker_lock:
-            closed = self._closed
-            if not closed:
-                self._registrations = fresh
-        if closed:
-            for registration in reversed(fresh):
-                registration.close()
-        else:
-            self._log("info", "orgfs.sync.redeclared", spaceId=self.space_id)
-
-    def _enter_handler(self) -> bool:
         with self._ingress_guard:
-            if self._ingress_closing:
-                return False
+            if self._ingress_closing or self._closed:
+                raise QueryRefused("unavailable", "the space is closing")
             self._handlers_active += 1
-            return True
+        try:
+            yield
+        finally:
+            with self._ingress_guard:
+                self._handlers_active -= 1
+                self._ingress_guard.notify_all()
 
-    def _leave_handler(self) -> None:
+    @contextmanager
+    def _query_place(self) -> Iterator[None]:
+        """Hold one of the few places for requests of this space, or refuse as busy."""
+
+        place = object()
         with self._ingress_guard:
-            self._handlers_active -= 1
-            self._ingress_guard.notify_all()
+            now = time.monotonic()
+            if len(self._queries_started) >= SYNC_SPACE_QUERY_LIMIT or any(
+                now - started > SYNC_SPACE_QUERY_SLOW_SECONDS for started in self._queries_started.values()
+            ):
+                raise QueryRefused("busy", "the space is answering other requests")
+            self._queries_started[place] = now
+        try:
+            yield
+        finally:
+            with self._ingress_guard:
+                self._queries_started.pop(place)
 
     def _supplier_allowed(self, supplier: str) -> bool:
         try:
@@ -290,14 +312,33 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         while len(self._known_peers) > _KNOWN_PEER_LIMIT:
             self._known_peers.pop(next(iter(self._known_peers)))
 
+    def _supplier_refusal(self, node: str) -> str | None:
+        if self._supplier_gate is not None:
+            return self._supplier_gate.refusal(node)
+        return None if self.host.supplier_allowed(node) else "supplier-not-member"
+
+    def _require_member_supplier(self, node: str) -> None:
+        reason = self._supplier_refusal(node)
+        if reason is not None:
+            message = (
+                "the device roster could not be read" if reason == "roster-unavailable"
+                else "supplier's device owner is not a current member"
+            )
+            raise SyncError("not-a-member", message, reason=reason)
+
     def _member_node(self, node: str) -> bool:
         try:
-            return bool(self.host.supplier_allowed(node))
+            return self._supplier_refusal(node) is None
         except Exception:  # noqa: BLE001 - an unresolvable owner fails closed
             return False
 
+    def holder_announced(self, peer: str) -> None:
+        """End the pause of a peer whose current cause is that it lacked this space."""
+
+        self._supplier_sync_local_health.forget_if(peer, ABSENCE)
+
     def schedule_sync_from(self, peer: str) -> bool:
-        if not peer or peer == self.node_id or self._closed or not self._member_node(peer):
+        if not self._asks_by_itself or not peer or peer == self.node_id or self._closed or not self._member_node(peer):
             return False
         return super().schedule_sync_from(peer)
 
@@ -325,15 +366,9 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
             if self._announcement_source is not None
             else [{"spaceId": self.space_id, "roles": ["member"], "mode": "rw"}]
         )
-        header = {"schemaVersion": 1, "type": "orgfs-announce", "protocol": SYNC_PROTOCOL,
-                  "node": self.node_id, "durable": True}
-        payload = json_bytes({**header, "spaces": spaces})
-        if len(payload) > SYNC_ENVELOPE_BYTES:
-            payload = json_bytes({**header, "spaces": [
-                {"spaceId": str(space["spaceId"])} for space in spaces
-                if isinstance(space.get("spaceId"), str)
-            ]})
-        self.session.put(self._keys.orgfs_announce(self.node_id), payload)
+        self.session.put(
+            self._keys.orgfs_announce(self.node_id), announce_payload(self.node_id, spaces)
+        )
 
     def publish(self, doc_id: str, update: bytes, vector: bytes) -> None:
         if self._closed:
@@ -390,10 +425,11 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         if not self._supplier_allowed(peer):
             self._log("warn", "orgfs.update.rejected", reason="supplier-offline", peer=peer)
             return
-        if not self.host.supplier_allowed(peer):
+        reason = self._supplier_refusal(peer)
+        if reason is not None:
             with self._ingress_guard:
                 self._rejected_updates += 1
-            self._log("warn", "orgfs.update.rejected", reason="supplier-not-member", peer=peer)
+            self._log("warn", "orgfs.update.rejected", reason=reason, peer=peer)
             return
         with self._worker_lock:
             self._remember_peer(peer)
@@ -500,14 +536,8 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         deadline = time.monotonic() + max(0.0, timeout)
         with self._worker_lock:
             self._closed = True
-            registrations, self._registrations = self._registrations, []
-        if self._stop_rebuild is not None:
-            try:
-                self._stop_rebuild()
-            except Exception:  # noqa: BLE001 - the session may already be closed
-                pass
-            self._stop_rebuild = None
-        for registration in reversed(registrations):
+            registration, self._registration = self._registration, None
+        if registration is not None:
             registration.close()
         with self._ingress_guard:
             self._ingress_closing = True

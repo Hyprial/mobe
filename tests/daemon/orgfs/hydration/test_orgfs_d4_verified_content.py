@@ -121,16 +121,15 @@ def _pair(tmp_path, *, owner_impl: str, peer_impl: str):
     return owner, peer, owner_transport, peer_transport, space
 
 
-def _stop_blob_handler(runtime: OrgFsRuntime, space_id: str) -> None:
-    runtime._meshes[space_id]._registrations[-1].close()
+def _stop_blob_handler(runtime: OrgFsRuntime) -> None:
+    runtime._node_queries._registrations.pop().close()
 
 
-def _start_blob_handler(runtime: OrgFsRuntime, space_id: str) -> None:
-    mesh = runtime._meshes[space_id]
-    registration = mesh.session.declare_query_handler(
-        f"{KeySpace().prefix}/org/fs/blob/*", mesh._handle_blob
-    )
-    mesh._registrations.append(registration)
+def _start_blob_handler(runtime: OrgFsRuntime) -> None:
+    queries = runtime._node_queries
+    queries._registrations.append(runtime._session.declare_query_handler(
+        KeySpace().orgfs_blob_any(), queries._handler(queries._attempt, queries._answer_blob)
+    ))
 
 
 @pytest.mark.parametrize("impl", IMPLEMENTATIONS)
@@ -139,7 +138,7 @@ def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path, imp
         tmp_path, owner_impl=impl, peer_impl=impl
     )
     try:
-        _stop_blob_handler(owner, space.space_id)
+        _stop_blob_handler(owner)
         content = b"expected" * (ORGFS_BLOB_CHUNK_BYTES // 2)
         node = owner.facade.write_bytes(space.space_id, "archive.bin", content)
         info = _eventually(
@@ -153,7 +152,7 @@ def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path, imp
         ]
 
         with pytest.raises(DaemonRequestError) as rejected:
-            _daemon_for(peer)._handle_orgfs(
+            _daemon_for(peer).dispatch_orgfs(
                 "orgfs.read",
                 {
                     "spaceId": space.space_id,
@@ -192,7 +191,7 @@ def test_blob_wait_actively_fetches_when_bytes_arrive(
     )
     timer: threading.Timer | None = None
     try:
-        _stop_blob_handler(owner, space.space_id)
+        _stop_blob_handler(owner)
         content = b"active-fetch" * 100_000
         node = owner.facade.write_bytes(space.space_id, "later.bin", content)
         _eventually(
@@ -202,10 +201,10 @@ def test_blob_wait_actively_fetches_when_bytes_arrive(
             )
         )
         timer = threading.Timer(
-            0.4, _start_blob_handler, args=(owner, space.space_id)
+            0.4, _start_blob_handler, args=(owner,)
         )
         timer.start()
-        result = _daemon_for(peer)._handle_orgfs(
+        result = _daemon_for(peer).dispatch_orgfs(
             "orgfs.read",
             {
                 "spaceId": space.space_id,
@@ -240,7 +239,7 @@ def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path, impl: str)
         owner_path.write_bytes(b"x" * len(content))
 
         with pytest.raises(DaemonRequestError) as supplier_rejected:
-            _daemon_for(peer)._handle_orgfs(
+            _daemon_for(peer).dispatch_orgfs(
                 "orgfs.read",
                 {
                     "spaceId": space.space_id,
@@ -255,7 +254,7 @@ def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path, impl: str)
         # destination from the received bytes, so corrupt data cannot occupy
         # the entry's expected content address even if fetch checks disappear.
         owner_path.write_bytes(content)
-        fetched = _daemon_for(peer)._handle_orgfs(
+        fetched = _daemon_for(peer).dispatch_orgfs(
             "orgfs.read",
             {
                 "spaceId": space.space_id,
@@ -267,7 +266,7 @@ def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path, impl: str)
 
         peer.blobs._path(node.blob_hash).write_bytes(b"z" * len(content))
         with pytest.raises(DaemonRequestError) as local_rejected:
-            _daemon_for(peer)._handle_orgfs(
+            _daemon_for(peer).dispatch_orgfs(
                 "orgfs.read",
                 {
                     "spaceId": space.space_id,

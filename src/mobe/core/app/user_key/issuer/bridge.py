@@ -16,6 +16,7 @@ from typing import Any
 
 from mobe.core.app.identity.jwks import load_keys
 from mobe.core.app.user_key.login_key import ensure_login_user_key
+from mobe.kernel import MachineIdentity
 from mobe.identity import HttpTransport, IdentityCredentialPort
 
 from .client import IssuerClient, IssuerError
@@ -117,16 +118,24 @@ def login_user_key_step(
     transport: HttpTransport,
     clock: Callable[[], float] = time.time,
     lock_held: bool = False,
-) -> Callable[[Path, Path, str, Any], Mapping[str, Any]]:
+) -> Callable[[Path, Path, str, Any, MachineIdentity], Mapping[str, Any]]:
     """Compose the local key step with the credential-service binding step."""
 
-    def step(home: Path, state_dir: Path, owner: str, device: Any) -> Mapping[str, Any]:
+    def step(
+        home: Path,
+        state_dir: Path,
+        owner: str,
+        device: Any,
+        machine_reading: MachineIdentity,
+    ) -> Mapping[str, Any]:
         try:
             profile = profile_resolver(Path(home))
             identity = identity_factory()
         except Exception as error:
             _fallback(error)
-            return ensure_login_user_key(Path(home), Path(state_dir), owner, device)
+            return ensure_login_user_key(
+                Path(home), Path(state_dir), owner, device, machine_reading
+            )
         try:
             issue_binding, keys = user_key_binding(
                 identity,
@@ -145,10 +154,13 @@ def login_user_key_step(
                 issue_binding=issue_binding,
                 keys=keys,
                 now=clock,
+                identity=machine_reading,
             )
         except Exception as error:
             _fallback(error)
-            return ensure_login_user_key(Path(home), Path(state_dir), owner, device)
+            return ensure_login_user_key(
+                Path(home), Path(state_dir), owner, device, machine_reading
+            )
         finally:
             identity.close()
 

@@ -65,7 +65,7 @@ def test_reset_clears_harness_settings_and_keeps_identity(app, monkeypatch):
                         lambda agent_id: cleared.append(agent_id) or clear(agent_id), raising=False)
     preview, result = reset(app, "worker")
     assert preview["main"] is False and preview["running"] is False
-    assert result["reset"] is True and stops == ["worker"] and cleared == [before.agent_id]
+    assert result["reset"] is True and stops == ["worker"] and set(cleared) == {before.agent_id}
     after = app.agents.require("worker")
     assert (after.uri, after.agent_id, after.entity_token) == (before.uri, before.agent_id, before.entity_token)
     assert after.display_name == "helper"
@@ -75,7 +75,7 @@ def test_reset_clears_harness_settings_and_keeps_identity(app, monkeypatch):
     assert after.cwd == app.agents.resolve_workspace_path("worker")
     cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
     assert cell["members"] == [{"ref": before.uri, "role": "harness"}]
-    assert cell["params"] == {"responsibility": "Writes notes."}
+    assert cell["params"] == {"agent.device": before.machine, "responsibility": "Writes notes."}
     assert row(app, "worker")["preferredHarness"] is None
 
 
@@ -84,6 +84,21 @@ def test_reset_keeps_the_main_marker(app):
     preview, result = reset(app, main.actor)
     assert preview["main"] is True and result["main"] is True
     assert row(app, main.actor)["main"] is True
+
+
+def test_reset_reports_the_display_name_and_keeps_main_only_on_the_main_agent(app):
+    configured(app, "worker")
+    call(app, "agent.create", {"name": "unnamed"})
+    main = app._ensure_main_agent()
+    call(app, "agent.rename", {"name": main.actor, "displayName": "My-Mobe"})
+    for actor, display, marked in (("worker", "helper", False), ("unnamed", None, False),
+                                   (main.actor, "My-Mobe", True)):
+        preview, result = reset(app, actor)
+        assert (preview["agent"], preview["displayName"]) == (actor, display)
+        assert (result["agent"], result["displayName"]) == (actor, display)
+        assert ("main" in preview["keeps"], "main" in result["kept"]) == (marked, marked)
+        assert preview["keeps"] == result["kept"]
+        assert "displayName" in preview["keeps"]
 
 
 def test_execute_replays_and_a_changed_incarnation_is_stale(app):
@@ -146,11 +161,14 @@ def test_one_reset_sends_exactly_one_agents_frame_and_a_replay_none(app, monkeyp
 
 def test_a_reset_that_fails_midway_sends_exactly_one_agents_frame(app, monkeypatch):
     configured(app, "helper")
+    agents = app.agents
+    save = agents.save
 
-    def fail(_actor):
-        raise OSError("workspace unavailable")
+    def save_then_fail(agent):
+        save(agent)
+        raise OSError("registry unavailable")
 
-    monkeypatch.setattr(app._agent_session_domains.agent, "prepare_workspace", fail)
+    monkeypatch.setattr(agents, "save", save_then_fail)
     with directory(app) as frames:
         preview = call(app, "agent.reset.preview", {"name": "helper"})
         assert frames.count() == 0
@@ -158,5 +176,5 @@ def test_a_reset_that_fails_midway_sends_exactly_one_agents_frame(app, monkeypat
         with pytest.raises(Exception):
             call(app, "agent.reset", {"operationId": preview["operationId"]})
         assert app.agents.require("helper").model is None
-        assert set(during) == {start} and len(during) == 4
+        assert set(during) == {start} and len(during) == 3
         assert frames.count() == 1

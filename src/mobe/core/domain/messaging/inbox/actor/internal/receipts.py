@@ -1,7 +1,6 @@
 from __future__ import annotations
 import threading
 import time
-from collections import deque
 from dataclasses import dataclass
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     SubmissionResult,
@@ -25,7 +24,7 @@ class _CompletionReceipts:
         self._condition = threading.Condition()
         self._states: dict[str, CompletionReceiptState] = {}
         self._generations: dict[str, int] = {}
-        self._order: deque[str] = deque()
+        self._observed: dict[str, None] = {}
 
     def claim(self, token: str, generation: int) -> CompletionReceiptClaim:
         with self._condition:
@@ -40,26 +39,32 @@ class _CompletionReceipts:
                     return CompletionReceiptClaim.NEW
                 return CompletionReceiptClaim.WAIT
             if state is CompletionReceiptState.SETTLED:
+                self._observed[token] = None
                 return CompletionReceiptClaim.SETTLED
-            while len(self._states) >= self._capacity and self._order:
-                oldest = self._order[0]
-                if self._states[oldest] is CompletionReceiptState.PENDING:
+            if len(self._states) >= self._capacity:
+                oldest = next(iter(self._observed), None)
+                if oldest is None:
                     return CompletionReceiptClaim.FULL
-                self._order.popleft()
+                del self._observed[oldest]
                 self._states.pop(oldest, None)
                 self._generations.pop(oldest, None)
-            if len(self._states) >= self._capacity:
-                return CompletionReceiptClaim.FULL
             self._states[token] = CompletionReceiptState.PENDING
             self._generations[token] = generation
-            self._order.append(token)
             return CompletionReceiptClaim.NEW
 
-    def acknowledge(self, token: str, state: CompletionReceiptState) -> None:
+    def acknowledge(
+        self, token: str, state: CompletionReceiptState, *, generation: int | None = None, observed: bool = False,
+    ) -> None:
         with self._condition:
             if token not in self._states:
                 return
+            if state is CompletionReceiptState.RETRY and (
+                self._states[token] is not CompletionReceiptState.PENDING or self._generations[token] != generation
+            ):
+                return
             self._states[token] = state
+            if observed:
+                self._observed[token] = None
             self._condition.notify_all()
 
     def wait(self, token: str, timeout: float) -> CompletionReceiptState | None:
@@ -70,11 +75,29 @@ class _CompletionReceipts:
                 if remaining <= 0:
                     return None
                 self._condition.wait(remaining)
-            return self._states.get(token)
+            state = self._states.get(token)
+            if state is CompletionReceiptState.SETTLED:
+                self._observed[token] = None
+            return state
+
+    def can_reassociate(self, token: str) -> bool:
+        with self._condition:
+            return self._states.get(token) in (CompletionReceiptState.PENDING, CompletionReceiptState.RETRY)
 
     def is_settled(self, token: str) -> bool:
         with self._condition:
             return self._states.get(token) is CompletionReceiptState.SETTLED
+
+
+_NOTICE_LOG_EVENTS = {
+    "expiry_notice": "inbox.expired_sender_notice",
+    "link_unknown_notice": "inbox.link_unknown_notice",
+}
+_REASSOCIATED_KINDS = frozenset(
+    {"submit", "progress", "alarm", "explicit_alarm", *_NOTICE_LOG_EVENTS}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class _PendingDispatch:
     request: DispatchIoRequested
@@ -96,20 +119,21 @@ class _DurableCompletionHandoffs:
         self._capacity = capacity
         self._receipts = receipts
         self._lock = threading.Lock()
-        self._correlations: set[str] = set()
+        self._claims: set[tuple[str, str]] = set()
 
     def record(self, correlation_id: str, receipt_token: str) -> bool:
         """Expose durable handoff to the actor only after settling its receipt."""
 
+        claim = (correlation_id, receipt_token)
         with self._lock:
-            if correlation_id not in self._correlations and len(self._correlations) >= self._capacity:
+            if claim not in self._claims and len(self._claims) >= self._capacity:
                 return False
-            self._receipts.acknowledge(receipt_token, CompletionReceiptState.SETTLED)
-            self._correlations.add(correlation_id)
+            self._receipts.acknowledge(receipt_token, CompletionReceiptState.SETTLED, observed=True)
+            self._claims.add(claim)
             return True
 
-    def consume_all(self) -> tuple[str, ...]:
+    def consume_all(self) -> tuple[tuple[str, str], ...]:
         with self._lock:
-            correlations = tuple(self._correlations)
-            self._correlations.clear()
-            return correlations
+            claims = tuple(self._claims)
+            self._claims.clear()
+            return claims

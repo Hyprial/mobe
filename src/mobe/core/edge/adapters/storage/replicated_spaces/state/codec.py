@@ -45,6 +45,17 @@ class CorruptStateFile(ValueError):
     """A state, delta or batch file holds data this store did not write."""
 
 
+class UndecodableUpdate(ValueError):
+    """The CRDT decoder rejected the payload of a stored update."""
+
+
+def apply_stored_update(doc: Doc, update: bytes) -> None:
+    try:
+        doc.apply_update(update)
+    except ValueError as error:
+        raise UndecodableUpdate(str(error)) from error
+
+
 def encode_record(update: bytes) -> bytes:
     return _HEADER.pack(len(update), zlib.crc32(update)) + update
 
@@ -110,7 +121,7 @@ def merge(parts: Iterable[bytes]) -> bytes | None:
         return chunks[0]
     doc = Doc()
     for chunk in chunks:
-        doc.apply_update(chunk)
+        apply_stored_update(doc, chunk)
     return doc.get_update()
 
 

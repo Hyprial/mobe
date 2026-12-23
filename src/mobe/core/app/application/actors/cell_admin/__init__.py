@@ -3,6 +3,8 @@
 from mobe.core.app.application.actors.cell_admin.service import (
     ALLOWED_UPDATE_PARAMS,
     FORBIDDEN_CELL_FIELDS,
+    adapter_members,
+    check_agent_cell_update,
     get_agent_cell,
     update_agent_cell,
 )
@@ -10,6 +12,8 @@ from mobe.core.app.application.actors.cell_admin.service import (
 __all__ = [
     "ALLOWED_UPDATE_PARAMS",
     "FORBIDDEN_CELL_FIELDS",
+    "adapter_members",
+    "check_agent_cell_update",
     "get_agent_cell",
     "update_agent_cell",
 ]
