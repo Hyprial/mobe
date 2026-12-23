@@ -363,3 +363,62 @@ def test_control_golden(
         monkeypatch.setattr(CellRuntime, "start", lambda _runtime: None)
     options, scenario = SCENARIOS[name]
     scenario(golden_daemon(**options)).check()
+
+
+def _mock_listing_org(daemon, monkeypatch):
+    from types import SimpleNamespace
+
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from tests.daemon.org_membership.reads.test_agent_org_labels import _DirectoryFacade
+
+    app = daemon.app
+    space_id = str(daemon.uuids())
+    org = f"group-{space_id}"
+    facade = _DirectoryFacade(owner=f"u.{app.user_id}")
+    facade.create_space(org, space_id=space_id)
+    monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=facade))
+    monkeypatch.setattr(ipc, "ipc_org_list", lambda _app, _params: {
+        "orgs": [{"org": org, "spaceId": space_id, "name": "Build team", "role": "owner", "state": "active"}],
+    })
+    return space_id
+
+
+def test_agent_org_listing_golden(golden_daemon, monkeypatch):
+    daemon = golden_daemon()
+    space_id = _mock_listing_org(daemon, monkeypatch)
+    golden = daemon.golden(GROUP, "agent-org-listing")
+    params = {"name": "alpha"}
+    selection = {**params, "org": space_id}
+    assert golden.call("agent.org.list", params)["orgs"][0]["listed"] is True
+    assert golden.call("agent.org.remove", selection)["changed"] is True
+    assert golden.call("agent.org.remove", selection, label="repeat")["changed"] is False
+    assert golden.call("agent.org.list", params, label="after-removal")["orgs"][0]["listed"] is False
+    assert golden.call("agent.org.add", selection)["changed"] is True
+    golden.call("agent.org.add", {**params, "org": "Missing"}, label="not-joined")
+    golden.check()
+
+
+def test_user_agent_listing_does_not_modify_the_registry_or_launch_state(golden_daemon, monkeypatch):
+    from tests.support.user_cell.retained import install_retained_user_agent
+
+    daemon = golden_daemon()
+    app = daemon.app
+    space_id = _mock_listing_org(daemon, monkeypatch)
+    agent = install_retained_user_agent(app)
+    before = app.agents.get(agent.uri)
+    desired = app.desired_state.load()
+    running = app._harnesses.status()
+    params = {"name": agent.actor, "org": space_id}
+    for action, listed in (("remove", False), ("add", True)):
+        method = f"agent.org.{action}"
+        result = app.handle(method, params, _trusted_message_origin="ipc")
+        assert (result["agentId"], result["listed"], result["changed"]) == (agent.agent_id, listed, True)
+        with pytest.raises(DaemonRequestError) as rejected:
+            app.handle(method, {**params, "displayName": "renamed"}, _trusted_message_origin="ipc")
+        assert rejected.value.code == "INVALID_ARGUMENT"
+        assert app.agents.get(agent.uri) == before
+        assert app.desired_state.load() == desired
+        assert app._harnesses.status() == running
+    with pytest.raises(DaemonRequestError) as rename:
+        app.handle("agent.rename", {"name": agent.actor, "displayName": "renamed"})
+    assert rename.value.code == "USER_AGENT_IMMUTABLE"

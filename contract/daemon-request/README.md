@@ -122,6 +122,24 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### Agent visibility in an organization
+
+`agent.org.list {name}` returns the Agent ID and the owner's active organizations
+with their display names, space IDs and listing preferences. `agent.org.remove`
+and `agent.org.add` take `{name, org}`, where `org` is a display name or a
+`spaceId`. A repeated mutation returns success with `changed: false`. A name
+shared by several organizations returns `INVALID_ARGUMENT` with the candidate
+space IDs. Clients with a selected organization should send its `spaceId`.
+
+These requests require the local owner on the device where the Agent runs. An
+unknown Agent returns `AGENT_NOT_FOUND`. A known Agent on another device of the
+same owner returns `AGENT_NOT_ON_THIS_DEVICE`, with `data.deviceName` when known.
+A mutation without active membership returns `ORG_SPACE_NOT_JOINED`. Unreadable
+or unadopted transfer settings return `SERVICE_UNAVAILABLE` with `data.retryable`
+set to `true`. Success confirms local persistence. Publication happens
+asynchronously, and existing conversations and full-address delivery remain
+available.
+
 ### Interrupted explicit organization join
 
 If `org.join` joins the directory space and is

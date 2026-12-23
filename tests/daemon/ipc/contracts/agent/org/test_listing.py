@@ -1,0 +1,208 @@
+"""Agent organization listing requests through the validated daemon dispatcher."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from mobe.core.domain.cells.kinds.org.cell_actor import close_org_cell_actors
+from mobe.core.app.application.wiring.services import _WiringServicesMixin
+from mobe.core.domain.cells.kinds.org.network import ipc
+from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
+    TRANSFER_EXCLUSIONS_RELPATH,
+    OrgAgentExclusionStore,
+)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
+from mobe.kernel import DaemonRequestError
+from tests.daemon.org_membership.reads.test_agent_org_labels import (
+    AGENT_A,
+    AGENT_B,
+    OWNER,
+    USER_AGENT_ID,
+    _agent_obj,
+    _app_for_orgs,
+    _DirectoryFacade,
+)
+
+
+@pytest.fixture
+def listing(tmp_path, monkeypatch):
+    user_id = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+    facade = _DirectoryFacade(owner=f"u.{user_id}")
+    rows = []
+    worker = _agent_obj(AGENT_A, "worker")
+    user = _agent_obj(USER_AGENT_ID, USER_AGENT_NAME, user_agent=True)
+    app = _app_for_orgs(tmp_path, facade, (worker, user))
+    app.user_id = user_id
+    app.resolve_cell_runtime = app.current_cell_runtime
+    app.agent_org_listing = _WiringServicesMixin.agent_org_listing.__get__(app)
+    app._request_org_inventory_refresh = lambda: None
+    app.agents.get = lambda name: next(
+        (item for item in app.agents.list() if name in (item.actor, item.agent_id, item.uri)), None
+    )
+    app._agent_cell_registrar = SimpleNamespace(exclusions_changed=lambda _agent_id: None)
+    monkeypatch.setattr(ipc, "ipc_org_list", lambda _app, _params: {"orgs": rows})
+
+    def join(space_id, name, *, state="active"):
+        org = f"group-{space_id}"
+        facade.create_space(org, space_id=space_id)
+        facade.update_space_meta(space_id, {"org": org, "kind": "work"})
+        facade.mkdir(space_id, "directory")
+        facade.write_text(space_id, "directory/org.json", f'{{"state":"{state}"}}')
+        rows.append({"org": org, "spaceId": space_id, "name": name, "state": state, "role": "owner"})
+        return space_id
+
+    def call(action, name="worker", org=None, *, origin="ipc"):
+        params = {"name": name}
+        if org is not None:
+            params["org"] = org
+        return METHOD_REGISTRY.invoke(app, f"agent.org.{action}", params, trusted_message_origin=origin)
+
+    try:
+        yield app, join, call, OrgAgentExclusionStore(app.mobe_home)
+    finally:
+        close_org_cell_actors(app)
+        assert app._actor_hosts.shutdown()
+
+
+ALPHA = "e5de378b-5154-46bf-8ba8-28e20775e1e1"
+BETA = "e5de378b-5154-46bf-8ba8-28e20775e1e2"
+
+
+@pytest.mark.parametrize(("name", "agent_id"), [("worker", AGENT_A), (USER_AGENT_NAME, USER_AGENT_ID)])
+def test_list_remove_and_add_are_per_org_and_idempotent(listing, name, agent_id):
+    _, join, call, store = listing
+    assert call("list", name) == {"agentId": agent_id, "orgs": []}
+    join(ALPHA, "Alpha")
+    assert call("list", name)["orgs"] == [{"org": "Alpha", "spaceId": ALPHA, "listed": True}]
+    removed = call("remove", name, "Alpha")
+    assert removed == {"agentId": agent_id, "org": "Alpha", "spaceId": ALPHA, "listed": False, "changed": True}
+    assert store.excluded_spaces(agent_id) == {ALPHA}
+    saved = store.path.read_bytes()
+    assert call("remove", name, ALPHA) == {**removed, "changed": False}
+    assert store.path.read_bytes() == saved
+    join(BETA, "Beta")
+    assert call("list", name)["orgs"] == [
+        {"org": "Alpha", "spaceId": ALPHA, "listed": False},
+        {"org": "Beta", "spaceId": BETA, "listed": True},
+    ]
+    added = call("add", name, ALPHA)
+    assert added == {**removed, "listed": True}
+    assert store.excluded_spaces(agent_id) == set()
+    saved = store.path.read_bytes()
+    assert call("add", name, "Alpha") == {**added, "changed": False}
+    assert store.path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("action", ["list", "remove", "add"])
+@pytest.mark.parametrize(
+    ("case", "code", "data"),
+    [
+        ("missing", "AGENT_NOT_FOUND", None),
+        ("remote", "AGENT_NOT_ON_THIS_DEVICE", {"deviceName": "other-device"}),
+        ("corrupt", "SERVICE_UNAVAILABLE", {"retryable": True}),
+        ("carried", "SERVICE_UNAVAILABLE", {"retryable": True}),
+    ],
+)
+def test_refusals_leave_settings_unchanged(listing, monkeypatch, action, case, code, data):
+    app, join, call, store = listing
+    join(ALPHA, "Alpha")
+    store.exclude(AGENT_B, ALPHA)
+    name = "worker"
+    if case == "missing":
+        name = "missing"
+    elif case == "remote":
+        name = "remote"
+        agent_uri = f"agent:{OWNER}:other-device:{AGENT_B}"
+        from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
+
+        monkeypatch.setattr(listing_service, "chat_directory_for_app", lambda _app: {
+            "targets": [{"targetUri": agent_uri, "agentId": AGENT_B, "displayName": name}],
+        })
+    elif case == "corrupt":
+        store.path.write_bytes(b"invalid settings")
+    elif case == "carried":
+        carried = Path(app.mobe_home) / "agents" / name / TRANSFER_EXCLUSIONS_RELPATH
+        carried.parent.mkdir(parents=True)
+        carried.write_text("[]", encoding="utf-8")
+    saved = store.path.read_bytes()
+    with pytest.raises(DaemonRequestError) as refused:
+        call(action, name, None if action == "list" else ALPHA)
+    assert (refused.value.code, refused.value.data) == (code, data)
+    assert store.path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("action", ["remove", "add"])
+def test_unjoined_or_ambiguous_org_is_refused_without_writes(listing, action):
+    _, join, call, store = listing
+    join(ALPHA, "Team")
+    join(BETA, "Team")
+    store.exclude(AGENT_B, ALPHA)
+    saved = store.path.read_bytes()
+    with pytest.raises(DaemonRequestError) as ambiguous:
+        call(action, org="Team")
+    assert ambiguous.value.code == "INVALID_ARGUMENT"
+    assert ambiguous.value.data["candidates"] == [ALPHA, BETA]
+    assert store.path.read_bytes() == saved
+    with pytest.raises(DaemonRequestError) as unjoined:
+        call(action, org="Missing")
+    assert unjoined.value.code == "ORG_SPACE_NOT_JOINED"
+    assert store.path.read_bytes() == saved
+    assert call(action, org=ALPHA)["spaceId"] == ALPHA
+
+
+def test_local_agent_wins_over_a_remote_namesake(listing, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
+
+    _, join, call, store = listing
+    join(ALPHA, "Alpha")
+    monkeypatch.setattr(listing_service, "chat_directory_for_app", lambda _app: {
+        "targets": [{"targetUri": f"agent:{OWNER}:other-device:{AGENT_B}", "agentId": AGENT_B, "displayName": "worker"}],
+    })
+    store.exclude(AGENT_B, ALPHA)
+    assert call("list")["agentId"] == AGENT_A
+    for action, listed in (("remove", False), ("add", True)):
+        result = call(action, org=ALPHA)
+        assert (result["agentId"], result["listed"], result["changed"]) == (AGENT_A, listed, True)
+        assert store.excluded_spaces(AGENT_A) == (set() if listed else {ALPHA})
+        assert store.excluded_spaces(AGENT_B) == {ALPHA}
+
+
+def test_changed_listing_requests_refresh_only_after_save(listing, monkeypatch):
+    app, join, call, store = listing
+    join(ALPHA, "Alpha")
+    refreshes = []
+
+    def fail_to_submit():
+        refreshes.append(store.excluded_spaces(AGENT_A))
+        raise RuntimeError("publication queue unavailable")
+
+    monkeypatch.setattr(app, "_request_org_inventory_refresh", fail_to_submit)
+    assert call("remove", org=ALPHA)["changed"] is True
+    assert call("remove", org=ALPHA)["changed"] is False
+    assert call("add", org=ALPHA)["changed"] is True
+    assert call("add", org=ALPHA)["changed"] is False
+    assert refreshes == [{ALPHA}, set()]
+
+
+@pytest.mark.parametrize("action", ["list", "remove", "add"])
+def test_listing_is_local_and_excludes_inactive_memberships(listing, action):
+    _, join, call, store = listing
+    join(ALPHA, "Dormant", state="deleted")
+    store.exclude(AGENT_B, ALPHA)
+    saved = store.path.read_bytes()
+    selector = None if action == "list" else ALPHA
+    with pytest.raises(DaemonRequestError) as refused:
+        call(action, org=selector, origin="message")
+    assert refused.value.code == "LOCAL_OPERATOR_REQUIRED"
+    assert store.path.read_bytes() == saved
+    if action == "list":
+        assert call(action) == {"agentId": AGENT_A, "orgs": []}
+    else:
+        with pytest.raises(DaemonRequestError) as inactive:
+            call(action, org=selector)
+        assert inactive.value.code == "ORG_SPACE_NOT_JOINED"
+    assert store.path.read_bytes() == saved

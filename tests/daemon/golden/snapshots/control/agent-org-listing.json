@@ -1,0 +1,107 @@
+{
+ "schema": "mobe-golden/v1",
+ "group": "control",
+ "scenario": "agent-org-listing",
+ "steps": [
+  {
+   "step": 1,
+   "method": "agent.org.list",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha"
+   },
+   "result": {
+    "agentId": "a.drznbcruiwqnwun6ihze7i4egy",
+    "orgs": [
+     {
+      "org": "Build team",
+      "spaceId": "<uuid4#1>",
+      "listed": true
+     }
+    ]
+   }
+  },
+  {
+   "step": 2,
+   "method": "agent.org.remove",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha",
+    "org": "<uuid4#1>"
+   },
+   "result": {
+    "agentId": "a.drznbcruiwqnwun6ihze7i4egy",
+    "org": "Build team",
+    "spaceId": "<uuid4#1>",
+    "listed": false,
+    "changed": true
+   }
+  },
+  {
+   "step": 3,
+   "method": "agent.org.remove",
+   "label": "repeat",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha",
+    "org": "<uuid4#1>"
+   },
+   "result": {
+    "agentId": "a.drznbcruiwqnwun6ihze7i4egy",
+    "org": "Build team",
+    "spaceId": "<uuid4#1>",
+    "listed": false,
+    "changed": false
+   }
+  },
+  {
+   "step": 4,
+   "method": "agent.org.list",
+   "label": "after-removal",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha"
+   },
+   "result": {
+    "agentId": "a.drznbcruiwqnwun6ihze7i4egy",
+    "orgs": [
+     {
+      "org": "Build team",
+      "spaceId": "<uuid4#1>",
+      "listed": false
+     }
+    ]
+   }
+  },
+  {
+   "step": 5,
+   "method": "agent.org.add",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha",
+    "org": "<uuid4#1>"
+   },
+   "result": {
+    "agentId": "a.drznbcruiwqnwun6ihze7i4egy",
+    "org": "Build team",
+    "spaceId": "<uuid4#1>",
+    "listed": true,
+    "changed": true
+   }
+  },
+  {
+   "step": 6,
+   "method": "agent.org.add",
+   "label": "not-joined",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha",
+    "org": "Missing"
+   },
+   "error": {
+    "code": "ORG_SPACE_NOT_JOINED",
+    "message": "Organization membership is not active."
+   }
+  }
+ ]
+}

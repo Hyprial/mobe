@@ -28,8 +28,8 @@
 # - The forwarding reconcile keeps slot binding, the endpoint read and the
 #   redial, none of which takes an org actor. Degraded-redemption retry,
 #   directory publication, leave processing and the service-admission offer
-#   are best-effort org upkeep and run on their own org-maintenance cadence,
-#   which only the maintenance tick submits and nothing waits on.
+#   are best-effort org upkeep. The maintenance tick and saved Agent listing
+#   changes submit to the same org-maintenance cadence without waiting.
 # - Raising the cap was rejected: the other end of the cycle is the org
 #   actor's 30 s call timeout, so a larger cap only makes the join stall longer.
 """Forwarding sidecar operations: supervisor start, exposure warnings, redial and status."""
@@ -661,11 +661,9 @@ class _ForwardingOpsMixin:
     def _publish_org_directory_if_address_changed(self) -> None:
         """Refresh directory address and per-server client-key projections.
 
-        The sidecar writes the Tailcat address file once it is up; until then
-        there is nothing publishable, and after a rotation the row must be
-        rewritten. The address digest triggers immediate publication; a
-        bounded cadence also discovers newly published peer server keys.
-        Best effort: a failure is retried on a later maintenance tick.
+        When the sidecar's address appears or rotates, or a listing setting
+        changes, publish without waiting for the regular key refresh interval.
+        Failed updates are retried on maintenance ticks.
         """
 
         try:
@@ -676,18 +674,19 @@ class _ForwardingOpsMixin:
             return
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         now = time.monotonic()
-        address_changed = digest != getattr(
-            self, "_org_directory_address_digest", None
-        )
+        address_changed = digest != getattr(self, "_org_directory_address_digest", None)
+        refresh_pending = self._org_inventory_refresh_pending
         last = getattr(self, "_org_directory_keys_checked_at", None)
         if (
             not address_changed
+            and not refresh_pending.is_set()
             and last is not None
             and now - last < _ORG_KEY_PUBLICATION_INTERVAL_SECONDS
         ):
             return
         from mobe.core.domain.cells.kinds.org.network import publish_self_for_app
 
+        refresh_pending.clear()
         outcome = publish_self_for_app(self)
         self._org_directory_keys_checked_at = now
         if not outcome.get("skipped") and not outcome.get("errors"):
@@ -786,6 +785,12 @@ class _ForwardingOpsMixin:
                 )
                 self._forwarding_cadence = cadence
             return cadence
+
+    def _request_org_inventory_refresh(self) -> None:
+        """Mark a saved listing change and wake the org maintenance effect."""
+
+        self._org_inventory_refresh_pending.set()
+        self._submit_org_maintenance()
 
     def _submit_org_maintenance(self) -> None:
         """Hand one org upkeep pass to its own cadence; never runs it inline."""

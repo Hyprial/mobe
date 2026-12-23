@@ -165,6 +165,32 @@ def test_org_maintenance_still_publishes_the_directory_and_processes_leaves(
     assert leaves == [app]
 
 
+def test_listing_refresh_bypasses_throttle_without_waiting_for_publication(org_app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org import network
+
+    app = org_app.app
+    app._publish_org_directory_if_address_changed()
+    assert org_app.published == [ORG]
+    started = threading.Event()
+    release = threading.Event()
+
+    def publish(_app):
+        started.set()
+        assert release.wait(WAIT_CAP_SECONDS * 2)
+        raise RuntimeError("publication failed in the effect")
+
+    monkeypatch.setattr(network, "publish_self_for_app", publish)
+    try:
+        app._request_org_inventory_refresh()
+        assert not release.is_set()
+        assert started.wait(WAIT_CAP_SECONDS)
+        assert app._org_maintenance_cadence.projection().active
+    finally:
+        release.set()
+    assert app._org_maintenance_cadence.close()
+    assert org_app.log.named("org.maintenance_failed")[0]["errorType"] == "RuntimeError"
+
+
 def test_forwarding_reconcile_no_longer_borrows_an_org_actor(org_app) -> None:
     """The cadence the join waits on runs no org-actor step (KP-370 split)."""
 
