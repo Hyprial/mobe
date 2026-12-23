@@ -24,6 +24,7 @@ DAEMON_CLOSE_STEP_BUDGETS = (
     ("lifecycle-port:harness", 5.0),
     ("route-registration", 5.0),
     ("harnesses", 5.0),
+    ("harness-member-process-cleanup", 1.0),
     ("operator-alarms", 5.0),
     ("delivery-hooks", TURN_HOOK_CLOSE_TIMEOUT_SECONDS),
     ("hook-bus", TURN_HOOK_CLOSE_TIMEOUT_SECONDS),

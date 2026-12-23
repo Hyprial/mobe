@@ -13,6 +13,7 @@ import pytest
 
 import mobe.core.app.user_key as daemon_user_key
 import mobe.identity as identity
+from mobe.kernel import MachineIdentity
 
 
 def surfaces():
@@ -26,7 +27,7 @@ def setup(tmp_path, *, bound=True, enabled=True):
     core, service = surfaces()
     store = core.Store(state_dir=tmp_path / "state", owner="alice@test.invalid",
                        subject="test-sub", device_uid="test-device",
-                       fingerprint="test-machine")
+                       identity=MachineIdentity("known", "test", "test-machine"))
     status = store.ensure()
     if bound:
         # Test-only issuer stand-in. The file's state alone still cannot sign:

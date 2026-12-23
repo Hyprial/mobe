@@ -22,7 +22,6 @@ from mobe.kernel import (
     ProcessLivenessState,
     executable_filename,
     file_modes_are_significant,
-    host_machine_identifier,
     manysys,
     native_app_uses_applications_folder,
     open_descriptor_count,
@@ -37,6 +36,20 @@ from mobe.kernel import (
 import mobe.kernel.impl.manysys.fs.account as account_module
 import mobe.kernel.impl.manysys.process.owned_process as owned_process_module
 import mobe.kernel.impl.manysys.process.windows_process as windows_process
+from mobe.kernel.impl.manysys.fs import (
+    MachineIdentifier,
+    MachineIdentityStatus,
+    account,
+    host_machine_identifier,
+    reset_host_machine_identifier_cache,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset_machine_identity_cache():
+    reset_host_machine_identifier_cache()
+    yield
+    reset_host_machine_identifier_cache()
 
 
 def _fill_filetime(target: wintypes.FILETIME, ticks: int) -> None:
@@ -570,14 +583,15 @@ def test_executable_filename_fd_count_bus_dir(
 def test_host_machine_identifier_across_linux_darwin_windows_and_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source, real_value = host_machine_identifier()
-    assert source in {
+    reading = host_machine_identifier()
+    assert reading.status in {"known", "absent"}
+    assert reading.source in {
         "linux-machine-id",
         "darwin-platform-uuid",
         "windows-machine-guid",
         "fallback-host-node",
     }
-    assert real_value
+    assert reading.value
 
     class _FakeRegKey:
         def __enter__(self) -> _FakeRegKey:
@@ -592,13 +606,55 @@ def test_host_machine_identifier_across_linux_darwin_windows_and_fallback(
         QueryValueEx=lambda _key, _name: ("WIN-GUID-42", 1),
     )
     monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    reset_host_machine_identifier_cache()
     monkeypatch.setattr(platform, "system", lambda: "Windows")
-    assert host_machine_identifier() == ("windows-machine-guid", "WIN-GUID-42")
+    reading = host_machine_identifier()
+    assert reading.status == "known"
+    assert reading.source == "windows-machine-guid"
+    assert reading.value == "WIN-GUID-42"
 
+    reset_host_machine_identifier_cache()
     monkeypatch.setattr(platform, "system", lambda: "Plan9")
-    fb_source, fb_value = host_machine_identifier()
-    assert fb_source == "fallback-host-node"
-    assert "\0" in fb_value
+    reading = host_machine_identifier()
+    assert reading.status == "absent"
+    assert reading.source == "fallback-host-node"
+    assert reading.value is not None and "\0" in reading.value
+
+
+def test_host_machine_identifier_caches_only_known_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    def run(argv, *, capture_output, check, timeout, text):
+        nonlocal calls
+        calls += 1
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            '  "IOPlatformUUID" = "12345678-1234-4234-8234-123456789abc"\n',
+            "",
+        )
+
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(account_module.subprocess, "run", run)
+    assert host_machine_identifier().status == "known"
+    assert host_machine_identifier().status == "known"
+    assert calls == 1
+
+    reset_host_machine_identifier_cache()
+    unreadable_calls = 0
+
+    def unreadable_run(*_args, **_kwargs):
+        nonlocal unreadable_calls
+        unreadable_calls += 1
+        return subprocess.CompletedProcess([], 1, "", "")
+
+    monkeypatch.setattr(account_module.subprocess, "run", unreadable_run)
+    assert host_machine_identifier().status == "unreadable"
+    assert host_machine_identifier().status == "unreadable"
+    assert calls == 1
+    assert unreadable_calls == 2
 
 
 def test_darwin_machine_identifier_uses_system_ioreg_with_limited_path(
@@ -609,16 +665,19 @@ def test_darwin_machine_identifier_uses_system_ioreg_with_limited_path(
             raise FileNotFoundError(argv[0])
         assert argv[1:] == ["-rd1", "-c", "IOPlatformExpertDevice"]
         assert capture_output and text and not check and timeout == 3
-        return subprocess.CompletedProcess(argv, 0, '  "IOPlatformUUID" = "UUID-MAC-1"\n', "")
+        return subprocess.CompletedProcess(argv, 0, '  "IOPlatformUUID" = "12345678-1234-4234-8234-123456789abc"\n', "")
 
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(account_module.subprocess, "run", run)
-    assert host_machine_identifier() == ("darwin-platform-uuid", "UUID-MAC-1")
+    reading = host_machine_identifier()
+    assert reading.status == "known"
+    assert reading.source == "darwin-platform-uuid"
+    assert reading.value == "12345678-1234-4234-8234-123456789abc"
 
 
 @pytest.mark.parametrize("failure", [FileNotFoundError(), subprocess.TimeoutExpired("ioreg", 3)])
-def test_darwin_machine_identifier_falls_back_when_ioreg_fails(
+def test_darwin_machine_identifier_is_unreadable_when_ioreg_fails(
     monkeypatch: pytest.MonkeyPatch, failure: Exception,
 ) -> None:
     def run(*_args, **_kwargs):
@@ -626,7 +685,164 @@ def test_darwin_machine_identifier_falls_back_when_ioreg_fails(
 
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(account_module.subprocess, "run", run)
-    assert host_machine_identifier()[0] == "fallback-host-node"
+    assert host_machine_identifier().status == "unreadable"
+
+
+def test_darwin_machine_identifier_reports_unreadable_without_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        account_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 1, "", "ioreg failed"
+        ),
+    )
+
+    reading = host_machine_identifier()
+
+    assert reading.status == "unreadable"
+    assert reading.value is None
+
+
+def test_linux_machine_identifier_reports_absent_for_empty_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    def read_text(path, encoding=None):
+        del encoding
+        if path.as_posix() in {"/etc/machine-id", "/var/lib/dbus/machine-id"}:
+            return "\n"
+        raise AssertionError(path)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    reading = host_machine_identifier()
+
+    assert reading.status == "absent"
+    assert reading.source == "fallback-host-node"
+    assert reading.value is not None
+
+
+def test_linux_uninitialized_machine_identifier_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    def read_text(path, encoding=None):
+        del encoding
+        if path.as_posix() == "/etc/machine-id":
+            return "uninitialized\n"
+        raise AssertionError(path)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    reading = host_machine_identifier()
+
+    assert reading.status == "unreadable"
+    assert reading.source == "linux-machine-id"
+    assert reading.value is None
+
+
+def test_linux_machine_identifier_stops_on_unreadable_primary_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    def read_text(path, encoding=None):
+        del encoding
+        if path.as_posix() == "/etc/machine-id":
+            raise PermissionError(path)
+        raise AssertionError(path)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    reading = host_machine_identifier()
+
+    assert reading.status == "unreadable"
+    assert reading.value is None
+
+
+def test_linux_empty_primary_and_unreadable_secondary_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    def read_text(path, encoding=None):
+        del encoding
+        if path.as_posix() == "/etc/machine-id":
+            return "\n"
+        if path.as_posix() == "/var/lib/dbus/machine-id":
+            raise PermissionError(path)
+        raise AssertionError(path)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    reading = host_machine_identifier()
+
+    assert reading.status == "unreadable"
+    assert reading.value is None
+
+
+def test_windows_machine_identifier_distinguishes_missing_from_registry_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+
+    class Missing:
+        HKEY_LOCAL_MACHINE = 1
+
+        @staticmethod
+        def OpenKey(*_args):
+            raise FileNotFoundError("MachineGuid")
+
+    monkeypatch.setitem(sys.modules, "winreg", Missing)
+    assert host_machine_identifier().status == "absent"
+
+    class Broken(Missing):
+        @staticmethod
+        def OpenKey(*_args):
+            raise OSError("registry unavailable")
+
+    monkeypatch.setitem(sys.modules, "winreg", Broken)
+    reading = host_machine_identifier()
+    assert reading.status == "unreadable"
+    assert reading.value is None
+
+
+@pytest.mark.parametrize("separator", ["=", "  =\t", " =\n  "])
+def test_darwin_machine_identifier_accepts_any_spacing(monkeypatch, separator) -> None:
+    value = "12345678-1234-4234-8234-123456789ABC"
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        account.subprocess,
+        "run",
+        lambda argv, **_kwargs: subprocess.CompletedProcess(
+            argv, 0, f'"model" = "x"\n"IOPlatformUUID"{separator}"{value}"\n', ""
+        ),
+    )
+    reset_host_machine_identifier_cache()
+    try:
+        assert host_machine_identifier() == MachineIdentifier(
+            MachineIdentityStatus.KNOWN, "darwin-platform-uuid", value
+        )
+    finally:
+        reset_host_machine_identifier_cache()
+
+
+@pytest.mark.parametrize("stdout", ["", '"IOPlatformUUID" = ""', '"IOPlatformUUID" = "not-a-uuid"', "no uuid"])
+def test_darwin_machine_identifier_reports_malformed_output_as_unreadable(
+    monkeypatch: pytest.MonkeyPatch, stdout: str,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        account_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, stdout, ""),
+    )
+
+    reading = host_machine_identifier()
+
+    assert reading.status == "unreadable"
+    assert reading.value is None
 
 
 @pytest.mark.parametrize(("host", "expected"), [("darwin", True), ("linux", False), ("win32", False)])
@@ -635,3 +851,41 @@ def test_native_app_uses_applications_folder_only_on_macos(
 ) -> None:
     monkeypatch.setattr(sys, "platform", host)
     assert native_app_uses_applications_folder() is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "source", "value", "expected"),
+    [
+        pytest.param(
+            MachineIdentityStatus.KNOWN,
+            "linux-machine-id",
+            "0" * 32,
+            "bb5c70eb48cf51e7cdae7cc4df9f0ba6936aa1559546314add9e256ac8b2989b",
+            id="platform-identifier",
+        ),
+        pytest.param(
+            MachineIdentityStatus.ABSENT,
+            "fallback-host-node",
+            "host-a\x000123456789ab\x00posix",
+            "eb5ca4ada04b314649a92005d89fd56a60aa9bc33f3f89e66922ad8430486b48",
+            id="fallback",
+        ),
+    ],
+)
+def test_fingerprint_bytes_match_every_released_record(
+    monkeypatch, status, source, value, expected
+) -> None:  # type: ignore[no-untyped-def]
+    """A changed digest would make every existing home look like a copied one."""
+
+    monkeypatch.setattr(
+        account,
+        "host_machine_identifier",
+        lambda: MachineIdentifier(status, source, value),
+    )
+    monkeypatch.setattr(
+        account, "fallback_host_machine_identifier", lambda: "host-a\x000123456789ab\x00posix"
+    )
+    assert account.machine_identity().fingerprint == expected
+    assert account.machine_fallback_fingerprint() == (
+        "eb5ca4ada04b314649a92005d89fd56a60aa9bc33f3f89e66922ad8430486b48"
+    )

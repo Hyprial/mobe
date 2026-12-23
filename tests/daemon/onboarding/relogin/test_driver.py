@@ -180,7 +180,7 @@ def _harness(
     provisioner = _RecordingProvisioner(state, fail=device_fail)
     key_calls: list[tuple[str, object]] = []
 
-    def user_key(_home, _state_dir, owner, dev):
+    def user_key(_home, _state_dir, owner, dev, _identity):
         key_calls.append((owner, dev))
         return {"state": "unbound", "code": ipc_errors.USER_KEY_UNBOUND}
 

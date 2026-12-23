@@ -9,6 +9,7 @@ import pytest
 from mobe.core.app.application.onboarding.lifecycle.recovery import ServingRecovery
 from mobe.core.app.onboarding.operations.service import OperationService
 from mobe.core.app.user_key.login_key import ensure_login_user_key
+from mobe.kernel import machine_identity, resolve_node_id
 from mobe.identity import (
     DeviceRecord,
     IdentityTransactionBusy,
@@ -16,13 +17,11 @@ from mobe.identity import (
     MachineBinding,
     UserKey,
     device_key_path,
-    machine_fingerprint,
     read_device_record,
     read_identity_snapshot,
     write_device_record,
     write_machine_binding,
 )
-from mobe.kernel import resolve_node_id
 from tests.shell.login.test_login_session_cli import _seed_login
 from tests.support.runtime.environment import home_with_node_id
 
@@ -60,7 +59,7 @@ def existing(tmp_path, monkeypatch):
             name="test-node",
         ),
     )
-    write_machine_binding(home, MachineBinding(machine_fingerprint()))
+    write_machine_binding(home, MachineBinding(machine_identity().fingerprint))
     operations = OperationService.open(home / "state" / "operations")
     subject = json.loads((home / "settings.json").read_text())["userId"]
     store = UserKey.Store(
@@ -68,7 +67,7 @@ def existing(tmp_path, monkeypatch):
         owner="alice",
         subject=subject,
         device_uid=uid,
-        fingerprint=machine_fingerprint(),
+        identity=machine_identity(),
     )
     return home, store, operations
 
@@ -138,10 +137,10 @@ def test_relogin_recovery_initializes_user_key_under_identity_fence(existing):
     home, store, operations = existing
     seen: list[str] = []
 
-    def fenced(target_home, state_dir, owner, device):
+    def fenced(target_home, state_dir, owner, device, identity):
         with pytest.raises(IdentityTransactionBusy):
             IdentityTransactionLock.acquire(target_home, timeout=0)
-        result = ensure_login_user_key(target_home, state_dir, owner, device)
+        result = ensure_login_user_key(target_home, state_dir, owner, device, identity)
         seen.append(result["state"])
         return result
 
