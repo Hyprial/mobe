@@ -24,6 +24,7 @@ from .pac.control import PacControlPort
 from .pac.routine import RoutinePort
 from .pac.workflow import WorkflowPort
 from .service_connect import ServiceConnectPort
+from .user_account import UserAccountPort
 
 
 @runtime_checkable
@@ -53,5 +54,6 @@ __all__ = [
     "RoutinePort",
     "RoutineWorkflowPort",
     "ServiceConnectPort",
+    "UserAccountPort",
     "WorkflowPort",
 ]

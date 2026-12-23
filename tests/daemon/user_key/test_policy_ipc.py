@@ -120,6 +120,30 @@ def test_registry_preauthorizes_before_schema_validation(tmp_path, method, origi
     assert caught.value.code == code
 
 
+@pytest.mark.parametrize("method", [
+    "userKey.sign", "userKey.status", "userKey.rotate", "userKey.revoke", "userKey.renew",
+])
+@pytest.mark.parametrize("origin", ["worker", "mobile", "http"])
+def test_direct_dispatch_refuses_a_relayed_origin(tmp_path, method, origin):
+    """The public member checks the origin itself, without the registry's preauthorize step."""
+    with pytest.raises(DaemonRequestError) as caught:
+        _app(tmp_path).dispatch_user_key(method, {}, trusted_message_origin=origin)
+    assert caught.value.code == "LOCAL_OPERATOR_REQUIRED"
+
+
+@pytest.mark.parametrize("origin", [None, "daemon"])
+def test_in_process_caller_does_not_sign_as_the_operator(tmp_path, origin):
+    from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+
+    app = _app(tmp_path)
+    app._ipc_peer = None
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app, "userKey.sign", {"purpose": "org.join", "payload": {}}, trusted_message_origin=origin,
+        )
+    assert caught.value.code == "CALLER_NOT_AUTHORIZED"
+
+
 def test_an_agent_session_signs_as_the_operator(tmp_path, monkeypatch):
     app = _app(tmp_path)
     seen = []

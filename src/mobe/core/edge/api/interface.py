@@ -6,7 +6,7 @@ from .ports import (
     AdapterPort, AdapterRemoval, AgentDirectory, AgentPort, ConversationsPort,
     DaemonPort, DaemonProxyPort, DaemonProxyService, DaemonServiceReadinessPort, FeedPort,
     IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort, PacControlPort,
-    RoutinePort, ServiceConnectPort, WorkflowPort,
+    RoutinePort, ServiceConnectPort, UserAccountPort, WorkflowPort,
 )
 from .request_catalog.onboarding import (
     admitted_onboarding_context,
@@ -38,6 +38,7 @@ __all__ = [
     "RoutinePort",
     "SUBSCRIPTION_METHOD",
     "ServiceConnectPort",
+    "UserAccountPort",
     "WorkflowPort",
     "admitted_onboarding_context",
     "catalog_readiness",
