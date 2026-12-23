@@ -97,8 +97,8 @@ while the reading is `UNREADABLE`, but only against a complete identity that is 
 current: before it decides, the daemon's signer reads the local account and device
 record again. While that identity cannot be established, or names another device
 than the one the signer was built for, a valid record is not quarantined because of
-its deviceUid or sub, and the next call builds a new signer from the records; the
-fingerprint rules above still apply. An absent, damaged or already quarantined key
+its deviceUid or sub, and the next call uses a signer built from the records as they
+are by then; the fingerprint rules above still apply. An absent, damaged or already quarantined key
 keeps its own error. Login scrubs its
 private field before archiving the public record under `quarantine/<keyId>.json`
 and generating a new key. A crash after scrubbing cannot leave an archived private
