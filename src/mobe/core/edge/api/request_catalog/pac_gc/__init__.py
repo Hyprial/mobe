@@ -5,7 +5,12 @@ the method is declared mutating and non-retryable. It does not run GC removal
 or persist a GC mutation.
 """
 
+from collections.abc import Mapping
+from typing import Any
+
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
+
+from ...ports.pac.control import PacControlPort
 
 
 def obj(properties, required):
@@ -34,8 +39,10 @@ SPEC = MethodSpec(
 )
 
 
-def preview(app, params, *, trusted_message_origin=None):
-    return app._ipc_pac_gc_preview()
+def preview(
+    app: PacControlPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
+    return app.preview_pac_gc()
 
 
 BINDINGS = ((SPEC, preview),)

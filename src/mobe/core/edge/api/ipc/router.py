@@ -585,7 +585,7 @@ class _IpcDispatchMixin:
             )
             raise DaemonRequestError(code, str(error)) from error
 
-    def _ipc_pac_gc_preview(self) -> Any:
+    def preview_pac_gc(self) -> JsonObject:
         """Serve the read-only PAC GC preview behind ``workflow gc --dry-run``.
 
         The only handler sat inside the ``agent.*`` family, which a ``pac.*``

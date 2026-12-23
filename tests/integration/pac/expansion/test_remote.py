@@ -236,13 +236,13 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
         if method.startswith("flag-set"):
             executor._pac_bound_caller = lambda _params: caller
             executor._handle_pac_write = MethodType(_WorkflowSurfaceMixin._handle_pac_write, executor)
-            executor._ipc_pac_write = MethodType(_WorkflowSurfaceMixin._ipc_pac_write, executor)
+            executor.dispatch_pac_write = MethodType(_WorkflowSurfaceMixin.dispatch_pac_write, executor)
 
         def complete(expansion):
             if method.startswith("flag-set"):
                 params = {**completion, "expectedRequest": request_id, "expansion": expansion}
                 if method.endswith("-producer"):
-                    return _WorkflowSurfaceMixin._ipc_pac_write(executor, "pac.flag.set", params)
+                    return _WorkflowSurfaceMixin.dispatch_pac_write(executor, "pac.flag.set", params)
                 return METHOD_REGISTRY.invoke(executor, "pac.flag.set", params)
             return _WorkflowSurfaceMixin.workflow_complete_or_fail(
                 executor, "workflow.complete", {**completion, "expansion": expansion}
