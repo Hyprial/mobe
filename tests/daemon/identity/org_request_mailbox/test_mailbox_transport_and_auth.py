@@ -24,14 +24,16 @@ from mobe.core.domain.cells.kinds.user.interface import (
 )
 from mobe.identity.interface import (
     MailboxClosed,
-    MailboxClosedError,
     MailboxConflict,
     MailboxCreated,
-    MailboxNotFound,
     MailboxPrincipal,
-    MailboxRateLimited,
     MailboxRequestItem,
     MailboxRequestView,
+)
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxClosedError,
+    MailboxNotFound,
+    MailboxRateLimited,
     MailboxUnavailable,
 )
 

@@ -131,7 +131,7 @@ def test_ended_session_prompts_login_and_preserves_pending_request(tmp_path, mon
 
 
 def test_lost_request_id_can_be_resubmitted(tmp_path, monkeypatch):
-    from mobe.identity import MailboxNotFound
+    from mobe.core.domain.cells.kinds.user.interface import MailboxNotFound
 
     mailbox = Mailbox()
     with monkeypatch.context() as patch:

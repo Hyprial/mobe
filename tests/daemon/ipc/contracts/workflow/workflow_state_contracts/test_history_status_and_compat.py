@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.golden.app import (
     ALPHA,

@@ -10,6 +10,8 @@ from mobe.identity import (
     HttpTransport,
     IdentityCredentialService,
     MailboxPrincipal,
+)
+from mobe.core.domain.cells.kinds.user.interface import (
     MailboxUnavailable,
     OrgRegistryNotLoggedIn,
     OrgRegistryUnavailable,
@@ -152,7 +154,8 @@ def test_definitive_throttle_does_not_block_the_whole_login(tmp_path: Path):
 
 
 def test_new_login_clears_rejected_grant_without_replaying(tmp_path: Path):
-    from mobe.identity import IdentityCredential, OrgRegistryPrincipalMismatch, write_identity_credential
+    from mobe.identity import IdentityCredential, write_identity_credential
+    from mobe.core.domain.cells.kinds.user.interface import OrgRegistryPrincipalMismatch
 
     with FakeBetterAuthOrgRegistryServer() as server:
         home = seed_bound_home(tmp_path, server.issuer)

@@ -38,12 +38,12 @@ from mobe.core.runtime.ports import Scope, TailnetRow
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
-    MailboxError,
     ORG_META_DOC,
     RESOURCE_DIRECTORY_ALL,
     RESOURCE_ORG_MEMBERS,
     org_space_name,
 )
+from mobe.core.domain.cells.kinds.user.interface import MailboxError
 from mobe.core.domain.cells.kinds.user.interface import (
     MailboxCapabilityMissing,
     MailboxNotLoggedIn,

@@ -107,7 +107,7 @@ def _drive(monkeypatch, poll, *, cycles, spaces=("hidden-space",)):
 
 
 def test_failure_reports_safe_fields_once_then_real_recovery(monkeypatch):
-    from mobe.identity import OrgRegistryUnavailable
+    from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 
     def poll(space, clock, worker):
         if space == "other":
@@ -152,7 +152,7 @@ def test_backoff_without_a_target_does_not_manufacture_a_failure(monkeypatch):
 def test_registry_recovery_only_after_due_lookup(monkeypatch):
     from mobe.core.domain.cells.kinds.org.network import binding
     from mobe.core.domain.cells.kinds.org.network.authorities import sync
-    from mobe.identity import OrgRegistryUnavailable
+    from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 
     root = "12345678-1234-4234-8234-123456789abc"
     calls = []
@@ -189,7 +189,10 @@ def test_registry_recovery_only_after_due_lookup(monkeypatch):
 
 
 def test_mailbox_and_registry_report_independent_timing_and_recovery(monkeypatch):
-    from mobe.identity import MailboxUnavailable, OrgRegistryNotLoggedIn
+    from mobe.core.domain.cells.kinds.user.interface import (
+        MailboxUnavailable,
+        OrgRegistryNotLoggedIn,
+    )
 
     def poll(space, clock, worker):
         def mailbox():
@@ -226,7 +229,7 @@ def test_mailbox_and_registry_report_independent_timing_and_recovery(monkeypatch
 def test_durable_poll_events_omit_identifiers_and_do_not_recover_across_logins(tmp_path, monkeypatch):
     import json
 
-    from mobe.identity import OrgRegistryUnavailable
+    from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
     from mobe.kernel import Logger
 
     logger = Logger.daemon(tmp_path, name="test")
@@ -271,7 +274,7 @@ def test_durable_poll_events_omit_identifiers_and_do_not_recover_across_logins(t
 
 
 def test_mailbox_failure_cannot_mask_later_worker_failure(monkeypatch):
-    from mobe.identity import MailboxUnavailable
+    from mobe.core.domain.cells.kinds.user.interface import MailboxUnavailable
 
     def poll(space, clock, worker):
         def unavailable():

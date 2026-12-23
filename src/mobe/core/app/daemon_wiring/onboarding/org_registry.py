@@ -36,13 +36,13 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     local_organizations,
     registry_directory_id,
 )
-from mobe.identity import (
+from mobe.core.domain.cells.kinds.user.interface import (
     OrgRegistryError,
     OrgRegistryRecord,
     OrgRegistryUnavailable,
     is_canonical_uuid4,
-    read_settings_username,
 )
+from mobe.identity import read_settings_username
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
 
 from .org_reregistration import OrgReregistration, is_missing_row

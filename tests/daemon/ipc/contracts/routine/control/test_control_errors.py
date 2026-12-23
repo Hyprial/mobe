@@ -14,7 +14,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     BootstrapDispatcher,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED as PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED as PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.onboarding.wire.wire_support import OwnerlessHome, gateway_options
 from tests.identity.agents.registry.entity.support import (

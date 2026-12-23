@@ -30,7 +30,7 @@ from mobe.core.domain.cells.kinds.user.interface import (
     MailboxPrincipalMismatch,
     MailboxUnauthorized,
 )
-from mobe.identity import (
+from mobe.core.domain.cells.kinds.user.interface import (
     MailboxClosedError,
     MailboxNotFound,
     MailboxUnavailable,

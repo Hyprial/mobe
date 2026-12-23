@@ -39,7 +39,12 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     mark_account_default,
     owned_organizations,
 )
-from mobe.identity import OrgRegistryConflict, OrgRegistryError, OrgRegistryRecord, OrgRegistryUnavailable
+from mobe.core.domain.cells.kinds.user.interface import (
+    OrgRegistryConflict,
+    OrgRegistryError,
+    OrgRegistryRecord,
+    OrgRegistryUnavailable,
+)
 
 _PASS_LIMIT = 10
 _FIRST_RETRY_SECONDS = 3600.0

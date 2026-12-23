@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
-from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable
+from mobe.identity import MailboxPrincipal
+from mobe.core.domain.cells.kinds.user.interface import OrgRegistryRecord, OrgRegistryUnavailable
 from mobe.kernel import DaemonRequestError
 
 from .support import UID

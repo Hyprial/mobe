@@ -46,7 +46,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.app.onboarding.lifecycle.identity import AUTH_FAILURE_MESSAGES
-from mobe.identity import OrgRegistryUnavailable
+from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 from mobe.kernel import ipc_errors
 
 __all__ = [

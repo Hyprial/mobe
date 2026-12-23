@@ -20,6 +20,9 @@ from mobe.identity import (
     IdentityCredentialPort,
     IdentityCredentialService,
     MailboxPrincipal,
+    write_identity_credential,
+)
+from mobe.core.domain.cells.kinds.user.interface import (
     OrgRegistryClaimPort,
     OrgRegistryConflict,
     OrgRegistryError,
@@ -28,7 +31,6 @@ from mobe.identity import (
     OrgRegistryPrincipalMismatch,
     OrgRegistryRateLimited,
     OrgRegistryUnavailable,
-    write_identity_credential,
 )
 
 from .support import (

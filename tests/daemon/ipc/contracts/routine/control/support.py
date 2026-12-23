@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 from mobe.core.edge.api.ipc.params import _required_string
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.application_port import FakeRoutineWorkflowPort
 

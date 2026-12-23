@@ -9,7 +9,7 @@ The values are the same synthetic agent as the lifecycle sets.
 
 from __future__ import annotations
 
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import (
     MethodExample,
     MethodExampleError,

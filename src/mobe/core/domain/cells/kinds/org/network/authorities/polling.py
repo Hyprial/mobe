@@ -2,7 +2,11 @@
 
 from collections.abc import Callable, Iterable
 
-from mobe.identity import MailboxError, MailboxRateLimited, OrgRegistryError
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxError,
+    MailboxRateLimited,
+    OrgRegistryError,
+)
 from mobe.kernel import ipc_errors
 
 _STEPS = {"token", "discovery", "mailbox", "org-registry"}

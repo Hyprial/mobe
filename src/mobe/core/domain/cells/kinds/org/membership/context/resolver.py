@@ -6,7 +6,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from mobe.identity import OrgMembership, is_canonical_uuid4
+from mobe.identity import OrgMembership
+from mobe.core.domain.cells.kinds.user.interface import is_canonical_uuid4
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .settings import read_current, write_current

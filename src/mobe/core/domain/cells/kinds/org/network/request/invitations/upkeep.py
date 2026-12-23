@@ -30,7 +30,11 @@ from mobe.core.domain.cells.kinds.user.interface import (
     MailboxCapabilityMissing,
     MailboxUnauthorized,
 )
-from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxClosedError,
+    MailboxError,
+    MailboxNotFound,
+)
 from mobe.kernel import FileLockBusy, ipc_errors
 from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (

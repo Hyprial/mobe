@@ -39,8 +39,8 @@ from mobe.core.domain.cells.kinds.org.network.state import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
-from mobe.identity import (
-    ORG_META_DOC,
+from mobe.identity import ORG_META_DOC
+from mobe.core.domain.cells.kinds.user.interface import (
     OrgRegistryClaimResult,
     OrgRegistryConflict,
     OrgRegistryInvalidRequest,

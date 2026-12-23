@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from mobe.identity import bind_default_claim, bind_group_claim
+from mobe.core.domain.cells.kinds.user.interface import bind_default_claim, bind_group_claim
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .claim import (

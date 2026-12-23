@@ -7,7 +7,8 @@ from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmissi
 from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
 from mobe.core.domain.cells.kinds.org.network.request.address import decode_address_v2
 from mobe.core.runtime.ports import Scope
-from mobe.identity import MailboxPrincipal, OrgRegistryRecord
+from mobe.identity import MailboxPrincipal
+from mobe.core.domain.cells.kinds.user.interface import OrgRegistryRecord
 from tests.support.tailnet_membership import key
 
 from .support import IsolatedOrgApp, UID, canonical_uuid4

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.identity import OrgRegistryUnavailable
+from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 
 from .support import (
     OTHER_UID,

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.edge.api.ports import WorkflowPort
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import IdempotencySpec, MethodError, MethodExample, MethodExampleError, MethodExampleSet, MethodSpec, ipc_errors
 
 _JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}

@@ -35,8 +35,8 @@ from mobe.identity import (
     IdentitySnapshot,
     MailboxHttpRequest,
     MailboxPrincipal,
-    MailboxUnavailable,
 )
+from mobe.core.domain.cells.kinds.user.interface import MailboxUnavailable
 from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
 from .support import (

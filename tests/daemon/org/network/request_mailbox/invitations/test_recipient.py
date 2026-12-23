@@ -15,7 +15,8 @@ from mobe.core.domain.cells.kinds.org.network.request import requester
 from mobe.core.domain.cells.kinds.org.network.request.address import decode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.invitations import MAX_AGE_MS, AccountInvitation
 from mobe.core.domain.cells.kinds.org.org_directory.invite import InviteLink, encode_invite
-from mobe.identity import MailboxClosedError, bootstrap_yaml, decode_invite, default_bootstrap
+from mobe.core.domain.cells.kinds.user.interface import MailboxClosedError
+from mobe.identity import bootstrap_yaml, decode_invite, default_bootstrap
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.network.request_mailbox.test_requester import ADDRESS, KEY, ORG_ID, PIN, Mailbox, rig
 

@@ -53,7 +53,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     update_org_create,
 )
-from mobe.identity import (
+from mobe.core.domain.cells.kinds.user.interface import (
     OrgRegistryClaimPort,
     OrgRegistryClaimResult,
     OrgRegistryConflict,
@@ -68,6 +68,8 @@ from mobe.identity import (
     bind_default_claim,
     bind_group_claim,
     is_canonical_uuid4,
+)
+from mobe.identity import (
     org_from_space_name,
     org_space_name,
 )

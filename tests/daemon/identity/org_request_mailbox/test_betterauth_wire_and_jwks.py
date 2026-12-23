@@ -29,13 +29,15 @@ from mobe.core.app.identity.jwks import (
 from mobe.identity import HttpTransport, IdentityCredentialService
 from mobe.identity.interface import (
     MailboxClosed,
-    MailboxClosedError,
     MailboxConflict,
     MailboxCreated,
-    MailboxNotFound,
     MailboxPrincipal,
-    MailboxRateLimited,
     MailboxRequestItem,
+)
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxClosedError,
+    MailboxNotFound,
+    MailboxRateLimited,
 )
 from mobe.core.domain.cells.kinds.user.interface import (
     MailboxNotLoggedIn,

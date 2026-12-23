@@ -39,7 +39,7 @@ from mobe.core.domain.pac.interface import RoutineService
 from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter

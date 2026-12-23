@@ -5,7 +5,8 @@ from __future__ import annotations
 import unicodedata
 from typing import Any
 
-from mobe.identity import is_canonical_uuid4, org_space_name
+from mobe.core.domain.cells.kinds.user.interface import is_canonical_uuid4
+from mobe.identity import org_space_name
 
 
 ACCOUNT_DEFAULT = "accountDefault"

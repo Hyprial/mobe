@@ -858,7 +858,7 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
     probes_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_probes.py")))
     topo_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_topology.py")))
     from mobe.core.app.daemon_wiring.onboarding.org_registry import _registry_failure
-    from mobe.identity import OrgRegistryUnavailable
+    from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 
     e2_5xx = _registry_failure(OrgRegistryUnavailable("server-error"))
     assert e2_5xx.code == "DAEMON_ERROR" and str(e2_5xx) == "organization registry failed (ORG_REGISTRY_UNAVAILABLE: server-error)"

@@ -17,7 +17,8 @@ from mobe.core.domain.cells.kinds.org.network.create.metadata import ACCOUNT_DEF
 from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org, ipc_org_create
 from mobe.core.domain.cells.kinds.org.network.lifecycle.registry import org_registry_changed
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
-from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable
+from mobe.identity import MailboxPrincipal
+from mobe.core.domain.cells.kinds.user.interface import OrgRegistryRecord, OrgRegistryUnavailable
 from mobe.kernel import DaemonRequestError, canonical_user_uri
 
 from ..test_org_create_identity import _restart_with_unreadable_space

@@ -33,7 +33,8 @@ from mobe.core.domain.cells.kinds.org.network.state import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.runtime.ports import AllLocal, Scope
-from mobe.identity import ORG_META_DOC, is_canonical_uuid4, org_from_space_name, org_space_name
+from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
+from mobe.core.domain.cells.kinds.user.interface import is_canonical_uuid4
 from mobe.kernel import canonical_user_uri, ipc_errors
 
 

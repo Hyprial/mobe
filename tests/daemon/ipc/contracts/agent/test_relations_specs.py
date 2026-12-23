@@ -64,7 +64,8 @@ from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES
 from mobe.core.edge.api.request_catalog import agent as agent_catalog
 from mobe.core.edge.api.request_catalog.agent import relations as relations_catalog
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED, AgentError
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
+from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter

@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any
 
 from mobe.core.edge.api.ports import RoutineWorkflowPort
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, IdempotencySpec, MethodError, MethodSpec, canonical_user_uri, ipc_errors
 
 from .schemas import RESULTS, params_schema

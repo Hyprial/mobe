@@ -112,8 +112,8 @@ from collections import Counter
 from typing import Any
 
 from mobe.core.edge.api.ports import RoutinePort, RoutineWorkflowPort, WorkflowPort
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.identity import (
-    PAC_PRINCIPAL_UNVERIFIED,
     AgentError,
     InvalidAgentNameError,
 )

@@ -26,7 +26,7 @@ class FakeOrgRegistryBackend:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def upsert_member(self, org_id: str, uid: str) -> None:
-        from mobe.identity import OrgRegistryUnavailable
+        from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 
         with self.lock:
             row = self.orgs.get(org_id)
@@ -41,7 +41,7 @@ class FakeOrgRegistryBackend:
         org_type: str = "group",
         timeout: float | None = None,
     ) -> Any:
-        from mobe.identity import (
+        from mobe.core.domain.cells.kinds.user.interface import (
             OrgRegistryClaimResult,
             OrgRegistryConflict,
             OrgRegistryRecord,

@@ -626,7 +626,7 @@ class _WorkflowSurfaceMixin:
         try:
             return self._pac_bound_caller(params)
         except DaemonRequestError as error:
-            from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+            from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 
             raise DaemonRequestError(
                 PAC_PRINCIPAL_UNVERIFIED,

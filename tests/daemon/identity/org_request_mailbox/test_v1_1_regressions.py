@@ -21,8 +21,8 @@ from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import (
 from mobe.identity.interface import (
     MailboxPrincipal,
     MailboxRequestItem,
-    MailboxUnavailable,
 )
+from mobe.core.domain.cells.kinds.user.interface import MailboxUnavailable
 
 from .support import ORG_ID, OWNER, UID, seed_bound_home
 from .test_betterauth_wire_and_jwks import (

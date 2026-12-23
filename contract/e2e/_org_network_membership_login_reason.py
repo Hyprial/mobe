@@ -19,7 +19,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.identity import OrgRegistryUnavailable
+from mobe.core.domain.cells.kinds.user.interface import OrgRegistryUnavailable
 from mobe.kernel import daemon_request_once
 
 REDACTED = "[redacted]"

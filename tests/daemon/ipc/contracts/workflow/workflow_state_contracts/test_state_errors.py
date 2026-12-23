@@ -19,7 +19,7 @@ from mobe.core.domain.pac.graphs.authority.commands import (
     PacGraphTimeout,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import PAC_PRINCIPAL_UNVERIFIED
 from mobe.error.pac import WORKFLOW_WORKER_RECEIPT_MISMATCH, PacError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import (

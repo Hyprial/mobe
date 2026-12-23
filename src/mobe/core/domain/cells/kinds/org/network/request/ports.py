@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from mobe.core.domain.cells.kinds.user.interface import MailboxCapabilityMissing
-from mobe.identity import MailboxError
+from mobe.core.domain.cells.kinds.user.interface import MailboxError
 
 from .store import MailboxStoreError
 

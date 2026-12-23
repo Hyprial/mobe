@@ -55,9 +55,14 @@ import secrets
 import time
 from typing import Any
 
-from mobe.identity import (
-    MailboxClosedError, MailboxError, MailboxNotFound, MailboxRateLimited, MailboxUnavailable, decode_invite,
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxClosedError,
+    MailboxError,
+    MailboxNotFound,
+    MailboxRateLimited,
+    MailboxUnavailable,
 )
+from mobe.identity import decode_invite
 from mobe.kernel import DaemonRequestError, fsync_directory, ipc_errors
 
 from ..address import ADDRESS_V2_SCHEME, OrgAddressV2, decode_operator_address_v2, validate_nodekey
