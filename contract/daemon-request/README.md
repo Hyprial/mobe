@@ -140,7 +140,7 @@ The registry alone decides whether the Agent is local. For an Agent that is not
 in it, the daemon looks for a hint in the organization lists visible on this
 device. If they show the Agent on another device of the same owner, the request
 returns `AGENT_NOT_ON_THIS_DEVICE`, otherwise `AGENT_NOT_FOUND`. The hint is
-best effort: an Agent that was removed from every shared list, or belongs to no
+best effort: an Agent whose list has not synced yet, was removed from every shared list, or belongs to no
 shared organization, returns `AGENT_NOT_FOUND` although it exists elsewhere.
 When exactly one device matches, `data.deviceId` and the message identify it.
 Several matching devices produce a generic message with no error data. The lists

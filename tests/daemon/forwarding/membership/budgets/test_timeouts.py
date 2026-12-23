@@ -131,6 +131,7 @@ def test_ipc_actor_wire_complete_three_proxy_exchanges(
 
     app = SimpleNamespace(
         _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,

@@ -15,6 +15,7 @@ from mobe.core.domain.messaging.inbox import (
     InboxService,
     MemoryDeliveryTransport,
 )
+from mobe.core.domain.messaging.inbox.batch import render
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.runtime.ports.process.origin import (
@@ -269,5 +270,43 @@ def test_text_of_all_fields_is_delivered_after_reopening(
         assert SHOWN in run.texts["special"]
         assert run.kept["special"] == _special(EVERY_FIELD, SPECIAL).payload
         assert run.inbox.pending_messages(WORKER) == ()
+    finally:
+        run.close()
+
+
+@pytest.mark.parametrize("kind", sorted(DECLARED_HARNESSES))
+def test_harness_delivers_and_settles_each_member(
+    tmp_path: Path, kind: str, monkeypatch: pytest.MonkeyPatch, *, actor_host,
+) -> None:
+    names = ("first", "middle", "last")
+    earlier = _Run(tmp_path, kind=kind, actor_host=actor_host)
+    try:
+        earlier.receive(replace(_request("first"), created_at_ms=2**63 - 1))
+        earlier.receive(replace(_special("body.message", SPECIAL), message_id="middle"))
+        earlier.receive(_request("last"))
+    finally:
+        earlier.close()
+
+    header = render._item_header
+
+    def display(item, index, total):
+        if item.message_id == "middle":
+            raise ValueError("private exception text")
+        return header(item, index, total)
+
+    monkeypatch.setattr(render, "_item_header", display)
+    run = _Run(tmp_path, kind=kind, actor_host=actor_host)
+    try:
+        assert sorted(run.drive()) == sorted((*names, "later"))
+        assert "harness.actor.failed" not in run.events
+        assert not run.inbox.pending_messages(WORKER)
+        assert run.kept["middle"] == _special("body.message", SPECIAL).payload
+        if kind == "jev":
+            assert run.texts["middle"] == SHOWN
+        else:
+            assert "createdAt: (unknown)" in run.texts["first"]
+            assert "Content cannot be displayed." in run.texts["middle"]
+            assert run.texts["middle"].count("messageId: middle\n") == 1
+            assert all(run.inbox.has_fetched(name) for name in (*names, "later"))
     finally:
         run.close()

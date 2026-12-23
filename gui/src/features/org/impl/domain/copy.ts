@@ -181,7 +181,6 @@ export const ORG_COPY = {
   authorityCannotLeave: '这台电脑是该组织的管理设备，不能直接离开组织。',
   typeNameToConfirm: (name: string) => `输入组织名“${name}”确认`,
   previewChanged: '预览已变化，请核对最新预览后再次确认。',
-  approvalPending: '已提交申请，等待审批',
   noSharedOrg: (peer: string) => zh`你和 ${peer} 没有共同组织。`,
   policyDenied: (org: string) => zh`组织 ${org} 的通信设置不允许这条消息。`,
   observationNote: '观察期：本条已照常送达；进入强制期后，同类消息会被拒绝。原因：',

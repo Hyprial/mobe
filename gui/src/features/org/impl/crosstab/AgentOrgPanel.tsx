@@ -1,24 +1,23 @@
 import { useEffect, useRef, useState, type Dispatch } from 'react';
 import { usePageAvailable } from '../../../../app/page-availability';
-import { Button, Field, Notice } from '../../../../components/primitives';
+import { Button, Notice } from '../../../../components/primitives';
 import type { AppAction } from '../../../../state/types';
-import { MIGRATION_STATUS_LABELS, ORG_COPY, zh } from '../domain/copy';
+import { MIGRATION_STATUS_LABELS, ORG_COPY } from '../domain/copy';
 import { useOrgDomain } from '../domain/context';
-import { findOrg, orgDisplayName, sortOrgs } from '../domain/selectors';
+import { orgDisplayName } from '../domain/selectors';
 import type { MigrationTicket, OrgResult } from '../domain/types';
 import { OrgDialog } from '../workspace/OrgDialog';
 import { MigrationPlanView, MigrationProgressView } from '../dialogs/MigrationPlanView';
 import { resultMessage } from '../workspace/api';
 import { useBusy } from '../workspace/controls';
 import { agentOrgs } from './agent-org';
+import { AgentOrgListing } from './AgentOrgListing';
 import { MigrationWizardDialog } from './MigrationWizardDialog';
 import '../styles/org-header.css';
 import '../styles/org-content.css';
 import '../styles/org-dialogs.css';
 
 type Modal =
-  | { readonly kind: 'join'; readonly orgId?: string }
-  | { readonly kind: 'leave'; readonly orgId: string }
   | { readonly kind: 'migrate' }
   | { readonly kind: 'cancel-migration'; readonly ticket: MigrationTicket }
   | { readonly kind: 'rollback'; readonly ticket: MigrationTicket };
@@ -33,13 +32,17 @@ export function AgentOrgPanel({
   agentId,
   agentName,
   dispatch,
+  onListingSaved,
+  listingOnly = false,
 }: {
   readonly agentId: string;
   readonly agentName: string;
   readonly dispatch: Dispatch<AppAction>;
+  readonly onListingSaved?: (message: string) => void;
+  readonly listingOnly?: boolean;
 }) {
   const domain = useOrgDomain();
-  const { snapshot, gateway, agentIntent, clearAgentIntent } = domain;
+  const { snapshot, gateway, agentListing, agentIntent, clearAgentIntent } = domain;
   const [modal, setModal] = useState<Modal | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const orgsRef = useRef<HTMLHeadingElement>(null);
@@ -47,11 +50,8 @@ export function AgentOrgPanel({
   const orgPageAvailable = usePageAvailable('org');
 
   useEffect(() => {
-    if (!agentIntent || (agentIntent.agentId && agentIntent.agentId !== agentId)) {
+    if (listingOnly || !agentIntent || (agentIntent.agentId && agentIntent.agentId !== agentId)) {
       return;
-    }
-    if (agentIntent.joinOrgId) {
-      if (gateway.joinAgentOrg) setModal({ kind: 'join', orgId: agentIntent.joinOrgId });
     }
     const target =
       agentIntent.section === 'migration'
@@ -61,13 +61,13 @@ export function AgentOrgPanel({
           : null;
     target?.current?.focus();
     clearAgentIntent();
-  }, [agentIntent, agentId, clearAgentIntent]);
+  }, [agentIntent, agentId, clearAgentIntent, listingOnly]);
 
-  if (!domain.provided || snapshot.status === 'unwired') {
+  if (!domain.provided || (snapshot.status === 'unwired' && !agentListing)) {
     return null;
   }
 
-  const { joinAgentOrg, leaveAgentOrg, checkMigration, planMigration, submitMigration } = gateway;
+  const { checkMigration, planMigration, submitMigration } = gateway;
   const { startMigration, cancelMigration, rollbackMigration } = gateway;
   const canMigrate = checkMigration && planMigration && submitMigration;
   const ticketControls = startMigration || cancelMigration || rollbackMigration;
@@ -78,12 +78,21 @@ export function AgentOrgPanel({
         ? (snapshot.readError ?? ORG_COPY.unknown)
         : null;
   const orgs = agentOrgs(snapshot, agentId);
+  const membership = snapshot.orgs?.filter((org) => org.lifecycle === 'active').map((org) => org.id).sort().join('\n') ?? null;
   const ticket = snapshot.outboundMigrations[agentId] ?? null;
-
-  function orgNameOf(orgId: string): string {
-    const org = findOrg(snapshot, orgId);
-    return org ? orgDisplayName(org) : ORG_COPY.orgUnknown;
-  }
+  const legacyRows = orgs === null ? (
+    <p className="org-muted">{readState ?? ORG_COPY.orgUnknown}</p>
+  ) : orgs.length === 0 ? (
+    <p className="org-empty-inline">未关联组织。</p>
+  ) : (
+    <ul className="org-rows" aria-label="所属组织列表">
+      {orgs.map((org) => (
+        <li key={org.id} className="org-row">
+          <span className="org-row__title">{orgDisplayName(org)}</span>
+        </li>
+      ))}
+    </ul>
+  );
 
   async function act(task: () => Promise<OrgResult<unknown>>, success: string): Promise<void> {
     const result = await task();
@@ -97,44 +106,26 @@ export function AgentOrgPanel({
         {message}
       </p>
 
-      {orgs !== null || joinAgentOrg || leaveAgentOrg ? (
-      <section className="org-agent-block" aria-labelledby={`org-agent-orgs-${agentId}`}>
-        <h3 id={`org-agent-orgs-${agentId}`} ref={orgsRef} tabIndex={-1}>
-          所属组织
-        </h3>
-        {orgs === null ? (
-          <p className="org-muted">{readState ?? ORG_COPY.orgUnknown}</p>
-        ) : orgs.length === 0 ? (
-          <p className="org-empty-inline">未关联组织。</p>
-        ) : (
-          <ul className="org-rows" aria-label="所属组织列表">
-            {orgs.map((org) => (
-              <li key={org.id} className="org-row">
-                <span className="org-row__title">{orgDisplayName(org)}</span>
-                {leaveAgentOrg ? (
-                  <Button
-                    size="sm"
-                    onClick={() => setModal({ kind: 'leave', orgId: org.id })}
-                  >
-                    移出
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {joinAgentOrg ? (
-          <div className="org-actions">
-            <Button size="sm" onClick={() => setModal({ kind: 'join' })}>
-              加入组织
-            </Button>
-          </div>
-        ) : null}
-      </section>
-
+      {agentListing || orgs !== null ? (
+        <section className="org-agent-block" aria-labelledby={`org-agent-orgs-${agentId}`}>
+          <h3 id={`org-agent-orgs-${agentId}`} ref={orgsRef} tabIndex={-1}>
+            所属组织
+          </h3>
+          {agentListing ? (
+            <AgentOrgListing
+              key={agentId}
+              api={agentListing}
+              agentId={agentId}
+              agentName={agentName}
+              membership={membership}
+              fallback={legacyRows}
+              onSaved={onListingSaved}
+            />
+          ) : legacyRows}
+        </section>
       ) : null}
 
-      {orgPageAvailable && domain.tabShown('stats') ? (
+      {!listingOnly && orgPageAvailable && domain.tabShown('stats') ? (
         <section className="org-agent-block" aria-labelledby={`org-agent-comm-${agentId}`}>
           <h3 id={`org-agent-comm-${agentId}`}>通信</h3>
           <div className="org-actions">
@@ -151,7 +142,7 @@ export function AgentOrgPanel({
         </section>
       ) : null}
 
-      {canMigrate || (ticket && ticketControls) ? (
+      {!listingOnly && (canMigrate || (ticket && ticketControls)) ? (
       <section className="org-agent-block" aria-labelledby={`org-agent-migration-${agentId}`}>
         <h3 id={`org-agent-migration-${agentId}`} ref={migrationRef} tabIndex={-1}>
           迁移
@@ -186,29 +177,6 @@ export function AgentOrgPanel({
 
       ) : null}
 
-      {modal?.kind === 'join' ? (
-        <JoinAgentOrgDialog
-          agentId={agentId}
-          agentName={agentName}
-          initialOrgId={modal.orgId}
-          onClose={() => setModal(null)}
-          onDone={setMessage}
-        />
-      ) : null}
-      {modal?.kind === 'leave' ? (
-        <ConfirmAction
-          title={zh`把 Agent「${agentName}」移出「${orgNameOf(modal.orgId)}」的清单？`}
-          lead="其他成员同步后，不会再在清单里看到它。已有的聊天不受影响，知道地址的人仍可给它发消息。已读到或保存的内容不会被收回。你可以随时放回。"
-          confirmLabel="移出"
-          onClose={() => setModal(null)}
-          onConfirm={() => leaveAgentOrg!(agentId, modal.orgId)}
-          onDone={(result) => setMessage(
-            result.kind === 'ok'
-              ? '已移出。'
-              : resultMessage(result),
-          )}
-        />
-      ) : null}
       {modal?.kind === 'cancel-migration' ? (
         <ConfirmAction
           title={`取消迁移单 ${modal.ticket.ticketNo}？`}
@@ -308,99 +276,6 @@ function MigrationStatus({
       </div>
       <p className="org-muted">进度以目标机器上报为准。</p>
     </div>
-  );
-}
-
-function JoinAgentOrgDialog({
-  agentId,
-  agentName,
-  initialOrgId,
-  onClose,
-  onDone,
-}: {
-  readonly agentId: string;
-  readonly agentName: string;
-  readonly initialOrgId?: string;
-  readonly onClose: () => void;
-  readonly onDone: (message: string | null) => void;
-}) {
-  const { snapshot, gateway } = useOrgDomain();
-  const joinAgentOrg = gateway.joinAgentOrg;
-  // 只列 Agent 还没加入的组织。
-  const joined = snapshot.agentOrgs?.[agentId] ?? [];
-  const options = snapshot.orgs
-    ? sortOrgs(snapshot.orgs).filter((item) => !joined.includes(item.id))
-    : [];
-  const [orgId, setOrgId] = useState(
-    options.find((item) => item.id === initialOrgId)?.id ?? options[0]?.id ?? '',
-  );
-  const [message, setMessage] = useState<string | null>(null);
-  const selectRef = useRef<HTMLSelectElement>(null);
-  const { busy, run } = useBusy();
-  const org = findOrg(snapshot, orgId);
-
-  async function submit(): Promise<void> {
-    if (!orgId || !joinAgentOrg) return;
-    const result = await run(() => joinAgentOrg(agentId, orgId));
-    if (!result || result.kind === 'unavailable') return;
-    if (result.kind === 'ok') {
-      onDone(zh`已加入 ${org ? orgDisplayName(org) : orgId}。`);
-      onClose();
-      return;
-    }
-    if (result.kind === 'submitted') {
-      onDone(ORG_COPY.approvalPending);
-      onClose();
-      return;
-    }
-    setMessage(resultMessage(result));
-  }
-
-  return (
-    <OrgDialog
-      title={zh`把 ${agentName} 加入组织`}
-      description="加入工作组织需要所有者审批。"
-      onClose={onClose}
-      initialFocusRef={selectRef}
-      devUi="DEV-UI-ORG-015"
-      actions={[
-        { label: '取消', onClick: onClose },
-        {
-          label: busy ? ORG_COPY.processing : '加入组织',
-          variant: 'primary',
-          loading: busy,
-          disabled: !orgId,
-          onClick: () => void submit(),
-        },
-      ]}
-    >
-      {options.length === 0 ? (
-        <p className="org-muted">
-          {snapshot.orgs ? `${agentName} 已加入全部组织。` : ORG_COPY.orgUnknown}
-        </p>
-      ) : (
-        <Field label="组织" htmlFor="org-agent-join-select">
-          <select
-            id="org-agent-join-select"
-            ref={selectRef}
-            className="org-input"
-            value={orgId}
-            onChange={(event) => setOrgId(event.target.value)}
-          >
-            {options.map((item) => (
-              <option key={item.id} value={item.id}>
-                {orgDisplayName(item)}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      {message ? (
-        <Notice tone="warning" role="alert">
-          {message}
-        </Notice>
-      ) : null}
-    </OrgDialog>
   );
 }
 

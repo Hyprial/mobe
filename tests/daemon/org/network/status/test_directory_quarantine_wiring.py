@@ -308,6 +308,7 @@ def test_real_composition_quarantines_three_versionless_production_shapes(
     home = tmp_path / "home"
     app = SimpleNamespace(
         _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=home,
         node_id="local-node",
         owner="owner@example",

@@ -519,3 +519,54 @@ def test_scheduled_autoupdate_run_uses_recorded_uv_or_records_uv_not_found(
     assert seen_uv == [str(recorded_uv)]
     ok_record = json.loads((state / "autoupdate-last.json").read_text(encoding="utf-8"))
     assert ok_record["ok"] is True
+
+
+def test_upgrade_status_uses_windows_v2_manifest_reader(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+    import platform as _platform
+    import urllib.error
+
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
+    fake_script_channel(monkeypatch, before="0.5.6.3", after="0.5.6.4", track="stable")
+    seen: list[str] = []
+    manifest_v2 = f"{'ab' * 32}  mobe-0.5.6.4-cp312-abi3-win_amd64.whl\n"
+    manifest_v1 = f"{'cd' * 32}  mobe-0.5.5.7-cp312-abi3-win_amd64.whl\n"
+
+    def opener_v2(url: str, timeout: float) -> io.BytesIO:
+        del timeout
+        seen.append(url)
+        return io.BytesIO(manifest_v2.encode("utf-8"))
+
+    monkeypatch.setattr(_platform, "system", lambda: "Windows")
+    monkeypatch.setattr(_platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(updates.channel, "_default_opener", opener_v2)
+    monkeypatch.setattr(updates, "resolve_channel_wheel", updates.channel.resolve_channel_wheel)
+
+    res_v2 = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert res_v2.exit_code == 0, res_v2.output
+    p_v2 = json.loads(res_v2.output)
+    assert p_v2["availableVersion"] == "0.5.6.4"
+    assert p_v2["availableDecision"] == "upgrade"
+    assert seen == ["https://dl.hyprial.com/wheel/stable/SHA256SUMS.v2"]
+
+    seen.clear()
+
+    def opener_fallback(url: str, timeout: float) -> io.BytesIO:
+        del timeout
+        seen.append(url)
+        if url.endswith("/SHA256SUMS.v2"):
+            raise urllib.error.HTTPError(url, 404, "missing", {}, None)  # type: ignore[arg-type]
+        return io.BytesIO(manifest_v1.encode("utf-8"))
+
+    monkeypatch.setattr(updates.channel, "_default_opener", opener_fallback)
+    res_fb = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert res_fb.exit_code == 0, res_fb.output
+    p_fb = json.loads(res_fb.output)
+    assert p_fb["availableVersion"] == "0.5.5.7"
+    assert p_fb["availableDecision"] == "downgrade"
+    assert seen == [
+        "https://dl.hyprial.com/wheel/stable/SHA256SUMS.v2",
+        "https://dl.hyprial.com/wheel/stable/SHA256SUMS",
+    ]

@@ -17,6 +17,7 @@ from mobe.core.domain.messaging.inbox.batch import (
     render_scalar_summary,
     render_spill,
 )
+from mobe.core.domain.messaging.inbox.batch import render as batch_render
 from mobe.core.domain.messaging.inbox.batch.contract import BatchBounds
 from mobe.core.domain.messaging.inbox.batch.service import _render_response
 
@@ -25,7 +26,7 @@ SPECIAL = "text \ud800"
 SHOWN = "text \ufffd"
 ORDINARY = "text \U0001f600 \u4e2d\u6587 \u00e9"
 NOT_SENDER_TEXT = {"kind", "created_at_ms", "body_bytes", "cls", "expected_action"}
-NOT_RENDERED = {"payload"}
+NOT_RENDERED = {"payload", "display_error"}
 VALUES = {
     "message_id": lambda text: text,
     "delivery_id": lambda text: text,
@@ -168,3 +169,46 @@ def test_scalar_summary_is_rendered_the_same_way(field: str) -> None:
 
     assert text == render_scalar_summary(**{**SUMMARY, field: SHOWN}, body_bytes=1)
     assert SHOWN in text
+
+
+@pytest.mark.parametrize("field", ["message_id", "sender"])
+@pytest.mark.parametrize(
+    ("value", "label_value"),
+    [("identifier\n\r\x7f\ud800", "identifier\\n\\r\\u007f\\ud800"), (b"identifier", "b'identifier'"), (123, "123"), (None, "None")],
+)
+def test_display_preserves_item_identifiers(
+    field: str, value: object, label_value: str, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    snapshot = _snapshot(field, "test")
+    snapshot = replace(snapshot, items=(snapshot.items[0], replace(snapshot.items[1], **{field: value}), snapshot.items[2]))
+    header = batch_render._item_header
+
+    def display(item: BatchItem, index: int, total: int) -> list[str]:
+        if getattr(item, field) == value:
+            raise TypeError("private exception text")
+        return header(item, index, total)
+
+    monkeypatch.setattr(batch_render, "_item_header", display)
+    text = render_full(snapshot)
+
+    assert text == text.encode("utf-8").decode("utf-8")
+    assert "messageId: first\n" in text
+    assert "messageId: last\n" in text
+    label = {"message_id": "messageId", "sender": "from"}[field]
+    assert f"{label}: {label_value}\n" in text
+    assert "Content cannot be displayed." in text
+    assert "private exception text" not in caplog.text
+    assert "\r" not in text
+
+
+def test_display_preserves_control_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    class StopRendering(BaseException):
+        pass
+
+    def display(_value: str) -> str:
+        raise StopRendering
+
+    monkeypatch.setattr(batch_render, "_escape", display)
+    with pytest.raises(StopRendering):
+        render_full(_snapshot("sender", "driver"))

@@ -22,6 +22,7 @@
  * - Under 启用 the view says `enabled.reason` in place, with 「去设置」 to the members settings when that link exists;
  *   a cell-only reason disables the switch.
  */
+import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import {
   Button,
@@ -48,6 +49,7 @@ export interface AgentPanelViewProps {
   readonly agentId: string;
   readonly model: AgentPanelViewModel;
   readonly actions: AgentPanelActions;
+  readonly orgSections?: ReactNode;
   readonly deleteDialog?: DeleteAgentDialogProps | null;
   readonly resetDialog?: ResetAgentDialogProps | null;
 }
@@ -79,7 +81,7 @@ function PathValue({ path, onCopy }: { readonly path: string; readonly onCopy?: 
   );
 }
 
-function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel; readonly actions: AgentPanelActions }) {
+function SettingsBody({ model, actions, orgSections }: Pick<AgentPanelViewProps, 'model' | 'actions' | 'orgSections'>) {
   const { rows } = model;
   return (
     <div className="agent-panel__section">
@@ -112,6 +114,7 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
         <div><dt>凭据</dt><dd><LinkValue label={rows.credential} onSelect={actions.onOpenCredential} /></dd></div>
         {rows.platforms !== null ? <div><dt>平台接入</dt><dd>{rows.platforms}</dd></div> : null}
       </dl>
+      {orgSections}
       {actions.onOpenRecap ? (
         <Button variant="ghost" size="sm" onClick={actions.onOpenRecap}>{RECAP_LINK_TEXT}</Button>
       ) : null}
@@ -140,16 +143,16 @@ function LibraryBody({ library }: { readonly library: NonNullable<AgentPanelView
   );
 }
 
-function Body({ model, actions }: { readonly model: AgentPanelViewModel; readonly actions: AgentPanelActions }) {
+function Body({ model, actions, orgSections }: Pick<AgentPanelViewProps, 'model' | 'actions' | 'orgSections'>) {
   if (model.status === 'loading') return <LoadingState />;
   if (model.status === 'error') return <ErrorState message={model.error ?? ''} retryable onRetry={actions.onRetry} />;
   if (model.status === 'unavailable') return <EmptyState title="这个会话读不到 Agent 列表" />;
   if (model.status === 'gone') return null;
   if (model.tab === 'library' && model.library) return <LibraryBody library={model.library} />;
-  return <SettingsBody model={model} actions={actions} />;
+  return <SettingsBody model={model} actions={actions} orgSections={orgSections} />;
 }
 
-export function AgentPanelView({ agentId, model, actions, deleteDialog, resetDialog }: AgentPanelViewProps) {
+export function AgentPanelView({ agentId, model, actions, orgSections, deleteDialog, resetDialog }: AgentPanelViewProps) {
   const ready = model.status === 'ready';
   const editProfile = ready ? actions.onEdit ?? actions.onRenameOpen : undefined;
   const header = (
@@ -181,7 +184,7 @@ export function AgentPanelView({ agentId, model, actions, deleteDialog, resetDia
       tabs={tabs}
     >
       <div className="agent-panel">
-        <Body model={model} actions={actions} />
+        <Body model={model} actions={actions} orgSections={orgSections} />
       </div>
       {model.rename ? (
         <RenameAgentDialog

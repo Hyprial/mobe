@@ -15,9 +15,10 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sync import ensure_owner_org_ce
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.core.edge.services.tailnet import RemovalJournal
 from mobe.core.runtime.ports import (
     AllLocal, AuthoritySeed, Binding, CreateReceipt, InviteGrant, InviteReceipt, JoinReceipt,
-    MemberRecord, MembershipSnapshot, Op, Readiness, RedeemInvite, TailnetError, TailnetRow,
+    MemberRecord, MembershipSnapshot, Op, Readiness, RedeemInvite, RevokeReceipt, TailnetError, TailnetRow,
 )
 from mobe.identity import DeviceRecord, HomeBinding, JoinTokenLedger, write_device_record, write_settings_identity
 from mobe.kernel import secure_private_directory
@@ -142,7 +143,8 @@ class MeshPort:
         assert ledger.is_consumed(sha256(self.expected_join_token.encode()).hexdigest())
         return replace(receipt, announced=True)
 
-    def status(self, selection, deadline=None):
+    def status(self, selection, deadline=None, *, refresh=False):
+        assert not refresh
         self.calls.append(("status", selection, deadline))
         roots = self.mesh.rosters if isinstance(selection, AllLocal) else (selection.tailnet_id,)
         tables = []
@@ -179,11 +181,23 @@ class MeshPort:
         row["state"] = "withdrawn"
         return dict(row)
 
+    def revoke_devices(self, target, selection, op):
+        self.calls.append(("revoke_devices", target, selection, op))
+        assert target.owns_network and selection.confirmed and selection.authority_device_id == self.local.device_id
+        device_id, = selection.device_ids
+        self._revoke(target.tailnet_id, device_id, selection.expected_revision)
+        return RevokeReceipt(target, op.operation_id, "", "complete", True, selection.device_ids,
+                             result={"revision": selection.expected_revision + 1})
+
     def revoke_withdrawn_device(self, root, device_id, revision, op):
         self.calls.append(("revoke", root, device_id, revision, op))
+        assert op.deadline == 1.0
+        self._revoke(root, device_id, revision)
+
+    def _revoke(self, root, device_id, revision):
         roster = self.mesh.rosters[root]
         assert next(iter(roster)) == self.local.device_id != device_id
-        assert revision == len(roster) and op.deadline == 1.0
+        assert revision == len(roster)
         assert roster[device_id].state == "active"
         roster[device_id] = replace(roster[device_id], state="tombstone", address="", client_public_by_server={})
         self.mesh.close(root)
@@ -236,7 +250,8 @@ def assemble(stack, tmp_path, mesh, owner, *, redial=None):
     app.resolve_cell_runtime = lambda: cell_runtime(app)
     app.current_cell_runtime = lambda: getattr(app, "_cell_runtime", None)
     stack.callback(close_cell_runtime, app)
-    service = OrgNetworkService(attach=attach, fs=runtime.facade, home=home, owner=owner, node_id=local.device_id,
+    service = OrgNetworkService(attach=attach, removals=RemovalJournal(home, port), fs=runtime.facade,
+                                home=home, owner=owner, node_id=local.device_id,
                                 invalid_devices=InvalidDeviceDiagnostics(), tailnet=port, membership_timeout=2.0,
                                 read_own_address=lambda: local.address, map_peer=port.connect, request_redial=redial,
                                 join_timeout_seconds=3.0,
