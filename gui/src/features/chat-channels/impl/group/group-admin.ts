@@ -612,13 +612,18 @@ export class GroupAdminController {
       return detail;
     } catch (error) {
       if (this.memberReads.get(groupId) !== read) return null;
+      const keepReady = Boolean(options?.background && this.snapshot.groups[groupId]?.status === 'ready');
       const refusal = methodRefusal(error);
       if (refusal !== null) {
+        if (keepReady) return null;
         this.setGroupEntry(groupId, { status: 'error', message: '暂时无法查看群成员。' });
         this.port.reportUnavailable?.('查看群成员', refusal);
         return null;
       }
       const classified = classifyGroupGetError(error);
+      if (keepReady && classified.code !== 'CONVERSATION_NOT_MEMBER' && classified.code !== 'CONVERSATION_NOT_FOUND') {
+        return null;
+      }
       this.setGroupEntry(groupId, {
         status: 'error',
         message: classified.message,

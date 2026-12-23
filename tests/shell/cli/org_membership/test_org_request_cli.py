@@ -207,6 +207,20 @@ def test_org_join_explains_conflict_without_remapping_org_request(monkeypatch, t
             assert payload['error'] == original
 
 
+def test_org_join_asks_for_a_new_invitation_when_withdrawn(monkeypatch, tmp_path: Path) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+
+    def request(method, params=None, **_kwargs):
+        raise _cli_support.CliError('INVITE_WITHDRAWN', 'Tailnet membership command failed.')
+
+    monkeypatch.setattr(_cli_support, '_daemon_request', request)
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', 'v3.payload', '--json'])
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert (payload['ok'], payload['code']) == (False, 'INVITE_WITHDRAWN')
+    assert 'Ask the organization owner for a new link.' in payload['error']
+
+
 @pytest.mark.parametrize(
     ('stdin_tty', 'stderr_tty', 'json_output', 'answer', 'owners', 'expected_join'),
     [

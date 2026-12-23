@@ -27,6 +27,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     BatchSnapshotCompleted,
     ClaimOriginCommand,
     CloseInboxCommand,
+    DiscardRetriesCommand,
     DismissSystemNoticeCommand,
     DrainSystemNoticesCommand,
     EmitAlarmCommand,
@@ -570,6 +571,14 @@ class DeliveryCustodyLifecycleMixin:
                 "fetch_pending",
                 messages,
             )
+            return
+        if isinstance(command, DiscardRetriesCommand):
+            self._service.discard_retries(
+                owner=command.owner, machine=command.machine, name=command.name,
+                display=command.display, agent_id=command.agent_id,
+            )
+            self._committed_version()
+            self._publish_bool(command.correlation_id, "discard_retries", True)
             return
         if isinstance(command, PruneOutboxCommand):
             if not self._current_fence(command.generation, command.version):

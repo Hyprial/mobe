@@ -76,6 +76,33 @@ def test_eligible_request_reserves_once_across_reopen_and_other_devices(tmp_path
     assert resolve(tmp_path, first, now=UNTIL) == "INVITE_EXPIRED"
 
 
+@pytest.mark.parametrize("retire_mailbox", [False, True])
+def test_removal_snapshot_survives_expiry_and_mailbox_rotation(tmp_path, retire_mailbox):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.ledger import close_invitations
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import _settle
+
+    ticket = invite(tmp_path)
+    unclaimed = invite(tmp_path)
+    signed = proof(ticket)
+    assert resolve(tmp_path, signed, consume=True) == UNTIL
+    with mailbox_space_lock(tmp_path, ORG):
+        close_invitations(tmp_path, ORG, BOB_USER, "removal", now_ms=NOW_MS, leave=False)
+    assert resolve(tmp_path, signed) == "INVITE_WITHDRAWN"
+    assert resolve(tmp_path, proof(unclaimed)) == "INVITE_WITHDRAWN"
+    assert resolve(tmp_path, proof(unclaimed, sub="other-sub", preferred_username="carol")) == UNTIL
+    if retire_mailbox:
+        _settle(tmp_path, ORG, ADDRESS.mailbox_id, UNTIL)
+    address = replace(ADDRESS, mailbox_id="mbx-replacement")
+    newer = AccountInvitation.create(address, UNTIL + 60_000)
+    with mailbox_space_lock(tmp_path, ORG):
+        register_invitation(tmp_path, newer, tailnet_id=ORG, now_ms=UNTIL)
+        close_invitations(tmp_path, ORG, BOB_USER, "removal", now_ms=UNTIL, leave=False)
+    box = invitation_box(tmp_path, ORG)
+    assert box is not None and box.address == address
+    assert not box.closed_for
+    assert list(box.grants) == [newer.verifier.hex()]
+
+
 def test_nonce_alone_cannot_authorize_a_different_request(tmp_path):
     ticket = invite(tmp_path)
     signed = proof(ticket)

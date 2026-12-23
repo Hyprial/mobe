@@ -269,10 +269,9 @@ class _MessageReplyMixin:
         # The explicit association is stored for every reply, not only the
         # adapter bridge: the gate and the link RTT read it back (R2).
         reply_body["replyTo"] = message_id
-        recipient = canonical_user_end(
-            self._resolve_agent_alias(normalize_agent_recipient(original.sender)),
-            self.agents,
-        )
+        target = normalize_agent_recipient(original.sender)
+        deleting = self._deleting_agent_target(target)
+        recipient = canonical_user_end(deleting or self._resolve_agent_alias(target), self.agents)
         local_target = bound_inbox_target(self, uid_recipients((recipient,)))
         if classify_target_identity(recipient) == TARGET_KIND_HOST:
             raise DaemonRequestError(
@@ -282,7 +281,8 @@ class _MessageReplyMixin:
                 "not receive actor messages",
                 {"target": recipient},
             )
-        self._refuse_undeliverable_local_target(recipient)
+        if deleting is None:
+            self._refuse_undeliverable_local_target(recipient)
         if adapter_name is None and _undeliverable_outbox_recipient(recipient):
             raise DaemonRequestError(
                 ipc_errors.MESSAGE_REPLY_UNAVAILABLE,

@@ -256,6 +256,16 @@ class ReleaseOriginClaimsCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class DiscardRetriesCommand:
+    correlation_id: str
+    owner: str
+    machine: str
+    name: str
+    display: str
+    agent_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class PruneOutboxCommand:
     correlation_id: str
     generation: int
@@ -370,6 +380,7 @@ InboxCommand: TypeAlias = (
     | AdmittedDispatchableCommand
     | ClaimOriginCommand
     | ReleaseOriginClaimsCommand
+    | DiscardRetriesCommand
     | PruneOutboxCommand
     | EmitAlarmCommand
     | GrantBodyReleaseCommand

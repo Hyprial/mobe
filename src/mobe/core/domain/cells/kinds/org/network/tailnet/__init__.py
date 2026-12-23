@@ -29,7 +29,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import uuid
 
 from mobe.core.edge.services.forwarding.membership import attach
 from mobe.core.runtime.ports import (
@@ -286,6 +285,10 @@ class TailnetLifecycle:
                 deadline=self._membership_deadline("member-announce"),
             )
         except TailnetError as error:
+            if error.code == "INVITE_WITHDRAWN":
+                raise OrgNetworkError(
+                    error.code, "The invitation was withdrawn. Ask the organization owner for a new link.",
+                ) from error
             raise OrgNetworkError(error.code, str(error), error.details) from error
 
     def _connect_tailnet_peers(self, target: Binding, *, peers_reader=None):
@@ -365,6 +368,7 @@ class TailnetLifecycle:
         )
         from ..service import OrgNetworkError
 
+        from ..request.invitations.ledger import close_invitations
         from ..request.store import existing_seat_issuances
         from .seat_fence import withdraw_seat_grants
         parent_org, _ = sub_org_binding(
@@ -388,7 +392,14 @@ class TailnetLifecycle:
         def upper():
             self._remove_orgfs_member(org, space.space_id, user)
 
+        def close_links(removal_id):
+            close_invitations(
+                self._home, space.space_id, user, removal_id,
+                now_ms=int(self._now().timestamp() * 1000), leave=process_leave and not target.owns_network,
+            )
+
         def child_upper():
+            close_links(operation_id)
             rows = grants()
             if rows:
                 withdraw_seat_grants(
@@ -439,7 +450,7 @@ class TailnetLifecycle:
                         reason="self-leave",
                         confirmed=True,
                     ),
-                    Op(operation_id=uuid.uuid4().hex),
+                    Op(operation_id=operation_id),
                 )
                 return {
                     "operationId": receipt.operation_id,
@@ -545,6 +556,8 @@ class TailnetLifecycle:
                 return plan.to_public_dict()
             if plan.phase not in ("orgfs-pending", "tailnet-pending"):
                 return plan.to_public_dict()
+            if plan.selected_device_ids is None or not plan.remaining_device_ids:
+                close_links(plan.operation_id)
             if plan.phase == "orgfs-pending" and plan.needs_upper_write:
                 if rows:
                     revision = withdraw_seat_grants(

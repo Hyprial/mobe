@@ -845,7 +845,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             }
             return { kind: 'failed', unknown: true, message: ORG_COPY.joinUnknown };
           } catch (error) {
-            if (errorCode(error) === 'INVITE_INVALID' && !unknownOutcome(error)) {
+            const code = errorCode(error);
+            if ((code === 'INVITE_INVALID' || code === 'INVITE_WITHDRAWN') && !unknownOutcome(error)) {
               return failed(error);
             }
             const read = await refresh(null);

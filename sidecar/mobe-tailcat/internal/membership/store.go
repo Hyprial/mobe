@@ -96,6 +96,29 @@ func decodeStore(data []byte, s any) error {
 	return required(data, reflect.TypeOf(s))
 }
 
+func withdrawApprovalsForLastDevices(tn *Tailnet, devices []string) {
+	owners := map[string]bool{}
+	for _, device := range devices {
+		if member := tn.Members[device]; member.State == "active" {
+			owners[member.Owner] = true
+		}
+	}
+	for device, member := range tn.Members {
+		if member.State == "active" && owners[member.Owner] && !slices.Contains(devices, device) {
+			delete(owners, member.Owner)
+		}
+	}
+	if len(owners) == 0 {
+		return
+	}
+	for id, invite := range tn.Invites {
+		if invite.State == InviteStateIssued && owners[invite.BoundOwner] {
+			invite.State = InviteStateWithdrawn
+			tn.Invites[id] = invite
+		}
+	}
+}
+
 func cloneStore[I any](s membershipStore[I]) membershipStore[I] {
 	var out membershipStore[I]
 	json.Unmarshal(marshal(s), &out)

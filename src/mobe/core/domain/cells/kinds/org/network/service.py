@@ -596,10 +596,14 @@ class OrgNetworkService(TailnetLifecycle):
                     if owner not in handled_users:
                         candidates.append((owner, None))
             for user, requested_at in candidates:
+                leave_id = None
+                if is_sub:
+                    seat = requests[user].get("memberAddedAt")
+                    if not isinstance(seat, str) or not seat:
+                        continue
+                    leave_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{space.space_id}/{user}/{seat}").hex
                 try:
-                    operation = self._removal(
-                        org, user, confirmed=not is_sub, process_leave=True
-                    )
+                    operation = self._removal(org, user, confirmed=not is_sub, process_leave=True, operation_id=leave_id)
                     if operation['phase'] != 'complete':
                         skipped.append(org)
                         continue

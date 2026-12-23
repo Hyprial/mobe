@@ -684,14 +684,16 @@ func checkInviteAdmitPreconditions(store membershipStore[InvitationRecord], tn *
 		if _, exists := tn.Members[s.DeviceID]; exists {
 			return fail("MEMBER_CONFLICT")
 		}
-		hasOwner := tn.Authority.Owner == s.Owner
+		active, tombstoned := tn.Authority.Owner == s.Owner, false
 		for _, member := range tn.Members {
-			if member.Owner == s.Owner && (!invite.ExistingMember || member.State == "active") {
-				hasOwner = true
-				break
+			if member.Owner == s.Owner {
+				active = active || member.State == "active"
+				tombstoned = tombstoned || member.State == "tombstone"
 			}
 		}
-		if hasOwner != invite.ExistingMember {
+		bound := invite.BoundOwner != "" && invite.BoundSubject != "" && invite.BoundClientPublic != ""
+		if (active && !invite.ExistingMember) || (!active && tombstoned && !bound) ||
+			(!active && !tombstoned && invite.ExistingMember) {
 			return fail("MEMBER_CONFLICT")
 		}
 		incomingKeys := map[string]struct{}{
