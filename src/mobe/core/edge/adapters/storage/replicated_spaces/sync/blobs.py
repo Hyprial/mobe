@@ -133,9 +133,7 @@ class SyncBlobMixin:
                             reason="local-not-member")
         if not self._supplier_allowed(holder):
             raise SyncError("not-a-member", "blob supplier is not an online host")
-        if not self.host.supplier_allowed(holder):
-            raise SyncError("not-a-member", "supplier's device owner is not a current member",
-                            reason="supplier-not-member")
+        self._require_member_supplier(holder)
         return self._fetch_blob(digest, size_hint, timeout=SYNC_BLOB_FETCH_TIMEOUT_SECONDS, exact=False)
 
     def request_blob(self, digest: str) -> Event:

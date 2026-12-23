@@ -66,6 +66,16 @@ AnnouncementSource = Callable[[], Iterable[Mapping[str, object]]]
 HolderDiscovery = set[str] | Callable[[], Iterable[str]]
 
 
+@dataclass(frozen=True, slots=True)
+class SupplierGate:
+    """A local gate with a refusal reason from the same admission check."""
+
+    refusal: Callable[[str], str | None]
+
+    def __call__(self, node: str) -> bool:
+        return self.refusal(node) is None
+
+
 class SyncHost(Protocol):
     """Implemented by the facade's commit coordinator; SpaceSync calls back."""
 
@@ -183,6 +193,7 @@ __all__ = [
     "SYNC_SPACE_QUERY_LIMIT",
     "SYNC_SPACE_QUERY_SLOW_SECONDS",
     "SpaceSync",
+    "SupplierGate",
     "SyncError",
     "SyncHost",
     "SyncLogger",
