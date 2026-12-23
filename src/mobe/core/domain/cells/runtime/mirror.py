@@ -270,9 +270,20 @@ class CellMirror:
             for row in cell_documents(self._fs, sid, directories).get(cell_id, ()):
                 if row.kind != "doc":
                     continue
-                copy = self._read_node(
-                    space, "agent", str(row.node_id), cell_id, writer_of, old=old
-                )
+                try:
+                    copy = self._read_node(
+                        space,
+                        "agent",
+                        str(row.node_id),
+                        cell_id,
+                        writer_of,
+                        old=old,
+                        strict=True,
+                    )
+                except StorageError as error:
+                    if error.code in _VANISHED:
+                        continue
+                    raise
                 if copy is not None:
                     found.append(replace(copy, old_layout=old))
         return tuple(found)

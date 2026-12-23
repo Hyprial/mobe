@@ -7,7 +7,7 @@ import pytest
 from mobe.core.domain.cells.codec import encode
 from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_space_name
-from tests.daemon.cells.runtime.cell_runtime_support import write_as_older_release
+from tests.daemon.cells.runtime.cell_runtime_support import ORG, write_as_older_release
 from tests.daemon.cells.runtime.holder.test_rows import CID, SPEC, PowerLoss
 from tests.daemon.cells.runtime.holder.test_rows import world as world
 
@@ -509,6 +509,82 @@ def _written_only_after_withdrawal(w, rt, path):
     absent(w, path)
     assert not rt.dirty() and not w.cache.withdrawals() and not w.cache.copies(CID)
     assert [x[2] for x in w.history] == ["{}"]
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+@pytest.mark.parametrize(
+    "code", ["content_pending", "ORGFS_CONTENT_PENDING", "unknown-space"]
+)
+def test_retirement_waits_for_unreadable_excluded_copy(pub, monkeypatch, layout, code):
+    w = pub
+    rt, gone = _retiring(w, layout)
+    path = w.old if layout == "old" else w.path
+    node = w.fs.stat(w.space, path)
+    reads = []
+
+    def unavailable(sid, ref):
+        reads.append((sid, ref))
+        raise StorageError(code)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "read_text_snapshot", unavailable)
+        for _ in range(2):
+            reads.clear()
+            rt.run_once()
+            assert (w.space, f"id:{node.node_id}") in reads
+            assert CID in rt.dirty() and w.cache.load()[CID] == (gone, True)
+            assert not w.history and not w.cache.withdrawals()
+            assert w.fs.stat(w.space, path).version == node.version
+    _written_only_after_withdrawal(w, rt, path)
+    assert w.cache.load()[CID] == (gone, False)
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+@pytest.mark.parametrize("code", ["unknown-doc", "not-found"])
+def test_retirement_skips_excluded_copy_that_vanished_after_listing(
+    pub, monkeypatch, layout, code
+):
+    w = pub
+    rt, gone = _retiring(w, layout)
+    path = w.old if layout == "old" else w.path
+    node = w.fs.stat(w.space, path)
+    removed = []
+
+    def vanish(sid, ref):
+        w.fs.remove(sid, ref, expect_version=node.version)
+        removed.append((sid, ref))
+        raise StorageError(code)
+
+    monkeypatch.setattr(w.fs, "read_text_snapshot", vanish)
+    rt.run_once()
+    assert removed == [(w.space, f"id:{node.node_id}")]
+    absent(w, path)
+    assert not rt.dirty() and w.cache.load()[CID] == (gone, False)
+    assert not w.history and not w.cache.withdrawals()
+
+
+def test_retirement_stops_retrying_unknown_space_after_leaving(pub, monkeypatch):
+    w = pub
+    other = w.fs.create_space(org_space_name("group-other")).space_id
+    rt, gone = _retiring(w)
+    read = w.fs.read_text_snapshot
+    attempts = []
+
+    def unavailable(sid, ref):
+        if sid == w.space:
+            attempts.append(ref)
+            raise StorageError("unknown-space")
+        return read(sid, ref)
+
+    monkeypatch.setattr(w.fs, "read_text_snapshot", unavailable)
+    rt.run_once()
+    assert attempts and CID in rt.dirty()
+    attempts.clear()
+    monkeypatch.setattr(rt._spaces, "_left_orgs", lambda: {ORG})
+    rt.run_once()
+    assert [s.space_id for s in rt._agents.write_spaces(gone.scope)] == [other]
+    assert not attempts and w.read(other) == gone
+    assert not rt.dirty() and w.cache.load()[CID] == (gone, False)
 
 
 @pytest.mark.parametrize("layout", ["current", "old"])
