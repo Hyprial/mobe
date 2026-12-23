@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import outcome_kind
-from tests.daemon.orgfs.runtime_state.support import Peers, eventually
+from tests.daemon.orgfs.runtime_state.support import Peers, eventually, reclaim_until
 
 
 PAYLOAD = b"\x00shared file"
@@ -162,6 +162,8 @@ def test_cleanup_defers_until_all_space_projections_are_readable(peers, conditio
         try:
             assert runtime.purge_space(target)["purged"]
             assert not runtime.blobs.references(target, digest)
+            seen, expected = [], {"busy": "space-busy", "joining": "join-in-progress", "suspect": "space-unreadable"}
+            reclaim_until(runtime, lambda: expected.get(condition, "space-" + condition) in seen, reasons=seen)
             assert runtime.blobs.contains(digest)
         finally:
             release.set()
@@ -178,8 +180,7 @@ def test_cleanup_defers_until_all_space_projections_are_readable(peers, conditio
     elif condition in {"unloaded", "refused"}:
         (directory / "journal.sqlite3").unlink()
         directory.rmdir()
-    runtime._maintain_spaces(0)
-    assert not runtime.blobs.contains(digest)
+    reclaim_until(runtime, lambda: not runtime.blobs.contains(digest), attempt=lambda: runtime._maintain_spaces(0))
 
 
 def test_second_purge_releases_the_last_catalog_reference(peers):
@@ -501,7 +502,7 @@ def test_reclaim_does_not_unlink_after_queued_work_is_cancelled(peers, monkeypat
     monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 0.2)
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
         patch.setattr(authority, "_execute_reclaim", pause_before_unlink)
-        attempt = pool.submit(runtime._retry_blob_reclaims)
+        attempt = pool.submit(reclaim_until, runtime, entered.is_set)
         try:
             assert entered.wait(5)
             attempt.result(timeout=2)
@@ -510,8 +511,7 @@ def test_reclaim_does_not_unlink_after_queued_work_is_cancelled(peers, monkeypat
             release.set()
         assert authority.contains(digest)
         assert authority.reclaim_candidates() == (digest,)
-    runtime._retry_blob_reclaims()
-    assert not authority.contains(digest)
+    reclaim_until(runtime, lambda: not authority.contains(digest))
 
 
 def test_reclaim_keeps_bytes_when_disk_inventory_cannot_stat_an_entry(peers, monkeypatch):
@@ -531,12 +531,12 @@ def test_reclaim_keeps_bytes_when_disk_inventory_cannot_stat_an_entry(peers, mon
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "lstat", refuse_stat)
-        runtime._retry_blob_reclaims()
+        seen = []
+        reclaim_until(runtime, lambda: "PermissionError" in seen, reasons=seen)
     assert runtime.blobs.contains(digest)
     assert runtime.blobs.reclaim_candidates() == (digest,)
     unreadable.rmdir()
-    runtime._retry_blob_reclaims()
-    assert not runtime.blobs.contains(digest)
+    reclaim_until(runtime, lambda: not runtime.blobs.contains(digest))
 
 
 @pytest.mark.parametrize("cutpoint", ["accepted", "waiting", "unlink"])
@@ -857,7 +857,8 @@ def test_refused_space_defers_before_reading_the_candidates(peers, monkeypatch):
         return read_page(*args)
 
     monkeypatch.setattr(runtime.blobs._store, "reclaim_candidates", record_list)
-    runtime._retry_blob_reclaims()
+    seen = []
+    reclaim_until(runtime, lambda: "space-refused" in seen, reasons=seen)
     assert runtime.blobs.contains(digest)
     assert reads == []
 

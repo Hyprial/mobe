@@ -7,6 +7,10 @@
 # - The per-network device roster survives peer restarts.
 # - ``pull_all`` runs one design §4.3 round between every ordered pair of
 #   online nodes, which is what anti-entropy would do eventually.
+# - ``reclaim_until`` repeats blob reclaim attempts: one attempt is best
+#   effort and defers when the facade, a space or the blob lane is busy, the
+#   list is slow or another attempt holds the lock; the daemon's maintenance
+#   tries again, so a test waits for the state, not for one attempt.
 """In-process network helpers for the state runtime tests."""
 
 from __future__ import annotations
@@ -191,6 +195,40 @@ def holds(action: Callable[[], object], *, duration: float = 1.0) -> None:
         time.sleep(0.02)
 
 
+def reclaim_until(
+    runtime: Any,
+    wanted: Callable[[], bool],
+    *,
+    attempt: Callable[[], object] | None = None,
+    reasons: list[str] | None = None,
+    timeout: float = 5.0,
+) -> None:
+    """Repeat reclaim attempts until ``wanted()``; ``reasons`` collects each deferral."""
+
+    seen = [] if reasons is None else reasons
+    logger = runtime.logger
+
+    def record(level: str, event: str, **fields: object) -> None:
+        if event == "orgfs.blob.reclaim-deferred":
+            seen.append(str(fields.get("reason")))
+        if logger is not None:
+            logger(level, event, **fields)
+
+    runtime.logger = record
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            (attempt or runtime._retry_blob_reclaims)()  # noqa: SLF001
+            if wanted():
+                return
+            if time.monotonic() >= deadline:
+                last = seen[-1] if seen else "none logged (another attempt held the lock, or nothing was pending)"
+                raise AssertionError(f"reclaim did not reach the wanted state in {timeout} s; last deferral: {last}")
+            time.sleep(0.02)
+    finally:
+        runtime.logger = logger
+
+
 def text(fs: Any, space_id: str, ref: str) -> str:
     return fs.read_text(space_id, ref)[0]
 
@@ -217,6 +255,7 @@ __all__ = [
     "eventually",
     "holds",
     "json_bytes",
+    "reclaim_until",
     "snapshot",
     "text",
     "tree",
