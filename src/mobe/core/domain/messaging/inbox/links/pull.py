@@ -498,11 +498,18 @@ def encode_status_frame(
     ).encode("utf-8")
 
 
+def check_text(value: object) -> None:
+    """Refuse decoded JSON with text that cannot be written as UTF-8."""
+
+    json.dumps(value, ensure_ascii=False).encode("utf-8")
+
+
 def _status_frame_holder(frame: bytes) -> str | None:
     """Read additive query metadata without claiming the records decoded."""
 
     try:
         value = json.loads(frame)
+        check_text(value)
     except (TypeError, ValueError, json.JSONDecodeError):
         return None
     holder = value.get("holder") if isinstance(value, dict) else None
@@ -511,6 +518,7 @@ def _status_frame_holder(frame: bytes) -> str | None:
 
 def decode_status_frame(frame: bytes) -> tuple[DeliveryStatus, ...]:
     value = json.loads(frame)
+    check_text(value)
     if value.get("schema") != STATUS_FRAME_SCHEMA:
         raise ValueError("unsupported delivery status frame schema")
     holder = value.get("holder")

@@ -19,6 +19,41 @@ IPC_MESSAGE_READ_BODY = "message.read_body"
 SettleHint = Literal["ack", "keep"]
 IPC_MESSAGE_SETTLE_HINT = "message.settle_hint"
 
+_SUMMARY_MESSAGE = (
+    "summary is the only part of a message that enters the recipient's "
+    f"context and must be at most {SUMMARY_MAX_BYTES} bytes of UTF-8"
+)
+
+
+def _refuse_summary(reason: str) -> ipc_errors.DaemonRequestError:
+    return ipc_errors.DaemonRequestError(
+        ipc_errors.SUMMARY_REQUIRED, _SUMMARY_MESSAGE,
+        {"field": "summary", "reason": reason, "maxBytes": SUMMARY_MAX_BYTES},
+    )
+
+
+def check_summary(value: object, *, required: bool) -> str | None:
+    """Validate a summary, returning it unchanged."""
+
+    if value is None:
+        if not required:
+            return None
+        raise _refuse_summary("missing")
+    if not isinstance(value, str):
+        raise _refuse_summary("not_string")
+    if value.strip() == "":
+        raise _refuse_summary("empty")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise _refuse_summary("invalid_utf8") from error
+    if len(encoded) > SUMMARY_MAX_BYTES:
+        raise ipc_errors.DaemonRequestError(
+            ipc_errors.SUMMARY_REQUIRED, _SUMMARY_MESSAGE,
+            {"summaryBytes": len(encoded), "maxBytes": SUMMARY_MAX_BYTES},
+        )
+    return value
+
 
 def summary_from_text(text: str) -> str:
     """Derive a summary from text a person wrote.

@@ -10,13 +10,14 @@ from dataclasses import replace
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import KeySpace, PresenceView, Registration, TransportSession
-from mobe.kernel import PortAdmission, is_user_id_segment, parse_agent_uri, parse_user_uri
+from mobe.kernel import PortAdmission, check_summary, is_user_id_segment, parse_agent_uri, parse_user_uri
 
 from mobe.core.domain.messaging.inbox.contracts.api  import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.service  import InboxService
 from mobe.core.domain.messaging.inbox.links.pull import (
     HoldReason,
     TerminalState,
+    check_text,
     query_delivery_status,
 )
 from mobe.core.domain.messaging.inbox.authority.facade  import DeliveryCustodyFacade
@@ -81,6 +82,7 @@ def encode_delivery_frame(message: InboxMessage) -> bytes:
 
 def decode_delivery_frame(frame: bytes) -> InboxMessage:
     value = json.loads(frame)
+    check_text(value)
     if value.get("schema") != "mobe-delivery-frame/v1":
         raise ValueError("unsupported delivery frame schema")
     return InboxMessage(
@@ -312,6 +314,7 @@ class ZenohInboxEndpoint:
         message = decode_delivery_frame(payload)
         if message.direct_user:
             return
+        check_summary(message.summary, required=False)
         returning = message.recipient != self._actor
         if returning:
             uid = parse_user_uri(message.recipient)
@@ -333,6 +336,7 @@ class ZenohInboxEndpoint:
         message = decode_delivery_frame(payload)
         if message.direct_user:
             return
+        check_summary(message.summary, required=False)
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(AcceptCustodyCommand(uuid4().hex, message, self._mailbox_node))
         else:

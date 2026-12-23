@@ -230,6 +230,7 @@ from mobe.kernel.interface import (
     SUMMARY_MAX_BYTES as SUMMARY_MAX_BYTES,
     SUMMARY_REQUIRED_DATA_KEYS as SUMMARY_REQUIRED_DATA_KEYS,
     SettleHint as SettleHint,
+    check_summary as check_summary,
     summary_from_text as summary_from_text,
     MessageClass as MessageClass,
     migrate_pre_trajectory_logs as migrate_pre_trajectory_logs,

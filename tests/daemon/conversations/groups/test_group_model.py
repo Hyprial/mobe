@@ -16,7 +16,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     member_id_for,
 )
 from mobe.core.domain.cells.user_agent.naming import USER_AGENT_NAME
-from mobe.kernel import is_group_id_segment
+from mobe.kernel import SUMMARY_MAX_BYTES, is_group_id_segment
 from tests.daemon.conversations.groups.group_support import (
     GROUP,
     OWNER,
@@ -59,6 +59,42 @@ def test_a_message_line_round_trips_with_every_optional_field() -> None:
     assert "hops" not in document
     assert GroupEntry.from_line(entry.to_line()) == entry
     assert entry.key == "m1"
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        pytest.param("两项更新 ✅", "两项更新 ✅", id="plain"),
+        pytest.param("", "", id="empty"),
+        pytest.param("x" * (SUMMARY_MAX_BYTES + 1), "", id="size"),
+        pytest.param("before \ud83d after", "", id="unpaired"),
+    ],
+)
+def test_group_summary_on_read(summary, expected) -> None:
+    original = _line(message("m1", OWNER, at=1))
+    entry = _parse({**original, "summary": summary})
+    assert entry is not None
+    assert (entry.summary, entry.body) == (expected, b"hello")
+
+
+@pytest.mark.parametrize("summary", ["", "x" * (SUMMARY_MAX_BYTES + 1), None], ids=["empty", "size", "type"])
+def test_group_summary_when_required(summary) -> None:
+    document = _line(message("m1", OWNER, at=1))
+    assert GroupEntry.from_line(json.dumps({**document, "summary": summary}), require_summary=True) is None
+
+
+def test_group_summary_on_receipt() -> None:
+    valid = {f"m{index}" for index in range(8)}
+    lines = []
+    for index in range(8):
+        original = _line(message(f"m{index}", OWNER, at=index + 1))
+        lines.append(json.dumps({**original, "entryId": f"older-{index}",
+                                 "summary": "x" * (SUMMARY_MAX_BYTES + 1)}))
+        lines.append(json.dumps({**original, "summary": "更新 ✅"}))
+    decoded = [entry for line in lines if (entry := GroupEntry.from_line(line, require_summary=True)) is not None]
+    assert len(decoded) == 8
+    assert {entry.entry_id for entry in decoded} == valid
+    assert all(entry.summary == "更新 ✅" for entry in decoded)
 
 
 def test_a_system_line_round_trips() -> None:

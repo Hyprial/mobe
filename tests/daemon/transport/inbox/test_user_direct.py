@@ -1,5 +1,6 @@
 """Safety properties of cross-account direct delivery in the existing durable queue."""
 
+from contextlib import closing
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.domain.messaging.inbox.links.local_link import LocalFirstDeliveryTransport
 from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
+from mobe.kernel import DaemonRequestError, SUMMARY_MAX_BYTES
 
 ALICE = "user:u.ou_" + "a" * 32
 BOB = "user:u.ou_" + "b" * 32
@@ -23,6 +25,106 @@ def question():
         lifecycle=DeliveryLifecycle.DURABLE_SERVICE, created_at_ms=100,
         reply_device="device-b",
     )
+
+
+@pytest.mark.parametrize(
+    ("summary", "accepted"),
+    [(None, True), ("更新 ✅", True), ("x" * (SUMMARY_MAX_BYTES + 1), False)],
+    ids=["optional", "unicode", "limit"],
+)
+def test_direct_summary_on_receipt(summary, accepted):
+    from mobe.core.app.application.messaging.direct_users.peer import Route, _binding
+
+    route = Route("org", {}, {"deviceId": "device-b", "uid": BOB[5:]},
+                  {"deviceId": "device-a", "uid": ALICE[5:]})
+    message = replace(question(), summary=summary)
+    if accepted:
+        assert _binding(None, message, route, "digest", incoming=True)["messageId"] == message.message_id
+    else:
+        with pytest.raises(DaemonRequestError, match="must be at most"):
+            _binding(None, message, route, "digest", incoming=True)
+
+
+@pytest.mark.parametrize("field", [
+    "message_id", "conversation_id", "sender", "recipient", "idempotency_key", "origin_node", "summary",
+])
+def test_received_frame_text(field):
+    from mobe.core.domain.messaging.inbox.links.zenoh_link import decode_delivery_frame, encode_delivery_frame
+
+    valid = replace(question(), reply_device=None, **{field: "更新 ✅"})
+    assert decode_delivery_frame(encode_delivery_frame(valid)) == valid
+    with pytest.raises(ValueError):
+        decode_delivery_frame(encode_delivery_frame(replace(valid, **{field: "a\ud83d"})))
+
+
+@pytest.mark.parametrize("path", ["inbox", "custody"])
+@pytest.mark.parametrize("other", [{"summary": "a\ud83d"}, {"message_id": "a\ud83d"}, {"summary": "x" * (SUMMARY_MAX_BYTES + 1)}],
+                         ids=["summary", "identifier", "limit"])
+def test_agent_messages_arrive_between_refused_ones(tmp_path, path, other):
+    from types import SimpleNamespace
+
+    from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport, ZenohInboxEndpoint
+    from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
+
+    agent = "agent:owner:node:helper"
+    session = SimpleNamespace(**{name: lambda *_args: SimpleNamespace(close=lambda: None)
+                                 for name in ("subscribe", "declare_queryable")})
+    with closing(InboxService(tmp_path / "inbox.db", MemoryDeliveryTransport())) as inbox:
+        endpoint = ZenohInboxEndpoint(session, inbox, agent, mailbox_node="node")
+        receive = getattr(endpoint, "_on_" + path)
+        calls = []
+        if path == "custody":
+            inbox.accept_custody = lambda message, *, mailbox_node: calls.append(message.message_id)
+        normal = replace(question(), sender="agent:owner:other:asker", recipient=agent, reply_device=None, summary="更新 ✅")
+        for number in range(8):
+            with pytest.raises((ValueError, DaemonRequestError)):
+                receive(SimpleNamespace(payload=encode_delivery_frame(
+                    replace(normal, **{"message_id": f"other-{number}", **other}))))
+            receive(SimpleNamespace(payload=encode_delivery_frame(replace(normal, message_id=f"m-{number}"))))
+        if path == "inbox":
+            calls = [item.message_id for item in inbox.pending_messages(agent)]
+        assert calls == [f"m-{number}" for number in range(8)]
+        endpoint.close()
+
+
+@pytest.mark.parametrize(("summary", "accepted"), [(None, True), ("更新 ✅", True), ("x" * (SUMMARY_MAX_BYTES + 1), False)],
+                         ids=["optional", "unicode", "limit"])
+def test_owner_reply_summary(summary, accepted):
+    import time
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.messaging.direct_users.owner import _check_reply
+    from mobe.kernel import reply_message_id
+
+    agent = "agent:owner:node:helper"
+    link = SimpleNamespace(route=SimpleNamespace(local={"uid": BOB[5:]}))
+    item = {"messageId": reply_message_id("original"), "original": "original", "conversation": "dc.example", "agent": agent}
+    reply = replace(
+        question(), message_id=item["messageId"], sender=agent, intent="reply", idempotency_key="reply:original",
+        payload=b'{"message":"answer","origin":{"via":"session"},"replyTo":"original"}',
+        created_at_ms=time.time_ns() // 1_000_000, summary=summary,
+    )
+    if accepted:
+        _check_reply(link, item, reply)
+    else:
+        with pytest.raises(DaemonRequestError, match="must be at most"):
+            _check_reply(link, item, reply)
+
+
+@pytest.mark.parametrize("field", ["messageId", "holder", "reason", "conversationId", "idempotencyKey"])
+def test_received_status_text(field):
+    import json
+
+    from mobe.core.domain.messaging.inbox.links.pull import STATUS_FRAME_SCHEMA, _status_frame_holder, decode_status_frame
+
+    record = {"messageId": "q", "sender": ALICE, "recipient": BOB, "state": "fetched", "holder": "device-b",
+              "reason": "ok", "recordedAtMs": 1, "conversationId": "dc.example", "idempotencyKey": "key"}
+    frame = {"schema": STATUS_FRAME_SCHEMA, "holder": "device-b", "records": [record]}
+    assert len(decode_status_frame(json.dumps(frame).encode())) == 1
+    record[field] = "a\ud83d"
+    with pytest.raises(ValueError):
+        decode_status_frame(json.dumps(frame).encode())
+    assert _status_frame_holder(json.dumps({**frame, "holder": "a\ud83d"}).encode()) is None
 
 
 def test_private_message_only_accepts_authenticated_receipt(tmp_path):

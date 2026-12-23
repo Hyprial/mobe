@@ -44,7 +44,7 @@ from typing import Any
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
 from mobe.core.domain.messaging.conversations.record.kinds import tags_for
 from mobe.core.domain.cells.interface import canonical_user_end
-from mobe.kernel import is_agent_id_segment, is_group_id_segment, parse_user_uri
+from mobe.kernel import DaemonRequestError, check_summary, is_agent_id_segment, is_group_id_segment, parse_user_uri
 
 GROUP_RECORD_FORMAT = "mobe-group-record/v1"
 ENTRY_KIND = "message"
@@ -265,17 +265,17 @@ class GroupEntry:
         return json.dumps(self.to_json(), separators=(",", ":"), sort_keys=True) + "\n"
 
     @classmethod
-    def from_line(cls, line: str) -> GroupEntry | None:
-        """The entry one line holds, or None for anything else."""
+    def from_line(cls, line: str, *, require_summary: bool = False) -> GroupEntry | None:
+        """Read a group entry, optionally requiring a summary for a new post."""
 
         try:
             document = json.loads(line)
-            return cls._from_json(_mapping(document))
+            return cls._from_json(_mapping(document), require_summary=require_summary)
         except ValueError:
             return None
 
     @classmethod
-    def _from_json(cls, document: Mapping[str, Any]) -> GroupEntry:
+    def _from_json(cls, document: Mapping[str, Any], *, require_summary: bool) -> GroupEntry:
         if document.get("format") != GROUP_RECORD_FORMAT:
             raise _Invalid("format")
         kind = document.get("kind")
@@ -331,8 +331,15 @@ class GroupEntry:
         digest = _text(document, "payloadSha256")
         if len(digest) != 64 or not set(digest) <= _HEX:
             raise _Invalid("payloadSha256")
-        fields.update(intent=intent, payload_sha256=digest,
-                      summary=_text(document, "summary", empty=True))
+        summary = _text(document, "summary", empty=True)
+        if require_summary or summary:
+            try:
+                summary = check_summary(summary, required=True) or ""
+            except DaemonRequestError as error:
+                if require_summary:
+                    raise _Invalid("summary") from error
+                summary = ""
+        fields.update(intent=intent, payload_sha256=digest, summary=summary)
         if "bodyOmitted" in document:
             if "body" in document:
                 raise _Invalid("body")
