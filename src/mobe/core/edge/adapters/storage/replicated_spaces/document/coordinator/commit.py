@@ -366,7 +366,7 @@ class StateCommit:
         if registry is None or space is None or isinstance(registry.store, BatchStore):
             return
         if registry.suspect and self._rebuild(space, registry) and doubt is not None:
-            self._compare_history(space, *doubt)
+            self._compare_history(space, registry, *doubt)
 
     @staticmethod
     def _intended(space: _Space, history: _History | None) -> list[_StagedChange]:
@@ -378,7 +378,9 @@ class StateCommit:
             for node_id in affected
         ]
 
-    def _compare_history(self, space: _Space, batch: Batch, changes: Iterable[_StagedChange]) -> None:
+    def _compare_history(
+        self, space: _Space, registry: DocRegistry, batch: Batch, changes: Iterable[_StagedChange],
+    ) -> None:
         """Stage a row for each intended change that the rebuilt space shows."""
 
         before: dict[str, str] = {}
@@ -394,11 +396,12 @@ class StateCommit:
                 self._finish(space, [node_id], change.changed, old_paths={node_id: change.old_path})
                 if current is None:
                     space.nodes.pop(node_id, None)
-                    self._registry(space.info.space_id).doc_index = None
+                    registry.doc_index = None
             if any(doc_id == "meta" for doc_id, _update in batch.appends):
                 self._notify_meta_watchers(space)
         except BaseException as exc:
             self._log_after_commit(space, "history", exc)
+            self._rebuild(space, registry)
 
     def _reinstate(self, space: _Space, nodes: Iterable[_Node]) -> None:
         """Put permanently deleted nodes back for as long as their rows are written."""
@@ -562,8 +565,13 @@ class StateCommit:
             del self._effect_context.pending[staged:]
             self._log_after_commit(space, "events", exc)
             self._require_rebuild(space, registry)
-            self._reinstate(space, [node for node in nodes if node.node_id not in space.nodes])
-            super()._finish(space, affected, changed, **options)
+            try:
+                self._reinstate(space, [node for node in nodes if node.node_id not in space.nodes])
+                super()._finish(space, affected, changed, **options)
+            except BaseException as retry_error:
+                registry.suspect = True
+                self._log_after_commit(space, "events", retry_error)
+                raise
 
     def _log_after_commit(self, space: _Space, step: str, error: BaseException) -> None:
         self._log(

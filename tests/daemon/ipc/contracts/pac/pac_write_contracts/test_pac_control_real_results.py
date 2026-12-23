@@ -1,12 +1,12 @@
 # Decision record (file header; no inline comments by repository rule):
 # - Preexisting producer-control tests invoke DaemonApplication.handle (serving
-#   dispatch -> _ipc_pac_write) and pass before implementation to confirm every
+#   dispatch -> dispatch_pac_write) and pass before implementation to confirm every
 #   fixture and real producer shape works without setup errors.
 # - Registered invocation tests run the same real direct, PacGraphAuthority, and
 #   RemoteWorkflow producers through METHOD_REGISTRY.invoke so they fail RED
 #   before B5b registration solely for missing registrations and pass once B5b
 #   registers schemas accepting every real receipt shape.
-"""Real direct, authority, and remote _ipc_pac_write results for B5b."""
+"""Real direct, authority, and remote PAC write results for B5b."""
 
 from __future__ import annotations
 

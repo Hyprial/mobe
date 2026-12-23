@@ -100,7 +100,7 @@ def test_declarations_keep_ipc_only_handler_validation_and_mutation_semantics(
 
 
 @pytest.mark.parametrize("method", PAC_CONTROL_METHODS)
-def test_open_legacy_params_are_copied_and_delegated_to_ipc_pac_write(
+def test_open_legacy_params_are_copied_and_delegated_to_dispatch_pac_write(
     method: str,
 ) -> None:
     spec = _binding(method).spec
@@ -329,7 +329,8 @@ def test_undeclared_result_is_refused_without_marker_leak(method: str) -> None:
 
 def test_legacy_pac_write_branch_retires_while_stats_and_survivors_remain() -> None:
     source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
-    assert "self._ipc_pac_write(" not in source
+    for member in ("dispatch_pac_write", "_ipc_pac_write"):
+        assert f"self.{member}(" not in source
     for method in PAC_CONTROL_METHODS:
         assert method in ipc_router._IPC_STATS_METHODS
 

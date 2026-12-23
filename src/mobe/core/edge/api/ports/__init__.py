@@ -20,6 +20,7 @@ from .node.maintenance import MaintenancePort
 from .node.mobile import MobilePort
 from .node.network import NetworkPort
 from .organization import OrgPort, OrgRequestService
+from .pac.control import PacControlPort
 from .pac.routine import RoutinePort
 from .pac.workflow import WorkflowPort
 from .service_connect import ServiceConnectPort
@@ -48,6 +49,7 @@ __all__ = [
     "NetworkPort",
     "OrgPort",
     "OrgRequestService",
+    "PacControlPort",
     "RoutinePort",
     "RoutineWorkflowPort",
     "ServiceConnectPort",

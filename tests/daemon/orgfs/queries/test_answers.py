@@ -16,6 +16,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries 
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import space as space_sync
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import SyncFailure, SyncReply
 
+from ..runtime_state.support import eventually
 from .support import BOB, EVE, KEYS, Held, Serving, background
 
 ABSENT = "11111111-1111-4111-8111-111111111111"
@@ -104,7 +105,14 @@ def test_a_block_answer_requires_the_named_space_reference(
 
     monkeypatch.setattr(serving.runtime.blobs, "get_referenced_chunk", referenced)
     monkeypatch.setattr(serving.runtime.blobs, "get_chunk", unexpected_read)
-    assert serving.chunk(space, "1" * 64, author) == answer
+
+    def settled() -> object:
+        inspected.clear()
+        code = serving.chunk(space, "1" * 64, author)
+        assert code != "busy"
+        return code
+
+    assert eventually(settled) == answer
     assert inspected == ([space, space] if answer == "unknown-blob" else [])
 
 

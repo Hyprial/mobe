@@ -702,6 +702,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/ports/node/__init__.py": ("binding", ("new-module: node-level application ports package entry (#1357, #1414)",)),
     "core/edge/api/ports/pac/__init__.py": ("binding", ("new-module: PAC application ports package entry (#1357, #1414)",)),
     "core/edge/api/ports/node/adapter.py": ("resident", ("new-module: edge.api consumer-owned AdapterPort and AdapterRemoval Protocols (#1357, #1414)",)),
+    "core/edge/api/ports/pac/control.py": ("resident", ("new-module: edge.api consumer-owned PacControlPort Protocol for PAC writes and GC preview (#1357, #1414)",)),
     "core/edge/api/ports/pac/routine.py": ("resident", ("new-module: edge.api consumer-owned RoutinePort Protocol (#1357, #1414)",)),
     "core/edge/api/ports/pac/workflow.py": ("resident", ("new-module: edge.api consumer-owned WorkflowPort Protocol (#1357, #1414)",)),
     "core/runtime/ports/agent_runtime/__init__.py": ("binding", ("new-module: agent-runtime port vocabulary package entry (#1334)",)),
