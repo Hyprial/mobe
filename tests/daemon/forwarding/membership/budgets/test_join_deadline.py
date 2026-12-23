@@ -61,6 +61,7 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
     calls = []
     app = SimpleNamespace(
         _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,

@@ -49,12 +49,14 @@ class TailnetBindPort(Protocol):
 
 
 class TailnetStatusPort(Protocol):
-    """Read-only tailnet observation and derived projections."""
+    """Observe local state. An explicit refresh fetches one bound network before reading it."""
 
     def status(
         self,
         selection: StatusSelection,
         deadline: float | None = None,
+        *,
+        refresh: bool = False,
     ) -> MembershipSnapshot: ...
 
     def candidates(

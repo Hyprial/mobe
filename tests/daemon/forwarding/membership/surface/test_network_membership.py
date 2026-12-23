@@ -12,7 +12,7 @@ from mobe.core.edge.services.forwarding.membership import (
     attach,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
-from mobe.core.edge.services.tailnet import TailnetService, bind
+from mobe.core.edge.services.tailnet import RemovalJournal, TailnetService, bind
 from mobe.core.runtime.ports import (
     Binding,
     ConfirmedDevices,
@@ -448,7 +448,8 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
 
     service = TailnetService(home=tmp_path, rpc=rpc)
     target = service.bind(Scope(local_scope_id="space-root"))
-    preview = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=False,
@@ -458,7 +459,7 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
         local_device="local",
         operator="local",
     )
-    prepared = service.prepare_revoke(
+    prepared = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -470,7 +471,7 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
     )
     assert prepared.phase == "orgfs-pending"
     calls.append("orgfs")
-    result = service.commit_revoke(
+    result = log.commit_revoke(
         target,
         prepared,
         upper_receipt="committed",
