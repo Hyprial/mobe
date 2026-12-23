@@ -1,4 +1,4 @@
-"""The review driver uses the structural gate.yml comparison and reads complete gate evidence."""
+"""The review driver checks the merge tree with the structural gate.yml comparison."""
 
 from __future__ import annotations
 
@@ -48,6 +48,12 @@ def test_a_protected_change_by_the_pr_needs_the_owner(monkeypatch, inputs):
     assert caught.value.reasons == ["pytest: protected job changed"]
 
 
+def test_even_when_merge_matches_dev_a_changed_gate_is_checked_against_its_parent(monkeypatch):
+    serve(monkeypatch, parent=PROTECTED, merge=TRUSTED)
+    with pytest.raises(actor.ProtectedGateChange, match='pytest: protected job changed'):
+        review.changed_inputs(MERGE, actor.TRUSTED_INPUTS, gate_changed=True)
+
+
 def test_a_merge_over_an_older_dev_asks_for_a_rebase(monkeypatch):
     serve(monkeypatch, parent=PROTECTED, merge=PROTECTED)
     changed = review.changed_inputs(MERGE, actor.TRUSTED_INPUTS)
@@ -93,42 +99,6 @@ def test_every_added_need_must_have_its_own_result_tested():
     new = {second: gate_text(second).replace("run: |\n", "run: |\n          set -e\n") for second in ("one", "two")}
     assert compare(old, new["two"]) == []
     assert "gate: result inputs changed" in compare(old, new["one"])
-
-
-def job(name, *steps):
-    return {"name": name, "head_sha": HEAD, "steps": [{"name": step, "conclusion": result} for step, result in steps]}
-
-
-def evidence(monkeypatch, *jobs, total=None):
-    pull = {"head": {"sha": HEAD}, "base": {"sha": PARENT}}
-    monkeypatch.setattr(review, "gate_run", lambda _: ({"id": 5}, MERGE))
-    monkeypatch.setattr(review, "changed_inputs", lambda *_: [])
-    monkeypatch.setattr(review, "api", lambda _: {"total_count": len(jobs) if total is None else total,
-                                                 "jobs": list(jobs)})
-    return pull
-
-
-GENERATED = f"{review.GENERATED_STEP} ({MERGE})"
-GUARD = f"{actor.GUARD_STEP} ({MERGE})"
-
-
-@pytest.mark.parametrize(("jobs", "total", "verified"), [
-    ([job("static", (GENERATED, "success"))], None, True),
-    ([job("static", (GENERATED, "failure"))], None, False),
-    ([job("static", (GENERATED, "success"))], 101, False),
-    ([job("static", (GENERATED, "success")), job("Static", (GENERATED, "success"))], None, False),
-    ([job("static", (GENERATED, "failure"), (GENERATED, "success"))], None, False),
-    ([job("static", (GENERATED, "success"), (GENERATED.upper(), "success"))], None, False),
-    ([job("STATIC", (GENERATED, "success"))], None, False),
-])
-def test_generated_evidence_needs_one_complete_unambiguous_answer(monkeypatch, jobs, total, verified):
-    assert review.verified_generated(evidence(monkeypatch, *jobs, total=total)) is verified
-
-
-def test_a_repeated_guard_step_fails_closed(monkeypatch):
-    pull = evidence(monkeypatch, job("pytest (1)", (GUARD, "failure"), (GUARD, "success")))
-    with pytest.raises(ValueError, match="duplicate gate step name"):
-        review.actor_gate_steps(pull)
 
 
 def with_job(body: str) -> str:

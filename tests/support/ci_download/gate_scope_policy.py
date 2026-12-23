@@ -8,8 +8,8 @@ The publish job of pypi-publish.yml may hold id-token: write to exchange an
 OpenID Connect token with PyPI in the approval-gated environment pypi
 (owner 2026-12-03, D2 in docs/design/pypi-release-stable-2026-12-03.md).
 The evaluate job of architecture-review.yml may hold statuses: write to
-publish a commit status (owner approval for #222), and actions: read to
-verify generated output checks for the exact PR head and base.
+publish commit statuses (owner approval for #222). Since #1997 it compares
+trusted gate inputs and has no grant to read Actions runs.
 The actor-turn-audit job of gate.yml may read statuses and actions to check,
 on a dev push, that the merged PR head carries the no-new-blocking-waits status
 published by an architecture-review.yml run (KP-213 CI hard gate, owner
@@ -90,7 +90,7 @@ requests is inferred from these changes being made together.
 
 What a gate run gives a pull request into another base, read from the
 workflows: (a) the architecture review starts by itself only on a
-workflow_run of a completed gate whose event is pull_request; (b) the
+workflow_run of a requested gate whose event is pull_request; (b) the
 generated-output reproduction check (architecture_review.py
 --check-generated) is a step of gate's static job, run only for
 pull_request; (c) the old-name residual gate and the module boundary gate
@@ -114,8 +114,7 @@ gets a gate run, so no architecture review starts for it. The accept comment
 does not open a way around that: it needs a failed review that is waiting
 for an explanation, and no review ran. A review started by hand with
 workflow_dispatch still runs, and it ends as incomplete when the pull
-request changes a declared generated output, because verified_generated()
-finds no gate run for its head commit. AGENTS.md and the intg-workflow and
+request touches actor code or changes an output that a required gate would reproduce. AGENTS.md and the intg-workflow and
 mobe-workflow skills are aligned with this flow by a separate documentation
 change.
 
@@ -387,11 +386,9 @@ def oidc_grant_allowed(name: str, job_name: str, job: dict[str, Any], scope: str
 
 
 def architecture_review_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
-    """Permit reading gate evidence and publishing the verdict only in the trusted evaluator."""
+    """Permit publishing review verdicts only in the trusted evaluator."""
 
-    return (name, job_name) == ("architecture-review.yml", "evaluate") and (scope, level) in (
-        ("statuses", "write"), ("actions", "read")
-    )
+    return (name, job_name, scope, level) == ("architecture-review.yml", "evaluate", "statuses", "write")
 
 
 def actor_turn_audit_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
