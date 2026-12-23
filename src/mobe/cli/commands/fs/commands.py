@@ -464,7 +464,12 @@ def fs_checkout(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Manage the read-only checkout projection."""
+    """Manage the read-only checkout projection.
+
+    The checkout only shows the space. Files you change or add in it are
+    replaced or removed by the space's content. To change content, use
+    `mobe org fs write` or `mobe org fs import`.
+    """
     _fs_run(
         "orgfs.checkout",
         {"spaceId": space_id, "enabled": enabled},
