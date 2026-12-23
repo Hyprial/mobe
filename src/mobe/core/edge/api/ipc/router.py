@@ -278,7 +278,7 @@ class _IpcDispatchMixin:
             )
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
 
-    def _ipc_ping(self, *, catalog_only: bool = False) -> Any:
+    def read_daemon_ping(self, *, catalog_only: bool = False) -> Any:
         """Report in-memory readiness while restore is still running.
 
         Pollers can run every 0.5 seconds. The projection uses resolved
@@ -632,7 +632,7 @@ class _IpcDispatchMixin:
     def autoupdate_configure(self, params: Mapping[str, Any]) -> Any:
         return self._autoupdate.settings.configure(params)
 
-    def _ipc_shutdown(self, params=None) -> Any:
+    def request_daemon_shutdown(self, params=None) -> Any:
         expected = (params or {}).get("expectedEpoch")
         if "expectedEpoch" in (params or {}):
             expected = _required_string(expected, "expectedEpoch")

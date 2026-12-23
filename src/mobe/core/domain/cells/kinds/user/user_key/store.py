@@ -11,6 +11,16 @@
 #   again; it is called only before such a decision, inside the file lock. A
 #   stale pair says nothing about the record: refuse, and leave its state.
 #   The machine comparison (#1937) does not depend on the pair being current.
+# - First key without a login (roster signing keys, design section 10):
+#   ``ensure_absent_only()`` creates a key only for a home that never had one.
+#   It opens no credential, takes only this store's lock, and leaves every
+#   existing record byte-identical, also one of another machine or account.
+#   Another machine means what ``_check_identity`` would quarantine (#1937).
+# - A busy lock and an operating system error are subclasses of ``Error`` with
+#   the same code, so only a caller that retries can tell them apart from a
+#   quarantined key. ``_read_record`` still raises the plain ``OSError``: the
+#   scan of recovery copies keeps a copy it could not read, and removes only
+#   one that it read and found invalid.
 """Fenced daemon-state signing key storage."""
 from __future__ import annotations
 
@@ -26,6 +36,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
 from mobe.kernel import (
+    FileLockBusy,
     fsync_directory,
     identity_slug,
     inspect_private_file,
@@ -43,7 +54,7 @@ from mobe.kernel import (
     write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
-from .models import AccountUnavailable, Error, Record
+from .models import AccountUnavailable, Busy, Error, Record, StorageFault
 
 
 _LOG = logging.getLogger(__name__)
@@ -144,7 +155,9 @@ class Store:
                     path, self.owner, "user-key", mode=None if index == 0 else 0o700)
         except Error:
             raise
-        except (OSError, RuntimeError, ValueError):
+        except OSError:
+            raise StorageFault from None
+        except (RuntimeError, ValueError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
 
     @staticmethod
@@ -156,7 +169,9 @@ class Store:
             if absent:
                 return
             raise Error(ipc_errors.USER_KEY_ABSENT) from None
-        except (OSError, RuntimeError, ValueError):
+        except OSError:
+            raise StorageFault from None
+        except (RuntimeError, ValueError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
 
     @contextmanager
@@ -181,7 +196,11 @@ class Store:
                 self.prepare(create=False)
             except Error:
                 raise
-            except (OSError, RuntimeError, ValueError):
+            except FileLockBusy:
+                raise Busy from None
+            except OSError:
+                raise StorageFault from None
+            except (RuntimeError, ValueError):
                 raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
             yield
         finally:
@@ -234,7 +253,9 @@ class Store:
             raise
         try:
             return self._read_record(path)
-        except (OSError, RuntimeError, ValueError):
+        except OSError:
+            raise StorageFault from None
+        except (RuntimeError, ValueError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
 
     def _same_account_device(self, record: Record) -> bool:
@@ -243,6 +264,14 @@ class Store:
     def _matches(self, record: Record) -> bool:
         return (self.identity_status == "known" and self._same_account_device(record)
                 and record.machine_fingerprint == self.fingerprint)
+
+    def _ours(self, record: Record) -> bool:
+        """What ``_check_identity`` would keep usable, decided without writing or warning."""
+        if not self._same_account_device(record):
+            return False
+        return (record.machine_fingerprint == self.fingerprint or self.identity_status == "absent" or (
+            self.identity_status == "known" and record.state in _USABLE_STATES
+            and record.machine_fingerprint == machine_fallback_fingerprint()))
 
     def _check_identity(self, record: Record, *, persist: bool = True, upgrade_fallback: bool = True) -> Record:
         if self.fingerprint is None:
@@ -361,9 +390,9 @@ class Store:
             raise Error(ipc_errors.USER_KEY_QUARANTINED)
         scan.backups = remaining
 
-    def load_for_signing(self) -> Record:
+    def load_for_signing(self, *, lock_timeout: float = 15.0) -> Record:
         """Private material is consumed by the local signer, never an IPC handler."""
-        with self.locked():
+        with self.locked(timeout=lock_timeout):
             record = self._read()
             if record.state == "quarantined":
                 raise Error(ipc_errors.USER_KEY_QUARANTINED)
@@ -508,9 +537,7 @@ class Store:
         if checked is not None:
             protected = self._archive(checked, scan=scan, existing=existing, today=today)
         if candidate is None:
-            kid, public, private = generate()
-            result = Record(self.owner, self.subject, self.device_uid, self.fingerprint,
-                            kid, public, private, datetime.now(UTC).isoformat())
+            result = self._new_record()
         else:
             result = replace(candidate, state="unbound")
         self._write(result)
@@ -528,11 +555,7 @@ class Store:
     def ensure(self, *, lock_timeout: float = 15.0,
                revoked_key_ids: frozenset[str] | None = frozenset(), existing_only: bool = False) -> dict:
         """Ensure a local key. A None revocation snapshot means it could not be read."""
-        if self.identity_status == "unreadable" or any(
-            not isinstance(v, str) or not v or len(v) > 1024
-            for v in (self.owner, self.subject, self.device_uid, self.fingerprint)
-        ):
-            raise Error(ipc_errors.USER_KEY_ABSENT)
+        self._require_identity()
         self.require_supported()
         try:
             if revoked_key_ids is None:
@@ -552,3 +575,40 @@ class Store:
             raise
         except (OSError, RuntimeError, ValueError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
+
+    def ensure_absent_only(self, *, lock_timeout: float = 15.0) -> dict:
+        """Create the first key of this home; never change or replace a record.
+
+        A record of another account or machine is reported as quarantined
+        without rewriting it. A quarantined copy without a current record
+        also means that this home had a key, so none is created. An account
+        that ``current`` no longer confirms creates nothing: ``AccountUnavailable``.
+        """
+        self._require_identity()
+        with self.locked(timeout=lock_timeout):
+            record = self._read_current()
+            if record is not None:
+                return (record if self._ours(record) else replace(record, state="quarantined")).public()
+            try:
+                with os.scandir(self.root / "quarantine") as entries:
+                    if any(entries):
+                        raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            except FileNotFoundError:
+                pass
+            if self._stale():
+                raise AccountUnavailable
+            record = self._new_record()
+            self._write(record)
+            return record.public()
+
+    def _require_identity(self) -> None:
+        if self.identity_status == "unreadable" or any(
+            not isinstance(v, str) or not v or len(v) > 1024
+            for v in (self.owner, self.subject, self.device_uid, self.fingerprint)
+        ):
+            raise Error(ipc_errors.USER_KEY_ABSENT)
+
+    def _new_record(self) -> Record:
+        kid, public, private = generate()
+        return Record(self.owner, self.subject, self.device_uid, self.fingerprint,
+                      kid, public, private, datetime.now(UTC).isoformat())

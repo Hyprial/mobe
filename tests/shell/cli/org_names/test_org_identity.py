@@ -389,6 +389,35 @@ def test_confirmation_reuses_one_resolved_org_id(
     ]
 
 
+@pytest.mark.parametrize("pending", [False, True])
+def test_org_delete_displays_pending_mailbox_close(monkeypatch, tmp_path, pending):
+    _env(monkeypatch, tmp_path)
+
+    def request(method, params=None, **kwargs):
+        if method == "org.resolve":
+            return _resolved(params["org"])
+        assert method == "org.delete"
+        result = _confirmation_receipt(method, params)
+        if params.get("confirmed") and pending:
+            result["mailboxClosePending"] = True
+        return result
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    args = ["org", "delete", "Research", "--yes"]
+    text = CliRunner().invoke(_cli_root_app, args)
+    structured = CliRunner().invoke(_cli_root_app, [*args, "--json"])
+
+    assert text.exit_code == structured.exit_code == 0
+    assert ("Mailboxes will be closed in the background." in text.stdout) is pending
+    assert ("mailboxClosePending: true" in text.stdout) is False
+    result = json.loads(structured.stdout)
+    assert result["ok"] is True
+    if pending:
+        assert result["mailboxClosePending"] is True
+    else:
+        assert "mailboxClosePending" not in result
+
+
 @pytest.mark.parametrize(
     ("argv", "method", "expected"),
     [

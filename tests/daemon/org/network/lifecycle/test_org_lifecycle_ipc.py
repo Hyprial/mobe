@@ -10,8 +10,10 @@ whose OrgFS marker is deleted while its tailnet is still open.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import threading
 import time
 
 import pytest
@@ -165,33 +167,34 @@ class _Mailboxes:
     """An issuer port holding the deleted organization's two mailboxes and another org's."""
 
     def __init__(self, space_id: str) -> None:
+        now = int(time.time() * 1000)
         self.rows = [
-            LocalMailbox(space_id, "mbx-public", 1), LocalMailbox("invite:" + space_id, "mbx-invite", 1),
-            LocalMailbox("invite:other", "mbx-other", 1),
+            LocalMailbox(space_id, "mbx-public", now), LocalMailbox("invite:" + space_id, "mbx-invite", now),
+            LocalMailbox("invite:other", "mbx-other", now),
         ]
         self.closed: list[str] = []
-        self.offline = False
+        self.scanned = threading.Event()
+        self.closing = threading.Event()
+        self.allow_close = threading.Event()
 
     def local_mailboxes(self) -> tuple[LocalMailbox, ...]:
+        self.scanned.set()
         return tuple(self.rows)
 
     def close_mailbox(self, mailbox_id: str, *, timeout: float | None = None) -> None:
-        if self.offline:
-            raise MailboxUnavailable("network-unreachable")
+        self.closing.set()
+        if not self.allow_close.wait(timeout):
+            raise MailboxUnavailable("timeout")
         self.closed.append(mailbox_id)
         self.rows = [row for row in self.rows if row.mailbox_id != mailbox_id]
 
 
-@pytest.mark.parametrize("offline", [False, True])
-def test_deleting_an_org_closes_both_mailboxes_even_with_an_active_invitation(
-    app: _OrgApp, monkeypatch: pytest.MonkeyPatch, offline: bool,
-) -> None:
-    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import mailbox_upkeep
-
+def _seed_delete_mailboxes(app, monkeypatch):
     space_id = ipc_org_create(app, create_params(ORG))["spaceId"]
     mailboxes = _Mailboxes(space_id)
-    mailboxes.offline = offline
-    ports = RequestMailboxPorts(mailbox=mailboxes, verifier=None, issuer=None)
+    ports = RequestMailboxPorts(
+        mailbox=mailboxes, verifier=None, issuer=None, account_generation=lambda: (ALICE_OWNER, ALICE_UID, "issuer", 1),
+    )
     monkeypatch.setattr(app, "_request_mailbox_ports", ports, raising=False)
     monkeypatch.setattr(app, "network_isolated", False, raising=False)
     now = int(time.time() * 1000)
@@ -201,20 +204,118 @@ def test_deleting_an_org_closes_both_mailboxes_even_with_an_active_invitation(
     )
     ticket = AccountInvitation.create(OrgAddressV2(space_id, issuer, "mbx-invite", key("pin")), now + 3_000_000)
     register_invitation(app.mobe_home, ticket, tailnet_id=space_id, now_ms=now)
+    return space_id, mailboxes
 
-    preview = ipc_org_delete(app, {"org": ORG})
-    assert mailboxes.closed == []
-    done = ipc_org_delete(app, {"org": ORG, "confirmed": True, "operationId": preview["operationId"]})
 
+def _delete_params(registry, app):
+    preview = registry.invoke(app, "org.delete", {"org": ORG})
+    assert "mailboxClosePending" not in preview
+    return {"org": ORG, "confirmed": True, "operationId": preview["operationId"]}
+
+
+def test_delete_returns_and_updates_registry_while_mailbox_close_is_held(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import releasing
+    from mobe.core.domain.cells.kinds.org.network.request.worker import start_org_request_mailbox_worker_for_app
+
+    space_id, mailboxes = _seed_delete_mailboxes(app, monkeypatch)
+    released = threading.Event()
+    registry_receipts = []
+
+    def registry_changed(_app, action, result):
+        if action == "delete" and result["phase"] == "complete":
+            registry_receipts.append(tuple(releasing(app.mobe_home, box) for box in ("mbx-public", "mbx-invite")))
+
+    def log(level, area, event, **fields):
+        if event == "org.mailbox.released" and len(mailboxes.closed) == 2:
+            released.set()
+
+    monkeypatch.setattr(ipc, "org_registry_changed", registry_changed)
+    monkeypatch.setattr(app, "_log", log)
+    registry = _build_registry()
+    params = _delete_params(registry, app)
+    worker = start_org_request_mailbox_worker_for_app(app, poll_interval_seconds=60)
+    assert worker is not None
+    try:
+        assert mailboxes.scanned.wait(2)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                future = pool.submit(registry.invoke, app, "org.delete", params)
+                done = future.result(timeout=2)
+                assert done["phase"] == "complete"
+                assert done["mailboxClosePending"] is True
+                assert registry_receipts == [(True, True)]
+                assert mailboxes.closing.wait(2)
+                assert mailboxes.closed == []
+            finally:
+                mailboxes.allow_close.set()
+        assert released.wait(2)
+        assert sorted(mailboxes.closed) == ["mbx-invite", "mbx-public"]
+        assert read_private_mailbox(app.mobe_home, space_id)["state"] == "closed"
+        assert invitation_box(app.mobe_home, space_id) is None
+        repeated = registry.invoke(app, "org.delete", params)
+        assert repeated == {key: value for key, value in done.items() if key != "mailboxClosePending"}
+    finally:
+        mailboxes.allow_close.set()
+        worker.stop()
+
+
+def test_marker_write_failure_keeps_delete_resumable_on_the_wire(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.lifecycle.deletion import deletion_journal_path
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+    from mobe.core.domain.cells.kinds.org.network.request.store import MailboxStoreError
+
+    space_id, mailboxes = _seed_delete_mailboxes(app, monkeypatch)
+    monkeypatch.setattr(app, "network_isolated", True)
+    registry = _build_registry()
+    params = _delete_params(registry, app)
+    write = upkeep._write_json
+
+    def unavailable(path, payload):
+        if payload["mailboxId"] == "mbx-invite":
+            raise MailboxStoreError("private mailbox record write failed")
+        write(path, payload)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(upkeep, "_write_json", unavailable)
+        with pytest.raises(DaemonRequestError, match=r"(?i)delet.*not finished.*retry") as failed:
+            registry.invoke(app, "org.delete", params)
+    assert failed.value.code == "ORG_NETWORK_ERROR"
+    journal = json.loads(deletion_journal_path(app.mobe_home, ORG).read_text())
+    assert journal["phase"] == "cleanup-pending"
+    assert upkeep.releasing(app.mobe_home, "mbx-public")
+    assert not upkeep.releasing(app.mobe_home, "mbx-invite")
+
+    done = registry.invoke(app, "org.delete", params)
     assert done["phase"] == "complete"
-    if offline:
-        assert mailboxes.closed == []
-        mailboxes.offline = False
-        monkeypatch.setattr(mailboxes, "rows", mailboxes.rows[:2])
-        mailbox_upkeep(app.mobe_home, ports, lambda *_a, **_k: None)()
-    assert sorted(mailboxes.closed) == ["mbx-invite", "mbx-public"]
-    assert read_private_mailbox(app.mobe_home, space_id)["state"] == "closed"
-    assert invitation_box(app.mobe_home, space_id) is None
+    assert done["operationId"] == params["operationId"]
+    assert done["mailboxClosePending"] is True
+    assert not mailboxes.closing.is_set()
+    rows, unreadable = upkeep._markers(app.mobe_home)
+    assert rows == {"mbx-invite": space_id, "mbx-public": space_id}
+    assert unreadable == set()
+
+
+def test_repeated_delete_reports_its_unreadable_marker_but_not_another_orgs(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+
+    _seed_delete_mailboxes(app, monkeypatch)
+    monkeypatch.setattr(app, "network_isolated", True)
+    registry = _build_registry()
+    params = _delete_params(registry, app)
+    done = registry.invoke(app, "org.delete", params)
+    assert done["mailboxClosePending"] is True
+
+    for mailbox_id in ("mbx-public", "mbx-invite"):
+        upkeep._marker_path(app.mobe_home, mailbox_id).write_text("{broken", encoding="utf-8")
+        assert registry.invoke(app, "org.delete", params) == done
+
+    for mailbox_id in ("mbx-public", "mbx-invite"):
+        upkeep._marker_path(app.mobe_home, mailbox_id).unlink()
+    upkeep._marker_path(app.mobe_home, "mbx-other").write_text("{broken", encoding="utf-8")
+    assert registry.invoke(app, "org.delete", params) == {
+        key: value for key, value in done.items() if key != "mailboxClosePending"
+    }
 
 
 def test_repair_of_an_incomplete_legacy_org_creates_no_org_cell(app: _OrgApp) -> None:

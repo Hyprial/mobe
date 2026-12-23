@@ -271,6 +271,17 @@ The aggregate view also carries `unavailableOrgs` and `dataProblems`:
   `unknown-state` and is `partial`; explicit `creating`/`partial` fail closed;
   explicit `deleted` keeps the dev behaviour.
 
+## Organization deletion
+
+A confirmed `org.delete` persists close markers for the organization's open
+public and invitation mailboxes before recording `phase: "complete"` and
+removing the registry entry. The mailbox worker closes the marked mailboxes in
+later poll rounds and resumes pending closes after daemon restart. The result
+includes `mailboxClosePending: true` while a close is pending. If a marker
+cannot be written, the request returns `ORG_NETWORK_ERROR` and repeating the
+same confirmation resumes deletion. Repeating a completed confirmation returns
+the same deletion receipt with the current mailbox cleanup status.
+
 ## Leave requests
 
 A member leaving an org (`org.leave`, CLI `mobe org leave`) runs in

@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from datetime import datetime, timezone
 
 from . import check_consistency, phase3, priority_approval, sync
 from .phase3_cloud import PhaseCloud
@@ -16,6 +17,7 @@ def run(mode, environ):
         environ.get("SYNC_ENABLED") != "true" or environ.get("GITHUB_REF") != "refs/heads/dev"
     ):
         raise sync.Failure(FailureCode.FEEDBACK_WRITES_DISABLED)
+    started_at = datetime.now(timezone.utc)
     cloud = sync.Cloud(check=mode != "sync")
     api = PhaseCloud(cloud)
     if mode == "review":
@@ -24,7 +26,7 @@ def run(mode, environ):
     check = mode == "check"
     sync.main(cloud, check=check, phase3=True)
     phase3.reconcile(api, check=check, allow_creates=environ.get("PHASE3_PUBLIC_CREATES") == "true")
-    check_consistency.audit(cloud, api, gate=not check)
+    check_consistency.audit(cloud, api, gate=not check, started_at=started_at)
 
 
 def main(argv=None):
