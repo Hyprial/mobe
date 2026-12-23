@@ -15,6 +15,10 @@ loop is driven by an injected bind that returns a scripted port sequence. The
 end-to-end cases run ``serve`` in this process with real sockets: the injected
 bind binds the first real listener on an explicit bad port, which needs no
 privilege, and then lets the kernel choose.
+
+The listener also turns off Nagle's algorithm, and accepted connections inherit
+that. asyncio does it only for a socket whose ``proto`` is ``IPPROTO_TCP``, which
+these are not; without it Linux held each response for about 40 ms.
 """
 
 from __future__ import annotations
@@ -128,6 +132,27 @@ def test_a_listener_held_before_a_failed_bind_is_released() -> None:
     with pytest.raises(OSError):
         host._bind_listener("127.0.0.1", 0, bind=bind)
     assert closed == [6667]
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "::1"])
+def test_an_accepted_connection_sends_small_writes_at_once(address: str) -> None:
+    async def accepted_nodelay() -> int:
+        seen: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+        def accepted(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            connection = writer.get_extra_info("socket")
+            seen.set_result(connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+            writer.close()
+
+        listener = host._listen(address, 0)
+        async with await asyncio.start_server(accepted, sock=listener):
+            _reader, writer = await asyncio.open_connection(address, listener.getsockname()[1])
+            try:
+                return await asyncio.wait_for(seen, 10)
+            finally:
+                writer.close()
+
+    assert asyncio.run(accepted_nodelay()) != 0
 
 
 def _contract_mock_values(name: str) -> list[int]:

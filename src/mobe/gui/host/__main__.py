@@ -91,6 +91,9 @@
 #   pins the two tables to each other.  The bind is a module attribute so tests
 #   can script the port sequence; the development host's range never yields a
 #   bad port.
+# - The listener sets TCP_NODELAY and accepted connections inherit it.  asyncio
+#   sets it only on a socket whose proto is TCP, which accepted ones here are
+#   not.  Without it Linux delayed every response by about 40 ms.
 """Entry point: ``python -m mobe.gui.host serve``."""
 
 from __future__ import annotations
@@ -170,6 +173,7 @@ def _listen(host: str, port: int) -> socket.socket:
     try:
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
         listener.setsockopt(socket.SOL_SOCKET, exclusive if exclusive is not None else socket.SO_REUSEADDR, 1)
+        listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         listener.bind(("127.0.0.1" if host == "localhost" else host, port))
         listener.listen(BIND_BACKLOG)
     except OSError:
