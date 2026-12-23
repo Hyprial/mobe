@@ -11,8 +11,6 @@ Decision record (owner Allen, 2026-12-03, docs/design/product-rename-mobe-2026-1
 - Out-of-table categories (owner 2026-12-03, "按建议"): the native shell bundle id
   keeps the ``com.hyprial.`` company segment, historical launchd labels and
   local filesystem paths are protected, display names and artifacts become mobe.
-- The download worker and its R2 bucket are deployed company infrastructure and
-  keep their names (t1rd for the owner, 2026-12-03); only the directory moves.
 - The Casdoor integration is retired in the same pull request (owner 2026-12-03,
   "改名 PR 里一并退役"); that is a separate, reviewed deletion after the rename.
 - A standalone capitalised ``Hyprial`` cannot be classified by rule alone (design
@@ -34,9 +32,6 @@ Decision record (owner Allen, 2026-12-03, docs/design/product-rename-mobe-2026-1
   never published, and the uninstall instruction would have removed nothing.
   Only the scoped name is protected: the private packages of the current
   product (``@hyprial/gui-app``) are renamed like everything else.
-- t1rd for the owner, 2026-12-03: the download worker name ``hyprial-dl`` and its
-  bucket ``hyprial-releases`` are deployed company infrastructure and keep their
-  names in ``edge/mobe-dl/wrangler.toml``; only the directory moves.
 - t1rd for the owner, 2026-12-03: the OIDC issuer moved to ``auth.hyprial.ai``.
   The host is a company domain (R3), so this is a pre-rule before masking, and
   only inside the files where the host is an issuer or one of its endpoints.
@@ -147,12 +142,6 @@ _PROTECTED: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 FILE_PROTECTED: dict[str, tuple[str, re.Pattern[str]]] = {
-    "edge/mobe-dl/wrangler.toml": (
-        "deployed_infrastructure",
-        re.compile(
-            r'(?m)^(name\s*=\s*"hyprial-dl"|bucket_name\s*=\s*"hyprial-releases")$'
-        ),
-    ),
     "GLOSSARY.md": ("glossary_company_entry", re.compile(r"(?m)^\| Hyprial \|.*$")),
     "tests/shell/cli/org/test_cli_org.py": (
         "organisation_name",

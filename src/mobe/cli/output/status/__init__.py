@@ -108,11 +108,14 @@ def render_agent_row(data: Mapping[str, Any]) -> str:
 
 
 _RESET_ITEMS = {
-    "harness": "harness 与成员", "modelBindings": "模型绑定", "launchSpecs": "启动配置",
+    "customDeny": "自定义工具权限规则（禁止）", "customAllow": "自定义工具权限规则（允许）",
+    "harness": "harness", "modelBindings": "模型绑定", "launchSpecs": "启动配置",
     "harnessArgs": "启动参数", "cwd": "工作目录（回到默认）", "preferredHarness": "默认 harness",
     "provider": "provider", "model": "模型", "lastHarness": "上次使用的 harness",
+    "lastSessionId": "上次的会话", "runtimeCapabilities": "上次启动的运行信息",
     "address": "地址", "displayName": "名字", "avatar": "头像", "memory": "记忆",
-    "conversations": "对话历史", "groups": "群成员身份", "main": "主 Agent 标记",
+    "conversations": "对话历史", "groups": "群成员身份", "adapters": "平台接入",
+    "main": "主 Agent 标记",
 }
 
 
@@ -122,12 +125,40 @@ def _reset_items(values: object) -> str:
     return "、".join(_RESET_ITEMS.get(str(value), str(value)) for value in values)
 
 
+def _reset_rules_note(items: object, main: bool) -> str | None:
+    """What happens to custom tool rules; the main Agent has no default deny rules (#1652)."""
+    custom = set(map(str, items)) & {"customDeny", "customAllow"} if isinstance(items, list) else set()
+    if not custom:
+        return None
+    if not main:
+        return "重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。"
+    if "customDeny" in custom:
+        return "重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。"
+    return "重新选 harness 后，自定义规则需要重新设置。"
+
+
+def _reset_removed(data: Mapping[str, Any], items: object, verb: str) -> list[str]:
+    lines = []
+    members = data.get("removedMembers")
+    if isinstance(members, list) and members:
+        lines.append(f"  {verb}附加 harness 成员：{'、'.join(map(str, members))}")
+    note = _reset_rules_note(items, data.get("main") is True)
+    if note is not None:
+        lines.append(f"  注意：{note}")
+    return lines
+
+
+def _reset_name(data: Mapping[str, Any]) -> str:
+    return str(data.get("displayName") or data.get("agent") or "-")
+
+
 def render_reset_preview(preview: Mapping[str, Any]) -> str:
     """What ``agent.reset.preview`` says a reset clears and keeps, for the stderr prompt."""
-    lines = [f"重置 {preview.get('agent') or '-'}" + ("（主 Agent）" if preview.get("main") is True else "")]
+    lines = [f"重置 {_reset_name(preview)}" + ("（主 Agent）" if preview.get("main") is True else "")]
     if preview.get("running") is True:
         lines.append("  先停止：它正在运行")
     lines.append(f"  清除：{_reset_items(preview.get('clears'))}")
+    lines.extend(_reset_removed(preview, preview.get("clears"), "移除"))
     lines.append(f"  保留：{_reset_items(preview.get('keeps'))}")
     lines.append("  之后需要重新选择 harness。")
     return "\n".join(lines)
@@ -137,8 +168,9 @@ def render_agent_reset(data: Mapping[str, Any]) -> str:
     """The ``agent.reset`` answer: what was stopped, cleared and kept."""
     stopped = data.get("stopped")
     return "\n".join((
-        f"已重置 {data.get('agent') or '-'}，现在没有 harness",
+        f"已重置 {_reset_name(data)}，现在没有 harness",
         f"  已停止：{', '.join(map(str, stopped)) if isinstance(stopped, list) and stopped else '-'}",
         f"  已清除：{_reset_items(data.get('cleared'))}",
+        *_reset_removed(data, data.get("cleared"), "已移除"),
         f"  已保留：{_reset_items(data.get('kept'))}",
     ))
