@@ -118,7 +118,7 @@ if TYPE_CHECKING:
         AdapterPort, AgentPort, ConversationsPort, DaemonPort, DaemonProxyPort,
         DaemonServiceReadinessPort, FeedPort,
         IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort,
-        RoutinePort, ServiceConnectPort, WorkflowPort,
+        PacControlPort, RoutinePort, ServiceConnectPort, WorkflowPort,
     )
 
     _check_adapter_port: AdapterPort = cast("DaemonApplication", None)
@@ -135,6 +135,7 @@ if TYPE_CHECKING:
     _check_mobile_port: MobilePort = cast("DaemonApplication", None)
     _check_network_port: NetworkPort = cast("DaemonApplication", None)
     _check_org_port: OrgPort = cast("DaemonApplication", None)
+    _check_pac_control_port: PacControlPort = cast("DaemonApplication", None)
     _check_routine_port: RoutinePort = cast("DaemonApplication", None)
     _check_service_connect_port: ServiceConnectPort = cast("DaemonApplication", None)
     _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)
