@@ -37,6 +37,7 @@ def test_destroy_clears_the_row_when_the_home_is_already_gone(make_app) -> None:
     assert result["ok"] is True
     assert result["destroyed"] is True
     assert result["workspace"]["exists"] is False
+    assert result["workspace"]["deleted"] is True
     assert result["workspace"]["absent"] is True
     assert app.agents.get("wk") is None
 
