@@ -32,6 +32,14 @@ def pull(number, body, state="open", merged_at=None, association: str | None = "
             "draft": True, "html_url": f"https://github.com/{s.PUBLIC_REPO}/pull/{number}"}
 
 
+def in_repo(pr, kind="User"):
+    return {**pr, "same_repository": True, "author_type": kind}
+
+
+def from_fork(pr):
+    return {**pr, "same_repository": False, "author_type": "User"}
+
+
 def feedback(one, **pm):
     return {s.NUM: one["id"], s.URL: one["html_url"], s.ITEM: "itemA",
             s.KEY: "GH-" + str(one["number"]), s.STATUS: ["已加入看板"], **pm}
@@ -107,6 +115,98 @@ class PureFacts(unittest.TestCase):
                 else:
                     api.write_project.assert_not_called()
                     api.write_progress.assert_not_called()
+
+    def test_same_repository_branch_makes_an_issue_line_trusted_for_unlisted_authors(self):
+        for association in ("CONTRIBUTOR", "NONE", "FIRST_TIME_CONTRIBUTOR", None):
+            with self.subTest(association=association):
+                api = sample_cloud()
+                api.feedback_records.return_value = []
+                api.pulls.return_value = [in_repo(pull(25, "Issue: #10", association=association))]
+                p.reconcile(api)
+                api.write_project.assert_called_once_with([("itemA", p.STATUS, "In progress")],
+                                                          api.project_fields.return_value)
+                _, created, _ = api.write_progress.call_args.args
+                self.assertEqual(created[0][p.DEV_STATUS], p.DEV["In progress"])
+
+    def test_fork_missing_repository_and_bot_authors_stay_untrusted(self):
+        stranger = pull(25, "Issue: #10", association="CONTRIBUTOR")
+        for label, pr in (("fork", from_fork(stranger)),
+                          ("head repository unknown", {**stranger, "same_repository": None}),
+                          ("missing same_repository field", stranger),
+                          ("bot on a same-repository branch", in_repo(stranger, "Bot")),
+                          ("unknown author type", in_repo(stranger, "Organization")),
+                          ("missing author type", {**stranger, "same_repository": True})):
+            with self.subTest(label=label):
+                api = sample_cloud()
+                api.feedback_records.return_value = []
+                api.pulls.return_value = [dict(pr, body="No issue selected yet")]
+                p.reconcile(api)
+                _, rows, _ = api.write_progress.call_args.args
+                api.progress_records.return_value = [("recProgress", rows[0])]
+                api.write_project.reset_mock()
+                api.write_progress.reset_mock()
+                api.pulls.return_value = [pr]
+                p.reconcile(api)
+                api.write_project.assert_not_called()
+                api.write_progress.assert_not_called()
+
+    def test_untrusted_reason_distinguishes_fork_unknown_source_and_unknown_author(self):
+        stranger = pull(25, "Issue: #10", association="CONTRIBUTOR")
+        self.assertIsNone(p.untrusted_reason(in_repo(stranger)))
+        self.assertEqual(p.untrusted_reason(from_fork(stranger)), "fork")
+        self.assertEqual(p.untrusted_reason({**stranger, "same_repository": None}), "head-repository-unknown")
+        self.assertEqual(p.untrusted_reason(stranger), "head-repository-unknown")
+        self.assertEqual(p.untrusted_reason(in_repo(stranger, "Bot")), "bot-author")
+        self.assertEqual(p.untrusted_reason(in_repo(stranger, "Organization")), "author-type-unknown")
+        self.assertEqual(p.untrusted_reason({**stranger, "same_repository": True}), "author-type-unknown")
+        self.assertEqual(p.untrusted_reason({**stranger, "same_repository": True, "author_type": None}),
+                         "author-type-unknown")
+        self.assertIsNone(p.untrusted_reason(from_fork({**stranger, "author_association": "MEMBER"})))
+
+    def test_listed_associations_remain_trusted_without_a_same_repository_branch(self):
+        for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+            with self.subTest(association=association):
+                for pr in (pull(25, "Issue: #10", association=association),
+                           from_fork(pull(25, "Issue: #10", association=association))):
+                    api = sample_cloud()
+                    api.feedback_records.return_value = []
+                    api.pulls.return_value = [pr]
+                    p.reconcile(api)
+                    api.write_project.assert_called_once_with([("itemA", p.STATUS, "In progress")],
+                                                              api.project_fields.return_value)
+
+    def test_ignored_issue_line_on_an_open_pull_is_reported_before_a_downgrade(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = [from_fork(pull(25, "Issue: #10", association="CONTRIBUTOR")),
+                                       {**pull(26, "Issue: #10", association="NONE"), "same_repository": None}]
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "In progress"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            p.reconcile(api)
+        self.assertIn(("itemA", p.STATUS, "Todo"), api.write_project.call_args.args[0])
+        reported = [line for line in output.getvalue().splitlines() if line.startswith("Untrusted Issue lines:")]
+        self.assertEqual(len(reported), 1, output.getvalue())
+        self.assertRegex(reported[0], r"^Untrusted Issue lines: issue=10 25:fork 26:head-repository-unknown$")
+        self.assertNotIn("#10", reported[0])
+
+    def test_each_downgrade_warning_names_its_own_issue(self):
+        api = sample_cloud()
+        first = api.issues.return_value[0]
+        second = issue(11)
+        api.issues.return_value = [first, second]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = [from_fork(pull(25, "Issue: #10\nIssue: #11", association="CONTRIBUTOR"))]
+        for one in (first, second):
+            api.project_items.return_value[one["html_url"]] = {"id": f"item{one['number']}",
+                                                              "values": {p.STATUS: "In progress"}}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            p.reconcile(api)
+        reported = [line for line in output.getvalue().splitlines() if line.startswith("Untrusted Issue lines:")]
+        self.assertEqual(reported, ["Untrusted Issue lines: issue=10 25:fork",
+                                    "Untrusted Issue lines: issue=11 25:fork"], output.getvalue())
 
     def test_merged_design_does_not_complete_even_an_auto_closed_issue(self):
         merged = pull(25, "Issue: #10", "closed", "2026-01-01T00:00:00Z")

@@ -363,6 +363,26 @@ class PhaseCloud:
             raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
         return issue["state"] == "closed"
 
+    def _same_repository(self, pr):
+        head = pr.get("head")
+        if not isinstance(head, dict):
+            return None
+        repo = head.get("repo")
+        if not isinstance(repo, dict):
+            return None
+        name = repo.get("full_name")
+        if not isinstance(name, str) or "/" not in name:
+            return None
+        return name == s.PUBLIC_REPO
+
+    @staticmethod
+    def _author_type(pr):
+        user = pr.get("user")
+        if not isinstance(user, dict):
+            return None
+        kind = user.get("type")
+        return kind if isinstance(kind, str) else None
+
     def pulls(self):
         out, seen = [], set()
         for page in range(1, 101):
@@ -380,6 +400,8 @@ class PhaseCloud:
                 if ("merged_at" not in pr or
                         pr.get("html_url") != "https://github.com/" + s.PUBLIC_REPO + "/pull/" + str(number)):
                     raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID, f"Unexpected GitHub listing entry for PR #{number}")
+                pr["same_repository"] = self._same_repository(pr)
+                pr["author_type"] = self._author_type(pr)
                 seen.add(number)
                 out.append(pr)
             if len(batch) < 100:
@@ -393,7 +415,8 @@ class PhaseCloud:
         query = """query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){
             pullRequests(first:100,after:$cursor,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){
               totalCount pageInfo{hasNextPage endCursor}
-              nodes{id number body state mergedAt createdAt updatedAt authorAssociation isDraft url title headRefName}
+              nodes{id number body state mergedAt createdAt updatedAt authorAssociation isDraft isCrossRepository url title headRefName
+                author{__typename}}
             }
         }}"""
         out, seen, cursors = [], set(), set()
@@ -416,17 +439,22 @@ class PhaseCloud:
                         or not isinstance(node.get("headRefName"), str)
                         or not isinstance(node.get("createdAt"), str) or not isinstance(node.get("updatedAt"), str)
                         or not isinstance(node.get("authorAssociation"), str) or type(node.get("isDraft")) is not bool
-                        or (node.get("body") is not None and not isinstance(node.get("body"), str))):
+                        or (node.get("body") is not None and not isinstance(node.get("body"), str))
+                        or type(node.get("isCrossRepository")) is not bool):
                     raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
                 number = node["number"]
                 if number in seen:
                     raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
                 seen.add(number)
+                author = node.get("author")
+                kind = author.get("__typename") if isinstance(author, dict) else None
                 out.append({
                     "number": number, "node_id": node["id"], "body": node["body"], "state": "open",
                     "merged_at": None, "created_at": node["createdAt"], "updated_at": node["updatedAt"],
                     "author_association": node["authorAssociation"], "draft": node["isDraft"],
                     "html_url": node["url"], "title": node["title"], "head": {"ref": node["headRefName"]},
+                    "same_repository": not node["isCrossRepository"],
+                    "author_type": kind if isinstance(kind, str) else None,
                 })
             info = page.get("pageInfo")
             if not isinstance(info, dict) or type(info.get("hasNextPage")) is not bool:

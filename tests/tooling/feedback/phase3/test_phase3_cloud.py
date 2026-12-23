@@ -32,7 +32,8 @@ class CloudTests(unittest.TestCase):
         node = {"number": 25, "id": "PR_25", "body": "Issue: #10", "state": "OPEN",
                 "mergedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
                 "authorAssociation": "MEMBER", "isDraft": True, "url": f"https://github.com/{s.PUBLIC_REPO}/pull/25",
-                "title": "Implementation", "headRefName": "implementation"}
+                "title": "Implementation", "headRefName": "implementation",
+                "isCrossRepository": False, "author": {"__typename": "User"}}
         self.raw.gql.return_value = {"repository": {"pullRequests": {
             "totalCount": 1, "nodes": [node], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
         pulls = self.api.open_pulls()
@@ -40,10 +41,81 @@ class CloudTests(unittest.TestCase):
                                  "merged_at": None, "created_at": "2026-01-01T00:00:00Z",
                                  "updated_at": "2026-01-01T00:00:00Z", "author_association": "MEMBER",
                                  "draft": True, "html_url": node["url"], "title": "Implementation",
-                                 "head": {"ref": "implementation"}}])
+                                 "head": {"ref": "implementation"}, "same_repository": True, "author_type": "User"}])
         query = self.raw.gql.call_args.args[0]
         self.assertIn("states:OPEN", query)
         self.assertEqual(self.raw.gql.call_args.kwargs["owner"], s.OWNER)
+
+    def test_cross_repository_and_bot_open_pulls_are_marked_for_trust_decisions(self):
+        node = {"number": 25, "id": "PR_25", "body": "Issue: #10", "state": "OPEN",
+                "mergedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+                "authorAssociation": "CONTRIBUTOR", "isDraft": False, "url": f"https://github.com/{s.PUBLIC_REPO}/pull/25",
+                "title": "Implementation", "headRefName": "implementation",
+                "isCrossRepository": True, "author": {"__typename": "Bot"}}
+        self.raw.gql.return_value = {"repository": {"pullRequests": {
+            "totalCount": 1, "nodes": [node], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+        pull, = self.api.open_pulls()
+        self.assertEqual(pull["same_repository"], False)
+        self.assertEqual(pull["author_type"], "Bot")
+        self.assertEqual(p.trusted_issue_refs(pull), set())
+        self.assertEqual(p.untrusted_reason(pull), "fork")
+
+    def test_null_graphql_author_does_not_gain_same_repository_trust(self):
+        node = {"number": 25, "id": "PR_25", "body": "Issue: #10", "state": "OPEN",
+                "mergedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+                "authorAssociation": "CONTRIBUTOR", "isDraft": False,
+                "url": f"https://github.com/{s.PUBLIC_REPO}/pull/25",
+                "title": "Implementation", "headRefName": "implementation",
+                "isCrossRepository": False, "author": None}
+        self.raw.gql.return_value = {"repository": {"pullRequests": {
+            "totalCount": 1, "nodes": [node], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+        pull, = self.api.open_pulls()
+        self.assertIs(pull["same_repository"], True)
+        self.assertIsNone(pull["author_type"])
+        self.assertEqual(p.untrusted_reason(pull), "author-type-unknown")
+        self.assertEqual(p.trusted_issue_refs(pull), set())
+
+    def test_missing_cross_repository_flag_is_rejected_before_any_trust_decision(self):
+        node = {"number": 25, "id": "PR_25", "body": "Issue: #10", "state": "OPEN",
+                "mergedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+                "authorAssociation": "CONTRIBUTOR", "isDraft": False, "url": f"https://github.com/{s.PUBLIC_REPO}/pull/25",
+                "title": "Implementation", "headRefName": "implementation", "author": None}
+        self.raw.gql.return_value = {"repository": {"pullRequests": {
+            "totalCount": 1, "nodes": [node], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+        with self.assertRaises(s.Failure) as caught:
+            self.api.open_pulls()
+        self.assertEqual(caught.exception.public_code, s.FailureCode.GITHUB_PR_LIST_INVALID)
+
+    def test_rest_head_repository_and_author_type_drive_trust_without_extra_requests(self):
+        base = self.merged(1, merged_at=None, state="open", author_association="CONTRIBUTOR")
+        same_repo = {"ref": "x", "repo": {"full_name": s.PUBLIC_REPO}}
+        for label, head, user, reason in (
+            ("same repository branch", same_repo, {"type": "User"}, None),
+            ("fork branch", {"ref": "x", "repo": {"full_name": "someone/fork"}}, {"type": "User"}, "fork"),
+            ("head repository deleted", {"ref": "x", "repo": None}, {"type": "User"}, "head-repository-unknown"),
+            ("head repository name missing", {"ref": "x", "repo": {}}, {"type": "User"},
+             "head-repository-unknown"),
+            ("bot on a same repository branch", same_repo, {"type": "Bot"}, "bot-author"),
+            ("null author on a same repository branch", same_repo, None, "author-type-unknown"),
+        ):
+            with self.subTest(label=label):
+                pr = {**base, "head": head, "user": user}
+                with patch.object(s, "request", return_value=[pr]):
+                    listed, = self.api.pulls()
+                self.assertEqual(p.untrusted_reason(listed), reason)
+                self.assertEqual(bool(p.trusted_issue_refs(listed)), reason is None)
+        self.raw.gql.assert_not_called()
+
+    def test_missing_rest_head_only_makes_that_pull_untrusted(self):
+        pr = self.merged(1, merged_at=None, state="open", author_association="CONTRIBUTOR",
+                         user={"type": "User"})
+        del pr["head"]
+        with patch.object(s, "request", return_value=[pr]):
+            listed, = self.api.pulls()
+        self.assertIsNone(listed["same_repository"])
+        self.assertEqual(p.untrusted_reason(listed), "head-repository-unknown")
+        self.assertEqual(p.trusted_issue_refs(listed), set())
+        self.raw.gql.assert_not_called()
 
     def test_open_pull_graphql_incomplete_page_fails(self):
         self.raw.gql.return_value = {"repository": {"pullRequests": {
