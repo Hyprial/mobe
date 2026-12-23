@@ -490,6 +490,86 @@ def test_mailbox_only_rounds_keep_the_registry_check_on_its_poll_interval(home, 
     assert registry_checks == [0.0, 5.0]
 
 
+@pytest.mark.parametrize("reclaim", [False, True])
+def test_a_damaged_marker_is_recovered_from_a_held_mailbox(home, reclaim):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+
+    mailbox = home.invite(1)
+    _mark_for_deletion(home, 1)
+    marker = upkeep._marker_path(home.home, mailbox)
+    marker.write_text("{broken", encoding="utf-8")
+
+    if reclaim:
+        assert upkeep.reclaim_one(home.home, home.ports, home.service._log, home.issuer.now)
+    else:
+        home.restart_and_sweep()
+    assert home.issuer.closes == [mailbox]
+    assert not marker.exists()
+    assert invitation_box(home.home, space(1)) is None
+
+
+def test_an_unmatched_damaged_marker_is_retained_and_warns_at_most_hourly(home, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+
+    mailbox = home.invite(1)
+    _mark_for_deletion(home, 1)
+    marker = upkeep._marker_path(home.home, mailbox)
+    marker.write_text("{broken", encoding="utf-8")
+    other = home.invite(2)
+    home.issuer.records.pop(mailbox)
+    monkeypatch.setattr(upkeep, "_unmatched_warning_due", 0.0, raising=False)
+    now = 0.0
+    sweep = upkeep.mailbox_upkeep(home.home, home.ports, home.service._log, clock=lambda: now)
+    sweep()
+    assert home.logs == [("warn", "org.mailbox.release_failed", {"phase": "local-state", "reason": "marker-unmatched"})]
+    assert sweep() == 5.0
+    now = 5.0
+    assert sweep() == 10.0
+    assert len(home.logs) == 1
+    sweep = upkeep.mailbox_upkeep(home.home, home.ports, home.service._log, clock=lambda: now)
+    assert sweep() == 5.0
+    assert len(home.logs) == 1
+    now = 3600.0
+    assert sweep() > 0
+    assert marker.exists()
+    assert home.issuer.closes == []
+    assert other in home.issuer.open
+    assert len(home.logs) == 2 and home.logs[0] == home.logs[1]
+
+
+def test_a_temporary_marker_read_error_retries_before_the_hourly_scan(home, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+    from mobe.core.domain.cells.kinds.org.network.request.store import MailboxStoreError
+
+    mailbox = home.invite(1)
+    _mark_for_deletion(home, 1)
+    marker = upkeep._marker_path(home.home, mailbox)
+    reads = []
+    now = 0.0
+    read = upkeep._read_json
+
+    def temporary_error(path):
+        if path == marker:
+            reads.append(now)
+            if now == 0.0:
+                raise MailboxStoreError("private mailbox record unreadable")
+        return read(path)
+
+    monkeypatch.setattr(upkeep, "_read_json", temporary_error)
+    monkeypatch.setattr(upkeep, "_unmatched_warning_due", 0.0, raising=False)
+    monkeypatch.setattr(home.issuer, "local_mailboxes", lambda: ())
+    sweep = upkeep.mailbox_upkeep(home.home, home.ports, home.service._log, clock=lambda: now)
+    assert sweep() == 5.0
+    now = 1.0
+    assert sweep() == 4.0
+    assert reads == [0.0]
+    now = 5.0
+    sweep()
+    assert reads == [0.0, 5.0]
+    assert home.issuer.closes == [mailbox]
+    assert not marker.exists()
+
+
 def test_a_four_second_close_finishes_on_first_attempt_and_polls_between_closes(home, monkeypatch):
     from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import _markers
 
@@ -509,7 +589,7 @@ def test_a_four_second_close_finishes_on_first_attempt_and_polls_between_closes(
         return close(box, timeout=timeout)
 
     def log(level, area, event, **fields):
-        if event == "org.mailbox.released" and not _markers(home.home):
+        if event == "org.mailbox.released" and not any(_markers(home.home)):
             settled.set()
 
     monkeypatch.setattr(home.issuer, "close_mailbox", slow_issuer)
@@ -619,12 +699,15 @@ def test_contended_space_lock_defers_only_that_mailbox_without_warning(home):
     assert home.issuer.open == {old}
 
 
-def test_close_recovers_after_the_settlement_lock_was_busy(home, monkeypatch):
-    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import releasing
+@pytest.mark.parametrize("damaged", [False, True])
+def test_close_recovers_after_the_settlement_lock_was_busy(home, monkeypatch, damaged):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import _marker_path, releasing
 
     home.enable(1)
     old = home.public[space(1)]
     _mark_for_deletion(home, 1)
+    if damaged:
+        _marker_path(home.home, old).write_text("{broken", encoding="utf-8")
     clock = 100.0
     upkeep = worker_module.mailbox_upkeep(home.home, home.ports, home.service._log, clock=lambda: clock)
     close = home.issuer.close_mailbox

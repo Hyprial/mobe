@@ -291,8 +291,31 @@ def test_marker_write_failure_keeps_delete_resumable_on_the_wire(app, monkeypatc
     assert done["operationId"] == params["operationId"]
     assert done["mailboxClosePending"] is True
     assert not mailboxes.closing.is_set()
-    rows = list(upkeep._markers(app.mobe_home).items())
-    assert sorted(rows) == [("mbx-invite", space_id), ("mbx-public", space_id)]
+    rows, unreadable = upkeep._markers(app.mobe_home)
+    assert rows == {"mbx-invite": space_id, "mbx-public": space_id}
+    assert unreadable == set()
+
+
+def test_repeated_delete_reports_its_unreadable_marker_but_not_another_orgs(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+
+    _seed_delete_mailboxes(app, monkeypatch)
+    monkeypatch.setattr(app, "network_isolated", True)
+    registry = _build_registry()
+    params = _delete_params(registry, app)
+    done = registry.invoke(app, "org.delete", params)
+    assert done["mailboxClosePending"] is True
+
+    for mailbox_id in ("mbx-public", "mbx-invite"):
+        upkeep._marker_path(app.mobe_home, mailbox_id).write_text("{broken", encoding="utf-8")
+        assert registry.invoke(app, "org.delete", params) == done
+
+    for mailbox_id in ("mbx-public", "mbx-invite"):
+        upkeep._marker_path(app.mobe_home, mailbox_id).unlink()
+    upkeep._marker_path(app.mobe_home, "mbx-other").write_text("{broken", encoding="utf-8")
+    assert registry.invoke(app, "org.delete", params) == {
+        key: value for key, value in done.items() if key != "mailboxClosePending"
+    }
 
 
 def test_repair_of_an_incomplete_legacy_org_creates_no_org_cell(app: _OrgApp) -> None:
