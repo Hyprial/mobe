@@ -15,6 +15,10 @@ PROTOCOL = "mobe.group.v1"
 MAX_BYTES = 700000
 
 
+class PostTooLarge(Exception):
+    """A group post exceeded the channel limit before submission."""
+
+
 def _binding(route, cid, mid, body, *, incoming):
     sender, recipient = (route.peer, route.local) if incoming else (route.local, route.peer)
     return {
@@ -42,6 +46,8 @@ class GroupChannel:
         body = json.dumps([PROTOCOL, time.time_ns() // 1000000, cid, action, data],
                           separators=(",", ":"), ensure_ascii=False).encode()
         if len(body) > MAX_BYTES:
+            if action == "post":
+                raise PostTooLarge
             return False
         signed = _binding(route, cid, str(uuid4()), body, incoming=False)
         sealed = self.direct._seal(route, "body", signed, body)
