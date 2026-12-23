@@ -28,8 +28,8 @@
 # - The forwarding reconcile keeps slot binding, the endpoint read and the
 #   redial, none of which takes an org actor. Degraded-redemption retry,
 #   directory publication, leave processing and the service-admission offer
-#   are best-effort org upkeep and run on their own org-maintenance cadence,
-#   which only the maintenance tick submits and nothing waits on.
+#   are best-effort org upkeep. The maintenance tick and saved Agent listing
+#   changes submit to the same org-maintenance cadence without waiting.
 # - Raising the cap was rejected: the other end of the cycle is the org
 #   actor's 30 s call timeout, so a larger cap only makes the join stall longer.
 """Forwarding sidecar operations: supervisor start, exposure warnings, redial and status."""
@@ -666,11 +666,10 @@ class _ForwardingOpsMixin:
     def _publish_org_directory_if_address_changed(self) -> None:
         """Refresh directory address and per-server client-key projections.
 
-        The sidecar writes the Tailcat address file once it is up; until then
-        there is nothing publishable, and after a rotation the row must be
-        rewritten. The address digest triggers immediate publication; a
-        bounded cadence also discovers newly published peer server keys.
-        Best effort: a failure is retried on a later maintenance tick.
+        Retry a new sidecar address on every maintenance tick until published.
+        A saved listing change also publishes immediately and gets one quick
+        retry on failure, then follows the regular 10-second interval. An
+        unpublished address takes priority when both are pending.
         """
 
         try:
@@ -681,22 +680,35 @@ class _ForwardingOpsMixin:
             return
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         now = time.monotonic()
-        address_changed = digest != getattr(
-            self, "_org_directory_address_digest", None
-        )
-        last = getattr(self, "_org_directory_keys_checked_at", None)
+        address_changed = digest != getattr(self, "_org_directory_address_digest", None)
+        refresh_pending = self._org_inventory_refresh_pending
+        listing_refresh = refresh_pending.is_set()
+        quick_retry = getattr(self, "_org_inventory_quick_retry", False)
+        listing_attempted_at = getattr(self, "_org_inventory_retry_attempted_at", None)
+        last = listing_attempted_at
+        if last is None:
+            last = getattr(self, "_org_directory_keys_checked_at", None)
         if (
             not address_changed
+            and not listing_refresh
+            and not quick_retry
             and last is not None
             and now - last < _ORG_KEY_PUBLICATION_INTERVAL_SECONDS
         ):
             return
         from mobe.core.domain.cells.kinds.org.network import publish_self_for_app
 
+        if listing_refresh:
+            refresh_pending.clear()
+        if listing_refresh or listing_attempted_at is not None:
+            self._org_inventory_retry_attempted_at = now
+        self._org_inventory_quick_retry = listing_refresh
         outcome = publish_self_for_app(self)
         self._org_directory_keys_checked_at = now
         if not outcome.get("skipped") and not outcome.get("errors"):
             self._org_directory_address_digest = digest
+            self._org_inventory_quick_retry = False
+            self._org_inventory_retry_attempted_at = None
 
     def _redial_forwarding(self, current: tuple[str, ...]) -> None:
         """Rebuild the session to dial ``current`` when it names a new endpoint.
@@ -791,6 +803,12 @@ class _ForwardingOpsMixin:
                 )
                 self._forwarding_cadence = cadence
             return cadence
+
+    def _request_org_inventory_refresh(self) -> None:
+        """Mark a saved listing change and wake the org maintenance effect."""
+
+        self._org_inventory_refresh_pending.set()
+        self._submit_org_maintenance()
 
     def _submit_org_maintenance(self) -> None:
         """Hand one org upkeep pass to its own cadence; never runs it inline."""

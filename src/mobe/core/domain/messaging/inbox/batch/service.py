@@ -14,7 +14,7 @@ import inspect
 from pathlib import Path
 from typing import Any
 
-from mobe.core.domain.messaging.inbox.contracts.origin import OriginOwnerKind
+from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant, OriginOwnerKind
 
 from mobe.core.domain.messaging.inbox.batch.contract import (
     DEFAULT_INLINE_LIMIT_BYTES,
@@ -151,13 +151,17 @@ def capture_batch(
     epoch: str = "",
     include_notices: bool = True,
     mark_fetched: bool = True,
-    origin_claim: object | None = None,
+    origin_claim: OriginClaimant | None = None,
     _origin_resolver_for_test: Callable[
         [object, str], dict[str, object]
     ] | None = None,
     only: tuple[str, ...] | None = None,
 ) -> BatchView:
-    """Capture, classify, render and (when needed) spill one batch."""
+    """Build the answer before confirming the fetched stamp.
+
+    If the confirmation drops members, render its reduced selection and
+    confirm again. Every unsuccessful confirmation strictly shrinks the batch.
+    """
 
     key = b""
     reader = getattr(inbox, "batch_cursor_key", None)
@@ -182,46 +186,55 @@ def capture_batch(
         "include_notices": include_notices,
         "only": only,
     }
-    if not mark_fetched:
-        snapshot_kwargs["mark_fetched"] = False
     if origin_claim is not None and _accepts_kwarg(batch_snapshot_fn, "origin_claim"):
         snapshot_kwargs["origin_claim"] = origin_claim
-    selection = batch_snapshot_fn(actor, **snapshot_kwargs)
-    claim_seq = getattr(selection, "origin_claim_seq", None)
+    selection = batch_snapshot_fn(actor, **snapshot_kwargs, mark_fetched=False)
+    claim_seq = selection.origin_claim_seq
+    new_claim_ids = selection.new_origin_claim_ids
     try:
-        snapshot = build_snapshot(
-            selection,
-            key=key,
-            _origin_resolver_for_test=_origin_resolver_for_test,
-        )
-        response = _render_enriched_response(
-            snapshot,
-            limit_bytes=limit_bytes,
-            actor_home=actor_home,
-            epoch=epoch,
-        )
+        while True:
+            snapshot = build_snapshot(
+                selection,
+                key=key,
+                _origin_resolver_for_test=_origin_resolver_for_test,
+            )
+            response = _render_enriched_response(
+                snapshot,
+                limit_bytes=limit_bytes,
+                actor_home=actor_home,
+                epoch=epoch,
+            )
+            if not mark_fetched or not snapshot.items:
+                break
+            confirmed = batch_snapshot_fn(
+                actor,
+                **{
+                    **snapshot_kwargs,
+                    "cursor": decode_cursor(snapshot.cursor, key, actor=actor),
+                    "after": None,
+                    "after_digest": None,
+                },
+                mark_fetched=True,
+                require_all_members=True,
+            )
+            if len(confirmed.rows) == len(snapshot.items):
+                break
+            selection = confirmed
     except BaseException:
-        if (
-            origin_claim is not None
-            and getattr(origin_claim, "owner_kind", None) == OriginOwnerKind.HEADLESS
-            and isinstance(claim_seq, int)
-        ):
-            release = getattr(inbox, "release_origin_claims", None)
-            if callable(release):
-                inbox_ids = tuple(
-                    row.message.message_id
-                    for row in getattr(selection, "rows", ())
-                    if getattr(row, "source", None) == "inbox"
+        if origin_claim is not None and claim_seq is not None and new_claim_ids:
+            try:
+                inbox.release_origin_claims(  # type: ignore[attr-defined]
+                    new_claim_ids,
+                    owner_actor=origin_claim.owner_actor,
+                    claim_seq=claim_seq,
+                    session_ref=(
+                        origin_claim.owner_id
+                        if origin_claim.owner_kind is OriginOwnerKind.SESSION
+                        else None
+                    ),
                 )
-                if inbox_ids:
-                    try:
-                        release(
-                            inbox_ids,
-                            owner_actor=getattr(origin_claim, "owner_actor", actor),
-                            claim_seq=claim_seq,
-                        )
-                    except Exception:  # noqa: BLE001 - best-effort cleanup before re-raise
-                        pass
+            except Exception:  # noqa: BLE001
+                pass
         raise
     return BatchView(response, snapshot.items, origin_claim_seq=claim_seq)
 

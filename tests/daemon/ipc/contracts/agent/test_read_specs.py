@@ -82,6 +82,9 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         {
             "agent.list",
             "agent.resolve",
+            "agent.org.list",
+            "agent.org.remove",
+            "agent.org.add",
             "agent.secret.list",
             "agent.home-census",
             "agent.harness-args.get",

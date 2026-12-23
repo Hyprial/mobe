@@ -296,7 +296,9 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
         "args",
         "teleport",
         "tui",
+        "org",
     } == set(agent.commands)
+    assert set(agent.commands["org"].commands) == {"ls", "remove", "add"}
     assert set(agent.commands["tui"].commands) == {"attach"}
     assert set(agent.commands["model"].commands) == {"configure", "status", "cancel"}
     assert "link" not in agent.commands

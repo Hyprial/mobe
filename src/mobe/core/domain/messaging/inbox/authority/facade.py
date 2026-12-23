@@ -454,7 +454,6 @@ class DeliveryCustodyFacade:
         assert isinstance(event, SubmissionBatchCompleted)
         return [self._submission(item) for item in event.results]
 
-
     def retire_outbox_receipt(
         self,
         sender: str,
@@ -506,6 +505,7 @@ class DeliveryCustodyFacade:
         only: tuple[str, ...] | None = None,
         mark_fetched: bool = True,
         origin_claim: OriginClaimant | None = None,
+        require_all_members: bool = False,
     ) -> object:
         """One frozen batch selection, admitted on the inbox actor thread."""
 
@@ -522,6 +522,7 @@ class DeliveryCustodyFacade:
                 only,
                 mark_fetched,
                 origin_claim,
+                require_all_members,
             ),
             BatchSnapshotCompleted,
         )
@@ -651,15 +652,16 @@ class DeliveryCustodyFacade:
         *,
         owner_actor: str,
         claim_seq: int,
+        session_ref: str | None = None,
     ) -> bool:
-        """CAS-release headless origin claims matching ``(owner_actor, claim_seq)``."""
+        """Release origin claims matching the owner and acquisition sequence."""
 
         return self._bool(
             ReleaseOriginClaimsCommand(
                 self._correlation("release-origin-claims"),
                 tuple(message_ids),
                 owner_actor,
-                claim_seq,
+                claim_seq, session_ref,
             )
         )
 

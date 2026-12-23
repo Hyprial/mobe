@@ -117,7 +117,7 @@ def test_registry_declares_the_ledger_and_the_gate_that_generates_it():
     assert registry[GROUP] == {'outputs': [LEDGER], 'sources': ['src/mobe/', *(f'scripts/ci/{name}' for name in GATE_SCRIPTS)]}
     assert review.REGENERATE[GROUP] == REGENERATE
     assert {group: review.REGENERATE[group] for group in OLD_GROUPS} == OLD_GROUPS
-    assert set(registry) == {GROUP, 'application-port-ledger', *OLD_GROUPS}
+    assert set(registry) == set(review.REGENERATE) == {GROUP, *OLD_GROUPS}
 
 
 def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch):
