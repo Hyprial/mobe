@@ -188,6 +188,11 @@ class FacadeProjection:
         self, space: _Space, node: NodeRef, *, include_deleted: bool = False
     ) -> _Node:
         self._registry(space.info.space_id)
+        return self._one_in_projection(space, node, include_deleted=include_deleted)
+
+    def _one_in_projection(
+        self, space: _Space, node: NodeRef, *, include_deleted: bool = False,
+    ) -> _Node:
         ids = self._resolve_ids(space, node, include_deleted=include_deleted)
         if len(ids) > 1:
             raise OrgFsError("ambiguous-path", {"candidates": ids})

@@ -6,7 +6,8 @@ from .ports import (
     AdapterPort, AdapterRemoval, AgentDirectory, AgentPort, ConversationsPort,
     DaemonPort, DaemonProxyPort, DaemonProxyService, DaemonServiceReadinessPort, FeedPort,
     IdentityPort, MaintenancePort, MessagePort, MobilePort, ModelConfigurationPort, NetworkPort,
-    NotificationsPort, OrgPort, PacControlPort, RoutinePort, SecretCatalogPort, ServiceConnectPort,
+    NotificationsPort, OnboardingApplicationPort, OrgPort, PacControlPort, RequestFailureLogPort,
+    RoutinePort, SecretCatalogPort, ServiceConnectPort,
     TeleportPort, UserAccountPort, WorkerRelayPort, WorkflowPort,
 )
 from .request_catalog.onboarding import (
@@ -36,8 +37,10 @@ __all__ = [
     "ModelConfigurationPort",
     "NetworkPort",
     "NotificationsPort",
+    "OnboardingApplicationPort",
     "OrgPort",
     "PacControlPort",
+    "RequestFailureLogPort",
     "RoutinePort",
     "SUBSCRIPTION_METHOD",
     "SecretCatalogPort",

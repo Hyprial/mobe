@@ -110,9 +110,9 @@ def test_join_projection_keeps_registry_validation(code: str) -> None:
 
 
 def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> None:
-    records: list[tuple[str, str, str, dict[str, Any]]] = []
-    app = SimpleNamespace(_log=lambda level, domain, event, **fields: records.append(
-        (level, domain, event, fields)
+    records: list[tuple[str, str, dict[str, Any]]] = []
+    app = SimpleNamespace(record_request_failure=lambda level, event, **fields: records.append(
+        (level, event, fields)
     ))
 
     def handler(_app: Any, _params: Any, **_kwargs: Any) -> Any:
@@ -130,7 +130,7 @@ def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> Non
 
     assert caught.value.code == ipc_errors.DAEMON_ERROR
     assert records == [(
-        "warn", "daemon", "daemon.request.error_folded",
+        "warn", "daemon.request.error_folded",
         {
             "method": "org.join",
             "code": "NOT_A_DECLARED_JOIN_CODE",
@@ -138,3 +138,29 @@ def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> Non
             "causeType": "TimeoutError",
         },
     )]
+
+
+@pytest.mark.parametrize("sink", ["omitted-app", "missing-member", "failing-sink"])
+def test_folded_reply_survives_unavailable_logging(sink: str) -> None:
+    calls = []
+
+    def broken_log(*args, **fields):
+        calls.append((args, fields))
+        raise OSError("log sink unavailable")
+
+    binding = METHOD_REGISTRY.get("org.join")
+    assert binding is not None
+    error = DaemonRequestError("NOT_A_DECLARED_JOIN_CODE", "stalled")
+    with pytest.raises(DaemonRequestError) as caught:
+        if sink == "omitted-app":
+            METHOD_REGISTRY._check_declared_error(binding, error)
+        elif sink == "missing-member":
+            METHOD_REGISTRY._check_declared_error(binding, error, SimpleNamespace())
+        else:
+            METHOD_REGISTRY._check_declared_error(
+                binding, error, SimpleNamespace(record_request_failure=broken_log)
+            )
+
+    assert (caught.value.code, caught.value.data) == (ipc_errors.DAEMON_ERROR, None)
+    assert str(caught.value) == "org.join handler raised an undeclared error code"
+    assert len(calls) == (1 if sink == "failing-sink" else 0)

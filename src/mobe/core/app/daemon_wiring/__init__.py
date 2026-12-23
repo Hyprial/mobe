@@ -118,7 +118,8 @@ if TYPE_CHECKING:
         AdapterPort, AgentPort, ConversationsPort, DaemonPort, DaemonProxyPort,
         DaemonServiceReadinessPort, FeedPort,
         IdentityPort, MaintenancePort, MessagePort, MobilePort, ModelConfigurationPort, NetworkPort,
-        NotificationsPort, OrgPort, PacControlPort, RoutinePort, SecretCatalogPort, ServiceConnectPort,
+        NotificationsPort, OnboardingApplicationPort, OrgPort, PacControlPort, RequestFailureLogPort,
+        RoutinePort, SecretCatalogPort, ServiceConnectPort,
         TeleportPort, UserAccountPort, WorkerRelayPort, WorkflowPort,
     )
 
@@ -137,8 +138,12 @@ if TYPE_CHECKING:
     _check_model_configuration_port: ModelConfigurationPort = cast("DaemonApplication", None)
     _check_network_port: NetworkPort = cast("DaemonApplication", None)
     _check_notifications_port: NotificationsPort = cast("DaemonApplication", None)
+    _check_onboarding_application_port: OnboardingApplicationPort = cast("DaemonApplication", None)
+    _bootstrap_onboarding_application_port: OnboardingApplicationPort = cast("_WireApplication", None)
     _check_org_port: OrgPort = cast("DaemonApplication", None)
     _check_pac_control_port: PacControlPort = cast("DaemonApplication", None)
+    _check_request_failure_log_port: RequestFailureLogPort = cast("DaemonApplication", None)
+    _bootstrap_request_failure_log_port: RequestFailureLogPort = cast("_WireApplication", None)
     _check_routine_port: RoutinePort = cast("DaemonApplication", None)
     _check_secret_catalog_port: SecretCatalogPort = cast("DaemonApplication", None)
     _check_service_connect_port: ServiceConnectPort = cast("DaemonApplication", None)

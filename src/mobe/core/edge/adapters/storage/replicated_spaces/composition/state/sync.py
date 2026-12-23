@@ -100,41 +100,9 @@
 #   sync pulls anything, removed and fsynced once the join completed), so a
 #   crash in between leaves a directory the startup scan discards instead of
 #   a space that skipped the member and node-gate checks.
-# - Package S: the journal-only runtime calls (``broadcast_pending``,
-#   ``broadcast_records``, retirement and replica reconciliation) are deleted
-#   together with the journal facade that made them.
-# - Package F8 (real-node finding R5-1): a join has two outcomes only.
-#   Joined: listed, ``join.pending`` removed, the resident sync running and
-#   pulling.  Not joined: not listed, no directory, and the next join is a
-#   first join.  The temporary sync's close (which discards its queued
-#   broadcasts, ``sync/space.py``) can still fail on an apply or handler
-#   that outlives its budget; that failure is logged
-#   (``orgfs.join.temporary-close-failed``) and never changes the outcome,
-#   since every broadcast it dropped is recovered by the resident sync's
-#   pull.
-# - Package F8b (review of F8, items 1, 2, 4, 5, 8, 11), revising F8's
-#   rollback: a listed space is writable, so nothing ever drops it.  The
-#   join removes ``join.pending`` (fsynced) inside ``complete_join`` after
-#   the owner and member checks and before the listing (``confirm``).  Every
-#   failure before the listing (marker write, pull, checks, marker removal)
-#   discards a space no caller could write to; one that is not an
-#   ``OrgFsError`` is ``unavailable`` / ``join-incomplete`` with a message.
-#   Every failure after the listing (resident sync, pull scheduling, daemon
-#   closing) keeps the space listed and is raised as ``unavailable``
-#   (``orgfs-closing`` only when the runtime is closing, else
-#   ``join-incomplete``); the next join, or any ``_mesh`` call, finishes it.
-#   So ruling 1 reads: failed and not listed, or listed and a repeated join
-#   reaches "syncing".  A crash after the listing finds no marker, so the
-#   startup scan keeps the space and its writes.
-#   The discard of an unlisted space never raises and never replaces the
-#   caller's error: it first writes the marker back (so any step that then
-#   fails leaves a directory the startup scan discards), waits for an
-#   in-flight resident sync creation, then forgets the space and closes any
-#   resident sync registered for it; each failed step is logged
-#   (``orgfs.join.discard-failed``).  A join that failed for a reason other
-#   than an ``OrgFsError`` logs ``orgfs.join.rolled-back``.  Messages carry
-#   an ``OSError``'s type and errno text, never its path.  The announce that
-#   ends a join is best effort (``_announce_all`` logs a failure).
+# - Confirmation removes the marker before listing. Failures before listing
+#   discard a fresh join and retain a kept replica. Failures starting resident
+#   sync after listing leave the space available for retry or maintenance.
 # - Joins of one space: the lifecycle runs one at a time and later ones wait
 #   for its outcome (``composition/lifecycle.py``), so they hold no worker.
 #   A per-space lock still serializes the join body for an inline join; it
@@ -205,16 +173,16 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     join_error_rank,
     supplier_refused,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
-from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
+from mobe.core.edge.adapters.storage.replicated_spaces.state import has_document_payload, is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.identity import directory_owner_principal, is_org_directory_space
-from mobe.kernel import atomic_json_write, fsync_directory
+from mobe.kernel import ORGFS_CONTENT_PENDING, atomic_json_write, fsync_directory
 
 VERIFY_BATCH = 256
 JOIN_LOCK_TIMEOUT_SECONDS = JOIN_ROUND_TIMEOUT_SECONDS
@@ -636,8 +604,18 @@ class StateLifecycle:
     def _join_marker(self, space_id: str) -> Path:
         return self._spaces_root / space_id / JOIN_MARKER
 
-    def _write_join_marker(self, space_id: str) -> None:
-        marker = self._join_marker(space_id)
+    def _kept_join_marker(self, space_id: str) -> Path:
+        return self._spaces_root / f"{KEPT_JOIN_PREFIX}{space_id}"
+
+    @staticmethod
+    def _kept_join_refusal(space_id: str) -> OrgFsError:
+        return OrgFsError(ORGFS_CONTENT_PENDING, {
+            "spaceId": space_id, "reason": "kept-join-incomplete",
+            "message": "local data was kept. Restore the space directory and metadata in place, then restart the daemon",
+        })
+
+    def _write_join_marker(self, space_id: str, *, preserve: bool = False) -> None:
+        marker = self._kept_join_marker(space_id) if preserve else self._join_marker(space_id)
         atomic_json_write(marker, {"spaceId": space_id})
         fsync_directory(marker.parent)
 
@@ -649,10 +627,10 @@ class StateLifecycle:
             self._write_join_marker(space_id)
 
     def _drop_join_marker(self, space_id: str) -> None:
-        marker = self._join_marker(space_id)
-        if marker.exists():
-            marker.unlink()
-            fsync_directory(marker.parent)
+        for marker in (self._join_marker(space_id), self._kept_join_marker(space_id)):
+            if marker.exists(follow_symlinks=False):
+                marker.unlink()
+                fsync_directory(marker.parent)
 
     def _joined_info(self, space_id: str) -> SpaceInfo | None:
         """A listed space whose join finished: no marker and a resident sync."""
@@ -665,7 +643,10 @@ class StateLifecycle:
         with self._resource_lock:
             resident = space_id in self._meshes or self._session is None
             purging = space_id in self._purging_spaces
-        if purging or not resident or self._join_marker(space_id).exists():
+        if (
+            purging or not resident or self.facade.has_refused_space(space_id)
+            or self._join_marker(space_id).exists(follow_symlinks=False)
+        ):
             return None
         return existing.info
 
@@ -690,13 +671,12 @@ class StateLifecycle:
             return self._join_locked(space_id)
 
     def _join_locked(self, space_id: str) -> SpaceInfo:
-        self.facade._raise_space_refusal(space_id)
+        self._clear_leftover(space_id)
         existing = self.facade._existing_space(space_id)
         if existing is not None:
             listed = space_id in {info.space_id for info in self.facade.spaces()}
             if listed and existing.info.owner:
                 return self._finish_join(space_id, existing.info, None)
-        self._clear_leftover(space_id)
         holders = sorted(
             {
                 *(node for node in self._holder_snapshot(space_id) if node != self.node_id),
@@ -706,26 +686,29 @@ class StateLifecycle:
         )
         if not holders:
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
-        created = not (self._spaces_root / space_id).exists()
-        begun = False
+        created = begun = False
         self.reserve_space_room(space_id)
         try:
-            if self._is_off_turn_lifecycle():
-                self.facade.begin_join(space_id, abandon_wait_timeout=JOIN_DISCARD_WAIT_SECONDS)
-            else:
-                self.facade.begin_join(space_id)
-            begun = True
-            self._write_join_marker(space_id)
+            with self.facade._space_lock(space_id):
+                self._guard_pending_discard(space_id)
+                created = not (self._spaces_root / space_id).exists(follow_symlinks=False)
+                wait = JOIN_DISCARD_WAIT_SECONDS if self._is_off_turn_lifecycle() else None
+                try:
+                    self.facade.begin_join(space_id, abandon_wait_timeout=wait, open_kept_store=None if created else self._open_kept_join_store)
+                except BaseException:
+                    if created:
+                        self._discard_unbegun(space_id)
+                    raise
+                begun = True
+                self._write_join_marker(space_id, preserve=not created)
             info, holder = self._fill_joined_space(space_id, holders)
         except BaseException as exc:
             self.release_space_room(space_id)
             refused = isinstance(exc, OrgFsError) or not isinstance(exc, Exception)
             if begun:
-                self._discard_temporary(space_id, None if refused else "orgfs.join.rolled-back")
+                self._discard_temporary(space_id, None if refused else "orgfs.join.rolled-back", preserve=not created)
             else:
                 refused = refused or isinstance(exc, StoreError)
-                if created:
-                    self._discard_unbegun(space_id)
             if refused:
                 raise
             if transport_full(exc):
@@ -746,9 +729,11 @@ class StateLifecycle:
             return False
         if self.facade._has_pending_abandon(space_id):
             return False
-        if space_id in self.facade._refused_spaces:
+        if space_id in self.facade._refused_spaces or self._kept_join_marker(space_id).exists(follow_symlinks=False):
             return False
-        return (directory / JOIN_MARKER).exists() or space_directory_kind(directory) == "uninitialized"
+        return (directory / JOIN_MARKER).exists() or (
+            space_directory_kind(directory) == "uninitialized" and not has_document_payload(directory)
+        )
 
     def _is_off_turn_lifecycle(self) -> bool:
         return bool(getattr(self._lifecycle_context, "running", False)) or (
@@ -778,8 +763,11 @@ class StateLifecycle:
         """Drop what an unfinished join left in memory or on disk (F8c item 1)."""
 
         self._ensure_abandon_settled(space_id)
+        self._prepare_join_retry(space_id)
         if self._leftover_space(space_id):
-            self._discard_temporary(space_id, "orgfs.join.leftover-discarded")
+            registry = self.facade._registry(space_id)
+            preserve = registry.kept_join_meta is not None or self._kept_join_marker(space_id).exists(follow_symlinks=False)
+            self._discard_temporary(space_id, "orgfs.join.leftover-discarded", preserve=preserve)
             self._ensure_abandon_settled(space_id)
         try:
             if self._leftover_directory(space_id):
@@ -867,8 +855,17 @@ class StateLifecycle:
         self._request_announce()
         return info
 
-    def _discard_temporary(self, space_id: str, event: str | None) -> None:
+    def _discard_temporary(self, space_id: str, event: str | None, *, preserve: bool = False) -> None:
         """Drop a join space that was never listed; never raises (F8b items 5, 8)."""
+
+        def restore_marker() -> None:
+            if preserve:
+                error = self._kept_join_refusal(space_id)
+                self.facade.refuse_space(space_id, error.code, error.details)
+                if not self._kept_join_marker(space_id).exists(follow_symlinks=False):
+                    self._write_join_marker(space_id, preserve=True)
+            else:
+                self._restore_join_marker(space_id)
 
         def await_creation() -> None:
             with self._resource_lock:
@@ -886,14 +883,14 @@ class StateLifecycle:
         def abandon_space() -> None:
             with self.facade._lock:
                 generation = self.facade._space_generations.get(space_id, 0)
-            self.facade.abandon_join(space_id)
+            self.facade.abandon_join(space_id, preserve_store=preserve)
             if self._is_off_turn_lifecycle() and not self.facade._await_abandon_join(
                 space_id, generation=generation, timeout=JOIN_DISCARD_WAIT_SECONDS
             ):
                 raise TimeoutError("abandoned join cleanup did not drain")
 
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
-            ("marker", lambda: self._restore_join_marker(space_id)),
+            ("marker", restore_marker),
             ("sync-creation", await_creation),
             ("device-index", lambda: self._forget_device_index(space_id)),
             ("space", abandon_space),

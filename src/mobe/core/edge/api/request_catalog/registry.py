@@ -53,6 +53,8 @@ from mobe.kernel import (
     validate_method_specs,
 )
 
+from ..ports import RequestFailureLogPort
+
 JsonObject = dict[str, Any]
 
 
@@ -81,7 +83,11 @@ class BoundMethod:
 
 
 def _folded(
-    app: Any, binding: BoundMethod, error: DaemonRequestError, fold: str, message: str
+    app: RequestFailureLogPort | None,
+    binding: BoundMethod,
+    error: DaemonRequestError,
+    fold: str,
+    message: str,
 ) -> DaemonRequestError:
     """Record the code a handler raised before the wire folds it to DAEMON_ERROR.
 
@@ -90,12 +96,11 @@ def _folded(
     distinguishable afterwards (KP-370).
     """
 
-    log = getattr(app, "_log", None)
-    if callable(log):
+    if app is not None:
         cause = error.__cause__
         try:
-            log(
-                "warn", "daemon", "daemon.request.error_folded",
+            app.record_request_failure(
+                "warn", "daemon.request.error_folded",
                 method=binding.spec.name, code=error.code, fold=fold,
                 causeType=type(cause).__name__ if cause is not None else None,
             )
@@ -323,7 +328,9 @@ class MethodRegistry:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
 
     @staticmethod
-    def _check_declared_error(binding: BoundMethod, error: DaemonRequestError, app: Any = None) -> None:
+    def _check_declared_error(
+        binding: BoundMethod, error: DaemonRequestError, app: RequestFailureLogPort | None = None
+    ) -> None:
         declared = {item.code: item for item in binding.spec.errors}
         spec_error = declared.get(error.code)
         if spec_error is None:

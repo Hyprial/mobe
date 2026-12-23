@@ -27,11 +27,14 @@ Decision notes (contract OC0 §3.9 D5):
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+
 from mobe.kernel import ipc_errors
 
 from typing import Any
 
-from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
+from mobe.core.runtime.ports import AllLocal, MembershipSnapshot, StorageError
 from mobe.identity import ORG_META_DOC, org_space_name
 
 from mobe.core.domain.cells.kinds.org.network.lifecycle.deletion import MIGRATION_DOC
@@ -206,12 +209,29 @@ def annotate_deleted_orgs(
         problems.append({"org": name, "path": path, "reason": reason, "value": value})
 
 
+def has_deleted_org_document(read_document: Callable[[str], str]) -> bool:
+    """Read the local lifecycle marker, propagating failures other than a missing document."""
+
+    try:
+        text = read_document(ORG_META_DOC)
+    except StorageError as error:
+        if error.code != "unknown-doc":
+            raise
+        return False
+    try:
+        record = json.loads(text)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(record, dict) and record.get("state") == "deleted"
+
+
 __all__ = [
     "MIGRATION_DOC",
     "NETWORK_STATUS_PROBE_SECONDS",
     "TAILNET_STATUS_UNAVAILABLE",
     "annotate_deleted_orgs",
     "annotate_unbound_org_cells",
+    "has_deleted_org_document",
     "refuse_deleted_or_unbound",
     "require_bound_org_cell",
     "skip_unbound_leave_processing",

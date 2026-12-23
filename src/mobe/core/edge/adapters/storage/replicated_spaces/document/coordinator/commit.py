@@ -113,6 +113,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, CommitNotWritten
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+from mobe.kernel import ipc_errors
 from pycrdt import merge_updates
 
 
@@ -206,6 +207,10 @@ class StateCommit:
             raise OrgFsError("unavailable", {"spaceId": space_id, "message": "state store is broken"})
         return registry
 
+    @staticmethod
+    def _preview_write_refusal(space_id: str) -> OrgFsError:
+        return OrgFsError(ipc_errors.ORGFS_CONTENT_PENDING, {"spaceId": space_id, "reason": "kept-join-incomplete"})
+
     def _commit(
         self,
         space: _Space,
@@ -237,6 +242,8 @@ class StateCommit:
         if not items and not deletes:
             return None
         registry = self._registry(space_id)
+        if registry.kept_join_meta is not None:
+            raise self._preview_write_refusal(space_id)
         batching = isinstance(registry.store, BatchStore)
         partly_saved = self._effect_context.committed
         order = tuple(dict.fromkeys(doc_id for doc_id, _operation in items))
@@ -278,6 +285,8 @@ class StateCommit:
     def _commit_batch(self, space: _Space, registry: DocRegistry, batch: Batch) -> OrgFsError | None:
         """Commit ``batch``; None when it is saved and memory shows it, else the error."""
 
+        if registry.kept_join_meta is not None:
+            return self._preview_write_refusal(space.info.space_id)
         store = registry.store
         usable = store.interrupted is None
         try:

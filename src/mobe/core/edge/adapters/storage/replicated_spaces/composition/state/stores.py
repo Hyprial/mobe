@@ -13,10 +13,9 @@
 #   before; a space being purged is skipped as before; ``legacy`` and
 #   ``invalid`` directories are refused space by space with
 #   ``ORGFS_LAYOUT_UNSUPPORTED`` and are never written; ``v3`` opens.
-# - Design §9 R6: an ``uninitialized`` directory (no ``space.json``) and a
-#   ``v3`` directory whose meta has no ``space`` root are creations or joins
-#   that never completed and were never confirmed to a caller; the runtime
-#   deletes them through the local space purge's deletion fence.
+# - Design §9 R6: an ``uninitialized`` directory and a ``v3`` directory with
+#   neither valid owner metadata nor a stored tree are unfinished creations.
+#   The runtime deletes them through the local space purge's deletion fence.
 # - F1 item 3: a directory holding ``JOIN_MARKER`` is a join that never
 #   reached ``complete_join`` (its meta may already name the space and an
 #   owner, so the rule above would open it and skip the member and node-gate
@@ -34,12 +33,15 @@ from typing import Literal
 
 from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     FileStateStore,
+    has_document_payload,
     is_space_directory_name,
     space_directory_kind,
 )
 
-JOIN_MARKER = "join.pending"
-ScanVerdict = Literal["open", "refuse", "discard", "invalid-name", "skip", "unavailable"]
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import DISCARD_PREFIX, JOIN_MARKER
+
+KEPT_JOIN_PREFIX = ".join-kept-"
+ScanVerdict = Literal["open", "refuse", "keep-join", "discard", "invalid-name", "skip", "unavailable"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +81,10 @@ class StateStoreRegistry:
         with self._lock:
             return tuple(self._stores.values())
 
-    def detach(self, space_id: str) -> FileStateStore | None:
+    def detach(self, space_id: str, *, expected: object | None = None) -> FileStateStore | None:
         with self._lock:
+            if expected is not None and self._stores.get(space_id) is not expected:
+                return None
             return self._stores.pop(space_id, None)
 
     def clear(self) -> None:
@@ -89,13 +93,19 @@ class StateStoreRegistry:
 
 
 def _classify_space(path: Path, purging: set[str]) -> ScanEntry:
-    if path.name in purging or not stat.S_ISDIR(path.lstat().st_mode):
+    name = path.name
+    if name in purging or (name.startswith(DISCARD_PREFIX) and is_space_directory_name(name.removeprefix(DISCARD_PREFIX))):
         return ScanEntry(path, "skip")
-    if not is_space_directory_name(path.name):
+    valid_name = is_space_directory_name(name)
+    if valid_name and (path.parent / f"{KEPT_JOIN_PREFIX}{name}").exists(follow_symlinks=False):
+        return ScanEntry(path, "keep-join")
+    if not stat.S_ISDIR(path.lstat().st_mode):
+        return ScanEntry(path, "skip")
+    if not valid_name:
         return ScanEntry(path, "invalid-name")
     with os.scandir(path) as children:
         next(children, None)
-    if (path / JOIN_MARKER).exists():
+    if (path / JOIN_MARKER).exists(follow_symlinks=False):
         return ScanEntry(path, "discard", "join-in-progress")
     kind = space_directory_kind(path)
     if kind == "v3":
@@ -104,6 +114,8 @@ def _classify_space(path: Path, purging: set[str]) -> ScanEntry:
         return ScanEntry(path, "refuse", "legacy-journal")
     if kind == "invalid":
         return ScanEntry(path, "refuse", "unknown-space-json")
+    if has_document_payload(path):
+        return ScanEntry(path, "refuse", "owner-metadata-missing")
     return ScanEntry(path, "discard", "uninitialized")
 
 
