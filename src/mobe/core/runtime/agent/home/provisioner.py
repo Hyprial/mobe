@@ -72,6 +72,12 @@ class AgentHomeError(RuntimeError):
         )
 
 
+class AgentHomeCleanupLeftover(AgentHomeError):
+    """Ownership checks ruled out cleanup without an I/O failure."""
+
+    data = {"cleanupLeftover": True}
+
+
 @dataclass(frozen=True, slots=True)
 class HomePayloadFile:
     path: str
@@ -687,7 +693,7 @@ class AgentHomeProvisioner:
             raise AgentHomeError("cleanup-fenced", receipt.actor, "cleanup")
         root = Path(receipt.path)
         if root != self.agents_root / receipt.actor:
-            raise AgentHomeError("receipt-mismatch", receipt.actor, "cleanup-path")
+            raise AgentHomeCleanupLeftover("receipt-mismatch", receipt.actor, "cleanup-path")
         if not root.exists() and not root.is_symlink():
             return replace(receipt, resource_token=uuid4().hex, status="cleaned")
 
@@ -695,16 +701,16 @@ class AgentHomeProvisioner:
         # every ancestor before deciding whether a missing mirror represents
         # the receipt-last crash window; otherwise a symlinked ``agents``
         # directory can redirect the empty-scaffold branch outside H.
-        self.safe_directory(self.mobe_home, receipt.actor, "cleanup-home-root")
-        self.safe_directory(self.agents_root, receipt.actor, "cleanup-agents-root")
-        self.safe_directory(root, receipt.actor, "cleanup-agent-root", mode=0o700)
+        self.safe_directory(self.mobe_home, receipt.actor, "cleanup-home-root", mismatch=AgentHomeCleanupLeftover)
+        self.safe_directory(self.agents_root, receipt.actor, "cleanup-agents-root", mismatch=AgentHomeCleanupLeftover)
+        self.safe_directory(root, receipt.actor, "cleanup-agent-root", mode=0o700, mismatch=AgentHomeCleanupLeftover)
 
         receipt_path = root / _RECEIPT_RELATIVE
         try:
             receipt_path.lstat()
         except FileNotFoundError:
             if not self._empty_cleanup_scaffold(root, receipt.actor):
-                raise AgentHomeError(
+                raise AgentHomeCleanupLeftover(
                     "cleanup-fenced", receipt.actor, "cleanup-receipt"
                 ) from None
         except OSError as error:
@@ -715,10 +721,9 @@ class AgentHomeProvisioner:
             self._validate_cleanup_topology(root, receipt.actor)
             try:
                 mirrored = self._read_receipt(receipt_path, receipt.actor)
-            except AgentHomeError:
-                raise AgentHomeError(
-                    "cleanup-fenced", receipt.actor, "cleanup-receipt"
-                ) from None
+            except AgentHomeError as error:
+                refusal = AgentHomeError if error.category == "invalid-receipt" else AgentHomeCleanupLeftover
+                raise refusal("cleanup-fenced", receipt.actor, "cleanup-receipt") from None
             if (
                 mirrored.actor != receipt.actor
                 or mirrored.entity_token != receipt.entity_token
@@ -727,9 +732,7 @@ class AgentHomeProvisioner:
                 or mirrored.owner_uid != receipt.owner_uid
                 or mirrored.status not in {"ready", "revoked"}
             ):
-                raise AgentHomeError(
-                    "cleanup-fenced", receipt.actor, "cleanup-receipt"
-                )
+                raise AgentHomeCleanupLeftover("cleanup-fenced", receipt.actor, "cleanup-receipt")
             try:
                 for relative in _CLEANUP_DIRECTORIES:
                     directory = root / relative
@@ -763,15 +766,15 @@ class AgentHomeProvisioner:
             required = {item.name for item in _AGENT_SUBDIRECTORIES}
             allowed = {item.name for item in _CLEANUP_DIRECTORIES} | _SECRET_FILES
             if not required.issubset(names) or not names.issubset(allowed):
-                raise AgentHomeError("cleanup-fenced", actor, "cleanup-topology")
+                raise AgentHomeCleanupLeftover("cleanup-fenced", actor, "cleanup-topology")
             for relative in _CLEANUP_DIRECTORIES:
                 if relative.name in names:
-                    self.safe_directory(root / relative, actor, f"cleanup-{relative.name}", mode=0o700)
+                    self.safe_directory(root / relative, actor, f"cleanup-{relative.name}", mode=0o700, mismatch=AgentHomeCleanupLeftover)
             for name in names & _SECRET_FILES:
                 path = root / name
                 metadata = path.lstat()
                 if not stat.S_ISREG(metadata.st_mode) or private_metadata_violation(path, metadata, mode=0o600):
-                    raise AgentHomeError("cleanup-fenced", actor, "cleanup-secret-store")
+                    raise AgentHomeCleanupLeftover("cleanup-fenced", actor, "cleanup-secret-store")
         except OSError as error:
             raise AgentHomeError("cleanup-fenced", actor, "cleanup-topology") from error
 
@@ -787,7 +790,7 @@ class AgentHomeProvisioner:
         """Finish only the exact empty shape left after receipt-last cleanup."""
 
         try:
-            self.safe_directory(root, actor, "cleanup-agent-root", mode=0o700)
+            self.safe_directory(root, actor, "cleanup-agent-root", mode=0o700, mismatch=AgentHomeCleanupLeftover)
             allowed = {item.name for item in _CLEANUP_DIRECTORIES}
             children = tuple(root.iterdir())
             if any(child.name not in allowed for child in children):
@@ -799,8 +802,10 @@ class AgentHomeProvisioner:
                 if any(child.iterdir()):
                     return False
             return True
-        except (AgentHomeError, OSError):
+        except AgentHomeCleanupLeftover:
             return False
+        except (AgentHomeError, OSError) as error:
+            raise AgentHomeError("cleanup-fenced", actor, "cleanup-receipt") from error
 
     @staticmethod
     def _removable(root: Path) -> bool:
@@ -897,6 +902,7 @@ class AgentHomeProvisioner:
     @staticmethod
     def safe_directory(
         path: Path, actor: str, phase: str, *, mode: int | None = None,
+        mismatch: type[AgentHomeError] = AgentHomeError,
     ) -> None:
         """Refuse ``path`` unless it is a real directory private to this account."""
 
@@ -905,13 +911,13 @@ class AgentHomeProvisioner:
         except OSError as error:
             raise AgentHomeError("io", actor, phase) from error
         if stat.S_ISLNK(metadata.st_mode) or path_is_reparse(metadata) or not stat.S_ISDIR(metadata.st_mode):
-            raise AgentHomeError("unsafe-path", actor, phase)
+            raise mismatch("unsafe-path", actor, phase)
         try:
             violation = private_metadata_violation(path, metadata, mode=mode)
         except OSError as error:
             raise AgentHomeError("io", actor, phase) from error
         if violation is not None:
-            raise AgentHomeError(violation, actor, phase)
+            raise mismatch(violation, actor, phase)
 
     @staticmethod
     def _read_receipt(path: Path, actor: str) -> HomeReceipt:

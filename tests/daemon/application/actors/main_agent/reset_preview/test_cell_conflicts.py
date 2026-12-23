@@ -70,7 +70,10 @@ def test_an_edit_that_removes_nothing_new_does_not_refuse_the_reset(app, monkeyp
     assert edits and result["reset"] is True and result["cleared"] == preview["clears"]
     cell = cell_of(app)
     assert cell["members"] == [{"ref": preview["actor"], "role": "harness"}]
-    assert cell["params"] == ({"responsibility": "Reviews notes."} if edit is edit_responsibility else {})
+    expected = {"agent.device": app.agents.require("worker").machine}
+    if edit is edit_responsibility:
+        expected["responsibility"] = "Reviews notes."
+    assert cell["params"] == expected
 
 
 def test_a_member_added_during_the_early_check_is_refused_before_the_agent_stops(app, monkeypatch):

@@ -4,7 +4,9 @@ from .binding import (
     verify_revocations as verify_revocations, valid_key_id as valid_key_id,
 )
 from .crypto import canonical_bytes as canonical_bytes, digest as digest, sign as sign, verify as verify
-from .models import Error as Error, Record as Record, Trust as Trust
+from .models import (
+    AccountUnavailable as AccountUnavailable, Busy as Busy, Error as Error, Record as Record, StorageFault as StorageFault, Trust as Trust,
+)
 from .purposes import PURPOSES as PURPOSES, Purpose as Purpose
 from .store import Store as Store
 
@@ -12,6 +14,9 @@ from .store import Store as Store
 class UserKey:
     Store = Store
     Error = Error
+    AccountUnavailable = AccountUnavailable
+    Busy = Busy
+    StorageFault = StorageFault
     Record = Record
     Trust = Trust
     Purpose = Purpose

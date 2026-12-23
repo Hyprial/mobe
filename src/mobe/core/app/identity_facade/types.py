@@ -419,6 +419,9 @@ if TYPE_CHECKING:
         official_agent_uri as official_agent_uri, resolve_local_actor as resolve_local_actor,
     )
     from mobe.core.domain.cells.kinds.agent.actor.ports import RenameAgentCommand as RenameAgentCommand
+    from mobe.core.domain.cells.kinds.agent.interface import (
+        DestroyPlan as DestroyPlan, ReplaceAgentDestroyPlanCommand as ReplaceAgentDestroyPlanCommand, SaveAgentDestroyPlanCommand as SaveAgentDestroyPlanCommand,
+    )
     from mobe.core.domain.cells.kinds.agent.registry._base import agent_id_for_entity_token as agent_id_for_entity_token
 
 __all__ = [
@@ -467,7 +470,7 @@ __all__ = [
     'PEOPLE_DIR', 'PUBLIC_STATE_FIELDS', 'PacError', 'Principal', 'ProtectedDocIdTooLongError',
     'RESOURCE_DIRECTORY_ALL', 'RESOURCE_ORG_MEMBERS', 'RESOURCE_ORG_SELF', 'ROLE_ADMIN', 'ROLE_MEMBER', 'ROLE_OWNER', 'RUNTIME_HEADLESS', 'RUNTIME_INTERACTIVE', 'ReadinessError',
     'RecordAgentActivityCommand', 'RecordAgentActivityIfBindingCommand', 'RecordAgentSessionRefCommand', 'ReleaseAgentCommand', 'ReleaseAgentDestroyReservationCommand',
-    'ReleaseAgentRuntimeLaunchCommand', 'RenameAgentCommand', 'ReserveAgentDestroyCommand', 'RestorePolicyAuthority', 'RestorePolicyError', 'RetireAgentLifecycleReceiptCommand',
+    'ReleaseAgentRuntimeLaunchCommand', 'RenameAgentCommand', 'DestroyPlan', 'ReplaceAgentDestroyPlanCommand', 'SaveAgentDestroyPlanCommand', 'ReserveAgentDestroyCommand', 'RestorePolicyAuthority', 'RestorePolicyError', 'RetireAgentLifecycleReceiptCommand',
     'RetireAgentSessionRefsCommand', 'RevokeAgentCapabilityCommand', 'RevokeAgentSecretCommand', 'RollbackRetiredAgentSessionRefsCommand', 'RuntimeCapability', 'RuntimeCapabilityError', 'RuntimeCapabilityStore', 'RuntimeHomePreparers',
     'SECRETS_DIRNAME', 'SEE_ACTORS', 'SEND_TO', 'SecretEvent', 'SecretResolutionError', 'SecretResolver', 'SecretSource', 'SetHarnessArgsCommand', 'SetRestoreDispositionCommand', 'SettleAgentDestroyCommand',
     'SharedCredentialBinding', 'StoredSecret', 'ToolDeclaration', 'USER_NOT_FOUND', 'UnblockAgentCommand', 'UpdateAgentCommand', 'UserHomeError',

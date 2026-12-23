@@ -50,10 +50,6 @@ from tests.support.pac import TIER_LAUNCHES, load_authored_routine
 
 
 
-
-
-
-
 def test_default_routine_renderer_preserves_name_substitution():
     from mobe.core.domain.pac.interface import load_routine_text
     from mobe.core.domain.pac.interface import render_template
@@ -294,6 +290,324 @@ def test_default_routine_compensation_joins_accepted_destroy_after_home_timeout(
     finally:
         release_setup.set()
         release_cleanup.set()
+
+
+@pytest.mark.parametrize("reject_retirement", [False, True], ids=["no-refs", "rollback"])
+def test_plan_atomic_even_without_refs(tmp_path: Path, reject_retirement: bool) -> None:
+    from dataclasses import replace
+
+    from mobe.core.app.composition import DomainCommandError
+    from mobe.identity import DestroyPlan
+
+    with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+        db.execute(OLD_TABLE)
+    app = application(tmp_path)
+    agent = app.agents.create("foo")
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, ("reg-1",), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        if reject_retirement:
+            app.agents.record_session_ref(agent.actor, agent.entity_token, "historical")
+            with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+                db.execute(
+                    "CREATE TRIGGER reject_historical_ref BEFORE INSERT ON retired_session_refs "
+                    "WHEN NEW.session_ref = 'historical' BEGIN "
+                    "SELECT RAISE(ABORT, 'injected retirement write failure'); END"
+                )
+            with pytest.raises(DomainCommandError, match="injected retirement write failure"):
+                app.agents.save_destroy_plan(plan, ("current",), reservation_token=reservation.reservation_token)
+            assert app.agents.list_destroy_plans() == ()
+            assert not app.agents.is_session_ref_retired(agent.actor, "current")
+            with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+                assert db.execute("SELECT COUNT(*) FROM agent_destroy_plans").fetchone() == (0,)
+                assert db.execute("SELECT COUNT(*) FROM retired_session_refs").fetchone() == (0,)
+                db.execute("DROP TRIGGER reject_historical_ref")
+        app.agents.save_destroy_plan(
+            plan, ("current",) if reject_retirement else (), reservation_token=reservation.reservation_token
+        )
+        assert app.agents.list_destroy_plans() == ((plan, agent),)
+        if reject_retirement:
+            assert app.agents.is_session_ref_retired(agent.actor, "historical")
+            assert app.agents.is_session_ref_retired(agent.actor, "current")
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    app._close()
+    app._close_home_lease()
+
+    restarted = application(tmp_path)
+    assert restarted.agents.find_destroy_plan(agent.agent_id) == (plan, agent)
+    restarted.agents.record_destroy_step(plan, step="2", last_error="interrupted")
+    with pytest.raises(DomainCommandError, match="changed"):
+        restarted.agents.remove_destroy_plan(plan)
+    current = replace(plan, step="2", last_error="interrupted")
+    assert restarted.agents.find_destroy_plan(agent.agent_id) == (current, agent)
+    restarted.agents.remove_destroy_plan(current)
+    assert restarted.agents.list_destroy_plans() == ()
+
+
+@pytest.mark.parametrize("table", ["retired_session_refs", "agent_destroy_plans"])
+def test_destroy_plan_publishes_without_post_commit_reads(tmp_path: Path, table: str) -> None:
+    from mobe.identity import DestroyPlan
+
+    app = application(tmp_path)
+    agent = app.agents.create("foo")
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, (), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    db = app._agent_registry._db
+
+    deny = False
+
+    def trace(statement):
+        nonlocal deny
+        deny = not db.in_transaction and statement.startswith("SELECT ") and f"FROM {table}" in statement
+
+    db.set_progress_handler(lambda: int(deny), 1)
+    db.set_trace_callback(trace)
+    try:
+        app.agents.save_destroy_plan(plan, ("current",), reservation_token=reservation.reservation_token)
+    finally:
+        db.set_trace_callback(None)
+        db.set_progress_handler(None, 0)
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    assert app.agents.is_session_ref_retired(agent.actor, "current")
+    assert app.agents.find_destroy_plan(agent.agent_id) == (plan, agent)
+
+
+def test_bad_destroy_plan_does_not_block_other_agents(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from mobe.identity import DestroyPlan
+
+    first = application(tmp_path)
+    other = first.agents.create("other")
+    first._close()
+    first._close_home_lease()
+    with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+        db.execute(
+            "INSERT INTO agent_destroy_plans VALUES (?, ?, ?, ?, ?, ?)",
+            (other.agent_id, "f" * 32, "foo", "[]", "1", None),
+        )
+
+    app = application(tmp_path)
+    assert app.agents.list_destroy_plans() == ()
+    assert app.agents.require("other") == other
+    agent = app.agents.create("foo")
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, (), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        app.agents.save_destroy_plan(plan, (), reservation_token=reservation.reservation_token)
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    assert app.agents.find_destroy_plan("foo") == (plan, agent)
+    assert sum("invalid destroy plan" in item.message for item in caplog.records) == 1
+
+
+def _save_test_destroy_plan(app, agent):
+    from mobe.identity import DestroyPlan
+
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, (), "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        app.agents.save_destroy_plan(plan, (), reservation_token=reservation.reservation_token)
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    return plan
+
+
+def test_plan_holds_both_names_after_delete(tmp_path: Path) -> None:
+    from mobe.core.app.composition import DomainCommandError
+
+    app = application(tmp_path)
+    app.agents.create("other")
+    app.agents.create("foo")
+    agent = app.agents.rename("foo", "alias")
+    plan = _save_test_destroy_plan(app, agent)
+    with pytest.raises(DaemonRequestError) as reuse:
+        app.handle("agent.create", {"name": "foo", "existing": "reuse"})
+    assert reuse.value.code == "AGENT_EXISTS"
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        with pytest.raises(DomainCommandError) as wrong_token:
+            app.agents.settle_destroy("test:wrong-reservation", "foo", expected_entity_token=agent.entity_token, reservation_token="wrong")
+        assert wrong_token.value.code == "AGENT_LAUNCH_IN_PROGRESS"
+        assert app.agents.settle_destroy("test:plan", "foo", expected_entity_token=agent.entity_token, reservation_token=reservation.reservation_token).disposition == "destroyed"
+        with pytest.raises(DomainCommandError) as duplicate:
+            app._reserve_agent_destroy(agent.actor)
+        assert duplicate.value.code == "AGENT_LAUNCH_IN_PROGRESS"
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    assert app.agents.get("foo") is None
+    from mobe.core.domain.cells.kinds.agent.actor.ports import CreateAgentCommand
+    from mobe.core.domain.cells.kinds.agent.registry._base import AgentExistsError
+    from mobe.kernel import LifecycleMutationRequest
+
+    def stored_record():
+        with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db:
+            return db.execute("SELECT * FROM lifecycle_resources WHERE resource_key='agent-record:foo'").fetchone()
+
+    before = stored_record()
+    for name, token in (("foo", "old-resource-token"), ("foo", None), ("alias", None)):
+        request = LifecycleMutationRequest("create", "attempt", "operation", token, CreateAgentCommand("create", name))
+        with pytest.raises(AgentExistsError):
+            app._agent_registry._begin_home_lifecycle(request)
+        assert stored_record() == before
+    for key in ("foo", "alias", agent.agent_id, agent.uri, f"agent:{agent.owner}:{agent.machine}:alias"):
+        assert app.agents.find_destroy_plan(key) == (plan, agent)
+    assert app.agents.find_destroy_plan(f"agent:{agent.owner}:another-node:foo") is None
+    assert app.agents.find_destroy_plan(f"agent:somebody-else:{agent.machine}:{agent.agent_id}") is None
+    resumed = app._reserve_agent_destroy(agent.actor)
+    try:
+        with pytest.raises(DomainCommandError) as duplicate:
+            app._reserve_agent_destroy(agent.actor)
+        assert duplicate.value.code == "AGENT_LAUNCH_IN_PROGRESS"
+        for name in ("foo", "alias"):
+            with pytest.raises(DomainCommandError) as taken:
+                app.agents.create(name)
+            assert taken.value.code == "AGENT_EXISTS"
+            with pytest.raises(DomainCommandError) as rename:
+                app.agents.rename("other", name)
+            assert rename.value.code == "AGENT_EXISTS"
+    finally:
+        app._release_agent_destroy_reservation(resumed.reservation_token)
+    app.agents.remove_destroy_plan(plan)
+    assert app.agents.create("foo").agent_id != agent.agent_id
+    assert app.agents.create("alias").actor == "alias"
+
+
+@pytest.mark.parametrize("operation", ["launch", "bind", "claim"])
+def test_paused_plan_blocks_launch_and_main_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
+) -> None:
+    from mobe.core.app.composition import DomainCommandError
+
+    first = application(tmp_path)
+    agent = first.agents.create("mobe", preferred_harness="pi")
+    _save_test_destroy_plan(first, agent)
+    first._close()
+    first._close_home_lease()
+    app = application(tmp_path)
+    if operation == "launch":
+        with pytest.raises(DaemonRequestError):
+            start_headless(app, "pi", agent.actor)
+        assert not app.desired_state.load().harnesses
+    elif operation == "bind":
+        with pytest.raises(DomainCommandError) as bind:
+            app._agent_liveness.bind(agent.uri, harness="pi", runtime="interactive", session_id="second")
+        assert bind.value.code == "AGENT_LAUNCH_IN_PROGRESS"
+        with pytest.raises(DomainCommandError) as login:
+            app.agents.record_session_ref(agent.uri, agent.entity_token, "second")
+        assert login.value.code == "AGENT_LAUNCH_IN_PROGRESS"
+        assert app.agents.session_ref_history(agent.uri, agent.entity_token) == ()
+    else:
+        monkeypatch.setattr(app, "_bound_inbox_uid", lambda: "op")
+        monkeypatch.setattr(app, "_read_main_agent_claim", lambda: {
+            "actor": agent.actor, "entityToken": agent.entity_token, "atMs": agent.created_at_ms,
+        })
+        assert app._ensure_main_agent().actor == "mobe-2"
+        assert not app.agents.require(agent.actor).is_main
+
+
+def test_reopened_actor_skips_saved_binding_for_destroy_plan(tmp_path: Path) -> None:
+    from mobe.kernel import HarnessLaunchSpec
+
+    first = application(tmp_path)
+    planned = first.agents.create("planned")
+    healthy = first.agents.create("healthy")
+    _save_test_destroy_plan(first, planned)
+    for agent in (planned, healthy):
+        first.desired_state.upsert_harness(HarnessLaunchSpec("pi", agent.actor, True, session_ref=agent.actor))
+    first._close()
+    first._close_home_lease()
+
+    app = application(tmp_path)
+    assert app._agent_liveness.binding(healthy.uri) is not None
+    assert app._agent_liveness.binding(planned.uri) is None
+
+
+@pytest.mark.parametrize("caller", ["routine", "landing", "rollback"])
+@pytest.mark.parametrize("planned", [False, True])
+def test_legacy_settlement_cannot_take_over_destroy_plan(tmp_path: Path, caller: str, planned: bool) -> None:
+    from mobe.core.app.composition import DomainCommandError
+
+    app = application(tmp_path)
+    agent = app.agents.create("foo")
+    plan = _save_test_destroy_plan(app, agent) if planned else None
+    receipt = app._agent_registry.home_receipt(agent.actor)
+
+    def settle():
+        if caller == "routine":
+            return app._compensate_default_agent_incarnation("test:compensate", agent.actor, agent.entity_token)
+        if caller == "landing":
+            return app.agents.settle_landing_destroy(agent.actor, expected_entity_token=agent.entity_token, operation_id="test:landing")
+        return app.agents.destroy_landing_home(agent.actor, expected_entity_token=agent.entity_token)
+
+    if planned:
+        with pytest.raises(DomainCommandError) as rejected:
+            settle()
+        assert rejected.value.code == "AGENT_LAUNCH_IN_PROGRESS"
+        assert app.agents.get(agent.actor) == agent
+        assert app._agent_registry.home_receipt(agent.actor) == receipt
+        assert app.agents.find_destroy_plan(agent.actor) == (plan, agent)
+    else:
+        assert settle() == ("destroyed" if caller == "landing" else True)
+        assert app.agents.get(agent.actor) is None
+        assert not Path(receipt.path).exists()
+
+
+@pytest.mark.parametrize("fault", ["mismatch", "read", "write", "unknown-claim"])
+def test_plan_home_settlement_skips_only_verified_leftovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str,
+) -> None:
+    from mobe.core.app.composition import DomainCommandError
+
+    app = application(tmp_path)
+    agent = app.agents.create("foo")
+    plan = _save_test_destroy_plan(app, agent)
+    receipt = app._agent_registry.home_receipt(agent.actor)
+    root = Path(receipt.path)
+    mirror = root / "state" / "home-receipt.json"
+    if fault == "mismatch":
+        payload = json.loads(mirror.read_text())
+        payload["entityToken"] = "f" * 32
+        mirror.write_text(json.dumps(payload))
+    elif fault == "read":
+        original_read = Path.read_text
+
+        def unreadable(path, *args, **kwargs):
+            if path == mirror:
+                raise PermissionError("injected mirror read failure")
+            return original_read(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", unreadable)
+    elif fault == "unknown-claim":
+        with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+            db.execute(
+                "INSERT INTO lifecycle_resources VALUES (?, ?, 1, '[]')",
+                (f"agent-home-effect:create:{agent.actor}", "unreadable-claim"),
+            )
+    else:
+        with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as db, db:
+            db.execute(
+                "CREATE TRIGGER fail_cleaned_receipt BEFORE UPDATE ON lifecycle_resources "
+                "WHEN json_extract(NEW.payload, '$.status') = 'cleaned' BEGIN "
+                "SELECT RAISE(ABORT, 'injected cleanup write failure'); END"
+            )
+    reservation = app._reserve_agent_destroy(agent.actor)
+    try:
+        if fault == "mismatch":
+            settled = app.agents.settle_destroy("test:receipt", agent.actor, expected_entity_token=agent.entity_token, reservation_token=reservation.reservation_token)
+            assert settled.disposition == "leftover"
+            assert mirror.exists()
+        else:
+            with pytest.raises(DomainCommandError) as failure:
+                app.agents.settle_destroy("test:receipt", agent.actor, expected_entity_token=agent.entity_token, reservation_token=reservation.reservation_token)
+            assert failure.value.code != "AGENT_LAUNCH_IN_PROGRESS"
+            if fault == "unknown-claim":
+                assert "invalid-registry-receipt" in str(failure.value)
+                assert mirror.exists()
+    finally:
+        app._release_agent_destroy_reservation(reservation.reservation_token)
+    assert app._agent_registry.get(agent.actor) is None
+    assert app.agents.get(agent.actor) is None
+    assert app.agents.find_destroy_plan(agent.actor)[0] == plan
 
 
 def test_exact_agent_destroy_settlement_recovers_revoked_home_after_restart(

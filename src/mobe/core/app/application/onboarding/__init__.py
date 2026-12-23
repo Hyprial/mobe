@@ -248,8 +248,10 @@ class _OnboardingAssemblyMixin:
     def _discover_organizations_on_login(
         self, *, before_join: Callable[[], None] | None = None
     ) -> None:
+        from mobe.core.app.application.netendpoints.reconciliation.signing_keys import handover_for
         from mobe.core.app.daemon_wiring.onboarding.org_registry import discover_organizations_for_app
 
+        handover_for(self).request()
         discover_organizations_for_app(self, before_join=before_join)
 
     def _first_run_attempt_port(self, gateway: Any, onboarding_root: Any) -> Any:

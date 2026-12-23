@@ -193,8 +193,11 @@ def _binding(app, message: InboxMessage, route: Route, digest: str, *, incoming:
         _validate_request(message)
         if not _published(app, route, message.sender, incoming=incoming):
             raise ValueError("unverified Agent")
-    elif message.sender != canonical_user_uri(sender["uid"]):
-        raise ValueError("direct user sender changed")
+    else:
+        if message.sender != canonical_user_uri(sender["uid"]):
+            raise ValueError("direct user sender changed")
+        if incoming:
+            check_summary(message.summary, required=False)
     if message.recipient != canonical_user_uri(recipient["uid"]):
         raise ValueError("direct user participants changed")
     return {

@@ -356,7 +356,7 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 {"v":2,"op":"member-signing-key","requestId":"k2","params":{"tailnetId":"root","deviceUid":"…","publicKey":"…"},"sender":{}}
 ```
 
-- `signing-key-set` 只能从本机 stdio 调用，结果回显 `deviceUid` 和 `publicKey`。边车只把公钥放在内存里，不读密钥文件。重启后由 daemon 再交一次。
+- `signing-key-set` 只能从本机 stdio 调用，结果回显 `deviceUid` 和 `publicKey`。边车只把公钥放在内存里，不读密钥文件。重启后由 daemon 再交，同一把公钥可能交到两次；公钥不变时边车不再提交。
 - 上例的 `sender` 只是示意，实际必须填写完整的发送设备描述，空对象会被拒绝。
 - `member-signing-key` 是边车之间的控制操作，不能从 stdio 调用，结果回显 `deviceId`、`deviceUid`、`publicKey`。准入与远端 `dm-roster` 的成员检查相同：发送设备有效，两把节点公钥一致，实际连接的对端公钥等于成员行中已登记的那一把。不查邀请记录。没有成员行时返回 `MEMBER_UNKNOWN`，已撤销时返回 `MEMBER_REVOKED`。
 - 两种值都只接受一种写法：`deviceUid` 为 32 位小写十六进制，`publicKey` 为 32 字节的规范带填充 base64。

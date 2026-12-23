@@ -313,7 +313,10 @@ def test_reset_keeps_a_responsibility_edit_during_stop(app, monkeypatch):
     assert result["cleared"] == preview["clears"]
     assert result["removedMembers"] == preview["removedMembers"] == ["worker-codex"]
     cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
-    assert cell["params"] == {"responsibility": "Reviews notes."}
+    assert cell["params"] == {
+        "agent.device": app.agents.require("worker").machine,
+        "responsibility": "Reviews notes.",
+    }
     assert cell["members"] == [{"ref": preview["actor"], "role": "harness"}]
 
 

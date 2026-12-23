@@ -2,7 +2,7 @@ from __future__ import annotations
 import hashlib
 import json
 from uuid import NAMESPACE_URL, uuid5
-from mobe.kernel import ipc_errors, parse_user_uri
+from mobe.kernel import ipc_errors, parse_user_uri, summary_from_text
 from mobe.core.domain.messaging.inbox.correlation import matches_original_send
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
@@ -334,7 +334,7 @@ class InboxServiceReceiveMixin:
                     lifecycle=DeliveryLifecycle.ONLINE_ONLY,
                     idempotency_key=f"target-unresolved:{message.message_id}",
                     created_at_ms=now_ms,
-                    summary=text[:512],
+                    summary=summary_from_text(text),
                 ),
             )
         )
