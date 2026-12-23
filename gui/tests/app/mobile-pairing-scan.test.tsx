@@ -377,9 +377,11 @@ describe('adding a computer while another one is connected', () => {
     vi.spyOn(Date, 'now').mockReturnValue(created.expiresAtMs - 60_000);
     const { startPairing, set } = await openAddComputer(() => created.pairingLink);
     startPairing.mockRejectedValueOnce({ code: 'TARGET_UNREACHABLE', message: '连不上这台电脑', dispatch: 'not-dispatched' });
+    const returned = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
     await scan();
     expect(await screen.findByRole('alert')).toHaveTextContent('连不上这台电脑');
     expect(screen.getByText('配对并连接目标电脑')).toBeTruthy();
+    await act(async () => { await returned; });
 
     startPairing.mockImplementationOnce(async () => {
       const next: MobileShellState = {
