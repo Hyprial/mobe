@@ -85,10 +85,14 @@ _ADMISSION = {
 _DEFAULT_EVENT_LOGGER = logging.getLogger("mobe.actor_runtime")
 
 
-def _log_event(event: ActorEvent) -> None:
+def _log_event(event: ActorEvent, snapshot: ActorSnapshot | None = None) -> None:
     level = (
         logging.ERROR
         if event.kind in {ActorEventKind.CHILD_FAILED, ActorEventKind.CHILD_QUARANTINED}
+        and (
+            snapshot is None
+            or snapshot.state not in {ActorState.STOPPING, ActorState.STOPPED}
+        )
         else logging.INFO
     )
     payload = {
@@ -116,8 +120,15 @@ class _Record:
     kind: str
 
 
-def _default_sink() -> Callable[[ActorEvent], None]:
-    return _log_event
+def _default_sink(engine: AbiEngine) -> Callable[[ActorEvent], None]:
+    def log(event: ActorEvent) -> None:
+        try:
+            snapshot = engine.snapshot(event.handle)
+        except KeyError:
+            snapshot = None
+        _log_event(event, snapshot)
+
+    return log
 
 
 def _command_completed_enabled(custom_sink: bool) -> Callable[[], bool]:
@@ -169,7 +180,7 @@ class AbiEngine:
         self._config = selected
         self._policies = freeze_policy_catalog(selected.policies)
         self._table = _policy_tuples(dict(self._policies))
-        self._event_sink = selected.event_sink or _default_sink()
+        self._event_sink = selected.event_sink or _default_sink(self)
         self._cpu = selected.cpu_accounting
         self._lock = threading.RLock()
         self._records: dict[str, _Record] = {}

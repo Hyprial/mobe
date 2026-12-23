@@ -23,15 +23,19 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
-from mobe.kernel import identity_slug
 from mobe.kernel import (
-    ProcessFileLock,
+    identity_slug,
     inspect_private_file,
     ipc_errors,
+    log_machine_identity_change,
+    machine_fallback_fingerprint,
+    MachineIdentity,
     mkdir_private_directory,
     prepare_private_lock_file,
     private_access_supported,
+    ProcessFileLock,
     read_private_file,
+    warn_changed_fallback,
     write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
@@ -54,12 +58,14 @@ def unique_fields(pairs):
 
 class Store:
     def __init__(self, *, state_dir: Path, owner: str, subject: str,
-                 device_uid: str, fingerprint: str):
+                 device_uid: str, identity: MachineIdentity):
         self.state_dir = Path(state_dir)
         self.owner = owner
         self.subject = subject
         self.device_uid = device_uid
-        self.fingerprint = fingerprint
+        self.identity = identity
+        self.fingerprint = identity.fingerprint
+        self.identity_status = identity.status
         try:
             slug = identity_slug(owner)
             if (not self.state_dir.is_absolute() or slug in {".", ".."}
@@ -167,8 +173,26 @@ class Store:
                             private, value["createdAt"], value["state"])
         except (OSError, ValueError, TypeError, KeyError, UnicodeError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
-        if (record.machine_fingerprint != self.fingerprint
-                or record.device_uid != self.device_uid or record.subject != self.subject):
+        if self.fingerprint is None:
+            if record.device_uid != self.device_uid or record.subject != self.subject:
+                raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            return record
+        if record.machine_fingerprint != self.fingerprint:
+            if self.identity_status == "absent":
+                warn_changed_fallback()
+            elif (
+                self.identity_status == "known"
+                and record.state in {"unbound", "bound"}
+                and record.machine_fingerprint == machine_fallback_fingerprint()
+            ):
+                record = replace(record, machine_fingerprint=self.fingerprint)
+                self._write(record)
+                log_machine_identity_change("updated", "unknown", self.identity.source)
+            elif record.state != "quarantined":
+                record = replace(record, state="quarantined")
+                self._write(record)
+                log_machine_identity_change("quarantined", "unknown", self.identity.source)
+        if record.device_uid != self.device_uid or record.subject != self.subject:
             if record.state != "quarantined":
                 record = replace(record, state="quarantined")
                 self._write(record)
@@ -225,8 +249,10 @@ class Store:
         default is the store's usual wait.
         """
 
-        if any(not isinstance(v, str) or not v or len(v) > 1024
-               for v in (self.owner, self.subject, self.device_uid, self.fingerprint)):
+        if self.fingerprint is None or any(
+            not isinstance(v, str) or not v or len(v) > 1024
+            for v in (self.owner, self.subject, self.device_uid, self.fingerprint)
+        ):
             raise Error(ipc_errors.USER_KEY_ABSENT)
         with self.locked(timeout=lock_timeout):
             try:

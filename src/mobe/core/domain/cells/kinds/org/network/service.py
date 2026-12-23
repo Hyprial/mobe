@@ -827,8 +827,8 @@ class OrgNetworkService(TailnetLifecycle):
             key_generation=record.key_generation,
             updated_at=published_at,
             client_public_by_server=client_public_by_server,
-            machine_fingerprint=binding.machine_fingerprint,
-            first_published_at=binding.first_published_at,
+            machine_fingerprint=(binding.machine_fingerprint if binding is not None else None),
+            first_published_at=(binding.first_published_at if binding is not None else None),
             device_uid=record.device_uid if id_form_minting() else None,
             **published_pair(self._encryption_key, current=current),
         )

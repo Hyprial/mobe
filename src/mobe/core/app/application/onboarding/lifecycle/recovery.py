@@ -153,6 +153,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from mobe.kernel import ipc_errors, machine_identity, MachineIdentity, OnboardingGatewayError
 from mobe.identity import (
     OIDC_IDENTITY_MODE,
     IdentityRecordError,
@@ -172,7 +173,6 @@ from mobe.core.edge.api.request_catalog.onboarding.state import (
     Surface,
 )
 from mobe.core.app.user_key.login_key import ensure_login_user_key
-from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from ..user_key_wire import user_key_block
 
@@ -182,6 +182,19 @@ _RETRY_SERVING_START = "serving-start"
 _LOG = logging.getLogger("mobe.daemon.onboarding.recovery")
 _CLOSE_JOIN_SECONDS = 2.0
 _KEY_LOCK_SECONDS = 5.0
+_IDENTITY_RETRY_KEY = "machine-identity-key-retry"
+_IDENTITY_RETRY_INITIAL_SECONDS = 5.0
+_IDENTITY_RETRY_MAX_SECONDS = 300.0
+_IDENTITY_RETRY_FAILURE_LIMIT = 3
+_RETRYABLE_KEY_CODES = frozenset(
+    {
+        ipc_errors.USER_KEY_ABSENT,
+        ipc_errors.USER_KEY_UNBOUND,
+        ipc_errors.USER_KEY_QUARANTINED,
+        "KEY_UNAVAILABLE",
+        DEVICE_ENSURE_FAILED,
+    }
+)
 _RESUMABLE = frozenset({"promoting", "unknown"})
 _TERMINAL_FAILURES = frozenset({"failed", "cancelled"})
 _MAX_FAILURE_RECEIPTS = 8
@@ -207,8 +220,9 @@ class ServingRecovery:
         device_reader: Callable[[Path], Any] = read_device_record,
         journal_reader: Callable[[Path], Any] = journal.read_journal,
         provisioner: Any | None = None,
-        user_key: Callable[[Path, Path, str, Any], Any] = ensure_login_user_key,
-        encryption_key: Callable[[Path, Path], Any] | None = ensure_encryption_key,
+        user_key: Callable[[Path, Path, str, Any, MachineIdentity], Any] = ensure_login_user_key,
+        encryption_key: Callable[[Path, Path, MachineIdentity], Any] | None = ensure_encryption_key,
+        scheduler: Any | None = None,
     ) -> None:
         self._operations = operations
         self._home = Path(home)
@@ -218,10 +232,15 @@ class ServingRecovery:
         self._device_reader = device_reader
         self._journal_reader = journal_reader
         self._provisioner = provisioner
+        self._scheduler = scheduler
         self._lock = threading.Lock()
         self._run_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._closed = False
+        self._retry_generation = 0
+        self._retry_scheduled = False
+        self._retry_delay = _IDENTITY_RETRY_INITIAL_SECONDS
+        self._retry_failures = 0
 
     def start(self) -> None:
         """Begin the single attempt of this start; never raises, never waits."""
@@ -252,6 +271,9 @@ class ServingRecovery:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._retry_scheduled = False
+        if self._scheduler is not None:
+            self._scheduler.cancel(_IDENTITY_RETRY_KEY)
         self.join(_CLOSE_JOIN_SECONDS)
 
     def interrupted_first_login(self) -> OperationRecord | None:
@@ -328,6 +350,7 @@ class ServingRecovery:
                     ready=False,
                     error=authored_error(ipc_errors.IDENTITY_UNBOUND),
                 )
+            current_identity = self._current_machine_identity()
             device = self._device_reader(self._home)
             if device is not None and getattr(device, "owner", None) != owner:
                 _LOG.info("device record belongs to another owner; re-provisioning")
@@ -340,7 +363,7 @@ class ServingRecovery:
                 if record.kind == "initialize" and record.account_owner == owner
             ]
             if device is None:
-                device, error_code = self._provision_with_error(owner, records)
+                device, error_code = self._provision_with_error(owner, records, current_identity)
                 if device is None:
                     return _relogin_device_block(
                         ready=False,
@@ -352,8 +375,8 @@ class ServingRecovery:
                         ready=False,
                         error=authored_error(ipc_errors.IDENTITY_UNBOUND),
                     )
-            self._ensure_encryption_key(owner, device)
-            key_state = self._ensure_user_key(owner, device)
+            self._ensure_encryption_key(owner, device, current_identity)
+            key_state = self._ensure_user_key(owner, device, current_identity)
             resumed = [record for record in mine if record.state in _RESUMABLE]
             for record in resumed:
                 self._complete(record, owner)
@@ -395,11 +418,12 @@ class ServingRecovery:
         owner = self._owner()
         if owner is None:
             return "no-owner"
+        current_identity = self._current_machine_identity()
         device = self._device_reader(self._home)
         if device is not None and getattr(device, "owner", None) != owner:
             _LOG.info("device record belongs to another owner; re-provisioning")
             device = None
-        self._ensure_encryption_key(owner, device)
+        self._ensure_encryption_key(owner, device, current_identity)
         state = self._journal_reader(self._operations.root)
         records = () if state is None else tuple(state.snapshot.records)
         mine = [
@@ -410,14 +434,14 @@ class ServingRecovery:
         if device is not None and any(r.state == "completed" for r in mine):
             return "already-complete"
         if device is None:
-            device = self._provision(owner, records)
+            device = self._provision(owner, records, current_identity)
             if device is None:
                 return "device-failed"
             if self._owner() != owner:
                 _LOG.info("owner changed during device provisioning; stopping")
                 return "owner-changed"
-            self._ensure_encryption_key(owner, device)
-            self._ensure_user_key(owner, device)
+            self._ensure_encryption_key(owner, device, current_identity)
+            self._ensure_user_key(owner, device, current_identity)
         resumed = [record for record in mine if record.state in _RESUMABLE]
         for record in resumed:
             self._complete(record, owner)
@@ -426,7 +450,134 @@ class ServingRecovery:
             return "initialized"
         return "resumed" if resumed else "nothing-to-resume"
 
-    def _ensure_encryption_key(self, owner: str, device: Any) -> None:
+    def _current_machine_identity(self) -> MachineIdentity:
+        try:
+            return machine_identity()
+        except Exception:
+            return MachineIdentity("unreadable", "unknown", None)
+
+    def _identity_unreadable(self, identity: MachineIdentity | None = None) -> bool:
+        current = identity if identity is not None else self._current_machine_identity()
+        return current.status == "unreadable"
+
+    def _schedule_identity_retry(self) -> None:
+        if self._scheduler is None:
+            return
+        with self._lock:
+            if self._closed or self._retry_scheduled:
+                return
+            self._retry_generation += 1
+            generation = self._retry_generation
+            delay = self._retry_delay
+            self._retry_delay = min(
+                _IDENTITY_RETRY_MAX_SECONDS, self._retry_delay * 2
+            )
+            self._retry_scheduled = True
+        if not self._scheduler.schedule(
+            _IDENTITY_RETRY_KEY, generation, delay, self._retry_identity_keys
+        ):
+            with self._lock:
+                self._retry_scheduled = False
+
+    def _retry_failed_step(self) -> None:
+        """Retry a step that failed with a readable identity, a bounded number of times.
+
+        Waiting for the identity itself has no limit: only the platform can end
+        it.  A failed step may be permanent (a quarantined key, an unsupported
+        store), so it stops here and the next daemon start or login tries again.
+        """
+
+        with self._lock:
+            self._retry_failures += 1
+            exhausted = self._retry_failures >= _IDENTITY_RETRY_FAILURE_LIMIT
+        if exhausted:
+            _LOG.warning("identity recovery stopped after repeated failures")
+            return
+        self._schedule_identity_retry()
+
+    def _retry_identity_keys(self, generation: int) -> None:
+        with self._lock:
+            if self._closed or generation != self._retry_generation:
+                return
+            self._retry_scheduled = False
+        if not self._run_lock.acquire(blocking=False):
+            self._schedule_identity_retry()
+            return
+        try:
+            identity = self._current_machine_identity()
+            if self._identity_unreadable(identity):
+                self._schedule_identity_retry()
+                return
+            owner = self._owner()
+            if owner is None:
+                return
+            device = self._device_reader(self._home)
+            if device is not None and getattr(device, "owner", None) != owner:
+                _LOG.info("device record belongs to another owner; re-provisioning")
+                device = None
+            if device is None:
+                if not self._retry_current(generation):
+                    return
+                state = self._journal_reader(self._operations.root)
+                records = () if state is None else tuple(state.snapshot.records)
+                device = self._provision(owner, records, identity)
+                if device is None:
+                    self._retry_failed_step()
+                    return
+                if not self._retry_current(generation) or self._owner() != owner:
+                    _LOG.info("owner changed during identity retry provisioning; stopping")
+                    return
+            if not self._retry_current(generation):
+                return
+            encryption_ready = self._ensure_encryption_key(owner, device, identity)
+            if not self._retry_current(generation):
+                return
+            user_key = self._ensure_user_key(owner, device, identity)
+            user_key_code = user_key.get("code") if isinstance(user_key, dict) else None
+            user_key_retryable = (
+                isinstance(user_key, dict)
+                and user_key.get("state") == "unavailable"
+                and user_key_code in _RETRYABLE_KEY_CODES
+            )
+            if not encryption_ready or user_key is None or user_key_retryable:
+                self._retry_failed_step()
+                return
+            state = self._journal_reader(self._operations.root)
+            records = () if state is None else tuple(state.snapshot.records)
+            mine = [
+                record
+                for record in records
+                if record.kind == "initialize" and record.account_owner == owner
+            ]
+            resumed = [record for record in mine if record.state in _RESUMABLE]
+            for record in resumed:
+                if not self._retry_current(generation):
+                    return
+                self._complete(record, owner)
+            if not resumed and (
+                not mine or all(record.state in _TERMINAL_FAILURES for record in mine)
+            ):
+                if not self._retry_current(generation):
+                    return
+                self._initialize_fresh(owner)
+        except Exception as error:
+            _LOG.warning("identity recovery retry failed: %s", type(error).__name__)
+            self._retry_failed_step()
+            return
+        finally:
+            self._run_lock.release()
+        with self._lock:
+            if not self._closed and generation == self._retry_generation:
+                self._retry_delay = _IDENTITY_RETRY_INITIAL_SECONDS
+                self._retry_failures = 0
+
+    def _retry_current(self, generation: int) -> bool:
+        with self._lock:
+            return not self._closed and generation == self._retry_generation
+
+    def _ensure_encryption_key(
+        self, owner: str, device: Any, identity: MachineIdentity | None = None
+    ) -> bool:
         """Ensure this device's encryption key; never raises and never blocks the pass.
 
         The step runs under the home's identity transaction lock, so a
@@ -439,7 +590,11 @@ class ServingRecovery:
         """
 
         if self._encryption_key is None or device is None:
-            return
+            return True
+        current_identity = identity if identity is not None else self._current_machine_identity()
+        if self._identity_unreadable(current_identity):
+            self._schedule_identity_retry()
+            return False
         try:
             held_here = IdentityTransactionLock.is_held_in_process(self._home)
             transaction = (
@@ -449,20 +604,30 @@ class ServingRecovery:
             )
         except IdentityTransactionBusy:
             _LOG.info("encryption key skipped: the identity transaction is busy")
-            return
+            return False
         except Exception as error:
             _LOG.warning("encryption key was not ensured: %s", type(error).__name__)
-            return
+            return False
         with transaction:
             try:
                 if self._owner() != owner:
                     _LOG.info("owner changed before the encryption key; skipping")
-                    return
-                self._encryption_key(self._home, Path(self._operations.root).parent)
+                    return True
+                result = self._encryption_key(
+                    self._home, Path(self._operations.root).parent, current_identity
+                )
+                return isinstance(result, dict)
             except Exception as error:
                 _LOG.warning("encryption key was not ensured: %s", type(error).__name__)
+                return False
 
-    def _ensure_user_key(self, owner: str, device: Any) -> dict[str, Any] | None:
+    def _ensure_user_key(
+        self, owner: str, device: Any, identity: MachineIdentity | None = None
+    ) -> dict[str, Any] | None:
+        current_identity = identity if identity is not None else self._current_machine_identity()
+        if self._identity_unreadable(current_identity):
+            self._schedule_identity_retry()
+            return None
         try:
             transaction = IdentityTransactionLock.acquire(
                 self._home, timeout=_KEY_LOCK_SECONDS
@@ -478,7 +643,9 @@ class ServingRecovery:
                 _LOG.info("owner changed before the user key; skipping")
                 return None
             state_dir = Path(self._operations.root).parent
-            result = self._user_key(self._home, state_dir, owner, device)
+            result = self._user_key(
+                self._home, state_dir, owner, device, current_identity
+            )
             _LOG.info("user key state: %s", result.get("state"))
             if isinstance(result, dict) and isinstance(result.get("state"), str):
                 return {"state": result["state"], "code": result.get("code")}
@@ -516,15 +683,27 @@ class ServingRecovery:
         else:
             _LOG.warning("fresh initialize receipt stayed %s", record.state)
 
-    def _provision(self, owner: str, records: tuple[OperationRecord, ...]) -> Any | None:
-        device, _code = self._provision_with_error(owner, records)
+    def _provision(
+        self,
+        owner: str,
+        records: tuple[OperationRecord, ...],
+        identity: MachineIdentity | None = None,
+    ) -> Any | None:
+        device, _code = self._provision_with_error(owner, records, identity)
         return device
 
     def _provision_with_error(
-        self, owner: str, records: tuple[OperationRecord, ...]
+        self,
+        owner: str,
+        records: tuple[OperationRecord, ...],
+        identity: MachineIdentity | None = None,
     ) -> tuple[Any | None, str | None]:
         surface = self._recovery_surface(owner)
         context = self._context(surface, owner)
+        current_identity = identity if identity is not None else self._current_machine_identity()
+        if self._identity_unreadable(current_identity):
+            self._schedule_identity_retry()
+            return None, DEVICE_ENSURE_FAILED
         failures = sum(
             1
             for record in records

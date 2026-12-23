@@ -67,14 +67,20 @@ def test_the_gate_is_present_and_is_the_merge_gate():
     assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit", "gui-unit", "native-conformance"]
 
 
+GUI_UNIT_CONDITION = "steps.scope.outputs.selected == 'true'"
+
+
 def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
+    """The commands are the ones the job ran before it was scoped (#2104): each
+    step gained a condition, never a change to its command."""
     job = policy.jobs_of(GATE)["gui-unit"]
     assert job["runs-on"] == "ubuntu-latest"
     steps = job["steps"]
-    assert all("if" not in step for step in steps)
+    selected = [step for step in steps if "if" in step]
+    assert all(step["if"] == GUI_UNIT_CONDITION for step in selected)
     setup = next(step for step in steps if step.get("uses", "").startswith("actions/setup-node@"))
     assert str(setup["with"]["node-version"]) == "24"
-    commands = [step["run"] for step in steps if "run" in step]
+    commands = [step["run"] for step in selected if "name" in step]
     engine = commands.pop(1)
     for fragment in ('rustup toolchain install "${RUST_VERSION}"', "bash scripts/build/build_native_engine.sh\n", "import mobe._core.actors"):
         assert fragment in engine
@@ -87,6 +93,14 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
         'node scripts/ci/check_gui_mock_source.mjs "${args[@]}"',
     ):
         assert fragment in ledgers
+    architecture = commands.pop(2)
+    for fragment in (
+        "node --test gui/tests/architecture/daemon-request.node.mjs gui/tests/architecture/unavailable-copy-ledger.node.mjs",
+        'args=(--base-ref "${GUI_ARCHITECTURE_BASE_SHA}")',
+        'node scripts/ci/check_gui_request_architecture.mjs "${args[@]}"',
+        'node scripts/ci/check_gui_unavailable_copy.mjs "${args[@]}"',
+    ):
+        assert fragment in architecture
     assert commands == [
         'uv sync --locked --python "${PYTHON_VERSION}" --extra test',
         "npm --prefix gui ci",

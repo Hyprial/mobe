@@ -9,9 +9,9 @@
 #   makes the reason ``shutdown`` whatever order the requests arrived in, so a
 #   SIGTERM can never be turned into a reopened bootstrap by a later or an
 #   earlier logout.  A run that recorded no request at all is ``shutdown``.
-# - Two independent monotonic booleans are used instead of one overwritten
-#   value, so concurrent requests from a signal handler and a worker thread
-#   need no lock and cannot race each other into ``logout``.
+# - Independent monotonic flags keep the exit classification independent of
+#   arrival order. An involuntary stop overrides deliberate intent as well as
+#   logout; neither a signal nor IPC can erase a recorded failure stop.
 """The explicit stop reason a serving ``DaemonApplication`` reports."""
 
 from __future__ import annotations
@@ -27,17 +27,20 @@ STOP_SHUTDOWN = "shutdown"
 class StopFlags:
     """Sticky stop policy of one application run."""
 
-    __slots__ = ("logout", "other")
+    __slots__ = ("logout", "operator", "unexpected")
 
     def __init__(self) -> None:
         self.logout = False
-        self.other = False
+        self.operator = False
+        self.unexpected = False
 
     def note(self, source: str) -> None:
         if source == "auth-logout":
             self.logout = True
+        elif source in ("ipc-shutdown", "signal"):
+            self.operator = True
         else:
-            self.other = True
+            self.unexpected = True
 
     def bind(self, callback: Callable[[], None], source: str) -> Callable[[], None]:
         def request() -> None:
@@ -48,4 +51,8 @@ class StopFlags:
 
     @property
     def reason(self) -> str:
-        return STOP_LOGOUT if self.logout and not self.other else STOP_SHUTDOWN
+        return STOP_LOGOUT if self.logout and not (self.operator or self.unexpected) else STOP_SHUTDOWN
+
+    @property
+    def deliberate(self) -> bool:
+        return (self.logout or self.operator) and not self.unexpected

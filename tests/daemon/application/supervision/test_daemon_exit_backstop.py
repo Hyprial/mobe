@@ -323,6 +323,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
     """
     program = textwrap.dedent(
         """
+        import os
         import threading
         import sys
         from types import SimpleNamespace
@@ -354,7 +355,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
             facade._pending = {}
             facade._actor = SimpleNamespace(close_runtime=blocked_join)
             def request(command, expected, *, timeout):
-                assert timeout == 5.0, timeout
+                assert 0 < timeout <= 5.0, timeout
                 return SimpleNamespace(drain_complete=True)
             facade._request = request
             harnesses = object.__new__(ManagedHarnessRuntime)
@@ -368,6 +369,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
 
         class Stub(_StartupMixin, _ShutdownMixin):
             _owns_process_exit = True
+            _exit_process = staticmethod(os._exit)
             _lock_stream = None
             _home_guard = SimpleNamespace(claim=lambda: None)
             node_id = "isolated-close-hang"
@@ -380,7 +382,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
                 pass
             def _log_trace(self, *args, **kwargs):
                 pass
-            def _close(self):
+            def _close(self, *, final=False):
                 print("CLOSE_ENTERED", file=sys.stderr, flush=True)
                 if stage == "generic":
                     threading.Event().wait()

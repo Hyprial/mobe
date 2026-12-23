@@ -150,9 +150,6 @@ pub(crate) fn run_drain(
 ) -> (bool, f64, Vec<String>) {
     let start = Instant::now();
     let deadline = start + std::time::Duration::from_secs_f64(timeout.max(0.0));
-    if engine_wide {
-        engine.enter_engine_wide_drain();
-    }
     for cell in cells {
         {
             let mut inner = lock(&cell.inner);
