@@ -136,6 +136,7 @@ from mobe.kernel import ipc_errors
 POLICY_UNAVAILABLE_EVENT = "cell.member_policy_unavailable"
 OWN_HARNESS_MISMATCH = "OWN_MEMBER_HARNESS_MISMATCH"
 POLICY_APPLY_STARTED_EVENT = "cell.member_policy_apply_started"
+_POLICY_APPLY_DEFERRED_EVENT = "cell.member_policy_apply_deferred"
 POLICY_APPLIED_EVENT = "cell.member_policy_applied"
 POLICY_APPLY_FAILED_EVENT = "cell.member_policy_apply_failed"
 _OWN_LAUNCH: ContextVar[str | None] = ContextVar("mobe_cell_own_launch", default=None)
@@ -364,11 +365,17 @@ class OwnMemberEffects(SelfStartingMembers):
             own = replace(own, replaces=replaces)
         else:
             code, detail = refusal
-            if self._waiting_changes.holds(intent.attempt_id):
+            waiting = self._waiting_changes.of_member(own.actor, intent.fence.member)
+            deferred = False
+            if waiting is not None and waiting.attempt_id == intent.attempt_id:
                 policies.release(own.key, version=intent.fence.revision)
-            self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec, previous=previous,
-                               code=code, detail=detail, rolledBack=False, action=action,
-                               restarted=False)
+                deferred = waiting.failure is None
+            self._policy_event(
+                "info" if deferred else "warn",
+                _POLICY_APPLY_DEFERRED_EVENT if deferred else POLICY_APPLY_FAILED_EVENT,
+                intent, spec, previous=previous, code=code, detail=detail,
+                rolledBack=False, action=action, restarted=False,
+            )
             return self._own_kept(intent, previous, harnesses, own, before, code, detail)
         code, detail = self._own_launch(intent, spec, harnesses, own, policies)
         if code is None:
@@ -572,7 +579,7 @@ class OwnMemberEffects(SelfStartingMembers):
         change = WaitingChange(own.actor, intent.fence.member, intent.attempt_id, own.spec)
         for last in (False, True):
             try:
-                replaces = prepare(own.spec, restart=True)
+                replaces = prepare(own.spec, restart=True, wait_for_download=False)
                 return replaces if isinstance(replaces, str) else None
             except Exception as error:  # noqa: BLE001 - raised again unless it can be asked again
                 state = self._waiting_changes.note(harnesses, own.harness_id, change)

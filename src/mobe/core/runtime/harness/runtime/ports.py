@@ -158,12 +158,14 @@ class PrepareHarnessReplacementCommand:
 
     Answered with ``HarnessReplacementPrepared`` when the replacement may be
     started, and at once when nothing that runs would be replaced.  With
-    ``restart`` an unchanged spec counts as a replacement too.
+    ``restart`` an unchanged spec counts as a replacement too.  Cell reconcile
+    sets ``wait_for_download`` to false: it can apply the document later.
     """
 
     correlation_id: str
     spec: HarnessLaunchProjection
     restart: bool = False
+    wait_for_download: bool = True
 
 
 @dataclass(frozen=True, slots=True)

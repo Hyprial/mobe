@@ -377,7 +377,8 @@ class _DeferredStartBehavior:
             )
             return
         self._prepare_replacement(
-            key, record, spec, command.correlation_id, lifecycle=False, launch=False
+            key, record, spec, command.correlation_id, lifecycle=False, launch=False,
+            wait_for_download=command.wait_for_download,
         )
 
 
@@ -390,8 +391,9 @@ class _DeferredStartBehavior:
         *,
         lifecycle: bool,
         launch: bool,
+        wait_for_download: bool = True,
     ) -> None:
-        """Wait for the dependency of ``spec``; ``record`` is not touched."""
+        """Prepare the dependency of ``spec``; ``record`` is not touched."""
 
         if self._start_admission_full():
             self._reject_correlation(
@@ -404,7 +406,8 @@ class _DeferredStartBehavior:
         )
         self._replacements[key] = replacement
         self._start_inflight[replacement.preparation_id] = spec.member or spec.name
-        io, wait_seconds = self._io, self._explicit_prepare_wait()
+        io = self._io
+        wait_seconds = self._explicit_prepare_wait() if wait_for_download else 0.0
         assert io is not None
         io.call(
             replacement.preparation_id, replacement.generation, self._version,

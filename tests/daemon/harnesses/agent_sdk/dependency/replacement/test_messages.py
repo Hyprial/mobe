@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.cell_delivery import compose_headless_cell_delivery
+from mobe.core.app.composition.cells import recheck_started_members
 from mobe.core.app.runtime import DaemonEventBridge
 from mobe.core.domain.messaging.inbox import (
     ConsumptionState,
@@ -145,6 +146,7 @@ class _Mail:
         A tick can meet the old process in the moment it closes.
         """
 
+        recheck_started_members(self.download.app)
         try:
             self._bridge.on_timer()
         except DomainCommandError as error:

@@ -249,20 +249,22 @@ class HarnessPortClient:
         ).changed
 
     def prepare_replacement(
-        self, spec: HarnessLaunchSpec, *, restart: bool = False
+        self, spec: HarnessLaunchSpec, *, restart: bool = False, wait_for_download: bool = True
     ) -> str | None:
-        """Wait until ``spec`` can replace the process that runs, and leave that alone.
+        """Prepare ``spec`` without disturbing the running process.
 
         Returns the credential that the replacement has to show, or ``None`` at
         once when nothing would be replaced; with ``restart`` an unchanged spec
-        counts as a replacement too.
+        counts as a replacement too.  With ``wait_for_download=False``, wait
+        only for the local check, not for the download to finish.
         """
 
         return self.call(
             PrepareHarnessReplacementCommand(
                 f"harness:prepare-replacement:{uuid.uuid4().hex}",
                 harness_launch_projection(spec),
-                restart,
+                restart=restart,
+                wait_for_download=wait_for_download,
             ),
             HarnessReplacementPrepared,
         ).replaces

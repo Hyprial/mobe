@@ -272,10 +272,10 @@ def test_a_change_that_is_being_applied_is_not_in_effect_yet(
     prepare = client.prepare_replacement
     reached, go_on = threading.Event(), threading.Event()
 
-    def held(spec: Any, *, restart: bool = False) -> str | None:
+    def held(spec: Any, **options: Any) -> str | None:
         reached.set()
         assert go_on.wait(30.0)
-        return prepare(spec, restart=restart)
+        return prepare(spec, **options)
 
     monkeypatch.setattr(client, "prepare_replacement", held)
     download.finished.set()

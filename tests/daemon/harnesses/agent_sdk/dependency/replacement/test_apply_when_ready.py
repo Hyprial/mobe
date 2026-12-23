@@ -124,6 +124,72 @@ def test_a_tighter_policy_is_applied_once_when_the_download_has_finished(
     assert len(download.launcher.launches) == download.launched + 1
 
 
+def test_cell_show_reports_the_download_without_waiting_for_it(
+    download: _Download, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepare = download.launcher.prepare_start
+    waits: list[float] = []
+    events: list[tuple[str, dict[str, Any]]] = []
+    log = download.app._log
+    download.wait_limit = 20.0
+
+    def prepare_after_check(spec: Any, wait_seconds: float, before_download: Any) -> bool:
+        waits.append(wait_seconds)
+        return prepare(spec, wait_seconds, before_download)
+
+    def record(level: str, component: str, event: str, **fields: Any) -> None:
+        if component == "cells":
+            events.append((event, fields))
+        log(level, component, event, **fields)
+
+    def show() -> dict[str, Any]:
+        return download.app.handle("agent.cell.get", {"name": "foo"})["snapshot"]
+
+    monkeypatch.setattr(download.launcher, "prepare_start", prepare_after_check)
+    monkeypatch.setattr(download.app, "_log", record)
+    cell = _set_rules(download.app, "foo", **_TIGHT)
+    try:
+        assert download.waiting.wait(10.0)
+        wait_until(lambda: "下载完成后会自动应用" in (show()["reason"] or ""))
+        assert waits[0] == 0.0
+        shown = show()
+        assert (shown["revision"], shown["effectiveRevision"]) == (
+            cell.revision, download.cell.revision,
+        )
+        assert not download.finished.is_set()
+        download.assert_old_worker_runs()
+        assert [fields["revision"] for event, fields in events
+                if event == "cell.member_policy_apply_deferred"] == [cell.revision]
+        assert not any(
+            event == "cell.member_policy_apply_failed" or fields.get("rolledBack")
+            for event, fields in events
+        )
+    finally:
+        download.finished.set()
+    _applied(download, **_TIGHT)
+
+
+def test_download_finishing_before_the_wait_is_recorded_does_not_lose_the_apply(
+    download: _Download, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    follow = download.app._harnesses.follow_preparation
+    saw_gap = threading.Event()
+
+    def finish_before_registration(spec: Any) -> None:
+        assert download.answered.is_set()
+        download.assert_old_worker_runs()
+        saw_gap.set()
+        download.finished.set()
+        follow(spec)
+
+    monkeypatch.setattr(download.app._harnesses, "follow_preparation", finish_before_registration)
+    _set_rules(download.app, "foo", **_TIGHT)
+    _applied(download, **_TIGHT)
+    assert saw_gap.is_set()
+    _settled(download)
+    assert len(download.launcher.launches) == download.launched + 1
+
+
 def test_only_the_newest_settings_are_applied(download: _Download) -> None:
     _refused(download, **_TIGHT)
     _refused(download, **_TIGHTER)
@@ -203,10 +269,10 @@ def test_ending_the_agent_wins_over_a_change_that_is_about_to_be_applied(
     prepare = client.prepare_replacement
     reached, go_on = threading.Event(), threading.Event()
 
-    def held(spec: Any, *, restart: bool = False) -> str | None:
+    def held(spec: Any, **options: Any) -> str | None:
         reached.set()
         assert go_on.wait(30.0)
-        return prepare(spec, restart=restart)
+        return prepare(spec, **options)
 
     monkeypatch.setattr(client, "prepare_replacement", held)
     download.finished.set()
