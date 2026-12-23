@@ -122,8 +122,8 @@ class _AgentDestroyMixin:
         workspace = self._read_workspace_summary_for_destroy(actor) if live else None
         if workspace is not None:
             return workspace.to_json()
-        return {"path": str(Path(self.mobe_home) / "agents" / actor), "exists": False,
-                "files": 0, "bytes": 0, "unreadableEntries": 0}
+        return {"path": str(Path(self.mobe_home) / "agents" / actor / "workspace"), "exists": not live,
+                "files": 0, "bytes": 0, "unreadableEntries": int(not live)}
 
     def agent_destroy_preview(self, spec: MethodSpec, name: str, *, caller: str, session: str) -> JsonObject:
         planned = self.agents.find_destroy_plan(name)
@@ -140,6 +140,7 @@ class _AgentDestroyMixin:
         )
         if planned is not None:
             summary = "Continue this deletion. Remaining work will be checked again."
+            summary += " A home folder may still be deleted." if workspace["unreadableEntries"] else ""
             if planned[0].last_error is not None and planned[0].step in ("1", "2", "3", "4", "5"):
                 summary += f" The previous attempt stopped at step {planned[0].step}."
         record = self._agent_destroy_previews.issue(
@@ -350,10 +351,10 @@ class _AgentDestroyMixin:
             return False
         return True
 
-    def _destroy_launch_specs(self, agent: Agent) -> tuple[HarnessLaunchSpec, ...]:
+    def _destroy_launch_specs(self, agent: Agent, desired: tuple[HarnessLaunchSpec, ...] | None = None) -> tuple[HarnessLaunchSpec, ...]:
         owning = (agent.actor, agent.owner)
         specs = {(spec.harness, spec.member or spec.name): spec
-                 for spec in self.desired_state.load().harnesses_to_stop()
+                 for spec in (self.desired_state.load().harnesses_to_stop() if desired is None else desired)
                  if (spec.name, spec.pinned_owner or self.owner) == owning}
         if (harness := getattr(self._harnesses, "actor", None)) is not None:
             for row in harness.read_harnesses():
@@ -374,7 +375,8 @@ class _AgentDestroyMixin:
         """Retire all owned launches on destroy, or just the displaced runtime on takeover."""
 
         destroying = self.agents.require(actor) if keep is None else None
-        specs = self._destroy_launch_specs(destroying) if destroying is not None else self.desired_state.load().harnesses_to_stop()
+        desired = self.desired_state.load().harnesses_to_stop()
+        specs = self._destroy_launch_specs(destroying, desired) if destroying is not None else desired
         stopped: list[str] = []
         for spec in specs:
             if keep is not None and (
@@ -390,6 +392,9 @@ class _AgentDestroyMixin:
             )
             if destroying is not None and (harness := getattr(self._harnesses, "actor", None)) is not None:
                 status = harness.read_harness(f"{spec.harness}:{spec.member or spec.name}")
+                if spec not in desired and status is not None and (status.running or status.starting):
+                    self._harnesses.remove_runtime_member(spec, status.harness_id)
+                    status = harness.read_harness(status.harness_id)
                 if status is not None and (status.running or status.starting):
                     raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
             stopped.append(f"{spec.harness}:{spec.name}")

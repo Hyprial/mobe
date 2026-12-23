@@ -255,6 +255,9 @@ class HarnessPortClient:
             HarnessMutationCompleted,
         ).changed
 
+    def remove_runtime_member(self, spec: HarnessLaunchSpec, harness_id: str) -> bool:
+        return self.actor.projection.read_launch_spec(harness_id) == spec and self.remove(spec.harness, spec.name, member=spec.member)
+
     def reconcile(self) -> int:
         self._timer_sequence += 1
         return self.call(

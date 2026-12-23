@@ -72,7 +72,7 @@ RESTORE_THRESHOLD_PARAMS = params_schema(
 GET_RESULT = object_schema(
     {
         "ok": {"const": True},
-        "agent": agent_status_row(with_activity=False, include_user_agent=True),
+        "agent": agent_status_row(with_activity=None, include_user_agent=True),
     },
     ("ok", "agent"),
 )

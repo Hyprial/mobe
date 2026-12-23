@@ -527,13 +527,12 @@ class _AgentRegistryOpsMixin:
                 self.agents.record_activity(name)
             return {"actor": name, "changed": changed}
         if method == "agent.get":
-            name = self.agents.actor_key(
-                _required_string(params.get("name"), "name")
-            )
             with self._worker_status_snapshot():
+                if (planned := self.agents.find_destroy_plan(_required_string(params.get("name"), "name"))) is not None:
+                    return {"ok": True, "agent": self._listed_agent_status(planned[1], True)}
                 return {
                     "ok": True,
-                    "agent": self.agent_status_json(self.agents.require(name)),
+                    "agent": self.agent_status_json(self.agents.require(self.agents.actor_key(params["name"]))),
                 }
         if method == "agent.resolve":
             # Read-only view of the message.send targeting pipeline, so the
