@@ -45,6 +45,7 @@
 {"arguments":["unsafe/segment-0 *?#[]"],"builder":"org_request","key":"mobe/v1/org/request/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ"}
 {"arguments":[],"builder":"org_request_any","key":"mobe/v1/org/request/*"}
 {"arguments":["s.safe","n.safe"],"builder":"orgfs3_sync","key":"mobe/v1/org/fs3/sync/s.safe/n.safe"}
+{"arguments":["n.safe"],"builder":"orgfs3_sync_any","key":"mobe/v1/org/fs3/sync/*/n.safe"}
 {"arguments":["s.safe"],"builder":"orgfs3_update","key":"mobe/v1/org/fs3/update/s.safe"}
 {"arguments":["n.safe"],"builder":"orgfs_announce","key":"mobe/v1/org/fs/announce/n.safe"}
 {"arguments":["d.safe"],"builder":"orgfs_blob","key":"mobe/v1/org/fs/blob/d.safe"}

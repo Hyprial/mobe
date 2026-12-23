@@ -97,12 +97,13 @@ GOLDEN_ARGUMENTS = {
     "orgfs_blob_any": (),
     "orgfs_announce": ("n.safe",),
     "orgfs3_sync": ("s.safe", "n.safe"),
+    "orgfs3_sync_any": ("n.safe",),
     "orgfs3_update": ("s.safe",),
     "message_status_root": ("a.safe",),
     "message_status": ("a.safe", "m.safe"),
     "message_status_any": (),
 }
-SAFE_ONLY_BUILDERS = frozenset({"orgfs_blob", "orgfs3_sync", "orgfs3_update", "orgfs_announce"})
+SAFE_ONLY_BUILDERS = frozenset({"orgfs_blob", "orgfs3_sync", "orgfs3_sync_any", "orgfs3_update", "orgfs_announce"})
 
 
 def _load_module(path: Path, name: str):
@@ -269,7 +270,7 @@ def _operation_cases(root: Path) -> list[OperationCase]:
     keyspace("orgfs-announce", "put", "orgfs_announce", "n.safe")
     keyspace("orgfs-announce", "subscribe", "orgfs_announce", "n.safe")
     keyspace("orgfs3-sync", "query", "orgfs3_sync", "s.safe", "n.safe")
-    keyspace("orgfs3-sync", "declare_query_handler", "orgfs3_sync", "s.safe", "n.safe")
+    keyspace("orgfs3-sync", "declare_query_handler", "orgfs3_sync_any", "n.safe")
     keyspace("orgfs3-update", "put", "orgfs3_update", "s.safe")
     keyspace("orgfs3-update", "subscribe", "orgfs3_update", "s.safe")
     keyspace("msg-status", "get", "message_status_root", "a.safe")
