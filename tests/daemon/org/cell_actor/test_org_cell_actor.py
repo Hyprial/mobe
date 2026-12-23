@@ -60,6 +60,7 @@ from tests.support.tailnet_membership import (
     key,
 )
 from tests.support.org_keys import create_params, org_key
+from tests.support.org_keys.service import OrgNetworkApp
 
 ALICE_OWNER = "alice@example.com"
 BOB_OWNER = "bob@example.com"
@@ -69,7 +70,7 @@ ALICE_DEVICE_UID = "a" * 12 + "4" + "a" * 3 + "8" + "a" * 15
 BOB_DEVICE_UID = "b" * 12 + "4" + "b" * 3 + "8" + "b" * 15
 
 
-class _OrgApp:
+class _OrgApp(OrgNetworkApp):
     """Isolated daemon-shaped application fixture with ActorHostRegistry and CellRuntime."""
 
     _org_leave_authority_pin = _ForwardingOpsMixin._org_leave_authority_pin

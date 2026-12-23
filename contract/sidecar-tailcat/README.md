@@ -6,6 +6,10 @@ forward 基线见同文档 [§3.3](../../docs/design/tailnet-cutover-architectur
 service-connect-v1 扩展以 [service-connect baseline-C contract](../service-connect/README.md)
 及其 `fixtures.json` 为准。
 
+## 组织名册的本机操作
+
+可选能力 [`org-read-local-v1`](org-read-local-v1.md) 在本机读取名册证据、密封请求与回复、解封对端数据。远端控制连接拒绝这三个操作。默认读取仍用 [`dm-roster`](dm-roster.md)，旧命令和旧回复均不增加字段。
+
 ## 根组织授权设备
 
 daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投影根组织 ACL 的授权设备列表。
@@ -39,7 +43,13 @@ daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投�
 
 权威端本机 stdio 的 `invite-create.params.existingMember` 为可选布尔字段。省略等同于 `false`，沿用普通准入；`true` 要求同时提供有效的 `boundOwner`、`boundSubject` 和 `boundClientPublic`。权威核验签发方证明和设备公钥，将已验证的账号绑定到当前目录和 ACL 席位（隐式 owner 席位绑定到已提交的权威身份），再签发邀请。兑换只添加设备，保留原席位和角色。同一 `operationId` 重放时切换模式返回 `OPERATION_CONFLICT`；字段类型无效或绑定不完整返回 `BAD_REQUEST`。启用调用端前需要部署支持此字段的 sidecar。
 
-普通邀请在用户名已有席位时返回 `MEMBER_CONFLICT`。两种模式都拒绝对子组织重复授权同一设备，且子组织兑换仍要求该设备已是根网活动成员，并通过已绑定的 peer 验证。移除席位前，权威按邀请 ID 和代次撤回该席位签发的设备邀请。若兑换先完成，权威处理回执中记录的设备授权后才完成移除。子组织撤回保留独立根网成员资格。撤回未能确认时席位保持原样；sidecar 超时返回 `MEMBERSHIP_SIDECAR_TIMEOUT`，可用同一移除确认重试。
+未绑定的普通邀请仍在同名设备活动或留下墓碑时返回 `MEMBER_CONFLICT`。新编号仅凭账号和设备均已核验的批准才能忽略同名墓碑。已核验的保留席位可暂时没有活动设备。原编号（包括墓碑）仍被拒绝，活动设备的公钥仍查重。子组织兑换仍要求该设备已是根网活动成员并通过已绑定的 peer 验证，同一设备不能重复获得同一子组织的授权。
+
+权威在撤销账号最后一台活动根网设备的同一次提交中，撤回该账号尚未消费的已绑定批准。仍有其他活动设备时，已有批准继续有效。正确绑定的未消费批准被撤回后，兑换返回 `INVITE_WITHDRAWN`，需要新邀请。重开存储保留已记录的批准状态，移除后新签发的批准按正常有效期处理。对于升级前已移除的账号，升级前签发的邀请和单设备绑定批准沿用原有效期，最长一小时。启用这项行为只需升级权威 sidecar，原存储与对端协议格式兼容。
+
+邀请链接按用户名关闭，登录服务禁止修改已有用户名。
+
+移除席位前，权威按邀请 ID 和代次撤回该席位签发的设备邀请。若兑换先完成，权威处理回执中记录的设备授权后才完成移除。子组织撤回保留独立根网成员资格。撤回未能确认时席位保持原样。sidecar 超时返回 `MEMBERSHIP_SIDECAR_TIMEOUT`，可用同一移除确认重试。
 
 未消费的邀请到期后，读取结果为 `expired`，存储不变，消费身份必须为空。
 

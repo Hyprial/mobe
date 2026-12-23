@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Any, Awaitable, Callable, Iterable, Literal, Mapping
 
 from mobe.kernel import ipc_errors
@@ -108,12 +108,11 @@ def encode_json(payload: Any) -> bytes:
 
 @dataclass(frozen=True)
 class Reply:
-    """A complete response: status, headers, body and any number of cookies."""
+    """A complete response: status, headers and body."""
 
     status: int
     headers: tuple[tuple[str, str], ...] = ()
     body: bytes = b""
-    cookies: tuple[str, ...] = field(default=())
 
     def with_headers(self, extra: Iterable[tuple[str, str]]) -> "Reply":
         return replace(self, headers=(*self.headers, *extra))
@@ -123,21 +122,19 @@ def json_reply(
     status: int,
     payload: Any,
     headers: Mapping[str, str] | None = None,
-    cookies: Iterable[str] = (),
 ) -> Reply:
     merged = dict(BASE_HEADERS)
     merged.update({name.lower(): value for name, value in (headers or {}).items()})
-    return Reply(status, tuple(merged.items()), encode_json(payload), tuple(cookies))
+    return Reply(status, tuple(merged.items()), encode_json(payload))
 
 
 def success_reply(
     request_id: str,
     fields: Mapping[str, Any],
     headers: Mapping[str, str] | None = None,
-    cookies: Iterable[str] = (),
 ) -> Reply:
     payload = {"schemaVersion": 1, "ok": True, "requestId": request_id, **fields}
-    return json_reply(200, payload, {"x-mobe-request-id": request_id, **(headers or {})}, cookies)
+    return json_reply(200, payload, {"x-mobe-request-id": request_id, **(headers or {})})
 
 
 def failure_reply(request_id: str, failure: HostFailure) -> Reply:
@@ -163,7 +160,6 @@ def relay_reply(status: int, headers: Mapping[str, str], body: bytes) -> Reply:
 async def send_reply(send: Send, reply: Reply, *, include_body: bool = True) -> None:
     """Write one complete response through the ASGI ``send`` callable."""
     pairs = [(name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in reply.headers]
-    pairs.extend((b"set-cookie", value.encode("latin-1")) for value in reply.cookies)
     if not any(name == b"content-length" for name, _ in pairs):
         pairs.append((b"content-length", str(len(reply.body)).encode()))
     await send({"type": "http.response.start", "status": reply.status, "headers": pairs})

@@ -32,6 +32,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
 )
 from mobe.core.domain.cells.kinds.org.network.request.ports import InvitationProof
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import (
     INVITES_DIR,
@@ -251,7 +252,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ttl_seconds: float = 7200.0,
             store: Any = None,
         ) -> OrgNetworkService:
-            return OrgNetworkService(
+            return make_org_network_service(
                 fs=owner_rt.facade,
                 home=owner_home,
                 node_id="node-owner",
@@ -426,18 +427,33 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             expected_clamped_ms / 1000, tz=UTC
         ).isoformat().replace("+00:00", "Z")
 
-        outer_deadline = int(base_now.timestamp() * 1000) + 45_000
+        from mobe.core.domain.cells.kinds.org.network.request import OrgAddressV2
+        from mobe.core.domain.cells.kinds.org.network.request.invitations import (
+            AccountInvitation, register_invitation, resolve_proof,
+        )
+        from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
+
+        now_ms = int(base_now.timestamp() * 1000)
+        outer_deadline = now_ms + 45_000
+        outer = AccountInvitation.create(OrgAddressV2(space_id, ISSUER, "mbx-invite", clamped_sidecar.server_public), outer_deadline)
+        nonce = outer.nonce(CAROL_SUB, CAROL_USER, CAROL_PUB)
+        verified = VerifiedMailboxRequest(
+            "req-invitation", "mbx-invite", ISSUER, CAROL_SUB, CAROL_USER, CAROL_PUB, now_ms, outer_deadline, nonce,
+        )
+        with mailbox_space_lock(owner_home, space_id):
+            register_invitation(owner_home, outer, tailnet_id=space_id, now_ms=now_ms)
+            assert resolve_proof(owner_home, space_id, space_id, verified, now_ms=now_ms, reserve=True) == outer_deadline
         bound_reply = clamped_issuer.issue_and_encrypt(
             operation_id="op-invitation", org=ORG, space_id=space_id, tailnet_id=space_id,
             mailbox_id="mbx-invite", verified_sub=CAROL_SUB, preferred_username=CAROL_USER,
-            device_public_key=CAROL_PUB, request_id="req-invitation", invitation=InvitationProof("a" * 22, outer_deadline),
+            device_public_key=CAROL_PUB, request_id="req-invitation", invitation=InvitationProof(nonce, outer_deadline),
         )
         assert bound_reply.expires_at_ms == outer_deadline
         _, bound_payload = clamped_sidecar.mailbox_open(
             ciphertext=bound_reply.reply_ciphertext, request_id="req-invitation", mailbox_id="mbx-invite",
             org=space_id, uid=CAROL_SUB, owner=CAROL_USER, device_public_key=CAROL_PUB,
         )
-        prefix = "mobe-account-grant:v4:" + "a" * 22 + ":"
+        prefix = InvitationProof(nonce, outer_deadline).grant_prefix
         assert bound_payload.startswith(prefix)
         assert decode_invite(bound_payload.removeprefix(prefix)).tailnet["expiresAtMs"] == outer_deadline
 
@@ -511,7 +527,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         sub_created = owner_svc.create(SUB_ORG, parent=ORG)
         sub_space_id = sub_created["spaceId"]
         sub_policy = CasbinOrgPolicy({ORG: {OWNER: ROLE_OWNER}, SUB_ORG: {OWNER: ROLE_OWNER}}, grants)
-        sub_svc = OrgNetworkService(
+        sub_svc = make_org_network_service(
             fs=owner_rt.facade,
             home=owner_home,
             node_id="node-owner",
@@ -600,6 +616,8 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             def list_requests(
                 self, mailbox_id: str, *, cursor: str | None = None, limit: int | None = None, timeout: float | None = None
             ) -> MailboxRequestPage:
+                if mailbox_id != "mbx-w":
+                    return MailboxRequestPage(items=(), next_cursor=None)
                 return MailboxRequestPage(
                     items=(
                         MailboxRequestItem(

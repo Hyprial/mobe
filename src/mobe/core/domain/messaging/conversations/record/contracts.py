@@ -341,8 +341,12 @@ class RecordEntry:
 
         try:
             document = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
+        return cls.from_json(document)
+
+    @classmethod
+    def from_json(cls, document: object) -> RecordEntry | None:
         if not isinstance(document, dict) or document.get("format") != RECORD_FORMAT:
             return None
         fields: dict[str, Any] = {}

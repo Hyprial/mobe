@@ -287,7 +287,9 @@ class OrgRegistryLifecycle:
             if refused_id is not None:
                 raise DaemonRequestError(
                     ipc_errors.ORG_STORAGE_UNAVAILABLE,
-                    "repair the storage and restart the daemon to recover the default organization",
+                    "repair the storage and restart the daemon to recover the default organization. "
+                    "To find a refused replica, run `mobe log --event orgfs.space`, then "
+                    "`mobe org fs purge run <uuid>` if the local copy is no longer needed",
                     {"spaceId": refused_id},
                 )
 
@@ -296,7 +298,9 @@ class OrgRegistryLifecycle:
             if fs.has_refused_space():
                 raise DaemonRequestError(
                     ipc_errors.ORG_STORAGE_UNAVAILABLE,
-                    "repair the storage and restart the daemon to identify the default organization",
+                    "repair the storage and restart the daemon to identify the default organization. "
+                    "To find a refused replica, run `mobe log --event orgfs.space`, then "
+                    "`mobe org fs purge run <uuid>` if the local copy is no longer needed",
                 )
         elif default is None:
             outcome = claim(default_name)

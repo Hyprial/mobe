@@ -8,9 +8,12 @@ import sys
 import time
 from datetime import datetime, timezone
 from enum import Enum, auto
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from .http_transport import feishu_error_code, fetch, make_request, operation, public_context
 
 REPOSITORY_ID = 1362119863
 PUBLIC_REPO = os.environ.get("GITHUB_REPOSITORY", "")
@@ -91,6 +94,8 @@ class FailureCode(Enum):
 
 
 class Failure(Exception):
+    public_context = ''
+
     def __init__(self, reason, detail=None):
         self.public_code = None
         if isinstance(reason, FailureCode):
@@ -316,30 +321,26 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def http_failure(service, error, origin, phase):
+    with error:
+        code = feishu_error_code(error) if service.startswith('Feishu ') else None
+    failure = HttpFailure(service, error.code, code=code)
+    failure.public_context = public_context(origin, phase, error.code)
+    return failure
+
+
 def request(service, url, token=None, body=None, *, method=None):
-    headers = {"Content-Type": "application/json", "User-Agent": "mobe-feedback-sync"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    data = None if body is None else json.dumps(body).encode()
+    req = make_request(url, token, body, method)
+    origin, phase = operation(req)
     try:
-        with build_opener(NoRedirect).open(
-            Request(url, data=data, headers=headers, method=method), timeout=25
-        ) as f:
-            return json.load(f)
+        return fetch(build_opener(NoRedirect), req, json.load, phase=phase)
     except HTTPError as e:
-        code = None
-        if service.startswith("Feishu "):
-            try:
-                payload = json.load(e)
-                if isinstance(payload, dict) and type(payload.get("code")) is int:
-                    code = payload["code"]
-            except (AttributeError, ValueError, OSError):
-                pass
-        e.close()
-        raise HttpFailure(service, e.code, code=code) from None
-    except (OSError, ValueError):
-        code = FailureCode.FEISHU_TRANSPORT_ERROR if service.startswith("Feishu ") else FailureCode.GITHUB_TRANSPORT_ERROR
-        raise Failure(code, service + " transport error") from None
+        raise http_failure(service, e, origin, phase) from None
+    except (OSError, ValueError, IncompleteRead):
+        code = FailureCode.FEISHU_TRANSPORT_ERROR if origin == 'feishu' else FailureCode.GITHUB_TRANSPORT_ERROR
+        failure = Failure(code, service + " transport error")
+        failure.public_context = public_context(origin, phase)
+        raise failure from None
 
 
 class Cloud:
@@ -445,18 +446,14 @@ class Cloud:
         return request("GitHub issue", url, self.gh)
 
     def redirect_location(self, url):
-        from urllib.error import HTTPError
-
+        req = Request(url, headers={"User-Agent": "mobe-feedback-sync"})
         try:
-            with build_opener(NoRedirect).open(
-                Request(url, headers={"User-Agent": "mobe-feedback-sync"}),
-                timeout=25,
-            ):
-                return None
+            return fetch(build_opener(NoRedirect), req, lambda _: None, phase='read')
         except HTTPError as e:
-            location = e.headers.get("Location") if e.headers else None
-            e.close()
-            return location
+            if e.code not in (301, 302, 303, 307, 308):
+                raise http_failure('GitHub redirect lookup', e, 'github-rest', 'read') from None
+            with e:
+                return (e.headers or {}).get("Location")
 
     def mobe_issues(self):
         out, page = [], 1

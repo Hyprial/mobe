@@ -623,7 +623,7 @@ class _IpcServerMixin:
     def _parked_read_timeout(line: bytes) -> float | None:
         try:
             request = json.loads(line)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             return None
         if not isinstance(request, dict) or request.get("method") not in _PARKED_READS:
             return None

@@ -374,3 +374,45 @@ def test_rebuild_recheck_is_bounded_and_fails_closed_on_query_failure() -> None:
         assert not directory.actor_online(RECIPIENT)
     finally:
         directory.close()
+
+
+MAILBOX_KEYS = {
+    "plain": ("node-m", "node-m", ["node-m"]),
+    "encoded": ("Team Mac β", "~VGVhbSBNYWMgzrI", ["~VGVhbSBNYWMgzrI"]),
+    "unencoded": ("Team Mac β", "Team Mac β", ["~VGVhbSBNYWMgzrI", "Team Mac β"]),
+}
+
+
+@pytest.mark.parametrize(("name", "segment", "queried"), MAILBOX_KEYS.values(), ids=MAILBOX_KEYS)
+@pytest.mark.parametrize("change", ["rebuild", "stale-delete"])
+def test_recheck_finds_a_mailbox_under_the_key_it_was_announced_with(change, name, segment, queried):
+    """Older daemons announce the mailbox name without encoding it."""
+
+    session, keys = Session(), KeySpace()
+    directory = LivelinessDirectory(session, keys, actor_host_fallback=standalone_actor_host_registry)
+    prefix = f"{keys.prefix}/liveliness/mailbox/"
+    observed = dict(session.observers)[keys.mailbox_liveliness_all()]
+    try:
+        session.live.add(prefix + segment)
+        observed(TransportSample(prefix + segment, b"", "put", session.generation))
+        wait(lambda: directory.online_mailboxes() == (name,))
+        if change == "rebuild":
+            session.begin_rebuild()
+            assert directory.online_mailboxes() == ()
+            session.finish_rebuild()
+        else:
+            observed(TransportSample(prefix + segment, b"", "delete", session.generation))
+        wait(lambda: len(session.calls) >= len(queried))
+        wait(lambda: directory.online_mailboxes() == (name,))
+        time.sleep(0.05)
+        assert directory.online_mailboxes() == (name,)
+        assert [key for key, _timeout in session.calls] == [prefix + item for item in queried]
+        assert all(0 < timeout <= 1.0 for _key, timeout in session.calls)
+    finally:
+        directory.close()
+
+
+@pytest.mark.parametrize("name", ["team/mac", "team *", "team $", "team?", "team #", "~team"])
+def test_recheck_queries_only_the_encoded_key_when_the_name_is_not_a_segment(name):
+    keys = KeySpace()
+    assert keys.mailbox_liveliness_keys(name) == (keys.mailbox_liveliness(name),)

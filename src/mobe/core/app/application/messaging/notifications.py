@@ -109,7 +109,7 @@ def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class _NotificationsMixin:
-    def _ipc_notifications(self, method: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    def dispatch_notification(self, method: str, params: Mapping[str, Any]) -> dict[str, Any]:
         try:
             with _inbox(self) as db:
                 if method == "notifications.list":

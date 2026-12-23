@@ -25,6 +25,7 @@ from mobe.core.domain.cells.kinds.org.network.device_key import (
 )
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.identity import id_form_minting
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from tests.daemon.org.network.test_org_network_service import (
@@ -247,7 +248,7 @@ def test_a_refused_publish_never_reads_the_key(tmp_path: Path) -> None:
         reads += 1
         return None
 
-    result = OrgNetworkService(
+    result = make_org_network_service(
         fs=fs,
         home=home,
         node_id=NODE_ID,

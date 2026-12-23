@@ -117,8 +117,10 @@ if TYPE_CHECKING:
     from mobe.core.edge.api.interface import (
         AdapterPort, AgentPort, ConversationsPort, DaemonPort, DaemonProxyPort,
         DaemonServiceReadinessPort, FeedPort,
-        IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort,
-        RoutinePort, ServiceConnectPort, WorkflowPort,
+        IdentityPort, MaintenancePort, MessagePort, MobilePort, ModelConfigurationPort, NetworkPort,
+        NotificationsPort, OnboardingApplicationPort, OrgPort, PacControlPort, RequestFailureLogPort,
+        RoutinePort, SecretCatalogPort, ServiceConnectPort,
+        TeleportPort, UserAccountPort, WorkerRelayPort, WorkflowPort,
     )
 
     _check_adapter_port: AdapterPort = cast("DaemonApplication", None)
@@ -133,8 +135,19 @@ if TYPE_CHECKING:
     _check_maintenance_port: MaintenancePort = cast("DaemonApplication", None)
     _check_message_port: MessagePort = cast("DaemonApplication", None)
     _check_mobile_port: MobilePort = cast("DaemonApplication", None)
+    _check_model_configuration_port: ModelConfigurationPort = cast("DaemonApplication", None)
     _check_network_port: NetworkPort = cast("DaemonApplication", None)
+    _check_notifications_port: NotificationsPort = cast("DaemonApplication", None)
+    _check_onboarding_application_port: OnboardingApplicationPort = cast("DaemonApplication", None)
+    _bootstrap_onboarding_application_port: OnboardingApplicationPort = cast("_WireApplication", None)
     _check_org_port: OrgPort = cast("DaemonApplication", None)
+    _check_pac_control_port: PacControlPort = cast("DaemonApplication", None)
+    _check_request_failure_log_port: RequestFailureLogPort = cast("DaemonApplication", None)
+    _bootstrap_request_failure_log_port: RequestFailureLogPort = cast("_WireApplication", None)
     _check_routine_port: RoutinePort = cast("DaemonApplication", None)
+    _check_secret_catalog_port: SecretCatalogPort = cast("DaemonApplication", None)
     _check_service_connect_port: ServiceConnectPort = cast("DaemonApplication", None)
+    _check_teleport_port: TeleportPort = cast("DaemonApplication", None)
+    _check_user_account_port: UserAccountPort = cast("DaemonApplication", None)
+    _check_worker_relay_port: WorkerRelayPort = cast("DaemonApplication", None)
     _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)

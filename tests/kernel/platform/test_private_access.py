@@ -203,41 +203,6 @@ def test_reparse_point_is_rejected(
     )
 
 
-def test_config_file_contract_keeps_only_the_posix_group_write_fence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(private_access, "posix_metadata_enforced", lambda: True)
-    metadata = _metadata()
-    metadata.st_uid = 4321  # ownership is not part of this file's contract
-    metadata.st_mode = stat.S_IFREG | 0o664
-    assert (
-        private_access.private_config_file_violation(
-            Path("request-http.json"), metadata
-        )
-        == "unsafe-mode"
-    )
-    metadata.st_mode = stat.S_IFREG | 0o644
-    assert (
-        private_access.private_config_file_violation(
-            Path("request-http.json"), metadata
-        )
-        is None
-    )
-
-
-def test_config_file_contract_uses_the_windows_dacl_fence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "request-http.json"
-    _install_windows(monkeypatch, _Descriptor(path))
-
-    assert private_access.private_config_file_violation(path, _metadata()) is None
-    assert (
-        private_access.private_config_file_violation(path, _metadata(reparse=True))
-        == "unsafe-reparse"
-    )
-
-
 def test_object_allow_ace_fails_closed_instead_of_reading_a_guid_as_a_sid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

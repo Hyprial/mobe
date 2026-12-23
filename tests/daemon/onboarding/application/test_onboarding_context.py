@@ -203,3 +203,17 @@ def test_pid_file_boundary_without_a_port_installed_only_writes_the_pid_file(tmp
     app._write_pid_file()
 
     assert app.events == ["pid-file"]
+
+
+def test_a_request_failure_reaches_the_daemon_log_unchanged() -> None:
+    records: list[tuple[str, str, str, dict[str, object]]] = []
+
+    class _Logged(_OnboardingAssemblyMixin):
+        def _log(self, level: str, component: str, event: str, **fields: object) -> None:
+            records.append((level, component, event, fields))
+
+    _Logged().record_request_failure("warn", "daemon.request.error_folded", code="X", causeType=None)
+
+    assert records == [
+        ("warn", "daemon", "daemon.request.error_folded", {"code": "X", "causeType": None})
+    ]

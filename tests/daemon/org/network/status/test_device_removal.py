@@ -97,10 +97,12 @@ def test_removing_all_selected_devices_preserves_seat_until_explicit_exit(runtim
     assert result['membershipAction'] == 'preserved'
     assert all(table['members'][device]['state'] == 'tombstone' for device in devices)
     assert_member(runtime, home)
+    revision = table['revision']
     full = service.remove(ORG, USER)
     assert full['deviceIds'] == []
     done = service.remove(ORG, USER, confirmed=True, **confirmation(full))
     assert done['phase'] == 'complete'
+    assert table['revision'] == revision
     assert_member(runtime, home, False)
 
 
@@ -307,6 +309,99 @@ def test_orgfs_and_journal_reopen_preserve_user_memberships(runtime, home):
         assert full['deviceIds'] == ['b2']
         service.remove(ORG, USER, confirmed=True, **confirmation(full))
         assert_member(reopened, home, False)
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize(('has_leave_record', 'rejoined'), [(False, False), (True, False), (True, True)])
+def test_leave_sweep_after_restart_requires_an_account_leave_record(runtime, home, has_leave_record, rejoined):
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+    from mobe.core.domain.cells.kinds.org.network.request import OrgAddressV2, VerifiedMailboxRequest
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation, register_invitation, resolve_proof
+    from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+    from tests.daemon.org.network.test_org_lifecycle import _as_bob, _bob_added_at
+    from tests.support.tailnet_membership import key
+
+    service, table = setup(runtime, home, ('b1',))
+    sidecar = runtime.membership_sidecar
+    scope = table['tailnetId']
+    now = int(service._now().timestamp() * 1000)
+    expiry = now + 60_000
+    address = OrgAddressV2(scope, 'https://issuer.example.test', 'leave-case', sidecar.local['serverPublic'])
+    invitation = AccountInvitation.create(address, expiry)
+    peer = key('after-restart')
+    proof = VerifiedMailboxRequest(
+        'req-after-restart', address.mailbox_id, address.issuer, 'bob-sub', BOB, peer, now, expiry,
+        invitation.nonce('bob-sub', BOB, peer),
+    )
+    with mailbox_space_lock(home, scope):
+        register_invitation(home, invitation, tailnet_id=scope, now_ms=now)
+    if has_leave_record:
+        with _as_bob(runtime):
+            OrgFsDirectoryStore(runtime.facade).put_leave_request(
+                ORG, BOB, dict(org=ORG, user=BOB, requestedAt='t1', memberAddedAt=_bob_added_at(runtime, ORG)),
+            )
+    table['revision'] += 1
+    table['members']['b1'].update(state='tombstone', revision=table['revision'], address='', clientPublicByServer={})
+    assert resolve_proof(home, scope, scope, proof, now_ms=now, reserve=False) == expiry
+    if rejoined:
+        table['revision'] += 1
+        table['members']['b-new'] = member(BOB, 'b-new') | {'revision': table['revision']}
+    runtime.close()
+    reopened = OrgFsRuntime(
+        home / 'state', node_id='node-a', author='user:' + OWNER,
+        actor_host_factory=lambda: ActorHostCustody(owner='orgfs', fallback=standalone_actor_host_registry),
+    )
+    reopened.membership_sidecar = sidecar
+    try:
+        result = _service(reopened, home).process_leave_requests(ORG)
+        assert bool(result['processed']) is has_leave_record
+        assert_member(reopened, home, not has_leave_record)
+        expected = 'INVITE_WITHDRAWN' if has_leave_record else expiry
+        assert resolve_proof(home, scope, scope, proof, now_ms=now, reserve=False) == expected
+        assert all(row['state'] == 'tombstone' for row in table['members'].values() if row['owner'] == BOB)
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize('device_only', [False, True])
+def test_interruption_after_revoke_preserves_durable_seat_decision(runtime, home, monkeypatch, device_only):
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+    from mobe.core.edge.services.tailnet.lifecycle.departure import journal
+
+    service, table = setup(runtime, home, ('b1',))
+    sidecar = runtime.membership_sidecar
+    preview = service.remove(ORG, USER, device_ids=['b1'] if device_only else None)
+    save = journal.atomic_json_write
+
+    class Interrupted(BaseException):
+        pass
+
+    def interrupt(path, data):
+        if data.get('operationId') == preview['operationId'] and data['phase'] == 'complete':
+            assert table['members']['b1']['state'] == 'tombstone'
+            assert_member(runtime, home, device_only)
+            raise Interrupted
+        return save(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal, 'atomic_json_write', interrupt)
+        with pytest.raises(Interrupted):
+            service.remove(ORG, USER, confirmed=True, **confirmation(preview))
+
+    saved = json.loads(next((home / 'tailnet/removals').glob('*.json')).read_text())
+    assert saved['phase'] == 'tailnet-pending'
+    assert saved['upperLayerReceipt'] == ('preserved' if device_only else 'committed')
+    runtime.close()
+    reopened = OrgFsRuntime(
+        home / 'state', node_id='node-a', author='user:' + OWNER,
+        actor_host_factory=lambda: ActorHostCustody(owner='orgfs', fallback=standalone_actor_host_registry),
+    )
+    reopened.membership_sidecar = sidecar
+    try:
+        assert_member(reopened, home, device_only)
+        assert table['members']['b1']['state'] == 'tombstone'
     finally:
         reopened.close()
 

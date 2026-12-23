@@ -130,6 +130,15 @@ class KeySpace:
     def mailbox_liveliness(self, node: str) -> str:
         return f"{self.prefix}/liveliness/mailbox/{self.encode_identity(node)}"
 
+    def mailbox_liveliness_keys(self, node: str) -> tuple[str, ...]:
+        """Every key a daemon may announce this name under, encoded first."""
+
+        encoded = self.mailbox_liveliness(node)
+        raw = f"{self.prefix}/liveliness/mailbox/{node}"
+        if raw == encoded or node.startswith("~") or set(node) & set("/*$?#"):
+            return (encoded,)
+        return encoded, raw
+
     def mailbox_liveliness_all(self) -> str:
         return f"{self.prefix}/liveliness/mailbox/*"
 

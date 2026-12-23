@@ -165,6 +165,173 @@ def test_org_maintenance_still_publishes_the_directory_and_processes_leaves(
     assert leaves == [app]
 
 
+def test_rotated_address_is_retried_on_every_tick_until_published(org_app, monkeypatch):
+    from mobe.core.app.application.netendpoints import forwarding
+    from mobe.core.domain.cells.kinds.org import network
+    from mobe.identity import address_path
+
+    app = org_app.app
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(forwarding, "time", SimpleNamespace(monotonic=clock))
+    publish = Mock(side_effect=[
+        {"published": [ORG]},
+        {"errors": [{"org": ORG}]},
+        {"skipped": [{"org": ORG}]},
+        RuntimeError("publication interrupted"),
+        {"published": [ORG]},
+    ])
+    monkeypatch.setattr(network, "publish_self_for_app", publish)
+    app._publish_org_directory_if_address_changed()
+    previous_digest = app._org_directory_address_digest
+    address_path(app.mobe_home).write_text("tailcat-address-v2\n", "utf-8")
+
+    for tick in range(101, 106):
+        clock.return_value = tick
+        if tick == 103:
+            with pytest.raises(RuntimeError, match="publication interrupted"):
+                app._run_org_maintenance()
+        else:
+            app._run_org_maintenance()
+        assert publish.call_count == min(tick - 99, 5)
+        assert app._org_directory_keys_checked_at == {103: 102, 105: 104}.get(tick, tick)
+        assert (app._org_directory_address_digest == previous_digest) is (tick < 104)
+
+
+def _publish_current_address(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org import network
+
+    with monkeypatch.context() as initial:
+        initial.setattr(network, "publish_self_for_app", Mock(return_value={"published": [ORG]}))
+        app._publish_org_directory_if_address_changed()
+    assert app._org_directory_address_digest
+
+
+def test_listing_refresh_bypasses_throttle_without_waiting_for_publication(org_app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org import network
+
+    app = org_app.app
+    _publish_current_address(app, monkeypatch)
+    started = threading.Event()
+    release = threading.Event()
+
+    def publish(_app):
+        started.set()
+        assert release.wait(WAIT_CAP_SECONDS * 2)
+        raise RuntimeError("publication failed in the effect")
+
+    monkeypatch.setattr(network, "publish_self_for_app", publish)
+    try:
+        app._request_org_inventory_refresh()
+        assert not release.is_set()
+        assert started.wait(WAIT_CAP_SECONDS)
+        assert app._org_maintenance_cadence.projection().active
+    finally:
+        release.set()
+    assert app._org_maintenance_cadence.close()
+    assert org_app.log.named("org.maintenance_failed")[0]["errorType"] == "RuntimeError"
+
+
+def test_saved_listing_inventory_retries_quickly_once_then_recovers(org_app, monkeypatch):
+    from mobe.core.app.application.netendpoints import forwarding
+    from mobe.core.domain.cells.kinds.org import network
+
+    app = org_app.app
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(forwarding, "time", SimpleNamespace(monotonic=clock))
+    _publish_current_address(app, monkeypatch)
+    attempts = []
+    outcomes = iter([
+        {"errors": [{"org": ORG}]},
+        {"skipped": [{"org": ORG}]},
+        RuntimeError("publication interrupted"),
+        {"published": [ORG]},
+    ])
+
+    def publish(_app):
+        attempts.append(clock.return_value)
+        outcome = next(outcomes)
+        if isinstance(outcome, RuntimeError):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(network, "publish_self_for_app", publish)
+    submit = Mock()
+    monkeypatch.setattr(app, "_submit_org_maintenance", submit)
+    app._request_org_inventory_refresh()
+
+    for tick in range(101, 132):
+        clock.return_value = tick
+        if tick == 112:
+            with pytest.raises(RuntimeError, match="publication interrupted"):
+                app._run_org_maintenance()
+        else:
+            app._run_org_maintenance()
+    assert attempts == [101, 102, 112, 122]
+    submit.assert_called_once_with()
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_saved_listing_inventory_stays_throttled_during_a_persistent_failure(org_app, monkeypatch, raises):
+    from mobe.core.app.application.netendpoints import forwarding
+    from mobe.core.domain.cells.kinds.org import network
+
+    app = org_app.app
+    clock = Mock(return_value=99.0)
+    monkeypatch.setattr(forwarding, "time", SimpleNamespace(monotonic=clock))
+    _publish_current_address(app, monkeypatch)
+    attempts = []
+
+    def publish(_app):
+        attempts.append(clock.return_value)
+        if raises:
+            raise RuntimeError("organization unavailable")
+        return {"errors": [{"org": ORG}]}
+
+    monkeypatch.setattr(network, "publish_self_for_app", publish)
+    submit = Mock()
+    monkeypatch.setattr(app, "_submit_org_maintenance", submit)
+    failed_ticks = {100, 101, 111, 121, 125, 126, 136, 146, 156, 166, 176}
+    for tick in range(100, 180):
+        clock.return_value = tick
+        if tick in (100, 125):
+            app._request_org_inventory_refresh()
+        if raises and tick in failed_ticks:
+            with pytest.raises(RuntimeError, match="organization unavailable"):
+                app._run_org_maintenance()
+        else:
+            app._run_org_maintenance()
+    assert attempts == sorted(failed_ticks)
+    assert submit.call_count == 2
+
+
+def test_rotated_address_takes_priority_over_a_throttled_listing_retry(org_app, monkeypatch):
+    from mobe.core.app.application.netendpoints import forwarding
+    from mobe.core.domain.cells.kinds.org import network
+    from mobe.identity import address_path
+
+    app = org_app.app
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(forwarding, "time", SimpleNamespace(monotonic=clock))
+    _publish_current_address(app, monkeypatch)
+    publish = Mock(side_effect=[
+        {"errors": [{"org": ORG}]},
+        {"errors": [{"org": ORG}]},
+        {"skipped": [{"org": ORG}]},
+        {"errors": [{"org": ORG}]},
+        {"published": [ORG]},
+    ])
+    monkeypatch.setattr(network, "publish_self_for_app", publish)
+    monkeypatch.setattr(app, "_submit_org_maintenance", Mock())
+    app._request_org_inventory_refresh()
+
+    for tick, expected in enumerate((1, 2, 2, 3, 4, 5, 5), start=101):
+        clock.return_value = tick
+        if tick == 104:
+            address_path(app.mobe_home).write_text("tailcat-address-v2\n", "utf-8")
+        app._run_org_maintenance()
+        assert publish.call_count == expected
+
+
 def test_forwarding_reconcile_no_longer_borrows_an_org_actor(org_app) -> None:
     """The cadence the join waits on runs no org-actor step (KP-370 split)."""
 

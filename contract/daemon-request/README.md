@@ -122,6 +122,36 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### Agent visibility in an organization
+
+`agent.org.list {name}` returns the Agent ID and the owner's active organizations
+with their display names, space IDs and listing preferences. `agent.org.remove`
+and `agent.org.add` take `{name, org}`, where `org` is a display name or a
+`spaceId`. A repeated mutation returns success with `changed: false`. A name
+shared by several organizations returns `INVALID_ARGUMENT` with the candidate
+space IDs. Clients with a selected organization should send its `spaceId`.
+
+These requests act only on an Agent in this device's registry and require a
+local operator: any local process of the same system user, including an Agent
+session ([d-agent-acts-as-user](../../docs/reference/decisions.md#d-agent-acts-as-user)).
+Other origins return `LOCAL_OPERATOR_REQUIRED`.
+
+The registry alone decides whether the Agent is local. For an Agent that is not
+in it, the daemon looks for a hint in the organization lists visible on this
+device. If they show the Agent on another device of the same owner, the request
+returns `AGENT_NOT_ON_THIS_DEVICE`, otherwise `AGENT_NOT_FOUND`. The hint is
+best effort: an Agent that was removed from every shared list, or belongs to no
+shared organization, returns `AGENT_NOT_FOUND` although it exists elsewhere.
+When exactly one device matches, `data.deviceId` and the message identify it.
+Several matching devices produce a generic message with no error data. The lists
+carry no device display name.
+
+A mutation without active membership returns `ORG_SPACE_NOT_JOINED`. Unreadable
+or unadopted transfer settings return `SERVICE_UNAVAILABLE` with `data.retryable`
+set to `true`. Success confirms local persistence. Publication happens
+asynchronously, and existing conversations and full-address delivery remain
+available.
+
 ### Interrupted explicit organization join
 
 If `org.join` joins the directory space and is
@@ -168,6 +198,20 @@ If the membership service times out during `org.invite`, the daemon returns
 The service's internal operation and timing details stay local. The caller
 cannot assume that no link was issued. Check the outcome before another
 submission. The invitation dialog allows closing without resubmission.
+
+### Local forwarding failures
+
+`FORWARD_PROTOCOL` means that the daemon could not complete the work through
+its local forwarding component. What it covers depends on the method:
+
+- `network.exposures` and `network.modelGateway`: the saved exposures cannot be
+  read or have an unsupported format.
+- `org.delete`: the sidecar was overloaded, exited, closed its pipe, sent an
+  invalid reply or reported an unspecified failure. A membership command that
+  the sidecar does not answer in time is `MEMBERSHIP_SIDECAR_TIMEOUT` instead.
+
+The code does not tell these apart. A client must not treat it as a version
+mismatch or as proof that a retry will succeed.
 
 ### Organization actor wait timeout
 
@@ -439,7 +483,7 @@ or additional-properties policy. Constraints must be inline (no references).
 Declarations must add a new required field or a validation assertion: empty,
 annotation-only, and obviously repeated/weaker rules are rejected. Formats known
 to the default `jsonschema.FormatChecker()` are executable assertions, matching
-the HTTP listener and Contract Mock; unknown formats remain annotations. Schema
+the embedded HTTP app and Contract Mock; unknown formats remain annotations. Schema
 `pattern` anchors follow ECMA-262: `$` matches only at the end of the value,
 not before a trailing line feed. Exported
 HTTP examples use that same format checker. This guard is not a general JSON Schema
@@ -453,8 +497,9 @@ by the authenticated HTTP host according to the identity binding.
 `project_http_params_schema` in the kernel public API is shared by OpenAPI export
 and request-http catalog assembly. Invalid constraints fail assembly; rejected
 requests are `INVALID_ARGUMENT` / `not-dispatched`. Constraints affect declaration
-and HTTP digests, so changing them requires the usual listener restart/catalog
-pin handling. The projection preserves the method's retry policy.
+and HTTP digests, so changing them requires rebuilding the GUI host's catalog
+snapshot on restart and handling the client's catalog pin. The projection
+preserves the method's retry policy.
 Non-invalid-params examples must satisfy the narrowed HTTP schema; Contract Mock
 and generated clients consume this same projection. Legacy IPC-only success
 examples that omit an HTTP-required field must not be published as HTTP success.

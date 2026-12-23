@@ -3,8 +3,9 @@
     "readyWithMobeCommit": {"v": 1, "type": "ready", "kind": "jev", "pid": 1, "effectiveConfig": {"concurrency": 10, "mode": "pool", "protocolVersion": 1, "model": "typesafe/jev-latest", "modelInstance": "typesafe"}, "typesafeSdkVersion": "0.7.0", "scriptSha256": "0000000000000000000000000000000000000000000000000000000000000000", "startupHash": "0000000000000000000000000000000000000000000000000000000000000000", "credentialSource": "gateway", "mobeCommit": "3137ed2ad92e5bb2c4369661d660815b63ae787b"}
   },
   "rawRejects": {
-    "duplicateKeys": "{\"v\":1,\"v\":1,\"op\":\"stop\"}",
-    "nonFinite": "{\"v\":1,\"op\":\"call\",\"id\":\"x\",\"payload\":{\"n\":NaN}}",
+    "duplicateKeys": "{\"v\":1,\"v\":1,\"op\":\"stop\"}\n",
+    "nonFinite": "{\"v\":1,\"op\":\"call\",\"id\":\"x\",\"payload\":{\"n\":NaN}}\n",
+    "missingLf": "{\"v\":1,\"op\":\"stop\"}",
     "crlf": "{\"v\":1,\"op\":\"stop\"}\r\n",
     "boolAsInteger": {"v": 1, "type": "metric", "id": "x", "segment": "call", "durationMs": true, "ok": true, "inFlight": 1, "queueDepth": 0},
     "oversized": {"bytes": 8388609, "includesLf": true}

@@ -7,6 +7,8 @@ passing :class:`ChangeEvent` objects to :meth:`CheckoutManager.apply`.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
@@ -17,6 +19,8 @@ import stat
 import tempfile
 import threading
 from typing import TYPE_CHECKING, Any, Final
+
+from mobe.kernel import path_is_reparse
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.api  import ChangeEvent, NodeInfo
@@ -33,6 +37,64 @@ _WINDOWS_RESERVED = {
     *(f"COM{number}" for number in range(1, 10)),
     *(f"LPT{number}" for number in range(1, 10)),
 }
+
+
+def make_checkout_writable(root: Path) -> None:
+    """Restore removal permissions within a generated checkout without following links."""
+    try:
+        observed = root.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(observed.st_mode) or path_is_reparse(observed):
+        return
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for current, directories, files in root.walk(on_error=fail):
+        current.chmod(stat.S_IMODE(current.lstat().st_mode) | stat.S_IRWXU)
+        directories[:] = [name for name in directories if not path_is_reparse((current / name).lstat())]
+        for name in files:
+            path = current / name
+            observed = path.lstat()
+            if stat.S_ISREG(observed.st_mode) and observed.st_nlink == 1 and not path_is_reparse(observed):
+                path.chmod(stat.S_IMODE(observed.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
+
+
+def _is_plain_file(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not path_is_reparse(info)
+
+
+@contextmanager
+def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
+    """Allow one replacement or deletion of a read-only checkout file on Windows.
+
+    Windows refuses both while the target file carries the read-only attribute,
+    which ``chmod(0o444)`` sets.  Other systems report no file attributes and
+    allow both, so there the file is left as it is.  A refused operation puts
+    the mode back when the path still is the same file, and always raises its
+    own error.  A file with another hard link is left alone, because the
+    attribute belongs to every name of the file; so is a reparse point.
+    """
+
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        cleared = None
+    else:
+        attributes = getattr(info, "st_file_attributes", 0)
+        cleared = info if _is_plain_file(info) and attributes & stat.FILE_ATTRIBUTE_READONLY else None
+    if cleared is not None:
+        path.chmod(stat.S_IMODE(cleared.st_mode) | stat.S_IWUSR)
+    try:
+        yield
+    except OSError:
+        if cleared is not None:
+            with suppress(OSError):
+                current = path.lstat()
+                if os.path.samestat(cleared, current) and _is_plain_file(current):
+                    path.chmod(stat.S_IMODE(cleared.st_mode))
+        raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +210,7 @@ class CheckoutManager:
             if self.root.is_symlink():
                 self.root.unlink()
             else:
-                self._make_writable_tree(self.root)
+                make_checkout_writable(self.root)
                 shutil.rmtree(self.root)
             self._paths_by_node.clear()
             self._unmaterialized.clear()
@@ -262,9 +324,12 @@ class CheckoutManager:
                 output.flush()
                 os.fsync(output.fileno())
             temporary.chmod(0o444)
-            os.replace(temporary, safe)
-        finally:
-            temporary.unlink(missing_ok=True)
+            with _read_only_attribute_cleared(safe):
+                os.replace(temporary, safe)
+        except BaseException:
+            with suppress(OSError), _read_only_attribute_cleared(temporary):
+                temporary.unlink(missing_ok=True)
+            raise
 
     def _record(self, info: NodeInfo, path: Path, reason: str) -> None:
         try:
@@ -318,10 +383,11 @@ class CheckoutManager:
         if parent.exists() and not parent.is_symlink():
             parent.chmod(0o755)
         if stat.S_ISDIR(mode):
-            self._make_writable_tree(safe)
+            make_checkout_writable(safe)
             shutil.rmtree(safe)
         else:
-            safe.unlink()
+            with _read_only_attribute_cleared(safe):
+                safe.unlink()
 
     def _remove_empty_parents(self, path: Path, projected_paths: set[Path]) -> None:
         while path != self.root:
@@ -359,19 +425,3 @@ class CheckoutManager:
                 if not path.is_symlink():
                     path.chmod(0o555)
         self.root.chmod(0o555)
-
-    @staticmethod
-    def _make_writable_tree(root: Path) -> None:
-        for current, directories, files in os.walk(
-            root, topdown=False, followlinks=False
-        ):
-            current_path = Path(current)
-            for name in files:
-                path = current_path / name
-                if not path.is_symlink():
-                    path.chmod(0o600)
-            for name in directories:
-                path = current_path / name
-                if not path.is_symlink():
-                    path.chmod(0o700)
-            current_path.chmod(0o700)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import sys
+import time
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from mobe.cli.commands.common.support import CliError, JsonObject
 from mobe.cli.commands.org.member.render import (
     INVITATION_DISCLOSURE,
     INVITATION_NOT_SUBMITTED,
+    announce_earlier_request,
     confirm_invitation,
     explain_org_readiness,
     join_progress,
@@ -22,6 +24,9 @@ from mobe.cli.commands.org.member.render import (
 )
 from mobe.cli.output import CliResult, notice
 from mobe.error import codes
+
+sleep = time.sleep
+EARLIER_WAIT_MAX_S = 120.0
 
 
 def _validated_org(value: str) -> str:
@@ -100,40 +105,66 @@ _INVITATION_REFUSALS = {
         'an existing record. Check your account and contact the organization owner.'
     ),
     'INVITE_EXPIRED': 'The invitation has expired. Ask the organization owner for a new link.',
+    'INVITE_WITHDRAWN': 'The invitation was withdrawn. Ask the organization owner for a new link.',
     'INVITE_CONSUMED': 'The invitation has already been used. Ask the organization owner for a new link.',
+    codes.INVITE_SUPERSEDED: '已改用新的邀请链接',
     codes.IDENTITY_CONFLICT: 'The account or device does not match the invitation. Check the signed-in account.',
     codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',
 }
+_NEW_LINK_HINT = ' If you just switched to a new link, run the command again with it.'
 
 
 def _org_join_via_ipc(
     method: str,
-    build_params: Callable[[], JsonObject],
+    build_params: Callable[[], tuple[JsonObject, str | None]],
     *,
     json_output: bool,
     announce: Callable[[float], None] | None = None,
     allow_missing_home: bool = False,
 ) -> None:
-    """Shared daemon join path for ``org join`` and one-step ``org request``."""
+    """Shared daemon join path for ``org join`` and one-step ``org request``.
+
+    ``build_params`` also returns the account the user confirmed for a verified
+    invitation. Only such a join waits for an earlier request, and it is sent
+    again only while that account is still the signed-in one.
+    """
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        from mobe.core.app.invites.join import request_join
 
-        params = build_params()
-        try:
-            result = request_join(
+        def send() -> JsonObject:
+            from mobe.core.app.invites.join import request_join
+
+            return request_join(
                 services.runtime,
                 method,
                 params,
                 announce=announce or join_progress(json_output=json_output),
             )
+
+        def attempt() -> JsonObject:
+            try:
+                return send()
+            except CliError as error:
+                message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
+                if message is not None and error.code.startswith('INVITE_') and error.code != codes.INVITE_SUPERSEDED:
+                    message += _NEW_LINK_HINT
+                if message is None:
+                    raise
+                raise services.CliError(error.code, message, error.data) from error
+
+        params, owner = build_params()
+        try:
+            result = attempt()
         except CliError as error:
-            message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
-            if message is None:
+            wait = _earlier_wait(method, error)
+            if wait is None or owner is None:
                 raise
-            raise services.CliError(error.code, message, error.data) from error
+            announce_earlier_request(wait, json_output=json_output)
+            sleep(wait)
+            _require_confirmed_owner(owner)
+            result = attempt()
         if not isinstance(result, dict):
             raise services.CliError(
                 "INVALID_RESPONSE", f"{method} must return an object"
@@ -143,6 +174,16 @@ def _org_join_via_ipc(
         return {"ok": True, **result}
 
     services.runtime.execute(operation, json_output=json_output, allow_missing_home=allow_missing_home)
+
+
+def _earlier_wait(method: str, error: CliError) -> float | None:
+    """Seconds to wait before ``org.join`` is sent again with the same link, only after an earlier request."""
+    if method != "org.join" or error.code != codes.REQUEST_PENDING or not isinstance(error.data, dict):
+        return None
+    if error.data.get("earlierRequest") is not True:
+        return None
+    delay = error.data.get("retryAfterMs")
+    return min(delay / 1000, EARLIER_WAIT_MAX_S) if type(delay) is int and delay > 0 else None
 
 
 def _invitation_status() -> JsonObject:
@@ -167,12 +208,21 @@ def _ready_owner(status: JsonObject) -> str:
     return owner
 
 
-def _invitation_params(link: str, *, json_output: bool) -> JsonObject:
+def _require_confirmed_owner(owner: str) -> None:
+    """Refuse to submit when the signed-in account is no longer the confirmed one."""
+    current = _invitation_status()
+    if current.get('owner') != owner:
+        raise CliError(codes.IDENTITY_CONFLICT, '当前账号已变化。' + INVITATION_NOT_SUBMITTED)
+    _ready_owner(current)
+
+
+def _invitation_params(link: str, *, json_output: bool) -> tuple[JsonObject, str | None]:
+    """The join parameters and, for a verified invitation, the account the user confirmed."""
     services = get_services()
     invitation = _read_link_argument(link)
     if not _is_account_invitation(invitation):
         services.require_initialized_mobe_home()
-        return {'link': invitation}
+        return {'link': invitation}, None
 
     interactive = not json_output and services._stdin_isatty() and sys.stderr.isatty()
     status = _invitation_status() if _home_is_initialized() else {'authenticated': False}
@@ -193,11 +243,8 @@ def _invitation_params(link: str, *, json_output: bool) -> JsonObject:
     account = username.strip() if isinstance(username, str) else ''
     if not confirm_invitation(account or owner, interactive=interactive, disclosed=needs_login):
         raise CliError('CONFIRMATION_REQUIRED', '已取消。' + INVITATION_NOT_SUBMITTED)
-    current = _invitation_status()
-    if current.get('owner') != owner:
-        raise CliError(codes.IDENTITY_CONFLICT, '当前账号已变化。' + INVITATION_NOT_SUBMITTED)
-    _ready_owner(current)
-    return {'link': invitation}
+    _require_confirmed_owner(owner)
+    return {'link': invitation}, owner
 
 
 def org_join(
@@ -276,7 +323,7 @@ def org_request(
     """Request and join an organization in one step using its shareable address."""
     _org_join_via_ipc(
         "org.request",
-        lambda: {"address": _read_address_argument(address)},
+        lambda: ({"address": _read_address_argument(address)}, None),
         json_output=json_output,
         announce=request_progress(json_output=json_output),
     )

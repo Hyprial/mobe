@@ -35,9 +35,8 @@ from tests.support.golden.app import (
 def _server(app: Any, seen: list[dict[str, Any]]) -> RequestHttpServer:
     config = RequestHttpConfig(
         socket_path=Path("/tmp/daemon.sock"), owner=OWNER, actor=OWNER_USER,
-        host="127.0.0.1", port=0, allowed_origins=(), allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=Path("/tmp/request-http-runtime"), source=Path("/tmp/config.json"),
+        allowed_hosts=("127.0.0.1",),
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
 
     def request_once(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:

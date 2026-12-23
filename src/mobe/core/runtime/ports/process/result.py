@@ -126,6 +126,16 @@ def classify_harness_failure(error: str | None) -> str:
     return "HARNESS_TRANSIENT_FAILURE"
 
 
+def harness_failure_code_error(failure_code: object) -> str | None:
+    if not isinstance(failure_code, str) or not failure_code or len(failure_code) > 200:
+        return "failure_code must be a bounded non-empty string"
+    try:
+        failure_code.encode("utf-8")
+    except UnicodeEncodeError:
+        return "failure_code must be valid UTF-8"
+    return None
+
+
 def harness_failure_is_permanent(code: str) -> bool:
     return code in _PERMANENT_FAILURE_CODES
 

@@ -11,7 +11,7 @@
   ├─ 提供同一份 GUI 资源与浏览器会话
   └─ 转发 /daemon/request/<method> 到所选上游
 浏览器 main.tsx
-  → browser bootstrap（grant / view proof / generation）
+  → browser bootstrap（grant / view credential / generation）
   → 正式 App 组合层（一个 BackendConnection）
   → GuiCapabilities → feature 适配器 → 共享页面和组件
   → generated client → HttpTransport → 同源宿主 → 所选上游（daemon 或 Contract Mock）
@@ -26,7 +26,7 @@ Python 会话 host（`src/mobe/gui/host`，由 `mobe gui` 启动）中运行，
 principal 留在宿主。`contract-mock` 是宿主上游驱动，前端 fixture 则只用于显式预览或测试。
 
 浏览器会话把一次性 launch grant 从 URL fragment 取出并移除；刷新时保留独立
-view proof，更新会话 generation。连接由
+view credential，更新会话 generation。连接由
 [connection.ts](../src/app/backend/connection.ts) 构建：一代连接只暴露一个
 generated client；目录缺失或未准入的写方法在发送前返回不可用。旧代连接退役后拒绝新请求。
 

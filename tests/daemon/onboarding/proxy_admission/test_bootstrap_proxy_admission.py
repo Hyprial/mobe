@@ -262,8 +262,36 @@ def test_proxy_methods_require_admission_in_both_phases() -> None:
         assert request_catalog.METHOD_REGISTRY.get(name).preauthorize is not None
 
 
-@pytest.mark.parametrize("method", ["feed.blocks.publish", "feed.blocks.list", "service.list"])
-def test_ownerless_wire_refuses_feed_and_service_methods(tmp_path, monkeypatch, method):
+@pytest.mark.parametrize(
+    "method",
+    [
+        "feed.blocks.publish",
+        "feed.blocks.list",
+        "service.list",
+        "pac.flag.set",
+        "pac.flag.reset",
+        "pac.graph.activate",
+        "pac.graph.close",
+        "pac.actor.stop",
+        "pac.gc.preview",
+        "userKey.sign",
+        "userKey.status",
+        "userKey.rotate",
+        "userKey.revoke",
+        "userKey.renew",
+        "user.profile.get",
+        "user.profile.set",
+        "agent.model.configure",
+        "agent.model.status",
+        "agent.model.cancel",
+        "notifications.list",
+        "notifications.seen",
+        "notifications.status",
+        "agent.secret.provider-list",
+        "teleport.run",
+    ],
+)
+def test_ownerless_wire_refuses_registered_serving_methods(tmp_path, monkeypatch, method):
     host, _ = _open_seam_host(tmp_path, monkeypatch)
     try:
         reply = _send_via_wire(host, method, {}, peer=_operator_peer())

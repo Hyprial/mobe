@@ -1,5 +1,6 @@
 """Identity-checked local Cell storage and public cell governance operations."""
 
+from . import handle_service_grants
 from . import observability as cell_observation
 from .actor.contracts import CellDispatchEnvelope
 from .adapter_routing.index import (
@@ -53,6 +54,7 @@ __all__ = [
     "cell_cache_identity_conflict",
     "cell_observation",
     "committed_user_storage",
+    "handle_service_grants",
     "is_user_agent_address",
     "is_user_agent_cell",
     "open_identity_cache",

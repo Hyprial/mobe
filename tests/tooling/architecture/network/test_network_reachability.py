@@ -440,11 +440,11 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
         "workflow.node.inspect": "workflow_status_group",
         "workflow.cancel": "workflow_status_group",
         "workflow.history.status": "workflow_status_group",
-        "pac.flag.set": "_ipc_pac_write",
-        "pac.flag.reset": "_ipc_pac_write",
-        "pac.graph.activate": "_ipc_pac_write",
-        "pac.graph.close": "_ipc_pac_write",
-        "pac.actor.stop": "_ipc_pac_write",
+        "pac.flag.set": "dispatch_pac_write",
+        "pac.flag.reset": "dispatch_pac_write",
+        "pac.graph.activate": "dispatch_pac_write",
+        "pac.graph.close": "dispatch_pac_write",
+        "pac.actor.stop": "dispatch_pac_write",
     }
     producers = {method: f"{WORKFLOW_PRODUCERS}.{name}" for method, name in producers.items()}
     producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + ".autoupdate_trigger"
@@ -452,7 +452,7 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin.ps"
     producers["ping"] = IPC_HANDLE.rpartition(".")[0] + ".read_daemon_ping"
     producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + ".request_daemon_shutdown"
-    producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_worker_channel_request"
+    producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + ".dispatch_worker_relay"
     assert {spec.name for spec, _ in bindings} == producers.keys()
     callbacks = {}
     for spec, handler in bindings:

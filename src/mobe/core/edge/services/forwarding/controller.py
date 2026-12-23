@@ -43,6 +43,7 @@ from .policy import (
     confirmed_admission,
     exposure_wire_request,
     parse_derp_map,
+    remote_cause,
 )
 from .replies import ReplyDispatcher, ReplyWaiter, UntaggedMode
 from .services import (
@@ -175,7 +176,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             up = json.loads(environ[FORWARDING_UP_ENV])
         except (KeyError, TypeError, ValueError) as error:
             raise ForwardingSidecarError(
-                "forwarding sidecar environment is incomplete or invalid",
+                "forwarding sidecar environment is incomplete or invalid", code="FORWARD_PROTOCOL",
                 cause="invalid-request",
             ) from error
         if (
@@ -184,12 +185,12 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             or not all(isinstance(item, str) and item for item in command)
         ):
             raise ForwardingSidecarError(
-                "forwarding sidecar command must be a non-empty JSON string array",
+                "forwarding sidecar command must be a non-empty JSON string array", code="FORWARD_PROTOCOL",
                 cause="invalid-request",
             )
         if not isinstance(up, dict):
             raise ForwardingSidecarError(
-                "forwarding sidecar up request must be a JSON object",
+                "forwarding sidecar up request must be a JSON object", code="FORWARD_PROTOCOL",
                 cause="invalid-request",
             )
         return cls(
@@ -264,7 +265,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         # Do not replace the forwarding fault with a diagnostic AttributeError.
         tail = " | ".join(getattr(self, "_stderr_tail", ()))
         return ForwardingSidecarError(
-            message if not tail else f"{message} (sidecar stderr: {tail})",
+            message if not tail else f"{message} (sidecar stderr: {tail})", code="FORWARD_PROTOCOL",
             cause="invalid-reply",
         )
 
@@ -278,7 +279,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
     def _send(self, payload: Mapping[str, object]) -> None:
         if self._process.poll() is not None:
             raise ForwardingSidecarError(
-                f"forwarding sidecar exited with status {self._process.returncode}",
+                f"forwarding sidecar exited with status {self._process.returncode}", code="FORWARD_PROTOCOL",
                 cause="sidecar-exited",
             )
         try:
@@ -289,7 +290,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             self._process.stdin.flush()
         except (BrokenPipeError, OSError) as error:
             raise ForwardingSidecarError(
-                "forwarding sidecar stdin closed", cause="pipe-closed"
+                "forwarding sidecar stdin closed", code="FORWARD_PROTOCOL", cause="pipe-closed"
             ) from error
 
     def _register_reply(
@@ -321,7 +322,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     details={"startupStage": startup_stage},
                 ) from error
             raise ForwardingSidecarError(
-                "forwarding sidecar response timed out", cause="response-timeout"
+                "forwarding sidecar response timed out", code="FORWARD_PROTOCOL", cause="response-timeout"
             ) from error
         if isinstance(result, BaseException):
             if isinstance(result, ForwardingSidecarError):
@@ -336,9 +337,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
     def _forwarding_error(event: Mapping[str, object]) -> ForwardingSidecarError:
         code = str(event.get("code") or "FORWARD_PROTOCOL")
         message = f"{code}: {str(event.get('message') or 'forwarding sidecar error')}"
-        if code == "FORWARD_PROTOCOL":
-            return ForwardingSidecarError(message, cause="remote-error")
-        return ForwardingSidecarError(message, code=code)
+        return ForwardingSidecarError(message, code=code, cause=remote_cause(code))
 
     def _start(self, waiter: ReplyWaiter) -> None:
         deadline = time.monotonic() + self._timeout
@@ -369,6 +368,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             } <= capability_set
             self._invite_preview_capable = "invite-preview-v1" in capability_set
             self._signing_key_capable = "member-signing-key-v1" in capability_set
+            self._org_read_local_capable = "org-read-local-v1" in capability_set
             self._service_capable = "service-connect-v1" in capability_set
             self._forwarding_request_ids = "forwarding-request-id-v1" in capability_set
             self._client_key_derivation_capable = {
@@ -385,6 +385,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                 if event.get("event") != "state":
                     raise ForwardingSidecarError(
                         f"unexpected forwarding startup event {event.get('event')!r}",
+                        code="FORWARD_PROTOCOL",
                         cause="invalid-reply",
                     )
                 if event.get("state") == "Running":
@@ -392,7 +393,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                         event.get("clientPublic"), str
                     ):
                         raise ForwardingSidecarError(
-                            "forwarding sidecar Running state lacks its public keys",
+                            "forwarding sidecar Running state lacks its public keys", code="FORWARD_PROTOCOL",
                             cause="invalid-reply",
                         )
                     self.server_public = event["serverPublic"]
@@ -400,7 +401,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     self._validate_running_membership(event)
                     if not isinstance(event.get("peers"), list):
                         raise ForwardingSidecarError(
-                            "forwarding sidecar Running state lacks a peers list",
+                            "forwarding sidecar Running state lacks a peers list", code="FORWARD_PROTOCOL",
                             cause="invalid-reply",
                         )
                     self._note_slots_reported(event)
@@ -429,6 +430,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                 if event.get("event") != expected:
                     raise ForwardingSidecarError(
                         f"expected forwarding event {expected!r}; got {event.get('event')!r}",
+                        code="FORWARD_PROTOCOL",
                         cause="invalid-reply",
                     )
                 return event
@@ -483,14 +485,15 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         """
         if not isinstance(address, str) or not address.startswith("tc"):
             raise ForwardingSidecarError(
-                "BAD_REQUEST: address must be a tailcat address", cause="invalid-request"
+                "BAD_REQUEST: address must be a tailcat address",
+                code="FORWARD_PROTOCOL", cause="invalid-request",
             )
         if not isinstance(slot, str) or not (
             slot.startswith("/") or slot.startswith("tcp:")
         ):
             raise ForwardingSidecarError(
                 "BAD_REQUEST: slot must be an absolute socket path "
-                "or a tcp:127.0.0.1:<port> spec",
+                "or a tcp:127.0.0.1:<port> spec", code="FORWARD_PROTOCOL",
                 cause="invalid-request",
             )
         event = self._request(
@@ -512,7 +515,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         )
         if event.get("peer") != peer or not matches or "localPort" in event:
             raise ForwardingSidecarError(
-                "peer-mapped event does not match request", cause="invalid-reply"
+                "peer-mapped event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
             )
         assert isinstance(answered, str)
         return answered
@@ -524,7 +527,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         )
         if event.get("peer") != peer:
             raise ForwardingSidecarError(
-                "peer-unmapped event does not match request", cause="invalid-reply"
+                "peer-unmapped event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
             )
 
     def _require_expose_capability(self) -> None:
@@ -532,6 +535,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             raise ForwardingSidecarError(
                 "SIDECAR_EXPOSE_UNSUPPORTED: forwarding sidecar does not advertise "
                 "expose, unexpose, and peer-key; install a sidecar with inbound exposure support",
+                code="FORWARD_PROTOCOL",
                 cause="invalid-request",
             )
 
@@ -546,7 +550,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         event = self._request({"v": FORWARD_PROTOCOL_VERSION, "op": "expose", **wire}, "exposed")
         if not confirmed_admission(event, wire):
             raise ForwardingSidecarError(
-                "exposed event does not match request", cause="invalid-reply"
+                "exposed event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
             )
         return normalized
 
@@ -558,7 +562,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         )
         if event.get("port") != port:
             raise ForwardingSidecarError(
-                "unexposed event does not match request", cause="invalid-reply"
+                "unexposed event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
             )
 
     def peer_key(self, address: str) -> dict[str, object]:
@@ -571,7 +575,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         )
         if event.get("addr") != address or not isinstance(event.get("found"), bool):
             raise ForwardingSidecarError(
-                "peer-key event does not match request", cause="invalid-reply"
+                "peer-key event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply"
             )
         keys = ("addr", "found", "key")
         return {key: event[key] for key in keys if key in event}
@@ -593,7 +597,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             raise ForwardingSidecarError(
                 "SIDECAR_CLIENT_KEY_DERIVATION_UNSUPPORTED: forwarding sidecar "
                 "does not advertise client-key-derivation-v1 with "
-                "forwarding-request-id-v1",
+                "forwarding-request-id-v1", code="FORWARD_PROTOCOL",
                 cause="invalid-request",
             )
         event = self._request(
@@ -610,7 +614,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             or not str(event["clientPublic"]).startswith("nodekey:")
         ):
             raise ForwardingSidecarError(
-                "client-key-derived event does not match request",
+                "client-key-derived event does not match request", code="FORWARD_PROTOCOL",
                 cause="invalid-reply",
             )
         return str(event["clientPublic"])
@@ -731,7 +735,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     event = self._next(waiter, deadline=deadline)
                     if event.get("event") != "exited":
                         raise ForwardingSidecarError(
-                            "forwarding sidecar did not acknowledge down",
+                            "forwarding sidecar did not acknowledge down", code="FORWARD_PROTOCOL",
                             cause="shutdown",
                         )
                 except ForwardingSidecarError:

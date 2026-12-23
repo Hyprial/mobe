@@ -12,12 +12,15 @@
 # changed workflows are checked for required check names and write grants even on model-free PRs.
 # Both YAML checks import PyYAML only on use so the generator entry point can use the product environment.
 # Decision 2026-12-23 (#2167): patchless modified dependency files use bounded merge-base/head data; other incomplete patches block.
+# Decision 2026-12-24 (#2357): an image under docs/ never has a text diff. It is listed for the model, or in the
+# log when no model runs, with path and size from the head commit's tree entry; its content is not read. The
+# entry must be a regular file with the blob GitHub lists. Other files without a text diff stay incomplete,
+# and an empty diff counts as none.
 # Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
 # prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
 # replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
-# Decision 2026-12-20 (#1357): the application port ledger is declared the same way. It only shrinks, and
-# check_application_port.py --write-pruned-baseline writes min(scan, base ledger) from the exact base, so
-# a per-domain port PR's ledger prune is reproduction evidence instead of handwritten diff.
+# Decision 2026-12-24 (#1414): #2352 emptied the application port ledger. The zero-tolerance gate
+# has no generated output, so the ledger and its reproduction command are retired.
 # Decision 2026-12-08 (owner): the review checks that a PR follows the architecture rules, not its size.
 # Over the handwritten budget it no longer returns split-required: the model gets the PR's declared
 # `## Architecture` section and a per-file list (path, status, counts, serialized patch size) instead of
@@ -71,6 +74,10 @@ OMITTED_GENERATED_NOTICE = ('The required check gate verifies exact reproduction
 DEPENDENCY_CHANGES_LIMIT = 16_000
 DEPENDENCY_CHANGES_NOTICE = ('dependency_changes contains parsed, untrusted content for files whose GitHub text diff was omitted; '
                              'judge whether new dependencies are justified and do not flag those files as missing.')
+DOCS_IMAGE = re.compile(r'docs/.+\.(?:png|jpe?g|gif|webp)', re.IGNORECASE)
+DOCS_IMAGES_LIMIT = 8_000
+DOCS_IMAGES_NOTICE = ('docs_images lists images under docs/ by path, status and size in bytes; their content was not read. '
+                      'Do not flag them as missing from changes or files, and do not describe what they show.')
 GATE_WORKFLOW = actor_check.GATE_WORKFLOW
 REQUIRED_GATE_BASES = frozenset({'dev', 'main'})
 MERGE_WAIT = 120
@@ -88,8 +95,6 @@ REGENERATE = {
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
     'module-boundary-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_module_boundaries.py',
                                '--write-pruned-baseline', '--base-ref', '{base}'),
-    'application-port-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_application_port.py',
-                                '--write-pruned-baseline', '--base-ref', '{base}'),
 }
 PROMPT = '''Review this PR in Chinese against the trusted base-branch policy, in order:
 1. What problem is solved? Is a new mechanism necessary? Could existing capability be reused?
@@ -301,6 +306,8 @@ def pure_rename(file, base):
 def checked_patch(file, base=None):
     patch = file.get('patch')
     unchanged = not (file['additions'] or file['deletions'])
+    if patch == '' and unchanged:
+        patch = None
     if patch is None and unchanged and (file['status'] in {'added', 'removed'} and file.get('sha') == EMPTY_BLOB or
                                         pure_rename(file, base)):
         patch = ''
@@ -311,6 +318,29 @@ def checked_patch(file, base=None):
         if sum(line.startswith(prefix) for line in lines) != file[key]:
             raise IncompletePatch(f'Incomplete diff: {file["filename"]}')
     return json.dumps([file.get('previous_filename'), file['filename'], file['status'], patch], ensure_ascii=False)
+
+
+def docs_image(file, head):
+    """Path, status and size of an image under docs/ without a text diff, or None when the file is not one."""
+    paths = [file['filename'], *([file['previous_filename']] if file.get('previous_filename') else [])]
+    if (file.get('patch') or file['additions'] or file['deletions'] or
+            not all(DOCS_IMAGE.fullmatch(path) for path in paths)):
+        return None
+    size = None
+    if file['status'] != 'removed':
+        folder, _, name = file['filename'].rpartition('/')
+        try:
+            tree = api(f'git/trees/{head}:{quote(folder)}')
+            [entry] = [entry for entry in tree['tree'] if entry['path'] == name]
+            size = entry['size']
+            confirmed = (not tree['truncated'] and entry['type'] == 'blob' and entry['mode'] in {'100644', '100755'} and
+                         entry['sha'] == file['sha'] and type(size) is int)
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+            confirmed = False
+        if not confirmed:
+            raise IncompletePatch(f'Image size could not be read: {file["filename"]}')
+    previous = {'previous_path': file['previous_filename']} if file.get('previous_filename') else {}
+    return {'path': file['filename'], 'status': file['status'], 'size': size} | previous
 
 
 def merge_base_of(pull):
@@ -720,11 +750,14 @@ def report_for(pull, files, *, actor_done=None):
                 'findings': [replay_error]}
     residuals = replay['patches'] if replay else {}
     reviewed = []
-    dependency_changes, dependency_sources = [], []
+    dependency_changes, dependency_sources, images = [], [], []
     findings = []
     for file in handwritten:
         path = file['filename']
         try:
+            if path not in residuals and (image := docs_image(file, pull.get('head', {}).get('sha'))) is not None:
+                images.append(image)
+                continue
             patches = residuals[path] if path in residuals else [checked_patch(file, pull.get('base', {}).get('sha'))]
             reviewed.extend((path, patch) for patch in patches)
         except IncompletePatch as error:
@@ -745,6 +778,15 @@ def report_for(pull, files, *, actor_done=None):
         return {'status': 'incomplete', 'summary': 'GitHub did not provide a complete text diff. Arrange a manual review of the full diff.',
                 'findings': findings}
 
+    if len(json.dumps(images, ensure_ascii=False)) > DOCS_IMAGES_LIMIT:
+        return {'status': 'incomplete',
+                'summary': 'The docs image list exceeds model input capacity. Arrange a manual review.',
+                'findings': [f'{len(images)} images under docs/']}
+    for image in images:
+        note(f'    Image not read: {image["path"]} ({image["size"]} bytes)')
+    if images:
+        listed = {image['path'] for image in images}
+        handwritten = [file for file in handwritten if file['filename'] not in listed]
     over_budget = len(json.dumps(changes, ensure_ascii=False)) > LIMIT
     if generated:
         paths = {file['filename'] for file in files}
@@ -787,6 +829,8 @@ def report_for(pull, files, *, actor_done=None):
                     'summary': 'Dependency change data exceeds model input capacity. Arrange a manual review of the full files.',
                     'findings': [f'dependency_changes has {size} serialized characters']}
         content['dependency_changes'] = dependency_changes
+    if images:
+        content['docs_images'] = images
     if generated:
         omitted = {'notice': OMITTED_GENERATED_NOTICE,
                    'files': [file_metadata(file) for file in files if file['filename'] in outputs]}
@@ -816,6 +860,8 @@ def report_for(pull, files, *, actor_done=None):
         prompt += '\n' + OMITTED_GENERATED_NOTICE
     if dependency_changes:
         prompt += '\n' + DEPENDENCY_CHANGES_NOTICE
+    if images:
+        prompt += '\n' + DOCS_IMAGES_NOTICE
     if prompt != PROMPT:
         return ask(policy, serialized, prompt=prompt)
     return ask(policy, serialized)

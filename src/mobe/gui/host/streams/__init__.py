@@ -29,9 +29,9 @@ class StreamReply:
     released: asyncio.Event = field(default_factory=asyncio.Event, init=False)
     waiting: bool = field(default=False, init=False)
 
-    async def run(self, request: Request, send: Send, views: dict[str, StreamReply]) -> None:
-        view = self.session.view
-        previous = views.get(view)
+    async def run(self, request: Request, send: Send, streams: dict[str, StreamReply]) -> None:
+        generation = self.session.generation
+        previous = streams.get(generation)
         if previous is not None and not previous.waiting:
             previous.waiting = True
             try:
@@ -39,11 +39,11 @@ class StreamReply:
                     await asyncio.wait_for(previous.released.wait(), 0.5)
             finally:
                 previous.waiting = False
-        if view in views or len(views) >= 4:
+        if generation in streams or len(streams) >= 4:
             refusal = HostFailure(429, "HTTP_BUSY", "subscription capacity exhausted", method=self.name)
             await send_reply(send, failure_reply(self.request_id, refusal))
             return
-        views[view] = self
+        streams[generation] = self
         watch = asyncio.create_task(request.disconnected())
         pump = asyncio.create_task(self._relay(send))
         deadline = asyncio.get_running_loop().time() + 15
@@ -69,7 +69,7 @@ class StreamReply:
             try:
                 await asyncio.gather(watch, pump, return_exceptions=True)
             finally:
-                del views[view]
+                del streams[generation]
                 self.released.set()
         if self.started:
             with suppress(OSError):

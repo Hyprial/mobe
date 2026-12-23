@@ -8,6 +8,7 @@ from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome
 from .support import (
     ACCOUNT_FAILURE,
     _authority,
+    _await_event,
     _fail,
     _wait,
 )
@@ -33,7 +34,7 @@ def test_helper_base_exception_keeps_completion_and_releases_credit(tmp_path):
     )
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert delivered.wait(1)
+        _await_event(actor, delivered, "the completion notice was delivered")
         _wait(lambda: actor.status()["helpers"] == 0)
         assert actor.status()["helperPending"] == 0
     finally:
@@ -69,7 +70,7 @@ def test_failed_notice_retry_does_not_starve_independent_notice(tmp_path):
             model="gpt-6-astra",
             worker="account-worker",
         )
-        assert account_delivered.wait(1)
+        _await_event(actor, account_delivered, "the account notice was delivered")
         assert actor.status()["notificationsPending"] >= 1
         allow_failure.set()
         _wait(lambda: actor.status()["notificationsPending"] == 0)
@@ -160,7 +161,7 @@ def test_deferred_helper_retry_revalidates_on_episode_owner(tmp_path, monkeypatc
     monkeypatch.setattr(actor, "_start_helper", tracked)
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert first.wait(1)
+        _await_event(actor, first, "the first helper was started")
         assert actor.handle_turn_failure(
             "OAuth refresh failed for openai-codex: invalid_grant",
             harness="pi", provider="openai-codex", model="gpt", worker="second",

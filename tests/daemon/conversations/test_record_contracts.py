@@ -259,3 +259,24 @@ def test_an_entry_carries_its_class_and_a_v1_line_without_one_reads_as_interacti
     assert decoded == _entry()
     document["messageClass"] = 7
     assert RecordEntry.from_line(json.dumps(document)) is None
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+def test_record_readers_keep_their_fallback(monkeypatch, error):
+    from mobe.core.domain.messaging.conversations.groups import GroupEntry
+    from mobe.core.domain.messaging.conversations.record.blocks import decode_blocks
+    from mobe.core.domain.messaging.conversations.record.kinds import _load_wire
+    from mobe.core.domain.messaging.conversations import RecordUnavailable
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.blocks import decode
+    from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+    from tests.daemon.inbox.authority.full_writer.support import PARSED_PAYLOAD, stop_parsing
+
+    stop_parsing(monkeypatch, PARSED_PAYLOAD, error)
+    line = PARSED_PAYLOAD.decode()
+    assert GroupEntry.from_line(line) is None
+    assert RecordEntry.from_line(line) is None
+    assert _load_wire(line, "sample") is None
+    with pytest.raises(RecordUnavailable):
+        decode_blocks(line)
+    with pytest.raises(OrgFsError):
+        decode(line)

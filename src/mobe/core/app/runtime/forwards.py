@@ -46,7 +46,7 @@ def _notice_is_terminal(message: InboxMessage) -> bool:
 
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return False
     return isinstance(body, dict) and body.get("terminal") is True
 
@@ -725,7 +725,7 @@ class _BridgeForwardsMixin(_NoticeRecoveryMixin):
     def _stored_message_origin(message: InboxMessage) -> dict[str, Any] | None:
         try:
             body = json.loads(message.payload)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             return None
         origin = body.get("origin") if isinstance(body, dict) else None
         return origin if isinstance(origin, dict) and origin else None
@@ -734,7 +734,7 @@ class _BridgeForwardsMixin(_NoticeRecoveryMixin):
     def _message_text(message: InboxMessage) -> str:
         try:
             body = json.loads(message.payload)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             return message.payload.decode("utf-8", errors="replace")
         if isinstance(body, dict):
             value = body.get("message")

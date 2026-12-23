@@ -85,9 +85,10 @@ class PublicOutput(unittest.TestCase):
         page = {"fields": [], "record_id_list": [], "data": [], "has_more": False}
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch.object(sync, "Cloud", return_value=api),
-              patch.object(sync, "main"), patch.object(phase3, "reconcile"),
+              patch.object(sync, "main"), patch.object(phase3, "reconcile") as reconcile,
               patch.object(api, "feishu", return_value=page),
               redirect_stdout(stdout), redirect_stderr(stderr)):
+            reconcile.side_effect = lambda api, *, capture, **options: capture(Mock(deferred_status=frozenset()))
             self.assertEqual(phase3_runner.main(["check"]), 1)
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue(), "FEISHU_RECORD_FIELDS_INVALID\n")

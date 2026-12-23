@@ -367,7 +367,9 @@ def test_envelope_auth_errors_and_declared_errors_are_one_projection() -> None:
     scheme = document["components"]["securitySchemes"][BEARER_SCHEME]
     assert scheme["type"] == "http"
     assert scheme["scheme"] == "bearer"
-    assert "server-configured" in scheme["description"]
+    assert "held in memory by the GUI host for in-process dispatch" in scheme["description"]
+    assert "not sent to the browser" in scheme["description"]
+    assert "capability file" not in scheme["description"]
 
     error_envelope = document["components"]["schemas"]["ErrorEnvelope"]
     assert set(error_envelope["required"]) == {

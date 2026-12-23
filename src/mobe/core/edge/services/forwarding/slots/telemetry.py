@@ -31,7 +31,9 @@ def _error_class(value: object) -> bool:
 
 
 def _invalid() -> ForwardingSidecarError:
-    return ForwardingSidecarError("forwarding status has invalid connection telemetry")
+    return ForwardingSidecarError(
+        "forwarding status has invalid connection telemetry", code="FORWARD_PROTOCOL", cause="invalid-reply",
+    )
 
 
 def _parse_telemetry_identity(

@@ -102,7 +102,6 @@ __all__ = [
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
-    "private_config_file_violation",
     "private_metadata_violation",
     "private_tree_violation",
     "read_private_file",
@@ -206,25 +205,6 @@ def file_metadata_matches_mode(path: Path, info: os.stat_result, declared: int) 
         return private_metadata_violation(path, info, mode=declared) is None
     except (OSError, PrivateAccessUnsupported):
         return False
-
-
-def private_config_file_violation(
-    path: Path, metadata: os.stat_result
-) -> str | None:
-    """Return why a request-http config file is not safe to trust, else None.
-
-    The two platforms enforce the same boundary by different means.  POSIX
-    keeps this file's historical contract: owner and exact mode are not
-    constrained, but no group or other principal may write it.  Windows has
-    no mode bits that describe access, so the account-private security
-    descriptor fence -- reparse state, owner, and every allow ACE -- decides.
-    """
-
-    if posix_metadata_enforced():
-        if metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            return "unsafe-mode"
-        return None
-    return private_metadata_violation(path, metadata, mode=None)
 
 
 def private_tree_violation(path: Path, metadata: os.stat_result) -> str | None:

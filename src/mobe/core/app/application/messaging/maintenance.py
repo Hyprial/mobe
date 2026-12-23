@@ -864,7 +864,7 @@ class _MaintenanceMixin:
 
         try:
             payload = json.loads(message.payload) if message.payload else None
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             return False
         if not isinstance(payload, dict):
             return False

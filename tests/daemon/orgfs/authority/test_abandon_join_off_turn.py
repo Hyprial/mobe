@@ -676,12 +676,33 @@ def test_in_turn_join_retry_respects_pending_abandon_fence_without_deleting_stor
                 == []
             )
 
-            held["release_turn"].set()
-            held["release_effect"].set()
-            for future in held["futures"]:
-                with pytest.raises(OrgFsError):
-                    future.result(timeout=5.0)
-            assert _wait_until(lambda: not space_dir.exists())
+            retired = space_dir.with_name(f".discard-{space_id}")
+            renamed = threading.Event()
+            release_discard = threading.Event()
+            remove = member_rt._remove_fenced_tree
+
+            def remove_after_check(fence, target_id):
+                if fence.path == retired:
+                    renamed.set()
+                    assert release_discard.wait(10.0)
+                remove(fence, target_id)
+
+            monkeypatch.setattr(member_rt, "_remove_fenced_tree", remove_after_check)
+            try:
+                held["release_turn"].set()
+                held["release_effect"].set()
+                for future in held["futures"]:
+                    with pytest.raises(OrgFsError):
+                        future.result(timeout=5.0)
+                assert renamed.wait(5.0)
+                assert retired.is_dir()
+                assert not space_dir.exists()
+                with pytest.raises(OrgFsError) as discarding:
+                    _run_in_actor_turn(host, "org-cell-leftover-test", lambda: member_rt._join_sync(space_id))
+                assert discarding.value.code == "unavailable"
+                assert discarding.value.details.get("reason") == "join-incomplete"
+            finally:
+                release_discard.set()
             assert held["owner"].effects.stopped()
 
             monkeypatch.setattr(member_rt, "_holder_candidates", lambda: ("node-a",))

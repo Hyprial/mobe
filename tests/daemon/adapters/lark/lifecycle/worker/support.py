@@ -163,6 +163,7 @@ def _worker_main_callback_seam(
     *,
     gateway_routes: tuple[Any, ...] = (),
     default_route: str | None = None,
+    reconcile_timeout: float = 5.0,
 ) -> _MainCallbackSeam:
     gateway = SimpleNamespace(
         name="lark-test",
@@ -253,7 +254,7 @@ def _worker_main_callback_seam(
     monkeypatch.setattr(
         lark_worker,
         "_recovery_timing_from_environment",
-        lambda: (900.0, 3600.0, 0.02, 0.02),
+        lambda: (900.0, 3600.0, 0.02, reconcile_timeout),
     )
     monkeypatch.setattr(
         lark_worker,

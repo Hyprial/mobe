@@ -652,8 +652,8 @@ class ClaudeChannelAdapter:
     async def settle_owed(self) -> None:
         """Do the daemon's settle hint for each id a finished turn injected.
 
-        ``ack`` acks, ``keep`` writes nothing, an exception leaves the id for
-        the next round.  Nothing is ever replied on the model's behalf.
+        An ack or keep hint settles the ID. Ack unavailability and content
+        validation refusals also settle it. Other refusals leave the ID owed.
         """
 
         for message_id in sorted(self.owed_settle):
@@ -667,6 +667,10 @@ class ClaudeChannelAdapter:
                             "message.ack", {"messageId": message_id}, mutation=True
                         )
                     except DaemonRequestRejected as error:
+                        if error.code == ipc_errors.INBOX_CONTENT_INVALID:
+                            self.owed_settle.discard(message_id)
+                            self.watch.observe_rejection(error.code)
+                            continue
                         if error.code != ipc_errors.MESSAGE_ACK_UNAVAILABLE:
                             raise
                     else:

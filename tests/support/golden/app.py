@@ -419,6 +419,8 @@ class GoldenDaemon:
 
 
 def _write_home(home: Path) -> None:
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (home / "state").mkdir(mode=0o700, exist_ok=True)
     (home / "secrets").mkdir(parents=True, exist_ok=True)
     (home / "channels.json").write_text(
         json.dumps(

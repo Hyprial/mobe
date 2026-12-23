@@ -33,7 +33,6 @@ function bootstrapSessionResponse(overrides: Record<string, unknown> = {}): Resp
     view: VIEW,
     generation: 'generation-1',
     csrf: 'csrf-1',
-    expiresAt: Date.now() + 60_000,
     principal: { kind: 'anonymous-bootstrap', owner: null, node: null, actor: null },
     catalog: {
       digest: 'sha256:catalog',
@@ -90,7 +89,7 @@ describe('the browser keeps the anonymous bootstrap explicit', () => {
     await expect(connectBrowserBackend(options)).rejects.toMatchObject({ code: 'BOOTSTRAP_INVALID_RESPONSE' });
   });
 
-  it('keeps rejecting a stale generation after refresh', async () => {
+  it('retains the principal and generation from the initial ready session', async () => {
     const { options } = browserOptions(() => bootstrapSessionResponse({
       phase: 'ready',
       principal: { owner: 'owner', node: 'node', actor: 'agent:owner:node:helper' },
@@ -100,12 +99,11 @@ describe('the browser keeps the anonymous bootstrap explicit', () => {
 
     expect(session.session.phase).toBe('ready');
     expect(session.session.principal).toEqual({ owner: 'owner', node: 'node', actor: 'agent:owner:node:helper' });
-    // The generation guard is unchanged: one session pins exactly one generation.
     expect(session.session.generation).toBe('generation-1');
   });
 
-  it('rejects an expired session response outright', async () => {
-    const { options } = browserOptions(() => bootstrapSessionResponse({ expiresAt: 'soon' }));
+  it('rejects a session response with an empty generation', async () => {
+    const { options } = browserOptions(() => bootstrapSessionResponse({ generation: '' }));
 
     await expect(connectBrowserBackend(options)).rejects.toMatchObject({ code: 'BOOTSTRAP_INVALID_RESPONSE' });
   });

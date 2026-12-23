@@ -107,7 +107,7 @@ export function ConnectedRecents({
   onNew,
 }: {
   readonly capabilities: GuiCapabilities;
-  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread'>;
+  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread' | 'people'>;
   readonly selectedId: string | null;
   readonly onOpen: (conversationId: string) => void;
   readonly onNew?: () => void;

@@ -21,6 +21,7 @@ COMMON_ERRORS = (
     MethodError(ipc_errors.STALE_SESSION),
     MethodError(ipc_errors.SESSION_SUPERSEDED),
 )
+INBOX_ERRORS = COMMON_ERRORS + (MethodError(ipc_errors.INBOX_CONTENT_INVALID),)
 MESSAGE_AUDIENCE = ("local-operator", "bound-agent", "adapter", "internal")
 OUTBOX_AUDIENCE = ("local-operator", "bound-agent")
 
@@ -56,7 +57,7 @@ PENDING_LIST_SPEC = _spec(
     "message.pending.list",
     schemas.PENDING_LIST_PARAMS,
     schemas.PENDING_LIST_RESULT,
-    COMMON_ERRORS,
+    INBOX_ERRORS,
     mutates=True,
     scope="consumer-pending-list-fetch",
 )
@@ -64,7 +65,7 @@ PENDING_WAIT_SPEC = _spec(
     "message.pending.wait",
     schemas.PENDING_WAIT_PARAMS,
     schemas.PENDING_WAIT_RESULT,
-    COMMON_ERRORS,
+    INBOX_ERRORS,
     mutates=False,
     scope="consumer-pending-wait",
 )
@@ -72,7 +73,7 @@ READ_BODY_SPEC = _spec(
     "message.read_body",
     schemas.MESSAGE_ID_PARAMS,
     schemas.READ_BODY_RESULT,
-    COMMON_ERRORS
+    INBOX_ERRORS
     + (
         MethodError(
             ipc_errors.MESSAGE_BODY_UNAVAILABLE,
@@ -94,7 +95,7 @@ ACK_SPEC = _spec(
     "message.ack",
     schemas.MESSAGE_ID_PARAMS,
     schemas.ACK_RESULT,
-    COMMON_ERRORS,
+    INBOX_ERRORS,
     mutates=True,
     scope="consumer-message-acknowledgement",
 )
@@ -102,7 +103,7 @@ REPLY_SPEC = _spec(
     "message.reply",
     schemas.REPLY_PARAMS,
     schemas.REPLY_RESULT,
-    COMMON_ERRORS
+    INBOX_ERRORS
     + (
         MethodError(ipc_errors.SUMMARY_REQUIRED, schemas.SUMMARY_REQUIRED_DATA),
         MethodError(ipc_errors.MESSAGE_REPLY_RESOURCES_UNSUPPORTED),

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "45fb096a8e556e877e6b13cef7626c27e57a23fd",
+  "rules": [
+    {
+      "rule_id": "port-pac.member-rename.dispatch_pac_write",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 14,
+      "reason": "Expose PAC write dispatch through the PAC control application port (#1357).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_pac_write",
+      "new_name": "dispatch_pac_write",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/pac_control.py",
+        "tests/integration/pac/expansion/test_remote.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-pac.member-rename.preview_pac_gc",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Expose PAC GC preview through the PAC control application port (#1357).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_pac_gc_preview",
+      "new_name": "preview_pac_gc",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/pac_gc/__init__.py"
+      ]
+    }
+  ]
+}

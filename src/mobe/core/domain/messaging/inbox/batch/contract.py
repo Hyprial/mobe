@@ -120,6 +120,7 @@ class BatchSelection:
     deferred: tuple[BatchMember, ...] = ()
     predecessor_digest: str | None = None
     origin_claim_seq: int | None = None
+    new_origin_claim_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +213,7 @@ def _group_followup(row: BatchRow) -> tuple[str, str] | None:
     member = agent_uri_actor(message.recipient)
     try:
         payload = json.loads(message.payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not member or not isinstance(payload, dict):
         return None

@@ -173,6 +173,11 @@ class _StartupIdentityTransaction:
 class _StartupMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _on_org_invitation_issued(self, org: str, space_id: str, mailbox_id: str, issued_at_ms: int) -> None:
+        from mobe.core.domain.cells.kinds.org.interface import notify_org_request_policy_changed_for_app
+
+        notify_org_request_policy_changed_for_app(self, org, space_id, True, invitation=(mailbox_id, issued_at_ms))
+
     def _on_startup_duplicate_detected(self, detail: dict[str, Any]) -> None:
         """Home guard's copied-home verdict: log it and keep it for ps/doctor."""
 
@@ -234,9 +239,13 @@ class _StartupMixin:
             # before the home guard is claimed.  A guard failure must release
             # that descriptor, but must not run the broad partial-runtime
             # shutdown path used after startup has begun.
-            if ownership_stream is not None and self._lock_stream is not None:
-                self._lock_stream.close()
-                self._lock_stream = None
+            try:
+                if ownership_stream is not None and self._lock_stream is not None:
+                    self._lock_stream.close()
+                    self._lock_stream = None
+            finally:
+                if identity_transaction_stream is not None:
+                    identity_transaction_stream.close()
             raise
         # Startup announces each phase for the same reason shutdown does, and
         # for a sharper one: everything between resolving endpoints and

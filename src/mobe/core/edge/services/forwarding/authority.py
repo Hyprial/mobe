@@ -331,7 +331,7 @@ class ForwardingControllerAuthority:
                         "forwarding service I/O owner is closed or overloaded",
                     )
                 raise ForwardingSidecarError(
-                    "forwarding sidecar I/O owner overloaded",
+                    "forwarding sidecar I/O owner overloaded", code="FORWARD_PROTOCOL",
                     cause="shutdown" if self._close_reply is not None else "queue-full",
                 )
             self._pending[operation_id] = reply
@@ -344,7 +344,7 @@ class ForwardingControllerAuthority:
                         "forwarding service I/O admission was refused",
                     )
                 raise ForwardingSidecarError(
-                    f"forwarding sidecar I/O admission {admitted.value}",
+                    f"forwarding sidecar I/O admission {admitted.value}", code="FORWARD_PROTOCOL",
                     cause="shutdown" if admitted is AdmissionResult.CLOSED else "queue-full",
                 )
             self._tail_status = reply if polling else None
@@ -379,7 +379,8 @@ class ForwardingControllerAuthority:
                 with self._guard:
                     if self._close_reply is not None:
                         raise ForwardingSidecarError(
-                            "Roster read interrupted by sidecar shutdown.", cause="shutdown"
+                            "Roster read interrupted by sidecar shutdown.",
+                            code="FORWARD_PROTOCOL", cause="shutdown",
                         )
                     if time.monotonic() >= command.deadline:
                         raise ForwardingSidecarError(

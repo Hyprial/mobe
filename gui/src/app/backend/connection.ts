@@ -45,6 +45,7 @@ interface StreamControls {
   readonly supervise: (check: StreamCheck) => () => void;
   readonly watchAgents: AgentChangeWatch;
   readonly askForAgents: () => void;
+  readonly reopen: () => void;
 }
 const streamControls = new WeakMap<object, StreamControls>();
 
@@ -68,6 +69,10 @@ export function superviseStream(
 ): (() => void) | undefined {
   const watch = connection.watchHistory;
   return watch ? streamControls.get(watch)?.supervise(check) : undefined;
+}
+
+export function reopenSessionStream({ watchHistory }: ManagedBackendConnection): void {
+  if (watchHistory) streamControls.get(watchHistory)?.reopen();
 }
 
 export function createBackendConnection(
@@ -370,7 +375,7 @@ function createHistoryWatcher(
   };
   const supervised = typeof document !== 'undefined' && enabled;
   if (supervised) {
-    streamControls.set(watchHistory, { supervise, watchAgents, askForAgents });
+    streamControls.set(watchHistory, { supervise, watchAgents, askForAgents, reopen: update });
     document.addEventListener('visibilitychange', returned);
     update();
   }

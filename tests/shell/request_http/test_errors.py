@@ -28,13 +28,8 @@ def _server() -> tuple[RequestHttpServer, object]:
         socket_path=Path("/tmp/daemon.sock"),
         owner="h01-owner",
         actor="user:h01-owner",
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=Path("/tmp/request-http-runtime"),
-        source=Path("/tmp/config.json"),
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
     entries = []
     for entry in local_catalog()["methods"]:
@@ -160,6 +155,27 @@ def test_mailbox_limit_is_a_definite_refusal_not_an_unknown_operation(method: st
         RequestPortError("RATE_LIMITED", "private details", {"retryAfterMs": 12810}), route, "http-1", method,
     )
     assert rate.payload["code"] == "RATE_LIMITED" and rate.payload["data"] == {"retryAfterMs": 12810}
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "data"),
+    [
+        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, {"deviceId": "other-device"}),
+        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, None),
+        (ipc_errors.ORG_SPACE_NOT_JOINED, 500, None),
+        (ipc_errors.SERVICE_UNAVAILABLE, 500, {"retryable": True}),
+    ],
+)
+def test_agent_org_refusal_preserves_dispatch_and_data(code, status, data) -> None:
+    server, _ = _server()
+    method = "agent.org.remove"
+    envelope = server._daemon_failure(
+        RequestPortError(code, "private details", data), server._view.routes[method], "http-1", method,
+    )
+    assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (
+        status, code, "dispatched",
+    )
+    assert envelope.payload.get("data") == data
 
 
 @pytest.mark.parametrize("method", ["org.join", "org.invite"])

@@ -5,7 +5,7 @@ admitted through H's write admission — real ``mutates=True``/``retry=never``
 routes carrying the daemon-declared params schema.  The round-1 read-only
 projection is retired; reads over IPC are unchanged.
 
-The transport half below drives the real Uvicorn entry with a fake daemon:
+The transport half below drives the embedded ASGI app with a fake daemon:
 every refusal happens before dispatch; an admitted write reaches the
 existing daemon handler exactly once per request, and credential payloads
 never enter transport logs or error envelopes.
@@ -13,10 +13,8 @@ never enter transport logs or error envelopes.
 
 from __future__ import annotations
 
-import http.client
 import json
 from pathlib import Path
-import urllib.parse
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -28,6 +26,8 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.catalog import build_view
 from mobe.gui.request.request_http.server import RequestHttpServer
+
+from tests.shell.request_http.support import request
 
 OWNER = "h01-owner"
 ACTOR = f"user:{OWNER}"
@@ -100,13 +100,8 @@ def _config(tmp_path: Path) -> RequestHttpConfig:
         socket_path=Path("/tmp/daemon.sock"),
         owner=OWNER,
         actor=ACTOR,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=tmp_path / "runtime",
-        source=tmp_path / "config.json",
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
 
 
@@ -196,9 +191,6 @@ def _post(
     origin: str | None = None,
     idempotency_key: str | None = None,
 ) -> tuple[int, dict]:
-    endpoint = urllib.parse.urlsplit(server.endpoint)
-
-    connection = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=5)
     headers = {"Content-Type": "application/json"}
     if token is not None:
         headers["Authorization"] = f"Bearer {server.token}"
@@ -206,16 +198,9 @@ def _post(
         headers["Origin"] = origin
     if idempotency_key is not None:
         headers["Idempotency-Key"] = idempotency_key
-    connection.request(
-        "POST",
-        f"/daemon/request/{method}",
-        body=json.dumps(params).encode("utf-8"),
-        headers=headers,
-    )
-    response = connection.getresponse()
-    raw = response.read()
-    connection.close()
-    return response.status, json.loads(raw)
+    response = request(server, "POST", f"/daemon/request/{method}",
+                       headers=headers, content=json.dumps(params).encode("utf-8"))
+    return response.status_code, response.json()
 
 
 def _login_params() -> dict:
@@ -326,16 +311,8 @@ def test_write_routes_carry_the_never_retry_write_profile(tmp_path: Path) -> Non
     dispatched: list[tuple[str, dict]] = []
     server = _running_server(tmp_path, dispatched)
     try:
-        endpoint = urllib.parse.urlsplit(server.endpoint)
-        connection = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=5)
-        connection.request(
-            "GET",
-            "/daemon/request",
-            headers={"Authorization": f"Bearer {server.token}"},
-        )
-        response = connection.getresponse()
-        catalog = json.loads(response.read())
-        connection.close()
+        response = request(server, "GET", "/daemon/request", headers={"Authorization": f"Bearer {server.token}"})
+        catalog = response.json()
         methods = {item["name"]: item for item in catalog["methods"]}
         for name in ("agent.provider.login", "agent.provider.default"):
             method = methods[name]

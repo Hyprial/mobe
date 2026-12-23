@@ -6,7 +6,7 @@ from mobe.kernel import daemon_request_once
 from tests.integration.request_http.conftest import DaemonProcess, running_http
 from tests.support.identity.saved_models import seed_model_service
 
-def test_setup_secret_authority_and_unsupported_fence_over_http(isolation):
+def test_setup_secret_authority_and_unsupported_fence_over_http(isolation, capsys):
     daemon = DaemonProcess(isolation)
     daemon.start()
     try:
@@ -47,12 +47,14 @@ def test_setup_secret_authority_and_unsupported_fence_over_http(isolation):
             after = daemon_request_once('agent.secret.list', {'actor': 'setup-worker'}, socket_path=isolation.socket_path, timeout=10)
             assert after['grants'] == []
             assert json.loads(destination.read_text()) == {'key': key}
-            assert key not in http.log_path.read_text()
+            logs = capsys.readouterr().err
+            assert '"event":"started"' in logs
+            assert key not in logs
     finally:
         daemon.stop()
 
 
-def test_saved_model_service_grant_over_real_http(isolation):
+def test_saved_model_service_grant_over_real_http(isolation, capsys):
     daemon = DaemonProcess(isolation)
     daemon.start()
     try:
@@ -70,6 +72,8 @@ def test_saved_model_service_grant_over_real_http(isolation):
             assert status == 200, listed
             assert listed["result"]["entries"] == [{"entryId": "route-http", "fieldNames": ["key"], "routes": {"key": route}}]
             assert key not in json.dumps([granted, listed])
-            assert key not in http.log_path.read_text()
+            logs = capsys.readouterr().err
+            assert '"event":"started"' in logs
+            assert key not in logs
     finally:
         daemon.stop()

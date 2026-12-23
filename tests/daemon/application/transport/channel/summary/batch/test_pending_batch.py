@@ -41,7 +41,13 @@ from ...support import (
 )
 
 
-def _wire_batch_error(app, *, request_id: str, params: dict[str, str]):  # type: ignore[no-untyped-def]
+def _wire_batch_error(  # type: ignore[no-untyped-def]
+    app,
+    *,
+    request_id: str,
+    params: dict[str, str],
+    method: str = "message.pending.batch",
+):
     server, client = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     worker = threading.Thread(target=app._serve_client, args=(server,), daemon=True)
     worker.start()
@@ -51,7 +57,7 @@ def _wire_batch_error(app, *, request_id: str, params: dict[str, str]):  # type:
                 {
                     "version": 1,
                     "id": request_id,
-                    "method": "message.pending.batch",
+                    "method": method,
                     "params": params,
                 }
             ).encode()

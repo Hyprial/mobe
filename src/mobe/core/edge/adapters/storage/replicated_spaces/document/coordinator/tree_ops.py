@@ -240,11 +240,13 @@ class StateTreeOps:
         self._refresh_members(space)
         self._refresh_versions(space, list(space.nodes))
 
-    @staticmethod
-    def _bound_index(space: _Space, registry: DocRegistry) -> NodeIndex:
+    def _bound_index(self, space: _Space, registry: DocRegistry) -> NodeIndex:
+        """Bind the index and cache whether this directory has a stored root row."""
+
         index = registry.doc_index
         if index is None or index.nodes is not space.nodes:
             index = NodeIndex(space.nodes)
+            index.committed_root = self._has_committed_tree_root(space)
             registry.doc_index = index
         return index
 
@@ -518,7 +520,7 @@ class StateTreeOps:
     def change_cursor(self, space_id: str) -> str:
         """An opaque ``changes_since`` cursor for the events seen so far."""
 
-        self._space(space_id)
+        self._readable_space(space_id)
         with self._lock:
             count = len(self._events.get(space_id, ()))
         return f"{CURSOR_PREFIX}{self._process_token}:{count}"
@@ -541,20 +543,34 @@ class StateTreeOps:
     ) -> tuple[ChangeEvent, ...]:
         """The polling watch projection after a cursor or a version (design §9 R2)."""
 
-        self._space(space_id)
+        self._readable_space(space_id)
         with self._lock:
             events = tuple(self._events.get(space_id, ()))
         start = self._cursor_start(events, since_version) if since_version is not None else 0
         return tuple(event for event in events[start:] if fnmatch.fnmatch(event.node.path, glob))
 
     @state_command
-    def remove(self, space_id: str, node: NodeRef, *, permanent: bool = False) -> None:
+    def remove(
+        self,
+        space_id: str,
+        node: NodeRef,
+        *,
+        permanent: bool = False,
+        expect_version: str | None = None,
+    ) -> None:
         space = self._space(space_id)
         self._ensure_writable(space)
-        if permanent:
+        if permanent and expect_version is None:
             self._remove_permanently(space, node)
             return
-        item = self._one(space, node)
+        item = self._one(space, node, include_deleted=permanent)
+        if expect_version is not None and item.version != expect_version:
+            raise OrgFsError(
+                "stale-write", {"expected": expect_version, "actual": item.version}
+            )
+        if permanent:
+            self._remove_permanently(space, f"id:{item.node_id}")
+            return
         if item.node_id == "root":
             raise OrgFsError("invalid-argument", {"message": "root cannot be removed"})
         self._check_shared_directory_removal(space, item)

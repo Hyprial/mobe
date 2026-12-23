@@ -1,3 +1,15 @@
+/**
+ * Decision record (#1896, 2026-12-23):
+ * - `ReviewApplications` only polls while an application is `approved` or while bounded recheck retries are
+ *   in progress (no resident polling per `d-gui-push-polls`).
+ * - A transient `list` failure during auto-refresh retains the last known rows, disables approve/revoke
+ *   actions, shows a rechecking notice, and retries with strictly increasing backoff (4s, 8s, 16s). Only
+ *   after retries are exhausted does it clear rows and show the failure alert with manual refresh.
+ * - When `approve` or `revoke` itself fails (unknown outcome / lost receipt), it never resends the write;
+ *   it only re-reads `list` to observe authoritative server state.
+ * - `GroupPanel` keys `ReviewApplications` by group id (`key={model.id}`) so switching groups remounts it;
+ *   unmount clears timers and flips `alive` to ignore late responses.
+ */
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { Button, Field } from '../../../../components/primitives';
@@ -60,15 +72,21 @@ const labels: Record<string, string> = {
   pending: '待预批', approved: '已预批，等待接待 Agent 加人', expired: '已过期', revoked: '已撤销', consumed: '已入群',
 };
 
+const POLL_INTERVAL_MS = 3_000;
+const RECHECK_DELAYS_MS = [4_000, 8_000, 16_000] as const;
+
 export type Review = { send: Invoke; refresh: () => void; label: (uri: string) => string };
 
-function ApprovalTimer({ expiresAt }: { expiresAt: number }) {
+function ApprovalTimer({ expiresAt, rechecking }: { expiresAt: number; rechecking: boolean }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(tick);
   }, []);
   const seconds = Math.ceil((expiresAt - now) / 1000);
+  if (rechecking) {
+    return <span role="timer">{seconds > 0 ? `剩余 ${seconds} 秒` : '已超过 60 秒'}</span>;
+  }
   return <span role="timer">{seconds > 0 ? `剩余 ${seconds} 秒 · 自动刷新中` : '正在核对最终结果…'}</span>;
 }
 
@@ -76,36 +94,100 @@ export function ReviewApplications({ root, review }: { root: string; review: Rev
   const [rows, setRows] = useState<Item[]>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [recheckAttempt, setRecheckAttempt] = useState(0);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const lock = useRef(false);
-  const poll = useEffectEvent(() => { void run('list'); });
+  const alive = useRef(true);
+
   useEffect(() => {
-    if (busy || !rows?.some(row => row.state === 'approved')) return;
-    const timer = window.setTimeout(poll, 3000);
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  const poll = useEffectEvent(() => { void run('list', undefined, 'auto'); });
+  const rechecking = recheckAttempt > 0;
+  const actionsDisabled = busy || rechecking;
+
+  useEffect(() => {
+    if (busy || failed) return;
+    const delay = recheckAttempt > 0
+      ? RECHECK_DELAYS_MS[recheckAttempt - 1]
+      : rows?.some(row => row.state === 'approved')
+        ? POLL_INTERVAL_MS
+        : undefined;
+    if (delay === undefined) return;
+    const timer = window.setTimeout(poll, delay);
     return () => window.clearTimeout(timer);
-  }, [rows, busy]);
-  async function run(action: 'approve' | 'list' | 'revoke', request?: string) {
+  }, [rows, busy, failed, recheckAttempt]);
+
+  async function run(
+    action: 'approve' | 'list' | 'revoke',
+    request?: string,
+    mode: 'manual' | 'auto' = 'manual',
+  ) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setFailed(false);
+    if (mode === 'manual') {
+      setFailed(false);
+      setActionNotice(null);
+    }
+    let mutationFailed = false;
+    if (action !== 'list') {
+      try {
+        await review.send({ action, request, conversationId: root });
+      } catch {
+        mutationFailed = true;
+      }
+      if (!alive.current) return;
+    }
     try {
-      if (action !== 'list') await review.send({ action, request, conversationId: root });
       const result = await review.send({ action: 'list', conversationId: root });
+      if (!alive.current) return;
       setRows(result.items);
-      if (result.items.some(row => row.state === 'consumed' &&
-        !rows?.some(old => old.request === row.request && old.state === 'consumed'))) review.refresh();
+      setFailed(false);
+      setRecheckAttempt(0);
+      if (mutationFailed && request) {
+        const updated = result.items.find(row => row.request === request);
+        const applied = action === 'approve'
+          ? updated?.state === 'approved' || updated?.state === 'consumed'
+          : updated?.state === 'revoked';
+        setActionNotice(applied ? null : '上次操作未收到回执，已重新核对申请列表。');
+      } else if (mode === 'auto') {
+        setActionNotice(null);
+      }
+      if (result.items.some(row => row.state === 'consumed'
+        && !rows?.some(old => old.request === row.request && old.state === 'consumed'))) {
+        review.refresh();
+      }
     } catch {
+      if (!alive.current) return;
+      const canRecheck = rows !== undefined && (mode === 'auto' || action !== 'list');
+      if (canRecheck) {
+        const nextAttempt = (mode === 'auto' ? recheckAttempt : 0) + 1;
+        if (nextAttempt <= RECHECK_DELAYS_MS.length) {
+          setRecheckAttempt(nextAttempt);
+          setFailed(false);
+          return;
+        }
+      }
+      setRecheckAttempt(0);
       setFailed(true);
       setRows(undefined);
     } finally {
-      lock.current = false;
-      setBusy(false);
+      if (alive.current) {
+        lock.current = false;
+        setBusy(false);
+      }
     }
   }
+
   return <>
     <Button variant="ghost" disabled={busy} onClick={() => void run('list')}>
       {rows || failed ? '刷新申请' : '审批入群申请'}
     </Button>
+    {rechecking && <p role="status">暂时未同步最新审批状态，正在重新核对…</p>}
+    {actionNotice && !failed && !rechecking && <p role="status">{actionNotice}</p>}
     {failed && <p role="alert">暂时无法确认审批状态。请刷新申请后再操作。</p>}
     {rows && <section className="chat-panel__admissions" aria-label="入群申请">
       <p>群编号 <code>{root}</code></p>
@@ -114,11 +196,11 @@ export function ReviewApplications({ root, review }: { root: string; review: Rev
         <p>{row.applicant} 申请加入「{row.title}」</p>
         <p>接待 Agent · {review.label(row.recipient)}</p>
         <p role="status">{labels[row.state] ?? '状态未知'}</p>
-        {row.state === 'approved' && <ApprovalTimer expiresAt={row.expiresAt} />}
+        {row.state === 'approved' && <ApprovalTimer expiresAt={row.expiresAt} rechecking={rechecking} />}
         {row.state === 'expired' && <p>接待 Agent 在 60 秒内未完成加人。请确认它能正常回复，再请申请人重新申请。</p>}
-        {row.state === 'pending' && <Button disabled={busy}
+        {row.state === 'pending' && <Button disabled={actionsDisabled}
           onClick={() => void run('approve', row.request)}>预批一次（60 秒）</Button>}
-        {(row.state === 'approved' || row.state === 'pending') && <Button variant="ghost" disabled={busy}
+        {(row.state === 'approved' || row.state === 'pending') && <Button variant="ghost" disabled={actionsDisabled}
           onClick={() => void run('revoke', row.request)}>撤销</Button>}
       </div>)}
     </section>}

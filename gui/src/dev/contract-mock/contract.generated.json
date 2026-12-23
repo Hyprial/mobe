@@ -9,6 +9,8 @@
     },
     "statusByCode": {
       "INVALID_ARGUMENT": 400,
+      "AGENT_NOT_FOUND": 404,
+      "AGENT_NOT_ON_THIS_DEVICE": 409,
       "INVALID_REQUEST": 400,
       "HTTP_HOST_DENIED": 403,
       "HTTP_ORIGIN_DENIED": 403,
@@ -4189,6 +4191,396 @@
               "resultBindingRevision": 1
             },
             "runtime": "not-verified"
+          }
+        }
+      ]
+    },
+    "agent.org.add": {
+      "path": "/daemon/request/agent.org.add",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Other team"
+          },
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A preference change always reports the organization and whether the setting changed."
+      },
+      "examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The local setting was saved and will be published asynchronously.",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": true,
+            "listed": true,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "A repeat finds the requested preference already set.",
+          "kind": "success",
+          "name": "already-set",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": false,
+            "listed": true,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "Select one of the matching organizations by spaceId.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "candidates": [
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+              ]
+            },
+            "message": "Organization name 'Build team' is ambiguous."
+          },
+          "kind": "domain-error",
+          "name": "ambiguous-name",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          }
+        },
+        {
+          "description": "The owner has no active membership for that organization.",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "message": "Organization membership is not active."
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "name": "release-bot",
+            "org": "Other team"
+          }
+        },
+        {
+          "description": "The Agent's transferred settings still await adoption.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "retryable": true
+            },
+            "message": "Carried Agent settings are awaiting adoption."
+          },
+          "kind": "domain-error",
+          "name": "pending-adoption",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      ]
+    },
+    "agent.org.list": {
+      "path": "/daemon/request/agent.org.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "release-bot"
+          },
+          {
+            "name": "release-bot"
+          },
+          {
+            "name": "missing"
+          },
+          {
+            "name": "release-bot"
+          }
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "Report the local listing preferences for joined organizations.",
+          "kind": "success",
+          "name": "joined-organizations",
+          "params": {
+            "name": "release-bot"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "orgs": [
+              {
+                "listed": true,
+                "org": "Build team",
+                "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+              }
+            ]
+          }
+        },
+        {
+          "description": "The owner has no joined organizations.",
+          "kind": "empty",
+          "name": "no-organizations",
+          "params": {
+            "name": "release-bot"
+          },
+          "reason": "A local Agent can exist before its owner joins an organization.",
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "orgs": []
+          }
+        },
+        {
+          "description": "No Agent matches the selector.",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "Agent 'missing' was not found."
+          },
+          "kind": "domain-error",
+          "name": "agent-unknown",
+          "params": {
+            "name": "missing"
+          }
+        },
+        {
+          "description": "Direct the owner to the device with the Agent.",
+          "error": {
+            "code": "AGENT_NOT_ON_THIS_DEVICE",
+            "data": {
+              "deviceId": "other-device"
+            },
+            "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
+          },
+          "kind": "domain-error",
+          "name": "agent-on-another-device",
+          "params": {
+            "name": "release-bot"
+          }
+        }
+      ]
+    },
+    "agent.org.remove": {
+      "path": "/daemon/request/agent.org.remove",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Other team"
+          },
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A preference change always reports the organization and whether the setting changed."
+      },
+      "examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The local setting was saved and will be published asynchronously.",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": true,
+            "listed": false,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "A repeat finds the requested preference already set.",
+          "kind": "success",
+          "name": "already-set",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": false,
+            "listed": false,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "Select one of the matching organizations by spaceId.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "candidates": [
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+              ]
+            },
+            "message": "Organization name 'Build team' is ambiguous."
+          },
+          "kind": "domain-error",
+          "name": "ambiguous-name",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          }
+        },
+        {
+          "description": "The owner has no active membership for that organization.",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "message": "Organization membership is not active."
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "name": "release-bot",
+            "org": "Other team"
+          }
+        },
+        {
+          "description": "The Agent's transferred settings still await adoption.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "retryable": true
+            },
+            "message": "Carried Agent settings are awaiting adoption."
+          },
+          "kind": "domain-error",
+          "name": "pending-adoption",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
           }
         }
       ]
@@ -16422,6 +16814,9 @@
           },
           {
             "link": "mobe://join#v3.example-payload"
+          },
+          {
+            "link": "mobe://join#v3.example-payload"
           }
         ],
         "properties": {
@@ -16521,6 +16916,23 @@
           },
           "kind": "domain-error",
           "name": "holder-offline",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          }
+        },
+        {
+          "description": "an earlier join request of this device is still being answered",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "earlierRequest": true,
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 65000
+            },
+            "message": "an earlier request of this device is still being answered"
+          },
+          "kind": "domain-error",
+          "name": "earlier-request",
           "params": {
             "link": "mobe://join#v3.example-payload"
           }
@@ -18074,7 +18486,7 @@
       "echo": {},
       "mutates": true,
       "gaps": {
-        "empty": "A successful create returns the complete new SpaceInfo; a blank name is refused."
+        "empty": "A successful request returns the complete new SpaceInfo. The request accepts only a name, not a space ID; repeating it with the same name allocates a new UUID. A blank name is refused. When org.create retries its internally reserved UUID, it can continue a complete local space only if the name and verified owner match, returning the original creation time. Deleted, purging, or locally departed spaces are not reused."
       },
       "examples": [
         {

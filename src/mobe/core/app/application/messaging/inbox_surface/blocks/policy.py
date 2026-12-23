@@ -190,7 +190,7 @@ def _direct_block(
     try:
         parsed = json.loads(payload)
         text = parsed["message"] if isinstance(parsed, dict) and isinstance(parsed.get("message"), str) else payload.decode("utf-8", errors="replace")
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         text = payload.decode("utf-8", errors="replace")
     return ResolvedBlock(
         conv_id, mid, "recap" if meta else "message", principal_for_address(app, sender),

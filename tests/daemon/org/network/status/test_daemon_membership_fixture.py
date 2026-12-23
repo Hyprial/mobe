@@ -45,6 +45,15 @@ def test_membership_fixture_initializes_and_restores_authority_without_directory
         assert status["tailnets"][0]["role"] == "authority"
 
 
+def test_real_service_requires_and_uses_original_attach(app):
+    from inspect import Parameter, signature
+    from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+    from mobe.core.edge.services.forwarding.membership.impl.network import attach
+
+    assert signature(OrgNetworkService).parameters['attach'].default is Parameter.empty
+    assert ipc._build_service(app)._attach is attach
+
+
 def test_membership_fixture_preserves_status_failure(app):
     with membership_services() as peers:
         ipc._build_service(app)

@@ -495,7 +495,7 @@ class _InboundPipelineMixin:
                 ))
             ):
                 raise ValueError("frozen submission identity mismatch")
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, RecursionError):
             raise ipc_errors.SubmitOutcomeUnknownError(
                 "stored submission identity cannot be validated"
             ) from None

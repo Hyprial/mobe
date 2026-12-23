@@ -197,8 +197,8 @@ export function AgentOrgPanel({
       ) : null}
       {modal?.kind === 'leave' ? (
         <ConfirmAction
-          title={zh`把 ${agentName} 移出 ${orgNameOf(modal.orgId)}？`}
-          lead="移出后，该组织的成员不能再通过这个组织与本 Agent 通信。"
+          title={zh`把 Agent「${agentName}」移出「${orgNameOf(modal.orgId)}」的清单？`}
+          lead="其他成员同步后，不会再在清单里看到它。已有的聊天不受影响，知道地址的人仍可给它发消息。已读到或保存的内容不会被收回。你可以随时放回。"
           confirmLabel="移出"
           onClose={() => setModal(null)}
           onConfirm={() => leaveAgentOrg!(agentId, modal.orgId)}

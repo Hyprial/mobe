@@ -138,7 +138,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     assert.equal(app.answered('org.join.preview')[0].body.code, 'INVITE_INVALID');
     const refusal = dialog.getByRole('alert');
     await refusal.getByText('无法核对邀请，链接可能无效，也可能是账号或设备与原记录冲突。', { exact: true }).waitFor();
-    await refusal.getByText('请核对账号并联系所有者。', { exact: true }).waitFor();
+    await refusal.getByText('如果刚换了新链接，请再粘贴一次。否则请核对账号并联系所有者。', { exact: true }).waitFor();
     assert.equal(app.sent('org.join.preview').length, 1, 'one preview, no retry');
     assert.equal(app.sent('org.join.preview')[0].params, null);
     assert.equal(app.sent('org.join.confirm').length + app.sent('org.join').length, 0, 'no join after refusal');

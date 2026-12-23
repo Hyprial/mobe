@@ -21,6 +21,9 @@ Decisions recorded here instead of inline:
   face. They depend on organization actor and application composition.
 """
 
+from collections.abc import Mapping
+from typing import Any
+
 from .document import parse_document, serialize_document
 from .impl import AdmissionSeats
 from .network.create import (
@@ -50,6 +53,7 @@ from .network.join.proof import (
     verify_minted_org_join_proof,
     verify_org_join_proof,
 )
+from .network.member_agents.exclusions import OrgAgentExclusionStore
 from .network.preview import matches_projection
 from .network.request import (
     ADDRESS_V2_SCHEME,
@@ -90,6 +94,7 @@ from .network.request import (
     start_org_request_mailbox_worker_for_app,
     stop_org_request_mailbox_worker_for_app,
 )
+from .network.lifecycle import has_deleted_org_document
 from .network.tailnet.seat_fence import withdraw_seat_grants
 from .orgfs_migration import read_org_fetch_source
 
@@ -99,8 +104,11 @@ from .network.request.requester import (
 
 
 __all__ = [
+    "agent_org_listing",
+    "OrgAgentExclusionStore",
     "OrgFsDirectoryStore",
     "read_org_fetch_source",
+    "has_deleted_org_document",
     "AdmissionSeats",
     "CallBudget",
     "CreateClaimPlan",
@@ -171,6 +179,13 @@ __all__ = [
     "verify_minted_org_join_proof",
     "verify_org_join_proof",
 ]
+
+
+def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
+    """Read or update this device's listing preference for an Agent."""
+    from .network.member_agents.listing import agent_org_listing as listing
+
+    return listing(app, params, listed=listed)
 
 
 def owner_devices(app, org):
