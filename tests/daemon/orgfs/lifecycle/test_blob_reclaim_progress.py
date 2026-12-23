@@ -174,6 +174,8 @@ def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtim
     runtime.blobs.queue_reclaims(space, candidates)
     monkeypatch.setattr(reclaims, "_RECLAIM_BATCH", 2)
     monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 1)
+    monkeypatch.setattr(reclaims, "_RECLAIM_DURABILITY_WAIT", 1)
+    monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
     runtime._retry_blob_reclaims()
     assert not any(runtime.blobs._path(digest).exists() for digest in candidates)
     assert runtime.blobs.reclaim_candidates() == ()
