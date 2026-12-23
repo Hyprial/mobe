@@ -8,7 +8,7 @@ passing :class:`ChangeEvent` objects to :meth:`CheckoutManager.apply`.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
@@ -61,6 +61,10 @@ def make_checkout_writable(root: Path) -> None:
                 path.chmod(stat.S_IMODE(observed.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
 
 
+def _is_plain_file(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not path_is_reparse(info)
+
+
 @contextmanager
 def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
     """Allow one replacement or deletion of a read-only checkout file on Windows.
@@ -68,25 +72,28 @@ def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
     Windows refuses both while the target file carries the read-only attribute,
     which ``chmod(0o444)`` sets.  Other systems report no file attributes and
     allow both, so there the file is left as it is.  A refused operation puts
-    the attribute back.  A file with another hard link is left alone, because
-    the attribute belongs to every name of the file.
+    the mode back when the path still is the same file, and always raises its
+    own error.  A file with another hard link is left alone, because the
+    attribute belongs to every name of the file; so is a reparse point.
     """
 
     try:
         info = path.lstat()
     except FileNotFoundError:
-        read_only = False
+        cleared = None
     else:
         attributes = getattr(info, "st_file_attributes", 0)
-        single = stat.S_ISREG(info.st_mode) and info.st_nlink <= 1
-        read_only = single and bool(attributes & stat.FILE_ATTRIBUTE_READONLY)
-    if read_only:
-        path.chmod(stat.S_IMODE(info.st_mode) | stat.S_IWUSR)
+        cleared = info if _is_plain_file(info) and attributes & stat.FILE_ATTRIBUTE_READONLY else None
+    if cleared is not None:
+        path.chmod(stat.S_IMODE(cleared.st_mode) | stat.S_IWUSR)
     try:
         yield
     except OSError:
-        if read_only:
-            path.chmod(0o444)
+        if cleared is not None:
+            with suppress(OSError):
+                current = path.lstat()
+                if os.path.samestat(cleared, current) and _is_plain_file(current):
+                    path.chmod(stat.S_IMODE(cleared.st_mode))
         raise
 
 
@@ -319,9 +326,10 @@ class CheckoutManager:
             temporary.chmod(0o444)
             with _read_only_attribute_cleared(safe):
                 os.replace(temporary, safe)
-        finally:
-            with _read_only_attribute_cleared(temporary):
+        except BaseException:
+            with suppress(OSError), _read_only_attribute_cleared(temporary):
                 temporary.unlink(missing_ok=True)
+            raise
 
     def _record(self, info: NodeInfo, path: Path, reason: str) -> None:
         try:
