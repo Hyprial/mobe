@@ -45,6 +45,7 @@ AUTOMATIC_CHECK_WAIT_SECONDS = 5.0
 DOWNLOAD_LIMIT_SECONDS = 30 * 60.0
 RETRY_BASE_SECONDS = 5.0
 RETRY_CAP_SECONDS = 60.0
+DOWNLOAD_WAITERS = 2
 CLOSE_LIMIT_SECONDS = 2.0
 
 _IMPORT_PROGRAM = ("-c", "import claude_agent_sdk")
@@ -132,6 +133,7 @@ class AgentSdkDependency:
         self._retry_at = 0.0
         self._reason = ""
         self._closed = False
+        self._download_waiters = 0
         self._group: OwnedProcessGroup | None = None
         self._thread: threading.Thread | None = None
 
@@ -147,9 +149,11 @@ class AgentSdkDependency:
         A start somebody waits for passes ``wait_seconds``: it awaits the whole
         local check and then the download for at most that long.  An automatic
         start passes zero: it awaits the check only until a few seconds after
-        the check began, however many starts share it, because each one holds a
-        thread every other start needs.  :class:`AgentSdkDependencyPending`
-        then says what the start is waiting for while the work continues.
+        the check began, however many starts share it.  Each waiting start holds
+        a thread every other start needs, so only ``DOWNLOAD_WAITERS`` starts
+        await a download together and a further one does not wait at all.
+        :class:`AgentSdkDependencyPending` then says what the start is waiting
+        for while the work continues.
         """
 
         if self._environ.get("MOBE_BUNDLED_SDK_BOOTSTRAP") is not None:
@@ -165,12 +169,10 @@ class AgentSdkDependency:
                 or (self._phase == _FAILED and started >= self._retry_at)
             ):
                 self._begin_attempt()
-            while not self._closed and self._phase in (_CHECKING, _DOWNLOADING):
-                if self._phase == _DOWNLOADING:
-                    until = started + wait_seconds
-                elif wait_seconds > 0:
+            while not self._closed and self._phase == _CHECKING:
+                if wait_seconds > 0:
                     until = started + max(
-                        wait_seconds, 2 * self._check_limit + CLOSE_LIMIT_SECONDS
+                        wait_seconds, self._check_limit + CLOSE_LIMIT_SECONDS
                     )
                 else:
                     until = self._check_started + self._automatic_check_wait
@@ -178,9 +180,24 @@ class AgentSdkDependency:
                 if remaining <= 0:
                     break
                 self._changed.wait(remaining)
+            if wait_seconds > 0 and self._download_waiters < DOWNLOAD_WAITERS:
+                self._await_download(started + wait_seconds)
             if self._phase == _READY:
                 return True
             raise self._pending()
+
+    def _await_download(self, until: float) -> None:
+        """Await the running download until ``until``; the caller holds the condition."""
+
+        self._download_waiters += 1
+        try:
+            while not self._closed and self._phase == _DOWNLOADING:
+                remaining = until - self._clock()
+                if remaining <= 0:
+                    return
+                self._changed.wait(remaining)
+        finally:
+            self._download_waiters -= 1
 
     def close(self, timeout: float = CLOSE_LIMIT_SECONDS) -> bool:
         """Stop the running child and wake every waiting start; idempotent.
@@ -338,17 +355,27 @@ class AgentSdkDependency:
         environments: tuple[dict[str, str], ...],
         limit: float,
     ) -> str | None:
-        """Run ``command`` per configuration until one succeeds; else say why not."""
+        """Run ``command`` per configuration until one succeeds; else say why not.
+
+        ``limit`` bounds all configurations together: a later one gets only the
+        time the earlier ones left.
+        """
 
         reason: str | None = None
+        deadline = time.monotonic() + limit
         for environment in environments:
+            remaining = deadline - time.monotonic()
+            if reason is not None and remaining <= 0:
+                break
             with self._changed:
                 if self._closed:
                     return "stopped"
                 group = create_owned_process_group(label="Claude SDK dependency")
                 self._group = group
             try:
-                failure = asyncio.run(self._run_child(command, environment, group, limit))
+                failure = asyncio.run(self._run_child(command, environment, group, remaining))
+            except TimeoutError:
+                failure = f"{limit:g} 秒内没有完成"
             except Exception as error:
                 failure = _error_reason(error)
             if failure is None:
@@ -384,8 +411,6 @@ class AgentSdkDependency:
                     tail.extend(chunk)
                     del tail[:-_STDERR_TAIL_BYTES]
                 status = await asyncio.wait_for(process.wait(), timeout=limit)
-        except TimeoutError:
-            return f"{limit:g} 秒内没有完成"
         finally:
             await asyncio.to_thread(group.force_close)
             await asyncio.wait_for(process.wait(), timeout=CLOSE_LIMIT_SECONDS)

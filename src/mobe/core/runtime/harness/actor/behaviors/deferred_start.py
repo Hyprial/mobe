@@ -10,7 +10,8 @@ from mobe.kernel import HarnessLaunchSpec, ipc_errors
 
 from ..contracts import _Record
 
-_EXPLICIT_PREPARE_WAIT_SECONDS = 30.0
+_EXPLICIT_PREPARE_WAIT_SECONDS = 50.0
+_EXPLICIT_PREPARE_WAIT_SHARE = 5 / 6
 _DEFERRED_START_RETRY_SECONDS = 2.0
 
 
@@ -24,15 +25,27 @@ class _DeferredStartBehavior:
     """Start time, settlement and retry of a start whose dependency is not ready."""
 
     def _explicit_prepare_wait(self) -> float:
-        """How long an explicit start waits for a dependency; below its own timer."""
+        """How long an explicit start waits for a dependency; below its own timer.
+
+        A lifecycle start also has the operation deadline, which this wait uses
+        up as well: after a wait of 50 s about 20 s of its 70 s remain for the
+        launch.
+        """
 
         if self._start_timeout_seconds <= 0:
             return _EXPLICIT_PREPARE_WAIT_SECONDS
-        return min(_EXPLICIT_PREPARE_WAIT_SECONDS, self._start_timeout_seconds / 2)
+        return min(
+            _EXPLICIT_PREPARE_WAIT_SECONDS,
+            self._start_timeout_seconds * _EXPLICIT_PREPARE_WAIT_SHARE,
+        )
 
 
     def _on_start_prepared(self, event: HarnessStartPreparedCommand) -> None:
-        """Give a start its full time once the wait for its dependency is over."""
+        """Restart the start timer once the wait for its dependency is over.
+
+        The timer is only the start's own limit.  The deadline of a lifecycle
+        operation keeps running and may end the start earlier.
+        """
 
         record = self._records.get(event.harness_id)
         if (

@@ -143,6 +143,64 @@ def test_a_stuck_check_holds_up_neither_the_restore_nor_another_agent(
         runtime.stop(5.0)
 
 
+def test_downloads_hold_two_starts_and_leave_room_for_another_agent(
+    uv: FakeUv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    names = [f"agent-{index}" for index in range(4)]
+    for name in names:
+        store.upsert_harness(claude(name))
+    workers: list[Worker] = []
+    start_timeout = 6.0
+    runtime = build_runtime(
+        uv, store, workers, start_timeout_seconds=start_timeout,
+        agent_sdk_dependency=AgentSdkDependency(uv.cache, log=_ignore_log),
+    )
+    launch = runtime._launcher.start_with_observer
+    launched: list[float] = []
+
+    def start(spec: HarnessLaunchSpec, on_created):
+        if spec.harness != "codex":
+            return launch(spec, on_created)
+        launched.append(time.monotonic())
+        time.sleep(start_timeout * 0.75)
+        return _Process()
+
+    monkeypatch.setattr(runtime._launcher, "start_with_observer", start)
+    answers: list[tuple[float, str]] = []
+
+    def start_claude(name: str) -> None:
+        begun = time.monotonic()
+        try:
+            runtime.start(claude(name))
+        except RuntimeError as error:
+            answers.append((time.monotonic() - begun, str(error)))
+
+    try:
+        runtime.restore(tuple(store.load().harnesses))
+        callers = [threading.Thread(target=start_claude, args=(name,)) for name in names]
+        for caller in callers:
+            caller.start()
+        wait_for(lambda: len(answers) == 2, "the two starts that do not wait")
+        begun = time.monotonic()
+        assert runtime.start(HarnessLaunchSpec("codex", "other", True))
+        assert launched[0] - begun < 1.0
+        for caller in callers:
+            caller.join(20.0)
+
+        waits = sorted(seconds for seconds, _text in answers)
+        assert waits[1] < 1.5 and waits[2] >= start_timeout * 5 / 6 - 0.1
+        assert all("正在下载依赖" in text and "完成后自动启动" in text for _, text in answers)
+        assert workers == []
+        uv.finish_downloads()
+        wait_for(_reconciled(runtime, 5), "every agent")
+        assert len(uv.downloads()) == 1
+        assert {states(store)[name] for name in names} == {"running"}
+        assert len(workers) == 4
+    finally:
+        runtime.stop(5.0)
+
+
 def test_a_ready_cache_restores_in_one_attempt(uv: FakeUv, store: DesiredStateStore) -> None:
     uv.fill_cache()
     workers: list[Worker] = []
@@ -329,15 +387,15 @@ def test_explicit_stop_while_waiting_ends_the_retries(store: DesiredStateStore) 
         runtime.stop(5.0)
 
 
-def test_explicit_start_gets_its_full_time_after_the_wait() -> None:
+def test_the_start_timer_begins_after_the_wait() -> None:
     launcher = _WaitingLauncher()
     launcher.launch_seconds = 1.4
     runtime = _managed(launcher, time.monotonic, start_timeout_seconds=2.0)
-    release = threading.Timer(0.9, launcher.ready.set)
+    release = threading.Timer(1.2, launcher.ready.set)
     release.start()
     try:
         assert runtime.start(claude("first"))
-        assert launcher.waits == [1.0]
+        assert launcher.waits == [pytest.approx(2.0 * 5 / 6)]
         assert _rows(runtime)["first"]["running"]
     finally:
         release.cancel()
@@ -396,7 +454,7 @@ def test_lifecycle_start_of_a_wanted_agent_answers_once_and_keeps_waiting(
         facade.restore(tuple(store.load().harnesses))
         failure = events.wait_failed(_ensure(actor, "again", claude("first")), 20.0)
         assert (failure.code, failure.detail) == ("HARNESS_START_FAILED", "still downloading")
-        assert launcher.waits == [0.0, 0.5]
+        assert launcher.waits == [0.0, pytest.approx(5 / 6)]
         assert states(store) == {"first": "running"}
 
         launcher.ready.set()

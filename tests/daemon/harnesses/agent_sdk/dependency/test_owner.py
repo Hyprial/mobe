@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -111,7 +112,7 @@ def test_all_callers_share_one_download(uv: FakeUv, owners) -> None:
     owners.append(owner)
     results: list[bool] = []
     callers = [
-        threading.Thread(target=lambda: results.append(owner.prepare(20.0))) for _ in range(4)
+        threading.Thread(target=lambda: results.append(owner.prepare(20.0))) for _ in range(2)
     ]
     for caller in callers:
         caller.start()
@@ -121,7 +122,7 @@ def test_all_callers_share_one_download(uv: FakeUv, owners) -> None:
     for caller in callers:
         caller.join(20.0)
 
-    assert results == [True] * 4
+    assert results == [True] * 2
     assert len(uv.downloads()) == 1
     [started] = log.named("download_started")
     [finished] = log.named("download_finished")
@@ -159,6 +160,78 @@ def test_a_download_over_its_limit_is_stopped_and_reported(uv: FakeUv, owners) -
 
     assert "0.5 秒内没有完成" in _pending(owner, 20.0)
     wait_for(lambda: all(map(process_is_gone, uv.downloads())), "the child to end")
+
+
+@pytest.mark.parametrize("step", ["check", "download"])
+def test_both_configurations_share_one_limit(
+    uv: FakeUv, owners, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    configured = tmp_path / "user" / ".config" / "uv"
+    configured.mkdir(parents=True)
+    (configured / "uv.toml").touch()
+    limits: list[float] = []
+
+    async def slow_failure(_self, _command, _environment, _group, limit: float) -> str:
+        limits.append(limit)
+        await asyncio.sleep(0.6)
+        return "refused"
+
+    monkeypatch.setattr(AgentSdkDependency, "_run_child", slow_failure)
+    owner = AgentSdkDependency(uv.cache, log=_Log())
+    owners.append(owner)
+    reason = owner._first_success((step,), owner._environments(), 1.0)
+    assert reason == "refused"
+    assert limits == [pytest.approx(1.0, abs=0.1), pytest.approx(0.4, abs=0.2)]
+
+
+def test_a_stuck_download_with_two_configurations_ends_at_one_limit(
+    uv: FakeUv, owners, tmp_path: Path
+) -> None:
+    configured = tmp_path / "user" / ".config" / "uv"
+    configured.mkdir(parents=True)
+    (configured / "uv.toml").touch()
+    uv.hold_checks()
+    owner = AgentSdkDependency(
+        uv.cache, log=_Log(), check_limit_seconds=1.0, download_limit_seconds=1.5
+    )
+    owners.append(owner)
+
+    started = time.monotonic()
+    assert "1.5 秒内没有完成" in _pending(owner, 20.0)
+    elapsed = time.monotonic() - started
+    assert 2.5 <= elapsed < 4.0
+    assert len(uv.preparations(offline=True)) == 1
+    assert len(uv.preparations(offline=False)) == 1
+
+
+def test_only_two_starts_await_a_download(uv: FakeUv, owners) -> None:
+    owner = AgentSdkDependency(uv.cache, log=_Log())
+    owners.append(owner)
+    uv.hold_checks()
+    ready: list[bool] = []
+    refused: list[AgentSdkDependencyPending] = []
+
+    def start() -> None:
+        try:
+            ready.append(owner.prepare(20.0))
+        except AgentSdkDependencyPending as error:
+            refused.append(error)
+
+    callers = [threading.Thread(target=start) for _ in range(4)]
+    for caller in callers:
+        caller.start()
+    time.sleep(0.3)
+    assert refused == []
+    uv.release_checks()
+    wait_for(lambda: len(refused) == 2, "the starts that do not wait")
+    assert {str(error).rsplit("，", 1)[1] for error in refused} == {"完成后自动启动"}
+    assert {error.first_start_message.rsplit("，", 1)[1] for error in refused} == {
+        "完成后请再次启动"
+    }
+    uv.finish_downloads()
+    for caller in callers:
+        caller.join(20.0)
+    assert ready == [True, True]
 
 
 def test_automatic_starts_share_one_short_wait_for_a_stuck_check(uv: FakeUv, owners) -> None:
