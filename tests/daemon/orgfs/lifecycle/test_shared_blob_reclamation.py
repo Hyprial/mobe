@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import outcome_kind
-from tests.daemon.orgfs.runtime_state.support import Peers, eventually
+from tests.daemon.orgfs.runtime_state.support import Peers, eventually, pending_reclaims, reclaim_until, reopen_and_reclaim
 
 
 PAYLOAD = b"\x00shared file"
@@ -162,6 +162,8 @@ def test_cleanup_defers_until_all_space_projections_are_readable(peers, conditio
         try:
             assert runtime.purge_space(target)["purged"]
             assert not runtime.blobs.references(target, digest)
+            seen, expected = [], {"busy": "space-busy", "joining": "join-in-progress", "suspect": "space-unreadable"}
+            reclaim_until(runtime, lambda: expected.get(condition, "space-" + condition) in seen, reasons=seen)
             assert runtime.blobs.contains(digest)
         finally:
             release.set()
@@ -179,12 +181,12 @@ def test_cleanup_defers_until_all_space_projections_are_readable(peers, conditio
         (directory / "journal.sqlite3").unlink()
         directory.rmdir()
     if condition == "refused":
-        runtime._maintain_spaces(0)
+        seen = []
+        reclaim_until(runtime, lambda: "space-refused" in seen, attempt=lambda: runtime._maintain_spaces(0), reasons=seen)
         assert runtime.blobs.contains(digest)
-        assert runtime.blobs.reclaim_candidates() == (digest,)
+        assert pending_reclaims(runtime.blobs) == (digest,)
         runtime = local.reopen()
-    runtime._maintain_spaces(0)
-    assert not runtime.blobs.contains(digest)
+    reclaim_until(runtime, lambda: not runtime.blobs.contains(digest), attempt=lambda: runtime._maintain_spaces(0))
 
 
 @pytest.mark.parametrize("fault", ["startup", "runtime"])
@@ -226,20 +228,17 @@ def test_shared_rowless_file_survives_purge_while_catalog_is_unreadable(peers, m
             with pytest.raises(OrgFsError, match="unavailable"):
                 local.fs.mkdir(other, "still-unreadable")
         assert runtime.purge_space(target)["purged"]
-        runtime._maintain_spaces(0)
         reason = "space-refused" if fault == "startup" else "space-unreadable"
-        assert any(
-            event == "orgfs.blob.reclaim-deferred" and fields["reason"] == reason
-            for event, fields in local.events.seen
-        )
+        seen = []
+        reclaim_until(runtime, lambda: reason in seen, attempt=lambda: runtime._maintain_spaces(0), reasons=seen)
         assert runtime.blobs.references(digest=digest) == ()
-        assert runtime.blobs.reclaim_candidates() == (digest,)
+        assert pending_reclaims(runtime.blobs) == (digest,)
         assert runtime.blobs.contains(digest)
 
     runtime = local.reopen()
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
     assert runtime.blobs.references(digest=digest) == ()
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 def test_second_purge_releases_the_last_catalog_reference(peers):
@@ -352,7 +351,7 @@ def test_fetch_pin_after_the_node_check_protects_the_bytes(peers, monkeypatch):
         assert fetch.result(timeout=5) == PAYLOAD
     assert blobs.get(other, digest) == PAYLOAD
     assert blobs.references(digest=digest) == ((other, digest, "replica"),)
-    assert blobs.reclaim_candidates() == ()
+    assert pending_reclaims(blobs) == ()
 
 
 @pytest.mark.parametrize("replicated", [False, True])
@@ -366,7 +365,7 @@ def test_permanent_removal_resubmits_a_rowless_digest_after_it_was_kept(peers, r
     _join(source, local, other)
     blobs = local.runtime.blobs
     assert local.runtime.purge_space(target)["purged"]
-    assert blobs.reclaim_candidates() == ()
+    assert pending_reclaims(blobs) == ()
     assert blobs.references(digest=digest) == ()
     assert blobs.contains(digest)
     if replicated:
@@ -375,7 +374,7 @@ def test_permanent_removal_resubmits_a_rowless_digest_after_it_was_kept(peers, r
     else:
         local.fs.remove(other, "shared.bin", permanent=True)
     assert not local.fs.listdir(other, "")
-    assert blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(blobs) == (digest,)
     assert not local.reopen().blobs.contains(digest)
 
 
@@ -422,16 +421,18 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
     digest = local.fs.write_bytes(space, "local.bin", PAYLOAD).blob_hash
     path = runtime.blobs._path(digest)
     ledger = runtime.blobs._store.refs_path
-    unlink = Path.unlink
+    unlink, interruptions = Path.unlink, []
     sync_directory = blob_module.fsync_directory
 
     def interrupted_unlink(item, *args, **kwargs):
         if item == path:
+            interruptions.append(stop)
             raise OSError("stopped before unlink")
         return unlink(item, *args, **kwargs)
 
     def interrupted_fsync(directory, **kwargs):
         if directory == path.parent:
+            interruptions.append(stop)
             raise OSError("stopped after unlink")
         return sync_directory(directory, **kwargs)
 
@@ -445,7 +446,7 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
             assert runtime._intent_path(space).exists()
             assert runtime.blobs.references(space, digest)
             assert runtime.blobs.references(space, row_only)
-            assert runtime.blobs.reclaim_candidates() == (digest,)
+            assert pending_reclaims(runtime.blobs) == (digest,)
             with sqlite3.connect(ledger) as db:
                 db.execute("DROP TRIGGER interrupted")
         else:
@@ -454,13 +455,12 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
             else:
                 patch.setattr(blob_module, "fsync_directory", interrupted_fsync)
             assert runtime.purge_space(space)["purged"]
+            reclaim_until(runtime, lambda: bool(interruptions))
             assert not runtime._intent_path(space).exists()
             assert not runtime.blobs.references(space, digest)
-            assert runtime.blobs.reclaim_candidates() == (digest,)
+            assert pending_reclaims(runtime.blobs) == (digest,)
         assert path.exists() is (stop != "directory-fsync")
-    resumed = local.reopen()
-    assert not path.exists()
-    assert resumed.blobs.reclaim_candidates() == ()
+    resumed = reopen_and_reclaim(local, path)
     assert not resumed._intent_path(space).exists()
 
 
@@ -487,7 +487,7 @@ def test_purge_recovers_after_detach_before_saving_the_detached_intent(peers, mo
     assert not local.fs.spaces()
     assert runtime._read_space_purge_intent(space).cleanup_digests == ()
     runtime._retry_blob_reclaims()
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
     assert runtime.blobs.contains(digest)
     if reopen:
         runtime = local.reopen()
@@ -561,7 +561,8 @@ def test_reclaim_does_not_unlink_after_queued_work_is_cancelled(peers, monkeypat
     monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 0.2)
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
         patch.setattr(authority, "_execute_reclaim", pause_before_unlink)
-        attempt = pool.submit(runtime._retry_blob_reclaims)
+        attempt = pool.submit(reclaim_until, runtime, entered.is_set, timeout=4)
+        attempt.add_done_callback(lambda _: entered.set())
         try:
             assert entered.wait(5)
             attempt.result(timeout=2)
@@ -569,9 +570,8 @@ def test_reclaim_does_not_unlink_after_queued_work_is_cancelled(peers, monkeypat
         finally:
             release.set()
         assert authority.contains(digest)
-        assert authority.reclaim_candidates() == (digest,)
-    runtime._retry_blob_reclaims()
-    assert not authority.contains(digest)
+        assert pending_reclaims(authority) == (digest,)
+    reclaim_until(runtime, lambda: not authority.contains(digest))
 
 
 def test_reclaim_keeps_bytes_when_disk_inventory_cannot_stat_an_entry(peers, monkeypatch):
@@ -591,12 +591,12 @@ def test_reclaim_keeps_bytes_when_disk_inventory_cannot_stat_an_entry(peers, mon
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "lstat", refuse_stat)
-        runtime._retry_blob_reclaims()
+        seen = []
+        reclaim_until(runtime, lambda: "PermissionError" in seen, reasons=seen)
     assert runtime.blobs.contains(digest)
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
     unreadable.rmdir()
-    runtime._retry_blob_reclaims()
-    assert not runtime.blobs.contains(digest)
+    reclaim_until(runtime, lambda: not runtime.blobs.contains(digest))
 
 
 @pytest.mark.parametrize("cutpoint", ["accepted", "waiting", "unlink"])
@@ -725,13 +725,13 @@ def test_failed_projection_load_is_retried_and_keeps_shared_bytes(peers, monkeyp
             local.fs.load_space(other)
     runtime._retry_blob_reclaims()
     assert runtime.blobs.contains(digest)
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
     assert other not in local.fs._spaces
     assert other not in local.fs._registries
     assert other not in runtime.stores
     local.fs.load_space(other)
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
-    assert not runtime.blobs.reclaim_candidates()
+    assert pending_reclaims(runtime.blobs) == ()
     local.reopen()
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
 
@@ -811,7 +811,7 @@ def test_prepared_cleanup_finishes_when_target_cannot_be_loaded(peers, monkeypat
         assert not runtime.blobs.references(space, digest)
         if damage == "unavailable" and restart == 0:
             assert runtime.blobs.contains(digest)
-            assert runtime.blobs.reclaim_candidates() == (digest,)
+            assert pending_reclaims(runtime.blobs) == (digest,)
         else:
             assert not runtime.blobs.contains(digest)
         if action == "leave":
@@ -874,7 +874,7 @@ def test_reclaim_continues_after_one_failed_unlink(offline_runtime, monkeypatch)
     assert pages == [("", 2), (first, 2), (others[2], 2), (others[3], 1), ("", 1)]
     assert runtime.blobs.contains(first)
     assert not any(runtime.blobs.contains(digest) for digest in others)
-    assert runtime.blobs.reclaim_candidates() == (first,)
+    assert pending_reclaims(runtime.blobs) == (first,)
     runtime._retry_blob_reclaims()
     assert not runtime.blobs.contains(first)
 
@@ -928,7 +928,8 @@ def test_refused_space_defers_before_reading_the_candidates(peers, monkeypatch):
         return read_page(*args)
 
     monkeypatch.setattr(runtime.blobs._store, "reclaim_candidates", record_list)
-    runtime._retry_blob_reclaims()
+    seen = []
+    reclaim_until(runtime, lambda: "space-refused" in seen, reasons=seen)
     assert runtime.blobs.contains(digest)
     assert reads == []
 
@@ -952,7 +953,7 @@ def test_detached_intent_is_empty_after_releasing_ledger_rows(peers, monkeypatch
     assert intent["state"] == "detached"
     assert intent["cleanupDigests"] == []
     assert not runtime.blobs.references(space, digest)
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
     runtime = local.reopen()
     assert not runtime.blobs.contains(digest)
     assert not runtime._intent_path(space).exists()
@@ -973,7 +974,7 @@ def test_purge_candidates_are_kept_while_target_is_still_published(peers, monkey
         if space_id is None and candidates:
             assert space in local.fs._spaces
             runtime._retry_blob_reclaims()
-            assert authority.reclaim_candidates() == (digest,)
+            assert pending_reclaims(authority) == (digest,)
             assert authority.contains(digest)
             checked.append(digest)
 
@@ -995,4 +996,4 @@ def test_reopen_reads_digests_from_an_old_detached_intent(peers):
     runtime = local.reopen()
     assert not intent.exists()
     assert not runtime.blobs.contains(digest)
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()

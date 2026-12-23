@@ -36,7 +36,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync import pull as pull_
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SYNC_BLOB_FETCH_TIMEOUT_SECONDS, SYNC_MIN_PAGE_BYTES
 
 from ..content.test_blob_arrival_event import _block_reply
-from ..support import Peer, Peers, eventually
+from ..support import Peer, Peers, eventually, pending_reclaims
 
 OWNER = "user:owner@example"
 MEMBER = "user:member@example"
@@ -222,7 +222,7 @@ def test_purge_preserves_bytes_while_the_first_catalog_is_missing(peers, monkeyp
     assert member.fs.read_bytes(space, "shared.bin") == payload
     def candidate_retired():
         runtime._retry_blob_reclaims()
-        assert runtime.blobs.reclaim_candidates() == (), member.events.seen[-10:]
+        assert pending_reclaims(runtime.blobs) == (), member.events.seen[-10:]
 
     eventually(candidate_retired)
 
