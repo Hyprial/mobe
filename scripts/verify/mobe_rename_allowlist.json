@@ -1467,15 +1467,6 @@
         "count": 1
       }
     },
-    "edge/mobe-dl/wrangler.toml": {
-      "hyprial": {
-        "categories": [
-          "company_domain",
-          "deployed_infrastructure"
-        ],
-        "count": 2
-      }
-    },
     "gui/docs/org/prd.zh-CN.md": {
       "hyprial": {
         "categories": [
