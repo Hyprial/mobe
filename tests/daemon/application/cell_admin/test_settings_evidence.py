@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.application.actors.cell_admin.service import _show_settings_in_effect
 from mobe.core.app.composition.cell_observation.unapplied import UNCONFIRMED, read_settings
 from mobe.core.domain.cells.interface import MemberSettings
 from mobe.core.domain.cells.reconcile.core import _CellReconcileCore
@@ -300,15 +301,19 @@ def _known_member(settings: MemberSettings | None, applied: int = 0, **values: A
     })
 
 
-def _read(app: Any, revision: int = 2) -> Any:
-    agent = SimpleNamespace(agent_id="a.one", actor="foo", uri=_URI)
-    return read_settings(app, agent, SimpleNamespace(
+def _active_snapshot(revision: int) -> SimpleNamespace:
+    return SimpleNamespace(
         cell_id="c.one",
         effective_revision=revision,
         effective_document_digest=f"doc-{revision}",
         state=SimpleNamespace(value="active"),
         reason=None,
-    ))
+    )
+
+
+def _read(app: Any, revision: int = 2) -> Any:
+    agent = SimpleNamespace(agent_id="a.one", actor="foo", uri=_URI)
+    return read_settings(app, agent, _active_snapshot(revision))
 
 
 @pytest.mark.parametrize(
@@ -334,6 +339,19 @@ def test_without_evidence_the_document_is_not_in_effect(
     shown = _read(_app(reconciled, running=True))
     assert (shown.revision, shown.state, shown.reason) == (revision, state, None)
     assert shown.document_digest != "doc-2"
+
+
+def test_cell_show_preserves_evidence_when_document_digests_disagree() -> None:
+    app = _app(_known(2, digest="worker-acknowledged-doc"), running=True)
+    agent = SimpleNamespace(agent_id="a.one", actor="foo", uri=_URI)
+    payload: dict[str, Any] = {"members": []}
+
+    _show_settings_in_effect(app, agent, _active_snapshot(2), payload)
+
+    assert payload["effectiveRevision"] == 2
+    assert payload["effectiveDocumentDigest"] == "worker-acknowledged-doc"
+    assert payload["state"] == "degraded"
+    assert payload["reason"] is None
 
 
 @pytest.mark.parametrize(

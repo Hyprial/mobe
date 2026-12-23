@@ -473,6 +473,22 @@ def test_a_member_whose_harness_already_waits_is_left_to_that_start(
     assert member.rechecked == [("w1",)]
 
 
+def test_a_member_does_not_reuse_a_waiting_start_for_a_different_model_vendor(
+    declared: Callable[..., _Declared],
+) -> None:
+    member = declared(_waits(), _waits())
+    member.spec = replace(member.spec, model="same-model", model_vendor="old-vendor")
+    member.ensure("a1")
+    assert member.starts == 1
+    member.waiting_spec = replace(member.waiting_spec, model="same-model")
+
+    member.spec = replace(member.spec, model_vendor="new-vendor")
+    member.ensure("a2")
+
+    assert member.starts == 2
+    assert member.waiting_spec.model_provider == "new-vendor"
+
+
 @pytest.mark.parametrize("ended", ["removed", "started anew", "failed"])
 def test_an_entry_ends_with_the_wait_it_was_made_for(
     declared: Callable[..., _Declared], ended: str
