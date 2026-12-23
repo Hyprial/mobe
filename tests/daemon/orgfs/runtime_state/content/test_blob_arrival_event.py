@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import NodeIndex
+from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import NodeIndex, StateTree
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import (
     ORGFS_BLOB_CHUNK_BYTES,
     BlobMissing,
@@ -341,6 +341,24 @@ def test_an_unready_node_projection_returns_unavailable(peers: Peers, monkeypatc
     assert assemble(digest, [_block_reply(member, space, digest)]) == PAYLOAD
     monkeypatch.setattr(member.fs._registry(space), health_flag, True)
     assert json.loads(_block_reply(member, space, digest))["code"] == "unavailable"
+
+
+def test_a_reloaded_catalog_without_its_root_returns_unavailable(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
+    member, space_id, _local, digest = _catalog_blob(peers)
+    peers.disconnect(peers.nodes[0])
+    facade = member.fs
+    space, registry = facade._space(space_id), facade._registry(space_id)
+    assert assemble(digest, [_block_reply(member, space_id, digest)]) == PAYLOAD
+    before = registry.doc_index
+    rootless = StateTree(client_id=98765, update=registry.tree.doc.get_update())
+    del rootless.nodes["root"]
+    load = registry.store.load
+    monkeypatch.setattr(registry.store, "load", lambda doc: rootless.doc.get_update() if doc == "tree" else load(doc))
+    with facade._space_lock(space_id):
+        assert facade._rebuild(space, registry)
+        index = facade._bound_index(space, registry)
+    assert index is not before and index.has_blob(digest)
+    assert json.loads(_block_reply(member, space_id, digest))["code"] == "unavailable"
 
 
 def test_a_missing_local_block_requires_a_locked_recheck(peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
