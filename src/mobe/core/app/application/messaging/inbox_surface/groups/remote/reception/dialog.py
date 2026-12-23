@@ -156,7 +156,11 @@ def receive(app, log, route, agent, action, data):
                 require(set(data) == {"client", "ref"} and all(map(identifier, data.values())))
                 bound = binding(route, agent, data["client"], version)
                 with store(app) as db:
-                    active(db, bound, data["ref"], ("prompt", "offered"))
+                    _, profile = active(db, bound, data["ref"], ("prompt", "offered"))
+                target = profile["target"]
+                if target is not None:
+                    current = scope.resolve(app, log, route, agent, target["title"])
+                    require(asdict(current) == target)
             return {"version": version}
         except PermissionError:
             return {"version": None}
