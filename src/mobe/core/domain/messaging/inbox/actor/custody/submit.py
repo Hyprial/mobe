@@ -50,7 +50,10 @@ class DeliveryCustodySubmitMixin:
                 )
             )
             return
-        if command.correlation_id in self._pending_io:
+        if (
+            command.correlation_id in self._pending_io
+            or self._io_worker.holds_submit(command.correlation_id)
+        ):
             self._reject_correlation(command.correlation_id)
             return
         now = self._service._now_ms() if command.now_ms is None else command.now_ms
