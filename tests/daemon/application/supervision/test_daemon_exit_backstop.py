@@ -353,7 +353,9 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
             facade = object.__new__(HarnessRuntimeFacade)
             facade._pending_lock = threading.Lock()
             facade._pending = {}
-            facade._actor = SimpleNamespace(close_runtime=blocked_join)
+            facade._actor = SimpleNamespace(
+                close_preparation=lambda _timeout: None, close_runtime=blocked_join
+            )
             def request(command, expected, *, timeout):
                 assert 0 < timeout <= 5.0, timeout
                 return SimpleNamespace(drain_complete=True)

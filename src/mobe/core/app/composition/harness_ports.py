@@ -601,7 +601,7 @@ class HarnessPortClient:
 
     def stop(self, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + max(0.0, timeout)
-        self.actor.close_preparation()
+        self.actor.close_preparation(max(0.0, timeout))
         lane = self._orphan_collection
         if lane is not None and not lane.close(max(0.0, deadline - time.monotonic())):
             self.drain_complete = False

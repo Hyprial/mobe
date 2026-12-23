@@ -692,8 +692,12 @@ class _ProcessEventsBehavior:
         if owns_custody:
             waiting = self._awaits_dependency(request)
             record = self._records.pop(key, None)
-            if waiting and record is not None:
-                self._keep_desired_start(key, record, desired)
+            if (
+                waiting
+                and record is not None
+                and not self._keep_desired_start(key, record, desired)
+            ):
+                detail = record.first_start_error or detail
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
         for correlation, (pending, _) in tuple(self._lifecycle_pending.items()):

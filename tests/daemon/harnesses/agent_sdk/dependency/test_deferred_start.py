@@ -196,7 +196,7 @@ class _WaitingLauncher:
             return False
         if self.ready.wait(wait_seconds):
             return True
-        raise AgentSdkDependencyPending("still downloading")
+        raise AgentSdkDependencyPending("still downloading", "start it again")
 
     def start(self, _spec: HarnessLaunchSpec) -> _Process:
         self.starts += 1
@@ -284,6 +284,26 @@ def test_explicit_start_gets_its_full_time_after_the_wait() -> None:
         runtime.stop(5.0)
 
 
+def test_stop_never_waits_longer_than_its_caller_allows(store: DesiredStateStore) -> None:
+    launcher = _WaitingLauncher()
+    allowed: list[float] = []
+
+    def close_preparation(timeout: float) -> None:
+        allowed.append(timeout)
+        time.sleep(timeout)
+
+    launcher.close_preparation = close_preparation
+    runtime = _managed(launcher, time.monotonic, desired_state=store)
+    started = time.monotonic()
+    runtime.stop(0.5)
+    elapsed = time.monotonic() - started
+    launcher.close_preparation = lambda _timeout: None
+    runtime.stop(5.0)
+
+    assert allowed[0] <= 0.5 and sum(allowed) <= 0.6
+    assert elapsed < 1.5
+
+
 def _lifecycle_actor(launcher: _WaitingLauncher, store: DesiredStateStore, clock):
     events = _Events()
     actor = HarnessRuntimeActor(
@@ -336,7 +356,7 @@ def test_first_lifecycle_start_that_only_waited_leaves_no_intent(tmp_path: Path)
     facade = HarnessRuntimeFacade(actor)
     try:
         failure = events.wait_failed(_ensure(actor, "first", claude("first")), 20.0)
-        assert failure.detail == "still downloading"
+        assert failure.detail == "start it again"
         launcher.ready.set()
         clock.now = 10.0
         for _ in range(5):

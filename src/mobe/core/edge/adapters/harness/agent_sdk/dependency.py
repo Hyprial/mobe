@@ -1,3 +1,4 @@
+# mobe-unbounded-wait-allow: wait - every process.wait is bounded by asyncio.wait_for and every condition wait by its remaining time
 """Prepare the pinned Claude Agent SDK before a worker start is timed (#2237).
 
 ``uv run --with claude-agent-sdk==X`` downloads about 140 MB when its cache is
@@ -81,10 +82,18 @@ class DependencyLog(Protocol):
 
 
 class AgentSdkDependencyPending(RuntimeError):
-    """The start did not begin: its dependency is still being prepared."""
+    """The start did not begin: its dependency is still being prepared.
+
+    The message is for an Agent that is started again without the user;
+    ``first_start_message`` is for one nobody starts again.
+    """
 
     start_precondition_failure = True
     start_deferred = True
+
+    def __init__(self, message: str, first_start_message: str | None = None) -> None:
+        super().__init__(message)
+        self.first_start_message = first_start_message or message
 
 
 class AgentSdkDependency:
@@ -161,32 +170,45 @@ class AgentSdkDependency:
                 self._changed.wait(remaining)
             if self._phase == _READY:
                 return True
-            raise AgentSdkDependencyPending(self._pending_text(wait_seconds > 0))
+            raise self._pending()
 
     def close(self, timeout: float = CLOSE_LIMIT_SECONDS) -> bool:
-        """Stop the running child and wake every waiting start; idempotent."""
+        """Stop the running child and wake every waiting start; idempotent.
 
+        Returns within ``timeout``, at most two seconds, and tells whether the
+        preparation has ended.  The child is stopped on its own thread because
+        ending a process group takes a time the caller may not have.
+        """
+
+        deadline = time.monotonic() + min(max(0.0, timeout), CLOSE_LIMIT_SECONDS)
         with self._changed:
             self._closed = True
             group, thread = self._group, self._thread
             self._changed.notify_all()
+        if thread is None or not thread.is_alive():
+            return True
         if group is not None:
-            group.force_close()
-        if thread is not None:
-            thread.join(timeout)
-            return not thread.is_alive()
-        return True
+            threading.Thread(
+                target=group.force_close, name="mobe-agent-sdk-dependency-stop", daemon=True
+            ).start()
+        thread.join(max(0.0, deadline - time.monotonic()))
+        return not thread.is_alive()
 
-    def _pending_text(self, explicit: bool) -> str:
+    def _pending(self) -> AgentSdkDependencyPending:
         name = f"claude-agent-sdk {agent_sdk.AGENT_SDK_VERSION}"
         if self._closed:
-            return f"daemon 正在停止，依赖 {name} 的准备已中断"
+            return AgentSdkDependencyPending(f"daemon 正在停止，依赖 {name} 的准备已中断")
         if self._phase == _FAILED:
             pause = max(1, math.ceil(self._retry_at - self._clock()))
-            retry = f"{pause} 秒后可以再次启动" if explicit else f"{pause} 秒后重试"
-            return f"下载依赖 {name} 失败，{retry}：{self._reason}"
-        after = "下载在后台继续；完成后若没有自动启动，请再次启动" if explicit else "完成后自动启动"
-        return f"正在下载依赖 {name}，{after}"
+            failed = f"下载依赖 {name} 失败"
+            return AgentSdkDependencyPending(
+                f"{failed}，{pause} 秒后重试：{self._reason}",
+                f"{failed}，请在 {pause} 秒后再次启动：{self._reason}",
+            )
+        return AgentSdkDependencyPending(
+            f"正在下载依赖 {name}，完成后自动启动",
+            f"正在下载依赖 {name}，下载在后台继续，完成后请再次启动",
+        )
 
     def _command(self, *, offline: bool) -> tuple[str, ...]:
         return agent_sdk.sdk_worker_command(
@@ -226,11 +248,31 @@ class AgentSdkDependency:
             name="mobe-agent-sdk-dependency",
             daemon=True,
         )
+        thread.start()
         self._phase = _DOWNLOADING if check is None else _CHECKING
         self._thread = thread
-        thread.start()
 
     def _attempt(
+        self,
+        check: tuple[str, ...] | None,
+        download: tuple[str, ...],
+        environments: tuple[dict[str, str], ...],
+    ) -> None:
+        """Run one attempt; whatever ends it, the callers get an outcome."""
+
+        try:
+            self._run_attempt(check, download, environments)
+        except BaseException as error:
+            with self._changed:
+                if self._phase not in (_CHECKING, _DOWNLOADING):
+                    raise
+                reason = _error_reason(error)
+                pause = self._settle(reason)
+            self._log("warn", "daemon", "daemon.agent_sdk.download_failed",
+                      version=agent_sdk.AGENT_SDK_VERSION, reason=reason,
+                      retryAfterSeconds=pause)
+
+    def _run_attempt(
         self,
         check: tuple[str, ...] | None,
         download: tuple[str, ...],
@@ -247,18 +289,18 @@ class AgentSdkDependency:
             return
         version = agent_sdk.AGENT_SDK_VERSION
         started = self._clock()
-        self._log("info", "daemon", "agent_sdk.dependency.download_started", version=version)
+        self._log("info", "daemon", "daemon.agent_sdk.download_started", version=version)
         reason = self._first_success(download, environments, self._download_limit)
         elapsed_ms = int((self._clock() - started) * 1000)
         pause = self._settle(reason)
         if self._closed:
-            self._log("info", "daemon", "agent_sdk.dependency.download_stopped",
+            self._log("info", "daemon", "daemon.agent_sdk.download_stopped",
                       version=version, elapsedMs=elapsed_ms)
         elif reason is None:
-            self._log("info", "daemon", "agent_sdk.dependency.download_finished",
+            self._log("info", "daemon", "daemon.agent_sdk.download_finished",
                       version=version, elapsedMs=elapsed_ms)
         else:
-            self._log("warn", "daemon", "agent_sdk.dependency.download_failed",
+            self._log("warn", "daemon", "daemon.agent_sdk.download_failed",
                       version=version, elapsedMs=elapsed_ms, reason=reason,
                       retryAfterSeconds=pause)
 
@@ -296,7 +338,7 @@ class AgentSdkDependency:
             try:
                 failure = asyncio.run(self._run_child(command, environment, group, limit))
             except Exception as error:
-                failure = _short_reason(f"{type(error).__name__}: {error}".encode())
+                failure = _error_reason(error)
             if failure is None:
                 return None
             reason = reason or failure
@@ -329,17 +371,20 @@ class AgentSdkDependency:
                 while chunk := await process.stderr.read(4096):
                     tail.extend(chunk)
                     del tail[:-_STDERR_TAIL_BYTES]
-                status = await process.wait()
+                status = await asyncio.wait_for(process.wait(), timeout=limit)
         except TimeoutError:
             return f"{limit:g} 秒内没有完成"
         finally:
             await asyncio.to_thread(group.force_close)
-            async with asyncio.timeout(CLOSE_LIMIT_SECONDS):
-                await process.wait()
+            await asyncio.wait_for(process.wait(), timeout=CLOSE_LIMIT_SECONDS)
             group.release_if_gone(process.pid)
         if status == 0:
             return None
         return _short_reason(bytes(tail)) or f"uv 退出码 {status}"
+
+
+def _error_reason(error: BaseException) -> str:
+    return _short_reason(f"{type(error).__name__}: {error}".encode())
 
 
 def _short_reason(stderr: bytes) -> str:

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.edge.adapters.harness import agent_sdk
+from mobe.core.edge.adapters.harness.agent_sdk import dependency
 from mobe.core.edge.adapters.harness.agent_sdk.dependency import RETRY_CAP_SECONDS
 from mobe.core.edge.adapters.harness.agent_sdk.interface import (
     AgentSdkDependency,
     AgentSdkDependencyPending,
 )
+from mobe.kernel import Logger
 from tests.daemon.harnesses.agent_sdk.dependency.support import (
     FakeUv,
     process_is_gone,
@@ -26,7 +30,7 @@ class _Log:
         self.rows: list[tuple[str, dict[str, object]]] = []
 
     def __call__(self, _level: str, _component: str, event: str, /, **fields: object) -> None:
-        self.rows.append((event.removeprefix("agent_sdk.dependency."), fields))
+        self.rows.append((event.removeprefix("daemon.agent_sdk."), fields))
 
     def named(self, event: str) -> list[dict[str, object]]:
         return [fields for name, fields in self.rows if name == event]
@@ -155,6 +159,90 @@ def test_a_download_over_its_limit_is_stopped_and_reported(uv: FakeUv, owners) -
 
     assert "0.5 秒内没有完成" in _pending(owner, 20.0)
     wait_for(lambda: all(map(process_is_gone, uv.downloads())), "the child to end")
+
+
+@pytest.mark.parametrize("before", [0, 1], ids=["check", "download"])
+def test_an_unexpected_error_is_a_failed_attempt_that_is_retried(
+    uv: FakeUv, owners, monkeypatch: pytest.MonkeyPatch, before: int
+) -> None:
+    log, clock, created = _Log(), _Clock(), []
+    create = dependency.create_owned_process_group
+
+    def refuse(**options: object):
+        created.append(options)
+        if len(created) == before + 1:
+            raise OSError("no process group")
+        return create(**options)
+
+    monkeypatch.setattr(dependency, "create_owned_process_group", refuse)
+    owner = AgentSdkDependency(uv.cache, log=log, clock=clock)
+    owners.append(owner)
+
+    assert "失败，5 秒后重试：OSError: no process group" in _pending(owner, 20.0)
+    assert [row["reason"] for row in log.named("download_failed")] == [
+        "OSError: no process group"
+    ]
+    uv.finish_downloads()
+    clock.offset += RETRY_CAP_SECONDS
+    assert owner.prepare(20.0) is True
+
+
+def test_a_first_start_is_told_to_start_again(uv: FakeUv, owners) -> None:
+    owner = AgentSdkDependency(uv.cache, log=_Log())
+    owners.append(owner)
+    with pytest.raises(AgentSdkDependencyPending) as downloading:
+        owner.prepare(0.0)
+    uv.finish_downloads(broken=True)
+    with pytest.raises(AgentSdkDependencyPending) as failed:
+        owner.prepare(20.0)
+
+    assert str(downloading.value).endswith("，完成后自动启动")
+    assert downloading.value.first_start_message.endswith("，下载在后台继续，完成后请再次启动")
+    assert "失败，5 秒后重试：" in str(failed.value)
+    assert "失败，请在 5 秒后再次启动：" in failed.value.first_start_message
+
+
+def test_event_names_survive_the_daemon_log(uv: FakeUv, tmp_path: Path) -> None:
+    logger, clock = Logger.daemon(tmp_path / "state", name="node-1"), _Clock()
+
+    def log(level: str, component: str, event: str, /, **fields: object) -> None:
+        logger.bind(component=component).log(level, event, **fields)
+
+    owner = AgentSdkDependency(uv.cache, log=log, clock=clock)
+    uv.finish_downloads(broken=True)
+    _pending(owner, 20.0)
+    uv.finish_downloads()
+    clock.offset += RETRY_CAP_SECONDS
+    assert owner.prepare(20.0) is True
+    assert owner.close()
+    (uv.cache / "sdk").unlink()
+    (uv.control / "release").unlink()
+    interrupted = AgentSdkDependency(uv.cache, log=log)
+    _pending(interrupted)
+    assert interrupted.close()
+
+    rows = [json.loads(line) for line in logger.path.read_text("utf-8").splitlines()]
+    assert [row["event"] for row in rows] == [
+        f"daemon.agent_sdk.download_{outcome}"
+        for outcome in ("started", "failed", "started", "finished", "started", "stopped")
+    ]
+    assert "connection reset" in rows[1]["reason"]
+
+
+def test_close_returns_in_time_when_the_child_does_not_end(uv: FakeUv) -> None:
+    owner = AgentSdkDependency(uv.cache, log=_Log())
+    _pending(owner)
+    group, release = owner._group, threading.Event()
+    owner._group = SimpleNamespace(force_close=lambda: release.wait(20.0))
+    try:
+        started = time.monotonic()
+        assert owner.close(0.2) is False
+        assert owner.close(0.2) is False
+        assert time.monotonic() - started < 1.5
+    finally:
+        release.set()
+        owner._group = group
+        assert owner.close()
 
 
 def test_close_stops_the_download_and_wakes_waiting_starts(uv: FakeUv) -> None:

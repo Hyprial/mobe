@@ -416,7 +416,7 @@ class HarnessRuntimeFacade:
 
     def stop(self, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + max(0.0, timeout)
-        self._actor.close_preparation()
+        self._actor.close_preparation(max(0.0, timeout))
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

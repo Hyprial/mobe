@@ -333,17 +333,17 @@ class _LifecycleBehavior:
         self._mark_lifecycle_native_admitted(correlation)
 
 
-    def close_preparation(self) -> None:
+    def close_preparation(self, timeout: float) -> None:
         """Stop a dependency preparation before shutdown waits for any start."""
 
         if self._io is not None:
-            self._io.close_preparation()
+            self._io.close_preparation(timeout)
 
 
     def close_runtime(self, timeout: float) -> bool:
         self._projection.lifecycle_observations.close()
         deadline = time.monotonic() + max(0.0, timeout)
-        self.close_preparation()
+        self.close_preparation(max(0.0, timeout))
         with self._generation_lock:
             self._closing = True
         for timer in tuple(self._lifecycle_retry_timers.values()):

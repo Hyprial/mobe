@@ -57,6 +57,7 @@ class _DeferredStartBehavior:
 
         record.last_error = str(error)
         record.start_deferred = True
+        record.first_start_error = getattr(error, "first_start_message", None)
         record.restart_after = self._clock() + _DEFERRED_START_RETRY_SECONDS
 
 
@@ -96,7 +97,7 @@ class _DeferredStartBehavior:
 
     def _keep_desired_start(
         self, key: str, record: _Record, desired: tuple[HarnessLaunchSpec, ...]
-    ) -> None:
+    ) -> bool:
         """Keep retrying after a failed ensure when the harness was wanted before.
 
         A first start that did not finish leaves no intent, so nothing is kept
@@ -108,3 +109,5 @@ class _DeferredStartBehavior:
                 record.spec = spec
                 record.restart_after = self._clock() + _DEFERRED_START_RETRY_SECONDS
                 self._records[key] = record
+                return True
+        return False

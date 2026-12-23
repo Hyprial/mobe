@@ -76,7 +76,7 @@ class StartDependency(Protocol):
 
     def prepare(self, wait_seconds: float) -> bool: ...
 
-    def close(self) -> bool: ...
+    def close(self, timeout: float) -> bool: ...
 
 
 class InteractiveHarnessStartError(HarnessStartError):
@@ -400,11 +400,11 @@ class HarnessLauncher:
             return False
         return dependency.prepare(wait_seconds)
 
-    def close_preparation(self) -> None:
+    def close_preparation(self, timeout: float) -> None:
         """Stop a running preparation and wake the starts that wait for it."""
 
         if self._agent_sdk_dependency is not None:
-            self._agent_sdk_dependency.close()
+            self._agent_sdk_dependency.close(timeout)
 
     def start(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
         return self.start_with_observer(spec, None)

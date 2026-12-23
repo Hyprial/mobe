@@ -85,7 +85,9 @@ def test_agent_waiting_for_its_sdk_after_a_restart_comes_up_by_itself(
         [top] = booted.handle("top.snapshot", {})["actors"]
         assert _top_state_label(top, 0) == f"× stopped: {_PENDING}"
         [listed] = booted.handle("agent.list", {})["agents"]
-        assert "正在下载依赖 claude-agent-sdk" in listed["startupFailure"]["message"]
+        assert listed["startupFailure"]["message"] == (
+            "正在下载依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
+        )
         assert [item.status for item in _durable_rows(booted)] == ["running"]
         assert relauncher.launches == []
 

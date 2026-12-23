@@ -879,13 +879,17 @@ def test_stop_retries_until_a_transient_member_drain_completes(
         facade._pending_lock = threading.Lock()
         facade._pending = {}
         facade._reply_timeout = 5.0
-        facade._actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        facade._actor = SimpleNamespace(
+            close_preparation=lambda _timeout: None, close_runtime=lambda _timeout: True
+        )
         request_name = "_request"
     else:
         facade = object.__new__(HarnessPortClient)
         facade._orphan_collection = None
         facade.drain_complete = True
-        facade.actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        facade.actor = SimpleNamespace(
+            close_preparation=lambda _timeout: None, close_runtime=lambda _timeout: True
+        )
         request_name = "call"
 
     def request(*_args: object, timeout: float) -> HarnessesStopped:
@@ -913,7 +917,9 @@ def test_stop_uses_the_whole_deadline_when_a_member_never_drains(
         facade._pending_lock = threading.Lock()
         facade._pending = {}
         facade._reply_timeout = 5.0
-        facade._actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        facade._actor = SimpleNamespace(
+            close_preparation=lambda _timeout: None, close_runtime=lambda _timeout: True
+        )
         request_name = "_request"
     else:
         import mobe.core.app.composition.harness_ports as module
@@ -921,7 +927,9 @@ def test_stop_uses_the_whole_deadline_when_a_member_never_drains(
         facade = object.__new__(HarnessPortClient)
         facade._orphan_collection = None
         facade.drain_complete = True
-        facade.actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        facade.actor = SimpleNamespace(
+            close_preparation=lambda _timeout: None, close_runtime=lambda _timeout: True
+        )
         request_name = "call"
 
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
@@ -954,7 +962,9 @@ def test_stop_pauses_between_immediate_failed_attempts(
         facade._pending_lock = threading.Lock()
         facade._pending = {}
         facade._reply_timeout = 5.0
-        facade._actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        facade._actor = SimpleNamespace(
+            close_preparation=lambda _timeout: None, close_runtime=lambda _timeout: True
+        )
         request_name = "_request"
     else:
         import mobe.core.app.composition.harness_ports as module
@@ -962,7 +972,9 @@ def test_stop_pauses_between_immediate_failed_attempts(
         facade = object.__new__(HarnessPortClient)
         facade._orphan_collection = None
         facade.drain_complete = True
-        facade.actor = SimpleNamespace(close_runtime=lambda _timeout: True)
+        facade.actor = SimpleNamespace(
+            close_preparation=lambda _timeout: None, close_runtime=lambda _timeout: True
+        )
         request_name = "call"
 
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])

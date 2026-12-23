@@ -309,6 +309,7 @@ class _Record:
     restore_failed_terminal: bool = False
     suppress_failure_alarm: bool = False
     start_deferred: bool = False
+    first_start_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

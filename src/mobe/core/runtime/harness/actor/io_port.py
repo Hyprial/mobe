@@ -363,12 +363,12 @@ class ProcessIoPort:
             ),
         )
 
-    def close_preparation(self) -> None:
+    def close_preparation(self, timeout: float) -> None:
         """Stop a dependency preparation; waiting starts settle at once."""
 
         close = getattr(self._launcher, "close_preparation", None)
         if callable(close):
-            close()
+            close(timeout)
 
     def close(self, deadline: float | None = None) -> bool:
         with self._condition:
