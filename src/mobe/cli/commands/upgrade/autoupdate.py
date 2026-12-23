@@ -215,13 +215,14 @@ def _local_minute(value: object) -> str:
 
 
 def _daemon_service_installed() -> bool:
-    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
-        return False
-    try:
-        from mobe.cli.commands.daemon.service import _service_manager
+    from mobe.cli.commands.daemon.service import (
+        ServicePlatformUnsupported,
+        _service_manager,
+    )
 
+    try:
         return _service_manager().unit_path.is_file()
-    except (OSError, RuntimeError):
+    except (ServicePlatformUnsupported, OSError):
         return False
 
 

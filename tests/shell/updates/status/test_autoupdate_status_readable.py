@@ -378,8 +378,6 @@ def test_human_status_on_the_platform_path_is_the_summary_not_a_dict(
 def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import sys
-
     _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
     last_run = {
@@ -413,9 +411,32 @@ def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
     assert payload["lastRun"]["code"] == "UPGRADE_UV_NOT_FOUND"
     assert "uv was not found" in payload["lastRun"]["error"]
 
-    monkeypatch.undo()
-    monkeypatch.setattr(sys, "platform", "win32")
-    assert _cli_owner_1._daemon_service_installed() is False
+
+def test_upgrade_status_on_unsupported_service_platform_succeeds_without_hint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mobe.cli.commands.daemon.service as service_module
+
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    last_run = {
+        "ok": False,
+        "at": "2026-12-24T15:17:02+00:00",
+        "code": "UPGRADE_UV_NOT_FOUND",
+        "error": "uv was not found on PATH or in C:\\Users\\u\\.local\\bin",
+    }
+    (tmp_path / "state" / "autoupdate-last.json").write_text(
+        json.dumps(last_run), encoding="utf-8"
+    )
+
+    def unsupported() -> str:
+        raise service_module.ServicePlatformUnsupported("win32")
+
+    monkeypatch.setattr(service_module, "_service_platform", unsupported)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert result.exit_code == 0, result.output
+    assert "failed: UPGRADE_UV_NOT_FOUND:" in result.output
+    assert "mobe daemon service install" not in result.output
 
 
 def test_scheduled_autoupdate_run_uses_recorded_uv_or_records_uv_not_found(
