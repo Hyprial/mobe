@@ -228,8 +228,11 @@ def write_auto_upgrade(enabled: bool, mobe_home: Path) -> Path:
     return path
 
 
+SERVICE_UV_PATH_ENV = "MOBE_SERVICE_UV_PATH"
+
+
 def locate_uv(environ: Mapping[str, str] | None = None) -> str:
-    """Find uv exactly where install.sh / install.ps1 do, or refuse."""
+    """Find uv on PATH, in the installer directory, or via the service record."""
 
     env = os.environ if environ is None else environ
     found = shutil.which("uv", path=env.get("PATH"))
@@ -239,6 +242,18 @@ def locate_uv(environ: Mapping[str, str] | None = None) -> str:
     found = shutil.which("uv", path=install_dir)
     if found:
         return found
+    recorded = env.get(SERVICE_UV_PATH_ENV)
+    if recorded:
+        try:
+            candidate = Path(recorded)
+            if (
+                candidate.is_absolute()
+                and candidate.is_file()
+                and os.access(candidate, os.X_OK)
+            ):
+                return str(candidate)
+        except (OSError, ValueError):
+            pass
     raise UpdateProbeError(
         f"uv was not found on PATH or in {install_dir}; the installer uses these "
         "two places, so mobe cannot upgrade itself without one of them"

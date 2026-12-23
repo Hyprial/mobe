@@ -262,6 +262,8 @@ def _render_autoupdate_status(status: JsonObject) -> str:
         if last.get("ok") is not True:
             code = f"{last['code']}: " if last.get("code") else ""
             lines.append(f"  last run     {when}  failed: {code}{last.get('error', 'no detail')}")
+            if last.get("code") == "UPGRADE_UV_NOT_FOUND":
+                lines.append("               uv was not found; run: mobe daemon service install --yes")
         elif last.get("skipped"):
             lines.append(f"  last run     {when}  skipped: {last.get('skipReason', 'no reason recorded')}")
         else:

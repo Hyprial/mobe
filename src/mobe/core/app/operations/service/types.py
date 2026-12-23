@@ -26,6 +26,7 @@ from typing import Literal, Protocol
 LAUNCHD_LABEL = "com.hyprial.mobe.daemon"
 DEFAULT_SYSTEMD_UNIT = "mobe.service"
 PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+SERVICE_UV_PATH_ENV = "MOBE_SERVICE_UV_PATH"
 SUPERVISOR_COMMAND_TIMEOUT_SECONDS = 15.0
 SUPERVISOR_EXIT_TIMEOUT_SECONDS = 120.0
 SUPERVISOR_STOP_MARGIN_SECONDS = 30.0
@@ -138,3 +139,24 @@ class ServiceConfig:
     )
     daemon_args: tuple[str, ...] = ("daemon", "run")
     proxy_env: Mapping[str, str] = field(default_factory=default_proxy_environment)
+    uv_path: str | None = None
+
+    @staticmethod
+    def detect_uv_path(
+        environ: Mapping[str, str] | None = None,
+    ) -> str | None:
+        """Absolute path of ``uv`` visible at service install time, or None."""
+
+        source = os.environ if environ is None else environ
+        install_dir = source.get("UV_INSTALL_DIR") or str(Path.home() / ".local" / "bin")
+        directories = [*source.get("PATH", "").split(os.pathsep), install_dir]
+        for directory in directories:
+            if not directory:
+                continue
+            candidate = Path(directory) / "uv"
+            try:
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return os.path.abspath(candidate)
+            except OSError:
+                continue
+        return None

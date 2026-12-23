@@ -66,7 +66,7 @@ from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import escape as xml_escape
 
 from . import identity
-from .types import PROXY_KEYS, ServiceConfig, ServicePlatform, ServiceUnitPathError
+from .types import PROXY_KEYS, SERVICE_UV_PATH_ENV, ServiceConfig, ServicePlatform, ServiceUnitPathError
 
 _TARGET_ENVIRONMENT = ("HOME", "MOBE_HOME", "HARNESS_STATE_DIR", "MOBE_SERVICE_UNIT")
 
@@ -123,6 +123,7 @@ class ServiceTemplates:
             "STDERR_LOG": self._escape_xml(
                 str((config.state_dir / "daemon-service.stderr.log").resolve())
             ),
+            "UV_PATH_ENV": self._launchd_uv_line(config),
             "PROXY_ENV": self._launchd_proxy_lines(config),
         }
         return self._replace(template, replacements)
@@ -150,6 +151,7 @@ class ServiceTemplates:
             "STDERR_ARG": self._systemd_append_path(
                 "StandardError", config.state_dir / "daemon-service.stderr.log"
             ),
+            "UV_PATH_ENV": self._systemd_uv_line(config),
             "PROXY_ENV": self._systemd_proxy_lines(config),
         }
         return self._replace(template, replacements)
@@ -160,6 +162,15 @@ class ServiceTemplates:
         return "\n".join(
             f"    <string>{ServiceTemplates._escape_xml(value)}</string>"
             for value in values
+        )
+
+    @staticmethod
+    def _launchd_uv_line(config: ServiceConfig) -> str:
+        if not config.uv_path:
+            return ""
+        return (
+            f"    <key>{SERVICE_UV_PATH_ENV}</key>\n"
+            f"    <string>{ServiceTemplates._escape_xml(config.uv_path)}</string>\n"
         )
 
     @staticmethod
@@ -175,6 +186,27 @@ class ServiceTemplates:
     def _systemd_command_line(config: ServiceConfig) -> str:
         quoted = ServiceTemplates._quote_systemd(str(identity.program_path(config)))
         return " ".join([quoted, *config.daemon_args])
+
+    @staticmethod
+    def _systemd_uv_line(config: ServiceConfig) -> str:
+        if not config.uv_path:
+            return ""
+        value = config.uv_path
+        unrepresentable = "\n" in value or "\r" in value
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            unrepresentable = True
+        if unrepresentable:
+            raise ServiceUnitPathError(
+                f"{SERVICE_UV_PATH_ENV} cannot carry this path: {value!r}",
+                reason="service-uv-path-unrepresentable",
+            )
+        return (
+            "Environment="
+            + ServiceTemplates._quote_systemd(f"{SERVICE_UV_PATH_ENV}={value}")
+            + "\n"
+        )
 
     @staticmethod
     def _systemd_proxy_lines(config: ServiceConfig) -> str:

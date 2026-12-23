@@ -215,3 +215,92 @@ def test_a_running_unit_with_another_entry_of_this_installation_is_not_kept(
 
     assert manager.install(preserve_existing=True).changed is True
     assert manager.unit_path.read_text(encoding="utf-8") == manager._rendered()
+
+
+@pytest.mark.parametrize("platform", ["launchd", "systemd"])
+def test_service_install_records_absolute_uv_path_in_unit(
+    tmp_path: Path, platform: str
+) -> None:
+    uv_bin = tmp_path / "toolcache" / "uv" / "uv"
+    uv_bin.parent.mkdir(parents=True)
+    uv_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    uv_bin.chmod(0o755)
+    detected = ServiceConfig.detect_uv_path({"PATH": str(uv_bin.parent)})
+    assert detected == str(uv_bin.resolve())
+
+    supervisor = Supervisor(platform)
+    manager = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+            proxy_env={},
+            uv_path=detected,
+        ),
+        platform=platform,  # type: ignore[arg-type]
+        service_home=tmp_path,
+        runner=supervisor,
+        uid=501,
+        username="tester",
+        sleep=lambda _seconds: None,
+    )
+    supervisor.unit_path = manager.unit_path
+    manager.install(preserve_existing=False)
+    unit_text = manager.unit_path.read_text(encoding="utf-8")
+    if platform == "launchd":
+        assert f"<key>MOBE_SERVICE_UV_PATH</key>\n    <string>{detected}</string>" in unit_text
+    else:
+        assert f'Environment="MOBE_SERVICE_UV_PATH={detected}"' in unit_text
+
+
+@pytest.mark.parametrize("platform", ["launchd", "systemd"])
+def test_existing_service_without_uv_path_is_not_rewritten_only_for_uv_path(
+    tmp_path: Path, platform: str
+) -> None:
+    supervisor = Supervisor(platform)
+    without_uv = _manager(tmp_path, supervisor, FINDER)
+    first = without_uv.install(preserve_existing=False)
+    before_bytes = without_uv.unit_path.read_bytes()
+
+    with_uv = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+            proxy_env={},
+            uv_path="/opt/custom/bin/uv",
+        ),
+        platform=platform,  # type: ignore[arg-type]
+        service_home=tmp_path,
+        runner=supervisor,
+        uid=501,
+        username="tester",
+        sleep=lambda _seconds: None,
+    )
+    supervisor.unit_path = with_uv.unit_path
+
+    inspected = with_uv.inspect(serving_pid=first.pid)
+    assert inspected.template_matches is True
+    assert inspected.supervision == "supervised"
+
+    kept_running = with_uv.install(preserve_existing=True)
+    assert kept_running.changed is False
+    assert with_uv.unit_path.read_bytes() == before_bytes
+    assert supervisor.starts == 1
+
+    reconciled = with_uv.reconcile(lambda: first.pid, stop_stray=lambda _pid: None)
+    assert reconciled.template_matches is True
+    assert with_uv.unit_path.read_bytes() == before_bytes
+    assert supervisor.starts == 1
+
+    supervisor.loaded = False
+    kept_stopped = with_uv.install(preserve_existing=True)
+    assert with_uv.unit_path.read_bytes() == before_bytes
+    assert kept_stopped.loaded is True
+    assert supervisor.starts == 2
+
+    explicit = with_uv.install(preserve_existing=False)
+    assert explicit.changed is True
+    assert "/opt/custom/bin/uv" in with_uv.unit_path.read_text(encoding="utf-8")

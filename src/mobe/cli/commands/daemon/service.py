@@ -164,6 +164,7 @@ def _service_manager():
             mobe_home=services._mobe_home(),
             state_dir=services._state_dir(),
             daemon_args=daemon_args,
+            uv_path=ServiceConfig.detect_uv_path(),
         ),
         platform=_service_platform(),
         launchd_interpreter=Path(os.path.abspath(sys.executable)),

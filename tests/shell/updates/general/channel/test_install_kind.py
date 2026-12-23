@@ -132,3 +132,47 @@ def test_missing_uv_is_refused_without_guessing(tmp_path: Path, monkeypatch: pyt
     empty.mkdir()
     with pytest.raises(updates.UpdateProbeError, match="uv was not found on PATH or in"):
         updates.locate_uv({"PATH": str(empty)})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable bits; Windows uses uv.exe")
+def test_uv_falls_back_to_recorded_service_uv_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    recorded = _executable(tmp_path / "custom" / "bin" / "uv")
+    env = {"PATH": str(empty), updates.SERVICE_UV_PATH_ENV: str(recorded)}
+    assert updates.locate_uv(env) == str(recorded)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable bits; Windows uses uv.exe")
+def test_path_and_default_dir_take_precedence_over_recorded_service_uv_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    on_path = _executable(tmp_path / "path" / "uv")
+    default = _executable(tmp_path / "home" / ".local" / "bin" / "uv")
+    recorded = _executable(tmp_path / "custom" / "bin" / "uv")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert updates.locate_uv({"PATH": str(on_path.parent), updates.SERVICE_UV_PATH_ENV: str(recorded)}) == str(on_path)
+    assert updates.locate_uv({"PATH": str(empty), updates.SERVICE_UV_PATH_ENV: str(recorded)}) == str(default)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable bits; Windows uses uv.exe")
+def test_gone_non_executable_or_relative_service_uv_path_refuses_with_same_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    non_exec = tmp_path / "nonexec" / "uv"
+    non_exec.parent.mkdir(parents=True)
+    non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
+    non_exec.chmod(0o644)
+    directory = tmp_path / "dir_uv"
+    directory.mkdir()
+    for bad in (str(tmp_path / "missing" / "uv"), str(non_exec), str(directory), "relative/uv"):
+        with pytest.raises(updates.UpdateProbeError, match="uv was not found on PATH or in"):
+            updates.locate_uv({"PATH": str(empty), updates.SERVICE_UV_PATH_ENV: bad})

@@ -53,6 +53,7 @@ from .installation import (  # noqa: F401
     INSTALL_KIND_VCS,
     Installation,
     Json,
+    SERVICE_UV_PATH_ENV,
     UV_INSTALL_TIMEOUT,
     UV_TOOL_DIR_PROBE_TIMEOUT,
     UpdateProbeError,

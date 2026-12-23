@@ -1,0 +1,1 @@
+- Daemon service installation now records the absolute path of `uv` in the service unit so scheduled automatic upgrades still find `uv` when it lives outside the service `PATH` and `~/.local/bin`, and `mobe daemon upgrade status` highlights `UPGRADE_UV_NOT_FOUND` with a reinstall hint (#2390).
