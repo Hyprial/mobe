@@ -644,6 +644,168 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join')).toHaveLength(0);
   });
 
+  const pendingWith = (data: Record<string, unknown>) => {
+    const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
+    return new DomainError('REQUEST_PENDING', 'pending', data, diagnostics);
+  };
+  const EARLIER_WAIT = '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。';
+  const joinSends = (double: ReturnType<typeof port>) => writes(double, 'org.join').map(({ params }) => params);
+
+  it('waits for an earlier request and then joins although the request id changed', async () => {
+    const double = port(() => {
+      const sends = writes(double, 'org.join').length;
+      if (sends === 1) throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true });
+      if (sends === 2) throw pendingWith({ requestId: 'replaced', retryAfterMs: 5000 });
+      return joinResult(key);
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      expect(within(dialog).getByText(EARLIER_WAIT)).toBeVisible();
+      expect(within(dialog).queryByText('等待组织核验这台设备')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(64_999));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }]);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('等待组织核验这台设备')).toBeVisible();
+      expect(within(dialog).queryByText(EARLIER_WAIT)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+      expect([location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+        .some((value) => value.includes('v4.example'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends the promised retry when the earlier request is reported after the normal deadline', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 1) return joinResult(key);
+      return new Promise((_, reject) => {
+        setTimeout(() => reject(pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true })), 130_000);
+      });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(within(dialog).getByText(EARLIER_WAIT)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(64_999));
+      expect(joinSends(double)).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits an unreasonable wait for an earlier request', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 1) return joinResult(key);
+      throw pendingWith({ requestId: 'earlier', retryAfterMs: 86_400_000, earlierRequest: true });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(119_999));
+      expect(joinSends(double)).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('extends the deadline of an earlier request only once', async () => {
+    const double = port(() => { throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true }); });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(65_000));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops when the request id changes a second time', async () => {
+    const double = port(() => {
+      const ids = [{ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true },
+        { requestId: 'replaced', retryAfterMs: 5000 }];
+      throw pendingWith(ids[writes(double, 'org.join').length - 1] ?? { requestId: 'third', retryAfterMs: 5000 });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(65_000));
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(joinSends(double)).toHaveLength(3);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('posts nothing more after stopping the wait for an earlier request', async () => {
+    const double = port(() => { throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true }); });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      expect(within(dialog).getByRole('button', { name: '停止等待' })).toBeVisible();
+      fireEvent.click(within(dialog).getByRole('button', { name: '停止等待' }));
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }]);
+      expect(within(dialog).queryByRole('button', { name: '停止等待' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still stops at a changed request id when the daemon does not report an earlier request', async () => {
+    const double = port(() => { throw pendingWith({ requestId: `request-${writes(double, 'org.join').length}`, retryAfterMs: 5000 }); });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      expect(within(dialog).queryByText(EARLIER_WAIT)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['INVITE_EXPIRED', 'INVITE_CONSUMED', 'INVITE_WITHDRAWN', 'INVITE_INVALID'])(
+    'says that a new link can be pasted again after %s', async (code) => {
+      const double = port(() => { throw domainError(code, 'org.join', 'dispatched'); });
+      const dialog = await openDialog(double);
+      fireEvent.submit(verifiedInput(dialog));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('如果刚换了新链接，请再粘贴一次。');
+      expect(joinSends(double)).toHaveLength(1);
+    });
+
   it('refreshes on a missing receipt without confirming again', async () => {
     const double = port(() => { throw domainError('TIMEOUT', 'org.join.confirm', 'unknown'); });
     const dialog = await openDialog(double);

@@ -71661,6 +71661,13 @@
                     "link": "mobe://join#v3.example-payload"
                   }
                 },
+                "earlier-request": {
+                  "description": "an earlier join request of this device is still being answered",
+                  "summary": "earlier-request",
+                  "value": {
+                    "link": "mobe://join#v3.example-payload"
+                  }
+                },
                 "expired-link": {
                   "description": "an otherwise valid link whose expiry passed",
                   "summary": "expired-link",
@@ -71694,6 +71701,9 @@
                   },
                   {
                     "link": "mobe://join#v3.expired-payload"
+                  },
+                  {
+                    "link": "mobe://join#v3.example-payload"
                   },
                   {
                     "link": "mobe://join#v3.example-payload"
@@ -72598,6 +72608,10 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "earlierRequest": {
+                              "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+                              "type": "boolean"
+                            },
                             "requestId": {
                               "minLength": 1,
                               "type": "string"
@@ -72782,6 +72796,23 @@
             },
             "kind": "domain-error",
             "name": "holder-offline",
+            "params": {
+              "link": "mobe://join#v3.example-payload"
+            }
+          },
+          {
+            "description": "an earlier join request of this device is still being answered",
+            "error": {
+              "code": "REQUEST_PENDING",
+              "data": {
+                "earlierRequest": true,
+                "requestId": "AgICAgICAgICAgICAgICAg",
+                "retryAfterMs": 65000
+              },
+              "message": "an earlier request of this device is still being answered"
+            },
+            "kind": "domain-error",
+            "name": "earlier-request",
             "params": {
               "link": "mobe://join#v3.example-payload"
             }
@@ -178262,6 +178293,10 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "earlierRequest": {
+                "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+                "type": "boolean"
+              },
               "requestId": {
                 "minLength": 1,
                 "type": "string"
@@ -178277,7 +178312,7 @@
             ],
             "type": "object"
           },
-          "description": "check this same invitation with org.join after the indicated delay"
+          "description": "check this same invitation with org.join after the indicated delay; with earlierRequest an earlier request of this device is still being answered, wait that long and then join with the same link once more"
         },
         {
           "code": "MEMBER_REVOKED",
@@ -178470,6 +178505,23 @@
           },
           "kind": "domain-error",
           "name": "holder-offline",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          }
+        },
+        {
+          "description": "an earlier join request of this device is still being answered",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "earlierRequest": true,
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 65000
+            },
+            "message": "an earlier request of this device is still being answered"
+          },
+          "kind": "domain-error",
+          "name": "earlier-request",
           "params": {
             "link": "mobe://join#v3.example-payload"
           }
