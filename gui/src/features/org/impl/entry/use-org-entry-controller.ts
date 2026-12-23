@@ -71,6 +71,8 @@ export function invitationVersion(raw: string): 'v3' | 'v4' | null {
 }
 
 const INVITE_WAIT_MS = 120_000;
+const INVITE_EARLIER_WAIT_MAX_MS = 120_000;
+const INVITE_FOLLOW_UP_MS = 30_000;
 
 function waitForInvite(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -432,11 +434,12 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
         while (!controller.signal.aborted && Date.now() < deadline) {
           const result = await gateway.joinByLink(link, onStep);
           if (result.kind !== 'failed' || result.unknown || result.code !== 'REQUEST_PENDING') return result;
-          const delay = result.retryAfterMs;
+          const delay = result.earlierRequest && result.retryAfterMs
+            ? Math.min(result.retryAfterMs, INVITE_EARLIER_WAIT_MAX_MS) : result.retryAfterMs;
           if (result.earlierRequest) {
             if (awaitedEarlier || !delay) break;
             awaitedEarlier = true;
-            deadline += delay;
+            deadline = Math.max(deadline, Date.now() + INVITE_FOLLOW_UP_MS) + delay;
             mayChangeId = true;
           }
           const remaining = deadline - Date.now();

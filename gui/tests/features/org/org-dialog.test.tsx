@@ -681,6 +681,50 @@ describe('the organisation dialog: join', () => {
     }
   });
 
+  it('sends the promised retry when the earlier request is reported after the normal deadline', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 1) return joinResult(key);
+      return new Promise((_, reject) => {
+        setTimeout(() => reject(pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true })), 130_000);
+      });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(within(dialog).getByText(EARLIER_WAIT)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(64_999));
+      expect(joinSends(double)).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits an unreasonable wait for an earlier request', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 1) return joinResult(key);
+      throw pendingWith({ requestId: 'earlier', retryAfterMs: 86_400_000, earlierRequest: true });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(119_999));
+      expect(joinSends(double)).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('extends the deadline of an earlier request only once', async () => {
     const double = port(() => { throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true }); });
     const dialog = await openDialog(double);

@@ -229,7 +229,7 @@ EARLIER = {'requestId': 'earlier-request', 'retryAfterMs': 65_000, 'earlierReque
 WAITING = '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。'
 
 
-def _join_answers(monkeypatch, tmp_path, answers, *, during_wait=None):
+def _join_answers(monkeypatch, tmp_path, answers, *, during_wait=None, status_after_wait=None):
     """Answer each ``org.join`` from ``answers``; record the waits instead of sleeping."""
     _isolated_env(monkeypatch, tmp_path)
     joins, sleeps, timeouts = [], [], []
@@ -242,7 +242,7 @@ def _join_answers(monkeypatch, tmp_path, answers, *, during_wait=None):
     def request(method, params=None, **kwargs):
         if method == 'onboarding.status':
             return {'phase': 'serving', 'authenticated': True, 'owner': 'account-a', 'username': 'Alice',
-                    'deviceReady': True}
+                    'deviceReady': True, **((status_after_wait or {}) if sleeps else {})}
         assert method == 'org.join', method
         joins.append(params)
         timeouts.append(kwargs['timeout'])
@@ -280,6 +280,33 @@ def test_org_join_json_waits_once_and_keeps_one_json_object_on_stdout(monkeypatc
     events = [json.loads(line) for line in result.stderr.strip().splitlines() if line.startswith('{')]
     assert [event['event'] for event in events] == ['org-join', 'org-join', 'org-join']
     assert seen.sleeps == [65.0] and len(seen.joins) == 2
+
+
+@pytest.mark.parametrize(('changed', 'code'), [
+    pytest.param({'owner': 'account-b', 'username': 'Bob'}, 'IDENTITY_CONFLICT', id='other-account'),
+    pytest.param({'phase': 'bootstrap', 'authenticated': False, 'owner': None}, 'IDENTITY_CONFLICT', id='signed-out'),
+    pytest.param({'authenticated': False}, 'ACCOUNT_REQUIRED', id='session-ended'),
+    pytest.param({'deviceReady': False}, 'DEVICE_ENSURE_FAILED', id='device-unready'),
+])
+def test_org_join_sends_nothing_when_the_confirmed_account_changed_during_the_wait(monkeypatch, tmp_path, changed, code):
+    seen = _join_answers(
+        monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER), JOINED],
+        status_after_wait=changed,
+    )
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert seen.sleeps == [65.0]
+    assert seen.joins == [{'link': LINK}]
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 1 and payload['code'] == code
+    assert '未提交加入申请' in payload['error']
+
+
+def test_org_join_limits_an_unreasonable_wait_for_an_earlier_request(monkeypatch, tmp_path):
+    pending = _cli_support.CliError('REQUEST_PENDING', 'pending', {**EARLIER, 'retryAfterMs': 86_400_000})
+    seen = _join_answers(monkeypatch, tmp_path, [pending, JOINED])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert result.exit_code == 0, result.output
+    assert seen.sleeps == [120.0] and len(seen.joins) == 2
 
 
 @pytest.mark.parametrize('json_output', [False, True])
