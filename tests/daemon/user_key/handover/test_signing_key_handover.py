@@ -83,7 +83,8 @@ def _supervised(daemon, monkeypatch, *, capable=lambda: True):
         actor_host=daemon.app._actor_hosts.host_for("forwarding-supervisor"), own_io=True,
         endpoints_factory=ForwardingEndpoints, on_installed=lambda *_a, **_k: daemon.app._sidecar_installed(),
     )
-    daemon.app._tailnet_service._rpc = SidecarRpc(get_supervisor=lambda: supervisor)
+    monkeypatch.setattr(daemon.app, "_forwarding_supervisor", supervisor)
+    daemon.app._device_keys._rpc = SidecarRpc(get_supervisor=lambda: daemon.app._forwarding_supervisor)
     supervisor.ensure_started()
     return sent, supervisor
 
@@ -119,9 +120,9 @@ def test_the_supervisor_and_the_maintenance_pass_drive_the_hand_over(daemon, mon
     monkeypatch.setattr(forwarding, "ForwardingSidecarSupervisor", Supervisor)
     monkeypatch.setattr(daemon.app, "_ensure_tailcat_machine_binding", lambda: None)
     monkeypatch.setattr(daemon.app, "_forwarding_environment", {"MOBE_TEST": "1"})
-    rpc = daemon.app._tailnet_service._rpc
+    rpc = daemon.app._device_keys._rpc
     daemon.app._start_forwarding_supervisor()
-    daemon.app._tailnet_service._rpc = rpc
+    daemon.app._device_keys._rpc = rpc
     assert daemon.sidecar.calls == []
     daemon.app._run_org_maintenance()
     assert daemon.sidecar.calls == _handed(daemon)
@@ -269,7 +270,7 @@ def test_a_login_during_an_attempt_starts_a_new_one(daemon):
                 handover.request()
             return dict(params)
 
-    daemon.app._tailnet_service._rpc._rpc = Racing()
+    daemon.app._device_keys._rpc._rpc = Racing()
     _cycles(daemon, 5)
     assert len(calls) == 2
 
@@ -351,6 +352,7 @@ def test_an_invitation_check_this_sidecar_does_not_have_keeps_readiness(daemon, 
     try:
         supervisor.membership_request("membership-status", {})
         before = rpc.current_observation()
+        assert daemon.app._device_keys._rpc.current_observation() == before
         assert before[0] is True and not supervisor.invite_preview_capable
         with pytest.raises(ForwardingSidecarError) as refused:
             supervisor.membership_request("invite-preview-v1", {})
@@ -397,7 +399,7 @@ def test_a_sidecar_restart_never_leaves_the_new_sidecar_without_the_key(daemon, 
             answer = old._next
             old._next = lambda *a, **k: answer_after_detach(answer, *a, **k)
         else:
-            service = daemon.app._tailnet_service
+            service = daemon.app._device_keys
             hand = service.set_signing_key
 
             def racing(*args, **kwargs):
@@ -433,7 +435,7 @@ def test_a_stop_during_the_request_drains_and_starts_no_new_one(daemon):
             release.wait(timeout)
             raise ForwardingSidecarError("closed", code="MEMBERSHIP_SIDECAR_TIMEOUT")
 
-    daemon.app._tailnet_service._rpc._rpc = Hanging()
+    daemon.app._device_keys._rpc._rpc = Hanging()
     daemon.app._sidecar_installed()
     daemon.app._submit_org_maintenance()
     assert entered.wait(10.0)
