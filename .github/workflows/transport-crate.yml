@@ -2,6 +2,7 @@ name: transport crate
 
 on:
   push:
+    branches: [dev]
     paths:
       - "crates/**"
       - ".github/workflows/transport-crate.yml"
@@ -12,6 +13,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: transport-crate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   cargo:
