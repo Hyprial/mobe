@@ -138,7 +138,7 @@ def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None =
 
 
 def join_approved_request(app: Any, link: str, *, declared_errors: tuple[Any, ...] = ()) -> dict:
-    """Join through an approved BetterAuth mailbox reply, as ``org.join`` does.
+    """Join with the credential from an approved BetterAuth mailbox reply.
 
     ``declared_errors`` are those of the calling method: a failed join then
     carries only the fields that method declares, and keeps its code.
@@ -146,7 +146,8 @@ def join_approved_request(app: Any, link: str, *, declared_errors: tuple[Any, ..
 
     from ... import ipc
 
-    return ipc.ipc_org_join(app, {"link": link}, declared_errors=declared_errors)
+    link = ipc._required_string(link, "link")
+    return ipc._join_with_errors(app, link, declared_errors=declared_errors)
 
 
 def org_credential_issuer_for_app(app: Any, *, seat_version=None):

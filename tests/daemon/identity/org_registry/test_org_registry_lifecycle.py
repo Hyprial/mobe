@@ -457,10 +457,11 @@ def test_discovery_reports_outage_before_touching_local_state(monkeypatch):
 
 
 @pytest.mark.parametrize("outage", [None, "missing-row", "ordinary-join", "login"])
-def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monkeypatch, outage):
+def test_join_commits_before_index_and_preserves_state_on_failure(monkeypatch, outage):
     from contextlib import contextmanager
 
     from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.domain.cells.kinds.org.network.request.operations import join_approved_request
 
     rows = [record(default=True, address="verified-address")] if outage == "login" else []
     lifecycle, registry, calls = harness(monkeypatch, rows=rows)
@@ -506,7 +507,7 @@ def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monke
     monkeypatch.setattr(ipc, "_org_from_link", lambda _: "group-renamed")
     monkeypatch.setattr(ipc, "_org_actors", lambda _: actors)
     if outage == "login":
-        lifecycle.admission.request = lambda *_args, **_kwargs: ipc.ipc_org_join(app, {"link": "ordinary-test-invite"})
+        lifecycle.admission.request = lambda *_args, **_kwargs: join_approved_request(app, "approved-test-invite")
         with pytest.raises(DaemonRequestError) as raised:
             lifecycle.discover()
         assert raised.value.code == "ORG_REGISTRY_UNAVAILABLE"
