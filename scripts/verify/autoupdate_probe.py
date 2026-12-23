@@ -163,6 +163,8 @@ def _project_init(payload: dict[str, Any] | None, res: CmdResult) -> dict[str, A
     out = {**_project_or_rc(payload, res, ("ok", "code")), **_pick_scalars(source, ("running", "pid", "epoch", "version", "phase"))}
     if isinstance(payload.get("service"), dict):
         out["service"] = _pick_scalars(payload["service"], ("ok", "skipped", "platform", "installed", "loaded", "running", "supervision", "reason"))
+        if (detail := _sanitize_free_text(payload["service"].get("detail"))) is not None:
+            out["service"]["detail"] = detail
     return out
 
 
@@ -393,6 +395,7 @@ def _install_baseline_0562(repo_root: Path, base_env: dict[str, str]) -> tuple[b
     with tempfile.TemporaryDirectory(prefix="mobe-installer-0562-") as raw_tmp:
         installer = _extract_tag_installer(repo_root, Path(raw_tmp))
         if sys.platform == "win32":
+            install_env = {k: v for k, v in install_env.items() if k.upper() != "PSMODULEPATH"}
             shell = shutil.which("powershell") or shutil.which("pwsh")
             if not shell:
                 return False, None, None, {"ok": False, "returncode": 127, "code": "powershell_missing"}
@@ -403,6 +406,7 @@ def _install_baseline_0562(repo_root: Path, base_env: dict[str, str]) -> tuple[b
 
     info: dict[str, Any] = {"ok": completed.returncode == 0, "returncode": completed.returncode, "timedOut": completed.timed_out}
     if completed.returncode != 0:
+        info["error"] = _sanitize_free_text(completed.stderr.rpartition("mobe install:")[2])
         return False, None, None, info
     mobe_bin = tool_bin_dir / ("mobe.exe" if sys.platform == "win32" else "mobe")
     if not mobe_bin.is_file():
