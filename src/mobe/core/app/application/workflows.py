@@ -65,7 +65,7 @@ class _WorkflowSurfaceMixin:
         return {"ok": True, **payload}
 
     def workflow_remote_current(self, params) -> Any:
-        from mobe.identity import PacError
+        from mobe.error.pac import PacError
         if self._remote_workflow is None:
             raise DaemonRequestError("WORKFLOW_REMOTE_UNAVAILABLE", "remote workflow service is not running")
         try:
@@ -118,7 +118,7 @@ class _WorkflowSurfaceMixin:
 
     def workflow_plan(self, params) -> Any:
         from mobe.core.domain.pac.contracts.workflow import WorkflowSchemaError
-        from mobe.identity import PacError
+        from mobe.error.pac import PacError
 
         source = self.workflow_caller(params)
         try:
@@ -153,7 +153,7 @@ class _WorkflowSurfaceMixin:
             PacGraphStore,
             default_database_path,
         )
-        from mobe.identity import PacError
+        from mobe.error.pac import PacError
         from mobe.core.domain.pac.workflows.expansion.transactions import (
             expansion_deadline_ms,
         )
@@ -254,7 +254,7 @@ class _WorkflowSurfaceMixin:
         request = _required_string(params.get("requestId"), "requestId")
         reason = _required_string(params.get("reasonRef"), "reasonRef")
         expansion = params.get("expansion")
-        from mobe.identity import PacError
+        from mobe.error.pac import PacError
         from mobe.core.domain.pac.workflows.outputs import validate_workflow_output_text
         try:
             output_text = validate_workflow_output_text(params.get("outputText"))
@@ -380,7 +380,7 @@ class _WorkflowSurfaceMixin:
     def workflow_status_group(self, method, params) -> Any:
         caller = self.workflow_caller(params)
         from mobe.core.domain.pac.storage.legacy import LegacyWorkflowHistory
-        from mobe.identity import PacError
+        from mobe.error.pac import PacError
         try:
             if method in ("workflow.history.list", "workflow.history.status"):
                 history = LegacyWorkflowHistory(self.state_dir)
@@ -437,7 +437,7 @@ class _WorkflowSurfaceMixin:
         from mobe.core.domain.pac.actors.daemon  import DaemonActorRuntime
         from mobe.core.domain.pac.actors.coordinator.types import LaunchSpec
 
-        from mobe.identity import WORKFLOW_REMOTE_OWNER_UNSUPPORTED
+        from mobe.error.pac import WORKFLOW_REMOTE_OWNER_UNSUPPORTED
 
         if any(node.expands is not None or node.kind == "expansion" for node in spec.nodes):
             from mobe.core.domain.pac.contracts.expansion import (
@@ -476,7 +476,7 @@ class _WorkflowSurfaceMixin:
                     continue
                 principal = parse_agent_uri(node.owner)
                 if principal is not None and principal[:2] != (self.owner, self.node_id):
-                    from mobe.identity import PacError
+                    from mobe.error.pac import PacError
                     if self._remote_workflow is None:
                         raise DaemonRequestError("WORKFLOW_REMOTE_UNAVAILABLE", "remote workflow service is not running")
                     try:
@@ -691,7 +691,7 @@ class _WorkflowSurfaceMixin:
         database unverified.
         """
 
-        from mobe.identity import PacError
+        from mobe.error.pac import PacError
         from mobe.core.domain.pac.graphs.edits import activate_graph, close_graph
         from mobe.core.domain.pac.actors.coordinator.types import request_actor_stop
         from mobe.core.domain.pac.graphs.reactor import PacReactor, planned_to_json

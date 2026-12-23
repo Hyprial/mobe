@@ -25,7 +25,7 @@ import mobe.core.domain.pac.graphs.authority as pac_authority
 import mobe.core.domain.pac.storage.legacy as legacy_workflows
 from mobe.kernel import ipc_errors
 from mobe.core.app.application import DaemonApplication
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.legacy import cutover
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies

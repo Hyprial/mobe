@@ -12,7 +12,6 @@ from mobe.core.app.user_key.login_key import ensure_login_user_key
 from mobe.kernel import machine_identity, resolve_node_id
 from mobe.identity import (
     DeviceRecord,
-    IdentityTransactionBusy,
     IdentityTransactionLock,
     MachineBinding,
     UserKey,
@@ -22,6 +21,7 @@ from mobe.identity import (
     write_device_record,
     write_machine_binding,
 )
+from mobe.kernel import IdentityTransactionBusy
 from tests.shell.login.test_login_session_cli import _seed_login
 from tests.support.runtime.environment import home_with_node_id
 

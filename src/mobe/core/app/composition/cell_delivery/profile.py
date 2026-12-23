@@ -8,7 +8,8 @@ from mobe.core.app.composition.cells.wiring import cell_runtime
 from mobe.core.domain.cells.interface import CellRuntimeUnavailable
 from mobe.core.domain.cells.kinds.user.interface import user_identity_error
 from mobe.core.domain.cells.model import Cell, CellBinding, CellError, CellScope
-from mobe.identity import IdentityRecordError, IdentityTransactionBusy, IdentityTransactionLock
+from mobe.identity import IdentityRecordError, IdentityTransactionLock
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors, subject_cell_id
 
 from .approval import _current_login

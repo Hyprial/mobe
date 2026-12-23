@@ -29,8 +29,8 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Rejected
+from mobe.kernel import identity_slug
 from mobe.identity import (
-    identity_slug,
     protected_directory_doc_id,
     protected_directory_node_id,
 )

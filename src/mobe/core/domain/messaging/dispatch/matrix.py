@@ -345,7 +345,8 @@ def probe_capabilities(
 ) -> dict[str, object]:
     """Run the explicit runtime-capability probe and record it unless dry-run."""
     from mobe.core.runtime.harness import RuntimeProber, probe_combinations
-    from mobe.identity import RuntimeCapabilityStore, resolve_node_owner
+    from mobe.identity import RuntimeCapabilityStore
+    from mobe.kernel import resolve_node_owner
 
     store = RuntimeCapabilityStore(Path(state_dir) / RUNTIME_CAPABILITY_FILENAME)
     if owner_key is None:

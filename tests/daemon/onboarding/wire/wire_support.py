@@ -22,9 +22,9 @@ from mobe.identity import (
     AuthProfile,
     IdentityBegin,
     IdentityPublicState,
-    IdentityTransactionBusy,
     IdentityTransactionLock,
 )
+from mobe.kernel import IdentityTransactionBusy
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
 BUSY = (DaemonOwnershipBusy, IdentityTransactionBusy)

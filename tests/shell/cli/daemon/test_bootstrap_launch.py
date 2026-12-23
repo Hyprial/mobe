@@ -197,7 +197,7 @@ def test_daemon_run_resolves_the_owner_as_the_daemon_does(
 def test_ownerless_daemon_run_refuses_a_stale_expected_identity_generation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+    from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV
     from mobe.core.app.login.generation import IDENTITY_GENERATION_STALE_EXIT_CODE
 
     _isolate_services(monkeypatch, tmp_path)
@@ -218,7 +218,7 @@ def test_daemon_run_checks_the_expected_generation_before_identity_admission(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from mobe.core.app.login.generation import IDENTITY_GENERATION_STALE_EXIT_CODE
-    from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+    from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV
 
     _isolate_services(monkeypatch, tmp_path)
     settings = tmp_path / "home" / "settings.json"

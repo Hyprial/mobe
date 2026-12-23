@@ -5,7 +5,8 @@ import pytest
 from mobe.kernel import DaemonStateOwnershipFence
 from mobe.kernel import DaemonOwnershipBusy
 from mobe.core.app.onboarding.locks import BootstrapLocks
-from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+from mobe.kernel import IdentityTransactionBusy
+from mobe.identity import IdentityTransactionLock
 
 
 @pytest.mark.parametrize("owner", ["same@example.test", "other@example.test", " "])

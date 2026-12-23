@@ -35,7 +35,7 @@ from uuid import uuid4
 
 from mobe.kernel import HookEventPublisher, TIERS, is_identity_id_segment
 
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_EDGE_EXISTS,
     PAC_EDGE_INVALID,
     PAC_GRAPH_EXISTS,
@@ -51,7 +51,7 @@ from mobe.identity import (
     PAC_OPERATION_KEY_CONFLICT,
     PacError,
 )
-from mobe.identity import parse_principal
+from mobe.core.domain.pac.principal import parse_principal
 from mobe.core.domain.pac.storage.store  import MAX_BRIEF_REF_LENGTH, MAX_OPERATION_KEY_LENGTH, PacGraphStore
 from mobe.core.domain.pac.storage.journal  import GraphClosedRecord, append_event
 from mobe.core.domain.pac.storage.migrations  import unrewritten_owners_note

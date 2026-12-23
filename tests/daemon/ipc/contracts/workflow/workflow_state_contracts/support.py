@@ -21,10 +21,8 @@ from mobe.core.domain.messaging.inbox.tracking.progress import (
 )
 from mobe.core.domain.pac.storage.legacy import cutover
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
-from mobe.identity import (
-    PAC_PRINCIPAL_UNVERIFIED,
-    WORKFLOW_WORKER_RECEIPT_MISMATCH,
-)
+from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
+from mobe.error.pac import WORKFLOW_WORKER_RECEIPT_MISMATCH
 from mobe.kernel import ipc_errors
 from tests.daemon.pac.workflows.delivery.test_pac_remote_workflow import (
     IO as RemoteIO,

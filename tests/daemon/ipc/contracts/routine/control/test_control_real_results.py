@@ -15,7 +15,7 @@ from mobe.core.app.daemon_wiring.routine_coordinator import RoutineCoordinatorAd
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
 from mobe.core.domain.pac.graphs.authority import PacGraphTimeout
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_GRAPH_NOT_OWNER, PacError
+from mobe.error.pac import PAC_GRAPH_NOT_OWNER, PacError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.biz.routines.teleport.support import produced_source_yaml
 from tests.daemon.ipc.contracts.routine.control.support import ProxyApp

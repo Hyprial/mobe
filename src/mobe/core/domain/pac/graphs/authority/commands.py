@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.actors.coordinator  import LaunchSpec, ResolvedLaunch, RuntimeObservation
 from mobe.core.domain.pac.contracts.restore  import PacRestoreFacts
 from mobe.core.domain.pac.storage.store  import NodeRow
