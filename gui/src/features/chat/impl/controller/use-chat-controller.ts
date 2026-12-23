@@ -37,6 +37,7 @@ import type { NoticeAction } from '../../../../state/types';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
+  directNames,
   directReadonlyReason,
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
@@ -64,6 +65,7 @@ import {
   type ChatViewModel,
 } from '../chat-view-model';
 import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, type ChatSelection } from './route-bridge';
+import { usePeopleNames } from '../new/use-conversation-people';
 import type { ConversationPorts, RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
 import { useSharedGroupAdmin } from './shared-group-admin';
@@ -112,7 +114,7 @@ export interface ChatControllerInput {
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
   readonly recap?: RecapPorts;
-  readonly readPorts?: Pick<ConversationPorts, 'markRead' | 'unread'>;
+  readonly readPorts?: Pick<ConversationPorts, 'markRead' | 'unread' | 'people'>;
   readonly findConversation?: ConversationPorts['find'];
   readonly toast?: (message: string, action?: NoticeAction) => void;
 }
@@ -145,20 +147,22 @@ function userKey(id: string): AvatarKey {
   return avatarKey({ kind: 'user', owner: id.startsWith('user:') ? id.slice('user:'.length) : id });
 }
 
-function directSeed(snapshot: ConnectedChatSnapshot, targetId: string, name?: string): SubjectSeed {
+function directSeed(snapshot: ConnectedChatSnapshot, targetId: string, names: ReadonlyMap<string, string>): SubjectSeed {
   const target = snapshot.targets.find(row => row.id === targetId);
-  const title = target?.displayName ?? name ?? targetId;
+  const { title, named } = directNames([...snapshot.sessions.map(head => head.peer), targetId],
+    snapshot.targets, snapshot.listing, names).get(targetId)!;
+  const address = named ? undefined : targetId;
   const entry = snapshot.entries[targetId];
   const document = entry?.documentId ?? entry?.conversationId ?? targetId;
   const agentId = target?.agentId ?? null;
   if (target?.kind === 'agent' || (!target && targetId.startsWith('agent:'))) {
     return {
-      subject: { kind: 'direct', id: document, title, panel: agentId ? { kind: 'agent', agentId } : null },
+      subject: { kind: 'direct', id: document, title, address, panel: agentId ? { kind: 'agent', agentId } : null },
       key: avatarKey({ kind: 'agent', agentId: agentId ?? targetId }),
       avatarKind: 'agent',
     };
   }
-  return { subject: { kind: 'direct', id: document, title, panel: null }, key: userKey(targetId), avatarKind: 'person' };
+  return { subject: { kind: 'direct', id: document, title, address, panel: null }, key: userKey(targetId), avatarKind: 'person' };
 }
 
 function avatarOf(seed: SubjectSeed | null, resolved: ReturnType<typeof useAvatar>): AvatarSubject {
@@ -352,6 +356,10 @@ function useChatProjection({
     ? activeTargetId : null;
   const groupTabs = useGroupTabs(capabilities, groupSelected, navigate, refreshDirectory);
   const groupHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
+  const peopleNames = usePeopleNames(readPorts?.people, state);
+  const verifiedName = verified.row?.displayName;
+  const knownNames = useMemo(() => directSelected && verifiedName
+    ? new Map([...peopleNames, [directSelected, verifiedName]]) : peopleNames, [peopleNames, directSelected, verifiedName]);
   const seed: SubjectSeed | null = groupSelected
     ? {
       subject: { kind: 'group', id: groupSelected, title: groupHead?.title ?? groupSelected,
@@ -359,7 +367,7 @@ function useChatProjection({
       key: avatarKey({ kind: 'group', conversationId: groupSelected }),
       avatarKind: 'group',
     }
-    : directSelected ? directSeed(state, directSelected, verified.row?.displayName) : null;
+    : directSelected ? directSeed(state, directSelected, knownNames) : null;
   const resolvedAvatar = useAvatar(avatar, seed?.key ?? 'org:none');
   const subject: ChatSubjectModel | null = seed ? { ...seed.subject, avatar: avatarOf(seed, resolvedAvatar) } : null;
 

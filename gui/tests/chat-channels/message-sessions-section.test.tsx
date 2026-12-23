@@ -64,7 +64,7 @@ it('loads durable conversation rows and opens their participant-scoped history w
   const onOpen = vi.fn();
   const view = render(<ReadonlyHarness capabilities={capabilities} onOpen={onOpen} />);
   const recents = await screen.findByRole('navigation', { name: '最近对话' });
-  fireEvent.click(await within(recents).findByRole('button', { name: /agent:owner:node:worker/ }));
+  fireEvent.click(await within(recents).findByRole('button', { name: /^未知 Agent/ }));
   expect(onOpen).toHaveBeenCalledWith('c.conv-1');
   expect(history).not.toHaveBeenCalled();
 
@@ -80,7 +80,7 @@ it('shows only directory states without fabricating agents and offers no compose
   expect(screen.getByText('当前连接不能读取对话。')).toBeInTheDocument();
   expect(screen.queryByRole('navigation', { name: '最近对话' })).toBeNull();
   expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
-  expect(screen.queryByRole('button', { name: /agent:owner:node:worker/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /未知 Agent|agent:/ })).toBeNull();
   absent.unmount();
 
   const empty = render(<ReadonlyHarness capabilities={readonlyCapabilities(api({
@@ -88,7 +88,7 @@ it('shows only directory states without fabricating agents and offers no compose
   }))} />);
   expect(await screen.findByText('还没有对话')).toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
-  expect(screen.queryByRole('button', { name: /agent:owner:node:worker/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /未知 Agent|agent:/ })).toBeNull();
   empty.unmount();
 
   render(<ReadonlyHarness capabilities={readonlyCapabilities(api({
