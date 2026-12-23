@@ -178,6 +178,29 @@ def test_mailbox_role_is_advertised_and_provider_crashes_are_restarted(
     assert [name for name, _process in launcher.started] == ["squire", "squire"]
     runtime.stop()
 
+def test_mailbox_role_is_advertised_with_the_encoded_name(tmp_path: Path, *, actor_host) -> None:
+    from mobe.core.runtime.ports import KeySpace
+
+    desired_path = tmp_path / "desired-state.json"
+    write_v1(desired_path, as_mailbox=True)
+    transport = FakeTransport()
+    runtime = DaemonEventBridge(
+        state_dir=tmp_path,
+        node_id="Team Mac β",
+        desired_state=DesiredStateStore(desired_path),
+        transport=transport,
+        inbox=FakeInbox(),
+        harnesses=ManagedHarnessRuntime(FakeHarnessLauncher(), actor_host=actor_host),
+        cell_delivery=AdmittingCellDelivery(), actor_host=actor_host,
+    )
+    runtime.start()
+    try:
+        assert transport.liveliness == [KeySpace().mailbox_liveliness("Team Mac β")]
+        segment = transport.liveliness[0].rsplit("/", 1)[-1]
+        assert KeySpace().announced_identity(segment) == "Team Mac β"
+    finally:
+        runtime.stop()
+
 def test_on_timer_retries_orphan_collection_every_tick(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, actor_host
 ) -> None:

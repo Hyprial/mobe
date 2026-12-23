@@ -444,6 +444,7 @@ def outbound_daemon_environment(home: Path, state: Path) -> dict[str, str]:
             "HARNESS_STATE_DIR": str(state),
             "MOBE_NODE_ID": "e2e004-outbound-file",
             "MOBE_NETWORK_ISOLATED": "1",
+            "MOBE_SERVICE_AUTOINSTALL": "0",
         }
     )
     for name in (

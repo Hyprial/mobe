@@ -277,7 +277,10 @@ class RoutineServicePort(Protocol):
 
     def remove(self, *, name: str, reservation_id: str | None = None) -> dict[str, Any]: ...
 
-    def reserve_remove(self, *, name: str, reservation_id: str, enforce_last: bool) -> dict[str, Any]: ...
+    def reserve_remove(
+        self, *, name: str, reservation_id: str, enforce_last: bool,
+        expected_registration_id: str | None = None,
+    ) -> dict[str, Any]: ...
 
     def cancel_remove(self, *, name: str, reservation_id: str) -> None: ...
 
@@ -313,7 +316,14 @@ class RoutineCoordinatorPort(Protocol):
         agent_compensation: Any | None = None,
     ) -> Any: ...
 
-    def begin_remove(self, *, operation_id: str, name: str, enforce_last: bool) -> Any: ...
+    def begin_remove(
+        self,
+        *,
+        operation_id: str,
+        name: str,
+        enforce_last: bool,
+        expected_registration_id: str | None = None,
+    ) -> Any: ...
 
     def wait(self, operation_id: str, *, timeout: float) -> Any: ...
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+from mobe.core.domain.cells.kinds.org.network.status.view import (
+    NETWORK_PANE_TIMEOUT_SECONDS,
+)
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.domain.cells.kinds.org.org_directory import DirectoryDevice, directory_owner_principal
 from tests.daemon.org.network.test_org_network_service import (
@@ -14,6 +16,13 @@ from tests.daemon.org.network.test_org_network_service import (
     NODE_ID,
     _service,
     home as home,
+)
+from tests.support.runtime.parked_calls import (
+    ParkedCall,
+    assert_reached,
+    assert_still_parked,
+    release,
+    returns_while_parked,
 )
 
 
@@ -53,18 +62,37 @@ def test_network_shows_three_panes_with_sources_and_masks_addresses(
 
 
 def test_network_returns_directory_when_sidecar_status_hangs(home: Path) -> None:
+    """A hung sidecar status costs its own panes only; the directory still answers.
+
+    #1975: judged by events, not by a stopwatch.  The status call is parked
+    until this test releases it, so it cannot end on its own, and the view
+    must come back while it is still parked.  A slower machine therefore
+    changes only when the view comes back.  A product that waits for the
+    status would not return within the guard's bound, which fails with the
+    status call's state instead of hanging the run.
+    """
+
+    status = ParkedCall()
+
+    def hung_status() -> dict[str, Any]:
+        status()
+        return {"peers": []}
+
     fs = FakeFs()
     service = _service(fs, home)
     service.create("group-acme")
-
-    def hung_status() -> dict[str, Any]:
-        time.sleep(2.0)
-        return {"peers": []}
-
-    started = time.monotonic()
-    view = _service(fs, home, forwarding_status=hung_status).network()
-
-    assert time.monotonic() - started < 1.5
+    hung = _service(fs, home, forwarding_status=hung_status)
+    try:
+        view = returns_while_parked(
+            hung.network,
+            parked=status,
+            patience=NETWORK_PANE_TIMEOUT_SECONDS,
+            patience_name="NETWORK_PANE_TIMEOUT_SECONDS",
+        )
+        assert_still_parked(status, "sidecar status")
+    finally:
+        release(status)
+    assert_reached(status, "sidecar status")
     assert view["directory"]["group-acme"]
     assert view["paneStatus"]["directory"] == {"available": True}
     unavailable = {"available": False, "reason": "timeout"}

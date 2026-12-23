@@ -143,10 +143,9 @@ def test_the_callback_limit_counts_too(tmp_path: Path) -> None:
 
 
 def test_two_creations_with_room_for_one_refuse_the_second(tmp_path: Path) -> None:
-    node = Node(tmp_path)
+    node = Node(tmp_path, declarations=ROOM_FOR_THREE - 2)
     try:
         node.bind()
-        node.runtime._registration_room = lambda: (1000, 65)  # noqa: SLF001
         gate = threading.Barrier(2)
         outcomes: list[str] = []
 

@@ -631,6 +631,19 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join.confirm')).toHaveLength(1);
   });
 
+  it('asks for a new invitation when confirmation reports withdrawal', async () => {
+    const double = port(() => { throw domainError('INVITE_WITHDRAWN', 'org.join.confirm', 'dispatched'); });
+    const dialog = await openDialog(double);
+    joinIn(dialog, LINK);
+    fireEvent.click(await within(dialog).findByRole('button', { name: '确认加入' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('这条邀请的设备批准已撤回');
+    expect(alert).toHaveTextContent('请让组织所有者重新生成邀请链接');
+    expect(within(dialog).queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(writes(double, 'org.join.confirm')).toHaveLength(1);
+    expect(writes(double, 'org.join')).toHaveLength(0);
+  });
+
   it('refreshes on a missing receipt without confirming again', async () => {
     const double = port(() => { throw domainError('TIMEOUT', 'org.join.confirm', 'unknown'); });
     const dialog = await openDialog(double);

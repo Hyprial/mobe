@@ -73,6 +73,8 @@ class LivelinessDirectory:
         )
         self._legacy_online_unbind: Callable[[], None] | None = None
         self._session_generation = getattr(session, "projection", None)
+        self._invalid_name_guard = threading.Lock()
+        self._invalid_name_warned = False
         # A rebuilt session re-learns presence from the replayed observers'
         # history; carrying the old sets over would keep departed peers online.
         self._stop_rebuild_hook: Callable[[], None] = lambda: None
@@ -146,7 +148,14 @@ class LivelinessDirectory:
     def _update(self, kind: str, sample: TransportSample) -> None:
         observed_at_ms = time.time_ns() // 1_000_000
         generation = self._authority.projection().generation
-        identity = self._keys.decode_identity(sample.key.rsplit("/", 1)[-1])
+        identity = self._keys.announced_identity(sample.key.rsplit("/", 1)[-1])
+        if identity is None:
+            with self._invalid_name_guard:
+                if self._invalid_name_warned:
+                    return
+                self._invalid_name_warned = True
+            logger.warning("ignore invalid device names in presence")
+            return
         transport_projection = None
         if sample.generation is not None and self._session_generation is not None:
             transport_projection = self._session_generation()

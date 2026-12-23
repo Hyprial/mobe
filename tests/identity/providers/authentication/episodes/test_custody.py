@@ -13,6 +13,7 @@ from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome,
 from .support import (
     ACCOUNT_FAILURE,
     _authority,
+    _await_event,
     _fail,
     _mark_provider,
     _status_with_retry_heap_count,
@@ -111,7 +112,7 @@ def test_capacity_one_helper_ok_supersedes_undelivered_code(tmp_path):
         announce(DeviceCodeAnnouncement(
             "STALE", "https://auth.example.test/device", 1, 60
         ))
-        assert code_attempted.wait(1)
+        _await_event(actor, code_attempted, "the device code notice was attempted")
         return HelperOutcome.OK
 
     def notify(_text, *, idempotency_key):
@@ -133,8 +134,8 @@ def test_capacity_one_helper_ok_supersedes_undelivered_code(tmp_path):
     )
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert code_attempted.wait(1)
-        assert recovered.wait(1)
+        _await_event(actor, code_attempted, "the device code notice was attempted")
+        _await_event(actor, recovered, "the recovery notice was delivered")
         _wait(lambda: "kimi-coding" not in actor._core._episodes)
         _wait(lambda: actor.status()["notificationsPending"] == 0)
         code_keys = [key for key in keys if ":code:" in key]
@@ -181,9 +182,9 @@ def test_old_recovery_completion_cannot_release_new_episode_credit(tmp_path):
     )
     try:
         assert _fail(actor, "old") is AdmissionResult.ACCEPTED
-        assert old_notice_entered.wait(1)
+        _await_event(actor, old_notice_entered, "the old recovery notice was attempted")
         assert _fail(actor, "new") is AdmissionResult.ACCEPTED
-        assert new_helper_entered.wait(1)
+        _await_event(actor, new_helper_entered, "the new helper was started")
         refs = {
             ref: token
             for ref, token in actor._episode_credits.items()
@@ -256,8 +257,8 @@ def test_restore_fanout_children_settle_independently(tmp_path):
     _mark_provider(actor, "openai-codex", "gpt")
     try:
         assert actor.resume_after_restore() is AdmissionResult.ACCEPTED
-        assert second_helper_entered.wait(1)
-        assert first_recovered.wait(1)
+        _await_event(actor, second_helper_entered, "the second helper was started")
+        _await_event(actor, first_recovered, "the first recovery notice was delivered")
         _wait(lambda: actor.status()["notificationsSent"] == 1)
         second = actor._core._episodes["openai-codex"]
         assert (second.key, second.episode_id) in actor._episode_credits
@@ -305,8 +306,8 @@ def test_restore_fanout_defers_at_capacity_one_without_losing_child(tmp_path):
     _mark_provider(actor, "openai-codex", "gpt")
     try:
         assert actor.resume_after_restore() is AdmissionResult.ACCEPTED
-        assert first_recovered.wait(1)
-        assert second_helper_entered.wait(1)
+        _await_event(actor, first_recovered, "the first recovery notice was delivered")
+        _await_event(actor, second_helper_entered, "the second helper was started")
         _wait(lambda: len(recovered) == 2)
         # Native notification entry is not its owner-settled receipt.
         _wait(lambda: actor.status()["notificationsSent"] == 2)
@@ -340,7 +341,7 @@ def test_total_custody_is_bounded_and_close_retries_after_saturation(tmp_path):
         notification_retry_seconds=0.01,
     )
     assert _fail(actor, "first") is AdmissionResult.ACCEPTED
-    assert attempted.wait(1)
+    _await_event(actor, attempted, "the first notice was attempted")
     second = actor.handle_turn_failure(
         ACCOUNT_FAILURE,
         harness="pi",
@@ -392,7 +393,7 @@ def test_helper_successor_uses_reserved_credit_before_old_completion_ack(tmp_pat
             f"ROUND-{rounds[-1]}", "https://auth.example.test/device", 1, 60
         ))
         if rounds[-1] == 1:
-            assert first_code_entered.wait(1)
+            _await_event(actor, first_code_entered, "the first device code notice was attempted")
         return HelperOutcome.TIMED_OUT
 
     def notify(_text, *, idempotency_key):
@@ -419,7 +420,7 @@ def test_helper_successor_uses_reserved_credit_before_old_completion_ack(tmp_pat
     )
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert closing.wait(1)
+        _await_event(actor, closing, "the closing notice was delivered")
         _wait(lambda: actor.status()["helpers"] == 0)
         assert rounds == [1, 2, 3]
         assert code_keys and len(code_keys) == len(set(code_keys))

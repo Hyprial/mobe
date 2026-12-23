@@ -156,7 +156,12 @@ def _settle_records(home: Path, space_id: str, mailbox_id: str, now_ms: int) -> 
 
     box = invitation_box(home, space_id)
     if box and box.address.mailbox_id == mailbox_id:
-        _path(home, space_id).unlink(missing_ok=True)
+        if box.closed_removals:
+            box.grants.clear()
+            box.closed_for.clear()
+            box.save(home)
+        else:
+            _path(home, space_id).unlink(missing_ok=True)
     public = read_private_mailbox(home, space_id)
     if public and public["mailboxId"] == mailbox_id and public["state"] != "closed":
         write_private_mailbox(

@@ -21,6 +21,7 @@ from tests.daemon.orgfs.lifecycle.test_shared_blob_reclamation import (
     offline_runtime as offline_runtime,
     peers as peers,
 )
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims, reclaim_until
 
 
 @pytest.mark.parametrize("restart", [True, False], ids=["restart", "reload"])
@@ -35,7 +36,7 @@ def test_repaired_space_catalog_allows_unused_blob_reclamation(peers, restart):
     runtime = local.reopen()
     assert local.fs.has_refused_space(other)
     assert runtime.purge_space(target)["purged"]
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
     assert runtime.blobs.contains(digest)
     admission.unlink()
     if restart:
@@ -44,7 +45,7 @@ def test_repaired_space_catalog_allows_unused_blob_reclamation(peers, restart):
         assert local.fs.load_space(other).space_id == other
     assert not local.fs.has_refused_space(other)
     assert not runtime.blobs.contains(digest)
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 @pytest.mark.parametrize(("damage", "reason"), [
@@ -91,11 +92,12 @@ def test_moving_a_refused_catalog_keeps_shared_and_unused_bytes_until_restart(pe
     assert refusal.value.details["reason"] == reason
     directory.rename(away)
     assert runtime.purge_space(target)["purged"]
-    runtime._maintain_spaces(0)
+    seen = []
+    reclaim_until(runtime, lambda: "space-refused" in seen, attempt=lambda: runtime._maintain_spaces(0), reasons=seen)
     assert runtime.blobs.references(digest=shared) == ()
     assert runtime.blobs.contains(shared)
     assert runtime.blobs.contains(unused)
-    assert set(runtime.blobs.reclaim_candidates()) == {shared, unused}
+    assert set(pending_reclaims(runtime.blobs)) == {shared, unused}
     assert local.fs.has_refused_space(other)
 
     if original is None:
@@ -110,7 +112,7 @@ def test_moving_a_refused_catalog_keeps_shared_and_unused_bytes_until_restart(pe
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
     assert runtime.blobs.references(digest=shared) == ()
     assert not runtime.blobs.contains(unused)
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 @pytest.mark.parametrize("operation", ["create", "join"])
@@ -282,6 +284,8 @@ def test_slow_unlink_failure_does_not_starve_its_neighbours(offline_runtime, mon
         return unlink(path, *args, **kwargs)
 
     clock = SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed)
+    monkeypatch.setattr(reclaims, "_RECLAIM_DURABILITY_WAIT", 1)
+    monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
     with monkeypatch.context() as patch:
         patch.setattr(reclaims, "_RECLAIM_WINDOW", 1)
         for module in (reclaims, blob_authority, blobs):
@@ -297,10 +301,10 @@ def test_slow_unlink_failure_does_not_starve_its_neighbours(offline_runtime, mon
             runtime._retry_blob_reclaims()
         assert failed_path.exists()
         assert not later_path.exists()
-        assert runtime.blobs.reclaim_candidates() == (failed,)
+        assert pending_reclaims(runtime.blobs) == (failed,)
     runtime._retry_blob_reclaims()
     assert not failed_path.exists()
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtime, monkeypatch):
@@ -310,9 +314,11 @@ def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtim
     runtime.blobs.queue_reclaims(space, candidates)
     monkeypatch.setattr(reclaims, "_RECLAIM_BATCH", 2)
     monkeypatch.setattr(reclaims, "_RECLAIM_WINDOW", 1)
+    monkeypatch.setattr(reclaims, "_RECLAIM_DURABILITY_WAIT", 1)
+    monkeypatch.setattr(blob_authority, "_RECLAIM_LIST_TIMEOUT", 1)
     runtime._retry_blob_reclaims()
     assert not any(runtime.blobs._path(digest).exists() for digest in candidates)
-    assert runtime.blobs.reclaim_candidates() == ()
+    assert pending_reclaims(runtime.blobs) == ()
 
 
 @pytest.mark.parametrize("running", [False, True], ids=["at-start", "while-running"])

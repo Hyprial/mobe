@@ -815,7 +815,7 @@ func TestApprovedDeviceProof(t *testing.T) {
 	}
 	lost := issue("withdrawn")
 	withdraw(lost, "withdrawn")
-	if got := sendControlRedeem(t, m, b, peer, lost); got.Code != "INVITE_INVALID" {
+	if got := sendControlRedeem(t, m, b, peer, lost); got.Code != "INVITE_WITHDRAWN" {
 		t.Fatal("withdrawn admission", got.Event, got.Code)
 	}
 	p := issue("approved")

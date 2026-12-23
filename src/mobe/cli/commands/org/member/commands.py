@@ -100,6 +100,7 @@ _INVITATION_REFUSALS = {
         'an existing record. Check your account and contact the organization owner.'
     ),
     'INVITE_EXPIRED': 'The invitation has expired. Ask the organization owner for a new link.',
+    'INVITE_WITHDRAWN': 'The invitation was withdrawn. Ask the organization owner for a new link.',
     'INVITE_CONSUMED': 'The invitation has already been used. Ask the organization owner for a new link.',
     codes.IDENTITY_CONFLICT: 'The account or device does not match the invitation. Check the signed-in account.',
     codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',

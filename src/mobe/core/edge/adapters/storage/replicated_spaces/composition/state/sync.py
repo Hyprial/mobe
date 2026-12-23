@@ -210,7 +210,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary im
 from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.identity import directory_owner_principal, is_org_directory_space
@@ -268,8 +268,7 @@ class StateLifecycle:
     def _node_gate(self, space_id: str) -> Callable[[str], bool]:
         """Design §3.5: the device of ``node`` belongs to a current member."""
 
-        refusal = self._node_gate_refusal(space_id)
-        return lambda node: refusal(node) is None
+        return SupplierGate(self._node_gate_refusal(space_id))
 
     def _node_gate_refusal(self, space_id: str) -> Callable[[str], str | None]:
         """Return the refusal reason, or None for a current member."""
@@ -357,11 +356,8 @@ class StateLifecycle:
         for sample in samples:
             if not sample.key.startswith(prefix):
                 continue
-            try:
-                node = KeySpace.decode_identity(sample.key[len(prefix):])
-            except ValueError:
-                continue
-            if node != self.node_id and self._is_host_peer(node):
+            node = KeySpace().announced_identity(sample.key[len(prefix):])
+            if node is not None and node != self.node_id and self._is_host_peer(node):
                 candidates.add(node)
         return tuple(sorted(candidates))
 
@@ -428,6 +424,7 @@ class StateLifecycle:
             retry_blob_reclaims=self._retry_blob_reclaims,
             asks_by_itself=node_level,
             stop=None if node_level else self._closed_event.is_set,
+            supplier_gate=gate if isinstance(gate, SupplierGate) else None,
         )
 
     def _create_mesh_sync(self, space_id: str) -> _SpaceResourceHandle | None:

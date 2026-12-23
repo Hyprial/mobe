@@ -448,6 +448,10 @@ def ipc_checked_invite(app, params, *, confirm):
         if error.code == "INVITE_INVALID":
             raise _invalid() from None
         raise _unavailable() from None
+    except OrgNetworkError as error:
+        if error.code == "INVITE_WITHDRAWN":
+            raise DaemonRequestError(error.code, str(error)) from error
+        raise _unavailable() from None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         raise _unavailable() from None
     finally:

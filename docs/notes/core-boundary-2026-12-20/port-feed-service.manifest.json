@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "43946fe5eb6582e29470f72c6054cf2bd7aa216b",
+  "rules": [
+    {
+      "rule_id": "port-feed-service.member-rename.publish_feed_block",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Expose feed block publication through the feed application port (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+      "class_name": "_MessageHistoryMixin",
+      "old_name": "_ipc_feed_blocks_publish",
+      "new_name": "publish_feed_block",
+      "paths": [
+        "src/mobe/core/app/application/messaging/inbox_surface/history/__init__.py",
+        "src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-feed-service.member-rename.dispatch_feed_request",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Expose feed query and interaction dispatch through the feed application port (#1357).",
+      "class_path": "src/mobe/core/app/application/messaging/feed/handlers.py",
+      "class_name": "_FeedMixin",
+      "old_name": "_ipc_feed_request",
+      "new_name": "dispatch_feed_request",
+      "paths": [
+        "src/mobe/core/app/application/messaging/feed/handlers.py",
+        "src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py",
+        "tests/daemon/feed/support.py",
+        "tests/daemon/feed/test_feed_interactions.py",
+        "tests/daemon/feed/test_feed_queries.py"
+      ]
+    },
+    {
+      "rule_id": "port-feed-service.member-rename.dispatch_service_connect",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 13,
+      "reason": "Expose service-connect dispatch through the service-connect application port (#1357).",
+      "class_path": "src/mobe/core/app/application/netendpoints/services.py",
+      "class_name": "_ServiceConnectOpsMixin",
+      "old_name": "_handle_service_connect",
+      "new_name": "dispatch_service_connect",
+      "paths": [
+        "src/mobe/core/app/application/netendpoints/services.py",
+        "src/mobe/core/edge/api/request_catalog/service/__init__.py",
+        "tests/integration/service_connect/test_grant_only_recheck.py",
+        "tests/integration/service_connect/test_grant_only_startup.py",
+        "tests/integration/service_connect/test_service_connect_lifecycle.py"
+      ]
+    }
+  ]
+}
