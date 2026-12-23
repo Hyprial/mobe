@@ -136,4 +136,4 @@ def build_demo_app():
 
 
 def call(app, op: str, who: str = OWNER_ID, **params):
-    return app._ipc_feed_request(f"feed.blocks.{op}", {"from": who, **params})
+    return app.dispatch_feed_request(f"feed.blocks.{op}", {"from": who, **params})
