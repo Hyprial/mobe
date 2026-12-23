@@ -4,32 +4,27 @@
 # CLI messages, SQLite table row-count checks, and leftover pile-up check.
 # - Baseline: internal build 0.5.6.3+gce98c1e (downloaded from public
 #   https://dl.hyprial.com/wheel/internal/, SHA-256 verified against the pinned
-#   digest, served alone on a loopback HTTP server and installed with the
-#   public https://dl.hyprial.com/install.ps1).
-# - Target: the current public internal build on https://dl.hyprial.com. If it
-#   matches the baseline version or SHA-256, the run returns VOID immediately.
-# - Same-condition data checks: seeds settings and real local CLI messages
-#   (two local agents via `mobe agent create` and `mobe message send/read/ack`
-#   with no login, test account, or org), stops the daemon and confirms process
-#   exit, takes the "before" snapshot (zero filename exemptions in this script)
-#   and SQLite table row counts, then starts the daemon with daemon_env (after
-#   clock shift for scheduled cases) before reading initial PID/epoch and
-#   upgrade status. Stop/start failure yields VOID.
-# - Negative controls: after the real stopped-daemon "after" check, copies the
-#   stopped home to two temporary directories (deleted immediately after),
-#   deletes one user file in copy 1 and corrupts an identity file in copy 2,
-#   and runs the exact same strict integrity evaluator; if either control fails
-#   to flag corruption/missing file, the whole case is marked VOID.
-# - Messages & org scope: verifies every seeded message by ID (body, summary,
-#   state, pending flag) through `mobe` CLI after update, compares SQLite table
-#   row counts (table names and numbers only), and records orgData="UNTESTED".
+#   digest, served alone on loopback and installed with public install.ps1).
+# - Target: current public internal build on https://dl.hyprial.com (VOID if
+#   equal to baseline version or SHA-256).
+# - Same-condition data checks: seeds settings and real local CLI messages as
+#   local operator `user:probe` -> `probe-beta` (plus `--on-behalf-of
+#   probe-alpha` and `mobe message ack`, verified via `inbox`, `conversation
+#   list`, `history`, and `status`, with no login/account/org). Stops daemon
+#   and confirms PID exit before both `before` and `after` snapshots (zero
+#   filename exemptions) and SQLite table row counts.
+# - Graceful message-seed fallback: if seeding fails, records `messages:
+#   "UNTESTED"` plus error `code` / delivery enum values (never raw error text)
+#   and continues update, file/SQLite checks, and controls, ending with
+#   `PASS_WITHOUT_MESSAGES` (non-zero exit) when all other checks pass.
+# - Negative controls: copies the stopped post-update home to two temp dirs
+#   (deleted immediately), deletes one user file and corrupts one identity file,
+#   and verifies the strict evaluator flags both; otherwise marks the case VOID.
 # - Leftover pile-up (manual-with-agent only, after main verdict): reinstalls
-#   baseline and runs a second real cross-version update with an extra tool
-#   python.exe, recording `.mobe-upgrade-*` counts, sizes, and up to 5 relative
-#   filenames per folder; `leftoversPileUp` is true only if count increases
-#   after the second real update, else false (null when not measured).
-# - Public output discipline: named fields only, no env printed, no raw
-#   stdout/stderr, no absolute paths, no command lines, no raw/redacted logs.
+#   baseline and runs a second update with an extra tool python.exe, setting
+#   `leftoversPileUp` to true iff `.mobe-upgrade-*` count grows.
+# - Public output discipline: named fields only, no env, no raw stdout/stderr
+#   or free-text CLI errors, no absolute paths, no command lines, no logs.
 """Windows cross-version staged-updater probe v2."""
 
 from __future__ import annotations
@@ -70,7 +65,44 @@ FOLLOWUP_UPGRADE_TIMEOUT_SECONDS = 180.0
 STOP_CONFIRM_TIMEOUT_SECONDS = 30.0
 MAX_SAMPLE_FILES = 5
 _UPGRADE_STAGE_PREFIX = ".mobe-upgrade-"
+OPERATOR_IDENTITY = "user:probe"
 ORG_DATA_UNTESTED_REASON = "isolated probe runs without login, test account, or org membership"
+
+
+def _cli_error_fields(res: ap.CmdResult, payload: dict[str, Any] | None) -> dict[str, Any]:
+    out: dict[str, Any] = {"returncode": res.returncode, "timedOut": res.timed_out}
+    if not isinstance(payload, dict):
+        return out
+    if isinstance(payload.get("ok"), bool):
+        out["ok"] = payload["ok"]
+    if isinstance(payload.get("code"), str) and payload["code"]:
+        out["code"] = payload["code"]
+    deliveries = payload.get("deliveries")
+    if deliveries is None and isinstance(payload.get("data"), dict):
+        deliveries = payload["data"].get("deliveries")
+    if isinstance(deliveries, list):
+        projected = [
+            {k: row[k] for k in ("accepted", "queued", "code", "reason") if k in row and isinstance(row[k], (bool, str))}
+            for row in deliveries
+            if isinstance(row, dict)
+        ]
+        projected = [item for item in projected if item]
+        if projected:
+            out["deliveries"] = projected
+    return out
+
+
+def _first_error_code(report: dict[str, Any]) -> str:
+    if isinstance(report.get("code"), str) and report["code"]:
+        return report["code"]
+    deliveries = report.get("deliveries")
+    if isinstance(deliveries, list):
+        for row in deliveries:
+            if isinstance(row, dict):
+                for key in ("code", "reason"):
+                    if isinstance(row.get(key), str) and row[key]:
+                        return row[key]
+    return str(report.get("step") or "seed_failed")
 
 
 def _download_baseline_wheel(dest_dir: Path, *, dl_base: str = ap.DEFAULT_INSTALL_BASE) -> tuple[Path | None, dict[str, Any]]:
@@ -208,11 +240,8 @@ def _scan_upgrade_leftovers(tool_dir: Path) -> dict[str, Any]:
         file_count, size_bytes, sample_files = _entry_stats(item)
         total_size += size_bytes
         entries.append({
-            "name": item.name,
-            "kind": "dir" if item.is_dir() and not item.is_symlink() else "file",
-            "fileCount": file_count,
-            "sizeBytes": size_bytes,
-            "sampleFiles": sample_files,
+            "name": item.name, "kind": "dir" if item.is_dir() and not item.is_symlink() else "file",
+            "fileCount": file_count, "sizeBytes": size_bytes, "sampleFiles": sample_files,
         })
     return {"count": len(entries), "totalSizeBytes": total_size, "entries": entries}
 
@@ -263,12 +292,7 @@ def _compare_sqlite_table_rows(
             after_cnt = after_tables.get(table_name, -1)
             if after_cnt < before_cnt:
                 shrunk.append({"db": db_name, "table": table_name, "before": before_cnt, "after": after_cnt})
-    return {
-        "allTablesPreserved": len(before) > 0 and len(shrunk) == 0,
-        "shrunkTables": shrunk,
-        "before": before,
-        "after": after,
-    }
+    return {"allTablesPreserved": len(before) > 0 and len(shrunk) == 0, "shrunkTables": shrunk, "before": before, "after": after}
 
 
 def _stop_daemon_and_confirm_dead(
@@ -291,13 +315,8 @@ def _stop_daemon_and_confirm_dead(
             time.sleep(0.5)
     stopped_ok = res.returncode == 0 and (pid_dead is True if pid_dead is not None else status_running is False)
     return stopped_ok, {
-        "ok": stopped_ok,
-        "returncode": res.returncode,
-        "timedOut": res.timed_out,
-        "pid": expected_pid,
-        "pidDead": pid_dead,
-        "statusRunning": status_running,
-        "stopPayloadOk": isinstance(payload, dict) and payload.get("ok") is True,
+        **_cli_error_fields(res, payload), "ok": stopped_ok, "pid": expected_pid,
+        "pidDead": pid_dead, "statusRunning": status_running, "stopPayloadOk": isinstance(payload, dict) and payload.get("ok") is True,
     }
 
 
@@ -305,56 +324,46 @@ def _seed_local_messages(mobe_bin: Path, cli_env: dict[str, str]) -> tuple[bool,
     agents: dict[str, Any] = {}
     for name in ("probe-alpha", "probe-beta"):
         a_res, a_payload = wr._safe_mobe_json(mobe_bin, ["agent", "create", "--name", name, "--json"], env=cli_env, timeout=30.0)
-        agents[name] = {"returncode": a_res.returncode, "ok": isinstance(a_payload, dict) and a_payload.get("ok") is True}
+        agents[name] = _cli_error_fields(a_res, a_payload)
         if a_res.returncode != 0:
-            return False, [], {"ok": False, "step": f"agent_create_{name}", "agents": agents}
+            return False, [], {"ok": False, "step": f"agent_create_{name}", **agents[name], "agents": agents}
 
     specs = (
-        ("probe-alpha", "probe-beta", "probe-msg-1", "cross-version body one", "unread"),
-        ("probe-alpha", "probe-beta", "probe-msg-2", "cross-version body two", "read"),
-        ("probe-beta", "probe-alpha", "probe-msg-3", "cross-version body three", "acked"),
+        (None, "probe-beta", "probe-msg-1", "cross-version body one", "unread"),
+        (None, "probe-beta", "probe-msg-2", "cross-version body two", "acked"),
+        ("probe-alpha", "probe-beta", "probe-msg-3", "cross-version body three", "on_behalf"),
     )
     seeded: list[dict[str, Any]] = []
-    for sender, recipient, summary, body, mode in specs:
-        s_res, s_payload = wr._safe_mobe_json(
-            mobe_bin,
-            ["message", "send", "--from", sender, "--to", recipient, "--summary", summary, body, "--json"],
-            env=cli_env,
-            timeout=30.0,
-        )
+    for on_behalf, recipient, summary, body, mode in specs:
+        argv = ["message", "send", "--from", OPERATOR_IDENTITY]
+        if on_behalf is not None:
+            argv.extend(["--on-behalf-of", on_behalf])
+        argv.extend(["--to", recipient, "--summary", summary, body, "--json"])
+        s_res, s_payload = wr._safe_mobe_json(mobe_bin, argv, env=cli_env, timeout=30.0)
         deliveries = s_payload.get("deliveries") if isinstance(s_payload, dict) else None
         first = deliveries[0] if isinstance(deliveries, list) and deliveries and isinstance(deliveries[0], dict) else {}
         msg_id = first.get("messageId")
+        conv_id = first.get("conversationId")
         if s_res.returncode != 0 or first.get("accepted") is not True or not isinstance(msg_id, str) or not msg_id:
-            return False, seeded, {"ok": False, "step": f"send_{summary}", "returncode": s_res.returncode, "agents": agents}
+            return False, seeded, {"ok": False, "step": f"send_{summary}", **_cli_error_fields(s_res, s_payload), "agents": agents}
 
-        if mode in ("read", "acked"):
-            r_res, r_payload = wr._safe_mobe_json(mobe_bin, ["message", "read", msg_id, "--from", recipient, "--json"], env=cli_env, timeout=30.0)
-            if r_res.returncode != 0 or not isinstance(r_payload, dict) or r_payload.get("message") != body:
-                return False, seeded, {"ok": False, "step": f"seed_read_{summary}", "returncode": r_res.returncode, "agents": agents}
         if mode == "acked":
-            k_res, k_payload = wr._safe_mobe_json(mobe_bin, ["message", "ack", msg_id, "--from", recipient, "--json"], env=cli_env, timeout=30.0)
+            k_res, k_payload = wr._safe_mobe_json(
+                mobe_bin, ["message", "ack", msg_id, "--from", OPERATOR_IDENTITY, "--on-behalf-of", recipient, "--json"], env=cli_env, timeout=30.0
+            )
             if k_res.returncode != 0 or not isinstance(k_payload, dict) or k_payload.get("acknowledged") is not True:
-                return False, seeded, {"ok": False, "step": f"seed_ack_{summary}", "returncode": k_res.returncode, "agents": agents}
+                return False, seeded, {"ok": False, "step": f"seed_ack_{summary}", **_cli_error_fields(k_res, k_payload), "agents": agents}
 
         st_res, st_payload = wr._safe_mobe_json(
-            mobe_bin,
-            ["message", "status", "--from", sender, "--message-id", msg_id, "--json"],
-            env=cli_env,
-            timeout=30.0,
+            mobe_bin, ["message", "status", "--from", OPERATOR_IDENTITY, "--message-id", msg_id, "--json"], env=cli_env, timeout=30.0
         )
         state_before = st_payload.get("state") if isinstance(st_payload, dict) else None
         if st_res.returncode != 0 or not isinstance(state_before, str):
-            return False, seeded, {"ok": False, "step": f"seed_status_{summary}", "returncode": st_res.returncode, "agents": agents}
+            return False, seeded, {"ok": False, "step": f"seed_status_{summary}", **_cli_error_fields(st_res, st_payload), "agents": agents}
         seeded.append({
-            "messageId": msg_id,
-            "sender": sender,
-            "recipient": recipient,
-            "summary": summary,
-            "body": body,
-            "mode": mode,
-            "stateBefore": state_before,
-            "expectedPending": mode != "acked",
+            "messageId": msg_id, "conversationId": conv_id if isinstance(conv_id, str) and conv_id else None,
+            "onBehalfOf": on_behalf, "recipient": recipient, "summary": summary, "body": body,
+            "mode": mode, "stateBefore": state_before, "expectedPending": mode != "acked",
         })
     return True, seeded, {"ok": True, "agents": agents, "count": len(seeded)}
 
@@ -362,55 +371,68 @@ def _seed_local_messages(mobe_bin: Path, cli_env: dict[str, str]) -> tuple[bool,
 def _verify_local_messages_after_update(
     mobe_bin: Path, cli_env: dict[str, str], seeded: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    inbox_ids: dict[str, set[str]] = {}
-    inbox_ok = True
-    for actor in ("probe-alpha", "probe-beta"):
-        i_res, i_payload = wr._safe_mobe_json(mobe_bin, ["message", "inbox", actor, "--json"], env=cli_env, timeout=30.0)
-        rows = i_payload.get("messages") if isinstance(i_payload, dict) else None
-        if i_res.returncode != 0 or not isinstance(rows, list):
-            inbox_ok = False
-            inbox_ids[actor] = set()
+    i_res, i_payload = wr._safe_mobe_json(mobe_bin, ["message", "inbox", "probe-beta", "--json"], env=cli_env, timeout=30.0)
+    raw_entries = i_payload.get("entries") if isinstance(i_payload, dict) else None
+    inbox_ok = i_res.returncode == 0 and isinstance(raw_entries, list)
+    inbox_by_id: dict[str, dict[str, Any]] = {
+        str(r["messageId"]): r for r in (raw_entries or []) if isinstance(r, dict) and isinstance(r.get("messageId"), str)
+    }
+
+    c_res, c_payload = wr._safe_mobe_json(
+        mobe_bin, ["message", "conversation", "list", "--from", OPERATOR_IDENTITY, "--json"], env=cli_env, timeout=30.0
+    )
+    raw_convs = c_payload.get("conversations") if isinstance(c_payload, dict) else None
+    conv_list_ok = c_res.returncode == 0 and isinstance(raw_convs, list)
+    conv_ids = sorted({
+        str(row["conversationId"]) for row in (raw_convs or [])
+        if isinstance(row, dict) and isinstance(row.get("conversationId"), str) and row["conversationId"]
+    })
+
+    history_by_id: dict[str, dict[str, Any]] = {}
+    history_errors: list[dict[str, Any]] = []
+    for cid in conv_ids:
+        h_res, h_payload = wr._safe_mobe_json(
+            mobe_bin, ["message", "history", "--conversation", cid, "--from", OPERATOR_IDENTITY, "--json"], env=cli_env, timeout=30.0
+        )
+        h_entries = h_payload.get("entries") if isinstance(h_payload, dict) else None
+        if h_res.returncode != 0 or not isinstance(h_entries, list):
+            history_errors.append({"conversationId": cid, **_cli_error_fields(h_res, h_payload)})
         else:
-            inbox_ids[actor] = {str(r["messageId"]) for r in rows if isinstance(r, dict) and isinstance(r.get("messageId"), str)}
+            for row in h_entries:
+                if isinstance(row, dict) and isinstance(row.get("messageId"), str):
+                    history_by_id[str(row["messageId"])] = row
 
     items: list[dict[str, Any]] = []
     matched = 0
     for spec in seeded:
-        msg_id, sender, recipient = spec["messageId"], spec["sender"], spec["recipient"]
+        msg_id = spec["messageId"]
         st_res, st_payload = wr._safe_mobe_json(
-            mobe_bin, ["message", "status", "--from", sender, "--message-id", msg_id, "--json"], env=cli_env, timeout=30.0
+            mobe_bin, ["message", "status", "--from", OPERATOR_IDENTITY, "--message-id", msg_id, "--json"], env=cli_env, timeout=30.0
         )
         state_after = st_payload.get("state") if isinstance(st_payload, dict) else None
-        in_inbox = msg_id in inbox_ids.get(recipient, set())
-        r_res, r_payload = wr._safe_mobe_json(
-            mobe_bin, ["message", "read", msg_id, "--from", recipient, "--json"], env=cli_env, timeout=30.0
-        )
-        body_match = r_res.returncode == 0 and isinstance(r_payload, dict) and r_payload.get("message") == spec["body"]
-        summary_match = isinstance(r_payload, dict) and r_payload.get("summary") == spec["summary"]
-        pending_match = isinstance(r_payload, dict) and r_payload.get("pending") is spec["expectedPending"]
+        inbox_row = inbox_by_id.get(msg_id)
+        hist_row = history_by_id.get(msg_id)
+        inbox_match = (inbox_row is not None) is spec["expectedPending"]
+        inbox_body_ok = (not spec["expectedPending"]) or (isinstance(inbox_row, dict) and inbox_row.get("message") == spec["body"])
+        history_body_ok = isinstance(hist_row, dict) and hist_row.get("message") == spec["body"]
+        body_match = history_body_ok and inbox_body_ok
         state_match = st_res.returncode == 0 and state_after == spec["stateBefore"]
-        inbox_match = in_inbox is spec["expectedPending"]
-        ok = body_match and summary_match and pending_match and state_match and inbox_match
+        ok = body_match and state_match and inbox_match
         if ok:
             matched += 1
-        items.append({
-            "messageId": msg_id,
-            "mode": spec["mode"],
-            "ok": ok,
-            "stateBefore": spec["stateBefore"],
-            "stateAfter": state_after,
-            "stateMatch": state_match,
-            "bodyMatch": body_match,
-            "summaryMatch": summary_match,
-            "pendingMatch": pending_match,
-            "inboxMatch": inbox_match,
-        })
+        item: dict[str, Any] = {
+            "messageId": msg_id, "mode": spec["mode"], "ok": ok,
+            "stateBefore": spec["stateBefore"], "stateAfter": state_after,
+            "stateMatch": state_match, "bodyMatch": body_match, "historyBodyMatch": history_body_ok, "inboxMatch": inbox_match,
+        }
+        if st_res.returncode != 0:
+            item["statusError"] = _cli_error_fields(st_res, st_payload)
+        items.append(item)
     return {
-        "ok": inbox_ok and len(seeded) > 0 and matched == len(seeded),
-        "inboxQueryOk": inbox_ok,
-        "checkedCount": len(seeded),
-        "matchedCount": matched,
-        "items": items,
+        "ok": inbox_ok and conv_list_ok and not history_errors and len(seeded) > 0 and matched == len(seeded),
+        "inboxQueryOk": inbox_ok, "inboxError": None if inbox_ok else _cli_error_fields(i_res, i_payload),
+        "conversationListOk": conv_list_ok, "conversationListError": None if conv_list_ok else _cli_error_fields(c_res, c_payload),
+        "historyErrors": history_errors, "checkedCount": len(seeded), "matchedCount": matched, "items": items,
     }
 
 
@@ -434,13 +456,10 @@ def _run_data_integrity_controls(
                 mobe_home=del_copy, before_digests=before_digests, settings_before=settings_before, sqlite_before_count=sqlite_before_count
             )
             missing_list = del_eval.get("missingHomeFiles") or []
-            del_ok = del_eval.get("dataIntact") is False and target_rel in missing_list
             del_ctrl = {
-                "ok": del_ok,
-                "targetFile": target_rel,
-                "dataIntact": del_eval.get("dataIntact"),
-                "namedInMissing": target_rel in missing_list,
-                "reason": del_eval.get("dataIntactReason"),
+                "ok": del_eval.get("dataIntact") is False and target_rel in missing_list,
+                "targetFile": target_rel, "dataIntact": del_eval.get("dataIntact"),
+                "namedInMissing": target_rel in missing_list, "reason": del_eval.get("dataIntactReason"),
             }
 
         corrupt_copy = ctrl_root / "corrupt-copy"
@@ -453,24 +472,19 @@ def _run_data_integrity_controls(
             corrupt_ctrl = {"ok": False, "targetFile": None, "reason": "no identity file found to corrupt"}
         else:
             id_path = corrupt_copy / identity_rel
-            raw = id_path.read_bytes()
-            id_path.write_bytes(raw + b"\nCORRUPT")
+            id_path.write_bytes(id_path.read_bytes() + b"\nCORRUPT")
             corrupt_eval = wusp._evaluate_strict_data_integrity(
                 mobe_home=corrupt_copy, before_digests=before_digests, settings_before=settings_before, sqlite_before_count=sqlite_before_count
             )
-            corrupt_ok = corrupt_eval.get("dataIntact") is False and corrupt_eval.get("identityUnchanged") is False
             corrupt_ctrl = {
-                "ok": corrupt_ok,
-                "targetFile": identity_rel,
-                "dataIntact": corrupt_eval.get("dataIntact"),
-                "identityUnchanged": corrupt_eval.get("identityUnchanged"),
-                "reason": corrupt_eval.get("dataIntactReason"),
+                "ok": corrupt_eval.get("dataIntact") is False and corrupt_eval.get("identityUnchanged") is False,
+                "targetFile": identity_rel, "dataIntact": corrupt_eval.get("dataIntact"),
+                "identityUnchanged": corrupt_eval.get("identityUnchanged"), "reason": corrupt_eval.get("dataIntactReason"),
             }
 
     return {
         "controlsPassed": del_ctrl["ok"] is True and corrupt_ctrl["ok"] is True,
-        "deleteUserFileControl": del_ctrl,
-        "corruptIdentityControl": corrupt_ctrl,
+        "deleteUserFileControl": del_ctrl, "corruptIdentityControl": corrupt_ctrl,
     }
 
 
@@ -495,11 +509,8 @@ def _evaluate_old_still_works(
     commands_work = version_ok and upgrade_status_ok
     old_works = bool(files_identical and daemon_serving and commands_work)
     detail = {
-        "filesIdentical": files_identical,
-        "daemonServing": daemon_serving,
-        "commandsWork": commands_work,
-        "versionOk": version_ok,
-        "upgradeStatusOk": upgrade_status_ok,
+        "filesIdentical": files_identical, "daemonServing": daemon_serving, "commandsWork": commands_work,
+        "versionOk": version_ok, "upgradeStatusOk": upgrade_status_ok,
         "toolFileDiffSummary": {k: diff[k] for k in ("beforeCount", "afterCount", "missingCount", "addedCount", "sizeChangedCount", "firstMissingOrChanged")},
     }
     return old_works, detail
@@ -542,40 +553,40 @@ def _evaluate_cross_version_result(
     update_checks: dict[str, bool],
     data_report: dict[str, Any],
     sqlite_rows_report: dict[str, Any],
-    messages_report: dict[str, Any],
+    messages_report: dict[str, Any] | None,
+    messages_untested_code: str | None,
     controls_report: dict[str, Any],
     extra_alive_after_update: bool | None,
     old_still_works: bool | None,
 ) -> dict[str, Any]:
     if controls_report.get("controlsPassed") is not True:
         return {
-            "status": "VOID",
-            "failedStep": "data_integrity_controls",
-            "oldStillWorks": old_still_works,
+            "status": "VOID", "failedStep": "data_integrity_controls", "oldStillWorks": old_still_works,
             "reason": f"{case_id}: negative data-integrity control did not report failure",
         }
+    messages_untested = messages_report is None
     all_checks = {
         **update_checks,
         "dataIntact": data_report.get("dataIntact") is True,
         "sqliteTablesPreserved": sqlite_rows_report.get("allTablesPreserved") is True,
-        "messagesIntact": messages_report.get("ok") is True,
+        **({} if messages_untested else {"messagesIntact": messages_report.get("ok") is True}),
         **({"extraProcessStillRunning": extra_alive_after_update is True} if with_agent else {}),
     }
     unmet = [k for k, ok in all_checks.items() if not ok]
     if not unmet:
+        if messages_untested:
+            return {
+                "status": "PASS_WITHOUT_MESSAGES", "checks": all_checks, "oldStillWorks": None,
+                "reason": f"{case_id}: update, files, SQLite tables, and controls passed; messages UNTESTED (code={messages_untested_code})",
+            }
         return {
-            "status": "PASS",
-            "checks": all_checks,
-            "oldStillWorks": None,
+            "status": "PASS", "checks": all_checks, "oldStillWorks": None,
             "reason": f"{case_id}: upgraded from {BASELINE_VERSION} cleanly; data, SQLite tables, and local messages intact"
             + ("; extra tool python still running" if with_agent else ""),
         }
     return {
-        "status": "FAIL",
-        "checks": all_checks,
-        "oldStillWorks": old_still_works,
-        "failedStep": "cross_version_update",
-        "reason": f"{case_id} failed: unmet={', '.join(unmet)}; oldStillWorks={old_still_works}",
+        "status": "FAIL", "checks": all_checks, "oldStillWorks": old_still_works,
+        "failedStep": "cross_version_update", "reason": f"{case_id} failed: unmet={', '.join(unmet)}; oldStillWorks={old_still_works}",
     }
 
 
@@ -586,18 +597,18 @@ def _check_old_still_works_live(
     st_res, st_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env, timeout=30.0)
     v_res, v_payload = wr._safe_mobe_json(mobe_bin, ["version", "--json"], env=cli_env, timeout=30.0)
     up_res, up_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env, timeout=30.0)
-    return _evaluate_old_still_works(
-        files_before=files_before,
-        files_after=files_after,
-        mobe_exe_before=mobe_exe_before,
-        mobe_exe_after=mobe_bin.is_file(),
-        status_res=st_res,
-        status_daemon=ap._extract_daemon_info(st_payload) if st_res.returncode == 0 else {},
-        version_res=v_res,
-        version_payload=v_payload,
-        upgrade_status_res=up_res,
-        upgrade_status_payload=up_payload,
+    old_works, detail = _evaluate_old_still_works(
+        files_before=files_before, files_after=files_after, mobe_exe_before=mobe_exe_before, mobe_exe_after=mobe_bin.is_file(),
+        status_res=st_res, status_daemon=ap._extract_daemon_info(st_payload) if st_res.returncode == 0 else {},
+        version_res=v_res, version_payload=v_payload, upgrade_status_res=up_res, upgrade_status_payload=up_payload,
     )
+    cli_errors = {
+        k: _cli_error_fields(r, p) for k, r, p in (("daemonStatus", st_res, st_payload), ("version", v_res, v_payload), ("upgradeStatus", up_res, up_payload))
+        if r.returncode != 0
+    }
+    if cli_errors:
+        detail["cliErrors"] = cli_errors
+    return old_works, detail
 
 
 def _run_second_update_leftover_check(
@@ -623,7 +634,7 @@ def _run_second_update_leftover_check(
         report["beforeSecondUpdate"] = _scan_upgrade_leftovers(tool_dir2)
 
         st_res, st_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "start", "--json"], env=cli_env, timeout=180.0)
-        report["startBaseline"] = {"returncode": st_res.returncode, "ok": isinstance(st_payload, dict) and st_payload.get("ok") is True}
+        report["startBaseline"] = _cli_error_fields(st_res, st_payload)
         if st_res.returncode != 0:
             report["failedStep"] = "start_baseline"
             return None, report
@@ -728,13 +739,18 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
             step_box["step"] = "seed_settings"
             f_res, f_payload = wr._safe_mobe_json(mobe_bin, ["config", "set", "forwarding.mode", "off", "--json"], env=cli_env)
             result["seedForwardingMode"] = ap._project_config_set(f_payload, f_res)
-            wr._safe_mobe_json(mobe_bin, ["config", "set", "dispatch.reminder", wr.RECOVERY_SETTING_VALUE, "--json"], env=cli_env)
+            r_res, r_payload = wr._safe_mobe_json(mobe_bin, ["config", "set", "dispatch.reminder", wr.RECOVERY_SETTING_VALUE, "--json"], env=cli_env)
+            if r_res.returncode != 0:
+                result["seedDispatchReminderError"] = _cli_error_fields(r_res, r_payload)
 
             step_box["step"] = "seed_messages"
-            seed_ok, seeded_messages, result["messageSeedBefore"] = _seed_local_messages(mobe_bin, cli_env)
+            seed_ok, seeded_messages, seed_report = _seed_local_messages(mobe_bin, cli_env)
+            result["messageSeedBefore"] = seed_report
+            messages_untested_code: str | None = None
             if not seed_ok:
-                result.update(status="VOID", failedStep="seed_messages", reason="could not seed local messages via mobe CLI")
-                return result
+                messages_untested_code = _first_error_code(seed_report)
+                result["messages"] = "UNTESTED"
+                result["messagesUntestedCode"] = messages_untested_code
 
             st0_res, st0_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env)
             seed_pid = ap._extract_daemon_info(st0_payload).get("pid") if st0_res.returncode == 0 else None
@@ -773,7 +789,7 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
 
             step_box["step"] = "start_after_snapshot"
             start_res, start_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "start", "--json"], env=daemon_env, timeout=180.0)
-            result["startAfterSnapshot"] = {"returncode": start_res.returncode, "timedOut": start_res.timed_out, "ok": isinstance(start_payload, dict) and start_payload.get("ok") is True}
+            result["startAfterSnapshot"] = _cli_error_fields(start_res, start_payload)
             if start_res.returncode != 0:
                 result.update(status="VOID", failedStep="start_after_snapshot", exitCode=start_res.returncode, reason="daemon could not restart after baseline snapshot")
                 return result
@@ -784,6 +800,8 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
             initial_daemon = ap._extract_daemon_info(st_payload)
             result["initialDaemon"] = initial_daemon
             if st_res.returncode != 0 or initial_daemon.get("running") is not True:
+                if st_res.returncode != 0:
+                    result["initialDaemonError"] = _cli_error_fields(st_res, st_payload)
                 result.update(status="VOID", failedStep="initial_daemon_status", exitCode=st_res.returncode, reason="restarted baseline daemon is not serving")
                 return result
             initial_pid, initial_epoch = initial_daemon.get("pid"), initial_daemon.get("epoch")
@@ -882,27 +900,25 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
             result["sqliteTableRows"] = sqlite_rows_report
             result["dataIntegrityControls"] = controls_report
 
-            step_box["step"] = "verify_messages_after_update"
-            s2_res, _ = wr._safe_mobe_json(mobe_bin, ["daemon", "start", "--json"], env=cli_env, timeout=180.0)
-            if s2_res.returncode == 0:
-                messages_report = _verify_local_messages_after_update(mobe_bin, cli_env, seeded_messages)
-                st2_res, st2_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env, timeout=15.0)
-                st2_pid = ap._extract_daemon_info(st2_payload).get("pid") if st2_res.returncode == 0 else None
-                _stop_daemon_and_confirm_dead(mobe_bin, cli_env, st2_pid)
-            else:
-                messages_report = {"ok": False, "checkedCount": len(seeded_messages), "matchedCount": 0, "reason": "daemon failed to start for post-update message check"}
-            result["messagesAfterUpdate"] = messages_report
+            messages_report: dict[str, Any] | None = None
+            if seed_ok:
+                step_box["step"] = "verify_messages_after_update"
+                s2_res, s2_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "start", "--json"], env=cli_env, timeout=180.0)
+                if s2_res.returncode == 0:
+                    messages_report = _verify_local_messages_after_update(mobe_bin, cli_env, seeded_messages)
+                    st2_res, st2_payload = wr._safe_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=cli_env, timeout=15.0)
+                    st2_pid = ap._extract_daemon_info(st2_payload).get("pid") if st2_res.returncode == 0 else None
+                    _stop_daemon_and_confirm_dead(mobe_bin, cli_env, st2_pid)
+                else:
+                    messages_report = {"ok": False, "checkedCount": len(seeded_messages), "matchedCount": 0, "startError": _cli_error_fields(s2_res, s2_payload)}
+                result["messagesAfterUpdate"] = messages_report
+                result["messages"] = "PASS" if messages_report.get("ok") is True else "FAIL"
 
             verdict = _evaluate_cross_version_result(
-                case_id=case_id,
-                with_agent=with_agent,
-                update_checks=update_checks,
-                data_report=data_report,
-                sqlite_rows_report=sqlite_rows_report,
-                messages_report=messages_report,
-                controls_report=controls_report,
-                extra_alive_after_update=extra_alive_after,
-                old_still_works=old_still_works,
+                case_id=case_id, with_agent=with_agent, update_checks=update_checks, data_report=data_report,
+                sqlite_rows_report=sqlite_rows_report, messages_report=messages_report,
+                messages_untested_code=messages_untested_code, controls_report=controls_report,
+                extra_alive_after_update=extra_alive_after, old_still_works=old_still_works,
             )
             result.update(verdict)
             wr._recheck_target(result, target)
@@ -910,12 +926,8 @@ def _run_case(case_id: str, target: ap.TargetWheel, step_box: dict[str, str]) ->
             if case_id == "manual-with-agent":
                 step_box["step"] = "second_update_leftover_check"
                 piled_up, second_report = _run_second_update_leftover_check(
-                    wheel_path=wheel_path,
-                    base_env=base_env,
-                    cli_env=cli_env,
-                    tool_dir=tool_dir,
-                    first_right_after=result["leftoversRightAfter"],
-                    first_after_followup=result["leftoversAfterFollowUp"],
+                    wheel_path=wheel_path, base_env=base_env, cli_env=cli_env, tool_dir=tool_dir,
+                    first_right_after=result["leftoversRightAfter"], first_after_followup=result["leftoversAfterFollowUp"],
                 )
                 result["leftoversPileUp"] = piled_up
                 result["secondUpdateLeftoverCheck"] = second_report
