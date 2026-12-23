@@ -151,10 +151,11 @@ describe('mobile device entry (#1487)', () => {
     await screen.findByText('worker-name');
     const recents = screen.getByRole('navigation', { name: '最近对话' });
     await waitFor(() => expect(within(recents).getAllByRole('button')).toHaveLength(3));
-    expect(recents).toHaveTextContent(person);
-    expect(recents).toHaveTextContent('agent:alice:node:gone');
+    expect(recents).toHaveTextContent('联系人');
+    expect(recents).toHaveTextContent('未知 Agent');
+    expect(recents.textContent).not.toMatch(/agent:|user:/);
 
-    fireEvent.click(within(recents).getByRole('button', { name: new RegExp(person) }));
+    fireEvent.click(within(recents).getByRole('button', { name: /^联系人/ }));
     expect(await screen.findByText('不能从手机给联系人发消息，只能查看。')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
   });

@@ -188,6 +188,24 @@ function DeviceHistoryHelp() {
   </>;
 }
 
+function PeerAddress({ address }: { readonly address: string }) {
+  const [result, setResult] = useState<string | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setResult('已复制');
+    } catch {
+      setResult('未能复制，请手动选择地址');
+    }
+  }
+  return <details className="chat-view__line">
+    <summary>高级</summary>
+    <code>{address}</code>
+    <Button size="sm" variant="ghost" onClick={() => { void copy(); }}>复制地址</Button>
+    <span role="status">{result}</span>
+  </details>;
+}
+
 export interface ChatViewProps {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
@@ -242,6 +260,7 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">{model.composer.readonlyReason ?? '当前连接不能发消息，只能查看。'}</p>
       )}
+      {model.subject?.address && <PeerAddress key={model.subject.address} address={model.subject.address} />}
       {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
       {!mainAgent?.settingUp && model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}

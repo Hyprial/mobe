@@ -21,7 +21,7 @@ import { useConversationDirectory } from './use-conversation-directory';
 import './recents.css';
 import '../main-agent/main-agent.css';
 
-type Ports = Pick<ConversationPorts, 'avatar' | 'unread'>;
+type Ports = Pick<ConversationPorts, 'avatar' | 'unread' | 'people'>;
 
 interface MobeCardProps {
   readonly connected?: boolean;
