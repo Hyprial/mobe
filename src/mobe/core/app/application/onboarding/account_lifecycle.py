@@ -339,6 +339,7 @@ class ServingOnboardingGateway:
         on_logout_accepted: Callable[[], None] | None = None,
         provisioner: Any | None = None,
         user_key: Callable[[Path, Path, str, Any], Any] | None = None,
+        scheduler: Any | None = None,
     ) -> None:
         if promotion_operation_id is not None and (
             not isinstance(promotion_operation_id, str) or not promotion_operation_id
@@ -398,6 +399,7 @@ class ServingOnboardingGateway:
             journal_reader=journal_reader,
             provisioner=provisioner,
             user_key=self._user_key,
+            scheduler=scheduler,
         )
         self._relogin_lock = threading.RLock()
         self._relogin_driver = ServingReloginDriver(
@@ -413,7 +415,6 @@ class ServingOnboardingGateway:
         self._finalizer = None
         if promotion_operation_id is not None and complete_initialize is not None:
             from .service import PromotionFinalizer
-
             self._finalizer = PromotionFinalizer(complete_initialize)
 
     # -- shared ------------------------------------------------------------
