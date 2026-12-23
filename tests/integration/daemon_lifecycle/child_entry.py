@@ -141,8 +141,8 @@ recovery._default_provisioner = (
 _run_recovery = recovery.ServingRecovery.run
 
 
-def _recorded_recovery_run(self):
-    outcome = _run_recovery(self)
+def _recorded_recovery_run(self, **options):
+    outcome = _run_recovery(self, **options)
     record(event="recovery-finished", outcome=outcome)
     return outcome
 

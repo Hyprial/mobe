@@ -60,16 +60,21 @@ def _daemon() -> Any:
 
 
 def test_start_never_installs_a_user_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOBE_SERVICE_AUTOINSTALL", "1")
     daemon = _daemon()
     calls = []
-    ready = {"ok": True, "ready": True}
-    monkeypatch.setattr(daemon, "command", lambda *args: calls.append(args) or ready)
+    ready = {"ok": True, "running": True}
+
+    def run(argv: list[str], *, env: dict[str, str], **_kwargs: Any):
+        calls.append((argv[1:], env["MOBE_SERVICE_AUTOINSTALL"]))
+        return subprocess.CompletedProcess(argv, 0, json.dumps(ready), "")
+
+    monkeypatch.setattr(runner.subprocess, "run", run)
     monkeypatch.setattr(daemon, "require_no_external_triggers", lambda: None)
     monkeypatch.setattr(daemon, "require_network_isolated", lambda: None)
-    monkeypatch.setattr(runner, "launch_result_is_ready", lambda value: value is ready)
 
-    assert daemon.start() is ready
-    assert calls == [("init", "--no-service", "--json")]
+    assert daemon.start() == ready
+    assert calls == [(["init", "--no-service", "--json"], "0")]
 
 
 def _transient_fixture(code: str, message: str) -> TransientDaemonError:

@@ -447,6 +447,7 @@ class SupplierSyncMixin:
                     code = getattr(exc, "code", "sync-failed")
                     reason = details.get("reason", code)
                     member_refusal = reason == "supplier-not-member"
+                    roster_unavailable = code == "not-a-member" and reason == "roster-unavailable"
                     budget_exhausted = reason == "deadline-expired-mid-sync"
                     retry_scheduled = (
                         attempt < len(delays)
@@ -455,7 +456,9 @@ class SupplierSyncMixin:
                         and self._supplier_allowed(supplier)
                         and time.monotonic() + delays[attempt] < deadline
                     )
-                    if budget_exhausted:
+                    if roster_unavailable:
+                        held = False
+                    elif budget_exhausted:
                         self._clear_supplier_sync_failure(
                             supplier, probe_token=probe_token
                         )

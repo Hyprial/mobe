@@ -312,6 +312,15 @@ describe('contacts', () => {
     expect(port.calls.some((call) => call.method === 'identity.users.add')).toBe(false);
   });
 
+  it('shows 正在删除 for an Agent being deleted, ahead of its online run label', async () => {
+    const deleting: AgentDirectoryRow = { ...agentRow(WRITER, 'Writer', 'online'), deleting: true };
+    const page = await openContacts(backend(), { agents: { list: async () => [deleting] } as AgentsApi });
+    const agents = group(page, 'agents');
+    expect(await within(agents).findByRole('button', { name: /^Writer\s*Agent · 正在删除$/ })).toBeTruthy();
+    expect(within(agents).getByText('Agent · 正在删除')).toBeTruthy();
+    expect(within(agents).queryByText('Agent · 运行中')).toBeNull();
+  });
+
   it('lists Agents and the viewed organisation’s members, names members by owner and offers no message to oneself', async () => {
     const page = await openContacts(backend());
     const agents = group(page, 'agents');

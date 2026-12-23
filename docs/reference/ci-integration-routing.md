@@ -76,12 +76,13 @@ into a sidecar branch can legitimately import GUI fixes already accepted on dev
 Foreign-component edits in the merge resolution, earlier branch-only commits,
 and renamed/deleted files still appear in the comparison diff that selects suites.
 
-The planner fetches dev and logs `comparisonBase`, `comparisonHead` and
-`comparisonKind`. If a historical push is checked after its head has landed,
-it walks back dev's first-parent history past merges containing that head, so
-the branch cannot become its own comparison base and hide an illegal diff.
-This search/fetch is bounded to 128 commits. Missing history or a fast-forward
-history without a provable independent boundary refuses the integration push;
+The planner logs `comparisonBase`, `comparisonHead` and `comparisonKind`.
+In GitHub Actions it fetches dev in bounded depth steps. In a local checkout it
+uses the available comparison first and fetches once without a depth limit if
+needed. A local fetch can only create or fast-forward `origin/dev`.
+If a historical push is checked after its head has landed, the planner searches up
+to 128 commits on dev's first-parent history for an independent comparison point.
+Missing history or a fast-forward history without that point refuses the integration push;
 it never emits an unverified empty plan. Ordinary dev landing and main/tag/manual
 policies are unchanged.
 

@@ -123,6 +123,7 @@ class _ReclaimBlobs:
 @dataclass(frozen=True, slots=True)
 class _ReadBlobChunk:
     request: bytes
+    require_reference: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,7 +373,8 @@ class BlobAuthority:
             elif isinstance(operation, _ReclaimBlobs):
                 value = self._execute_reclaim(operation)
             elif isinstance(operation, _ReadBlobChunk):
-                value = self._store.get_chunk(operation.request)
+                read = self._store.get_referenced_chunk if operation.require_reference else self._store.get_chunk
+                value = read(operation.request)
             elif isinstance(operation, _ReadBlobChunkAlias):
                 value = self._store.chunk(operation.request)
             elif isinstance(operation, _HandleBlobRequest):
@@ -623,6 +625,9 @@ class BlobAuthority:
 
     def get_chunk(self, request: bytes | Mapping[str, Any]) -> bytes:
         return self._call(_ReadBlobChunk(self._freeze_request(request)))
+
+    def get_referenced_chunk(self, request: bytes | Mapping[str, Any]) -> bytes | None:
+        return self._call(_ReadBlobChunk(self._freeze_request(request), require_reference=True))
 
     def chunk(self, request: bytes | Mapping[str, Any]) -> bytes:
         return self._call(_ReadBlobChunkAlias(self._freeze_request(request)))

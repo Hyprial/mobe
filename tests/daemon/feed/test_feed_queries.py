@@ -119,7 +119,7 @@ def test_acl_revocation_unpublish_edit_and_legacy_method_rejection() -> None:
     assert hidden.value.code == "BLOCK_NOT_FOUND"
 
     with pytest.raises(KeyError):
-        app._ipc_feed_request("feed.list", {"from": OWNER_ID})
+        app.dispatch_feed_request("feed.list", {"from": OWNER_ID})
 
 
 def test_can_reply_uses_send_authorization_independently_of_publish(monkeypatch):

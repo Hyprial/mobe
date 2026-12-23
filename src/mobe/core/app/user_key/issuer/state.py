@@ -22,6 +22,7 @@ from mobe.kernel import (
     ipc_errors,
     private_access_supported,
     read_private_file,
+    secure_private_directory,
     write_private_file_atomic,
 )
 
@@ -111,11 +112,11 @@ class IssuerState:
                 "bindings": {}, "revocations": None}
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return self._empty()
         try:
             raw, _ = read_private_file(self.path, max_bytes=MAX_BYTES)
             value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        except FileNotFoundError:
+            return self._empty()
         except (OSError, UnicodeError, ValueError, RuntimeError):
             raise UserKey.Error(ipc_errors.USER_KEY_QUARANTINED) from None
         if (not isinstance(value, dict)
@@ -230,3 +231,23 @@ class IssuerState:
         with self.locked():
             revoked = self._load()["revocations"]
             return revoked["jwt"] if revoked else None
+
+    def recovery_revocations(self) -> frozenset[str] | None:
+        """Read the atomic cached snapshot without creating or changing issuer files."""
+        if not self.supported():
+            return None
+        try:
+            identity = self.state_dir / "identity"
+            for path in (self.state_dir, identity, identity / "user-key-issuer", self.root.parent, self.root):
+                secure_private_directory(path, mode=None if path == self.state_dir else 0o700)
+            revoked = self._load()["revocations"]
+            if revoked is None:
+                return frozenset()
+            keys = revoked["keyIds"]
+            if len(keys) > 4096 or len(set(keys)) != len(keys) or not all(map(UserKey.valid_key_id, keys)):
+                return None
+            return frozenset(keys)
+        except FileNotFoundError:
+            return frozenset()
+        except (OSError, RuntimeError, ValueError, UserKey.Error):
+            return None

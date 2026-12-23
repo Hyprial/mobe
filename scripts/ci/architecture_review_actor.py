@@ -48,6 +48,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import subprocess
 from collections.abc import Callable
@@ -199,13 +200,22 @@ class Objects:
         for sha in shas:
             if not ledger_rules.SHA.fullmatch(sha or "") or set(sha) == {"0"}:
                 raise ValueError(f"not a full commit SHA: {sha!r}")
-        fetched = self.git("fetch", "--no-tags", "--depth=1", self.remote, *shas)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            options = ("--depth=1",)
+        else:
+            if all(self.has_commit(sha) for sha in shas):
+                return
+            options = ("--refmap=", "--no-prune", "--no-recurse-submodules")
+        fetched = self.git("fetch", "--no-tags", *options, self.remote, *shas)
         if fetched.returncode != 0:
             raise ValueError(f"git fetch of {', '.join(shas)} failed: {fetched.stderr.decode()[-200:]}")
         for sha in shas:
-            found = self.git("rev-parse", "--verify", "--end-of-options", f"{sha}^{{commit}}")
-            if found.returncode != 0 or found.stdout.decode().strip() != sha:
+            if not self.has_commit(sha):
                 raise ValueError(f"fetched commit does not match {sha}")
+
+    def has_commit(self, sha: str) -> bool:
+        found = self.git("rev-parse", "--verify", "--end-of-options", f"{sha}^{{commit}}")
+        return found.returncode == 0 and found.stdout.decode().strip() == sha
 
     def sources(self, sha: str) -> dict[str, str]:
         listed = self.git("ls-tree", "-r", "-z", "--name-only", sha, "--", "src/mobe")

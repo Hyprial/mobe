@@ -4,8 +4,9 @@ from mobe.core.edge.api.ipc.subscription import METHOD as _STREAM_METHOD
 from .ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
 from .ports import (
     AdapterPort, AdapterRemoval, AgentDirectory, AgentPort, ConversationsPort,
-    DaemonPort, DaemonProxyPort, DaemonProxyService, DaemonServiceReadinessPort, IdentityPort,
-    MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort, RoutinePort, WorkflowPort,
+    DaemonPort, DaemonProxyPort, DaemonProxyService, DaemonServiceReadinessPort, FeedPort,
+    IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort, RoutinePort,
+    ServiceConnectPort, WorkflowPort,
 )
 from .request_catalog.onboarding import (
     admitted_onboarding_context,
@@ -26,6 +27,7 @@ __all__ = [
     "DaemonProxyPort",
     "DaemonProxyService",
     "DaemonServiceReadinessPort",
+    "FeedPort",
     "IdentityPort",
     "MaintenancePort",
     "MessagePort",
@@ -34,6 +36,7 @@ __all__ = [
     "OrgPort",
     "RoutinePort",
     "SUBSCRIPTION_METHOD",
+    "ServiceConnectPort",
     "WorkflowPort",
     "admitted_onboarding_context",
     "catalog_readiness",

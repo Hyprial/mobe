@@ -396,7 +396,7 @@ class _ServiceConnectOpsMixin:
             invalid_devices=invalid_device_diagnostics(self),
         )
 
-    def _handle_service_connect(
+    def dispatch_service_connect(
         self, method: str, params: dict[str, object]
     ) -> dict[str, object]:
         manager = self._service_manager

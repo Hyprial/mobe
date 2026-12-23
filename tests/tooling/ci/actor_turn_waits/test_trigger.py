@@ -190,13 +190,37 @@ def remote(tmp_path):
     return origin, checkout, git(origin, "rev-parse", "HEAD")
 
 
-def test_objects_fetch_exact_commits_and_read_their_trees(remote):
-    origin, checkout, sha = remote
-    objects = actor.Objects(checkout, str(origin))
+@pytest.mark.parametrize("mode", ["ci", "missing", "local"])
+def test_objects_fetch_exact_commits_and_read_their_trees(remote, monkeypatch, mode):
+    origin, _, base = remote
+    checkout = origin.parent / "full-clone"
     git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-    objects.fetch([sha])
+    git(origin, "commit", "--allow-empty", "-qm", "dev history")
+    git(origin, "clone", origin.as_uri(), str(checkout))
+    count = int(git(checkout, "rev-list", "--count", "origin/dev"))
+    sha = git(checkout, "rev-parse", "HEAD")
+    if mode == "missing":
+        git(origin, "commit", "--allow-empty", "-qm", "new head")
+        sha = git(origin, "rev-parse", "HEAD")
+        with pytest.raises(subprocess.CalledProcessError):
+            git(checkout, "cat-file", "-e", sha)
+    url = origin.as_uri() if mode != "local" else (origin.parent / "unreachable").as_uri()
+    objects = actor.Objects(checkout, url)
+    trace = origin.parent / "trace"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if mode == "ci" else "false")
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    objects.fetch([base, sha])
+    if mode != "ci":
+        assert not (checkout / ".git/shallow").exists()
+        assert int(git(checkout, "rev-list", "--count", "origin/dev")) >= count
     assert objects.sources(sha) == tree.SOURCES
     assert objects.ledger(sha) is None
+    fetches = [line.split("built-in: git fetch ", 1)[1].split() for line in trace.read_text().splitlines()
+               if "built-in: git fetch " in line]
+    if mode == "ci":
+        assert fetches == [["--no-tags", "--depth=1", url, base, sha]]
+    else:
+        assert len(fetches) == (0 if mode == "local" else 1)
 
 
 @pytest.mark.parametrize("sha", ["e" * 40, "0" * 40, "abc"])

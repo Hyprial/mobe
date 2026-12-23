@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from enum import Enum, auto
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -122,6 +123,7 @@ def issue_ref(url):
 
 
 def state_value(state, reason):
+    state, reason = (state or "").upper(), (reason or "").upper()
     if state == "OPEN":
         return "已重新打开" if reason == "REOPENED" else "打开"
     if state == "CLOSED":
@@ -611,7 +613,7 @@ def verify_board(api, expected):
     print("Board verified:", len(actual))
 
 
-def read_states(api, records, changes):
+def read_states(api, records, changes, *, expected=None):
     """Only project items whose issue URL agrees with Feishu may update this column."""
     grouped = {}
     for rid, original in records:
@@ -630,7 +632,7 @@ def read_states(api, records, changes):
     for pos in range(0, len(grouped), 70):
         ids = list(grouped)[pos : pos + 70]
         result = api.gql(
-            "query($ids:[ID!]!){nodes(ids:$ids){... on ProjectV2Item{id project{id} content{... on Issue{url state stateReason}}}}}",
+            "query($ids:[ID!]!){nodes(ids:$ids){... on ProjectV2Item{id project{id} content{... on Issue{url state stateReason updatedAt}}}}}",
             ids=ids,
         )
         targets = {
@@ -647,8 +649,11 @@ def read_states(api, records, changes):
             for rid, link, current in grouped[item]:
                 if issue.get("url") != link:
                     skipped += 1
-                elif current != value:
-                    updates[rid] = {GH_STATE: value}
+                else:
+                    if expected is not None:
+                        expected[rid] = (value, link, issue.get("updatedAt"))
+                    if current != value:
+                        updates[rid] = {GH_STATE: value}
     print(
         "GitHub states: items",
         len(grouped),
@@ -707,7 +712,7 @@ def issue_record(issue, item, comments, latest=None):
         NUM: issue["id"],
         ITEM: item,
         STATUS: ["已加入看板"],
-        GH_STATE: state_value(issue.get("state"), issue.get("stateReason")),
+        GH_STATE: state_value(issue.get("state"), issue.get("state_reason", issue.get("stateReason"))),
     }
     category = label_pick(issue, LABEL_MAP)
     if category:
@@ -761,6 +766,7 @@ def create_missing(api, todo, board, comments, check, *, seeds=None):
         verify_board(api, dict(list(items.items())[start : start + 100]))
     api.field_names = original_fields
     print("Created records:", len(created))
+    return created
 
 
 def title_updates(records, issues, changes):
@@ -952,6 +958,7 @@ def main(api=None, *, check=None, phase3=False):
         from .phase3_cloud import PhaseCloud
         seeds = legacy_preflight(PhaseCloud(api), plan, check=check)
     changes = route(api, records, plan, check)
+    read_started_at = datetime.now(timezone.utc)
     issues = api.mobe_issues()
     board = api.board_items()
     if not getattr(api, "issues_truncated", False):
@@ -966,17 +973,17 @@ def main(api=None, *, check=None, phase3=False):
         "planned:",
         " ".join(str(one["number"]) for one in todo),
     )
-    create_missing(api, todo, board, comments, check, seeds=seeds)
+    created = create_missing(api, todo, board, comments, check, seeds=seeds) or []
     changes.update(title_updates(records, issues, changes))
-    states = read_states(api, records, changes)
-    for rid, fields in states.items():
+    versions = {one["html_url"]: one.get("updated_at") for one in todo}
+    expected_states = {rid: (fields[GH_STATE], fields[URL], versions[fields[URL]]) for rid, fields in created}
+    for rid, fields in read_states(api, records, changes, expected=expected_states).items():
         changes.setdefault(rid, {}).update(fields)
     comment_updates(api, records, issues, comments, check, changes)
     assert_no_pm_fields(changes)
     if check:
         print("Planned row updates:", len(changes))
-    if check or not changes:
-        return
+        return issues, expected_states, read_started_at
     before = dict(records)
     for start in range(0, len(changes), 100):
         batch = dict(list(changes.items())[start : start + 100])
@@ -990,3 +997,4 @@ def main(api=None, *, check=None, phase3=False):
         }
         if verify_board_items:
             verify_board(api, verify_board_items)
+    return issues, expected_states, read_started_at
