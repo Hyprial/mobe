@@ -61,14 +61,14 @@ def _top_state_label(row: JsonObject, now_ms: int) -> str:
     state = str(row.get("state"))
     detail = row.get("stateDetail")
     detail = detail if isinstance(detail, dict) else {}
+    error = row.get("error")
+    reason = " ".join(error.split())[:80] if isinstance(error, str) else ""
     if state == "stopped":
-        error = row.get("error")
-        reason = " ".join(error.split())[:80] if isinstance(error, str) else ""
         return f"\u00d7 stopped: {reason}" if reason else "\u00d7 stopped"
     if state == "online":
         return "online (proc n/a)"
     if state == "offline":
-        return "offline (proc n/a)"
+        return f"offline (proc n/a): {reason}" if reason else "offline (proc n/a)"
     if state == "stuck":
         return f"\u26a0 STUCK {_format_top_age(detail.get('openMs'))}"
     if state == "spin":

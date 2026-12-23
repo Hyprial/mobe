@@ -7,6 +7,8 @@
  *   control. A view model never carries a pretend success.
  * - Harness runtime words come from the snapshot phase: missing → 未创建, starting → 启动中, ready / in-turn → 就绪,
  *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error. A missing snapshot can show 在线 only with a matching published target.
+ *   A failed member that waits for the claude-agent-sdk download reads 启动中, one that still runs with its old settings
+ *   在线, both with the daemon's sentence (#2237).
  * - The entry picker appears only with two or more harness members; the flow empty hint names the adapter default
  *   route only when an adapter member exists.
  * - Adapter candidates are the free adapters plus the one this member already holds; occupied rows name the agent that
@@ -35,6 +37,7 @@ import {
 } from './cell-draft';
 import type { ProviderAccountsApi } from '../../../model';
 import type { AgentDirectoryRow } from '../api';
+import { memberWhileWaiting } from '../api/dependency-note';
 import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 import type { ModelEdits } from './model/publication';
@@ -478,7 +481,8 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     .map((member): HarnessMemberRow => {
       const live = snapshotMember(snapshot, member.ref);
       const phase = runtimeOf(live?.phase);
-      const runtime = phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase;
+      const waiting = phase === 'failed' ? memberWhileWaiting(live?.lastError) : null;
+      const runtime = waiting ?? (phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase);
       const selection = source.modelEdits?.[member.ref];
       const kind = selection?.harness ?? stringField(member.data, 'kind');
       const isDefault = member.ref === selfRef || (source.mode.kind === 'create' && harnessRefs(draft)[0] === member.ref);
@@ -491,7 +495,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isDefault,
         isEntry: member.ref === entry,
         runtime,
-        lastError: runtime === 'failed' ? live?.lastError ?? null : null,
+        lastError: phase === 'failed' ? live?.lastError ?? null : null,
       };
     });
   const adapters = draft.members

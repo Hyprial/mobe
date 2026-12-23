@@ -64,6 +64,7 @@
 
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
+import { dependencyNote } from './dependency-note';
 import type { AgentDirectoryRow } from './index';
 
 export interface AgentStartOptions {
@@ -531,6 +532,13 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** The general sentence for a start that failed; the daemon's own words are not shown. */
+export function startFailureText(...details: readonly unknown[]): string {
+  return details.some((value) => typeof value === 'string' && value.includes('configured Pi model'))
+    ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
+    : '启动失败：运行程序未就绪，请检查配置后重新启动。';
+}
+
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
@@ -544,10 +552,9 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
   }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
-    const modelUnavailable = [error.message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'));
-    return { tone: 'error', text: modelUnavailable
-      ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-      : '启动失败：运行程序未就绪，请检查配置后重新启动。', dispatch: error.dispatch, runningBinding: null };
+    const note = dependencyNote(error.message) ?? dependencyNote(detail);
+    return { tone: 'error', text: note ? `${note}。` : startFailureText(error.message, detail),
+      dispatch: error.dispatch, runningBinding: null };
   }
   const specific =
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??

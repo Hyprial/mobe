@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import contextlib
+import re
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from collections import defaultdict
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING
 from mobe.core.runtime.agent.desired_state  import (
     DesiredState,
 )
+from mobe.core.runtime.agent import stored_start_failure
 from mobe.kernel import HarnessLaunchSpec, ipc_errors
 if TYPE_CHECKING:
     pass
@@ -56,10 +58,24 @@ class _WorkerStatusSnapshot:
         self.start_models = StartupModels(desired) if self.start_failures and desired is not None else None
 
 
-def _sdk_download_message(error: str) -> str:
-    """Say what the last start waited for, without the download's own output."""
+_INTERRUPTED_DOWNLOAD = "上次启动时依赖 claude-agent-sdk "
+_REASON_CATEGORY = re.compile("[\u4e00-\u9fff]{2,12}")
 
-    state = error.partition("：")[0]
+
+def _names_sdk_download(error: str) -> bool:
+    return any(f"{step}依赖 claude-agent-sdk " in error for step in ("检查", "下载"))
+
+
+def _sdk_download_message(error: str) -> str:
+    """Say what the last start waited for, without the download's own output.
+
+    Of a final failure the category is kept.  It is Chinese words only, so no
+    address, path or credential passes with it.
+    """
+
+    if error.startswith(_INTERRUPTED_DOWNLOAD):
+        return error
+    state, _, reason = error.partition("：")
     failed = "失败" in state
     step = "检查" if "正在检查" in state else "下载"
     if "再次启动" in state:
@@ -70,8 +86,41 @@ def _sdk_download_message(error: str) -> str:
         )
     if not failed:
         return f"正在{step}依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
+    if "手动启动" in state and _REASON_CATEGORY.fullmatch(reason):
+        return f"下载依赖 claude-agent-sdk 失败，请手动启动：{reason}"
     outcome = "不会再自动重试，请手动启动" if "手动启动" in state else "会自动重试"
     return f"下载依赖 claude-agent-sdk 失败，{outcome}；原因见 mobe agent top"
+
+
+def _download_start_failure(
+    snapshot: _WorkerStatusSnapshot, agent: object
+) -> tuple[str, str, int] | None:
+    """Operation id, text and time for an Agent stored as ``failed`` for its download (#2237).
+
+    It is stored before the download begins, so while its harness still waits
+    the text is the one of the running download.  The id changes with every
+    new failure, as that of a lifecycle operation does.
+    """
+
+    if snapshot.desired is None:
+        return None
+    rows = {row.get("id"): row for row in snapshot.statuses if isinstance(row, dict)}
+    for spec in snapshot.desired.harnesses:
+        if spec.name != agent.actor:
+            continue
+        failure = stored_start_failure(snapshot.desired, spec)
+        if failure is None:
+            continue
+        harness_id = f"{spec.harness}:{spec.member or spec.name}"
+        message, at_ms = failure
+        row = rows.get(harness_id, {})
+        if row.get("running"):
+            return None
+        error = row.get("error")
+        if row.get("state") != "failed" and isinstance(error, str) and _names_sdk_download(error):
+            message = error
+        return f"restore:{harness_id}:{at_ms}", _sdk_download_message(message), at_ms
+    return None
 
 
 class _WorkerSnapshotMixin:
@@ -116,6 +165,11 @@ class _WorkerSnapshotMixin:
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}
+        download = _download_start_failure(snapshot, agent)
+        if download is not None:
+            operation_id, message, failed_at = download
+            return {"startupFailure": {"operationId": operation_id,
+                    "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
         row = getattr(snapshot, "start_failures", {}).get(agent.uri)
         if row is None:
             return {}
@@ -135,7 +189,7 @@ class _WorkerSnapshotMixin:
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
-        elif any(f"{step}依赖 claude-agent-sdk " in error for step in ("检查", "下载")):
+        elif _names_sdk_download(error):
             message = _sdk_download_message(error)
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}

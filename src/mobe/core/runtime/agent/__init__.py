@@ -7,15 +7,22 @@ if TYPE_CHECKING:
         HarnessMemberOwnerConflict as HarnessMemberOwnerConflict,
         StoppedHarnessSuperseded as StoppedHarnessSuperseded,
         check_harness_member_owner as check_harness_member_owner,
+        stored_start_failure as stored_start_failure,
     )
 
 _EXPORTS = {
     "HarnessMemberOwnerConflict": ("mobe.core.runtime.agent.desired_state.documents", "HarnessMemberOwnerConflict"),
     "StoppedHarnessSuperseded": ("mobe.core.runtime.agent.desired_state.documents", "StoppedHarnessSuperseded"),
     "check_harness_member_owner": ("mobe.core.runtime.agent.desired_state.documents", "check_harness_member_owner"),
+    "stored_start_failure": ("mobe.core.runtime.agent.desired_state.documents", "stored_start_failure"),
 }
 
-__all__ = ["HarnessMemberOwnerConflict", "StoppedHarnessSuperseded", "check_harness_member_owner"]
+__all__ = [
+    "HarnessMemberOwnerConflict",
+    "StoppedHarnessSuperseded",
+    "check_harness_member_owner",
+    "stored_start_failure",
+]
 
 
 def __getattr__(name: str):

@@ -37,6 +37,18 @@ _NAME = "claude-agent-sdk 1.2.3"
             "下载依赖 claude-agent-sdk 失败，不会再自动重试，请手动启动；原因见 mobe agent top",
         ),
         (
+            f"下载依赖 {_NAME} 失败，请手动启动：磁盘空间不足",
+            "下载依赖 claude-agent-sdk 失败，请手动启动：磁盘空间不足",
+        ),
+        (
+            f"下载依赖 {_NAME} 失败，请手动启动：见 https://user:secret@proxy.example",
+            "下载依赖 claude-agent-sdk 失败，不会再自动重试，请手动启动；原因见 mobe agent top",
+        ),
+        (
+            "上次启动时依赖 claude-agent-sdk 没有下载完，请手动启动",
+            "上次启动时依赖 claude-agent-sdk 没有下载完，请手动启动",
+        ),
+        (
             f"下载依赖 {_NAME} 失败，请处理后再次启动：secret=do-not-display",
             "下载依赖 claude-agent-sdk 失败，请稍后再次启动",
         ),

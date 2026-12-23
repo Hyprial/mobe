@@ -74,6 +74,20 @@ describe('edit controller against the Contract Mock', () => {
     await waitFor(() => expect(result.current.model.members.harness.map(m => m.runtime)).toEqual(['online', 'uncreated']));
   });
 
+  it.each([
+    ['waits for the download', { runtime: 'unknown', starting: true, runtimeDetail: '正在下载依赖 claude-agent-sdk，完成后自动启动' }, undefined,
+      '正在下载依赖 claude-agent-sdk，完成后自动启动'],
+    ['was given up', { runtime: 'offline' }, '下载依赖 claude-agent-sdk 失败，请手动启动：网络错误', '下载依赖 claude-agent-sdk 失败，请手动启动：网络错误'],
+    ['failed otherwise', { runtime: 'offline' }, '启动失败：运行程序未就绪，请检查配置后重新启动。', '已停止'],
+  ] as const)('names the state of an Agent that %s (#2237)', async (_, runState, message, line) => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const [agent] = await edit.list!();
+    const row = { ...agent!, actor: 'desk', agentId: 'a.lead', runState,
+      ...(message ? { startupFailure: { operationId: 'op', message } } : {}) };
+    const { result } = harness({ ports: { cellGet: async () => got(cellAt(1)), list: async () => [row] } });
+    await waitFor(() => expect(result.current.model.run.runState).toBe(line));
+  });
+
   it('keeps the existing harness as entry when adding another harness to a cell without cell.entry', async () => {
     const cell = cellAt(4);
     const { result, drafts } = harness({

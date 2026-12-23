@@ -525,7 +525,8 @@ def test_agent_waiting_for_its_sdk_after_a_restart_comes_up_by_itself(
     [top] = booted.handle("top.snapshot", {})["actors"]
     assert _top_state_label(top, 0) == f"× stopped: {_PENDING}"
     [listed] = booted.handle("agent.list", {})["agents"]
-    assert "startupFailure" not in listed
+    assert listed["runState"]["state"] == "starting"
+    assert "正在下载依赖" in listed["startupFailure"]["message"]
     assert [item.status for item in _durable_rows(booted)] == ["failed"]
     assert relauncher.launches == []
 

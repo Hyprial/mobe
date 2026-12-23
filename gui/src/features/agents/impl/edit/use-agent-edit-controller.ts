@@ -19,6 +19,7 @@ import type {
 import type { AgentEditTab, GuiRoute } from '../../../../state/routes';
 import { directoryRow, useOnlineMembers, type ReadTargets } from '../launch/online-entry';
 import { UNKNOWN_AGENT_HOST, type AgentDirectoryRow } from '../api';
+import { startNoteOf } from '../api/dependency-note';
 import {
   CELL_GET_DECLARED_ERROR_TEXT,
   CREATE_DECLARED_ERROR_TEXT,
@@ -293,8 +294,7 @@ function revisionConflict(error: AgentRequestError): number | null {
 function runStateOf(row: AgentDirectoryRow | null): string | null {
   if (row === null) return null;
   if (row.runState.runtime === 'online') return row.host && row.host !== UNKNOWN_AGENT_HOST ? `运行中 · ${row.host}` : '运行中';
-  if (row.runState.runtime === 'offline') return '已停止';
-  return null;
+  return startNoteOf(row) ?? (row.runState.runtime === 'offline' ? '已停止' : null);
 }
 
 function adapterOf(draft: CellDraft, ref: string): string | null {

@@ -41,6 +41,7 @@ def build_actor_status_snapshot(
     status_for_actor: Callable[[str, frozenset[str]], str],
     run_states: Mapping[str, JsonObject] | None = None,
     registered_names: Mapping[str, str] | None = None,
+    start_failures: Mapping[str, str] | None = None,
 ) -> list[JsonObject]:
     """Build the canonical, deduplicated actor table for one daemon instant.
 
@@ -52,6 +53,10 @@ def build_actor_status_snapshot(
     record stores.  A record minted under its ``a.`` id has no name in its
     URI, so this map is what lets a connector or bare session name join the
     registry row; without it the name is read from the URI's last segment.
+
+    ``start_failures`` maps an agent's URI to the stored reason why it did not
+    start.  It is the ``error`` of an actor that is offline and has no
+    connector to report one, as after a daemon restart (#2237).
     """
 
     rows: dict[str, JsonObject] = {}
@@ -131,6 +136,8 @@ def build_actor_status_snapshot(
             if row["processState"] == PROCESS_STOPPED
             else status
         )
+        if start_failures and status == "offline" and actor in start_failures:
+            row.setdefault("error", start_failures[actor])
         row["sources"] = [
             source for source in _SOURCE_ORDER if source in sources[actor]
         ]

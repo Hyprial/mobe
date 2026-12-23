@@ -44,6 +44,7 @@
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
+import { dependencyNote, startsByItself } from './dependency-note';
 import type {
   AgentCellGetResult,
   AgentCellUpdateParams,
@@ -57,6 +58,7 @@ import type { MethodAccess } from '../../../../client';
 export { AGENTS_CLIENT_METHODS, type AgentsClient } from './client';
 import {
   AgentRequestError,
+  startFailureText,
   toAgentRequestError,
   type AgentCreateInput,
   type AgentCreateOutcome,
@@ -415,6 +417,23 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
 
 export const UNKNOWN_AGENT_HOST = '未提供';
 
+/** A download the Agent waits for is a start in progress; every other failure keeps its operation id. */
+function startFactsOf(
+  failure: unknown,
+  runState: AgentRunStateFacts,
+): Pick<AgentDirectoryRow, 'runState' | 'startupFailure'> {
+  const { operationId, message } = (failure && typeof failure === 'object' ? failure : {}) as {
+    operationId?: unknown;
+    message?: unknown;
+  };
+  if (typeof operationId !== 'string') return { runState };
+  const note = dependencyNote(message);
+  if (note !== null && startsByItself(note)) {
+    return { runState: runState.runtime === 'online' ? runState : { runtime: 'unknown', runtimeDetail: note, starting: true } };
+  }
+  return { runState, startupFailure: { operationId, message: note ?? startFailureText(message) } };
+}
+
 function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   const row = raw as Record<string, unknown>;
   const actor = asString(row.actor, '');
@@ -443,15 +462,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     main: row.main === true,
     capabilities: [],
     ...(row.status === 'deleting' ? { deleting: true as const } : {}),
-    runState: runStateFactsOf(row.runState),
-    ...(row.startupFailure && typeof row.startupFailure === 'object'
-      && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
-      ? { startupFailure: {
-        operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
-          ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-          : '启动失败：运行程序未就绪，请检查配置后重新启动。',
-      } } : {}),
+    ...startFactsOf(row.startupFailure, runStateFactsOf(row.runState)),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),
     createdAtMs: activityHintNumber(row.activityHints, 'createdAtMs'),

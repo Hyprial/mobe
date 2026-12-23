@@ -602,12 +602,18 @@ class HarnessProjection:
         Handles stay within their owner adapter. Only immutable values and the
         captured binding fence leave it. A concurrent generation change makes
         the returned row unavailable rather than assigning old facts to it.
+        A harness that comes up by itself once its download is there is starting.
         """
         from dataclasses import replace
         from mobe.core.domain.cells.observability.model import RunFacts
 
         with self._lock:
             processes, fences, epochs = dict(self._processes), dict(self._observation_fences), dict(self._run_epochs)
+            waiting = {
+                row.harness_id for row in self._rows
+                if (row.awaits_dependency or row.download_marked)
+                and not row.running and row.state != "failed"
+            }
         rows = {}
         for key, fence in fences.items():
             process = processes.get(key)
@@ -618,6 +624,8 @@ class HarnessProjection:
                 facts = RunFacts()
             if not isinstance(facts, RunFacts):
                 facts = RunFacts()
+            if key in waiting:
+                facts = RunFacts(known=True, running=True, operation="starting")
             with self._lock:
                 if self._run_epochs.get(key) != epochs[key] or self._processes.get(key) is not process:
                     facts = RunFacts(conflict=True)

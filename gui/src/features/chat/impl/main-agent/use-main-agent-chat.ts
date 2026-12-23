@@ -66,7 +66,7 @@ function guidanceOf(agent: MainAgent, navigate?: (route: GuiRoute) => void, open
   };
   if (!agent.stopped && agent.setup === 'start') return {
     title: harnessPrompt(agent.name).title,
-    description: '已选择 AI 程序，启动成功后可以提问。',
+    description: agent.startNote ? `${agent.startNote}。` : '已选择 AI 程序，启动成功后可以提问。',
     label: openPanel ? '查看启动状态，打开对象面板' : '等待主 Agent 启动',
     onOpen: openPanel,
   };
@@ -74,7 +74,8 @@ function guidanceOf(agent: MainAgent, navigate?: (route: GuiRoute) => void, open
   const reason = agent.stopped === 'failed' ? '上次启动失败' : '主 Agent 已停止';
   return {
     title: harnessPrompt(agent.name).title,
-    description: openPanel ? '在对象面板中启用主 Agent，启动后再提问。' : '主 Agent 启动后才能回答问题。',
+    description: agent.startNote ? `${agent.startNote}。`
+      : openPanel ? '在对象面板中启用主 Agent，启动后再提问。' : '主 Agent 启动后才能回答问题。',
     label: openPanel ? `${reason}，打开对象面板` : reason,
     onOpen: openPanel,
   };

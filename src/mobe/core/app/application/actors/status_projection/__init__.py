@@ -1,5 +1,15 @@
 """Shared canonical actor rows for top and targets; no new liveness authority."""
 from mobe.core.app.status import build_actor_status_snapshot
+from mobe.core.runtime.agent import stored_start_failure
+
+
+def _start_failures(desired, registered):
+    reasons = {}
+    for spec in desired.harnesses:
+        failure = stored_start_failure(desired, spec)
+        if failure is not None:
+            reasons.setdefault(spec.name, failure[0])
+    return {agent.uri: reasons[agent.actor] for agent in registered if agent.actor in reasons}
 
 
 def actor_status_snapshot(app):
@@ -28,5 +38,5 @@ def actor_status_snapshot(app):
         registered_actors=(agent.uri for agent in registered),
         registered_names={agent.actor: agent.uri for agent in registered},
         presence_actors=app._presence.online_actors(), status_for_actor=status_for_actor,
-        run_states=run_states,
+        run_states=run_states, start_failures=_start_failures(desired, registered),
     )

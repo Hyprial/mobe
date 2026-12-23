@@ -4,7 +4,8 @@
  *   cell, the library page and the dialog states into `AgentPanelSource`, and `buildAgentPanelViewModel` turns that into
  *   rows and labels.
  * - `agent.list` is this daemon's own registry, so a running row reads 「运行中 · 本机」; a stopped one 「已停止」; a row
- *   whose run state the daemon does not report reads 「状态未知」.
+ *   whose run state the daemon does not report reads 「状态未知」. While it waits for the claude-agent-sdk download, or
+ *   after that download failed, the line is the daemon's sentence (#2237).
  * - While a start or stop is in flight the switch shows the requested state and is disabled; when it settles the switch
  *   follows the reread row, so a failure bounces it back.
  * - Rows: 成员 counts the cell's harness and adapter members; 工作目录 is the row's `cwd`, read-only (decision #12);
@@ -31,6 +32,7 @@ import type { AvatarActivity, AvatarSubject, MobeLook } from '../../../../compon
 import { AGENT_STATUS_LABELS } from '../../../../state/agent-selectors';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
 import type { AgentDirectoryRow } from '../api';
+import { startNoteOf } from '../api/dependency-note';
 import { ADAPTER_ROLE, HARNESS_ROLE, draftFromCell } from '../edit/cell-draft';
 import { harnessChoiceHint, launchBlocker } from '../launch/prepare';
 import type { LibraryItem } from './library-api';
@@ -177,8 +179,10 @@ function runningOf(row: AgentDirectoryRow | null): boolean | null {
   return null;
 }
 
-function statusLineOf(running: boolean | null): string {
+function statusLineOf(running: boolean | null, row: AgentDirectoryRow | null): string {
   if (running === true) return '运行中 · 本机';
+  const note = row ? startNoteOf(row) : null;
+  if (note) return note;
   if (running === false) return '已停止';
   return '状态未知';
 }
@@ -223,7 +227,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
     statusLine: deleting ? AGENT_STATUS_LABELS.deleting
-      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
+      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running, source.row),
     tab,
     tabs,
     enabled: enabledOf(source, running, title),
