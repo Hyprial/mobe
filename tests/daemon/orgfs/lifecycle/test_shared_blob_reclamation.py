@@ -421,16 +421,18 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
     digest = local.fs.write_bytes(space, "local.bin", PAYLOAD).blob_hash
     path = runtime.blobs._path(digest)
     ledger = runtime.blobs._store.refs_path
-    unlink = Path.unlink
+    unlink, interruptions = Path.unlink, []
     sync_directory = blob_module.fsync_directory
 
     def interrupted_unlink(item, *args, **kwargs):
         if item == path:
+            interruptions.append(stop)
             raise OSError("stopped before unlink")
         return unlink(item, *args, **kwargs)
 
     def interrupted_fsync(directory, **kwargs):
         if directory == path.parent:
+            interruptions.append(stop)
             raise OSError("stopped after unlink")
         return sync_directory(directory, **kwargs)
 
@@ -453,12 +455,13 @@ def test_reclaim_recovers_after_interruption(peers, monkeypatch, stop):
             else:
                 patch.setattr(blob_module, "fsync_directory", interrupted_fsync)
             assert runtime.purge_space(space)["purged"]
+            reclaim_until(runtime, lambda: bool(interruptions))
             assert not runtime._intent_path(space).exists()
             assert not runtime.blobs.references(space, digest)
             assert pending_reclaims(runtime.blobs) == (digest,)
         assert path.exists() is (stop != "directory-fsync")
     resumed = local.reopen()
-    assert not path.exists()
+    reclaim_until(resumed, lambda: not path.exists())
     assert pending_reclaims(resumed.blobs) == ()
     assert not resumed._intent_path(space).exists()
 
