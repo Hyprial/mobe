@@ -131,6 +131,7 @@ def _decode_tailnet(raw: Mapping[str, Any]) -> TailnetRow:
         ),
         code=code if isinstance(code, str) else None,
         members=members,
+        members_available=raw_members is not None,
         authority_device_ids=tuple(sorted(pins)),
         replica_peer=_decode_member(raw["replicaPeer"]) if isinstance(raw.get("replicaPeer"), Mapping) else None,
     )

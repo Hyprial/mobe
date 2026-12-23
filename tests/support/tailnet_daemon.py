@@ -98,6 +98,7 @@ def membership_services():
             own_address=lambda: row["address"],
             logger=service._log,
         )
+        service._removals = app._removal_journal(Path(app.mobe_home), service._tailnet)
         return service
 
     with patch.object(ipc, "_build_service", build), registry_claim_fixture():

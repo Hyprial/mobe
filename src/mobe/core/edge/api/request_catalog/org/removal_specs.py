@@ -382,7 +382,7 @@ ORG_REMOVE_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_REMOVE_PARAMS,
     result_schema=_REMOVE_RESULT,
-    errors=_REMOVAL_ERRORS,
+    errors=(*_REMOVAL_ERRORS, _error("INVALID_STATUS", description="the membership status is incomplete or malformed")),
     mode="unary",
     mutates=True,
     retry="never",

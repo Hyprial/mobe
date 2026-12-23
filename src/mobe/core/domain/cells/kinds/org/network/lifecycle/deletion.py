@@ -522,7 +522,7 @@ def execute_confirmed_deletion(
         if operation.get("inheritedTailnet") is not None:
             clear_sub_org_removals(service._home, org)
         elif getattr(service, "_tailnet", None) is not None:
-            service._tailnet_port().forget_removals(
+            service._removal_log().forget_removals(
                 service._bind_scope(Scope(local_scope_id=space_id))
             )
         record_path = deleted_org_record_path(service._home, org)

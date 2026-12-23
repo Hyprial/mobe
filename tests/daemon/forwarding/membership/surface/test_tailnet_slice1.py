@@ -520,6 +520,7 @@ def test_normal_org_create_repair_and_network_bounded_probe_via_tailnet_port(
             network_isolated=False,
             _forwarding_supervisor=sidecar,
             _attach_org_peers=OrgNetworkApp._attach_org_peers,
+            _removal_journal=OrgNetworkApp._removal_journal,
             _tailnet_service=tailnet,
             _require_orgfs_runtime=lambda: runtime,
             _start_forwarding_supervisor=lambda: None,

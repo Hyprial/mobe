@@ -25,7 +25,7 @@ import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.services.forwarding.supervisor import ForwardingSidecarSupervisor
-from mobe.core.edge.services.tailnet import TailnetService
+from mobe.core.edge.services.tailnet import RemovalJournal, TailnetService
 from mobe.core.runtime.ports import (
     ConfirmedDevices,
     Op,
@@ -85,15 +85,16 @@ def test_runtime_ports_exports_revoke_contracts() -> None:
         assert hasattr(ports, name)
         assert name in ports.__all__
     assert TailnetRevokePort in TailnetPort.__mro__
+    assert hasattr(TailnetService, "revoke_devices")
+    assert hasattr(ports, "RemovalJournalPort")
     for method in (
-        "revoke_devices",
         "prepare_revoke",
         "commit_revoke",
         "mark_revoke_projected",
         "pending_self_leaves",
         "forget_removals",
     ):
-        assert hasattr(TailnetService, method)
+        assert hasattr(RemovalJournal, method) and hasattr(ports.RemovalJournalPort, method)
 
     confirmed = ConfirmedDevices(
         device_ids=("b1",),
@@ -140,7 +141,8 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     target = service.bind(Scope(local_scope_id="space-root"))
     seat = {"space-root": {"user:bob": "t1"}, "space-root-acl": {"user:bob": "t1"}}
 
-    preview = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob", selected_device_ids=("b1",)),
         confirmed=False,
@@ -160,7 +162,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     assert preview.pending_projection is False
     assert revokes == []
 
-    prepared = service.prepare_revoke(
+    prepared = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -175,7 +177,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     assert prepared.needs_upper_write is False
     assert revokes == []
 
-    committed = service.commit_revoke(
+    committed = log.commit_revoke(
         target,
         prepared,
         upper_receipt="preserved",
@@ -192,7 +194,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     assert revokes[0]["deviceIds"] == ["b1"]
     assert revokes[0]["operationId"] == preview.operation_id
 
-    recovered = service.prepare_revoke(
+    recovered = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob", selected_device_ids=("b1",)),
         confirmed=False,
@@ -206,7 +208,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     assert recovered.pending_projection is True
     assert recovered.operation_id == preview.operation_id
 
-    projected = service.mark_revoke_projected(
+    projected = log.mark_revoke_projected(
         target,
         committed,
         seat_snapshot=seat,
@@ -217,7 +219,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     assert projected.pending_projection is False
     assert len(revokes) == 1
 
-    full_preview = service.prepare_revoke(
+    full_preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=False,
@@ -229,7 +231,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     )
     assert full_preview.phase == "pending-confirmation"
     assert full_preview.device_ids == ("b2",)
-    full_prepared = service.prepare_revoke(
+    full_prepared = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -241,7 +243,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
     )
     assert full_prepared.phase == "orgfs-pending"
     assert full_prepared.needs_upper_write is True
-    full_done = service.commit_revoke(
+    full_done = log.commit_revoke(
         target,
         full_prepared,
         upper_receipt="committed",
@@ -286,7 +288,8 @@ def test_revoke_subspace_never_calls_sidecar_and_returns_tailnet_unchanged(
     assert direct.device_ids == ()
     assert direct.result is None
 
-    planned = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    planned = log.prepare_revoke(
         sub,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -299,7 +302,7 @@ def test_revoke_subspace_never_calls_sidecar_and_returns_tailnet_unchanged(
     assert planned.tailnet_unchanged is True
     assert planned.needs_upper_write is False
 
-    committed = service.commit_revoke(
+    committed = log.commit_revoke(
         sub,
         planned,
         upper_receipt="committed",
@@ -307,8 +310,8 @@ def test_revoke_subspace_never_calls_sidecar_and_returns_tailnet_unchanged(
         operator="owner",
     )
     assert committed.tailnet_unchanged is True
-    assert service.pending_self_leaves(sub) == ()
-    assert service.forget_removals(sub) == 0
+    assert log.pending_self_leaves(sub) == ()
+    assert log.forget_removals(sub) == 0
 
 
 def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replacement(
@@ -334,7 +337,8 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
     service = TailnetService(home=tmp_path, rpc=rpc)
     target = service.bind(Scope(local_scope_id="space-root"))
 
-    preview = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=False,
@@ -344,7 +348,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
         local_device="local",
         operator="owner",
     )
-    prepared = service.prepare_revoke(
+    prepared = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -356,7 +360,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
     )
     table["revision"] = 2
     with pytest.raises(TailnetError) as conflict:
-        service.commit_revoke(
+        log.commit_revoke(
             target,
             prepared,
             upper_receipt="committed",
@@ -370,7 +374,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
     assert stored["revisionConflictProof"] == "authority-rejected-before-commit"
 
     table["members"].append(_member_row("bob", "b3-new"))
-    refreshed = service.prepare_revoke(
+    refreshed = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -390,7 +394,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
     }
     assert len(revokes) == 1
 
-    reconfirmed = service.prepare_revoke(
+    reconfirmed = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -403,7 +407,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
     assert reconfirmed.phase == "tailnet-pending"
     assert reconfirmed.needs_upper_write is False
 
-    done = service.commit_revoke(
+    done = log.commit_revoke(
         target,
         reconfirmed,
         upper_receipt="committed",
@@ -432,7 +436,8 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
             else (_ for _ in ()).throw(ForwardingSidecarError("stale", code="REVISION_CONFLICT"))
         ),
     )
-    p2 = service2.prepare_revoke(
+    log2 = RemovalJournal(service2.home, service2)
+    p2 = log2.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=False,
@@ -442,7 +447,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
         local_device="local",
         operator="owner",
     )
-    p2_prepared = service2.prepare_revoke(
+    p2_prepared = log2.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -453,7 +458,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
         operator="owner",
     )
     with pytest.raises(TailnetError):
-        service2.commit_revoke(
+        log2.commit_revoke(
             target,
             p2_prepared,
             upper_receipt="committed",
@@ -463,7 +468,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
     table2["revision"] = 2
     table2["members"][0]["deviceId"] = "b1-reincarnated"
     with pytest.raises(TailnetError) as replaced:
-        service2.prepare_revoke(
+        log2.prepare_revoke(
             target,
             RevokeRequest(owner="bob"),
             confirmed=False,
@@ -501,7 +506,8 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
     target = service.bind(Scope(local_scope_id="space-root"))
     other = service.bind(Scope(local_scope_id="space-other"))
 
-    stale_preview = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    stale_preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=False,
@@ -513,7 +519,7 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
     )
     assert stale_preview.phase == "pending-confirmation"
 
-    plan = service.prepare_revoke(
+    plan = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob", reason="self-leave", document_confirmed=True),
         confirmed=True,
@@ -526,10 +532,10 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
     assert plan.phase == "orgfs-pending"
     assert plan.reason == "self-leave"
     assert plan.operation_id != stale_preview.operation_id
-    assert service.pending_self_leaves(target) == ("bob",)
+    assert log.pending_self_leaves(target) == ("bob",)
 
     with pytest.raises(TailnetError) as conflict:
-        service.commit_revoke(
+        log.commit_revoke(
             target,
             plan,
             upper_receipt="committed",
@@ -537,12 +543,12 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
             operator="owner",
         )
     assert conflict.value.code == "REVISION_CONFLICT"
-    assert service.pending_self_leaves(target) == ("bob",)
+    assert log.pending_self_leaves(target) == ("bob",)
 
     fail_conflict = False
     table["revision"] = 2
     table["members"].append(_member_row("bob", "b2-late"))
-    resumed_plan = service.prepare_revoke(
+    resumed_plan = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob", reason="self-leave", document_confirmed=True),
         confirmed=True,
@@ -555,7 +561,7 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
     assert resumed_plan.phase == "tailnet-pending"
     assert resumed_plan.operation_id == plan.operation_id
 
-    done = service.commit_revoke(
+    done = log.commit_revoke(
         target,
         resumed_plan,
         upper_receipt="committed",
@@ -566,7 +572,7 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
     assert revokes[-1]["deviceIds"] == ["b1"]
     assert revokes[-1]["expectedRevision"] == 2
     assert done.revision_audit[-1]["unselectedDeviceIds"] == ("b2-late",)
-    assert service.pending_self_leaves(target) == ()
+    assert log.pending_self_leaves(target) == ()
 
     other_path = _journal_path(tmp_path, "space-other", "carol")
     other_path.parent.mkdir(parents=True, exist_ok=True)
@@ -574,10 +580,10 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
         json.dumps({"tailnetId": "space-other", "owner": "carol", "phase": "pending-confirmation"}),
         encoding="utf-8",
     )
-    assert service.forget_removals(target) == 1
+    assert log.forget_removals(target) == 1
     assert not _journal_path(tmp_path, "space-root", "bob").exists()
     assert other_path.exists()
-    assert service.forget_removals(other) == 1
+    assert log.forget_removals(other) == 1
     assert not other_path.exists()
 
 
@@ -629,7 +635,8 @@ def test_revoke_reads_and_continues_legacy_durable_intent_files(tmp_path: Path) 
     target = service.bind(Scope(local_scope_id="space-root"))
     partial_seat = {"space-root": {}, "space-root-acl": {"user:bob": "t1"}}
 
-    resumed = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    resumed = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -643,7 +650,7 @@ def test_revoke_reads_and_continues_legacy_durable_intent_files(tmp_path: Path) 
     assert resumed.operation_id == legacy_op_id
     assert resumed.needs_upper_write is True
 
-    done = service.commit_revoke(
+    done = log.commit_revoke(
         target,
         resumed,
         upper_receipt="committed",
@@ -762,7 +769,8 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
     )
     unrelated_lock = unrelated_path.with_suffix(".lock")
 
-    preview = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob", selected_device_ids=("b1",)),
         confirmed=False,
@@ -772,7 +780,7 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
         local_device="local",
         operator="owner",
     )
-    prepared = service.prepare_revoke(
+    prepared = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -795,7 +803,7 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
         return real_open(path, flags, mode)
 
     monkeypatch.setattr(journal_mod.os, "open", spy_open)
-    committed = service.commit_revoke(
+    committed = log.commit_revoke(
         target,
         prepared,
         upper_receipt="preserved",
@@ -815,13 +823,13 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
         replace(committed, reason="self-leave"),
     ):
         with pytest.raises(TailnetError) as bad_ack_err:
-            service.mark_revoke_projected(
+            log.mark_revoke_projected(
                 target, bad_ack, seat_snapshot=seat, local_device="local", operator="owner",
             )
         assert bad_ack_err.value.code == "REMOVAL_CONFIRMATION_STALE"
 
     opened_locks.clear()
-    projected = service.mark_revoke_projected(
+    projected = log.mark_revoke_projected(
         target,
         committed,
         seat_snapshot=seat,
@@ -850,17 +858,18 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
             else (revokes2.append(dict(params)) or {"revision": 4})
         ),
     )
-    p2 = service2.prepare_revoke(
+    log2 = RemovalJournal(service2.home, service2)
+    p2 = log2.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=False, operation_id=None,
         device_ids=None, seat_snapshot=seat, local_device="local", operator="owner",
     )
-    prep2 = service2.prepare_revoke(
+    prep2 = log2.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=True, operation_id=p2.operation_id,
         device_ids=p2.device_ids, seat_snapshot=seat, local_device="local", operator="owner",
     )
     for bad_key in ("", "../escape", "not-64-hex", "A" * 64):
         with pytest.raises(TailnetError) as missing_key:
-            service2.commit_revoke(
+            log2.commit_revoke(
                 target, replace(prep2, journal_key=bad_key), upper_receipt="committed",
                 local_device="local", operator="owner",
             )
@@ -877,14 +886,14 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
         mutated.update(patch)
         journal_file.write_text(json.dumps(mutated), encoding="utf-8")
         with pytest.raises(TailnetError) as stale_err:
-            service2.commit_revoke(
+            log2.commit_revoke(
                 target, prep2, upper_receipt="committed", local_device="local", operator="owner",
             )
         assert stale_err.value.code == "REMOVAL_CONFIRMATION_STALE" and revokes2 == []
 
-    service2.forget_removals(target)
+    log2.forget_removals(target)
     with pytest.raises(TailnetError) as forgotten:
-        service2.commit_revoke(
+        log2.commit_revoke(
             target, prep2, upper_receipt="committed", local_device="local", operator="owner",
         )
     assert forgotten.value.code == "REMOVAL_CONFIRMATION_STALE" and revokes2 == []
@@ -915,18 +924,19 @@ def test_revoke_missing_seat_fails_closed_for_seat_fenced_and_replay_contracts(
     svc = TailnetService(home=tmp_path, rpc=rpc)
     target = svc.bind(Scope(local_scope_id="space-root"))
     seat = {"space-root": {"user:bob": "t1"}, "space-root-acl": {"user:bob": "t1"}}
-    preview = svc.prepare_revoke(
+    log = RemovalJournal(svc.home, svc)
+    preview = log.prepare_revoke(
         target, RevokeRequest(owner="bob", selected_device_ids=("b1",)), confirmed=False,
         operation_id=None, device_ids=None, seat_snapshot=seat, local_device="local",
         operator="owner", require_seat=True,
     )
-    prepared = svc.prepare_revoke(
+    prepared = log.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=True, operation_id=preview.operation_id,
         device_ids=preview.device_ids, seat_snapshot=seat, local_device="local",
         operator="owner", require_seat=True,
     )
     with pytest.raises(TailnetError) as missing_commit_seat:
-        svc.commit_revoke(
+        log.commit_revoke(
             target, prepared, upper_receipt="preserved", local_device="local",
             operator="owner", seat_snapshot=None,
         )
@@ -948,37 +958,38 @@ def test_revoke_missing_seat_fails_closed_for_seat_fenced_and_replay_contracts(
         return {"revision": full_table["revision"], "propagation": "lease-bounded"}
 
     full_svc = TailnetService(home=tmp_path / "full-replay", rpc=full_rpc)
-    p = full_svc.prepare_revoke(
+    full_log = RemovalJournal(full_svc.home, full_svc)
+    p = full_log.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=False, operation_id=None,
         device_ids=None, seat_snapshot=seat, local_device="local", operator="owner",
         require_seat=True,
     )
-    prep = full_svc.prepare_revoke(
+    prep = full_log.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=True, operation_id=p.operation_id,
         device_ids=p.device_ids, seat_snapshot=seat, local_device="local", operator="owner",
         require_seat=True,
     )
     empty_seat: dict[str, dict[str, Any]] = {"space-root": {}, "space-root-acl": {}}
-    done = full_svc.commit_revoke(
+    done = full_log.commit_revoke(
         target, prep, upper_receipt="committed", local_device="local",
         operator="owner", seat_snapshot=empty_seat,
     )
     assert done.phase == "complete" and len(full_revokes) == 1
     with pytest.raises(TailnetError) as unreadable_replay:
-        full_svc.prepare_revoke(
+        full_log.prepare_revoke(
             target, RevokeRequest(owner="bob"), confirmed=False, operation_id=None,
             device_ids=None, seat_snapshot=None, local_device="local", operator="owner",
             require_seat=True,
         )
     assert unreadable_replay.value.code == "REMOVAL_CONFIRMATION_STALE"
     assert len(full_revokes) == 1
-    replayed = full_svc.prepare_revoke(
+    replayed = full_log.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=False, operation_id=None,
         device_ids=None, seat_snapshot=empty_seat, local_device="local", operator="owner",
         require_seat=True,
     )
     assert replayed.phase == "complete" and replayed.operation_id == done.operation_id
-    noseat = full_svc.prepare_revoke(
+    noseat = full_log.prepare_revoke(
         target, RevokeRequest(owner="bob"), confirmed=False, operation_id=None,
         device_ids=None, seat_snapshot=None, local_device="local", operator="owner",
     )

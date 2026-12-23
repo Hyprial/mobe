@@ -332,8 +332,15 @@ class TailnetLifecycle:
         except OrgFsError:
             return None
 
+    def _removal_log(self):
+        if self._removals is None:
+            from ..service import OrgNetworkError
+
+            raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
+        return self._removals
+
     def _pending_self_leave_owners(self, tailnet_id):
-        return self._tailnet_port().pending_self_leaves(
+        return self._removal_log().pending_self_leaves(
             self._bind_scope(Scope(local_scope_id=tailnet_id))
         )
 
@@ -510,8 +517,10 @@ class TailnetLifecycle:
             seat_fence_pending=bool(rows),
         )
 
+        log = self._removal_log()
+
         def prepare(request):
-            return port.prepare_revoke(
+            return log.prepare_revoke(
                 target,
                 request,
                 confirmed=True if process_leave else confirmed,
@@ -543,7 +552,7 @@ class TailnetLifecycle:
                             "REMOVAL_CONFIRMATION_STALE",
                             "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
                         )
-                    projected = port.mark_revoke_projected(
+                    projected = log.mark_revoke_projected(
                         target,
                         plan,
                         seat_snapshot=ack_seat,
@@ -568,7 +577,7 @@ class TailnetLifecycle:
                         raise OrgNetworkError("REMOVAL_CONFIRMATION_STALE", "Seat removal changed while settling invitations.")
                 upper()
             upper_receipt = "preserved" if plan.selected_device_ids is not None else "committed"
-            receipt = port.commit_revoke(
+            receipt = log.commit_revoke(
                 target,
                 plan,
                 upper_receipt=upper_receipt,
@@ -591,7 +600,7 @@ class TailnetLifecycle:
                         "REMOVAL_CONFIRMATION_STALE",
                         "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
                     )
-                receipt = port.mark_revoke_projected(
+                receipt = log.mark_revoke_projected(
                     target,
                     receipt,
                     seat_snapshot=ack_seat,

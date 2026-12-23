@@ -51,12 +51,17 @@ def test_real_service_requires_and_uses_original_attach(app):
     from mobe.core.edge.services.forwarding.membership.impl.network import attach
 
     assert signature(OrgNetworkService).parameters['attach'].default is Parameter.empty
-    assert ipc._build_service(app)._attach is attach
+    assert signature(OrgNetworkService).parameters['removals'].default is Parameter.empty
+    service = ipc._build_service(app)
+    assert service._attach is attach
+    journal = service._removal_log()
+    assert journal.network is app._tailnet_service and journal.home == app.mobe_home
 
 
 def test_membership_fixture_preserves_status_failure(app):
     with membership_services() as peers:
-        ipc._build_service(app)
+        service = ipc._build_service(app)
+        assert service._removal_log().network is service._tailnet_port()
         fake, _ = next(iter(peers.values()))
         fake.failures["membership-status"] = "MEMBERSHIP_STORE_INVALID"
         with pytest.raises(DaemonRequestError) as refused:

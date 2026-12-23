@@ -23,6 +23,7 @@ from mobe.core.edge.services.tailnet.sidecar.rpc import SidecarRpc
 from mobe.core.runtime.ports import AllLocal, AuthoritySeed, Binding, InviteGrant, Op, RedeemInvite, Scope
 from tests.daemon.orgfs.runtime_state.support import eventually
 from tests.support.org_keys import org_key, service as org_services
+from tests.support.tailnet_membership import confirmation
 
 from . import mesh_support
 from .mesh_support import MemoryMesh, assemble
@@ -92,14 +93,45 @@ def test_mesh_standin_org_flow(tmp_path, monkeypatch, request):
     assert hits == []
 
 
+def _nodes(stack, tmp_path, mesh):
+    owner = assemble(stack, tmp_path, mesh, "alice")
+    member = assemble(stack, tmp_path, mesh, "bob", redial=lambda: reconcile_invitations(owner[0]))
+    return owner, member
+
+
+def test_admin_removal_uses_confirmed_devices(tmp_path, monkeypatch):
+    hits = _guard_network(monkeypatch)
+    mesh = MemoryMesh()
+    org = org_key("standin-removal")
+    with ExitStack() as stack:
+        (app, authority, owner, _), (_, member, joiner, _) = _nodes(stack, tmp_path, mesh)
+        created = owner.create(org)
+        root, acl = created["spaceId"], created["aclSpaceId"]
+        link = owner.invite(org)["link"]
+        member.expected_join_token = decode_invite(link).token
+        joiner.execute(link)
+        preview = owner.remove(org, "user:bob")
+        assert preview["phase"] == "pending-confirmation" and preview["deviceIds"] == ["node-bob"]
+        assert member.connected() and not any(c[0] == "revoke_devices" for c in authority.calls)
+        done = owner.remove(org, "user:bob", confirmed=True, **confirmation(preview))
+        assert done["phase"] == "complete" and done["operationId"] == preview["operationId"]
+        revoke, = [call for call in authority.calls if call[0] == "revoke_devices"]
+        assert revoke[1] == Binding(root, root, root, True) and revoke[3] == Op(preview["operationId"], 2.0)
+        assert revoke[2].device_ids == ("node-bob",) and revoke[2].expected_revision == 2
+        assert revoke[2].confirmed and revoke[2].reason == "operator-removal"
+        assert all(_mode(app._orgfs_runtime.facade, space, "user:bob") is None for space in (root, acl))
+        assert mesh.streams[root].closed and not member.connected()
+        with pytest.raises(PermissionError):
+            member.connect("node-alice", "memory://alice")
+    assert hits == []
+
+
 def _flow(tmp_path):
     mesh = MemoryMesh()
     mesh.print_sources()
     root_org, child_org = org_key("standin-root"), org_key("standin-child")
     with ExitStack() as stack:
-        owner_app, authority, owner, send = assemble(stack, tmp_path, mesh, "alice")
-        user_app, member, joiner, receive = assemble(
-            stack, tmp_path, mesh, "bob", redial=lambda: reconcile_invitations(owner_app))
+        (owner_app, authority, owner, send), (user_app, member, joiner, receive) = _nodes(stack, tmp_path, mesh)
         owner_fs, member_fs = owner_app._orgfs_runtime.facade, user_app._orgfs_runtime.facade
         assert not member_fs.spaces()
         records = []
