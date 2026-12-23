@@ -1,0 +1,24 @@
+red-write 8 write/read/receive/sync 8 actors 8 write 8 ingress 0 sync 4 OS before/after/delta 66 86 20
+FAIL write submitted 9 escaped 8 settled 0 alive 0
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+exit 3
+red-sync 8 write/read/receive/sync 8 actors 8 write 8 ingress 0 sync 4 OS before/after/delta 66 86 20
+FAIL sync submitted 5 escaped 4 settled 0 alive 0
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+exit 3
+green 8 write/read/receive/sync 8 actors 8 write 8 ingress 0 sync 4 OS before/after/delta 66 86 20
+PASS write one-space errors 9 settled 9 original workers alive 8 other spaces write/read/receive/sync 2/2
+PASS sync one-space errors 5 settled 5 original workers alive 4 other spaces write/read/receive/sync 2/2
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+today 1 write/read/receive/sync 1 actors 1 write 1 ingress 1 sync 1 OS before/after/delta 66 70 4
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+split 1 write/read/receive/sync 1 actors 1 write 1 ingress 0 sync 1 OS before/after/delta 66 69 3
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+today 16 write/read/receive/sync 16 actors 16 write 16 ingress 16 sync 16 OS before/after/delta 66 130 64
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+split 16 write/read/receive/sync 16 actors 16 write 8 ingress 0 sync 4 OS before/after/delta 66 94 28
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+today 100 write/read/receive/sync 100 actors 100 write 100 ingress 100 sync 100 OS before/after/delta 66 466 400
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2
+split 100 write/read/receive/sync 100 actors 100 write 8 ingress 0 sync 4 OS before/after/delta 66 178 112
+after close delta 0 native 709cf986d235 built from 2ae0743ac655 checkout sources 062f72d4e2a2

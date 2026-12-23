@@ -20,8 +20,11 @@ inherited-flock handoff. The caller owns the descriptor and must not
 concurrently seek/use it.
 
 ``ProcessFileLock``: the ``filelock``-backed lock for process-lifetime
-ownership (identity transaction, daemon state fence).  It is never handed to
-another process; the next owner acquires it after the previous one exits.
+ownership (identity transaction, daemon state fence, upgrade staging).  By
+default its descriptor is ``O_CLOEXEC`` so unrelated children do not keep it
+alive; callers that want a POSIX child installer to hold the lock until it and
+its descendants exit opt in via ``inheritable_fd()`` / ``inherit_kwargs()``
+(``pass_fds``).  Windows locks cannot be inherited and return ``None`` / ``{}``.
 """
 
 from __future__ import annotations
@@ -101,6 +104,23 @@ class ProcessFileLock:
     @property
     def held(self) -> bool:
         return self._held
+
+    def inheritable_fd(self) -> int | None:
+        """Return the POSIX lock file descriptor while held, else ``None``."""
+        if not self._held or os.name == "nt":
+            return None
+        fd = getattr(self._lock._context, "lock_file_fd", None)
+        return fd if isinstance(fd, int) and fd >= 0 else None
+
+    def inherit_kwargs(self) -> dict[str, tuple[int, ...]]:
+        """Keyword arguments for ``subprocess`` so a POSIX child inherits this lock.
+
+        Wait for the child before calling ``release()``: parent and child share one
+        lock, so releasing it here also frees it for a child that is still running.
+        Only the death of this process leaves the lock with the child.
+        """
+        fd = self.inheritable_fd()
+        return {"pass_fds": (fd,)} if fd is not None else {}
 
     def acquire(self, timeout: float, *, poll_interval: float = 0.05) -> None:
         """Block up to ``timeout`` seconds (``0``: one attempt), else raise :class:`FileLockBusy`."""

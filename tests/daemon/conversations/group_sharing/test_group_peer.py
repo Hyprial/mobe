@@ -592,3 +592,85 @@ def test_remote_post_outcome_distinguishes_missing_receipt_from_no_route(
     finally:
         fs._store_factory = factory
         first.close()
+
+
+@pytest.mark.parametrize("method", ["message.send", "message.reply"])
+def test_remote_post_size_limit(golden_daemon, monkeypatch, method):
+    import json
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import channel
+    from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest = golden_daemon(id_form=True, user_agent=True, node="node-b").app
+    guest.owner = "guest"
+    guest.agents = SimpleNamespace(get=lambda key: None)
+    guest._conversation_placement = boot.app._conversation_placement
+    monkeypatch.setattr(guest, "_bound_inbox_uid", lambda: "guest")
+    first, second, _, bus = _pair(boot, monkeypatch, guest, routes)
+    reader = "user:guest"
+    sizes = []
+
+    def measure(payload, **options):
+        serialized = json.dumps(payload, **options)
+        if payload[3] == "post":
+            sizes.append(len(serialized.encode()))
+        return serialized
+
+    def pending_ids():
+        return {row.message_id for row in guest._inbox.pending_messages(reader)}
+
+    def target(key):
+        if method == "message.send":
+            return {"conversationId": cid, "idempotencyKey": key}
+        row = InboxMessage(
+            message_id=key, conversation_id=cid, sender="user:op", recipient=reader,
+            payload=json.dumps({"groupMessageId": seed, "message": "seed"}).encode(),
+            intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            idempotency_key=key, created_at_ms=1_800_000_000_500, summary="seed",
+        )
+        assert guest._inbox.receive(row).accepted
+        return {"messageId": key}
+
+    def post(params, size, summary):
+        return guest.handle(method, {**params, "from": reader, "message": "x" * size,
+                                     "summary": summary}, _trusted_message_origin="ipc")
+
+    try:
+        assert boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")["ok"]
+        seed = send(boot, cid, "seed", key="seed")["messageId"]
+        first.sync()
+        assert cid in second.current()
+        monkeypatch.setattr(channel, "json", SimpleNamespace(dumps=measure, loads=json.loads))
+        assert post(target("sample"), 3, "test")["ok"]
+        [sample_size] = sizes
+        extra_quartets, summary_padding = divmod(channel.MAX_BYTES - sample_size, 4)
+        body_bytes = (extra_quartets + 1) * 3
+        summary = "test" + "x" * summary_padding
+        params = target("boundary")
+        frames = len(bus.frames)
+
+        with pytest.raises(DaemonRequestError) as raised:
+            post(params, body_bytes, summary + "x")
+        assert sizes[-1] == 700_001
+        assert first.channel.send(routes[0], cid, "snapshot", ["x" * 700_000]) is False
+        assert len(bus.frames) == frames
+        if method == "message.reply":
+            assert "boundary" in pending_ids()
+
+        result = post(params, body_bytes - 1, summary)
+        assert result["ok"]
+        assert sizes == [sample_size, 700_001, 700_000]
+        assert len(bus.frames) == frames + 1
+        if method == "message.reply":
+            assert result["acknowledged"]
+            assert "boundary" not in pending_ids()
+        message_id = result.get("replyMessageId", result["messageId"])
+        entries = requests.group_log(boot.app, local_only=True).read_status(cid).entries
+        assert [row.body for row in entries if row.entry_id == message_id] == [b"x" * (body_bytes - 1)]
+        assert (raised.value.code, str(raised.value)) == (
+            "INVALID_ARGUMENT", "the message is too long for the remote group; shorten it",
+        )
+    finally:
+        first.close()

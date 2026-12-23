@@ -177,7 +177,8 @@ def test_user_agent_admin_gate_does_not_claim_b6a_methods(method: str) -> None:
                 pending=True,
                 autoUpgradeEnabled=True,
                 nextRunAt="2026-12-12T15:17:00",
-                lastRun={"ok": True, "upgraded": False},
+                retryAt="2026-12-12T15:17:00",
+                lastRun={"ok": False, "code": "UPGRADE_INTERRUPTED"},
             ),
         },
         {

@@ -924,7 +924,11 @@ On the private local operator IPC path, `message.query` with `view: inbox` and `
 `autoupdate.status` reports effective `autoUpgradeEnabled`, `installKind`, `track`
 and `supportedTracks` alongside scheduler observations. The daemon matches
 the running wheel to its installer receipt. Developer installations always
-report false, a null track and an empty list of choices.
+report false, a null track and an empty list of choices. `retryAt` is the
+scheduled retry time or null. `nextRunAt` reports the earlier of the pending
+retry and the daily schedule. A `lastRun.code` of `UPGRADE_INTERRUPTED` means
+an upgrade run ended without a result. `autoupdate.trigger` returns the same
+scheduler fields in its `scheduler` object.
 
 An admitted local operator can send `autoupdate.configure` once with exactly
 one of `{"enabled": false}` (a boolean for this home) or `{"track": "stable"}`
