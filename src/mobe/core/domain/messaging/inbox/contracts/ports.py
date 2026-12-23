@@ -178,6 +178,7 @@ class BatchSnapshotCommand:
     only: tuple[str, ...] | None = None
     mark_fetched: bool = True
     origin_claim: OriginClaimant | None = None
+    require_all_members: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,12 +248,13 @@ class ClaimOriginCommand:
 
 @dataclass(frozen=True, slots=True)
 class ReleaseOriginClaimsCommand:
-    """CAS-release headless origin claims matching ``(owner_actor, claim_seq)``."""
+    """Release origin claims matching the owner and acquisition sequence."""
 
     correlation_id: str
     message_ids: tuple[str, ...]
     owner_actor: str
     claim_seq: int
+    session_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
