@@ -1,15 +1,17 @@
 # Temporary probe workflow on test/autoupdate-probe:
 # - linux: verifies scheduled 15:17 auto-update from public 0.5.6.2 (systemd
 #   user service + unsupervised).
+# - windows-held-back: verifies whether holding back, removing, or downgrading
+#   the win_amd64 line in SHA256SUMS keeps a 0.5.6.2 Windows client untouched.
 # - windows-damage, windows-clean-path, windows-new-version: measures failed
-#   0.5.6.2 update damage and recovery, tests stop-install-start workaround,
-#   and tests the newer internal build's staged `--force` file replacement.
+#   0.5.6.2 update damage and data-preserving recovery, tests stop-install-start
+#   workaround, and tests the newer internal build's `--force` replacement with
+#   and without an extra process holding the tool folder open.
 # - Trigger: push to test/autoupdate-probe only.
 # - Permissions: contents: read; no secrets, no environment.
 # - Pinned action SHAs match track-release.yml and windows-smoke.yml:
 #   actions/checkout v7.0.1, astral-sh/setup-uv v10.4.0,
 #   actions/upload-artifact v7.0.2.
-# - Uploads results.jsonl only (never raw or redacted log files).
 name: autoupdate-probe
 
 on:
@@ -44,6 +46,35 @@ jobs:
         with:
           name: autoupdate-probe-linux
           path: ${{ runner.temp }}/autoupdate-probe-out
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-held-back:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run Windows held-back SHA256SUMS probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          uv run --no-project --python 3.12 python scripts/verify/windows_held_back_probe.py --out-dir "$env:RUNNER_TEMP\windows-held-back-out"
+          exit $LASTEXITCODE
+      - name: Upload held-back probe result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: autoupdate-probe-windows-held-back
+          path: ${{ runner.temp }}/windows-held-back-out
           if-no-files-found: error
           retention-days: 7
 
