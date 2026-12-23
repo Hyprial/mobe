@@ -49,6 +49,7 @@ def test_a_join_crashed_after_its_meta_landed_is_discarded_on_restart(peers: Pee
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, MEMBER, "rw")
     owner.fs.write_text(space_id, "shared.md", "base")
+    owner.sync(space_id)
     crashed = tmp_path / "crashed"
     copied = _crash_copy_after_meta(member, crashed / "node-member")
 
@@ -73,6 +74,7 @@ def test_a_completed_join_reopens_as_a_space(peers: Peers) -> None:
     member = peers.add("node-member", MEMBER)
     space_id = owner.fs.create_space("team").space_id
     owner.fs.invite(space_id, MEMBER, "rw")
+    owner.sync(space_id)
     member.fs.join(space_id)
 
     assert [path.name for path in (member.spaces_root / space_id).iterdir() if path.name.startswith("join")] == []

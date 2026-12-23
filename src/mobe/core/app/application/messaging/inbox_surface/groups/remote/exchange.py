@@ -13,11 +13,11 @@ from mobe.core.domain.messaging.interface import (
     RecordOutcomeUnknown, RecordUnavailable,
     fold_group, ordered,
 )
-from mobe.kernel import canonical_user_uri, parse_agent_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, parse_agent_uri
 
 from ....subscription import notify_history
 from . import seats
-from .channel import FAILURES, GroupChannel
+from .channel import FAILURES, GroupChannel, PostTooLarge
 from .reception.wire import ReceptionChannel
 
 
@@ -379,6 +379,10 @@ class SharedLog(GroupLog):
                 route, group_id, "post", data, unknown_on_missing=True
             ):
                 return {item.entry_id: item}
+        except PostTooLarge:
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT, "the message is too long for the remote group; shorten it"
+            ) from None
         except RecordOutcomeUnknown:
             raise
         except FAILURES:
