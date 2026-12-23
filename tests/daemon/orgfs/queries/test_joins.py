@@ -46,7 +46,7 @@ class Joining:
         self.serving.node.runtime.author = self.serving.node.runtime.facade.author = BOB
         self.serving.wire.on_query = self._query
         self.serving.bind()
-        self.serving.runtime._node_gate = lambda _space: lambda _node: True  # noqa: SLF001 - trusted holders
+        self.serving.runtime._node_gate_refusal = lambda _space: lambda _node: None  # noqa: SLF001 - trusted holders
 
     def _query(self, key: str, payload: bytes) -> list[Any]:
         holder = key.rsplit("/", 1)[-1]

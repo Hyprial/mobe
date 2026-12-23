@@ -26,7 +26,7 @@ from mobe.kernel import AdmissionResult, ipc_errors
 
 
 class Wire:
-    def __init__(self, host, capacity=3):
+    def __init__(self, host, capacity=3, **owner_options):
         self.writes = queue.Queue()
         self.closed = threading.Event()
         self.threads = []
@@ -39,7 +39,7 @@ class Wire:
         wire._process = SimpleNamespace(poll=lambda: 0)
         wire._send = self.send
         wire._terminate_owned_process = self.close
-        self.owner = ForwardingControllerAuthority(wire, capacity=capacity, actor_host=host)
+        self.owner = ForwardingControllerAuthority(wire, capacity=capacity, actor_host=host, **owner_options)
 
     def send(self, request):
         self.threads.append(threading.current_thread())
@@ -233,14 +233,40 @@ def test_status_with_delayed_reply_does_not_wait_on_condition(actor_host, monkey
         assert roster.result(1) == {"n": 1}
 
 
+def test_roster_duration_includes_time_after_the_actor_hands_off_the_read(actor_host, monkeypatch):
+    now = time.monotonic()
+    monkeypatch.setattr(authority, "time", SimpleNamespace(monotonic=lambda: now))
+    events = []
+    wire = Wire(actor_host, logger=lambda *_, **fields: events.append(fields))
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            roster = pool.submit(wire.roster)
+            request = wire.writes.get(timeout=1)
+            assert wire.owner.status() == ((), {})
+            assert not events
+            now += 2.25
+            wire.result(request, 1)
+            assert roster.result(1) == {"n": 1}
+    finally:
+        wire.owner.close()
+
+    assert events == [{
+        "operation": "dm-roster", "totalDurationMs": 2250.0, "queueDurationMs": 0.0,
+        "leg": "dm-roster", "outcome": "success", "suppressed": 0,
+    }]
+
+
 def test_awaited_roster_retains_capacity_and_close_wakes_the_reader(actor_host):
     wire = Wire(actor_host, capacity=1)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(wire.roster)
         request = wire.writes.get(timeout=2)
         try:
-            with pytest.raises(ForwardingSidecarError, match="overloaded"):
+            with pytest.raises(ForwardingSidecarError) as refused:
                 wire.roster()
+            assert (refused.value.code, str(refused.value), refused.value.cause) == (
+                "FORWARD_PROTOCOL", "forwarding sidecar I/O owner overloaded", "queue-full"
+            )
             assert pool.submit(wire.owner.status).result(1) == ((), {})
             assert wire.writes.get(timeout=1)["op"] == "status"
             assert not first.done()
@@ -249,8 +275,11 @@ def test_awaited_roster_retains_capacity_and_close_wakes_the_reader(actor_host):
             with pytest.raises(ForwardingSidecarError):
                 first.result(1)
             assert not wire.owner._pending
-            with pytest.raises(ForwardingSidecarError):
+            with pytest.raises(ForwardingSidecarError) as after_close:
                 wire.roster()
+            assert (after_close.value.code, str(after_close.value), after_close.value.cause) == (
+                "FORWARD_PROTOCOL", "forwarding sidecar I/O owner overloaded", "shutdown"
+            )
             assert wire.writes.empty()
         finally:
             wire.result(request, 1)

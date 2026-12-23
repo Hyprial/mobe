@@ -31,7 +31,7 @@ def asking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Serving]
     node = Serving(
         tmp_path, holder_candidates=lambda: ("node-b", "node-c"), supplier_online=lambda _node: True,
     ).bind()
-    node.runtime._node_gate = lambda _space: lambda _node: True  # noqa: SLF001 - every node is a member's
+    node.runtime._node_gate_refusal = lambda _space: lambda _node: None  # noqa: SLF001 - every node is a member's
     try:
         yield node
     finally:
@@ -154,7 +154,7 @@ def test_a_restart_reaches_the_only_shared_space_of_twelve(tmp_path: Path, monke
     node.wire.on_query = holder
     try:
         runtime = node.runtime
-        runtime._node_gate = lambda _space: lambda _node: True  # noqa: SLF001 - every node is a member's
+        runtime._node_gate_refusal = lambda _space: lambda _node: None  # noqa: SLF001 - every node is a member's
         node.bind()
         assert runtime.stores.snapshot_ids()[-1] == shared
         came_online[0](ActorOnlineTransition(generation=1, actor="node-b"))

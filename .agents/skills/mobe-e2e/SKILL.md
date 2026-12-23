@@ -882,6 +882,14 @@ Scenario runners. Each prints exactly one final `RESULT` summary classified as
 classify missing prerequisites as `BLOCKED` instead of failing or silently
 passing.
 
+E2E-001, E2E-025, E2E-028 and E2E-033 require an externally started
+[controlled HTTPS issuer, CA and disposable accounts](../../../contract/e2e/25-tailcat-org-invite-join.md#controlled-issuer-shared-by-invitation-runners).
+Issue account-verified invites with `mobe org invite <org> --verify-account`
+and pass the v4 link on stdin. The Docker issuer must be reachable from the
+internal bridge. Missing prerequisites produce BLOCKED and leave the gate
+incomplete. `run-service-grant.py --invitation-only` reports only the E2E-033
+invitation and directory segment.
+
 | Scenario | Command | Environment and pass threshold |
 | --- | --- | --- |
 | E2E-001 two-machine send/reply/ack | `uv run python contract/e2e/run-two-machine-roundtrip.py` | Docker two-container mesh: endpoint discovery, durable acceptance, correlated reply, ack, offline queueing, restart self-heal, and a clean leak self-check. `--local` covers only two loopback phases and does not exercise cross-network semantics; report it as diagnostic evidence, never as E2E-001 gate completion. The attended two-Tailnet-host run is the `[REAL ENV]` release form; require `mobe doctor --json` reachability from both hosts first. |
@@ -901,7 +909,7 @@ passing.
 | E2E-024 peer re-learn after pool growth | `uv run python contract/e2e/run-peer-restart-relearn.py` | Positive control paired with E2E-028: four lossy-loopback modes first bind inside a one-slot pool with zero redials, then exhaust the pool and require `zenoh.forwarding.redialed`, an in-process zid change, bounded peer re-learning, bidirectional delivery, and owned cleanup. |
 | E2E-031 group conversations (isolated) | `uv run python contract/e2e/run-group-conversation.py` | One disposable daemon, no provider. Group create/show/list, an unmentioned owner message lands in history and wakes nobody, an owner message mentioning agents wakes only those mentioned agents with exactly one row each, an agent reply via `message reply` lands in the group and wakes nobody, an agent send with `--mention` wakes only the named agent, a reply with `--reply-to` without `--mention` wakes nobody while `--reply-to` with `--mention` wakes only the mentioned agent, removal stops delivery, a graceful restart between send and turn creates no second row, the group stays out of 1:1 lists, history is ordered. `--harness pi` adds a real headless Pi turn through the mock model (GC-11, owner mentions P1 and P2); without it that row is not run. Multi-machine, GUI and IM are out of scope. CI gates: `run-isolated-gate.py` (without the flag) and the `hosted` job of `mock-model-harness-e2e.yml` (`--harness pi`). |
 | E2E-028 remote drop without rebuild | `uv run python contract/e2e/run-remote-drop-no-rebuild.py` | Builds real Tailcat and labrelay executables from the current checkout. Two disposable nodes converge an OrgFS directory, then the dialer's owned sidecar is terminated to drop its remote slot. Require the same directory address and fixed endpoint set, zero forwarding changed/redialed events, zero transport reconfigure diagnostics, post-return delivery, and owned cleanup. |
-| E2E-025 Tailcat org invite/join | `uv run python contract/e2e/run-tailcat-org-invite-join.py` | Disposable homes, explicit pinned MOBE_TAILCAT_BINARY and MOBE_TAILCAT_LABRELAY. Real sidecars/DERP remain loopback; no production issuer, browser or infrastructure. Explicit forwarding opt-in must pass isolation assertions. Require bootstrap, both directory views, bidirectional OrgFS traffic, mapped-path proof and owned cleanup; missing binaries are BLOCKED. Old-head or dirty-source receipts do not certify the final source. |
+| E2E-025 Tailcat org invite/join | `uv run python contract/e2e/run-tailcat-org-invite-join.py` | Disposable homes, explicit pinned MOBE_TAILCAT_BINARY and MOBE_TAILCAT_LABRELAY. Real sidecars/DERP remain loopback; no production issuer, browser or infrastructure. Explicit forwarding opt-in must pass isolation assertions. Require bootstrap, both directory views, bidirectional OrgFS traffic, mapped-path proof and owned cleanup; missing issuer or binaries are BLOCKED. Old-head or dirty-source receipts do not certify the final source. |
 
 Membership timeout changes also require
 `uv run pytest tests/daemon/forwarding/membership/budgets/` before E2E-025.
