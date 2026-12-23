@@ -14,7 +14,8 @@
 #   leave two documents under one name: every device keeps the same one
 #   (``copy_rank``) and removes the others. Recheck the remaining versions before
 #   each removal. Only the target version is checked inside the storage command.
-#   An interrupted Agent repair must remain eligible on the next pass.
+#   Only a holder or version change before the first mutation allows an immediate
+#   retry. A failed request or unreadable duplicate keeps the growing delay.
 # - The runtime sends only held Agent cells for repair. A failed Agent listing
 #   defers the space. An unknown settlement defers only that cell in the space.
 # - The one authority device of an org keeps its org cell: a differing copy, even
@@ -200,13 +201,13 @@ class CellDocuments:
         if not self._due(key):
             return None
         try:
-            if confirm is None or confirm():
-                self._fs.remove(space_id, f"id:{node_id}", expect_version=version)
-                return True
+            if confirm is not None and not confirm():
+                self._delays.pop(key, None)
+                return False
+            self._fs.remove(space_id, f"id:{node_id}", expect_version=version)
         except (StorageError, OSError):
-            pass
-        self._delays.pop(key, None)
-        return False
+            return False
+        return True
 
     def _settle(
         self, space_id: str, cell_id: str, rows: list[Any], directories: list[str], kept: set[str],
@@ -237,18 +238,30 @@ class CellDocuments:
                 return "present"
             if not confirm() or not self._due(key):
                 return "unknown"
-            guard = confirm if allow_repair is not None else None
-            complete = False
-            try:
-                for row in foreign:
-                    if not self._clear(space_id, row, guard):
-                        return "unknown"
-                if len(own) > 1 and not self._keep_one(space_id, own, confirm):
+            attempted = False
+
+            def before_change() -> bool:
+                nonlocal attempted
+                if not confirm():
+                    return False
+                attempted = True
+                return True
+
+            for row in foreign:
+                if (
+                    allow_repair is not None
+                    and row.kind == "dir"
+                    and children(self._fs, space_id, f"id:{row.node_id}")
+                ):
                     return "unknown"
-                complete = True
-            finally:
-                if not complete and guard is not None:
+                if not self._clear(space_id, row, before_change):
+                    if not attempted:
+                        self._delays.pop(key, None)
+                    return "unknown"
+            if len(own) > 1 and not self._keep_one(space_id, own, before_change):
+                if not attempted and allow_repair is not None:
                     self._delays.pop(key, None)
+                return "unknown"
         except StorageError:
             return "unknown"
         return "present" if own else "missing"
@@ -314,32 +327,19 @@ class CellDocuments:
         authors = self._fs.document_authors(space_id, f"id:{row.node_id}")
         return any(author != self._writer for author in authors)
 
-    def _clear(
-        self, space_id: str, row: Any, confirm: Callable[[], bool] | None
-    ) -> bool:
+    def _clear(self, space_id: str, row: Any, confirm: Callable[[], bool]) -> bool:
         node = f"id:{row.node_id}"
         version = str(row.version)
         if row.kind == "doc":
-            if confirm is not None:
-                return withdraw_document(
-                    self._fs,
-                    space_id,
-                    row.node_id,
-                    version,
-                    blank=False,
-                    record_blank=lambda _: None,
-                    confirm=confirm,
-                )
+            if not confirm():
+                return False
             try:
                 version = str(_blank(self._fs, space_id, node, version).version)
             except StorageError as error:
                 if error.code != "invalid-argument":
                     raise
-        if confirm is not None:
-            if row.kind == "dir" and children(self._fs, space_id, node):
-                return False
-            if not confirm():
-                return False
+        if not confirm():
+            return False
         self._fs.remove(space_id, node, expect_version=version)
         return True
 

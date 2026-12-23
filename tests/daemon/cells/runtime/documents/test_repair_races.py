@@ -160,6 +160,12 @@ def test_each_duplicate_removal_has_its_own_check(replicas, monkeypatch, change)
     assert set(_copies(fs, sid)) == {middle, high}
     assert calls == [(low, {"expect_version": versions[low]})]
     assert (CID, sid) in rt._agents.deferred
+    rt._agents.registry.held = True
+    _tend(rt)
+    assert calls == [(low, {"expect_version": versions[low]})]
+    monkeypatch.setattr(rt._documents, "_monotonic", lambda: 6)
+    _tend(rt)
+    assert list(_copies(fs, sid)) == [middle if change == "next-changed" else high]
 
 
 def test_loser_changes_at_the_conditional_remove(replicas, monkeypatch):
@@ -182,6 +188,9 @@ def test_loser_changes_at_the_conditional_remove(replicas, monkeypatch):
         _tend(rt)
     assert set(_copies(fs, sid)) == {low, high}
     assert decode(fs.read_text(sid, low)[0]) == newer
+    _tend(rt)
+    assert set(_copies(fs, sid)) == {low, high}
+    monkeypatch.setattr(rt._documents, "_monotonic", lambda: 6)
     _tend(rt)
     assert list(_copies(fs, sid)) == [low]
 
@@ -328,18 +337,9 @@ def test_foreign_directory_at_document_path(pub, monkeypatch, occupied):
 @pytest.mark.parametrize("change", ["moved", "unreadable", "return", "held"])
 def test_clear_checks_after_blank(pub, monkeypatch, change):
     w = pub
-    rt = w.open()
-    cell = w.seed(rt)
-    w.fs.invite(w.space, "user:other", "rw")
-    write_as_older_release(
-        w.fs,
-        w.space,
-        w.path,
-        "foreign",
-        "user:other",
-        expect_version=w.fs.stat(w.space, w.path).version,
-    )
-    ref = f"id:{w.fs.stat(w.space, w.path).node_id}"
+    rt, node = _foreign_document(w)
+    cell = rt.lookup(CID)
+    ref = f"id:{node.node_id}"
     write, remove = w.fs.write_text, w.fs.remove
     blanks, removals = [], []
     successor = encode(replace(cell, name="successor", revision=9))
@@ -417,6 +417,10 @@ def test_drop_old_checks_the_compared_version_and_last_holder(pub, monkeypatch, 
             updated if change == "return" else cell
         )
         w.policy.held = True
+        if change == "return":
+            rt.run_once()
+            assert decode(w.fs.read_text(w.space, ref)[0]) == updated
+            w.now += 5000
         rt.run_once()
         with pytest.raises(StorageError):
             w.fs.stat(w.space, ref)
@@ -452,12 +456,14 @@ def test_old_remove_error_does_not_abort_other_repairs(pub, monkeypatch):
     with pytest.raises(StorageError):
         w.fs.stat(w.space, attempts[1])
     rt.run_once()
+    assert w.fs.stat(w.space, attempts[0])
+    w.now += 5000
+    rt.run_once()
     with pytest.raises(StorageError):
         w.fs.stat(w.space, attempts[0])
 
 
-def test_failed_blank_cannot_authorize_a_removal(pub, monkeypatch):
-    w = pub
+def _foreign_document(w):
     rt = w.open()
     w.seed(rt)
     w.fs.invite(w.space, "user:other", "rw")
@@ -469,18 +475,203 @@ def test_failed_blank_cannot_authorize_a_removal(pub, monkeypatch):
         "user:other",
         expect_version=w.fs.stat(w.space, w.path).version,
     )
-    node = w.fs.stat(w.space, w.path)
+    w.history.clear()
+    w.log.events.clear()
+    return rt, w.fs.stat(w.space, w.path)
 
-    def reject(*args, **kw):
+
+def test_handover_before_blanking_does_not_delay_return(pub, monkeypatch):
+    w = pub
+    rt, node = _foreign_document(w)
+    due = rt._documents._due
+
+    def handover(key):
+        ready = due(key)
+        w.policy.held = False
+        return ready
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rt._documents, "_due", handover)
+        _tend(rt)
+    assert not w.history and w.fs.stat(w.space, w.path) == node
+    assert (CID, w.space) in rt._agents.deferred
+    w.policy.held = True
+    rt.run_once()
+    assert w.history[0][2] == "{}"
+    assert w.read() == rt.lookup(CID)
+
+
+@pytest.mark.parametrize(
+    "change", ["held", "moved", "unreadable", "return", "unavailable"]
+)
+def test_failed_blank_checks_error_holder_and_original_version(
+    pub, monkeypatch, change
+):
+    w = pub
+    rt, node = _foreign_document(w)
+    ref = f"id:{node.node_id}"
+    write, remove = w.fs.write_text, w.fs.remove
+    blanks, removals = [], []
+
+    def reject(sid, target, content, **kw):
+        blanks.append((target, content, kw))
+        if change == "unavailable":
+            raise StorageError("unavailable")
+        if change != "held":
+            w.policy.held = None if change == "unreadable" else False
+        if change == "return":
+            write(sid, target, "successor", expect_version=node.version)
+            w.policy.held = True
         raise StorageError("invalid-argument")
+
+    def record(sid, target, **kw):
+        removals.append((target, kw))
+        remove(sid, target, **kw)
 
     with monkeypatch.context() as patch:
         patch.setattr(w.fs, "write_text", reject)
+        patch.setattr(w.fs, "remove", record)
         _tend(rt)
-    assert w.fs.stat(w.space, w.path) == node
+    assert blanks == [(ref, "{}", {"expect_version": node.version})]
+    if change in ("held", "return"):
+        assert removals == [(ref, {"expect_version": node.version})]
+    else:
+        assert not removals
+    if change == "held":
+        with pytest.raises(StorageError):
+            w.fs.stat(w.space, ref)
+        return
     assert (CID, w.space) in rt._agents.deferred
+    w.policy.held = True
+    _tend(rt)
+    assert w.fs.read_text(w.space, ref)[0] == (
+        "successor" if change == "return" else "foreign"
+    )
+    assert not any(entry[2] == "{}" for entry in w.history)
+    w.now += 5000
     rt.run_once()
     assert w.read() == rt.lookup(CID)
+
+
+REPAIR_PASSES = [1, 2, 4, 8, 16, 32]
+
+
+@pytest.mark.parametrize("fault", ["remove", "rewrite", "handover"])
+def test_interrupted_blank_backs_off_over_50_passes(pub, monkeypatch, fault):
+    w = pub
+    rt, node = _foreign_document(w)
+    write, remove = w.fs.write_text, w.fs.remove
+    blanks, attempts = [], []
+
+    def record(sid, ref, content, **kw):
+        result = write(sid, ref, content, **kw)
+        if w.fs.author != "user:other":
+            blanks.append((step, content))
+            if fault == "handover":
+                w.policy.held = False
+        return result
+
+    def interrupt(sid, ref, **kw):
+        attempts.append(step)
+        if fault == "rewrite":
+            write_as_older_release(
+                w.fs,
+                sid,
+                w.path,
+                f"edit-{step}",
+                "user:other",
+                expect_version=w.fs.stat(sid, ref).version,
+            )
+            return remove(sid, ref, **kw)
+        raise StorageError("unavailable")
+
+    monkeypatch.setattr(w.fs, "write_text", record)
+    monkeypatch.setattr(w.fs, "remove", interrupt)
+    for step in range(1, 51):
+        w.now += 5000
+        w.policy.held = True
+        if fault == "rewrite":
+            write_as_older_release(
+                w.fs,
+                w.space,
+                w.path,
+                f"peer-{step}",
+                "user:other",
+                expect_version=w.fs.stat(w.space, w.path).version,
+            )
+        rt.run_once()
+        if fault == "rewrite" and step in REPAIR_PASSES:
+            assert w.fs.read_text(w.space, f"id:{node.node_id}")[0] == f"edit-{step}"
+    assert blanks == [(step, "{}") for step in REPAIR_PASSES]
+    assert attempts == ([] if fault == "handover" else REPAIR_PASSES)
+    assert not w.log.events
+    monkeypatch.setattr(w.fs, "write_text", write)
+    monkeypatch.setattr(w.fs, "remove", remove)
+    w.now += 70000
+    rt.run_once()
+    assert w.read() == rt.lookup(CID)
+
+
+def test_old_removal_backs_off_over_50_passes(pub, monkeypatch):
+    w = pub
+    rt = w.open()
+    cell = w.seed(rt)
+    write_as_older_release(w.fs, w.space, w.old, encode(cell), w.fs.author)
+    attempts = []
+    w.history.clear()
+    w.log.events.clear()
+
+    def unavailable(*args, **kwargs):
+        attempts.append(step)
+        raise StorageError("unavailable")
+
+    monkeypatch.setattr(w.fs, "remove", unavailable)
+    for step in range(1, 51):
+        w.now += 5000
+        rt.run_once()
+    assert attempts == REPAIR_PASSES
+    assert not w.history
+    assert w.log.names() == ["cell.old_document_kept"] * len(REPAIR_PASSES)
+
+
+@pytest.mark.parametrize("fault", ["decode", "read"])
+def test_unreadable_duplicate_backs_off_over_50_passes(replicas, monkeypatch, fault):
+    sid, nodes, runtimes, _ = replicas
+    low, _ = _duplicates(replicas)
+    fs, rt = nodes[1].fs, runtimes[0]
+    if fault == "decode":
+        fs.write_text(
+            sid,
+            low,
+            '{"schema":"mobe-cell/v2"}',
+            expect_version=fs.stat(sid, low).version,
+        )
+    read = fs.read_text
+    reads, changes = [], []
+
+    def record(space, ref):
+        if ref == low:
+            reads.append(step)
+            if fault == "read":
+                raise StorageError("unavailable")
+        return read(space, ref)
+
+    def unexpected(*args, **kw):
+        changes.append(args)
+        raise AssertionError("unreadable duplicate was changed")
+
+    monkeypatch.setattr(rt._documents, "_monotonic", lambda: 1 + step * 5)
+    monkeypatch.setattr(fs, "read_text", record)
+    monkeypatch.setattr(fs, "remove", unexpected)
+    monkeypatch.setattr(fs, "write_text", unexpected)
+    rt._logger.events.clear()
+    for step in range(1, 51):
+        _tend(rt)
+    assert reads == REPAIR_PASSES
+    assert not changes
+    assert rt._logger.names() == (
+        ["cell.settle_failed"] * len(REPAIR_PASSES) if fault == "decode" else []
+    )
 
 
 @pytest.mark.parametrize("fault", ["document", "listing"])

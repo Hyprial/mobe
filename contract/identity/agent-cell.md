@@ -104,7 +104,9 @@ it back within one pass is confirmed. Conditional writes and removals then
 protect the target version another device wrote in between.
 
 Repair removes a blank using the version returned by blanking and a legacy
-copy using the version it compared. For duplicates it ranks content read
+copy using the version it compared. If blanking a foreign document fails
+with `invalid-argument`, repair checks the holder again and may remove only
+that document's originally listed version. For duplicates it ranks content read
 with its version, rechecks the remaining versions before each removal and
 keeps the highest-ranked document. A change it detects stops that repair
 until a later pass. Storage checks the removal target atomically. It cannot
@@ -112,12 +114,20 @@ check every sibling in the same operation. A failed document read, including
 a reread after a stale write, defers only that Agent in that space. A failed
 space listing defers the space for the pass.
 
+A holder or version check that stops repair before its first mutation lets
+it retry on the next pass. Once repair sends a write or removal, or encounters
+a storage or decoding error, it retains the growing retry delay even if the
+repair did not finish.
+
 A move of an owner directory requires confirmation for each Agent document
 it contains. Shared directory work requires a confirmed holder from the
 repair pass. Repair lists a spare directory to check that it is empty before
 conditional removal. A child arriving afterwards does not change the parent
 version. Storage enforces emptiness for shared directories, but an owner
-directory can still lose a child in this interval.
+directory can still lose a child in this interval. Even an emptiness check
+inside the removal could not see a document created concurrently on another
+replica. The holder republishes a live Agent's lost document within one
+pass. A finished retirement record is not published again.
 
 A sole path writer's `{}` means withdrawn. Readers omit it without reporting
 a rejection or making the directory partial. It cannot establish retirement.

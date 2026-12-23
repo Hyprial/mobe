@@ -695,6 +695,11 @@ class CellRuntime:
 
     def _unchanged(self, space: SpaceRef) -> Callable[[str, str, str], bool]:
         def unchanged(cell_id: str, node_id: str, version: str) -> bool:
+            if (
+                self._agents is not None
+                and (cell_id, space.space_id) in self._agents.deferred
+            ):
+                return True
             if self._seen.get((space.space_id, node_id)) == version:
                 return True
             if not cell_id or self._cache.copies(cell_id).get(space.space_id) != (node_id, version):
