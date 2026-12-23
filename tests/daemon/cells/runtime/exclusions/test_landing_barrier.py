@@ -1,6 +1,7 @@
 """The landing file blocks exchange while local registration remains available."""
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,10 @@ from tests.daemon.composition.cells.test_cell_runtime_wiring import (
     _agent,
     _Agents,
     _app,
+)
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="POSIX modes and symlinks; Windows uses ACLs"
 )
 
 

@@ -5,6 +5,8 @@
 #   document, so the path owner's runtime puts it back.
 # - Explicit withdrawal of a verified Agent copy journals the blank version before
 #   conditional removal. Repair only clears a document another member wrote.
+#   The caller confirms that it still holds the Agent between learning a version
+#   and each conditional write: another device of the owner shares the node.
 #   Repair leaves an undecodable sole-writer document in place because another
 #   device of the same owner may have written it with a newer release.
 # - Authors cannot be taken out of a document, so it is emptied, removed and
@@ -71,14 +73,19 @@ def _blank(fs: Any, space_id: str, node: str, version: str) -> Any:
 
 def withdraw_document(
     fs: Any, space_id: str, node_id: str, version: str, *,
-    blank: bool, record_blank: Callable[[str], None],
-) -> None:
-    """Withdraw one verified version and preserve the restart point before removal."""
+    blank: bool, record_blank: Callable[[str], None], confirm: Callable[[], bool],
+) -> bool:
+    """Withdraw one verified version. False means the holder was not confirmed."""
     node = f"id:{node_id}"
+    if not confirm():
+        return False
     if not blank:
         version = str(_blank(fs, space_id, node, version).version)
     record_blank(version)
+    if not blank and not confirm():
+        return False
     fs.remove(space_id, node, expect_version=version)
+    return True
 
 
 class CellDocuments:

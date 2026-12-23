@@ -8,7 +8,7 @@ from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.runtime.holder.publication import Row
 from mobe.core.domain.cells.runtime.mirror import RemoteCopy
 from tests.daemon.cells.runtime.cell_runtime_support import write_as_older_release
-from tests.daemon.cells.runtime.holder.test_rows import CID, SPEC, PowerLoss
+from tests.daemon.cells.runtime.holder.test_rows import AID, CID, SPEC, PowerLoss
 from tests.daemon.cells.runtime.holder.test_rows import world as world
 
 from .test_publication import absent
@@ -232,3 +232,219 @@ def test_membership_lost_during_last_old_layout_policy_check(pub, monkeypatch):
     assert checks == [False, False]
     assert w.fs.stat(w.space, w.old).version == before.version
     assert not w.history and not rt.dirty()
+
+
+HANDOVERS = ["published", "adopted", "unreadable", "held"]
+
+
+def _publish(w, how, cell):
+    """The device that took the Agent writes its own version into the known node."""
+    if how == "published":
+        w.put(replace(cell, name="successor", revision=cell.revision + 3))
+
+
+def _state(w):
+    node = w.fs.stat(w.space, w.path)
+    return w.fs.read_text(w.space, w.path)[0], node.version, w.cache.load().get(CID)
+
+
+def _leave(w, how):
+    """The registry stops confirming this device; return what the next holder relies on."""
+    w.policy.held = {"unreadable": None, "held": True}.get(how, False)
+    w.history.clear()
+    return _state(w)
+
+
+def _removes(w, monkeypatch):
+    calls = []
+    remove = w.fs.remove
+
+    def record(*args, **kwargs):
+        calls.append(args)
+        return remove(*args, **kwargs)
+
+    monkeypatch.setattr(w.fs, "remove", record)
+    return calls
+
+
+def _begun(w, monkeypatch):
+    """Stop after the journal row and before the blank, then reopen."""
+    rt = w.open()
+    cell = w.seed(rt)
+    w.policy.excluded.add(w.space)
+
+    def stop(*args, **kwargs):
+        raise PowerLoss
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "write_text", stop)
+        with pytest.raises(PowerLoss):
+            rt.run_once()
+    assert w.cache.pending_withdrawal(CID, w.space) and w.read() == cell
+    rt.close()
+    return w.open(), cell
+
+
+def _settled(w, rt, how, kept, removes, pending):
+    """Held: withdrawn. Otherwise nothing moves until this device holds the Agent again."""
+    if how == "held":
+        absent(w)
+        assert len(removes) == 1 and not w.cache.withdrawals()
+        return
+    assert _state(w) == kept and not w.history and not removes
+    assert bool(w.cache.withdrawals()) is pending
+    assert "cell.withdrawal_failed" not in w.log.names()
+    if how == "unreadable":
+        w.policy.held = True
+        rt.run_once()
+        absent(w)
+        assert len(removes) == 1 and not w.cache.withdrawals()
+        return
+    rt.run_once()
+    assert _state(w)[:2] == kept[:2] and not w.history and not removes
+    assert bool(w.cache.withdrawals()) is pending
+
+
+@pytest.mark.parametrize("how", HANDOVERS)
+@pytest.mark.parametrize("point", ["cached", "read"])
+def test_handover_during_resumed_withdrawal_leaves_the_node(
+    pub, monkeypatch, point, how
+):
+    w = pub
+    rt, cell = _begun(w, monkeypatch)
+    removes = _removes(w, monkeypatch)
+    target, name = (
+        (rt._agents, "membership_for")
+        if point == "cached"
+        else (w.fs, "read_text_snapshot")
+    )
+    step = getattr(target, name)
+    armed = [True]
+    kept = []
+
+    def handover(*args, **kwargs):
+        if not armed:
+            return step(*args, **kwargs)
+        armed.clear()
+        if point == "read":
+            _publish(w, how, cell)
+        result = step(*args, **kwargs)
+        if point == "cached":
+            _publish(w, how, cell)
+        kept.append(_leave(w, how))
+        return result
+
+    monkeypatch.setattr(target, name, handover)
+    rt.run_once()
+    _settled(w, rt, how, kept[0], removes, pending=True)
+
+
+@pytest.mark.parametrize("how", HANDOVERS)
+def test_handover_between_blank_and_remove_leaves_the_node(pub, monkeypatch, how):
+    w = pub
+    rt = w.open()
+    cell = w.seed(rt)
+    w.policy.excluded.add(w.space)
+    removes = _removes(w, monkeypatch)
+    advance = w.cache.advance_withdrawal
+    kept = []
+
+    def handover(*args):
+        advance(*args)
+        if not kept:
+            _publish(w, how, cell)
+            kept.append(_leave(w, how))
+
+    monkeypatch.setattr(w.cache, "advance_withdrawal", handover)
+    rt.run_once()
+    _settled(w, rt, how, kept[0], removes, pending=True)
+
+
+@pytest.mark.parametrize("how", HANDOVERS)
+def test_handover_after_write_does_not_start_withdrawal(pub, monkeypatch, how):
+    w = pub
+    rt = w.open()
+    cell = rt.ensure(SPEC)
+    removes = _removes(w, monkeypatch)
+    write = rt._mirror.write
+    kept = []
+
+    def handover(*args, **kwargs):
+        result = write(*args, **kwargs)
+        if not kept:
+            w.policy.excluded.add(w.space)
+            _publish(w, how, cell)
+            kept.append(_leave(w, how))
+        return result
+
+    monkeypatch.setattr(rt._mirror, "write", handover)
+    rt.run_once()
+    _settled(w, rt, how, kept[0], removes, pending=False)
+
+
+@pytest.mark.parametrize("how", HANDOVERS)
+def test_handover_before_orphan_blank_recovery_leaves_the_node(pub, monkeypatch, how):
+    w = pub
+    cell = w.seed(w.start("peer"))
+    w.fs.write_text(w.space, w.path, "{}")
+    rt = w.open()
+    removes = _removes(w, monkeypatch)
+    publication = rt._agents.publication
+    recover = publication.recover
+    kept = []
+
+    def handover(space, blank):
+        if not kept:
+            assert rt._agents.membership_for(AID, None) is True
+            _publish(w, how, cell)
+            kept.append(_leave(w, how))
+        recover(space, blank)
+
+    monkeypatch.setattr(publication, "recover", handover)
+    rt.run_once()
+    _settled(w, rt, how, kept[0], removes, pending=False)
+
+
+@pytest.mark.parametrize("how", ["adopted", "unreadable", "held"])
+def test_cancelled_withdrawal_is_released_only_by_the_holder(pub, monkeypatch, how):
+    w = pub
+    rt, cell = _begun(w, monkeypatch)
+    w.policy.excluded.clear()
+    read = rt._agents.membership_for
+    kept = []
+
+    def handover(*args):
+        result = read(*args)
+        if not kept:
+            kept.append(_leave(w, how))
+        return result
+
+    monkeypatch.setattr(rt._agents, "membership_for", handover)
+    rt.run_once()
+    released = how == "held"
+    assert bool(w.cache.withdrawals()) is not released
+    assert bool(w.cache.copies(CID)) is not released
+    assert _state(w) == kept[0] and not w.history
+    if how == "unreadable":
+        w.policy.held = True
+        rt.run_once()
+        assert not w.cache.withdrawals() and w.read() == cell and not w.history
+
+
+def test_pending_local_retirement_keeps_the_holder_for_withdrawal(pub, monkeypatch):
+    w = pub
+    rt = w.open()
+    w.seed(rt)
+    gone = rt.retire(CID)
+    w.policy.held = False
+    write = rt._mirror.write
+
+    def exclude(*args, **kwargs):
+        result = write(*args, **kwargs)
+        w.policy.excluded.add(w.space)
+        return result
+
+    monkeypatch.setattr(rt._mirror, "write", exclude)
+    rt.run_once()
+    absent(w)
+    assert not w.cache.withdrawals() and rt.lookup(CID) == gone

@@ -9,6 +9,10 @@ an empty path would start the repair delay before the first create attempt.
 Legacy reads never supply current-path copy versions. A newly confirmed
 holder checks current content before removing a legacy document because a
 previous read-only pass may have adopted a newer legacy revision.
+The pass snapshot of membership never authorizes a write to a document. The
+Agent may move to another device of the owner during the pass. That device
+then owns the node at the shared path. One live check serves adoption and
+every step of a withdrawal, with or without a local cell.
 """
 
 from __future__ import annotations
@@ -116,13 +120,23 @@ class AgentCopies:
 
     def _membership_matches(self, cell: Cell, sid: str, held: bool) -> bool:
         """Under the runtime lock, veto a stale row without choosing another one."""
-        current = self._lookup(cell.binding.value, live=True)
+        return self._live_membership(cell.binding.value, cell, cell.cell_id, sid, held)
+
+    def _live_membership(
+        self, aid: str, cell: Cell | None, cid: str, sid: str, held: bool
+    ) -> bool:
+        current = self._lookup(aid, live=True)
         if current is False:
             current = self._pending_retirement(cell)
         if current is held:
             return True
-        self.deferred.add((cell.cell_id, sid))
+        self.deferred.add((cid, sid))
         return False
+
+    def still_holder(self, aid: str, cid: str, sid: str) -> bool:
+        """Confirm the holder live before a withdrawal step, even without a local cell."""
+        with self.rt._lock:
+            return self._live_membership(aid, self.rt._cells.get(cid), cid, sid, True)
 
     def _local(self, cell: Cell | None) -> str:
         if cell is None:
@@ -449,7 +463,7 @@ class AgentCopies:
 
         node, version = rt._mirror.write(space, cell, expect, before_write=before_write)
         row = self.publication.row(cell, space.space_id, "present", live=True)
-        if row is Row.B4:
+        if row is Row.B4 and self.still_holder(cell.binding.value, *key):
             self.publication.withdraw(space, RemoteCopy(cell, space.space_id, node, version))
         if row is not Row.B7:
             raise StorageError("publication-deferred")

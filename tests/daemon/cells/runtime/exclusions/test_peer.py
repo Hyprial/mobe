@@ -118,9 +118,6 @@ def test_hour_of_older_device_repair(tmp_path, monkeypatch):
             cluster.deliver()
             if not now:
                 assert owner.fs.stat(sid, path)
-        print(
-            f"hour holder={counts['holder']} older={counts['older']} other={counts['other']}"
-        )
         assert "cell.pass_failed" not in log.names() + old_log.names()
         assert owner.fs.stat(other, path).version == before and not counts["other"]
         assert 1 < counts["older"] <= counts["holder"] < 30

@@ -3,10 +3,16 @@
 Pending rows carry the Agent ID because an excluded first observation must
 never install a local cell. The node, rather than its current path occupant,
 is the subject of recovery. A newer version requires fresh verification.
+A version read during the pass proves nothing about who holds the Agent now.
+Each journal change, blank and removal follows a live holder check made after
+the version is known. Without that confirmation the pass leaves the node, the
+journal and the copy record as they are.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
 from mobe.core.domain.cells.model import Cell, CellScope
@@ -211,15 +217,20 @@ class Publication:
         self.copies.written.pop(key, None)
         try:
             cache = self.rt._cache
+            held = partial(self.copies.still_holder, aid, cid, sid)
             if not resume:
                 if space not in self.copies.write_spaces(CellScope.of_org()):
                     return
                 row = self._row(True, aid, cid, sid, "present", False, live=True)
                 if row is not Row.B4 and not (blank and row is Row.B7):
                     return
+                if not held():
+                    return
                 cache.begin_withdrawal(cid, sid, aid, node, version, path)
-            removed = self._erase(space, cid, aid, node, version, path, resume, blank)
-            if removed is None:
+            removed = self._erase(
+                space, cid, aid, node, version, path, resume, blank, held
+            )
+            if removed is None or not held():
                 return
             cache.drop_copy(cid, sid)
             if not removed:
@@ -253,6 +264,7 @@ class Publication:
         expected_path: str,
         resume: bool,
         blank: bool,
+        held: Callable[[], bool],
     ) -> bool | None:
         """True completes removal, False releases without removal, None keeps the intent."""
         from mobe.core.domain.cells.documents.repair import withdraw_document
@@ -292,14 +304,16 @@ class Publication:
                     version = copy.version
                 else:
                     return False
-            withdraw_document(
+            if not withdraw_document(
                 fs,
                 sid,
                 node,
                 version,
                 blank=blank,
                 record_blank=lambda v: self.rt._cache.advance_withdrawal(cid, sid, v),
-            )
+                confirm=held,
+            ):
+                return None
         except StorageError as error:
             if error.code not in ("unknown-doc", "not-found"):
                 raise

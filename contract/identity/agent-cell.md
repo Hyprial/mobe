@@ -75,9 +75,21 @@ even after cancellation and recreates an active copy on a later pass. For a
 nonblank document, the holder withdraws only a verified copy that is still
 excluded. If the exclusion was cancelled before blanking, a peer restored a
 live document in an active space, or the document cannot be verified, the
-holder leaves the document intact. In every case where it leaves the node
-alone, it drops the copy record before clearing the pending withdrawal and
-waits until the next pass to reconsider that Agent in that space.
+holder leaves the document intact. In each of these cases it drops the copy
+record before clearing the pending withdrawal and waits until the next pass
+to reconsider that Agent in that space.
+
+All devices of one owner share the document path, so the node may belong to
+another device once the Agent moves there. The membership read at the start
+of a pass does not authorize a withdrawal step. After it knows the version it
+will use, the device asks the registry again whether it still holds the
+Agent. It does so before it records a pending withdrawal, before the blank,
+before the removal, and before it drops the copy record or the pending
+withdrawal. A local retirement that is not yet written still counts as
+holding. If the Agent is no longer on this device, or the registry cannot be
+read, the device writes and removes nothing, records no new withdrawal, and
+keeps an existing pending withdrawal and copy record unchanged. It continues
+on a pass in which the registry confirms it again.
 
 A sole path writer's `{}` means withdrawn. Readers omit it without reporting
 a rejection or making the directory partial. It cannot establish retirement.
