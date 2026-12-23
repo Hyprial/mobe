@@ -3,8 +3,10 @@
 import argparse
 import os
 import sys
+from contextlib import nullcontext
 
 from . import check_consistency, phase3, priority_approval, sync
+from .github_requests import report_check_requests
 from .phase3_cloud import PhaseCloud
 from .sync import FailureCode
 
@@ -34,7 +36,8 @@ def main(argv=None):
     parser.add_argument("mode", choices=("check", "sync", "review"))
     mode = parser.parse_args(argv).mode
     try:
-        run(mode, os.environ)
+        with report_check_requests() if mode == 'check' else nullcontext():
+            run(mode, os.environ)
     except sync.Failure as error:
         code = error.public_code
         print(code.name if isinstance(code, FailureCode) else "FEEDBACK_SYNC_ERROR", file=sys.stderr)

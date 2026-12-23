@@ -14,7 +14,7 @@
 - Project 最新一次实际 Status 变更为人工设 `Done` 时保留该状态，无时间限制。若 Issue 在这次变更后重开，则按上述规则计算。历史或操作者无法确认时保留 `Done`，并记录 Issue 编号和固定原因码。
 - 对尚未设为 `Done` 的条目，仍沿用已有的人工保持名单和 24 小时内人工 Status 编辑保护。`mode=check` 单独列出开放 Issue 的机器人 `Done → In progress` 更正及人工或历史不明的 `Done` 保留。同步不会关闭 Issue。
 
-[2026-12-23 负责人裁定及原话](https://github.com/Hyprial/mobe/issues/1252#issuecomment-7996145739)取代 #1252 的原完成判据。
+2026-12-23 负责人裁定「同意“只有 issue 关闭才算已完成，有 PR 但 issue 还开着就算进行中”，本来就应该是这个规则」。原话也记录在 #1252，取代原完成判据。
 
 ## 切换步骤
 

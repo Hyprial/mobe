@@ -12,6 +12,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .github_requests import open_request
+
 REPOSITORY_ID = 1362119863
 PUBLIC_REPO = os.environ.get("GITHUB_REPOSITORY", "")
 OWNER = PUBLIC_REPO.partition("/")[0]
@@ -322,8 +324,8 @@ def request(service, url, token=None, body=None, *, method=None):
         headers["Authorization"] = "Bearer " + token
     data = None if body is None else json.dumps(body).encode()
     try:
-        with build_opener(NoRedirect).open(
-            Request(url, data=data, headers=headers, method=method), timeout=25
+        with open_request(
+            build_opener(NoRedirect), Request(url, data=data, headers=headers, method=method), timeout=25,
         ) as f:
             return json.load(f)
     except HTTPError as e:
@@ -445,12 +447,9 @@ class Cloud:
         return request("GitHub issue", url, self.gh)
 
     def redirect_location(self, url):
-        from urllib.error import HTTPError
-
         try:
-            with build_opener(NoRedirect).open(
-                Request(url, headers={"User-Agent": "mobe-feedback-sync"}),
-                timeout=25,
+            with open_request(
+                build_opener(NoRedirect), Request(url, headers={"User-Agent": "mobe-feedback-sync"}), timeout=25,
             ):
                 return None
         except HTTPError as e:
