@@ -61,13 +61,15 @@
 
 ## 5. 门禁
 
-新增 `scripts/ci/check_application_port.py` 与只减不增的账本 `scripts/ci/application-port-baseline.json`，与模块边界门同一套基点规则：完整 40 位 SHA，与基线分支比较，在同一 PR 里新增违规的同时新增账本行会失败。
+门禁是 `scripts/ci/check_application_port.py`，扫描当前代码树，任何一次违规都失败，没有豁免。迁移期间曾用只减不增的账本登记存量；#2352 把它清零，#2380 删除账本。
+
+没有扫描到文件，或 `ports` 下没有找到端口类时，门禁也失败，以免目录改名或搬走后悄悄通过。
 
 在 `src/mobe/core/edge/api` 内，以下都算违规：
 
 1. 对 app 接收方的下划线属性访问（`app._x`），含读、写与调用。
 2. 以常量名对 app 接收方调用 `getattr`、`hasattr`、`setattr`、`delattr`，不论名字是否带下划线。
-3. 以非常量名对 app 接收方做上述调用，或经 `vars(app)`、`app.__dict__`、`operator.attrgetter` 访问。这一类没有账本额度，直接失败。
+3. 以非常量名对 app 接收方做上述调用，或经 `vars(app)`、`app.__dict__`、`operator.attrgetter`、`operator.methodcaller` 访问。
 
 app 接收方是以下两种之一：
 
@@ -77,7 +79,7 @@ app 接收方是以下两种之一：
 规则：
 
 - 名字表写在检查器里，扩充只能通过评审。
-- 账本以「文件 + 访问名 + 访问方式」为身份、按次数登记。首版由检查器从 dev 生成，等于第 1 节盘点。
+- 门禁按「文件 + 访问名 + 访问方式」汇总次数并报告。
 - 门禁先于任何迁移合入。检查器自测须覆盖上述每种形式的正例与反例。
 
 ## 6. 顺序与退出
