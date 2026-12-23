@@ -48,8 +48,29 @@ def parse_issue_refs(body):
     return refs
 
 
+def untrusted_reason(pull):
+    if pull.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR"):
+        return None
+    same = pull.get("same_repository")
+    if same is not True:
+        return "fork" if same is False else "head-repository-unknown"
+    kind = pull.get("author_type")
+    if kind == "User":
+        return None
+    return "bot-author" if kind == "Bot" else "author-type-unknown"
+
+
+def ignored_open_refs(state, number):
+    out = []
+    for pr in state.pulls:
+        reason = untrusted_reason(pr)
+        if reason and pr.get("state") == "open" and number in parse_issue_refs(pr.get("body")):
+            out.append((pr["number"], reason))
+    return sorted(out)
+
+
 def trusted_issue_refs(pull):
-    if pull.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
+    if untrusted_reason(pull) is not None:
         return set()
     return parse_issue_refs(pull.get("body"))
 
@@ -206,6 +227,12 @@ def pulls_with_open_refresh(api):
     listed = api.pulls()
     fresh_open = api.open_pulls()
     by_number = {pr["number"]: pr for pr in listed}
+    if os.getenv("MODE") == "check":
+        for pr in sorted(fresh_open, key=lambda one: one["number"]):
+            rest = by_number.get(pr["number"], {})
+            print("Open PR associations: " + str(pr["number"])
+                  + " rest=" + str(rest.get("author_association"))
+                  + " graphql=" + str(pr.get("author_association")), flush=True)
     missing = [pr["number"] for pr in fresh_open if pr["number"] not in by_number]
     if missing:
         read_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -327,6 +354,11 @@ def changes(state, *, numbers=None, use_pm=True, use_dev=True):
         elif use_dev and existing.get(STATUS) != board_status:
             board.append((url, STATUS, board_status))
             findings["9_dev_status_mismatches"].append(label)
+            if numbers is None and existing.get(STATUS) == "In progress" and board_status == "Todo":
+                ignored = ignored_open_refs(state, number)
+                if ignored:
+                    print(f"Untrusted Issue lines: issue={number} "
+                          + " ".join(f"{pr}:{reason}" for pr, reason in ignored), flush=True)
         if use_pm:
             for name in PM:
                 desired = pm.get(name)
