@@ -30,7 +30,6 @@ jobs:
           - os: windows-2025
             name: windows-x86_64
     runs-on: ${{ matrix.os }}
-    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Test transport crate
