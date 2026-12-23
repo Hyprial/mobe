@@ -102,6 +102,22 @@
     "code": "ORG_SPACE_NOT_JOINED",
     "message": "Organization membership is not active."
    }
+  },
+  {
+   "step": 7,
+   "method": "agent.org.list",
+   "label": "another-device",
+   "origin": "ipc",
+   "params": {
+    "name": "remote"
+   },
+   "error": {
+    "code": "AGENT_NOT_ON_THIS_DEVICE",
+    "message": "Agent 'remote' is on device 'other-device'. Run this command on that device.",
+    "data": {
+     "deviceId": "other-device"
+    }
+   }
   }
  ]
 }

@@ -1,1 +1,1 @@
-Use `mobe agent org ls`, `remove`, and `add` to manage where an Agent is listed. Changes take effect for other members after their devices sync. Existing chats and full-address messaging still work.
+- 可以用 `mobe agent org ls`、`remove`、`add` 查看 Agent 列在哪些组织里，把它移出或放回某个组织的清单。其他成员同步后生效；已有的聊天和发到完整地址的消息不受影响（#2344）。

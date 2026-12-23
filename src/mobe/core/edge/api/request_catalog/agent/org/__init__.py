@@ -36,8 +36,8 @@ def _spec(action: str, *, listed: bool | None) -> MethodSpec:
         MethodError(ipc_errors.INVALID_ARGUMENT, invalid, "Invalid input or ambiguous organization name."),
         MethodError(ipc_errors.AGENT_NOT_FOUND, description="The Agent is unknown."),
         MethodError(
-            ipc_errors.AGENT_NOT_ON_THIS_DEVICE, _object({"deviceName": _TEXT}, "deviceName"),
-            "The Agent is on another device belonging to the owner. The device name is included when known.",
+            ipc_errors.AGENT_NOT_ON_THIS_DEVICE, _object({"deviceId": _TEXT}, "deviceId"),
+            "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches.",
         ),
         MethodError(ipc_errors.ORG_SPACE_NOT_JOINED, description="Organization membership is not active."),
         MethodError(

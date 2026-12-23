@@ -44,13 +44,21 @@ def test_agent_org_commands_use_daemon_and_json(monkeypatch, command, method):
         assert "sync" in human.stdout.lower()
 
 
-def test_agent_org_refusal_is_one_json_error(monkeypatch):
+def test_agent_org_refusal_displays_the_remote_device_id(monkeypatch):
+    message = "Agent 'worker' is on device 'other-device'. Run this command on that device."
+    data = {"deviceId": "other-device"}
+
     def request(_method, _params):
-        raise get_services().CliError("AGENT_NOT_ON_THIS_DEVICE", "Use the other device.", {"deviceName": "other"})
+        raise get_services().CliError("AGENT_NOT_ON_THIS_DEVICE", message, data)
 
     monkeypatch.setattr(support, "_daemon_request", request)
-    result = CliRunner().invoke(app, ["agent", "org", "remove", "worker", "Team", "--json"])
+    runner = CliRunner()
+    argv = ["agent", "org", "remove", "worker", "Team"]
+    result = runner.invoke(app, [*argv, "--json"])
     assert result.exit_code == 1
     assert json.loads(result.stdout) == {
-        "ok": False, "code": "AGENT_NOT_ON_THIS_DEVICE", "error": "Use the other device.", "data": {"deviceName": "other"},
+        "ok": False, "code": "AGENT_NOT_ON_THIS_DEVICE", "error": message, "data": data,
     }
+    human = runner.invoke(app, argv)
+    assert human.exit_code == 1
+    assert "on device 'other-device'" in human.stderr

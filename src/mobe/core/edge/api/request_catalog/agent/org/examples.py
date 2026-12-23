@@ -33,7 +33,9 @@ _LIST = MethodExampleSet(
         MethodExample(
             "agent-on-another-device", "domain-error", "Direct the owner to the device with the Agent.", _PARAMS,
             error=MethodExampleError(
-                ipc_errors.AGENT_NOT_ON_THIS_DEVICE, "Run this command on 'build-host'.", {"deviceName": "build-host"},
+                ipc_errors.AGENT_NOT_ON_THIS_DEVICE,
+                "Agent 'release-bot' is on device 'other-device'. Run this command on that device.",
+                {"deviceId": "other-device"},
             ),
         ),
     ),

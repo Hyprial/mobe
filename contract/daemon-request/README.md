@@ -133,7 +133,10 @@ space IDs. Clients with a selected organization should send its `spaceId`.
 
 These requests require the local owner on the device where the Agent runs. An
 unknown Agent returns `AGENT_NOT_FOUND`. A known Agent on another device of the
-same owner returns `AGENT_NOT_ON_THIS_DEVICE`, with `data.deviceName` when known.
+same owner returns `AGENT_NOT_ON_THIS_DEVICE`. When exactly one device matches,
+`data.deviceId` and the message identify that device. The locally available
+organization directory supplies device IDs and has no device display name field.
+Several matching devices produce a generic message with no error data.
 A mutation without active membership returns `ORG_SPACE_NOT_JOINED`. Unreadable
 or unadopted transfer settings return `SERVICE_UNAVAILABLE` with `data.retryable`
 set to `true`. Success confirms local persistence. Publication happens

@@ -17509,13 +17509,13 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "deviceName": {
+                            "deviceId": {
                               "minLength": 1,
                               "type": "string"
                             }
                           },
                           "required": [
-                            "deviceName"
+                            "deviceId"
                           ],
                           "type": "object"
                         },
@@ -17920,13 +17920,13 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "deviceName": {
+                            "deviceId": {
                               "minLength": 1,
                               "type": "string"
                             }
                           },
                           "required": [
-                            "deviceName"
+                            "deviceId"
                           ],
                           "type": "object"
                         },
@@ -18107,9 +18107,9 @@
             "error": {
               "code": "AGENT_NOT_ON_THIS_DEVICE",
               "data": {
-                "deviceName": "build-host"
+                "deviceId": "other-device"
               },
-              "message": "Run this command on 'build-host'."
+              "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
             },
             "kind": "domain-error",
             "name": "agent-on-another-device",
@@ -18340,13 +18340,13 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "deviceName": {
+                            "deviceId": {
                               "minLength": 1,
                               "type": "string"
                             }
                           },
                           "required": [
-                            "deviceName"
+                            "deviceId"
                           ],
                           "type": "object"
                         },
@@ -138077,17 +138077,17 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
-              "deviceName": {
+              "deviceId": {
                 "minLength": 1,
                 "type": "string"
               }
             },
             "required": [
-              "deviceName"
+              "deviceId"
             ],
             "type": "object"
           },
-          "description": "The Agent is on another device belonging to the owner. The device name is included when known."
+          "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
         },
         {
           "code": "ORG_SPACE_NOT_JOINED",
@@ -138312,17 +138312,17 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
-              "deviceName": {
+              "deviceId": {
                 "minLength": 1,
                 "type": "string"
               }
             },
             "required": [
-              "deviceName"
+              "deviceId"
             ],
             "type": "object"
           },
-          "description": "The Agent is on another device belonging to the owner. The device name is included when known."
+          "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
         },
         {
           "code": "ORG_SPACE_NOT_JOINED",
@@ -138491,9 +138491,9 @@
           "error": {
             "code": "AGENT_NOT_ON_THIS_DEVICE",
             "data": {
-              "deviceName": "build-host"
+              "deviceId": "other-device"
             },
-            "message": "Run this command on 'build-host'."
+            "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
           },
           "kind": "domain-error",
           "name": "agent-on-another-device",
@@ -138539,17 +138539,17 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
-              "deviceName": {
+              "deviceId": {
                 "minLength": 1,
                 "type": "string"
               }
             },
             "required": [
-              "deviceName"
+              "deviceId"
             ],
             "type": "object"
           },
-          "description": "The Agent is on another device belonging to the owner. The device name is included when known."
+          "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
         },
         {
           "code": "ORG_SPACE_NOT_JOINED",

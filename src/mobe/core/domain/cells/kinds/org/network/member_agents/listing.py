@@ -44,13 +44,16 @@ def _local_agent(app: Any, name: str) -> Any:
         if "unavailable" in directory.get("orgDirectoryStatus", {}).values():
             raise _directory_unavailable()
         raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, f"Agent {name!r} was not found.")
-    device = next(iter(devices)) if len(devices) == 1 else None
-    message = (
-        f"Agent {name!r} is on {device!r}. Run this command on that device."
-        if device else f"Agent {name!r} is on another device. Run this command on its device."
-    )
+    if len(devices) == 1:
+        device_id = next(iter(devices))
+        raise DaemonRequestError(
+            ipc_errors.AGENT_NOT_ON_THIS_DEVICE,
+            f"Agent {name!r} is on device {device_id!r}. Run this command on that device.",
+            {"deviceId": device_id},
+        )
     raise DaemonRequestError(
-        ipc_errors.AGENT_NOT_ON_THIS_DEVICE, message, {"deviceName": device} if device else None,
+        ipc_errors.AGENT_NOT_ON_THIS_DEVICE,
+        f"Agent {name!r} is on another device. Run this command on its device.",
     )
 
 

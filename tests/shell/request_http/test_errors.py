@@ -160,7 +160,8 @@ def test_mailbox_limit_is_a_definite_refusal_not_an_unknown_operation(method: st
 @pytest.mark.parametrize(
     ("code", "status", "data"),
     [
-        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, {"deviceName": "other-device"}),
+        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, {"deviceId": "other-device"}),
+        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, None),
         (ipc_errors.ORG_SPACE_NOT_JOINED, 409, None),
         (ipc_errors.SERVICE_UNAVAILABLE, 503, {"retryable": True}),
     ],

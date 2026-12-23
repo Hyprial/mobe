@@ -395,6 +395,18 @@ def test_agent_org_listing_golden(golden_daemon, monkeypatch):
     assert golden.call("agent.org.list", params, label="after-removal")["orgs"][0]["listed"] is False
     assert golden.call("agent.org.add", selection)["changed"] is True
     golden.call("agent.org.add", {**params, "org": "Missing"}, label="not-joined")
+
+    from mobe.core.domain.cells.kinds.org.network.member_agents import listing
+
+    owner = daemon.app.owner
+    agent_id = "a." + "a" * 26
+    monkeypatch.setattr(listing, "chat_directory_for_app", lambda _app: {
+        "targets": [{
+            "targetUri": f"agent:{owner}:other-device:{agent_id}", "agentId": agent_id, "displayName": "remote",
+        }],
+    })
+    golden.call("agent.org.list", {"name": "remote"}, label="another-device")
+    assert golden.steps[-1]["error"]["data"] == {"deviceId": "other-device"}
     golden.check()
 
 

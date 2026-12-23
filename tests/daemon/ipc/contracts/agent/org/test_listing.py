@@ -104,7 +104,8 @@ def test_list_remove_and_add_are_per_org_and_idempotent(listing, name, agent_id)
     ("case", "code", "data"),
     [
         ("missing", "AGENT_NOT_FOUND", None),
-        ("remote", "AGENT_NOT_ON_THIS_DEVICE", {"deviceName": "other-device"}),
+        ("remote", "AGENT_NOT_ON_THIS_DEVICE", {"deviceId": "other-device"}),
+        ("remote-multiple", "AGENT_NOT_ON_THIS_DEVICE", None),
         ("corrupt", "SERVICE_UNAVAILABLE", {"retryable": True}),
         ("carried", "SERVICE_UNAVAILABLE", {"retryable": True}),
     ],
@@ -116,14 +117,12 @@ def test_refusals_leave_settings_unchanged(listing, monkeypatch, action, case, c
     name = "worker"
     if case == "missing":
         name = "missing"
-    elif case == "remote":
+    elif case in ("remote", "remote-multiple"):
         name = "remote"
-        agent_uri = f"agent:{OWNER}:other-device:{AGENT_B}"
-        from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
-
-        monkeypatch.setattr(listing_service, "chat_directory_for_app", lambda _app: {
-            "targets": [{"targetUri": agent_uri, "agentId": AGENT_B, "displayName": name}],
-        })
+        targets = [{"targetUri": f"agent:{OWNER}:other-device:{AGENT_B}", "agentId": AGENT_B, "displayName": name}]
+        if case == "remote-multiple":
+            targets.append({"targetUri": f"agent:{OWNER}:second-device:{AGENT_A}", "agentId": AGENT_A, "displayName": name})
+        monkeypatch.setattr(listing_service, "chat_directory_for_app", lambda _app: {"targets": targets})
     elif case == "corrupt":
         store.path.write_bytes(b"invalid settings")
     elif case == "carried":
@@ -134,6 +133,11 @@ def test_refusals_leave_settings_unchanged(listing, monkeypatch, action, case, c
     with pytest.raises(DaemonRequestError) as refused:
         call(action, name, None if action == "list" else ALPHA)
     assert (refused.value.code, refused.value.data) == (code, data)
+    if case == "remote":
+        assert "on device 'other-device'" in str(refused.value)
+    if case == "remote-multiple":
+        assert "other-device" not in str(refused.value)
+        assert "second-device" not in str(refused.value)
     assert store.path.read_bytes() == saved
 
 
@@ -241,7 +245,7 @@ def test_remote_agent_match_survives_another_organizations_io_error(listing, mon
     monkeypatch.setattr(member_agents.MemberAgentDirectory, "_inventories", inventories)
     with pytest.raises(DaemonRequestError) as found:
         call("list", "remote")
-    assert (found.value.code, found.value.data) == ("AGENT_NOT_ON_THIS_DEVICE", {"deviceName": "other-device"})
+    assert (found.value.code, found.value.data) == ("AGENT_NOT_ON_THIS_DEVICE", {"deviceId": "other-device"})
     with pytest.raises(OSError):
         member_agents.chat_directory_for_app(app)
 

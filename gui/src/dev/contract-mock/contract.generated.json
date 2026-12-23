@@ -4432,9 +4432,9 @@
           "error": {
             "code": "AGENT_NOT_ON_THIS_DEVICE",
             "data": {
-              "deviceName": "build-host"
+              "deviceId": "other-device"
             },
-            "message": "Run this command on 'build-host'."
+            "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
           },
           "kind": "domain-error",
           "name": "agent-on-another-device",
