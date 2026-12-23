@@ -132,6 +132,7 @@ import {
   type OrgCreateOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import { createAgentOrgListingApi } from '../api/agent-org-listing';
 import {
   createOrgRequestActions,
   errorMetadata,
@@ -419,6 +420,7 @@ function detailFor(
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
+    agentListing: createAgentOrgListingApi(client, access),
     autoload: true,
     refusal: (method) => orgMethodRefusal(access, method),
     tabRefusal: (tab) => orgTabRefusal(access, tab),

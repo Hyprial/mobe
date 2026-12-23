@@ -123,6 +123,7 @@ interface OpenOptions {
   readonly agents?: AgentsApi | null;
   readonly refuse?: readonly string[];
   readonly agentCreate?: boolean;
+  readonly renderRemoteAgentDetails?: Parameters<typeof ContactsScreen>[0]['renderRemoteAgentDetails'];
 }
 
 interface ShellRecord {
@@ -171,6 +172,7 @@ async function openContacts(port: Port, options: OpenOptions = {}): Promise<HTML
         chatTargets={async (kind) => (await client.targets({ kind })).targets}
         {...(users ? { users } : {})}
         avatarPorts={createAvatarPorts({ client, methodAccess })}
+        renderRemoteAgentDetails={options.renderRemoteAgentDetails}
       />
     </OrgDomainProvider>,
   );
@@ -344,13 +346,16 @@ describe('contacts', () => {
   });
 
   it('shows remote ownership without opening local Agent controls', async () => {
-    const page = await openContacts(backend());
+    const page = await openContacts(backend(), {
+      renderRemoteAgentDetails: (agent) => <output>{agent.id}</output>,
+    });
     const agent = await within(group(page, 'agents')).findByRole('button', { name: /^Research/ });
     fireEvent.click(agent);
     expect(shellRecord.panels).toEqual([]);
     const card = screen.getByRole('dialog', { name: 'Research' });
     expect(card).toHaveTextContent('所属账号');
     expect(card).toHaveTextContent('设备');
+    expect(within(card).getByText(RESEARCH)).toBeTruthy();
     expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: '关闭对话框' }));
     expect(screen.queryByRole('dialog')).toBeNull();
