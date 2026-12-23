@@ -126,7 +126,7 @@ def keyspace_builder_names(root: Path) -> list[str]:
     return sorted(
         name
         for name, _value in inspect.getmembers(module.KeySpace, inspect.isfunction)
-        if not name.startswith("_") and name not in {"encode_identity", "decode_identity"}
+        if not name.startswith("_") and name not in {"encode_identity", "decode_identity", "announced_identity"}
     )
 
 
