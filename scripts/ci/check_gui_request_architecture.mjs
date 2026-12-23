@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-/** Fail closed when Web GUI or its BFF grows daemon-request architecture drift. */
+/**
+ * Fail closed when Web GUI or its BFF grows daemon-request architecture drift.
+ * - A function is owned by its own name, else by the property or variable it is assigned to. A callback, and a local
+ *   arrow function that the enclosing function calls, are steps of the enclosing function and count for it.
+ * - `this.<field>.get` is a local lookup while every value the file gives the field is a new Map or Set. Transport
+ *   calls are never skipped.
+ * - A reviewed exception applies only while its calls read exactly as listed; the self-test fails on an unused one.
+ */
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,6 +19,23 @@ const DEFAULT_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const BASELINE_RELATIVE_PATH = 'scripts/ci/gui-request-architecture-baseline.json';
 export const REVIEWED_BASELINE_SHA256 = 'a659b32aed73376f2512d653659fb68130e887bee903adb49e607967978f6a23';
 const FIRST_SEED_BASES = new Set(['dev', 'main']);
+export const REVIEWED_EXCEPTIONS = [
+  {
+    kind: 'browser-storage', path: 'gui/src/app/theme.tsx', subject: 'window.localStorage.getItem',
+    calls: ['window.localStorage.getItem(THEME_STORAGE_KEY)'],
+    reason: 'The theme is a display preference of one browser; it is not account data and never reaches the daemon.',
+  },
+  {
+    kind: 'browser-storage', path: 'gui/src/app/theme.tsx', subject: 'window.localStorage.setItem',
+    calls: ['window.localStorage.setItem(THEME_STORAGE_KEY, preference)'],
+    reason: 'The theme is a display preference of one browser; it is not account data and never reaches the daemon.',
+  },
+  {
+    kind: 'request-fanout', path: 'gui/src/features/settings/impl/api/device-apis.ts', subject: 'createDeviceApis.restart',
+    calls: ['client.daemon.restart(params)', 'client.daemon.restart(params)'],
+    reason: 'An unknown restart outcome is resent once with the same idempotency key; the daemon replays the first answer.',
+  },
+];
 const SOURCE_ROOTS = ['gui/src', 'gui/server'];
 const TRANSPORT_ROOTS = ['gui/src/client', 'gui/src/app/backend'];
 
@@ -163,6 +187,66 @@ function requestFromCall(node, contract) {
   return null;
 }
 
+function callsLocal(body, name, self) {
+  let found = false;
+  const visit = node => {
+    if (found || node === self) return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) found = true;
+    else ts.forEachChild(node, visit);
+  };
+  visit(body);
+  return found;
+}
+
+function ownersWithin(node, owners, source) {
+  let holder = node.parent;
+  while (ts.isParenthesizedExpression(holder) || ts.isAsExpression(holder) || ts.isSatisfiesExpression(holder)) holder = holder.parent;
+  if (node.name) return [...owners, node.name.getText(source)];
+  if (ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name)) {
+    const enclosing = ts.findAncestor(holder, ts.isFunctionLike);
+    if (enclosing?.body && callsLocal(enclosing.body, holder.name.text, node)) return owners;
+  }
+  const target = ts.isBinaryExpression(holder) && holder.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    && ts.isPropertyAccessExpression(holder.left) ? holder.left.name : undefined;
+  const assigned = ts.isPropertyAssignment(holder) || ts.isVariableDeclaration(holder) || ts.isPropertyDeclaration(holder);
+  const name = assigned ? holder.name : target;
+  if (name) return [...owners, name.getText(source)];
+  return owners.length ? owners : ['<anonymous>'];
+}
+
+function createsCollection(node) {
+  return node !== undefined && ts.isNewExpression(node)
+    && ['Map', 'Set', 'WeakMap', 'WeakSet'].includes(propertyChain(node.expression));
+}
+
+function localCollections(source) {
+  const fields = new Set();
+  const others = new Set();
+  const visit = node => {
+    if (ts.isPropertyDeclaration(node) && node.initializer) {
+      (createsCollection(node.initializer) ? fields : others).add(`this.${node.name.getText(source)}`);
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !createsCollection(node.right)) {
+      others.add(propertyChain(node.left));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return new Set([...fields].filter(field => !others.has(field)));
+}
+
+function applyExceptions(findings) {
+  const unusedExceptions = [];
+  let remaining = findings;
+  for (const exception of REVIEWED_EXCEPTIONS) {
+    const covered = remaining.filter(row => row.kind === exception.kind && row.path === exception.path && row.subject === exception.subject);
+    if (JSON.stringify(covered.map(row => row.call).sort()) === JSON.stringify([...exception.calls].sort())) {
+      remaining = remaining.filter(row => !covered.includes(row));
+    } else unusedExceptions.push(`${exception.path} ${exception.subject}`);
+  }
+  return { remaining, unusedExceptions };
+}
+
 function scanSource(root, path, contract) {
   const name = relative(root, path).replaceAll('\\', '/');
   const findings = [];
@@ -174,6 +258,7 @@ function scanSource(root, path, contract) {
     findings.push({ kind: 'server-business-module', path: name, subject: dirname(name) });
   }
   const requests = [];
+  const collections = localCollections(source);
   function visit(node, owners, loopDepth) {
     if (ts.isImportDeclaration(node)) {
       const specifier = node.moduleSpecifier.text;
@@ -191,11 +276,11 @@ function scanSource(root, path, contract) {
         }
       }
       if (chain && /(?:^|\.)(?:localStorage|sessionStorage)\.(?:getItem|setItem|removeItem)$/.test(chain)) {
-        findings.push({ kind: 'browser-storage', path: name, subject: chain });
+        findings.push({ kind: 'browser-storage', path: name, subject: chain, call: node.getText(source) });
       }
       const request = requestFromCall(node, contract);
-      if (request) {
-        requests.push({ owner, request });
+      if (request && (request.transport || !collections.has(chain.slice(0, chain.lastIndexOf('.'))))) {
+        requests.push({ owner, call: node.getText(source) });
         if (request.transport && !inTransportLayer) {
           findings.push({ kind: 'transport-bypass', path: name, subject: owner });
         }
@@ -222,7 +307,7 @@ function scanSource(root, path, contract) {
       || ts.isSetAccessorDeclaration(node)
       || ts.isConstructorDeclaration(node);
     const nextOwners = functionNode
-      ? [...owners, node.name?.getText(source) ?? '<anonymous>']
+      ? ownersWithin(node, owners, source)
       : owners;
     const nextLoop = loopDepth + (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node) ? 1 : 0);
     ts.forEachChild(node, child => visit(child, nextOwners, nextLoop));
@@ -230,8 +315,8 @@ function scanSource(root, path, contract) {
   ts.forEachChild(source, node => visit(node, [], 0));
   const counts = new Map();
   for (const request of requests) counts.set(request.owner, (counts.get(request.owner) ?? 0) + 1);
-  for (const [owner, count] of counts) {
-    if (count > 1) for (let index = 0; index < count; index += 1) findings.push({ kind: 'request-fanout', path: name, subject: owner });
+  for (const { owner, call } of requests) {
+    if (counts.get(owner) > 1) findings.push({ kind: 'request-fanout', path: name, subject: owner, call });
   }
   return findings;
 }
@@ -241,8 +326,9 @@ export function scan(root) {
   try {
     const contract = catalog(resolved);
     const findings = sourceFiles(resolved).flatMap(path => scanSource(resolved, path, contract));
-    const result = rows(findings);
-    return { status: result.length ? 'FAIL' : 'PASS', findings: result, violations: result, summary: summary(result) };
+    const { remaining, unusedExceptions } = applyExceptions(findings);
+    const result = rows(remaining);
+    return { status: result.length ? 'FAIL' : 'PASS', findings: result, violations: result, summary: summary(result), unusedExceptions };
   } catch (error) {
     const row = { kind: 'invalid-catalog', path: 'contract/daemon-request/openapi.json', subject: error.message, count: 1 };
     return { status: 'FAIL', findings: [row], violations: [row], summary: { 'invalid-catalog': 1 } };
