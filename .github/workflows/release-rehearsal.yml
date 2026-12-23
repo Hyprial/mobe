@@ -1,0 +1,77 @@
+# Temporary release rehearsal on a test branch. Read-only token, no secrets, nothing is published.
+name: release-rehearsal
+on:
+  push:
+    branches:
+      - test/release-rehearsal
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - 246718e0719bee917597db65e23b88236b5bdf63
+          - 9845e9ca64ba23be7b9f312a9c228e5d555a108c
+    defaults:
+      run:
+        shell: bash
+    env:
+      MOBE_RELEASE_TRACK: internal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+          enable-cache: false
+      - name: Download the public wheels
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          mkdir "$RUNNER_TEMP/wheels"; cd "$RUNNER_TEMP/wheels"
+          base=https://dl.hyprial.com/wheel/internal
+          curl -fsS --retry 3 -A mobe-release-verify/1 -o SHA256SUMS "$base/SHA256SUMS"
+          while read -r _ name; do curl -fsS --retry 3 -A mobe-release-verify/1 -o "$name" "$base/${name//+/%2B}"; done < SHA256SUMS
+          sha256sum -c SHA256SUMS
+          version=$(sed -nE '1s/.*mobe-([^-]+)-.*/\1/p' SHA256SUMS)
+          source=$(git -C "$GITHUB_WORKSPACE" rev-parse "${version##*+g}^{commit}")
+          { echo "MOBE_TAILCAT_WHEEL_VERSION=$version"; echo "MOBE_TAILCAT_SOURCE_COMMIT=$source"; echo "SOURCE_SHA=$source"; } >> "$GITHUB_ENV"
+          echo "wheels: $version from $source"
+      - name: wheel-release, layout check
+        run: uv run --no-project --python 3.12 python scripts/ci/verify_tailcat_wheels.py "$RUNNER_TEMP/wheels"
+      - name: wheel-release, files that would go to the download site
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --no-project --python 3.12 python -c 'import os, sys; sys.path.insert(0,"scripts/ci"); from pathlib import Path; from publish_wheels import wheel_objects; o=wheel_objects(Path(os.environ["RUNNER_TEMP"])/"wheels", "internal", os.environ["SOURCE_SHA"]); print("\n".join(x.key for x in o)); [print("==", x.key, x.body.decode(), sep="\n") for x in o if "SHA256SUMS" in x.key]'
+      - name: wheel-release, GitHub Release assembly (dry run)
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.12 python scripts/ci/attach_wheel_assets.py --directory "$RUNNER_TEMP/wheels" --tag "$MOBE_RELEASE_TRACK" --version "$MOBE_TAILCAT_WHEEL_VERSION" --source-sha "$SOURCE_SHA" --github-repo "$GITHUB_REPOSITORY" --dry-run
+      - name: package-clients, admit for the current internal commit
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/out"
+          env EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/dev GITHUB_SHA="$(git rev-parse origin/dev)" GITHUB_OUTPUT="$RUNNER_TEMP/out" \
+            INPUT_SHA="$(git rev-parse 'refs/tags/internal^{commit}')" INPUT_TRACK=internal INPUT_PLATFORMS=all INPUT_SIGNING=formal \
+            uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit
+          cat "$RUNNER_TEMP/out"; grep -qx 'track=internal' "$RUNNER_TEMP/out"
+      - name: package-clients, admit refuses or admits an older commit without crashing
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          old=$(git rev-parse 'refs/tags/internal^{commit}~1'); code=0
+          env EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/dev GITHUB_SHA="$(git rev-parse origin/dev)" GITHUB_OUTPUT="$RUNNER_TEMP/out2" \
+            INPUT_SHA="$old" INPUT_TRACK=internal INPUT_PLATFORMS=all INPUT_SIGNING=formal \
+            uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit > "$RUNNER_TEMP/log" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/log"; echo "exit code $code"
+          if grep -q Traceback "$RUNNER_TEMP/log"; then exit 1; fi
