@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from mobe.kernel import RequestPortError, ipc_errors
 from mobe.cli.commands.agent.cell import cell_app
+from mobe.cli.commands.agent.cell.commands import render_cell_apply
 from mobe.cli.commands.common import support as cli_support
 from mobe.cli.commands.common.root import app as root_app
 import mobe.cli.runtime.entry  # noqa: F401
@@ -155,6 +156,23 @@ def test_apply_reads_file_and_sends_cas_update(
             },
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("applied", "state", "last_line"),
+    [
+        (7, "active", "已提交，正在应用；用 `mobe agent cell show` 查看进度"),
+        (0, "unknown", "已提交，正在应用；用 `mobe agent cell show` 查看进度"),
+        (7, "degraded", "新设置还没生效，用 `mobe agent cell show` 查看进度"),
+        (8, "active", "state: active"),
+    ],
+    ids=["ordinary", "nothing-confirmed", "download-or-failure-known", "in-effect"],
+)
+def test_apply_says_what_happens_with_the_new_settings(
+    applied: int, state: str, last_line: str
+) -> None:
+    answer = {"cellId": "c.example", "revision": 8, "appliedRevision": applied, "state": state}
+    assert render_cell_apply(answer).splitlines()[-1] == last_line
 
 
 def test_apply_rejects_immutable_fields_and_invalid_files_locally(

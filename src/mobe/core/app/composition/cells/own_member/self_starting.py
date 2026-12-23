@@ -16,12 +16,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mobe.core.app.composition.cells.member_rows import _model_vendor
 from mobe.core.app.composition.cells.own_member.waiting_change import WaitingChange, WaitingChanges
 from mobe.kernel import ipc_errors
 
-_LAUNCH_SETTINGS = (
-    "harness", "headless", "model", "model_provider", "model_binding", "cwd", "args",
-)
+_LAUNCH_SETTINGS = ("harness", "headless", "model", "model_binding", "cwd", "args")
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +126,7 @@ class SelfStartingMembers:
         if row is None or getattr(row, "deferred_start", None) is None or not _still_waits(row):
             return None
         waiting = harnesses.actor.projection.read_launch_spec(harness_id)
-        if any(
+        if _model_vendor(waiting) != _model_vendor(wanted) or any(
             getattr(waiting, name, None) != getattr(wanted, name, None)
             for name in _LAUNCH_SETTINGS
         ):

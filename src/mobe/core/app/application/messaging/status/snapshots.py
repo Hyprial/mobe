@@ -5,6 +5,7 @@ from __future__ import annotations
 from __future__ import annotations
 import contextlib
 import re
+import shlex
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from collections import defaultdict
@@ -116,11 +117,44 @@ def _download_start_failure(
         row = rows.get(harness_id, {})
         if row.get("running"):
             return None
-        error = row.get("error")
-        if row.get("state") != "failed" and isinstance(error, str) and _names_sdk_download(error):
-            message = error
-        return f"restore:{harness_id}:{at_ms}", _sdk_download_message(message), at_ms
+        note = download_note(spec, message, row.get("state"), row.get("error"))
+        return f"restore:{harness_id}:{at_ms}", note, at_ms
     return None
+
+
+def download_note(spec: HarnessLaunchSpec, message: str, state: object, error: object) -> str:
+    """What a user reads about ``spec``, stored as failed for its download with ``message`` (#2237).
+
+    ``state`` and ``error`` are those of its harness.  They are newer than the
+    stored message, which a final failure replaces a moment later.
+    """
+
+    if isinstance(error, str) and _names_sdk_download(error):
+        if state != "failed":
+            return _sdk_download_message(error)
+        if "失败" in error.partition("：")[0]:
+            message = error
+    if spec.member not in (None, spec.name):
+        return _stopped_member_note(spec, message)
+    return _sdk_download_message(message)
+
+
+def _stopped_member_note(spec: HarnessLaunchSpec, message: str) -> str:
+    """Why a declared member stays stopped, and the command that starts it (#2237).
+
+    Nothing starts such a member again by itself, nor does a start of its Agent.
+    """
+
+    command = ["mobe", "agent", "start", spec.harness, "--name", spec.name, "--member", str(spec.member)]
+    if spec.headless:
+        command.append("--headless")
+    state, _, reason = message.partition("：")
+    if state.startswith(_INTERRUPTED_DOWNLOAD):
+        cause, first = "上次启动时依赖 claude-agent-sdk 没有下载完", "请"
+    else:
+        known = f"（{reason}）" if _REASON_CATEGORY.fullmatch(reason) else ""
+        cause, first = f"下载依赖 claude-agent-sdk 失败{known}", "请处理后"
+    return f"成员 {spec.member} 已停止：{cause}。{first}运行 `{shlex.join(command)}`"
 
 
 class _WorkerSnapshotMixin:

@@ -262,17 +262,20 @@ def _validate_candidate_cell(cell: Cell, changes: Mapping[str, Any]) -> None:
 def _show_settings_in_effect(app: Any, agent: Any, snapshot: Any, payload: dict[str, Any]) -> None:
     """Replace what the actor has observed by what the members really run with (#2237).
 
-    An actor snapshot has no value for a state that is not known yet, so that
-    one is ``degraded`` without a reason.
+    An actor snapshot has no value for a state that is not known yet.  Without
+    any confirmed revision that one is ``empty``, as before a first document.
     """
 
     from mobe.core.app.composition.cell_observation.unapplied import UNCONFIRMED, read_settings
 
     settings = read_settings(app, agent, snapshot)
+    state = settings.state
+    if state == UNCONFIRMED:
+        state = "degraded" if settings.revision else "empty"
     payload.update(
         effectiveRevision=settings.revision,
         effectiveDocumentDigest=settings.document_digest,
-        state="degraded" if settings.state == UNCONFIRMED else settings.state,
+        state=state,
         reason=settings.reason,
     )
     if settings.observed is not None:
@@ -283,6 +286,7 @@ def _show_settings_in_effect(app: Any, agent: Any, snapshot: Any, payload: dict[
             member["policyRevision"] = shown.policy_revision
             member["policyDigest"] = shown.policy_digest
             member["lastError"] = shown.reason or member["lastError"]
+            member["phase"] = shown.phase or member["phase"]
 
 
 def _effective_state(app: Any, agent: Any, cell_id: str) -> tuple[int, str]:

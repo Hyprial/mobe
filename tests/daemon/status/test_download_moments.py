@@ -188,6 +188,14 @@ def test_a_harness_that_gave_up_is_not_starting_while_its_mark_is_written(
     [
         ({"state": "retrying", "running": False}, _DOWNLOADING),
         ({"state": "failed", "running": False}, _INTERRUPTED),
+        (
+            {
+                "state": "failed",
+                "running": False,
+                "error": "下载依赖 claude-agent-sdk 1.2.3 失败，请手动启动：没有权限",
+            },
+            "下载依赖 claude-agent-sdk 失败，请手动启动：没有权限",
+        ),
         ({"state": None, "running": True}, None),
     ],
 )

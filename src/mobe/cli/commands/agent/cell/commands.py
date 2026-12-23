@@ -23,6 +23,7 @@ from mobe.cli.runtime import CliRuntime
 
 JsonObject = dict[str, Any]
 
+_SUBMITTED = "已提交，正在应用；用 `mobe agent cell show` 查看进度"
 _NOT_IN_EFFECT_YET = "新设置还没生效，用 `mobe agent cell show` 查看进度"
 
 cell_app = group(
@@ -143,7 +144,7 @@ def render_cell_apply(data: Mapping[str, Any]) -> str:
         f"state: {data.get('state', 'unknown')}",
     ]
     if isinstance(revision, int) and isinstance(applied, int) and applied < revision:
-        lines.append(_NOT_IN_EFFECT_YET)
+        lines.append(_NOT_IN_EFFECT_YET if data.get("state") == "degraded" else _SUBMITTED)
     return "\n".join(lines)
 
 

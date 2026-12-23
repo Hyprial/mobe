@@ -28,6 +28,7 @@ from mobe.core.domain.cells.model import (
 )
 from mobe.core.domain.cells.ports import CellRuntimeHealth
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.runtime.agent.desired_state import DesiredState
 from mobe.kernel import (
     DaemonRequestError,
     canonical_agent_uri,
@@ -244,6 +245,7 @@ def _make_app(
             {CELL_ID: _reconciled(snapshot)} if snapshot else {}
         ),
         _require_orgfs_runtime=require_orgfs,
+        desired_state=SimpleNamespace(load=DesiredState),
     )
     app.agent_cell_get = lambda params, *, trusted_message_origin=None: get_agent_cell(
         app, params, trusted_message_origin=trusted_message_origin
@@ -295,7 +297,7 @@ def test_get_observes_only_the_blocked_members_pending_restart():
     agent = app.agents.get("worker")
     identity = SimpleNamespace(read_agent=lambda _: agent, read_binding_key=lambda _: (3, None, None, None))
     app._agent_session_domains = SimpleNamespace(agent=identity)
-    pending = SimpleNamespace(name="editor", waiting_for_restart_turn=True, settings=None,
+    pending = SimpleNamespace(name="editor", waiting_for_restart_turn=True, settings=None, launch_member=None,
                               applied_revision=0, policy_digest=None, last_error=None)
     app._cell_reconcile_coordinator = _FakeActorRegistry({CELL_ID: _reconciled(snap, pending)})
     own, editor = get_agent_cell(app, {"name": "worker"})["snapshot"]["members"]

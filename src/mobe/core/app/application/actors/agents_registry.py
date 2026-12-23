@@ -18,7 +18,7 @@ from mobe.identity import (
     desired_generation,
     is_inactive,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_uri
+from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri
 from .status_projection import actor_status_snapshot
 from mobe.core.runtime.agent.desired_state  import (
     DesiredState,
@@ -314,6 +314,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         statuses = report()
         if not isinstance(statuses, tuple | list):
             return None
+        if member_actor_parts(actor.rpartition(":")[2]) is not None:
+            return self._declared_member_running(actor, statuses, desired)
         for status in statuses:
             if not isinstance(status, dict):
                 continue
@@ -333,6 +335,22 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 or name == actor
             ):
                 return bool(status.get("running"))
+        return None
+
+    def _declared_member_running(
+        self, actor: str, statuses: tuple[object, ...] | list[object], desired: DesiredState | None
+    ) -> bool | None:
+        """The same for a declared member, whose row carries the name of its Agent."""
+
+        rows = {row.get("id"): row for row in statuses if isinstance(row, dict)}
+        try:
+            specs = (desired or self.desired_state.load()).harnesses
+        except Exception:  # noqa: BLE001 - mirrors _canonical_harness_uri
+            return None
+        for spec in specs:
+            row = rows.get(f"{spec.harness}:{spec.member or spec.name}")
+            if row is not None and self._canonical_harness_uri(spec.name, spec) == actor:
+                return bool(row.get("running"))
         return None
 
     def _worker_session_ref(self, actor: str) -> str | None:

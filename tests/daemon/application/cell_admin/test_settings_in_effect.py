@@ -159,15 +159,16 @@ def test_the_answer_to_a_change_names_the_revision_in_effect(download: _Download
     params = {**current["params"]}
     [own] = params["cell.members"]
     params["cell.members"] = {own: {**params["cell.members"][own], **_TIGHT}}
-    for _ in range(2):
+    for sentence in (
+        "已提交，正在应用；用 `mobe agent cell show` 查看进度",
+        "新设置还没生效，用 `mobe agent cell show` 查看进度",
+    ):
         answer = download.app.handle(
             "agent.cell.update",
             {"name": "foo", "expectedRevision": current["revision"], "params": params},
         )
         assert answer["appliedRevision"] == download.cell.revision < answer["revision"]
-        assert render_cell_apply(answer).endswith(
-            "新设置还没生效，用 `mobe agent cell show` 查看进度"
-        )
+        assert render_cell_apply(answer).splitlines()[-1] == sentence
         _assert_old_settings(download, answer["revision"], _DOWNLOADING)
         current = _get(download)["cell"]
         params["cell.members"][own]["allow"] = ["Read", "Grep"]
