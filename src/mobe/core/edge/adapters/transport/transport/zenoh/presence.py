@@ -134,13 +134,26 @@ class LivelinessDirectory:
         self._update("actor", sample)
 
     def _confirm_present(self, kind: str, identity: str, timeout: float) -> bool:
-        key = (
-            self._keys.actor_liveliness(identity)
-            if kind == "actor"
-            else self._keys.mailbox_liveliness(identity)
-        )
-        samples = self._session.get_liveliness(key, timeout=timeout)
-        return any(sample.key == key and sample.kind == "put" for sample in samples)
+        """Query the current token; a mailbox name may be announced unencoded.
+
+        Older daemons declare the raw mailbox name.  It is queried only when
+        the encoded key has no token and the raw name is one valid segment.
+        """
+
+        if kind == "actor":
+            keys = (self._keys.actor_liveliness(identity),)
+        else:
+            keys = self._keys.mailbox_liveliness_keys(identity)
+        deadline = time.monotonic() + timeout
+        remaining = timeout
+        for key in keys:
+            samples = self._session.get_liveliness(key, timeout=remaining)
+            if any(sample.key == key and sample.kind == "put" for sample in samples):
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+        return False
 
     def _mailbox_event(self, sample: TransportSample) -> None:
         self._update("mailbox", sample)
