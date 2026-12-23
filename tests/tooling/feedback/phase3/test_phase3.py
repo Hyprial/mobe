@@ -1,9 +1,12 @@
 """Phase 3 behavior against in-memory snapshots; no cloud credentials."""
 
 from scripts.feedback import phase3 as p
+import io
 import unittest
+from contextlib import redirect_stdout
 from copy import deepcopy
-from unittest.mock import Mock
+from datetime import datetime, timezone
+from unittest.mock import Mock, patch
 
 from scripts.feedback import sync as s
 
@@ -145,6 +148,86 @@ class Handlers(unittest.TestCase):
                      "set_assignees", "write_progress", "flag_publication_risk",
                      "reserve_publication", "submit_publication", "link_publication"):
             getattr(api, name).assert_not_called()
+
+    def changed_status_cloud(self, *, changed_during_run=True):
+        api = sample_cloud()
+        one = issue(1414)
+        one["created_at"] = one["updated_at"] = "2026-12-23T02:40:00Z"
+        pr = pull(2169, "Issue: #1414")
+        stamp = "2026-12-23T02:51:21Z" if changed_during_run else "2026-12-23T02:40:00Z"
+        pr["created_at"] = pr["updated_at"] = stamp
+        api.issues.return_value = [one]
+        api.pulls.return_value = [pr]
+        api.feedback_records.return_value = []
+        api.project_items.return_value = {one["html_url"]: {"id": "itemA", "values": {"Status": "Todo"}}}
+        api.progress_records.return_value = [("recDev", p.projection(one, [pr], "In progress", {}))]
+
+        def apply_status(changes, _fields):
+            for item_id, field, value in changes:
+                self.assertEqual((item_id, field), ("itemA", p.STATUS))
+                api.project_items.return_value[one["html_url"]]["values"][field] = value
+
+        api.write_project.side_effect = apply_status
+        started = datetime(2026, 12, 23, 2, 47, 34, tzinfo=timezone.utc)
+        return api, started
+
+    def consistency_audit(self, api, started, *, gate=True):
+        from scripts.feedback import check_consistency as checker
+        cloud = Mock()
+        cloud.records.return_value = []
+        cloud.mobe_issues.return_value = []
+        cloud.board_items.return_value = {}
+        return checker.audit(cloud, api, gate=gate, started_at=started)
+
+    def test_consistency_repairs_status_once_when_pr_changed_during_run(self):
+        api, started = self.changed_status_cloud()
+        self.consistency_audit(api, started)
+        api.write_project.assert_called_once()
+        self.assertEqual(api.project_items.return_value[s.DEST + "1414"]["values"][p.STATUS], "In progress")
+        self.assert_no_write_except_status(api)
+
+    def assert_no_write_except_status(self, api):
+        for name in ("ensure_project_fields", "ensure_project_items", "set_assignees", "write_progress",
+                     "flag_publication_risk", "reserve_publication", "submit_publication", "link_publication"):
+            getattr(api, name).assert_not_called()
+
+    def test_consistency_rejects_real_status_mismatch_without_concurrent_change(self):
+        api, started = self.changed_status_cloud(changed_during_run=False)
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, started)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        api.write_project.assert_not_called()
+
+    def test_consistency_rejects_status_mismatch_remaining_after_one_repair(self):
+        api, started = self.changed_status_cloud()
+        api.write_project.side_effect = None
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, started)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        api.write_project.assert_called_once()
+
+    def test_check_only_reports_concurrent_status_change_without_writing(self):
+        api, started = self.changed_status_cloud()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.consistency_audit(api, started, gate=False)
+        self.assertIn("Development status changed during run: 1414", output.getvalue())
+        api.write_project.assert_not_called()
+        api.write_progress.assert_not_called()
+
+    def test_other_hard_mismatch_or_more_than_five_statuses_never_repairs(self):
+        for findings in (
+            {"9_dev_status_mismatches": ["1414"], "10_progress_missing": ["1414"]},
+            {"9_dev_status_mismatches": [str(number) for number in range(6)]},
+        ):
+            with self.subTest(findings=findings):
+                api, started = self.changed_status_cloud()
+                full = {name: [] for name in p.AUDIT_CATEGORIES}
+                full.update(findings)
+                with patch.object(p, "audit", return_value=full):
+                    with self.assertRaises(s.Failure):
+                        self.consistency_audit(api, started)
+                api.write_project.assert_not_called()
 
     def test_dry_run_plans_without_writes_and_audit_reports_actual_drift(self):
         api = sample_cloud()

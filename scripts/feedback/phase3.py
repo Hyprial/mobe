@@ -5,6 +5,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from . import priority_approval as approval
 from . import sync as s
@@ -659,6 +660,35 @@ def pr_change(api, number, *, check=False):
 def issue_change(api, number, *, check=False):
     _validate_number(number)
     return run(api, snapshot(api, use_members=False), check=check, numbers={number}, use_pm=False)
+
+
+def _changed_after(record, started_at):
+    for name in ("created_at", "updated_at"):
+        value = record.get(name)
+        if value is None:
+            continue
+        try:
+            changed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+        except ValueError:
+            changed = None
+        if changed is None or changed.tzinfo is None:
+            raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID)
+        if changed > started_at:
+            return True
+    return False
+
+
+def dev_status_changes_during_run(api, numbers, started_at):
+    """Return only mismatches whose current Issue or associated PR changed after the run began."""
+    numbers = sorted(numbers)
+    for number in numbers:
+        _validate_number(number)
+    state = snapshot(api, use_members=False)
+    issues = {issue["number"]: issue for issue in state.issues}
+    return [number for number in numbers if number in issues and (
+        _changed_after(issues[number], started_at)
+        or any(_changed_after(pr, started_at) for pr in state.prs.get(number, []))
+    )]
 
 
 def audit(api):
