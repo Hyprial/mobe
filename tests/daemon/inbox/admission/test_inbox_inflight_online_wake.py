@@ -175,6 +175,31 @@ def test_online_wake_survives_inflight_failed_receipt(
         except BaseException as error:
             errors.append(repr(error))
 
+    def scene_outbox_item():
+        """Read the outbox row for the observation, or None if delivery settled it.
+
+        #1975 follow-up: on the native transport the wake's own redelivery can
+        settle before this read, and a delivered message leaves the outbox, so
+        a missing row is a legitimate order there -- but only with the
+        receiver's own record that it has the message, which is what the last
+        assertions check too.  A row that is gone without that record was lost,
+        and fails here.  On the memory transport there is no receiver that
+        could prove the delivery, so a missing row fails as it always did.
+        """
+
+        item = inbox.outbox_item_for_message(message.message_id)
+        if item is not None:
+            return item
+        assert native, (
+            "the outbox row is gone on the memory transport, where no receiver "
+            "could have taken the message"
+        )
+        assert receiver.has_received(message.message_id), (
+            "the outbox row is gone and the receiver does not have the message: "
+            "it was lost, not delivered by the wake's redelivery"
+        )
+        return None
+
     try:
         assert inbox.submit(message).queued
         for _ in range(2):
@@ -221,18 +246,21 @@ def test_online_wake_survives_inflight_failed_receipt(
         else:
             session.actor_event(RECIPIENT)
         assert router.wake_settled.wait(3)
+        after_wake = scene_outbox_item()
         observation["after_wake_due"] = (
-            inbox.outbox_item(message.message_id).next_attempt_ms - epoch
+            None if after_wake is None else after_wake.next_attempt_ms - epoch
         )
+        observation["after_wake_settled"] = after_wake is None
         observation["wake_receipts"] = router.wakes
         if wake_first:
             release.set()
             worker.join(3)
             assert not worker.is_alive() and not errors
         owner._io_worker._completion_sink = original_sink
-        item = inbox.outbox_item(message.message_id)
-        observation["final_due"] = item.next_attempt_ms - epoch
-        observation["attempts"] = item.attempts
+        item = scene_outbox_item()
+        observation["final_due"] = None if item is None else item.next_attempt_ms - epoch
+        observation["attempts"] = None if item is None else item.attempts
+        observation["settled_before_scene_read"] = item is None
         observation["online"] = directory.actor_online(RECIPIENT)
         clock[0] = epoch + 90_000
         result = inbox.retry_due(now_ms=clock[0])
