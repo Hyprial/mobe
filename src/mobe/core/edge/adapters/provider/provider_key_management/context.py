@@ -66,12 +66,15 @@ def service_for(app: Any) -> ProviderKeyService:
 
 
 def _resolve_signer(app: Any) -> Any:
+    resolver = getattr(app, "_user_key_signer_for", None)
+    if callable(resolver):
+        try:
+            return resolver()
+        except UserKey.Error:
+            raise _unavailable() from None
     signer = getattr(app, "_user_key_signer", None)
     if signer is not None:
         return signer
-    resolver = getattr(app, "_user_key_signer_for", None)
-    if callable(resolver):
-        return resolver()
     raise _unavailable()
 
 

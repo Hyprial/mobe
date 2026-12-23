@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.agent.actor.ports import (
         AgentHarnessArgsUpdated, SetHarnessArgsCommand,
     )
+    from mobe.core.domain.cells.kinds.agent.interface import DestroyPlan, ReplaceAgentDestroyPlanCommand, SaveAgentDestroyPlanCommand
     from mobe.core.domain.cells.kinds.user.interface import (
         OIDC_IDENTITY_MODE, MailboxCapabilityMissing, MailboxClosed, MailboxClosedError, MailboxConflict, MailboxCreated, MailboxError, MailboxHttpRequest, MailboxNotFound,
         MailboxNotLoggedIn, MailboxPrincipal, MailboxPrincipalMismatch, MailboxRateLimited, MailboxReplyReceipt, MailboxRequestItem, MailboxRequestPage, MailboxRequestReceipt,
@@ -369,6 +370,9 @@ _FACADE_EXPORTS = {
     'agent_config_digest': ('mobe.core.domain.cells.kinds.agent.registry.config_binding', 'agent_config_digest'),
     'UpdateAgentCommand': ('mobe.core.domain.cells.kinds.agent.actor.ports', 'UpdateAgentCommand'),
     'RenameAgentCommand': ('mobe.core.domain.cells.kinds.agent.actor.ports', 'RenameAgentCommand'),
+    'DestroyPlan': ('mobe.core.domain.cells.kinds.agent.interface', 'DestroyPlan'),
+    'ReplaceAgentDestroyPlanCommand': ('mobe.core.domain.cells.kinds.agent.interface', 'ReplaceAgentDestroyPlanCommand'),
+    'SaveAgentDestroyPlanCommand': ('mobe.core.domain.cells.kinds.agent.interface', 'SaveAgentDestroyPlanCommand'),
     'UserHomeError': ('mobe.core.domain.cells.kinds.user.users.home', 'UserHomeError'),
     'UserStore': ('mobe.core.domain.cells.kinds.user.users.store._store', 'UserStore'),
     'UserStoreError': ('mobe.core.domain.cells.kinds.user.users.store._base', 'UserStoreError'),
@@ -715,6 +719,7 @@ __all__ = [
     'ReleaseAgentDestroyReservationCommand',
     'ReleaseAgentRuntimeLaunchCommand',
     'RenameAgentCommand',
+    'DestroyPlan', 'ReplaceAgentDestroyPlanCommand', 'SaveAgentDestroyPlanCommand',
     'ReserveAgentDestroyCommand',
     'RestorePolicyAuthority',
     'RestorePolicyError',

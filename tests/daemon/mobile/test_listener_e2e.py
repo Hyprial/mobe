@@ -141,7 +141,7 @@ def _pair_over_wire(app: Any, sock_path: Path, target_host: str, tag_base: int =
 class _RpcCapableFakeApp(FakeDaemonApp):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._inbox = object()
+        self.inbox_service_ready = True
         self.node_id = "node-mobile-e2e"
         self.agents = None
         self.invocations: list[tuple[str, dict[str, Any]]] = []

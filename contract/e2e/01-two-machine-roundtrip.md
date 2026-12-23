@@ -28,11 +28,16 @@ is not copied into the image or included in the source-input identity; it only
 provides build-time trust. Without that setting the normal platform trust
 behavior is retained.
 
-Scouting, gossip and usage fetch are explicitly disabled. Each entrypoint
-uses the public device-key initializer in its disposable home, then runs the
-daemon as PID 1. The launcher supplies a private Unix Zenoh backend, the
+Configure four disposable accounts using the [shared controlled issuer inputs](25-tailcat-org-invite-join.md#controlled-issuer-shared-by-invitation-runners).
+The issuer must be reachable and trusted both from the host and from the internal
+bridge. The runner does not launch the issuer or open an external route. Missing
+prerequisites produce `RESULT BLOCKED E2E-001`. `--local` reports the separate
+`two-machine-roundtrip-local` message diagnostic.
+
+Scouting, gossip and usage fetch are explicitly disabled. Each node logs in once
+in its disposable home, then runs the daemon as PID 1. The launcher supplies a private Unix Zenoh backend, the
 pinned sidecar and private relay on every boot. The creator uses normal
-`org create`, and each additional node uses a fresh public invite/join;
+`org create`, and each additional node redeems a fresh v4 link issued with `org invite --verify-account`;
 invite bearers travel only on stdin. The endpoint proof requires the private
 Unix backend and the reported sidecar slots to be dialed, rejecting direct
 TCP and foreign filesystem endpoints. This covers the current managed

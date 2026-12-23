@@ -137,6 +137,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     vector_covers,
     vector_digest,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import SYNC_BLOB_REASON
 
 _REQUIRED: Any = object()
 
@@ -239,11 +240,13 @@ class StateTreeOps:
         self._refresh_members(space)
         self._refresh_versions(space, list(space.nodes))
 
-    @staticmethod
-    def _bound_index(space: _Space, registry: DocRegistry) -> NodeIndex:
+    def _bound_index(self, space: _Space, registry: DocRegistry) -> NodeIndex:
+        """Bind the index and cache whether this directory has a stored root row."""
+
         index = registry.doc_index
         if index is None or index.nodes is not space.nodes:
             index = NodeIndex(space.nodes)
+            index.committed_root = self._has_committed_tree_root(space)
             registry.doc_index = index
         return index
 
@@ -613,6 +616,7 @@ class StateTreeOps:
                     del space.tree.nodes[node_id]
 
         doomed = [space.nodes[node_id] for node_id in targets]
+        self._record_removed_blobs(digests)
         old_paths = {item.node_id: old_path}
         self._commit_many(
             space, (("tree", operation),), deletes=doc_ids, history=(live, "removed", old_paths)
@@ -626,6 +630,10 @@ class StateTreeOps:
         registry.doc_index = None
         self._release_blobs(space_id, digests)
 
+    def _record_removed_blobs(self, digests: set[str | None]) -> None:
+        if self.blobs is not None and hasattr(self.blobs, "queue_reclaims"):
+            self.blobs.queue_reclaims(None, tuple(sorted(digest for digest in digests if digest)))
+
     def _release_blobs(self, space_id: str, digests: set[str | None]) -> None:
         """Release blob references that no remaining row retains (§9 R13)."""
 
@@ -634,7 +642,7 @@ class StateTreeOps:
         retained = set(self.retained_blob_digests(space_id))
         for digest in sorted(digest for digest in digests if digest and digest not in retained):
             try:
-                self.blobs.release(space_id, digest)
+                self.blobs.release(space_id, digest, keep_reason=SYNC_BLOB_REASON)
             except Exception as exc:
                 self._log("warn", "orgfs.blob.release-failed", spaceId=space_id, digest=digest, error=str(exc))
 

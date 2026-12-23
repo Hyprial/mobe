@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -382,21 +382,11 @@ def test_the_encryption_key_step_holds_the_identity_transaction_lock(
     assert len(home.keys()) == 1
 
 
-def test_a_lock_this_process_already_holds_does_not_skip_the_encryption_key(
-    tmp_path: Path,
-) -> None:
-    """The launch-time lock is this process's own; the step must not wait on it.
-
-    Serving start runs the recovery thread while ``daemon run`` still holds the
-    home identity transaction lock.  A second lock object in the same process
-    contends with it, so taking the lock again would always time out and skip
-    the key.  The step runs at once under the lock already held.
-    """
-
+def test_the_launch_owner_can_lend_its_lock_to_the_encryption_step(tmp_path: Path) -> None:
     home = KeyHome(tmp_path).registered()
     started = time.monotonic()
     with IdentityTransactionLock.acquire(home.dir, timeout=0):
-        outcome = home.recovery().run()
+        outcome = home.recovery().run(borrow_identity=lambda: nullcontext(True))
 
     assert outcome == "initialized"
     assert home.keys() != []

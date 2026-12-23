@@ -321,8 +321,9 @@
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
 | KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
 | KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
-| KP-493 | 清理一个空间或退出组织时，另一个空间仍在用的相同文件可能被删除；本机是最后一份时内容丢失 | 修复中（#2103）；规避：修好前不要清理与其他空间有相同文件的空间；核实 2026-12-23 |
+| KP-493 | 清理一个空间或退出组织时，另一个空间仍在用的相同文件可能被删除；本机是最后一份时内容丢失 | 部分修复（unreleased (dev)，#2138）；空间目录缺失、为空或停在未完成加入时仍会误删（#2103）；规避：完整修复前不要清理空间，也不要让设备退出组织；核实 2026-12-23 |
 | KP-494 | `HARNESS_STATE_DIR` 经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件，此后加入该空间一律被拒 | 只登记，不修（#1833 不改删除逻辑）；规避：用解析后的真实路径；核实 2026-12-22 |
+| KP-495 | 机器繁忙时，`test_outbox_ack_or_ttl.py` 的两个 `[actor]` 用例偶发 `InboxAuthorityTimeout`（2 秒命令时限） | 观察；只见于测试；核实 2026-12-23 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -369,7 +370,7 @@
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（v0.5.5.6，#582） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 待核实 |
 | KP-407 | `test_forwarding_sidecar_controller.py` 的 `test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发在构造控制器时报 `forwarding sidecar response timed out`：0.1 秒期限同时用于等待假 sidecar 子进程启动 | 已修复（v0.5.5.7，#547） |
-| KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 观察（待 OrgFS 维护者评估）；核实 2026-12-14 |
+| KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 已修复（unreleased (dev)，#1853）；产品侧 UNKNOWN |
 | KP-409 | `test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 偶发 `assert 22 == 21`（满载回放多出重复告警） | 观察（待 routine 维护者评估）；核实 2026-12-14 |
 | KP-411 | `test_orgfs_redial_fixture.py::test_deadline_during_term_grace_still_kills_and_reaps_the_owned_child` 在 teardown 偶发报 1 个管道 fd 泄漏 | 待核实 |
 | KP-412 | `qq/test_submit.py::test_post_body_timeout_is_unknown` 偶发得到 `failed-retryable` 而非 `unknown` | 待核实 |
@@ -4793,13 +4794,17 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-408 OrgFS 移除成员用例在组队准备阶段偶发 no-holder-online
 
-- 决定：观察（待 OrgFS 维护者评估）；核实 2026-12-14
-- 核实依据：`tests/daemon/orgfs/runtime_state/convergence/team.py:44-50` 在创建和邀请后直接加入，没有等 owner 的查询处理器就绪。KP-218 修正的是另一组夹具，原 CI 的线程时序未采集。
+- 决定：已修复（unreleased (dev)，#1853，只改测试）；产品侧问题仍为 UNKNOWN；核实 2026-12-22
+- 核实依据：`tests/daemon/orgfs/runtime_state/convergence/team.py:44-50` 在创建和邀请后直接加入，没有等 owner 的查询处理器就绪。KP-218 修正的是另一组夹具，原 CI 的线程时序未采集。（以上为 2026-12-14 的记录，修复见下。）
 
 - 现象：dev push gate run `48479222694`（提交 `d514801e55`）attempt 2 的 pytest (4)（job `148934805130`，`2026-12-10T06:05:47Z`）中，`tests/daemon/orgfs/runtime_state/removal/test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 失败，报 `OrgFsError: no-holder-online: no holder of the space is online`；该分片结果为 `1 failed, 9108 passed, 16 skipped, 1 xpassed`。同一 SHA 的 attempt 1 中该用例通过（attempt 1 同一分片仅失败 KP-407 用例）。调用栈停在用例第 72 行 `team(peers)` → `tests/daemon/orgfs/runtime_state/convergence/team.py:49` `bob.fs.join(space_id)` → `src/mobe/core/edge/adapters/storage/replicated_spaces/document/model.py:301` → `src/mobe/core/edge/adapters/storage/replicated_spaces/document/coordinator/spaces.py:258` `join` → `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:467` `join` → `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:364` 重新抛出等待者收到的错误，失败发生在三人组队准备阶段，尚未进入测试本体的移除成员逻辑。该失败不是等待超时：`ORGFS_LIFECYCLE_WAIT_SECONDS = 120.0`（`src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:44`）的超时分支未触发，日志中 `wait-timeout` 仅出现在栈打印的源码上下文中。
-- 影响：目前只见于测试；产品中 `join` 是否会在同样时序下报 `no-holder-online` 未验证。
-- 原因：未查明。尚未验证的方向：bob 加入时还没看到 alice 在线（未验证，不作为结论）。
-- 规避：同一 SHA 重跑失败作业。
+- 再次出现：2026-12-21，#1842（不改 OrgFS）的 run `50879235804` 第 1 次运行，pytest (3) job `157046190515`：`tests/daemon/orgfs/runtime_state/convergence/test_ahead_node.py::test_a_lost_broadcast_reaches_every_member_without_a_further_write` 失败，错误和 `team.py:49` 与上次相同；该分片 1 failed、9989 passed。
+- 影响：目前只见于测试。UNKNOWN：产品中真实的 `join` 是否会遇到同一时刻。未调查；#1808 的 O2 会改这条路径。
+- 原因：与 KP-218、KP-283 同类。`create_space` 和 `invite` 返回时，owner 回答加入请求所用的常驻空间同步（`_new_sync`）还在异步建立；`team` 紧接着让 bob 加入，此时没有持有者能回答。
+- 机制验证（2026-12-22，macOS，dev `841f0aa314`，仓库外的 pytest 插件，只推迟空间创建者的 `_new_sync`）：推迟 1 s，`test_removed_member_not_a_supplier.py` 的 2 个用例全部失败，错误和 `team.py:49` 与 CI 相同；不推迟，2 个全部通过。对整个 `tests/daemon/orgfs` 推迟 0.5 s，有 72 个用例因此失败，涉及 21 个文件。
+- 修复（#1853）：`team` 和其余先创建、邀请再立即加入的 OrgFS 测试，都在第一次 `join` 之前等 owner 的 `_mesh(space_id)` 不为 `None`（`Peer.sync`）。推迟 0.5 s 时，这 72 个用例全部通过。
+- 未修：`tests/daemon/org_membership` 中有同类用例（同样推迟时 17 个失败，多数直接报 `no-holder-online`），不属于 OrgFS 测试，尚未修改。
+- 规避：修复前重跑失败的作业。
 - 原决定：交 OrgFS 维护者评估 `join` 的 holder 在线判定与测试组队时序；暂不改测试，也不改产品代码（2026-12-10）。
 - 依据：上述 run `48479222694` attempt 2 / job `148934805130` 的 `FAILED` 汇总行与完整调用栈；上述仓库路径与行号；登记日期 2026-12-10。
 - 负责人：OrgFS 维护者（release 线登记）。
@@ -4953,6 +4958,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   ```
 
 - 原对照与决定：同一目标 wheel 配合已核验的本地依赖目录及 uv 离线模式，升级用时 19 秒，工具根目录不变，回执更新成功。该对照未验证在线依赖源可用性。联网升级问题仍按 KP-433 跟踪。本次不改下载策略，daemon 侧下载路径接入 `MOBE_PROXY` 由 provider-proxy 的 N3 切片处理。
+- 状态变化（2026-12-22）：[自动升级](../guides/upgrade-tracks.md#自动升级)采用 30 秒的缺省读取时限、900 秒的 uv 安装总时限，并对可恢复故障安排补试。离线回归覆盖下载超时与旧版保留，慢网在线首次安装仍待验证。
 
 ## KP-434 GUI 请求架构脚本在基线上已有差异，dev 门未执行
 
@@ -5547,6 +5553,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   1. 漏检：home 从有标识的机器复制到没有标识的机器（例如容器），只记一条警告，不更换设备和用户密钥。
   2. 误换：机器原来没有标识，后来有了，同时又改过主机名或网卡。存储的备用值与本机现在算出的不同，按另一台机器处理，更换一次设备密钥。用户签名密钥下次登录时换新，原私钥无法找回；加密密钥会停在隔离状态。
 - 影响。第 1 项影响把 home 复制进容器或精简系统的用户。第 2 项需要两种变化同时发生，预计少见，没有统计。
+- 附带影响。更换身份后设备编号改变，但 Agent 登记记录里的设备（`machine`）在创建时写入，读代码没有找到更新它的地方。cell 里的 `agent.device` 取自这条记录，因此会继续写旧编号，其他成员的组织清单可能把 Agent 对应到旧设备。依据是读代码，没有实测（2026-12-23，见 #1937 的评论）。
 - 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。第 2 项可在改主机名或网卡之前，先让 daemon 在有标识的状态下启动一次。
 - 决定。已接受。第 1 项不能简单收紧：同一台 Linux 机器的标识文件也可能一时为空，误换会丢失签名私钥。等 #1938 让被隔离的密钥可以恢复后，再考虑收紧。
 - 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
@@ -5566,8 +5573,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象。同一台设备上的两个空间有内容完全相同的二进制文件。清理其中一个后，另一个仍列出这个文件，但显示内容未到，读取失败，重新启动后不恢复。
 - 条件。留下的空间里，这个文件从别的设备同步而来，内容当时已因另一个空间存在于本机。之后运行 `mobe org fs purge run`，或退出组织时清理本机副本。大块更新的临时内容到期也走同样的删除，要求内容恰好相同，很少见。文本文档不受影响。
 - 影响。别的在线设备还有这份内容时，下次读取会重新取回；本机是最后一份时，内容丢失。
-- 规避。修好前不要清理与其他空间有相同文件的空间，或先确认另一台设备还有副本。
-- 决定。修复中，见 #2103：删除内容之前，确认本机没有其他空间还在用它。
+- 规避。完整修复前不要清理空间，也不要让设备退出组织。
+- 决定。部分修复，#2103 保持打开。#2138（unreleased (dev)）在删除内容之前，确认本机其他空间的文件没有用到它；各空间的目录都完好时不再误删。
+- 仍会误删。另一个空间的目录缺失、成了空目录（例如磁盘没挂上），或停在未完成加入的状态时，清理空间或退出组织仍会删掉共用的内容；整个空间根目录丢失后又被重建时也可能误删。完整修复另开 PR。
+- 实测。2026-12-23，同一脚本，五种目录状态各做清理和退出：#2138 之前的 dev 十种都误删；#2138 保住四种（目录完好、运行中整个根目录被移走），其余六种仍误删。Linux 上每种跑 3 次、macOS 上 1 次，结果一致。
 - 依据。2026-12-23 在隔离环境用两个真实的 OrgFS 实例实测 28 例；最近一次发布的版本只核对了代码，没有运行。
 - 负责人。由 agent t3b8@hq 跟踪。
 
@@ -5580,3 +5589,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避。`HARNESS_STATE_DIR` 使用解析后的真实路径，不经过符号链接。
 - 决定。只登记，不修。#1833 不改删除逻辑；是否放宽对链接的检查另行决定。
 - 依据。#1833 的实测记录（2026-12-22）。
+
+## KP-495 机器繁忙时，两个 outbox 用例偶发 2 秒命令超时
+
+- 现象。`tests/daemon/outbox/ack/test_outbox_ack_or_ttl.py` 的 `test_explicit_twelve_hour_deadline_outlives_the_retry_counter_overflow[actor]` 和 `test_online_refusal_is_bounded_over_the_default_hold_window[actor]` 报 `InboxAuthorityTimeout: inbox command timed out`，等待刚过 2.000 秒，`in_flight=1`。
+- 条件。macOS，负载约 8，同时运行 6 个 pytest 进程。单独运行都通过，两个用例各需 4 到 7 秒。
+- 对照。2026-12-23，同样负载、交替运行：dev `5710e61055` 9 次中失败 3 次，#1807 的分支也是 9 次中失败 3 次，所以与 #1807 无关。
+- 影响。目前只见于测试。产品在同样繁忙时，命令是否会超过这个时限：UNKNOWN。
+- 规避。单独重跑这两个用例。
+- 决定。观察，不修。CI 上出现时补充记录，再决定是否调整用例。
+- 负责人。由 agent t3b8@hq 跟踪。

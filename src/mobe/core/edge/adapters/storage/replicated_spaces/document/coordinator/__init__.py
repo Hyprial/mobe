@@ -92,6 +92,9 @@ class LocalOrgFs(
             store_factory, store_discard = memory, memory.discard
         self.mesh = None
         self.space_room = None
+        self._before_space_load: Callable[[str], None] | None = None
+        self._on_space_ready: Callable[[], None] | None = None
+        self._unbind_failed_load: Callable[[str], object] | None = None
         self.blobs = blobs
         self.author = author
         self.actor = actor

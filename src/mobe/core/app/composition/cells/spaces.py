@@ -210,6 +210,8 @@ class CellSpaces:
              if info.owner == owner and info.name == OWNER_HOME_NAME and self._matches_home(info, None)),
             key=lambda info: info.space_id,
         )
+        if not orphans and self._fs.has_refused_space():
+            raise OrgFsError("unavailable", {"message": "a refused space may contain the owner home"})
         info = orphans[0] if orphans else self._fs.create_space(OWNER_HOME_NAME)
         self._fs.update_space_meta(info.space_id, {"kind": OWNER_HOME_KIND})
         return SpaceRef(info.space_id, info.owner, "owner-home")

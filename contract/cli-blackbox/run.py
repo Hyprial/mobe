@@ -135,6 +135,7 @@ class Runner:
             env["MOBE_OWNER"] = "e2e"
             env["MOBE_USER_ID"] = "ou_" + "e2e0" * 8
             env["MOBE_NETWORK_ISOLATED"] = "1"
+            env["MOBE_SERVICE_AUTOINSTALL"] = "0"
             env["MOBE_DAEMON_AUTOSTART"] = "0"
             for name in (
                 "HARNESS_CONFIG",
@@ -460,15 +461,23 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
                 and isinstance(point.get("minute"), int),
                 "each schedule point must be {hour, minute} integers",
             )
-        last_run = value.get("lastRun")
-        require(
-            last_run is None or isinstance(last_run, dict),
-            "daemon upgrade status.lastRun must be null or an object",
-        )
-        require(
-            not (runner.isolated_state / "autoupdate-last.json").exists(),
-            "upgrade status must be side-effect free",
-        )
+        require("lastRun" in value and value["lastRun"] is None,
+                "daemon upgrade status.lastRun must be null before the first run")
+        last_run_file = runner.isolated_state / "autoupdate-last.json"
+        require(not last_run_file.exists(), "upgrade status must be side-effect free")
+        interrupted = {
+            "ok": False,
+            "code": "UPGRADE_INTERRUPTED",
+            "at": "2026-08-07T03:17:00Z",
+            "error": "upgrade ended before reporting a result",
+        }
+        last_run_file.write_text(json.dumps(interrupted), encoding="utf-8")
+        try:
+            value = runner.invoke("daemon", "upgrade", "status", "--json", isolated=True)
+            require(value.get("lastRun") == interrupted,
+                    "daemon upgrade status must preserve an interrupted result when offline")
+        finally:
+            last_run_file.unlink(missing_ok=True)
 
     checks.append(("isolated upgrade status schema (py)", upgrade_contract))
 

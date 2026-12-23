@@ -69,11 +69,11 @@ def ensure_login_binding(
             device_uid=device_uid,
             identity=identity if identity is not None else machine_identity(),
         )
-        store.ensure()
-        record = store.load_for_signing()
         state = IssuerState(
             state_dir=Path(state_dir), owner=owner, subject=subject, issuer=issuer
         )
+        store.ensure(revoked_key_ids=state.recovery_revocations())
+        record = store.load_for_signing()
         answer = issue_binding(
             device_uid=record.device_uid,
             public_key=record.public_key,
@@ -93,12 +93,12 @@ def ensure_login_binding(
         )
         if revoked.sub != subject:
             return _unbound()
+        store.apply_revocations(revoked.revoked_key_ids)
         if not state.record_revocation(
             revoked=revoked, revocation_token=revocation_token
         ):
             return _unbound()
         if record.key_id in revoked.revoked_key_ids:
-            store.mark_revoked(record.key_id)
             return _unbound()
         if not isinstance(binding_token, str):
             return _unbound()

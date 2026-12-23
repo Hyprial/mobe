@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ast
 import json
 import queue
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -60,16 +62,16 @@ def test_stdout_reader_delivers_valid_frames_and_ignores_non_string_ids() -> Non
 
 
 @pytest.mark.parametrize(
-    ("lines", "status", "code", "message"),
+    ("lines", "status", "code", "message", "cause"),
     [
-        ([b"not-json\n", b'{"v":8,"requestId":"target"}\n'], 7, "BAD_REQUEST", "forwarding sidecar emitted invalid JSON"),
-        ([b"x" * (1024 * 1024 + 1), b'{"v":8,"requestId":"target"}\n'], 7, "BAD_REQUEST", "forwarding sidecar emitted invalid JSON"),
-        ([(json.dumps({"v": 7}) + "\n").encode(), b'{"v":8,"requestId":"target"}\n'], 7, "SIDECAR_PROTOCOL_MISMATCH", "forwarding sidecar protocol mismatch: expected v8, saw v7"),
-        ([], 7, "BAD_REQUEST", "forwarding sidecar closed stdout with status 7"),
+        ([b"not-json\n", b'{"v":8,"requestId":"target"}\n'], 7, "BAD_REQUEST", "forwarding sidecar emitted invalid JSON", "invalid-reply"),
+        ([b"x" * (1024 * 1024 + 1), b'{"v":8,"requestId":"target"}\n'], 7, "BAD_REQUEST", "forwarding sidecar emitted invalid JSON", "invalid-reply"),
+        ([(json.dumps({"v": 7}) + "\n").encode(), b'{"v":8,"requestId":"target"}\n'], 7, "SIDECAR_PROTOCOL_MISMATCH", "forwarding sidecar protocol mismatch: expected v8, saw v7", "protocol-mismatch"),
+        ([], 7, "BAD_REQUEST", "forwarding sidecar closed stdout with status 7", "pipe-closed"),
     ],
 )
 def test_stdout_reader_fatal_errors_drain_stdout_and_wake_waiters(
-    lines, status, code, message
+    lines, status, code, message, cause
 ) -> None:
     controller = _reader(lines, status)
     waiter = controller._replies.register("target")
@@ -91,6 +93,7 @@ def test_stdout_reader_fatal_errors_drain_stdout_and_wake_waiters(
     assert isinstance(result[0], ForwardingSidecarError)
     assert result[0].code == code
     assert str(result[0]) == message
+    assert result[0].cause == cause
     assert result[0] is not controller._replies.fatal
     assert len(controller._process.stdout.consumed) == len(lines)
 
@@ -213,6 +216,68 @@ def test_next_returns_a_reply_already_queued_after_deadline() -> None:
     assert controller._next(waiter, deadline=time.monotonic() - 1) == reply
 
 
+def test_next_preserves_internal_cause_when_cloning_a_fatal_error() -> None:
+    controller = object.__new__(ForwardingSidecarController)
+    waiter = ReplyDispatcher().register("request")
+    waiter.mailbox.put(ForwardingSidecarError("closed", cause="pipe-closed"))
+
+    with pytest.raises(ForwardingSidecarError) as caught:
+        controller._next(waiter, deadline=time.monotonic() + 1)
+
+    assert str(caught.value) == "closed"
+    assert caught.value.code == "FORWARD_PROTOCOL"
+    assert caught.value.cause == "pipe-closed"
+
+
+def test_membership_response_preserves_timeout_cause_when_rebuilding_the_error() -> None:
+    controller = object.__new__(ForwardingSidecarController)
+    waiter = ReplyDispatcher().register("request")
+    deadline = time.monotonic() - 1
+
+    with pytest.raises(ForwardingSidecarError) as original:
+        controller._next(waiter, deadline=deadline)
+    assert original.value.code == "FORWARD_PROTOCOL"
+    assert str(original.value) == "forwarding sidecar response timed out"
+    assert original.value.cause == "response-timeout"
+
+    with pytest.raises(ForwardingSidecarError) as caught:
+        controller._membership_response("membership-status", "request", 3.0, waiter, deadline)
+
+    assert str(caught.value) == "Tailnet membership command membership-status timed out after 3s."
+    assert caught.value.code == "MEMBERSHIP_SIDECAR_TIMEOUT"
+    assert caught.value.cause == "response-timeout"
+    assert caught.value.details == {"operation": "membership-status", "leg": "membership-status", "budgetSeconds": 3.0}
+
+
+@pytest.mark.parametrize(
+    ("status", "cause", "message"),
+    [(7, "sidecar-exited", "forwarding sidecar exited with status 7"),
+     (None, "pipe-closed", "forwarding sidecar stdin closed")],
+)
+def test_send_classifies_exit_and_closed_pipe(status, cause, message) -> None:
+    def write(_payload):
+        raise BrokenPipeError
+
+    controller = object.__new__(ForwardingSidecarController)
+    controller._process = SimpleNamespace(
+        poll=lambda: status, returncode=status, stdin=SimpleNamespace(write=write)
+    )
+    with pytest.raises(ForwardingSidecarError) as caught:
+        controller._send({"op": "status"})
+    assert (caught.value.code, str(caught.value), caught.value.cause) == ("FORWARD_PROTOCOL", message, cause)
+
+
+def test_remote_error_fallback_cause_keeps_wire_code_and_message() -> None:
+    controller = _legacy_controller()
+    controller._send = lambda _payload: controller._replies.deliver({"event": "error", "message": "busy"})
+    with pytest.raises(ForwardingSidecarError) as caught:
+        controller._request({"op": "status"}, "state")
+    assert (caught.value.code, str(caught.value), caught.value.cause) == (
+        "FORWARD_PROTOCOL", "FORWARD_PROTOCOL: busy", "remote-error"
+    )
+    assert controller._forwarding_error({"code": "UNAVAILABLE"}).cause is None
+
+
 def test_fatal_error_wakes_all_waiters_and_is_sticky() -> None:
     dispatcher = ReplyDispatcher()
     first = dispatcher.register("first")
@@ -264,6 +329,30 @@ def test_cancel_unregisters_request_waiter() -> None:
 
     assert not controller._replies._waiters
     assert controller._replies._untagged_waiter is None
+
+
+def test_selected_forwarding_default_errors_have_internal_causes() -> None:
+    root = Path(__file__).resolve().parents[4] / "src/mobe/core/edge/services/forwarding"
+    allowed = {
+        "response-timeout", "queue-full", "sidecar-exited", "pipe-closed", "shutdown",
+        "protocol-mismatch", "invalid-reply", "remote-error", "invalid-request",
+    }
+    missing: list[str] = []
+    for name in ("controller.py", "authority.py", "supervisor.py"):
+        tree = ast.parse((root / name).read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                continue
+            if node.func.id != "ForwardingSidecarError":
+                continue
+            code = next((kw.value for kw in node.keywords if kw.arg == "code"), None)
+            if code is not None and not (isinstance(code, ast.Constant) and code.value == "FORWARD_PROTOCOL"):
+                continue
+            cause = next((kw.value for kw in node.keywords if kw.arg == "cause"), None)
+            values = (cause.body, cause.orelse) if isinstance(cause, ast.IfExp) else (cause,)
+            if not all(isinstance(value, ast.Constant) and value.value in allowed for value in values):
+                missing.append(f"{name}:{node.lineno}")
+    assert not missing, missing
 
 
 def test_fatal_error_wakes_waiters_blocked_in_queue_get() -> None:

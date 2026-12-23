@@ -11,6 +11,7 @@ import pytest
 
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
+from tests.support.application_port.service_connect import FakeServiceConnectPort
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 from tests.integration.service_connect.test_service_connect_integration import (
     _IdleRuntime, _application, _ipc,
@@ -110,8 +111,8 @@ def test_list_fallback_keeps_error_as_success_payload(tmp_path, monkeypatch):
 def test_domain_error_code_message_and_absent_data_are_preserved(code):
     from mobe.core.edge.services.service_connect import ServiceConnectError
 
-    class App:
-        def _handle_service_connect(self, method, params):
+    class App(FakeServiceConnectPort):
+        def dispatch_service_connect(self, method, params):
             raise ServiceConnectError(code, "domain failure")
 
     with pytest.raises(DaemonRequestError) as caught:
@@ -143,9 +144,9 @@ def test_read_methods_persist_new_catalog_cache(tmp_path, actor_host, method, pa
             scheduler=ManualScheduler(), actor_host=actor_host,
         desired_state_io_factory=DesiredStateIoPort)
 
-        class App:
-            def _handle_service_connect(self, selected, values):
-                return manager.handle(selected, values)
+        class App(FakeServiceConnectPort):
+            def dispatch_service_connect(self, method, params):
+                return manager.handle(method, params)
 
         result = METHOD_REGISTRY.invoke(App(), method, params)
         assert result

@@ -14,7 +14,7 @@ PY, GO = 'src/mobe', 'sidecar/mobe-tailcat'
 NETWORK = set('''up down status map-peer unmap-peer expose unexpose map-service unmap-service service-status mobile-expose mobile-unexpose
 mailbox-open mailbox-seal derive-client-key peer-key membership-init membership-status roster-fetch member-announce member-revoke authority-repin
 authority-set replica-allow replica-offer tailnet-shutdown tailnet-forget dm-seal dm-open invite-create invite-redeem invite-preview-v1
-invite-confirm-v1 invite-project-v1 invite-invalidate-v1 invite-decisions invite-withdraw invite-proof invite-challenge'''.split())
+invite-confirm-v1 invite-project-v1 invite-invalidate-v1 invite-decisions invite-withdraw invite-proof invite-challenge signing-key-set'''.split())
 PORTS = {name: op for op, names in {
     'dm-roster': 'fetch_dm_roster read_dm_roster _dm_roster start_roster_read',
     'org-admission-fetch': 'fetch_admission_description refresh_org_admission',

@@ -6,6 +6,8 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Any, Protocol, runtime_checkable
 
+from ..daemon import DaemonServiceReadinessPort
+
 
 class MobileSubscription(Protocol):
     def next_frame(self, cancelled: Callable[[], bool], /) -> dict[str, Any] | None: ...
@@ -22,7 +24,7 @@ class ExposeMobileIngress(Protocol):
 
 
 @runtime_checkable
-class MobilePort(Protocol):
+class MobilePort(DaemonServiceReadinessPort, Protocol):
     """Mobile capabilities can be independently absent while the app remains callable."""
 
     @property

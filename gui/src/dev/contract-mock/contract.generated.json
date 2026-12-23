@@ -2237,6 +2237,7 @@
                 "object"
               ]
             },
+            "description": "Replaces the entire params map. Omit params to leave it unchanged. If the Agent has a registered machine, omit agent.device, supply that machine, or repeat the value stored at expectedRevision. The daemon writes the registered machine in the same update and rejects any other value with INVALID_ARGUMENT.",
             "properties": {
               "responsibility": {
                 "description": "What the agent is responsible for, in the owner's words; shown on its card.",
@@ -2706,6 +2707,9 @@
           },
           {
             "operationId": "expired"
+          },
+          {
+            "operationId": "example-destroy-operation"
           }
         ],
         "properties": {
@@ -2780,6 +2784,18 @@
           "params": {
             "operationId": "expired"
           }
+        },
+        {
+          "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "operationId": "example-destroy-operation"
+          }
         }
       ]
     },
@@ -2799,6 +2815,9 @@
           },
           {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "name": "worker"
           }
         ],
         "properties": {
@@ -2894,6 +2913,18 @@
           "name": "main-agent-by-agent-id",
           "params": {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "name": "worker"
           }
         }
       ]
@@ -4587,6 +4618,9 @@
           },
           {
             "operationId": "stale"
+          },
+          {
+            "operationId": "workspace-not-private"
           }
         ],
         "properties": {
@@ -4618,11 +4652,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "cleared": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -4630,6 +4666,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "kept": [
               "address",
               "displayName",
@@ -4637,10 +4674,14 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "reset": true,
             "stopped": [
               "agent:example:host:mobe"
@@ -4670,6 +4711,18 @@
           "params": {
             "operationId": "stale"
           }
+        },
+        {
+          "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+          "error": {
+            "code": "AGENT_HOME_ACCESS_FAILED",
+            "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
+          },
+          "kind": "domain-error",
+          "name": "workspace-refused",
+          "params": {
+            "operationId": "workspace-not-private"
+          }
         }
       ]
     },
@@ -4683,6 +4736,9 @@
           },
           {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "name": "worker"
           },
           {
             "name": "missing"
@@ -4720,11 +4776,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -4732,6 +4790,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "expiresAt": 4102444800000,
             "keeps": [
               "address",
@@ -4740,11 +4799,15 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
@@ -4760,11 +4823,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -4772,6 +4837,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "expiresAt": 4102444800000,
             "keeps": [
               "address",
@@ -4780,12 +4846,57 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
+            "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+          }
+        },
+        {
+          "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+          "kind": "success",
+          "name": "ready-ordinary",
+          "params": {
+            "name": "worker"
+          },
+          "result": {
+            "actor": "agent:example:host:worker",
+            "agent": "worker",
+            "clears": [
+              "harness",
+              "modelBindings",
+              "cwd",
+              "launchSpecs",
+              "harnessArgs",
+              "preferredHarness",
+              "provider",
+              "model",
+              "lastHarness",
+              "lastSessionId",
+              "runtimeCapabilities"
+            ],
+            "displayName": null,
+            "expiresAt": 4102444800000,
+            "keeps": [
+              "address",
+              "displayName",
+              "avatar",
+              "memory",
+              "conversations",
+              "groups"
+            ],
+            "main": false,
+            "ok": true,
+            "operationId": "example-reset-operation",
+            "removedMembers": [],
+            "running": false,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
         },
@@ -6857,6 +6968,7 @@
             "nextRunAt": "2026-11-04T03:00:00+00:00",
             "ok": true,
             "pending": false,
+            "retryAt": null,
             "running": true,
             "schedule": [
               {
@@ -15912,7 +16024,7 @@
           }
         },
         {
-          "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+          "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
           "kind": "success",
           "name": "confirmed-complete",
           "params": {
@@ -15929,6 +16041,7 @@
             ],
             "expectedRevision": 3,
             "irreversible": true,
+            "mailboxClosePending": true,
             "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
             "operationId": "00000000000000000000000000000002",
             "org": "group-mobe-dev",

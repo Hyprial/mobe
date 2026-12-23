@@ -1,8 +1,12 @@
 """Phase 3 behavior against in-memory snapshots; no cloud credentials."""
 
 from scripts.feedback import phase3 as p
+import io
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from dataclasses import replace
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 from scripts.feedback import sync as s
@@ -40,6 +44,8 @@ def sample_cloud():
                    负责人=[{"id": "ou_mapped"}, {"id": "ou_unmapped"}])
     api.issues.return_value = [one]
     api.pulls.return_value = [pull(25, "Issue: #10")]
+    api.open_pulls.return_value = []
+    api.issue_is_closed.return_value = False
     api.feedback_records.return_value = [("recLinked", row)]
     api.feedback_record.return_value = ("recLinked", row)
     api.member_records.return_value = [("recMember", {"飞书人员": [{"id": "ou_mapped"}],
@@ -145,6 +151,321 @@ class Handlers(unittest.TestCase):
                      "set_assignees", "write_progress", "flag_publication_risk",
                      "reserve_publication", "submit_publication", "link_publication"):
             getattr(api, name).assert_not_called()
+
+    def audit_cloud(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        pr = api.pulls.return_value[0]
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "In progress"
+        api.feedback_records.return_value = []
+        api.progress_records.return_value = [("recDev", p.projection(one, [pr], "In progress", {}))]
+        api.recent_status_edits.return_value = []
+        planned = replace(p.snapshot(api), read_started_at=datetime(2026, 12, 23, 2, 47, 34, tzinfo=timezone.utc))
+        return api, planned
+
+    def consistency_audit(self, api, planned, *, omit_feedback=False):
+        from scripts.feedback import check_consistency as checker
+        cloud = Mock()
+        cloud.records.return_value = [] if omit_feedback else [
+            ("recFixture", {**feedback(one), s.PUBLIC[0]: one["title"]}) for one in planned.issues]
+        cloud.mobe_issues.return_value = api.issues.return_value
+        cloud.board_items.return_value = {url: item["id"] for url, item in api.project_items.return_value.items()}
+        checker.audit(cloud, api, gate=True, legacy=(planned.issues, {}, planned.read_started_at), planned=planned)
+
+    def test_new_issue_after_planning_is_counted_without_writing(self):
+        api, planned = self.audit_cloud()
+        new = dict(issue(26), created_at="2026-12-23T02:51:21Z")
+        api.issues.return_value = [*planned.issues, new]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.consistency_audit(api, planned)
+        self.assertIn("New issues after planning: 1", output.getvalue())
+        self.assertIn("new_since_legacy_plan: 1", output.getvalue())
+        self.assert_no_write(api)
+
+    def test_merge_after_planning_is_deferred_then_next_run_applies_it(self):
+        api, planned = self.audit_cloud()
+        one = planned.issues[0]
+        merged = dict(api.pulls.return_value[0], state="closed", merged_at="2026-12-23T02:51:21Z",
+                      updated_at="2026-12-23T02:51:21Z", design_files_only=False)
+        api.pulls.return_value = [merged]
+        private_value = "fixture private title"
+        row = api.progress_records.return_value[0][1]
+        source = dict(one, title=private_value, updated_at="2026-12-23T02:51:21Z")
+        api.issues.return_value = [source]
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            self.consistency_audit(api, planned)
+        self.assertIn("Deferred source changes: 10", output.getvalue())
+        self.assertNotIn(private_value, output.getvalue() + errors.getvalue())
+        self.assertNotIn("recDev", output.getvalue() + errors.getvalue())
+        self.assert_no_write(api)
+
+        def apply_board(changes, fields):
+            self.assertEqual(changes, [("itemA", p.STATUS, "Done")])
+            api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "Done"
+
+        def apply_progress(table, creates, updates):
+            self.assertEqual(creates, [])
+            self.assertEqual(updates["recDev"][p.DEV_STATUS], p.DEV["Done"])
+            row.update(updates["recDev"])
+
+        api.write_project.side_effect = apply_board
+        api.write_progress.side_effect = apply_progress
+        next_plan = []
+        p.reconcile(api, capture=next_plan.append)
+        self.consistency_audit(api, next_plan[0])
+        api.write_project.assert_called_once()
+        api.write_progress.assert_called_once()
+
+    def test_genuine_missing_feedback_or_progress_still_fails(self):
+        for missing_feedback in (True, False):
+            with self.subTest(missing_feedback=missing_feedback):
+                api, planned = self.audit_cloud()
+                if not missing_feedback:
+                    api.progress_records.return_value = []
+                with self.assertRaises(s.Failure) as caught:
+                    self.consistency_audit(api, planned, omit_feedback=missing_feedback)
+                self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+                self.assert_no_write(api)
+
+    def test_unexplained_values_fail_even_if_source_changed(self):
+        api, planned = self.audit_cloud()
+        row = api.progress_records.return_value[0][1]
+        private_value = "fixture private readback title"
+        one = planned.issues[0]
+        api.issues.return_value = [dict(one, title="new source", updated_at="2026-12-23T02:51:21Z")]
+        for value in (private_value, ""):
+            with self.subTest(value=value):
+                row[p.TITLE] = value
+                output, errors = io.StringIO(), io.StringIO()
+                with redirect_stdout(output), redirect_stderr(errors), self.assertRaises(s.Failure) as caught:
+                    self.consistency_audit(api, planned)
+                self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+                self.assertNotIn(private_value, output.getvalue() + errors.getvalue())
+                self.assertNotIn("recDev", output.getvalue() + errors.getvalue())
+        self.assert_no_write(api)
+
+    def test_progress_matching_newer_source_is_deferred_but_duplicates_fail(self):
+        api, planned = self.audit_cloud()
+        one = planned.issues[0]
+        api.issues.return_value = [dict(one, title="new source", updated_at="2026-12-23T02:51:21Z")]
+        row = api.progress_records.return_value[0][1]
+        row[p.TITLE] = "new source"
+        with redirect_stdout(io.StringIO()) as output:
+            self.consistency_audit(api, planned)
+        self.assertIn("Deferred source changes: 10", output.getvalue())
+        api.progress_records.return_value.append(("recDuplicate", dict(row)))
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_pr_update_cannot_explain_a_stale_issue_title(self):
+        api, planned = self.audit_cloud()
+        one = dict(planned.issues[0], updated_at="2026-12-23T02:51:00Z")
+        planned = replace(planned, issues=[one])
+        api.issues.return_value = [dict(one, title="older version", updated_at="2026-12-23T02:50:00Z")]
+        api.pulls.return_value[0] = dict(api.pulls.return_value[0], updated_at="2026-12-23T02:52:00Z")
+        api.progress_records.return_value[0][1][p.TITLE] = "older version"
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_changed_pr_links_must_match_the_confirmed_new_associations(self):
+        api, planned = self.audit_cloud()
+        previous_pr = api.pulls.return_value[0]
+        api.pulls.return_value = [
+            dict(previous_pr, body="", updated_at="2026-12-23T02:51:00Z"),
+            dict(pull(26, "Issue: #10"), created_at="2026-12-23T02:52:00Z"),
+        ]
+        row = api.progress_records.return_value[0][1]
+        row[p.PRS] = "#26"
+        with redirect_stdout(io.StringIO()) as output:
+            self.consistency_audit(api, planned)
+        self.assertIn("Deferred source changes: 10", output.getvalue())
+        row[p.PRS] = "#25, #26"
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_new_hold_cannot_hide_an_unrelated_progress_value(self):
+        api, planned = self.audit_cloud()
+        api.pulls.return_value[0] = dict(api.pulls.return_value[0], state="closed", design_files_only=False,
+                                       merged_at="2026-12-23T02:51:00Z", updated_at="2026-12-23T02:51:00Z")
+        api.recent_status_edits.return_value = {"itemA"}
+        api.progress_records.return_value[0][1][p.DEV_STATUS] = p.DEV["Todo"]
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_unrelated_issue_update_cannot_hide_a_protected_downgrade(self):
+        api, planned = self.audit_cloud()
+        one = planned.issues[0]
+        design = dict(pull(25, "Issue: #10", "closed", "2026-01-01"), title="design: streaming")
+        planned = replace(planned, prs={10: [design]}, deferred_status=frozenset({10}))
+        api.pulls.return_value = [design]
+        api.issues.return_value = [dict(one, comments=1, updated_at="2026-12-23T02:51:00Z")]
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_issue_missing_from_later_scan_does_not_prove_source_change(self):
+        api, planned = self.audit_cloud()
+        api.issues.return_value = []
+        with self.assertRaises(s.Failure) as caught:
+            self.consistency_audit(api, planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_phase3_linked_feedback_is_required_when_issue_is_new_since_legacy(self):
+        from scripts.feedback import check_consistency as checker
+
+        api, planned = self.audit_cloud()
+        one = dict(planned.issues[0], created_at="2026-12-23T02:48:00Z")
+        row = {**feedback(one), s.PUBLIC[0]: one["title"], s.ITEM: "itemA", s.GH_STATE: "打开"}
+        planned = replace(planned, records=[("recFixture", row)], issues=[one])
+        cloud = Mock()
+        cloud.mobe_issues.return_value = [one]
+        cloud.board_items.return_value = {one["html_url"]: "itemA"}
+        legacy = ([], {}, planned.read_started_at)
+        for records in ([("recFixture", row)], [], [("recFixture", {**row, s.GH_STATE: ""})],
+                        [("recFixture", {**row, s.URL: ""})]):
+            with self.subTest(records=records):
+                cloud.records.return_value = records
+                if records == planned.records:
+                    checker.audit(cloud, api, gate=True, legacy=legacy, planned=planned)
+                else:
+                    with self.assertRaises(s.Failure) as caught:
+                        checker.audit(cloud, api, gate=True, legacy=legacy, planned=planned)
+                    self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_feedback_status_uses_planned_record_and_proven_newer_value(self):
+        from scripts.feedback import check_consistency as checker
+
+        api, planned = self.audit_cloud()
+        one = planned.issues[0]
+        later = dict(one, state="closed", state_reason="completed", updated_at="2026-12-23T02:51:21Z")
+        api.issues.return_value = [later]
+        cloud = Mock()
+        cloud.mobe_issues.return_value = [later]
+        cloud.board_items.return_value = {one["html_url"]: "itemA"}
+        row = {**feedback(one), s.PUBLIC[0]: one["title"], s.ITEM: "itemA", s.GH_STATE: "打开"}
+        cloud.records.return_value = [("recFixture", row)]
+        states = {"recFixture": ("打开", one["html_url"], "2026-12-23T02:50:00Z")}
+        legacy = (planned.issues, states, planned.read_started_at)
+        checker.audit(cloud, api, gate=True, legacy=legacy, planned=planned)
+        row[s.GH_STATE] = "已关闭（完成）"
+        with redirect_stdout(io.StringIO()) as output:
+            checker.audit(cloud, api, gate=True, legacy=legacy, planned=planned)
+        self.assertIn("Deferred feedback changes: 10", output.getvalue())
+        states["recFixture"] = ("打开", one["html_url"], "2026-12-23T02:52:00Z")
+        with self.assertRaises(s.Failure) as stale:
+            checker.audit(cloud, api, gate=True, legacy=legacy, planned=planned)
+        self.assertEqual(stale.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        states["recFixture"] = ("打开", one["html_url"], "2026-12-23T02:50:00Z")
+        row[s.GH_STATE] = ""
+        with self.assertRaises(s.Failure) as caught:
+            checker.audit(cloud, api, gate=True, legacy=legacy, planned=planned)
+        self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+        self.assert_no_write(api)
+
+    def test_repaired_feedback_uses_the_last_state_written_by_the_plan(self):
+        from scripts.feedback import check_consistency as checker
+
+        api, initial = self.audit_cloud()
+        old = initial.issues[0]
+        current = dict(old, state="closed", state_reason="completed", updated_at="2026-12-23T02:51:00Z")
+        complete = {**feedback(current), s.PUBLIC[0]: current["title"], s.GH_STATE: "已关闭（完成）"}
+        incomplete = {**complete, s.NUM: None, s.GH_STATE: "打开"}
+        api.issues.return_value = [current]
+        api.feedback_records.return_value = [("recFixture", incomplete)]
+        api.repair_link_metadata.return_value = complete
+        api.progress_records.return_value = [("recDev", p.projection(current, api.pulls.return_value, "In progress", {}))]
+        plans = []
+        p.reconcile(api, capture=plans.append)
+        api.repair_link_metadata.assert_called_once_with("recFixture", incomplete, current, "itemA")
+        cloud = Mock()
+        cloud.mobe_issues.return_value = [current]
+        cloud.board_items.return_value = {current["html_url"]: "itemA"}
+        cloud.records.return_value = [("recFixture", complete)]
+        states = {"recFixture": ("打开", old["html_url"], "2026-12-23T02:49:00Z")}
+        legacy = ([old], states, initial.read_started_at)
+        with redirect_stdout(io.StringIO()) as output:
+            checker.audit(cloud, api, gate=True, legacy=legacy, planned=plans[0])
+        self.assertNotIn("Deferred feedback changes: 10", output.getvalue())
+        for value in ("打开", ""):
+            cloud.records.return_value = [("recFixture", {**complete, s.GH_STATE: value})]
+            with self.assertRaises(s.Failure) as caught:
+                checker.audit(cloud, api, gate=True, legacy=legacy, planned=plans[0])
+            self.assertEqual(caught.exception.public_code, s.FailureCode.FEEDBACK_CONSISTENCY_REGRESSION)
+
+    def test_done_downgrade_checks_current_issue_and_merged_prs(self):
+        for closed, merged, deferred in ((True, False, True), (False, True, True), (False, False, False)):
+            with self.subTest(closed=closed, merged=merged):
+                api = sample_cloud()
+                one = api.issues.return_value[0]
+                api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "Done"
+                api.issue_is_closed.return_value = closed
+                history = [pull(25, "Issue: #10", "closed", "2026-01-01")] if merged else []
+                api.pulls.side_effect = [[], history]
+                with redirect_stdout(io.StringIO()) as output:
+                    p.reconcile(api)
+                api.issue_is_closed.assert_called_once_with(10)
+                writes = api.write_project.call_args.args[0]
+                self.assertEqual(("itemA", p.STATUS, "Todo") in writes, not deferred)
+                self.assertEqual("Deferred development status: 10" in output.getvalue(), deferred)
+
+    def test_downgrade_read_failure_stops_before_phase3_writes(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "Done"
+        api.issue_is_closed.side_effect = s.Failure(s.FailureCode.GITHUB_ISSUE_LIST_INVALID)
+        with self.assertRaises(s.Failure):
+            p.reconcile(api)
+        self.assert_no_write(api)
+        api.repair_link_metadata.assert_not_called()
+
+    def test_graphql_open_pr_refresh_prevents_todo_downgrade(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = [pull(25, "Issue: #10")]
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "In progress"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            p.reconcile(api)
+        status_writes = [change for change in api.write_project.call_args.args[0] if change[1] == p.STATUS]
+        self.assertNotIn(("itemA", p.STATUS, "Todo"), status_writes)
+        _, created, _ = api.write_progress.call_args.args
+        self.assertEqual(created[0][p.DEV_STATUS], p.DEV["In progress"])
+        self.assertRegex(output.getvalue(), r"Open PR GraphQL refresh at .*25")
+
+    def test_no_open_pr_in_either_source_still_allows_todo(self):
+        api = sample_cloud()
+        one = api.issues.return_value[0]
+        api.pulls.return_value = []
+        api.open_pulls.return_value = []
+        api.project_items.return_value[one["html_url"]]["values"][p.STATUS] = "In progress"
+        p.reconcile(api)
+        self.assertIn(("itemA", p.STATUS, "Todo"), api.write_project.call_args.args[0])
+
+    def test_pr_read_failure_stops_before_writes(self):
+        for source in ("pulls", "open_pulls"):
+            with self.subTest(source=source):
+                api = sample_cloud()
+                api.pulls.return_value = []
+                getattr(api, source).side_effect = s.Failure(s.FailureCode.GITHUB_GRAPHQL_ERROR)
+                with self.assertRaises(s.Failure):
+                    p.reconcile(api)
+                api.write_project.assert_not_called()
+                api.write_progress.assert_not_called()
+                api.set_assignees.assert_not_called()
 
     def test_dry_run_plans_without_writes_and_audit_reports_actual_drift(self):
         api = sample_cloud()
@@ -258,7 +579,7 @@ class Handlers(unittest.TestCase):
             phase3().reconcile(api)
         self.assert_no_write(api)
 
-    def test_design_backfill_changes_status_without_reopening_issue(self):
+    def test_design_backfill_changes_progress_and_preserves_done_project_status(self):
         api = sample_cloud()
         one = issue(10, "closed")
         api.issues.return_value = [one]
@@ -266,11 +587,11 @@ class Handlers(unittest.TestCase):
         design = dict(pull(25, "Issue: #10", "closed", "2026-01-01"), title="design: streaming")
         api.pulls.return_value = [design]
         api.progress_records.return_value = [("recDev", p.projection(one, [design], "Done", {}))]
+        api.issue_is_closed.return_value = True
         p.pr_change(api, 25)
-        self.assertEqual(api.write_project.call_args.args[0], [("itemA", p.STATUS, "In progress")])
+        api.issue_is_closed.assert_called_once_with(10)
+        api.write_project.assert_not_called()
         api.write_progress.assert_called_once_with("tblProgress", [], {"recDev": {p.DEV_STATUS: "开发中"}})
-        self.assertEqual([call[0] for call in api.method_calls if call[0].startswith("write")],
-                         ["write_project", "write_progress"])
         api.close_issue.assert_not_called()
         api.reopen_issue.assert_not_called()
 

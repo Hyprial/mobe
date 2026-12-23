@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import (
     ORGFS_BLOB_CHUNK_BYTES,
     BlobError,
+    BlobMissing,
     assemble,
     decode_chunk,
     encode_request,
@@ -93,17 +94,35 @@ class SyncBlobMixin:
             if not self.host.requester_allowed(author):
                 reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
                 raise QueryRefused("not-a-member", "requester is not a current member", reason=reason)
-            if self.blob_store is None:
-                raise QueryRefused("unknown-blob", "blob store is unavailable")
+            store = self.blob_store
+            if store is None:
+                raise QueryRefused("unavailable", "blob store is unavailable")
             with self._query_place():
-                return self.blob_store.get_chunk(request)
+                digest = request["digest"]
+                try:
+                    chunk = store.get_referenced_chunk(request)
+                    if chunk is not None:
+                        return chunk
+                    found, version = self.host.blob_node_snapshot(digest, allow_cached_hit=True)
+                    if found:
+                        return store.get_chunk(request)
+                    chunk = store.get_referenced_chunk(request)
+                    if chunk is not None:
+                        return chunk
+                except BlobMissing:
+                    self.host.blob_node_snapshot(digest)
+                    raise
+                found, current_version = self.host.blob_node_snapshot(digest)
+                if found or current_version is not version:
+                    raise QueryRefused("busy", "the space's nodes changed")
+                raise QueryRefused("unknown-blob", "the named space does not reference this block")
 
     def _put_temporary_blob(self, update: bytes) -> str | None:
         store = self.blob_store
         if store is None:
             return None
-        digest = store.put(self.space_id, update, reason=SYNC_BLOB_REASON)
-        with self._worker_lock:
+        with self._temporary_blob_lock:
+            digest = store.put(self.space_id, update, reason=SYNC_BLOB_REASON)
             self._temporary_blobs[digest] = time.monotonic() + SYNC_BLOB_TTL_SECONDS
         return digest
 
@@ -111,16 +130,19 @@ class SyncBlobMixin:
         store = self.blob_store
         if store is None:
             return
-        with self._worker_lock:
-            expired = [digest for digest, until in self._temporary_blobs.items() if until <= now]
+        with self._temporary_blob_lock:
+            expired = tuple(digest for digest, until in self._temporary_blobs.items() if until <= now)
+            if not expired:
+                return
+            try:
+                store.queue_reclaims(self.space_id, expired, SYNC_BLOB_REASON)
+            except Exception as exc:
+                self._log("warn", "orgfs.sync.blob-expire-failed", count=len(expired), reason=type(exc).__name__)
+                return
             for digest in expired:
                 del self._temporary_blobs[digest]
-        for digest in expired:
-            try:
-                store.unpin(self.space_id, digest, SYNC_BLOB_REASON)
-                store.delete_if_unreferenced(digest)
-            except Exception as exc:  # noqa: BLE001 - expiry is retried by nothing; log only
-                self._log("warn", "orgfs.sync.blob-expire-failed", digest=digest, detail=str(exc))
+        if self._retry_blob_reclaims is not None:
+            self._retry_blob_reclaims()
 
     def fetch_blob(self, holder: str, digest: str, *, size_hint: int | None = None) -> bytes:
         """Fetch one blob through the blob channel and verify its sha256."""
@@ -130,9 +152,7 @@ class SyncBlobMixin:
                             reason="local-not-member")
         if not self._supplier_allowed(holder):
             raise SyncError("not-a-member", "blob supplier is not an online host")
-        if not self.host.supplier_allowed(holder):
-            raise SyncError("not-a-member", "supplier's device owner is not a current member",
-                            reason="supplier-not-member")
+        self._require_member_supplier(holder)
         return self._fetch_blob(digest, size_hint, timeout=SYNC_BLOB_FETCH_TIMEOUT_SECONDS, exact=False)
 
     def request_blob(self, digest: str) -> Event:

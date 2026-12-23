@@ -105,6 +105,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state import UndecodableUpdate
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.runtime.ports import StoredWrite, StoredWrites
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
@@ -154,7 +155,7 @@ class FacadeSpaceState(StoredWrites):
         name = method.__name__
         if name == "create_space":
             return _CreateSpace(values["name"], values["space_id"])
-        if name == "load_space":
+        if name == "_load_space":
             return _LoadSpace(values["space_id"])
         if name == "invite":
             return _InviteMember(values["space_id"], values["user"], values["mode"])
@@ -277,7 +278,7 @@ class FacadeSpaceState(StoredWrites):
         if isinstance(operation, _CreateSpace):
             return type(self).create_space.__wrapped__(self, operation.name, space_id=operation.space_id)
         if isinstance(operation, _LoadSpace):
-            return type(self).load_space.__wrapped__(self, operation.space_id)
+            return type(self)._load_space.__wrapped__(self, operation.space_id)
         if isinstance(operation, _InviteMember):
             return type(self).invite.__wrapped__(self, operation.space_id, operation.user, operation.mode)
         if isinstance(operation, _RemoveMember):
@@ -377,8 +378,13 @@ class FacadeSpaceState(StoredWrites):
 
     def _frozen_failure(self, error: BaseException) -> _SpaceStateFailure:
         details = getattr(error, "details", {})
+        kind = type(error).__name__
+        if isinstance(error, OSError) and kind not in {"FileNotFoundError", "PermissionError"}:
+            kind = "OSError"
+        elif isinstance(error, UndecodableUpdate):
+            kind = "ValueError"
         return _SpaceStateFailure(
-            type(error).__name__,
+            kind,
             str(getattr(error, "code", "internal")),
             str(error.message if isinstance(error, (OrgFsError, StoreError)) else error),
             tuple(

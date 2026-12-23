@@ -13,9 +13,10 @@ import sys
 import time
 from pathlib import Path
 from secrets import token_urlsafe
-from typing import Any, Callable, TextIO
+from typing import Any, Callable
 
 from mobe.core.app.configuration.network_profile import NetworkProfile
+
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import canonical_user_uri
 
@@ -24,16 +25,15 @@ if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
 from _daemon_runner import free_tcp_endpoint  # noqa: E402
+from _org_network_membership_auth import ScenarioFailure as IdentityScenarioFailure  # noqa: E402
+from _org_network_membership_auth import VerifiedInviteAccounts  # noqa: E402
 from _service_grant_model import ModelBranch  # noqa: E402
 from _service_grant_runtime import (  # noqa: E402
     ScenarioFailure,
     ServiceGrantDaemon,
-    login_role,
-    prepare_login,
     require_distinct_roles,
     require_role_profile,
 )
-from _tailcat_isolation import tailcat_forwarding_env  # noqa: E402
 from _service_grant_fixture import (  # noqa: E402
     EchoBackend,
     catalog_document,
@@ -107,13 +107,14 @@ class Scenario:
         self.subjects: dict[str, Any] = {}
         self.attempted_roles: set[str] = set()
         self.protected: set[str] = set()
+        self.evidence_identifiers: set[str] = set()
         self.results: list[dict[str, Any]] = []
         self.evidence: dict[str, Any] = {
             "scenario": SCENARIO,
             "org": ORG,
             "isolation": {
-                "identityEnvironment": "staging profile",
-                "network": "staging OIDC login; loopback data plane via the owned local labrelay",
+                "identityEnvironment": "controlled test issuer",
+                "network": "controlled OIDC login; loopback data plane via the owned local labrelay",
                 "daemonRoles": ["a", "b", "c"],
             },
         }
@@ -138,26 +139,20 @@ class Scenario:
         self.model_branch = ModelBranch(self, magpie, magpie_blocked, wait, PhaseFailure)
         self.evidence["modelBranch"] = self.model_branch.evidence
 
-    def login(self, terminal: TextIO) -> None:
+    def login(self, accounts: VerifiedInviteAccounts) -> None:
+        self.protected.update(account.password for account in accounts.accounts)
+        self.evidence_identifiers.update(value for account in accounts.accounts for value in account.secret_literals())
+        for daemon in self.daemons.values():
+            daemon.prepare_role_environment()
         for role, daemon in self.daemons.items():
-            prepare_login(daemon, self.profile, self.binary)
             self.model_branch.guard(role, daemon)
+        for index, (role, daemon) in enumerate(self.daemons.items()):
             self.attempted_roles.add(role)
-            self.devices[role], self.subjects[role] = login_role(
-                daemon, role.upper(), self.profile, terminal, self.protected,
-            )
+            identity = accounts.login(daemon, index, self.binary, self.derp, protected=self.protected, protect_identity=False)
+            self.evidence_identifiers.update(identity.secret_literals())
+            self.devices[role] = identity.device
+            _, _, self.subjects[role] = read_onboarding_identity(daemon.root / "home")
         require_distinct_roles(self.devices.values(), self.subjects.values())
-        for role, daemon in self.daemons.items():
-            device = self.devices[role]
-            daemon.env.update(tailcat_forwarding_env())
-            daemon.env["MOBE_USER_ID"] = self.subjects[role].user_id
-            TAILCAT["_configure_tailcat"](
-                daemon,
-                owner=device.owner,
-                listen=daemon.env["MOBE_ZENOH_LISTEN"],
-                binary=self.binary,
-                derp=self.derp,
-            )
 
     def _start_role(self, role: str) -> None:
         daemon = self.daemons[role]
@@ -246,9 +241,9 @@ class Scenario:
         for role in ("b", "c"):
             try:
                 device = self.devices[role]
-                invited = self.a.request("org.invite", {"org": ORG})
+                invited = self.a.command("org", "invite", ORG, "--verify-account", "--json")
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
+                if not isinstance(link, str) or not link.startswith("mobe://join#v4."):
                     raise ScenarioFailure("invite returned no mobe://join link")
                 self.protected.add(link)
                 if isinstance(invited.get("invite"), str):
@@ -757,23 +752,29 @@ class Scenario:
             "onlyBobRestarted": True,
         }
 
-    def run(self, terminal: TextIO) -> None:
+    def run(self, accounts: VerifiedInviteAccounts, *, invitation_only: bool = False) -> None:
         """Record login and execution outcomes for the outer runner."""
 
         def timeout_handler(_signum: int, _frame: Any) -> None:
             raise ScenarioTimeout()
 
         try:
-            self.login(terminal)
+            self.login(accounts)
+        except IdentityScenarioFailure as error:
+            self._record("login", "FAIL", {"code": error.code}, f"{error.code} {error.detail}".strip())
+            return
         except ScenarioFailure as error:
             self._record("login", "FAIL", {}, str(error))
             return
-        self._record("login", "PASS", {"distinctUsersAndDevices": True}, "staging roles authenticated")
+        self._record("login", "PASS", {"distinctUsersAndDevices": True}, "controlled test roles authenticated")
 
         previous = signal.signal(signal.SIGALRM, timeout_handler)
         try:
             signal.alarm(OVERALL_TIMEOUT_SECONDS)
-            self.execute()
+            if invitation_only:
+                self._run_phase("01-org-and-device-keys", self.phase_org)
+            else:
+                self.execute()
         except ScenarioTimeout:
             self._record("deadline", "FAIL", {}, "post-login scenario deadline expired")
         finally:

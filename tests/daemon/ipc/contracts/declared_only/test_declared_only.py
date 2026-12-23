@@ -9,7 +9,6 @@ refuses an IPC call with the declared not-implemented error.
 from __future__ import annotations
 
 import functools
-import threading
 from typing import Any
 
 import pytest
@@ -25,6 +24,7 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_
 from mobe.gui.request.request_http.catalog import build_view
 from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.kernel import DaemonRequestError
+from tests.support.application_port.daemon import FakeDaemonPort
 
 RETIRED_RECAP = {
     "conversations.recaps.list",
@@ -91,13 +91,11 @@ PING = {
 }
 
 
-class _App:
+class _App(FakeDaemonPort):
     def __init__(self, *, restoring: bool = False) -> None:
         self.epoch = "epoch-1"
-        self._inbox = object()
-        self._restore_done = threading.Event()
-        if not restoring:
-            self._restore_done.set()
+        self.inbox_service_ready = True
+        self.restore_done = not restoring
 
 
 @functools.lru_cache(maxsize=1)

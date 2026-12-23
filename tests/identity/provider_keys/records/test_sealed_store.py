@@ -5,6 +5,7 @@ import json
 import pytest
 
 import mobe.identity as identity
+from mobe.core.domain.cells.kinds.user.user_key.encryption import store as encryption_store
 from mobe.core.edge.adapters.provider.provider_keys import models
 from mobe.kernel import ipc_errors, MachineIdentity
 from record_vectors import KEY_ID, OWNER
@@ -75,6 +76,44 @@ def test_open_probe_reseal_round_trip(tmp_path, core, signer, owner_key):
     with pytest.raises(core.Error):
         keys.reseal_sealed(envelope, owner_key=owner_key, signer=signer,
                            recipients=[keys.recipient()], created_at=999)
+
+
+def test_quarantined_encryption_key_can_open_preexisting_envelope(tmp_path, core, signer, owner_key):
+    keys = store(tmp_path)
+    original = keys.ensure()
+    envelope = core.seal(SECRET, header=header(), recipients=[keys.recipient()], signer=signer)
+    other = identity.EncryptionKey.Store(
+        state_dir=tmp_path / "state", kind="user", subject=OWNER, device_uid="device-a",
+        identity=MachineIdentity("known", "test", "different-machine"),
+    )
+    assert other.status()["state"] == "quarantined"
+    with pytest.raises(identity.UserKey.Error):
+        other.ensure()
+    restored = store(tmp_path)
+    assert restored.ensure() == original
+    assert restored.open_sealed(envelope, owner_key=owner_key) == SECRET
+
+
+def test_encryption_recovery_write_failure_keeps_quarantine_and_hides_details(tmp_path, monkeypatch):
+    keys = store(tmp_path)
+    original = keys.ensure()
+    other = identity.EncryptionKey.Store(
+        state_dir=tmp_path / "state", kind="user", subject=OWNER, device_uid="device-a",
+        identity=MachineIdentity("known", "test", "different-machine"),
+    )
+    other.status()
+
+    def refuse(*_):
+        raise OSError("synthetic-private-path")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(encryption_store, "atomic_json_write", refuse)
+        with pytest.raises(identity.UserKey.Error) as raised:
+            store(tmp_path).ensure()
+        assert raised.value.code == ipc_errors.USER_KEY_QUARANTINED
+        assert "synthetic-private-path" not in str(raised.value)
+    assert store(tmp_path).status()["state"] == "quarantined"
+    assert store(tmp_path).ensure() == original
 
 
 def test_wrong_device_is_recipient_pending(tmp_path, core, signer, owner_key):

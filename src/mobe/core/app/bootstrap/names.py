@@ -29,6 +29,8 @@ def require_agent_name_available(application, name: str) -> None:
     desired = application.desired_state.load()
     if name in names or any(s.name == name for s in desired.adapters):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, collision_message(name))
+    if application.agents.find_destroy_plan(name) is not None:
+        raise DaemonRequestError(ipc_errors.AGENT_EXISTS, f"Agent name {name!r} is held for deletion")
 
 
 def require_adapter_name_available(application, name: str) -> None:

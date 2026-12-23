@@ -44,6 +44,23 @@ class KeySpace:
         padding = "=" * (-len(encoded) % 4)
         return base64.urlsafe_b64decode(encoded + padding).decode("utf-8")
 
+    def announced_identity(self, segment: str) -> str | None:
+        """Read a device name from a received key; None when it is not valid.
+
+        An encoded segment must be the canonical encoding of a nonblank name.
+        Older daemons announce a mailbox name without encoding it, so a
+        segment without the encoding marker is read as it is.
+        """
+
+        try:
+            identity = self.decode_identity(segment)
+            canonical = self.encode_identity(identity)
+        except ValueError:
+            return None
+        if not identity.strip() or segment.startswith("~") and canonical != segment:
+            return None
+        return identity
+
     def inbox(self, actor: str, message_id: str) -> str:
         return f"{self.prefix}/inbox/{self.encode_identity(actor)}/{self.encode_identity(message_id)}"
 

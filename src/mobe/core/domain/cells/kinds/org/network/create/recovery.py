@@ -11,7 +11,11 @@ from threading import RLock
 from typing import Any
 import uuid
 
-from mobe.core.domain.cells.kinds.org.network.binding import ACL_POLICY_DOC, resolve_org_acl_space
+from mobe.core.domain.cells.kinds.org.network.binding import (
+    ACL_POLICY_DOC,
+    REFUSED_ACL_SPACE,
+    resolve_org_acl_space,
+)
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
     extract_meta_sub_org_binding,
     validate_repair_sub_org_binding,
@@ -91,6 +95,13 @@ def prepare_create(
         )
     principal = canonical_user_uri(owner)
     intent = org_create_intent(home, org)
+    directory_hint = requested_space_id
+    if directory_hint is None and reserve_uuid and intent is not None:
+        directory_hint = intent.get("directorySpaceId")
+    if existing is None and directory_hint is None and fs.has_refused_space():
+        raise OrgFsError("unavailable", {"message": "a refused space may contain the organization directory"})
+    if existing is not None and binding_reason == REFUSED_ACL_SPACE:
+        raise _acl_unavailable(fs.space_meta(existing.space_id)["aclSpaceId"])
     if intent is not None:
         _require_matching_intent(
             org,
@@ -201,7 +212,10 @@ def prepare_create(
             tailnet_id=tailnet_id,
             initial_name=initial_name,
         )
-    if acl_space is not None and intent.get("aclSpaceId") not in (
+    intended_acl = intent.get("aclSpaceId")
+    if acl_space is None and intended_acl is not None and fs.has_refused_space(intended_acl):
+        raise _acl_unavailable(intended_acl)
+    if acl_space is not None and intended_acl not in (
         None,
         acl_space.space_id,
     ):
@@ -234,6 +248,13 @@ def prepare_create(
     return intent
 
 
+def _acl_unavailable(space_id: object) -> OrgFsError:
+    return OrgFsError("unavailable", {
+        "spaceId": space_id,
+        "message": "repair the storage and restart the daemon to recover the unavailable ACL space",
+    })
+
+
 def resume_acl_space(
     *,
     fs: OrgFs,
@@ -241,33 +262,47 @@ def resume_acl_space(
     org: str,
     directory: Any,
     intent: Mapping[str, str | None],
+    recovering: bool,
+    mark_creating: Callable[[], None],
 ) -> Any:
-    """Return the intended ACL space, recovering either crash window."""
+    """Check ACL availability before marking creation and recovering either crash window."""
 
     intended_acl = intent.get("aclSpaceId")
     if intended_acl is not None:
         matches = [space for space in fs.spaces() if space.space_id == intended_acl]
+        if not matches and fs.has_refused_space(intended_acl):
+            raise _acl_unavailable(intended_acl)
         if len(matches) != 1 or matches[0].owner != directory.owner:
             raise OrgCreateResumeDenied(
                 f"interrupted creation of org {org!r} has an invalid ACL space"
             )
         return matches[0]
     acl_name = f"{org_space_name(org)}-acl"
-    started_at = str(intent["startedAt"])
-    candidates = [
-        space
-        for space in fs.spaces()
-        if space.name == acl_name
-        and space.owner == directory.owner
-        and space.created_at >= started_at
-    ]
+    candidates = _acl_recovery_candidates(fs, acl_name, directory.owner, intent)
     if len(candidates) > 1:
         raise OrgFsError(
             "ambiguous-space", {"space": acl_name, "count": len(candidates)}
         )
-    acl_space = candidates[0] if candidates else fs.create_space(acl_name)
+    if recovering and not candidates and fs.has_refused_space():
+        raise OrgFsError("unavailable", {"message": "a refused space may contain the ACL"})
+    if candidates:
+        acl_space = candidates[0]
+    else:
+        mark_creating()
+        acl_space = fs.create_space(acl_name)
     update_org_create(home, org, acl_space_id=acl_space.space_id)
     return acl_space
+
+
+def _acl_recovery_candidates(
+    fs: OrgFs, acl_name: str, owner: str, intent: Mapping[str, str | None],
+) -> list[Any]:
+    started_at = str(intent["startedAt"])
+    return [
+        space
+        for space in fs.spaces()
+        if space.name == acl_name and space.owner == owner and space.created_at >= started_at
+    ]
 
 
 def space_json(info: Any) -> dict[str, Any]:
@@ -335,6 +370,13 @@ def repair_candidates(
             continue
         space = spaces[0]
         acl_space, reason = resolve_org_acl_space(fs, candidate_org)
+        if reason == REFUSED_ACL_SPACE:
+            if org is not None:
+                raise _acl_unavailable(fs.space_meta(space.space_id)["aclSpaceId"])
+            candidates.append({
+                "org": candidate_org, "spaceId": space.space_id, "reason": reason, "repairable": False,
+            })
+            continue
         if acl_space is not None:
             reason = unfinished_create_reason(fs, space, acl_space)
         if reason not in _RECOVERABLE_BINDING_REASONS:
@@ -358,6 +400,11 @@ def repair_candidates(
                 )
             )
         )
+        if repairable and acl_space is None and fs.has_refused_space():
+            acl_name = f"{org_space_name(candidate_org)}-acl"
+            repairable = intent is not None and len(_acl_recovery_candidates(fs, acl_name, space.owner, intent)) == 1
+            if not repairable:
+                reason = "acl-recovery-unavailable"
         candidate: dict[str, Any] = {
             "org": candidate_org,
             "spaceId": space.space_id,

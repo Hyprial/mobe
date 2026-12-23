@@ -113,11 +113,22 @@ __all__ = [
 
 if TYPE_CHECKING:
     from mobe.core.app.application import DaemonApplication
-    from mobe.core.edge.api.interface import AdapterPort, AgentPort, ConversationsPort, IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort, RoutinePort, WorkflowPort
+    from mobe.core.app.application.onboarding.bootstrap.wire import _WireApplication
+    from mobe.core.edge.api.interface import (
+        AdapterPort, AgentPort, ConversationsPort, DaemonPort, DaemonProxyPort,
+        DaemonServiceReadinessPort, FeedPort,
+        IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort,
+        RoutinePort, ServiceConnectPort, WorkflowPort,
+    )
 
     _check_adapter_port: AdapterPort = cast("DaemonApplication", None)
     _check_agent_port: AgentPort = cast("DaemonApplication", None)
     _check_conversations_port: ConversationsPort = cast("DaemonApplication", None)
+    _check_daemon_port: DaemonPort = cast("DaemonApplication", None)
+    _check_daemon_proxy_port: DaemonProxyPort = cast("DaemonApplication", None)
+    _bootstrap_proxy_port: DaemonProxyPort = cast("_WireApplication", None)
+    _check_daemon_service_readiness_port: DaemonServiceReadinessPort = cast("DaemonApplication", None)
+    _check_feed_port: FeedPort = cast("DaemonApplication", None)
     _check_identity_port: IdentityPort = cast("DaemonApplication", None)
     _check_maintenance_port: MaintenancePort = cast("DaemonApplication", None)
     _check_message_port: MessagePort = cast("DaemonApplication", None)
@@ -125,4 +136,5 @@ if TYPE_CHECKING:
     _check_network_port: NetworkPort = cast("DaemonApplication", None)
     _check_org_port: OrgPort = cast("DaemonApplication", None)
     _check_routine_port: RoutinePort = cast("DaemonApplication", None)
+    _check_service_connect_port: ServiceConnectPort = cast("DaemonApplication", None)
     _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)

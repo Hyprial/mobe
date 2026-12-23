@@ -33,6 +33,78 @@ def _runtime(tmp_path, *, binding=None):
     actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
 
+def test_startup_resumes_a_prepared_purge_when_the_target_has_join_pending(tmp_path):
+    runtime = _runtime(tmp_path)
+    try:
+        target = runtime.facade.create_space("cleanup").space_id
+        other = runtime.facade.create_space("kept").space_id
+        runtime.facade.write_text(other, "kept.md", "still readable")
+        unused = runtime.blobs.put(other, b"unused bytes", reason="test")
+        runtime.blobs.release(other, unused)
+        runtime.blobs.queue_reclaims(None, (unused,))
+        assert runtime.blobs.contains(unused)
+        assert runtime.blobs.reclaim_candidates() == (unused,)
+        runtime._write_space_purge_intent(target, "prepared")
+        intent = runtime._intent_path(target)
+        marker = runtime._join_marker(target)
+    finally:
+        runtime.close()
+    marker.write_text("{}")
+
+    runtime = _runtime(tmp_path)
+    try:
+        assert not intent.exists()
+        assert not marker.parent.exists()
+        assert not runtime.facade.has_refused_space(target)
+        assert runtime.facade.read_text(other, "kept.md")[0] == "still readable"
+        assert not runtime.blobs.contains(unused)
+        assert runtime.blobs.reclaim_candidates() == ()
+    finally:
+        runtime.close()
+
+
+def test_prepared_purge_waits_on_an_unavailable_target_without_a_refusal(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    try:
+        facade = runtime.facade
+        space = facade.create_space("cleanup").space_id
+        digest = facade.write_bytes(space, "local.bin", b"retained bytes").blob_hash
+        runtime._write_space_purge_intent(space, "prepared")
+        directory = runtime.state_dir / "orgfs" / "spaces" / space
+    finally:
+        runtime.close()
+
+    facade_type = type(facade)
+    load = facade_type._load_space
+
+    def unavailable(self, space_id):
+        if space_id == space:
+            raise OrgFsError("unavailable", {"spaceId": space_id, "message": "previous join cleanup is still in progress"})
+        return load(self, space_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(facade_type, "_load_space", unavailable)
+        runtime = _runtime(tmp_path)
+        try:
+            assert not runtime.facade.has_refused_space(space)
+            with pytest.raises(OrgFsError, match="previous join cleanup"):
+                runtime.purge_space(space)
+            assert directory.is_dir()
+            assert runtime._read_space_purge_intent(space).state == "prepared"
+            assert runtime.blobs.references(digest=digest) == ((space, digest, "own-write"),)
+            assert runtime.blobs.contains(digest)
+        finally:
+            runtime.close()
+
+    runtime = _runtime(tmp_path)
+    try:
+        assert not directory.exists()
+        assert not runtime._intent_path(space).exists()
+        assert not runtime.blobs.contains(digest)
+    finally:
+        runtime.close()
+
+
 def _create_paired_spaces(runtime):
     main = runtime.facade.create_space("group-team")
     acl = runtime.facade.create_space("group-team-acl")
@@ -364,10 +436,13 @@ def test_space_purge_resume_deletes_blob_after_release_interruption(
     space = runtime.facade.create_space("scratch")
     digest = runtime.blobs.put(space.space_id, b"orphan-on-crash", reason="test")
 
-    def interrupted(_digest):
-        raise OSError("simulated crash after ref release")
+    original = runtime.blobs.queue_reclaims
 
-    monkeypatch.setattr(runtime.blobs, "delete_if_unreferenced", interrupted)
+    def interrupted(space_id, digests):
+        original(space_id, digests)
+        raise OSError("simulated crash after the candidate and ref release commit")
+
+    monkeypatch.setattr(runtime.blobs, "queue_reclaims", interrupted)
     with pytest.raises(OrgFsError, match="space-purge-incomplete"):
         runtime.purge_space(space.space_id)
     intent = tmp_path / "state" / "orgfs" / "purge-intents" / f"{space.space_id}.json"
@@ -376,7 +451,8 @@ def test_space_purge_resume_deletes_blob_after_release_interruption(
     assert intent.is_file()
     intent_payload = intent.read_text("utf-8")
     assert '"state":"detached"' in intent_payload
-    assert f'"cleanupDigests":["{digest}"]' in intent_payload
+    assert '"cleanupDigests":[]' in intent_payload
+    assert runtime.blobs.reclaim_candidates() == (digest,)
     runtime.close()
 
     resumed = _runtime(tmp_path)

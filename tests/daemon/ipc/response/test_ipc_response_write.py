@@ -352,3 +352,20 @@ def test_capacity_log_identifies_the_live_slot_holder(monkeypatch):
         client.close()
         overflow_client.close()
         owner._close_ipc_clients()
+
+
+def test_response_keeps_other_rows_when_one_text_needs_replacement():
+    owner = SyntheticClientOwner(size=1)
+    owner.response["result"] = {"rows": ["first", "a\ud83d", "更新 ✅"]}
+    server, client = socket.socketpair()
+    client.settimeout(2)
+    worker = threading.Thread(target=owner._serve_client, args=(server,))
+    worker.start()
+    try:
+        client.sendall(b'{"method":"synthetic"}\n')
+        with client.makefile("rb") as stream:
+            answer = json.loads(stream.readline())
+    finally:
+        client.close()
+        worker.join(2)
+    assert answer["result"]["rows"] == ["first", "a?", "更新 ✅"]

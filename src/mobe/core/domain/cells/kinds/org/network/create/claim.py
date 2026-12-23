@@ -800,13 +800,21 @@ def run_org_create(
         intent = update_create(service._home, org, directory_space_id=info.space_id)
     else:
         info = existing
-    if needs_finalize:
+
+    def mark_creating() -> None:
         service._store.put_org_meta(org, create_meta_payload("creating", sub_context))
+
     if acl_info is None:
         assert intent is not None
         try:
             acl_info = resume_acl_space(
-                fs=service._fs, home=service._home, org=org, directory=info, intent=intent
+                fs=service._fs,
+                home=service._home,
+                org=org,
+                directory=info,
+                intent=intent,
+                recovering=existing is not None,
+                mark_creating=mark_creating,
             )
         except OrgCreateResumeDenied as error:
             raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error

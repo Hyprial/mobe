@@ -2,6 +2,11 @@
 
 ## Preconditions
 
+Use the [controlled issuer inputs](25-tailcat-org-invite-join.md#controlled-issuer-shared-by-invitation-runners).
+Both homes sign in before the authority issues a v4 link with
+`mobe org invite --verify-account`. The peer joins with the link on stdin.
+An absent or untrusted issuer reports `RESULT BLOCKED E2E-028` before the sidecar build.
+
 The runner uses two disposable daemon homes and builds both
 `mobe-tailcat` and `mobe-tailcat-labrelay` from this checkout's
 `sidecar/mobe-tailcat` module with the repository's normal read-only,
@@ -15,12 +20,9 @@ and every relay leg stay inside the disposable loopback topology. Peer
 discovery, gossip, and usage fetches stay disabled through the existing
 Tailcat-forwarding isolation guard.
 
-Only the authority uses a committed loopback identity. The [Org Cell ownership
-rule](../../docs/design/org-cell-2026-12-03.md) requires a trusted mapping from
-the OrgFS writer to the authority UID. The fixture commits the matching issuer,
-UID and owner in the authority's disposable home so its owner cell is writable.
-The joiner uses the unrestricted one-time link without an account binding.
-Neither daemon contacts a live identity service.
+The shared input supplies three accounts. The authority and joiner use the
+first two to commit their identities through the controlled issuer. The
+isolated data plane runs on loopback after sign-in.
 
 Run the checkout's Python environment explicitly:
 
@@ -30,17 +32,17 @@ PYTHONPATH=$PWD/src MOBE_BIN=$PWD/.venv/bin/mobe \
   contract/e2e/run-remote-drop-no-rebuild.py
 ```
 
-The runner has a 300-second outer deadline. Every build and observation has a
-smaller bound. Teardown owns only the two disposable daemons, their sidecars,
-and the labrelay.
+The 300-second scenario budget includes bounded builds and observations, with
+180 additional seconds per login. Teardown waits for the two disposable daemons
+and stops their owned labrelay.
 
 ## Steps
 
 1. Build the real sidecar and labrelay from this tree into the scenario's
    disposable root, then start the loopback labrelay.
-2. Mint separate device keys for two isolated daemons, start both with real
-   sidecars, create `group-remote-drop`, invite the second owner, and complete
-   the join through the public CLI.
+2. Sign in two isolated daemons, start their real sidecars, create a test
+   organization, and use its organization key to invite the second account.
+   Complete the join through the public CLI.
 3. Wait for both OrgFS directory views to contain both devices and for the
    one-dialer rule to expose an active peer-to-fixed-slot assignment. Send and
    acknowledge one baseline message.
