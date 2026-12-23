@@ -204,6 +204,7 @@ class AgentCopies:
             not isinstance(found, RemoteCopy)
             or found.cell.authority != self.rt._authority
         ):
+            self.rt._seen[(found.space_id, found.node_id)] = found.version
             return False
         rt = self.rt
         cell = found.cell
@@ -368,11 +369,11 @@ class AgentCopies:
         expect = rt._cache.copies(cell.cell_id).get(sid)
         if expect is not None and self.written.get(key) == cell.revision:
             return self.action(cell, sid, "written") is Action.A12_WRITTEN
-        if (
-            self.wait.active(key)
-            and self.action(cell, sid, "edit") is Action.A13_KEEP_EDIT
-        ):
-            return False
+        waiting = self.wait.active(key)
+        if waiting:
+            action = decide(self.held(cell), self._local(cell), "edit", waiting)
+            if action is Action.A13_KEEP_EDIT:
+                return False
         try:
             rt._mirror.stat(space, cell.kind, cell.cell_id)
         except Exception:

@@ -5,6 +5,9 @@ from dataclasses import replace
 import pytest
 
 from mobe.core.domain.cells.codec import encode
+from mobe.core.domain.cells.model import CellBinding
+from mobe.core.domain.cells.runtime.layout import cell_path
+from mobe.kernel import subject_cell_id
 from tests.daemon.cells.runtime.cell_runtime_support import (
     authority_for,
     write_as_older_release,
@@ -202,3 +205,64 @@ def test_unverified_copy_alone_never_triggers_repair(world):
         rt.run_once()
         assert rt.lookup(CID) is None and not w.cache.copies(CID) and not rt.dirty()
         assert w.fs.read_text(w.space, w.path)[0] == encode(c)
+
+
+@pytest.mark.parametrize("reads", range(8))
+def test_wait_may_end_between_any_two_clock_reads(world, reads):
+    w = world
+    rt = w.start()
+    c = w.seed(rt)
+    w.put(replace(c, name="different"))
+    rt.run_once()
+    edited = rt.update(CID, name="local edit")
+    end, left = w.now + 5000, reads
+
+    def clock():
+        nonlocal left
+        left -= 1
+        return end if left < 0 else end - 1
+
+    rt._agents.wait._now = clock
+    rt.run_once()
+    assert "cell.pass_failed" not in w.log.names()
+    left = 0
+    rt.run_once()
+    assert w.read() == edited and not rt.dirty()
+
+
+@pytest.mark.parametrize("valid", [False, True], ids=["rejected", "verified"])
+def test_other_members_old_document_is_read_once_per_version(world, monkeypatch, valid):
+    w = world
+    rt = w.start()
+    c = w.seed(rt)
+    other = "user:other"
+    rt._writer_bindings = lambda: {authority_for(other): other}
+    rt.run_once()
+    w.fs.invite(w.space, other, "rw")
+    path = cell_path("agent", subject_cell_id("agent", "a.worker02"))
+    foreign = replace(
+        c,
+        cell_id=subject_cell_id("agent", "a.worker02"),
+        binding=CellBinding.subject("a.worker02"),
+        authority=authority_for(other),
+    )
+    text = encode(foreign) if valid else "not a cell"
+    write_as_older_release(w.fs, w.space, path, text, other)
+    node, seen = w.fs.stat(w.space, path).node_id, []
+    read = w.fs.read_text_snapshot
+    monkeypatch.setattr(
+        w.fs,
+        "read_text_snapshot",
+        lambda sid, ref: seen.append(ref) or read(sid, ref),
+    )
+    for _ in range(3):
+        rt.run_once()
+    assert seen.count(f"id:{node}") == 1
+    version = w.fs.stat(w.space, path).version
+    write_as_older_release(
+        w.fs, w.space, path, text + " ", other, expect_version=version
+    )
+    for _ in range(3):
+        rt.run_once()
+    assert seen.count(f"id:{node}") == 2
+    assert w.fs.stat(w.space, path) and rt.lookup(foreign.cell_id) is None
