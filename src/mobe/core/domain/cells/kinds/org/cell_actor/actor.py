@@ -689,6 +689,9 @@ class OrgCellActor:
             snapshot, store = self._local_exclusion_store()
             assert snapshot.space_id is not None
             changed = store.exclude(agent_id, snapshot.space_id)
+            registrar = getattr(self._app, "_agent_cell_registrar", None)
+            if changed and registrar is not None:
+                registrar.exclusions_changed(agent_id)
             self._republish_member_agents_best_effort()
             self._refresh_snapshot()
             return {
@@ -714,6 +717,9 @@ class OrgCellActor:
             snapshot, store = self._local_exclusion_store()
             assert snapshot.space_id is not None
             changed = store.include(agent_id, snapshot.space_id)
+            registrar = getattr(self._app, "_agent_cell_registrar", None)
+            if changed and registrar is not None:
+                registrar.exclusions_changed(agent_id)
             self._republish_member_agents_best_effort()
             self._refresh_snapshot()
             return {

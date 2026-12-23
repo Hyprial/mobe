@@ -50,6 +50,7 @@ from .network.join.proof import (
     verify_minted_org_join_proof,
     verify_org_join_proof,
 )
+from .network.member_agents.exclusions import OrgAgentExclusionStore
 from .network.preview import matches_projection
 from .network.request import (
     ADDRESS_V2_SCHEME,
@@ -99,6 +100,7 @@ from .network.request.requester import (
 
 
 __all__ = [
+    "OrgAgentExclusionStore",
     "OrgFsDirectoryStore",
     "read_org_fetch_source",
     "AdmissionSeats",
