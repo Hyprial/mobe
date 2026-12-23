@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from mobe.core.domain.cells.codec import encode
+from mobe.core.domain.cells.codec import encode, to_document
+from mobe.core.domain.cells.kinds.org.network import member_agents
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
-from mobe.core.domain.cells.org_agents import OrgBindings
+from mobe.core.domain.cells.org_agents import OrgAgentView, OrgBindings
 from mobe.core.domain.cells.ports import SpaceRef
 from mobe.core.domain.cells.runtime import CellCache
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -222,3 +225,60 @@ def test_an_unreadable_org_cell_is_read_again(space: Space, monkeypatch: pytest.
         patch.setattr(space.bob.fs, "read_text_snapshot", fail)
         assert space.resolve().reason == "org-cell-unreadable"
     assert space.resolve().state == "verified"
+
+
+@pytest.mark.parametrize("retired", [False, True], ids=["active", "retired"])
+@pytest.mark.parametrize("damage", [
+    "missing", "null", "list", "null-entry", "missing-username", "invalid-username",
+])
+def test_malformed_org_members_is_partial_and_other_spaces_still_bind(
+    space: Space, monkeypatch: pytest.MonkeyPatch, damage: str, retired: bool,
+) -> None:
+    cell = space.cell(OWNER, BOB, EVE)
+    document = to_document(dataclasses.replace(cell, retired=retired))
+    params = document["params"]
+    uid = f"u.{uid_for(BOB)}"
+    if damage == "missing":
+        del params["org.members"]
+    elif damage == "null":
+        params["org.members"] = None
+    elif damage == "list":
+        params["org.members"] = []
+    elif damage == "null-entry":
+        params["org.members"][uid] = None
+    elif damage == "missing-username":
+        del params["org.members"][uid]["username"]
+    else:
+        params["org.members"][uid]["username"] = "a:b"
+    space.store(json.dumps(document), path=f"cells/org/{cell.cell_id}.json")
+
+    fs = space.owner.fs
+    other = "group-other"
+    sid = fs.create_space(other).space_id
+    valid = space.cell(OWNER)
+    valid = dataclasses.replace(
+        valid, cell_id=keyed_cell_id("org", valid.authority, sid),
+        binding=CellBinding.keyed(sid), scope=CellScope.of_org(other), name=other,
+        params={**valid.params, "org.name": other, "org.directorySpace": sid, "org.tailnet": sid},
+    )
+    write_as_older_release(fs, sid, f"cells/org/{valid.cell_id}.json", encode(valid), OWNER)
+    bindings = OrgBindings(fs, identity_for(OWNER, ISSUER), space.cache)
+    view = OrgAgentView(fs, bindings)
+    view.refresh((space.ref, SpaceRef(sid, OWNER, "org", other)))
+    good = view.agents(sid)
+    assert good is not None and good.binding.state == "verified"
+    assert good.binding.writer_of(valid.authority) == OWNER
+    app = SimpleNamespace(
+        owner=OWNER, _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
+        current_cell_runtime=lambda: SimpleNamespace(org_agents=view.agents),
+    )
+    monkeypatch.setattr(member_agents, "for_app", lambda _app, repair_current: SimpleNamespace(
+        active={ORG: {}, other: {}},
+    ))
+    monkeypatch.setattr(member_agents, "devices_for_app", lambda _app, _org: [])
+    directory = member_agents.chat_directory_for_app(app)
+    assert directory["orgDirectoryStatus"] == {ORG: "partial", other: "ok"}
+    damaged = view.agents(space.id)
+    assert damaged is not None and not damaged.failed
+    assert (damaged.binding.state, damaged.binding.reason) == ("none", "org-cell-invalid")
+    assert not damaged.binding.writers
