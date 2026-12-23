@@ -140,7 +140,7 @@ class _FlakyFactory:
         self.exit_callbacks.append(on_exit)
         if self.remaining > 0:
             self.remaining -= 1
-            raise ForwardingSidecarError(f"boom {self.calls}")
+            raise ForwardingSidecarError(f"boom {self.calls}", code="FORWARD_PROTOCOL")
         controller = _Controller()
         self.controllers.append(controller)
         return controller
@@ -165,7 +165,7 @@ def _supervisor(
 
 def test_failed_status_event_carries_internal_cause_without_changing_detail() -> None:
     events: list[tuple[str, str, dict[str, Any]]] = []
-    error = ForwardingSidecarError("sidecar pipe closed")
+    error = ForwardingSidecarError("sidecar pipe closed", code="FORWARD_PROTOCOL")
     error.cause = "pipe-closed"
 
     class Controller(_Controller):

@@ -58,7 +58,9 @@ class MobileExposeMixin:
             or event.get("target") != target
             or event.get("proxyProtocol") != "v2"
         ):
-            raise ForwardingSidecarError("mobile-exposed event does not match request")
+            raise ForwardingSidecarError(
+                "mobile-exposed event does not match request", code="FORWARD_PROTOCOL", cause="invalid-reply",
+            )
         self._mobile_exposed_port = port
         self._mobile_exposed_target = target
         return {"port": port, "target": target, "proxyProtocol": "v2"}
@@ -81,7 +83,10 @@ class MobileExposeMixin:
             "mobile-unexposed",
         )
         if event.get("port") != port:
-            raise ForwardingSidecarError("mobile-unexposed event does not match request")
+            raise ForwardingSidecarError(
+                "mobile-unexposed event does not match request",
+                code="FORWARD_PROTOCOL", cause="invalid-reply",
+            )
         if self._mobile_exposed_port == port:
             self._mobile_exposed_port = None
             self._mobile_exposed_target = None

@@ -27,6 +27,7 @@ from tests.daemon.identity.org_registry.support import (
 )
 
 from ..support import OTHER_UID, UID, FakeOrgRegistryBackend, IsolatedOrgApp, canonical_uuid4
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims
 
 ISSUER = "https://issuer.example.invalid"
 BASE = "/api/auth/mobe/org-registry/orgs"
@@ -402,7 +403,7 @@ def test_login_stays_blocked_when_a_refused_default_is_moved_during_reclamation(
     assert home.registry.calls == []
     assert set(root.iterdir()) == expected
     assert runtime.blobs.contains(digest)
-    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert pending_reclaims(runtime.blobs) == (digest,)
 
 
 @pytest.mark.parametrize("refuse", ["directory", "acl"])

@@ -626,6 +626,15 @@ def test_restore_failure_rolls_back_only_its_own_claim(tmp_path, fault):
 
 @pytest.mark.parametrize("outcome", [HelperOutcome.STOPPED, HelperOutcome.FAILED])
 def test_restore_child_without_terminal_notice_wakes_group(tmp_path, outcome):
+    """The group wakes once the terminal child is gone and its notice is counted.
+
+    #1975 follow-up: the notice credit is released one actor turn before the
+    notice is counted, so waiting for the credit alone and then reading the
+    counter raced the counting turn.  The wait now covers both, as a lower
+    bound; the assertion stays an exact count, so a surplus notice still
+    fails instead of being waited away.
+    """
+
     calls = []
     gate = threading.Event()
 
@@ -653,7 +662,11 @@ def test_restore_child_without_terminal_notice_wakes_group(tmp_path, outcome):
         _wait(lambda: actor.status()["restorePending"] and len(calls) == 2, timeout=10)
         gate.set()
         _wait(lambda: "openai-codex" in calls, timeout=10)
-        _wait(lambda: actor.status()["businessCredits"] == 0, timeout=10)
+        _wait(
+            lambda: actor.status()["businessCredits"] == 0
+            and actor.status()["notificationsSent"] >= 2,
+            timeout=10,
+        )
         assert actor.status()["notificationsSent"] == 2
     finally:
         gate.set()
@@ -662,6 +675,17 @@ def test_restore_child_without_terminal_notice_wakes_group(tmp_path, outcome):
 
 @pytest.mark.parametrize("providers", [("kimi-coding",), ("kimi-coding", "openai-codex")])
 def test_completed_restore_releases_final_failed_child(tmp_path, providers):
+    """Each failed child is released, with its notice counted before it is read.
+
+    #1975 follow-up: same window as the group-wake test above -- the credit is
+    released before the notice is counted.  Waiting for both, then asserting
+    the exact count, keeps a surplus notice a failure.
+
+    The later ``notificationsSent == len(providers)`` needs no such wait: it
+    only rules out extra notices after a restore, and the counter cannot go
+    below the count these iterations already waited for.
+    """
+
     calls = []
     final_started = threading.Event()
     finish = threading.Event()
@@ -687,7 +711,11 @@ def test_completed_restore_releases_final_failed_child(tmp_path, providers):
                 f"OAuth refresh failed for {provider}: invalid_grant",
                 harness="pi", provider=provider, model="test-model", worker="worker",
             ) is AdmissionResult.ACCEPTED
-            _wait(lambda: actor.status()["businessCredits"] == 0, timeout=10)
+            _wait(
+                lambda: actor.status()["businessCredits"] == 0
+                and actor.status()["notificationsSent"] >= count,
+                timeout=10,
+            )
             assert actor.status()["notificationsSent"] == count
             assert actor._core._episodes[provider].failure_alerted
 

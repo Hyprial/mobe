@@ -26,7 +26,13 @@ from typing import Any
 
 from mobe.kernel import ipc_errors
 
-from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, SidecarCapabilityMissing, membership_wait_seconds
+from ..policy import (
+    FORWARD_PROTOCOL_VERSION,
+    ForwardingSidecarError,
+    SidecarCapabilityMissing,
+    membership_wait_seconds,
+    remote_cause,
+)
 from ..replies import ReplyWaiter
 
 PREVIEW_OPERATIONS = frozenset({
@@ -280,7 +286,7 @@ class MembershipWireMixin:
             details = data or {}
             if code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT:
                 details = details | {"operation": op, "leg": op, "budgetSeconds": wait}
-            raise ForwardingSidecarError(message, code=code, details=details)
+            raise ForwardingSidecarError(message, code=code, details=details, cause=remote_cause(code))
         if (event.get("event") != "membership-result"
                 or event.get("v") != FORWARD_PROTOCOL_VERSION or event.get("requestId") != request_id
                 or not isinstance(event.get("data"), dict)

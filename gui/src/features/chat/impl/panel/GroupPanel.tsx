@@ -6,6 +6,8 @@
  *   重新确认 and locks the input so the retried key carries the same title.
  * - DEV-UI-04 (2026-12-12): adds search, surviving selected chips/count and explicit cancel in AddMembers,
  *   cross-owner refusal alert markup, and role-specific application and approval actions.
+ * - An unsettled add is drawn once: on its candidate row while that row is listed, otherwise above the
+ *   candidate list, so it stays reachable while candidates load, fail to load or no longer include the member.
  */
 import './panels.css';
 import { ReviewApplications } from '../admission/Admission';
@@ -22,16 +24,31 @@ interface Props { readonly model: GroupPanelModel; readonly actions: GroupPanelA
 function AddMembers({ model, actions }: Props) {
   const { add } = model;
   const locked = add.busy || add.failed !== null;
-  if (add.status === 'loading') return <LoadingState title="正在读取成员" />;
-  if (add.status === 'error') return <ErrorState title="成员读取失败" message={add.error ?? '暂时读不到可加入的成员。'}
-    retryable={Boolean(actions.onRetryCandidates)} onRetry={actions.onRetryCandidates} />;
+  const inlineFailure = add.status === 'ready' && add.visibleCandidates.some(row => row.id === add.failed?.id);
+  const failure = add.failed && (inlineFailure || add.failed.targetNotice) ? (
+    <div
+      className="chat-panel__controls"
+      role={add.failed.crossOwner ? 'alert' : 'status'}
+      data-rejection-kind={add.failed.crossOwner ? 'cross-owner' : undefined}
+    >
+      {!inlineFailure && <span>{add.failed.targetNotice}</span>}
+      <span>{add.failed.notice}</span>
+      {actions.onRetryMember && <Button variant="ghost" size="sm" onClick={actions.onRetryMember}>重试</Button>}
+      {actions.onDismissMember && <Button variant="ghost" size="sm" onClick={actions.onDismissMember}>放弃</Button>}
+    </div>
+  ) : null;
+  const recovery = inlineFailure ? null : failure;
+  if (add.status === 'loading') return <>{recovery}<LoadingState title="正在读取成员" /></>;
+  if (add.status === 'error') return <>{recovery}<ErrorState title="成员读取失败" message={add.error ?? '暂时读不到可加入的成员。'}
+    retryable={Boolean(actions.onRetryCandidates)} onRetry={actions.onRetryCandidates} /></>;
   const scope = add.scopeHint ? (
     <Notice action={actions.onRefreshRoster
       ? { label: '重新读取组织成员', onClick: actions.onRefreshRoster, disabled: locked }
       : undefined}>{add.scopeHint}</Notice>
   ) : null;
-  if (add.candidates.length === 0) return <>{scope}<EmptyState title={scope ? '当前没有可选成员' : '所有成员都已在群里'} /></>;
+  if (add.candidates.length === 0) return <>{recovery}{scope}<EmptyState title={scope || recovery ? '当前没有可选成员' : '所有成员都已在群里'} /></>;
   return <>
+    {recovery}
     {scope}
     <MemberSelection query={add.searchQuery} locked={locked}
       selected={add.selectedItems} onSearch={actions.onSearchCandidates} onToggle={actions.onToggle} />
@@ -47,17 +64,7 @@ function AddMembers({ model, actions }: Props) {
             trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
               disabled={add.busy || Boolean(row.blocked) || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
           {row.blocked && row.blocked !== add.scopeHint && <span>{row.blocked}</span>}
-          {add.failed?.id === row.id && (
-            <div
-              className="chat-panel__controls"
-              role={add.failed.crossOwner ? 'alert' : 'status'}
-              data-rejection-kind={add.failed.crossOwner ? 'cross-owner' : undefined}
-            >
-              <span>{add.failed.notice}</span>
-              {actions.onRetryMember && <Button variant="ghost" size="sm" onClick={actions.onRetryMember}>重试</Button>}
-              {actions.onDismissMember && <Button variant="ghost" size="sm" onClick={actions.onDismissMember}>放弃</Button>}
-            </div>
-          )}
+          {add.failed?.id === row.id && failure}
         </li>)}
       </ul>
     )}

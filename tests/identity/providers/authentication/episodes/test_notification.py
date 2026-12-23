@@ -9,6 +9,7 @@ from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome,
 from .support import (
     ACCOUNT_FAILURE,
     _authority,
+    _await_event,
     _fail,
     _wait,
 )
@@ -26,7 +27,7 @@ def test_credential_probe_does_not_block_turn_callback(tmp_path):
     actor._core._credential_live = probe
     try:
         _fail(actor)
-        assert entered.wait(1)
+        _await_event(actor, entered, "the credential probe was called")
         assert actor.status()["rejected"] == 0
         assert not actor.close(0.01)
     finally:
@@ -51,7 +52,7 @@ def test_helper_wait_does_not_block_episode_updates_and_completions_are_fenced(
                 "SYNTHETIC", "https://auth.example.test/device", 5, 60
             )
         )
-        assert code_delivered.wait(1)
+        _await_event(actor, code_delivered, "the device code notice was delivered")
         return HelperOutcome.OK
 
     def notify(text, *, idempotency_key):
@@ -63,7 +64,7 @@ def test_helper_wait_does_not_block_episode_updates_and_completions_are_fenced(
     actor = _authority(tmp_path, runner, notify)
     try:
         _fail(actor, "worker-1")
-        assert entered.wait(1)
+        _await_event(actor, entered, "the helper runner was called")
         _fail(actor, "worker-2")
         _wait(lambda: actor.status()["completed"] >= 2)
         assert calls == ["kimi-coding"]
@@ -100,7 +101,7 @@ def test_false_then_success_retries_same_key_and_marks_failure_only_delivered(
     )
     try:
         _fail(actor)
-        assert first.wait(1)
+        _await_event(actor, first, "the first notice attempt was made")
         episode = actor._core._episodes["kimi-coding"]
         assert episode.failure_alert_pending
         assert not episode.failure_alerted
@@ -160,7 +161,7 @@ def test_slow_notifier_does_not_block_episode_decisions(tmp_path):
     )
     try:
         _fail(actor, "worker-1")
-        assert entered.wait(1)
+        _await_event(actor, entered, "the notifier was called")
         _fail(actor, "worker-2")
         # Wait for the condition asserted, not for the completed counter:
         # worker-1's own finished-helper decision can complete after its
@@ -182,7 +183,7 @@ def test_recovered_episode_retires_stale_device_code_without_resend(tmp_path):
         announce(DeviceCodeAnnouncement(
             "STALE", "https://auth.example.test/device", 1, 60
         ))
-        assert entered.wait(1)
+        _await_event(actor, entered, "the device code notice was attempted")
         return HelperOutcome.OK
 
     def notify(text, *, idempotency_key):
@@ -203,8 +204,8 @@ def test_recovered_episode_retires_stale_device_code_without_resend(tmp_path):
     )
     try:
         _fail(actor)
-        assert entered.wait(1)
-        assert recovered.wait(1)
+        _await_event(actor, entered, "the device code notice was attempted")
+        _await_event(actor, recovered, "the recovery notice was delivered")
         release.set()
         _wait(lambda: actor.status()["notificationsPending"] == 0)
         time.sleep(0.05)
@@ -235,7 +236,7 @@ def test_close_retains_failed_notice_until_retry_delivers(tmp_path):
         notification_retry_seconds=0.01,
     )
     _fail(actor)
-    assert entered.wait(1)
+    _await_event(actor, entered, "the failure notice was attempted")
     assert not actor.close(0.02)
     assert actor.status()["notificationsPending"] == 1
     release.set()
@@ -311,7 +312,7 @@ def test_notification_saturation_coalesces_independent_episode(tmp_path):
     )
     try:
         assert _fail(actor, "worker-1") is AdmissionResult.ACCEPTED
-        assert entered.wait(1)
+        _await_event(actor, entered, "the failure notice was attempted")
         result = actor.handle_turn_failure(
             ACCOUNT_FAILURE,
             harness="pi",
@@ -328,7 +329,7 @@ def test_notification_saturation_coalesces_independent_episode(tmp_path):
         _wait(lambda: actor.status()["notificationsPending"] == 2)
         assert actor.status()["notificationsPending"] == 2
         release.set()
-        assert account_delivered.wait(1)
+        _await_event(actor, account_delivered, "the account notice was delivered")
         _wait(lambda: actor.status()["notificationsPending"] == 0)
         assert actor.status()["businessCredits"] == 0
     finally:

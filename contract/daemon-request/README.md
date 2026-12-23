@@ -169,6 +169,20 @@ The service's internal operation and timing details stay local. The caller
 cannot assume that no link was issued. Check the outcome before another
 submission. The invitation dialog allows closing without resubmission.
 
+### Local forwarding failures
+
+`FORWARD_PROTOCOL` means that the daemon could not complete the work through
+its local forwarding component. What it covers depends on the method:
+
+- `network.exposures` and `network.modelGateway`: the saved exposures cannot be
+  read or have an unsupported format.
+- `org.delete`: the sidecar was overloaded, exited, closed its pipe, sent an
+  invalid reply or reported an unspecified failure. A membership command that
+  the sidecar does not answer in time is `MEMBERSHIP_SIDECAR_TIMEOUT` instead.
+
+The code does not tell these apart. A client must not treat it as a version
+mismatch or as proof that a retry will succeed.
+
 ### Organization actor wait timeout
 
 `org.create`, `org.delete`, `org.invite`, `org.join`,

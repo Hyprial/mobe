@@ -447,12 +447,15 @@ class _IpcDispatchMixin:
             )
             if existing is not None and existing != record:
                 raise ForwardingSidecarError(
-                    f"port {port} is already exposed; unexpose it before changing the target"
+                    f"port {port} is already exposed; unexpose it before changing the target",
+                    code="FORWARD_PROTOCOL", cause="conflict",
                 )
             self._start_forwarding_supervisor()
             supervisor = self._forwarding_supervisor
             if supervisor is None:
-                raise ForwardingSidecarError("forwarding sidecar is not configured")
+                raise ForwardingSidecarError(
+                    "forwarding sidecar is not configured", code="FORWARD_PROTOCOL", cause="not-configured",
+                )
             if existing is None:
                 applied = supervisor.expose(exposure, admission=ADMISSION_KEYS, keys=())
             else:
@@ -461,7 +464,9 @@ class _IpcDispatchMixin:
                     return {"exposure": existing}
             try:
                 if controlled and applied != exposure:
-                    raise ForwardingSidecarError("unexpected model gateway exposure")
+                    raise ForwardingSidecarError(
+                        "unexpected model gateway exposure", code="FORWARD_PROTOCOL", cause="invalid-reply",
+                    )
                 if "kind" in record:
                     applied = {**applied, "kind": record["kind"]}
                 self._exposure_store.set(applied)

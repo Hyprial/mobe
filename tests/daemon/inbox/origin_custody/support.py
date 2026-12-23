@@ -246,29 +246,82 @@ def build_bridge(
 
 
 def _safe_read(fn: Callable[[], Any]) -> Any:
+    """Run one stand-in read for the failure report, keeping only an error's type.
+
+    An exception raised through a payload carries that payload in its text, and
+    this report reaches the public CI log, so ``str(error)`` is never shown.
+    """
+
     try:
         return fn()
     except Exception as error:  # noqa: BLE001
-        return f"<error:{type(error).__name__}: {error}>"
+        return f"<error:{type(error).__name__}>"
+
+
+_DIAGNOSTIC_FIELDS = {
+    "dispatch.offer_failed": ("deliveryId", "worker"),
+    "harness.batch.spill_fallback": ("agent", "errorType"),
+}
+_IDENTIFIER_END = "([{'\" \t\r\n:;,)"
+
+
+def _identifier(value: Any) -> Any:
+    """Cut a string down to its leading identifier; other values pass through.
+
+    ``errorType``, ``code`` and ``phase`` are identifiers by contract, but the
+    report must not trust a logger for that: anything after the identifier is
+    dropped, so a value such as ``SomeError('body text')`` prints as
+    ``SomeError``.
+    """
+
+    if not isinstance(value, str):
+        return value
+    for index, char in enumerate(value):
+        if char in _IDENTIFIER_END:
+            return value[:index]
+    return value
+
+
+def _describe_fields(fields: dict[str, Any]) -> str:
+    """List the names of a recorded event's fields, never their values."""
+
+    return ", ".join(sorted(fields, key=str))
 
 
 def _summarize_dispatch_reasons(
     events: tuple[tuple[str, str, str, dict[str, Any]], ...],
 ) -> str:
+    """Name the dispatch events that explain a shortfall.
+
+    Only the fields named in ``_DIAGNOSTIC_FIELDS`` are printed with their
+    values: an offer failure's ``detail`` holds the worker's raw error text,
+    which can quote a message body.  Identifier fields are cut to the
+    identifier, so a value that is not one cannot carry text after it.
+    """
+
     reasons: list[str] = []
     for _level, _component, event, fields in events:
         if event == "harness.dispatch.agent_timeout":
             reasons.append(
                 f"harness.dispatch.agent_timeout(agent={fields.get('agent')!r}, "
-                f"durationMs={fields.get('durationMs')!r}, code={fields.get('code')!r})"
+                f"durationMs={fields.get('durationMs')!r}, "
+                f"code={_identifier(fields.get('code'))!r})"
             )
         elif event == "harness.actor.failed":
             reasons.append(
                 f"harness.actor.failed(actor={fields.get('actor')!r}, "
-                f"phase={fields.get('phase')!r}, errorType={fields.get('errorType')!r})"
+                f"phase={_identifier(fields.get('phase'))!r}, "
+                f"errorType={_identifier(fields.get('errorType'))!r})"
             )
-        elif event in ("dispatch.offer_failed", "harness.batch.spill_fallback"):
-            reasons.append(f"{event}({fields})")
+        elif event in _DIAGNOSTIC_FIELDS:
+            reasons.append(
+                f"{event}("
+                + ", ".join(
+                    f"{name}={_identifier(fields.get(name))!r}"
+                    for name in _DIAGNOSTIC_FIELDS[event]
+                )
+                + ")"
+            )
     return "; ".join(reasons) if reasons else "none"
 
 
@@ -280,6 +333,14 @@ def format_dispatch_diagnostics(
     elapsed_ms: int,
     events: tuple[tuple[str, str, str, dict[str, Any]], ...],
 ) -> str:
+    """Describe one dispatch shortfall for the failure message.
+
+    The text reaches the public CI log.  It names message ids, error types and,
+    for every recorded event, the event's name and the names of its fields.  No
+    exception text and no free-text field value is printed, because either can
+    quote a message body.
+    """
+
     actors = _safe_read(lambda: tuple(bridge.harnesses.streaming_actors()))
     actor_list = actors if isinstance(actors, tuple) else ()
     blocked = (
@@ -354,10 +415,14 @@ def format_dispatch_diagnostics(
         "cell_offered": list(getattr(bridge._cell_delivery, "offered", ())),  # noqa: SLF001
     }
     reason = _summarize_dispatch_reasons(events)
+    described_events = [
+        f"({level!r}, {component!r}, {event!r}, fields=[{_describe_fields(fields)}])"
+        for level, component, event, fields in events
+    ]
     return (
         f"_dispatch_harness_deliveries() == {expected} failed: got={got} "
         f"elapsed_ms={elapsed_ms} reason={reason}\n"
-        f"  events={list(events)}\n"
+        f"  events={described_events}\n"
         f"  mode=actor_mode:{bridge._actor_mode} timeout_ms:{bridge._dispatch_agent_timeout_ms} "  # noqa: SLF001
         f"streaming_actors:{actors} blocked:{blocked}\n"
         f"  inbox={inbox_by_actor} origin_claims={origin_claims}\n"
