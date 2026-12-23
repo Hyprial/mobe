@@ -25,8 +25,6 @@ class Workflow(unittest.TestCase):
         self.assertIn('  issues:\n', workflow)
         self.assertIn('  issue_comment:\n    types: [created]', workflow)
         self.assertIn("  schedule:\n    - cron: '7,22,37,52 * * * *'", workflow)
-        self.assertNotIn('pull_request:', workflow)
-        self.assertIn('  pull_request_target:\n    branches: [dev]\n    types: [opened, edited, closed, reopened]', workflow)
         self.assertNotIn('github.event.pull_request.head', workflow)
         self.assertIn("(github.event_name == 'workflow_dispatch' || vars.SYNC_ENABLED == 'true')", workflow)
         self.assertIn('scripts.feedback.phase3_runner "$MODE"', workflow)
@@ -39,9 +37,9 @@ class Workflow(unittest.TestCase):
             if 'uses:' in line:
                 self.assertRegex(line, r'uses: [\w/-]+@[0-9a-f]{40}$')
 
-    def test_pr_target_checks_out_only_the_protected_event_commit(self):
+    def test_workflow_checks_out_only_the_dev_event_commit(self):
         flow = yaml.safe_load(Path('.github/workflows/feedback-sync.yml').read_text(encoding='utf-8'))
-        self.assertEqual(flow[True]['pull_request_target']['branches'], ['dev'])
+        self.assertEqual(set(flow[True]), {'issues', 'issue_comment', 'schedule', 'workflow_dispatch'})
         self.assertEqual(list(flow['jobs']), ['reconcile-feedback'])
         job = flow['jobs']['reconcile-feedback']
         self.assertTrue(job['if'].startswith(f"github.repository_id == '{sync.REPOSITORY_ID}' && "
@@ -123,8 +121,8 @@ class Workflow(unittest.TestCase):
                     runner.run(mode, env)
                 cloud.assert_not_called()
 
-    def test_scheduled_and_pr_triggered_sync_use_the_same_runner(self):
-        for event in ('schedule', 'pull_request_target'):
+    def test_scheduled_and_issue_triggered_sync_use_the_same_runner(self):
+        for event in ('schedule', 'issues', 'issue_comment'):
             with (
                 self.subTest(event=event),
                 patch.object(sync, 'Cloud') as cloud,
