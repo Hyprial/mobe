@@ -210,7 +210,7 @@ def test_replies_and_related_walk_reply_chain_and_dedupe_without_self_or_likes()
 def test_unauthenticated_ipc_refused() -> None:
     app, _fs, _space = _wired_app()
     with pytest.raises(DaemonRequestError) as unauth:
-        app._ipc_feed_request("feed.blocks.list", {}, "ipc")
+        app.dispatch_feed_request("feed.blocks.list", {}, "ipc")
     assert unauth.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
 
 
@@ -436,15 +436,15 @@ def test_like_on_live_group(golden_daemon, monkeypatch, action):
     monkeypatch.setattr(ConversationReactions, "set_like", commit)
     request = {**boot.caller("alpha"), **ref, "liked": True}
     if action == "write":
-        boot.app._ipc_feed_request("feed.blocks.like.set", request, "ipc")
+        boot.app.dispatch_feed_request("feed.blocks.like.set", request, "ipc")
         raw = read_blocks(boot.fs, space, cid)
         assert json.loads(raw[key])["principal"] == boot.agent_id("alpha")
         boot.app._feed_service = None
-        item = boot.app._ipc_feed_request("feed.blocks.get", {**boot.caller("beta"), **ref}, "ipc")["item"]
+        item = boot.app.dispatch_feed_request("feed.blocks.get", {**boot.caller("beta"), **ref}, "ipc")["item"]
         assert item["likeCount"] == 1 and not item["liked"]
     else:
         with pytest.raises(DaemonRequestError) as error:
-            boot.app._ipc_feed_request("feed.blocks.like.set", request, "ipc")
+            boot.app.dispatch_feed_request("feed.blocks.like.set", request, "ipc")
         code = ipc_errors.BLOCK_NOT_FOUND if action == "unpublish" else ipc_errors.CONVERSATION_NOT_MEMBER
         assert error.value.code == code
         assert key not in read_blocks(boot.fs, space, cid)
