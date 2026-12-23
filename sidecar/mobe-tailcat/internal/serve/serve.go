@@ -383,6 +383,10 @@ func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error, consu
 	for {
 		line, err := reader.ReadSlice('\n')
 		if len(line) > maxRequestLine || (len(line) == maxRequestLine && err == io.EOF) {
+			if !proto.OrgReadPrefix(line[:maxRequestLine]) {
+				scanErr <- bufio.ErrBufferFull
+				return
+			}
 			for err == bufio.ErrBufferFull {
 				_, err = reader.ReadSlice('\n')
 			}

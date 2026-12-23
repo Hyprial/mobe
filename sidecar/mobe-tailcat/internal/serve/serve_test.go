@@ -210,6 +210,23 @@ func TestOrgReadResultLimit(t *testing.T) {
 	}
 }
 
+func TestLegacyLineLimit(t *testing.T) {
+	line := vFrame(`"op":"status","requestId":"org-roster-evidence"`)
+	line += strings.Repeat(" ", maxRequestLine-len(line))
+	input := strings.NewReader(line + "\n" + vFrame(`"op":"status"`) + "\n")
+	var output bytes.Buffer
+	if err := Run(context.Background(), input, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	de := json.NewDecoder(&output)
+	for _, name := range []string{"hello", "error", "exited"} {
+		var event proto.Event
+		if de.Decode(&event) != nil || event.Event != name || (name == "error" && event.Code != proto.CodeBadRequest) {
+			t.Fatal("legacy oversized command", event.Event, event.Code)
+		}
+	}
+}
+
 func TestOrgReadLineLimit(t *testing.T) {
 	s := startSession(t)
 	s.expect(t, "hello")

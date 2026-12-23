@@ -75,6 +75,11 @@ def test_network(tree):
     (GO, 'package p\nfunc x(){ op := "status"; if flag { op = config() }; m.exchange(ctx,pin,Request{Op:op},s) }'),
     (GO, 'package p\nfunc x(){ switch r.Op { case "new-business": run() } }'),
     (GO, 'package p\nfunc x(){ client.DialTCPPort(ctx, port) }'),
+    (GO, GO_CALL + 'func remote(){ eng.OrgRead(ctx, cmd) }'),
+    (GO, GO_CALL + 'func remote(){ m.RosterEvidence(scope, peer) }'),
+    (GO, GO_CALL + 'func remote(){ m.WithRosterPeer(scope, peer, pin, apply) }'),
+    (GO, GO_CALL + 'func remote(){ k.SealRoster(self, peer) }'),
+    (GO, GO_CALL + 'func remote(){ k.OpenRoster(self, peer) }'),
 ])
 def test_new_site(tree, path, code):
     root, base = tree

@@ -28,4 +28,4 @@
 
 附加认证数据依次编码 `v, purpose, tailnetId, spaceId, fromDeviceId, toDeviceId, requestId, issuedAtMs, expiresAtMs, fromMasterPublic, fromServerPublic, toMasterPublic, toServerPublic`。每项先写 4 字节大端无符号字节数，再写 UTF-8 内容，整数为无前导零十进制，公钥为规范 `nodekey:` 文本。见[双向固定向量](golden/org-roster-v1.json)。
 
-最终编码后的 stdio 行含换行最多 1048576 字节。超长输入丢弃至行尾并返回无关联编号的 `MEMBERSHIP_LIMIT_EXCEEDED`，后续命令可继续。证据按完整成功事件编码计量，超限返回相同错误并保留本机编号。无效格式、方向、时效或认证失败返回 `BAD_REQUEST`。失租或撤销分别保留 `MEMBERSHIP_LEASE_EXPIRED`、`MEMBER_REVOKED`。本机操作不维护跨帧等待项，回复与原请求的期限匹配、去重和传输帧检查属于 #2146。
+最终编码后的 stdio 行含换行最多 1048576 字节。daemon 把 `op` 写在 `params` 之前。超长输入在上限内已能识别上述本机 `op` 时，丢弃至行尾并返回无关联编号的 `MEMBERSHIP_LIMIT_EXCEEDED`，后续命令可继续。其他超长行保持旧行为，返回 `BAD_REQUEST` 后退出。证据按完整成功事件编码计量，超限返回相同错误并保留本机编号。无效格式、方向、时效或认证失败返回 `BAD_REQUEST`。失租或撤销分别保留 `MEMBERSHIP_LEASE_EXPIRED`、`MEMBER_REVOKED`。本机操作不维护跨帧等待项，回复与原请求的期限匹配、去重和传输帧检查属于 #2146。

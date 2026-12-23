@@ -49,6 +49,27 @@ CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v2", "unix-i
 CONTROL_FRAME_MAX_BYTES = 1 << 20
 
 
+def _local_roster_result(op: str, data: dict[str, Any]) -> bool:
+    if op != 'org-roster-evidence':
+        field = 'box' if op == 'org-roster-seal' else 'plaintext'
+        return (set(data) == {field} and isinstance(data[field], str)
+                and re.fullmatch('[A-Za-z0-9_-]+', data[field]) is not None)
+    fields = {'tailnetId', 'spaceId', 'role', 'revision', 'leaseRemainingSeconds', 'authority', 'members'}
+    device = {'deviceId', 'owner', 'masterPublic', 'serverPublic'}
+    pin, members = data.get('authority'), data.get('members')
+    if (not isinstance(pin, dict) or set(pin) != device or not isinstance(members, list) or not members
+            or any(not isinstance(row, dict) or set(row) != device | {'state', 'revision'} for row in members)):
+        return False
+    lease = data.get('leaseRemainingSeconds')
+    if data.get('role') == 'member':
+        return set(data) == fields and type(lease) is int and 0 <= lease <= 300
+    query = data.get('query')
+    return (data.get('role') == 'authority' and set(data) == fields | {'query', 'signingKeys'}
+            and lease is None and isinstance(data['signingKeys'], list) and isinstance(query, dict)
+            and set(query) == {'authority', 'tailnetRevision', 'grants'} and query['authority'] == pin
+            and query['tailnetRevision'] == data['revision'] and isinstance(query['grants'], list))
+
+
 @dataclass(frozen=True, slots=True)
 class RosterRead:
     wait: Callable[[float], dict[str, Any]]
@@ -299,6 +320,7 @@ class MembershipWireMixin:
         if (event.get("event") != "membership-result"
                 or event.get("v") != FORWARD_PROTOCOL_VERSION or event.get("requestId") != request_id
                 or not isinstance(event.get("data"), dict)
+                or (op in LOCAL_ROSTER_OPS and not _local_roster_result(op, event['data']))
                 or set(event) != {"v", "event", "requestId", "op", "data"}):
             raise ForwardingSidecarError("Invalid membership response.", code="BAD_REQUEST")
         return event["data"]

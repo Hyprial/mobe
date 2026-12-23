@@ -882,6 +882,36 @@ func TestApprovedDeviceProof(t *testing.T) {
 	}
 }
 
+func TestRosterPeerRecheckedBeforeDelivery(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, b)
+	initStore(t, m, a)
+	ra := row(a)
+	ra.ClientPublicByServer[b.ServerPublic] = key.NewNode().Public().String()
+	roster := Roster{"tn", authority(a), 1, []Member{ra, row(b)}, 300, "", false, 0}
+	if err := m.ApplyRoster(roster, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"MEMBER_CONFLICT", "MEMBERSHIP_LEASE_EXPIRED"} {
+		called := false
+		value, err := m.WithRosterPeer(AdmissionFetchParams{"tn", "tn"}, a.DeviceID, a.DeviceID, func(master, server string) (string, error) {
+			called = master == a.MasterPublic && server == a.ServerPublic
+			start := time.Now()
+			if want == "MEMBERSHIP_LEASE_EXPIRED" {
+				start = start.Add(-Lease - time.Second)
+			}
+			roster.Revision++
+			if err := m.ApplyRoster(roster, start); err != nil {
+				t.Fatal(err)
+			}
+			return "withhold", nil
+		})
+		if !called || value != "" || Code(err) != want {
+			t.Fatalf("want %s, got %s, called %v, delivered %v", want, Code(err), called, value != "")
+		}
+	}
+}
+
 func TestDMRosterUnavailableLeaseDoesNotImplyRevocation(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, b)

@@ -47,6 +47,24 @@ def _up(tmp_path: Path) -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize('op', ['org-roster-evidence', 'org-roster-seal', 'org-roster-open'])
+def test_reject_empty_local_roster_result(tmp_path: Path, op: str) -> None:
+    receipt = tmp_path / 'commands.jsonl'
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={'FAKE_FORWARD_RECEIPT': str(receipt), 'FAKE_INVALID_ORG_RESULT': '1'},
+    )
+    try:
+        assert controller.org_read_local_capable
+        with pytest.raises(ForwardingSidecarError) as exc:
+            controller.membership_request(op, {})
+        assert exc.value.code == 'BAD_REQUEST'
+        assert controller.status() == ((), {})
+        assert [json.loads(line)['op'] for line in receipt.read_text().splitlines()] == ['up', op, 'status']
+    finally:
+        controller.close()
+
+
 def test_old_sidecar_never_receives_local_roster_commands(tmp_path: Path) -> None:
     receipt = tmp_path / 'commands.jsonl'
     controller = ForwardingSidecarController(

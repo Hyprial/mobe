@@ -74,6 +74,35 @@ func parseDM(op string, raw map[string]json.RawMessage) (Command, error) {
 	return Command{Op: op, RequestID: requestID, DM: &cmd}, nil
 }
 
+func OrgReadPrefix(prefix []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(prefix))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return false
+		}
+		if key == "op" {
+			var op string
+			if d.Decode(&op) != nil {
+				return false
+			}
+			switch op {
+			case "org-roster-evidence", "org-roster-seal", "org-roster-open":
+				return true
+			}
+			return false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return false
+		}
+	}
+	return false
+}
+
 func parseOrgRead(cmd Command, line []byte, raw map[string]json.RawMessage) (Command, error) {
 	if len(line)+1 > membership.MaxFrame {
 		return Command{}, ProtocolError("oversized roster line")

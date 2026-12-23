@@ -152,6 +152,34 @@ type OrgRead struct {
 	Value   string
 }
 
+func (m *Manager) WithRosterPeer(scope AdmissionFetchParams, peer, authority string, apply func(string, string) (string, error)) (string, error) {
+	before, err := m.RosterEvidence(scope, peer)
+	if err != nil {
+		return "", err
+	}
+	if authority != before.Authority.DeviceID {
+		return "", fail("BAD_REQUEST")
+	}
+	for _, row := range before.Members {
+		if row.DeviceID != peer {
+			continue
+		}
+		value, err := apply(row.MasterPublic, row.ServerPublic)
+		if err != nil {
+			return "", fail("BAD_REQUEST")
+		}
+		after, err := m.RosterEvidence(scope, peer)
+		if err != nil {
+			return "", err
+		}
+		if !before.SameSnapshot(after) {
+			return "", fail("MEMBER_CONFLICT")
+		}
+		return value, nil
+	}
+	return "", fail("MEMBER_UNKNOWN")
+}
+
 func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 	code := m.codes[tn.TailnetID]
 	if !tn.Closed && code == "" && m.valid(tn, time.Now()) {
