@@ -312,11 +312,65 @@ def test_exited_child_can_receive_readiness_before_reader_eof(captured_readiness
     class ReaderInFlight:
         def get(self, *, timeout: float):
             assert timeout > 0
-            clock.sleep(min(timeout, 0.01))
+            clock.sleep(min(timeout, 0.9))
+            if timeout < 0.9:
+                raise queue.Empty
             return next(output)
 
     child = lifecycle.GuiChild("child", FakeProcess(301, 0), None, ReaderInFlight())
     assert wait(child, sleep=clock.sleep, monotonic=clock.monotonic) == expected
+
+
+@pytest.mark.parametrize("announces", [True, False])
+def test_exited_child_drains_only_queued_output_after_a_stall(captured_readiness, announces: bool) -> None:
+    _, mock, ready, wait, expected, error = captured_readiness
+    clock = _Clock()
+    exited = False
+    noise = ("other", "still open") if mock else "still open"
+
+    def monotonic() -> float:
+        now = clock.now
+        if exited and now == 0:
+            clock.now = 3.0
+        return now
+
+    class ExitedChild(FakeProcess):
+        def poll(self) -> int:
+            nonlocal exited
+            exited = True
+            return 7
+
+    class InheritedPipe(queue.Queue):
+        reads = 0
+
+        def get(self, *, timeout: float):
+            assert timeout == 0
+            self.reads += 1
+            assert self.reads <= queued
+            item = super().get(timeout=timeout)
+            self.put(noise)
+            return item
+
+    lines = InheritedPipe()
+    lines.put(noise)
+    if announces and mock:
+        endpoint, token = ready.splitlines()
+        lines.put(("endpoint", endpoint))
+        lines.put(("token", token.removeprefix(backend_source.MOCK_TOKEN_PREFIX)))
+    elif announces:
+        lines.put(ready)
+    queued = lines.qsize()
+    child = lifecycle.GuiChild("child", ExitedChild(301), None, lines)
+    if announces:
+        assert wait(child, sleep=clock.sleep, monotonic=monotonic) == expected
+    else:
+        with pytest.raises(GuiError) as caught:
+            wait(child, sleep=clock.sleep, monotonic=monotonic)
+        assert caught.value.code == "GUI_START_FAILED"
+        assert str(caught.value) == error
+        assert caught.value.data["exit_code"] == 7
+    assert lines.reads == queued
+    assert clock.now == 3.0
 
 
 @pytest.mark.parametrize("remaining", [0.02, 10.0])
@@ -336,7 +390,7 @@ def test_exited_child_drain_is_bounded_without_eof(
 
     class OpenPipe:
         def get(self, *, timeout: float):
-            assert 0 < timeout <= min(remaining, 0.25) + 1e-8
+            assert 0 < timeout <= min(remaining, 2.0) + 1e-8
             clock.sleep(min(timeout, 0.01) if keeps_writing else timeout)
             if keeps_writing:
                 return ("other", "still open") if mock else "still open"
@@ -348,7 +402,7 @@ def test_exited_child_drain_is_bounded_without_eof(
     assert caught.value.code == "GUI_START_FAILED"
     assert str(caught.value) == error
     assert caught.value.data["exit_code"] == 9
-    assert 0 < clock.now - (budget - remaining) <= min(remaining, 0.25) + 1e-8
+    assert clock.now - (budget - remaining) == pytest.approx(min(remaining, 2.0))
 
 
 @pytest.mark.parametrize("close_error", [False, True])

@@ -55,6 +55,7 @@ PopenFactory = Callable[..., Any]
 UrlOpen = Callable[..., Any]
 Terminator = Callable[["GuiChild | None"], None]
 _EOF = object()
+_OUTPUT_DRAIN_TIMEOUT_SECONDS = 2.0
 HEALTH_READ_TIMEOUT_SECONDS = 5.0
 FAILURE_LOG_TAIL_BYTES = 4096
 
@@ -218,6 +219,33 @@ def attach_failure_context(
     error.data = {**error.data, **context}
 
 
+def _exited_output(
+    lines: queue.Queue[Any], deadline: float, monotonic: Callable[[], float]
+) -> Iterator[Any]:
+    """Stop at EOF immediately; an inherited writer can keep the pipe open.
+
+    On expiry, inspect only the queued backlog. Taking its size once lets a
+    delayed waiter see already-published lines without chasing new writes.
+    """
+    while (remaining := deadline - monotonic()) > 0:
+        try:
+            item = lines.get(timeout=remaining)
+        except queue.Empty:
+            break
+        if item is _EOF:
+            return
+        yield item
+    pending = lines.qsize() if hasattr(lines, "qsize") else 0
+    for _ in range(pending):
+        try:
+            item = lines.get(timeout=0)
+        except queue.Empty:
+            return
+        if item is _EOF:
+            return
+        yield item
+
+
 def _readiness_lines(
     lines: queue.Queue[Any],
     process: Any,
@@ -230,51 +258,35 @@ def _readiness_lines(
     timeout_message: str,
     on_slow: Callable[[], None] | None = None,
 ) -> Iterator[Any]:
-    """Read through pipe EOF after exit, allowing at most one poll interval.
+    """Give the reader up to two seconds after exit, within the startup budget.
 
-    The reader may still be publishing a line written before the child exited.
-    A descendant can hold the pipe open, so the drain has its own deadline
-    within the startup budget, even while output continues to arrive. While
-    the child is live, keep the existing readiness check before testing for a
-    timeout on an empty queue.
+    Normally EOF from the reader ends the drain immediately; a descendant
+    holding the pipe open can use the full allowance. While the child is live,
+    check for a timeout only on an empty queue.
     """
     started = monotonic()
     deadline = started + timeout
     notice_at = started + BACKEND_SLOW_NOTICE_SECONDS
-    exit_code = None
     while True:
-        read_timeout = READY_POLL_INTERVAL_SECONDS
-        if exit_code is None:
-            exit_code = process.poll()
-            if exit_code is not None:
-                now = monotonic()
-                deadline = min(deadline, now + read_timeout)
-                read_timeout = deadline - now
-        else:
-            read_timeout = deadline - monotonic()
-        if read_timeout <= 0:
-            break
+        exit_code = process.poll()
+        if exit_code is not None:
+            drain_deadline = min(deadline, monotonic() + _OUTPUT_DRAIN_TIMEOUT_SECONDS)
+            yield from _exited_output(lines, drain_deadline, monotonic)
+            raise GuiError("GUI_START_FAILED", exit_message, {"exit_code": int(exit_code or 0)})
         try:
-            item = lines.get(timeout=read_timeout)
+            item = lines.get(timeout=READY_POLL_INTERVAL_SECONDS)
         except queue.Empty:
-            if exit_code is not None:
-                break
             now = monotonic()
             if now >= deadline:
-                break
+                raise GuiError("GUI_READY_TIMEOUT", timeout_message) from None
             if on_slow is not None and now >= notice_at:
                 on_slow()
                 on_slow = None
             sleep(READY_POLL_INTERVAL_SECONDS)
             continue
         if item is _EOF:
-            if exit_code is not None:
-                break
             raise GuiError("GUI_START_FAILED", eof_message)
         yield item
-    if exit_code is not None:
-        raise GuiError("GUI_START_FAILED", exit_message, {"exit_code": int(exit_code or 0)})
-    raise GuiError("GUI_READY_TIMEOUT", timeout_message)
 
 
 def _wait_for_mock(
