@@ -43,7 +43,7 @@ class _Waiting:
         self.sentinel.touch()
         self.spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
 
-    def prepare_start(self, _spec, wait_seconds):
+    def prepare_start(self, _spec, wait_seconds, *_):
         self.waits.append(wait_seconds)
         if self.release is not None:
             self.waiting.set()
@@ -73,29 +73,36 @@ class _Waiting:
 
         self.exit()
         self.ready = False
+        waits = len(self.waits)
         self.now += 11.0
         self.client.reconcile()
         wait_until(lambda: self.record.completed_start is not None, timeout=3)
+        assert self.waits[waits:] == [0.0]
+        assert isinstance(self.record.completed_start.error, AgentSdkDependencyPending)
 
     def defer(self, origin):
         if origin == "restart":
             self.managed_start()
             self.exit_and_restart()
             self.client.reconcile()
-        elif origin == "restore":
-            self.ready = False
-            self.app.desired_state.upsert_harness(self.spec)
-            self.client.restore((self.spec,))
-        elif origin == "explicit":
-            self.ready = False
-            with pytest.raises(DomainCommandError, match="still downloading"):
-                self.client.start(self.spec)
         else:
+            waits = len(self.waits)
             self.ready = False
-            self.app.desired_state.upsert_harness(self.spec)
-            with pytest.raises(DaemonRequestError):
-                self.managed_start()
-        assert self.record.start_deferred and self.record.process is None and not self.record.starting
+            if origin == "restore":
+                self.app.desired_state.upsert_harness(self.spec)
+                self.client.restore((self.spec,))
+            elif origin == "explicit":
+                with pytest.raises(DomainCommandError, match="still downloading") as failure:
+                    self.client.start(self.spec)
+                assert failure.value.code == "HARNESS_START_FAILED"
+            else:
+                self.app.desired_state.upsert_harness(self.spec)
+                with pytest.raises(DaemonRequestError, match="still downloading") as failure:
+                    self.managed_start()
+                assert failure.value.code == "HARNESS_START_FAILED"
+            assert len(self.waits) > waits
+        assert self.record is not None and self.record.start_deferred
+        assert self.record.process is None and not self.record.starting
         assert self.record.restart_after == self.now + 2.0
         assert not self.harness._start_inflight
 
@@ -157,7 +164,7 @@ def test_deletion_waits_for_a_start_that_waits(waiting, managed, desired, outcom
         try:
             waiting.managed_start() if managed else waiting.client.start(waiting.spec)
         except (DaemonRequestError, DomainCommandError) as error:
-            failures.append(error.code)
+            failures.append(error)
 
     starter = Thread(target=start)
     starter.start()
@@ -174,7 +181,11 @@ def test_deletion_waits_for_a_start_that_waits(waiting, managed, desired, outcom
         starter.join(20)
     assert not starter.is_alive()
     if outcome == "deferred":
-        assert failures == ["HARNESS_START_FAILED"]
+        assert waiting.waits
+        failure, = failures
+        assert failure.code == "HARNESS_START_FAILED"
+        message = "start it again" if managed and not desired else "still downloading"
+        assert message in str(failure)
     wait_until(lambda: not waiting.harness._start_inflight, timeout=3)
     waiting.release = None
     waiting.nothing_starts()
