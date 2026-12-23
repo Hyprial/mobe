@@ -157,6 +157,110 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
     assert len(launcher.launches) == launches
 
 
+@pytest.mark.parametrize(("phase", "desired"), [
+    ("timed-out", False), ("timed-out", True), ("starting", True),
+    ("removed", False), ("removed", True), ("other-agent", True),
+])
+def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired):
+    import subprocess
+    import sys
+    from threading import Event
+
+    from tests.daemon.cells.actor.actor_support import wait_until
+
+    app, launcher = real_rig
+    client = app._harnesses
+    harness = client.actor
+    monkeypatch.setattr(harness, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
+    now = 100.0
+    monkeypatch.setattr(harness, "_clock", lambda: now)
+    monkeypatch.setattr(harness, "_restart_backoff_seconds", 10.0)
+    app.handle("agent.create", {"name": "worker"})
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    sentinel = workspace / "retained"
+    sentinel.touch()
+    actor = "neighbor" if phase == "other-agent" else "worker"
+    if actor == "neighbor":
+        app.handle("agent.create", {"name": actor})
+        same_label = HarnessLaunchSpec("claude", "worker", True, member="helper", cwd=app.test_workspace)
+        assert client.start(same_label)
+        app.desired_state.upsert_harness(same_label)
+    spec = HarnessLaunchSpec("pi", actor, True, member="helper", cwd=app.test_workspace)
+    key = "pi:helper"
+    assert client.start(spec)
+    if desired and phase != "other-agent":
+        app.desired_state.upsert_harness(spec)
+    launcher.launches[-1][2].stop()
+
+    def entered_backoff():
+        client.reconcile()
+        return harness._records[key].restart_after == now + 10.0
+
+    wait_until(entered_backoff, timeout=3)
+    launched, release = Event(), Event()
+    start = launcher.start
+    timeout = 0.2 if phase == "timed-out" else 60.0
+    monkeypatch.setattr(harness, "_start_timeout_seconds", timeout)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        def held_start(launch_spec):
+            process = start(launch_spec)
+            process.pid = child.pid
+
+            def stop():
+                child.terminate()
+                child.wait(timeout=3)
+                process.running = False
+
+            process.stop = stop
+            launched.set()
+            assert release.wait(10)
+            return process
+
+        monkeypatch.setattr(launcher, "start", held_start)
+        now += 11.0
+        client.reconcile()
+        assert launched.wait(3)
+        if phase == "timed-out":
+            wait_until(lambda: not harness.read_harness(key).starting, timeout=3)
+        elif phase == "removed":
+            assert client.remove("pi", "worker", "helper")
+            assert harness.read_harness(key) is None
+        else:
+            assert harness.read_harness(key).starting
+        assert bool(app.desired_state.load().harnesses) is desired
+        assert child.poll() is None
+        if phase == "other-agent":
+            assert harness.read_harness("claude:helper").running
+            assert destroy_agent(app, "worker")["destroyed"]
+            assert harness.read_harness("claude:helper") is None
+            assert not sentinel.exists() and child.poll() is None
+            assert client.remove("pi", "neighbor", "helper")
+            release.set()
+            wait_until(lambda: child.poll() is not None and not harness._start_inflight, timeout=3)
+            return
+
+        with pytest.raises(DaemonRequestError) as failure:
+            destroy_agent(app, "worker")
+        assert failure.value.code == "LIFECYCLE_OPERATION_UNSETTLED"
+        assert sentinel.is_file() and child.poll() is None
+        assert app.agents.find_destroy_plan("worker")[0].step == "1"
+
+        release.set()
+        if phase == "starting":
+            wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
+            client.reconcile()
+        else:
+            wait_until(lambda: child.poll() is not None and not harness._start_inflight, timeout=3)
+        assert destroy_agent(app, "worker")["destroyed"]
+        assert child.poll() is not None and not sentinel.exists()
+    finally:
+        release.set()
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=3)
+
+
 @pytest.mark.parametrize(("action", "core"), [
     ("destroy", "absent"), ("destroy", "holder"), ("destroy", "unreachable"),
     ("destroy", "denied"), ("destroy", "timeout"), ("destroy", "subscribed"),

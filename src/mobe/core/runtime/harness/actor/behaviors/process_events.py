@@ -106,11 +106,11 @@ class _ProcessEventsBehavior:
         record.attempt_correlation_id = correlation_id
         generation = record.generation
         scheduled_version = self._version
+        self._start_inflight[correlation_id] = record.spec.name
         # Publish ownership/starting before a fast or blocked I/O worker can
         # report completion; projection readers never observe a ghost gap.
         self._publish()
         assert self._io is not None
-        self._start_inflight[correlation_id] = record.spec.member or record.spec.name
         self._io.start(
             correlation_id,
             key,

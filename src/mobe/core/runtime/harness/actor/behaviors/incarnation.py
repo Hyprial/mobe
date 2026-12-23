@@ -44,6 +44,9 @@ class _IncarnationBehavior:
         except Exception:
             return None
 
+    def has_inflight_start(self, actor: str) -> bool:
+        return actor in self._start_inflight.copy().values()
+
     def _finish_start(self, correlation: str) -> None:
         self._start_inflight.pop(correlation, None)
 
