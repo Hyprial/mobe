@@ -393,16 +393,21 @@ def get_agent_cell(
     return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
 
 
-def update_agent_cell(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-    expected_agent_id: str | None = None,
-) -> dict[str, Any]:
-    """CAS-guarded cell document update over ``cellName``/``members``/``params``."""
+def adapter_members(cell: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The platform members of a cell as ``agent.cell.get`` returns it."""
 
-    del trusted_message_origin
+    return [dict(member) for member in cell["members"] if member["role"] == ADAPTER_ROLE]
+
+
+def check_agent_cell_update(app: Any, params: Mapping[str, Any]) -> None:
+    """Raise what ``update_agent_cell`` would refuse *params* with; write nothing."""
+
+    _admitted_update(app, params, None)
+
+
+def _admitted_update(
+    app: Any, params: Mapping[str, Any], expected_agent_id: str | None
+) -> tuple[Any, Cell, dict[str, Any], int]:
     if not isinstance(params, Mapping):
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT, "agent.cell.update params must be an object"
@@ -454,6 +459,20 @@ def update_agent_cell(
     else:
         _refuse_user_template(changes)
     _validate_candidate_cell(cell, changes)
+    return runtime, cell, changes, expected_revision
+
+
+def update_agent_cell(
+    app: Any,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+    expected_agent_id: str | None = None,
+) -> dict[str, Any]:
+    """CAS-guarded cell document update over ``cellName``/``members``/``params``."""
+
+    del trusted_message_origin
+    runtime, cell, changes, expected_revision = _admitted_update(app, params, expected_agent_id)
     try:
         updated = runtime.update(
             cell.cell_id,
@@ -485,6 +504,8 @@ def update_agent_cell(
 __all__ = [
     "ALLOWED_UPDATE_PARAMS",
     "FORBIDDEN_CELL_FIELDS",
+    "adapter_members",
+    "check_agent_cell_update",
     "get_agent_cell",
     "update_agent_cell",
 ]

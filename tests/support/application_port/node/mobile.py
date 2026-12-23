@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from mobe.core.edge.api.ports.node.mobile import OpenMobileSubscription
 
+from ..daemon import FakeDaemonServiceReadinessPort
 
-class FakeMobilePort:
+
+class FakeMobilePort(FakeDaemonServiceReadinessPort):
     owner: str | None = None
     open_subscription: OpenMobileSubscription | None = None
 

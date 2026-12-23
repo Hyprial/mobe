@@ -28,6 +28,30 @@ class CloudTests(unittest.TestCase):
                 "files": {"nodes": [{"path": path} for path in paths],
                           "pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor}}}
 
+    def test_open_pull_graphql_refresh_maps_fields_and_checks_pagination(self):
+        node = {"number": 25, "id": "PR_25", "body": "Issue: #10", "state": "OPEN",
+                "mergedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+                "authorAssociation": "MEMBER", "isDraft": True, "url": f"https://github.com/{s.PUBLIC_REPO}/pull/25",
+                "title": "Implementation", "headRefName": "implementation"}
+        self.raw.gql.return_value = {"repository": {"pullRequests": {
+            "totalCount": 1, "nodes": [node], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+        pulls = self.api.open_pulls()
+        self.assertEqual(pulls, [{"number": 25, "node_id": "PR_25", "body": "Issue: #10", "state": "open",
+                                 "merged_at": None, "created_at": "2026-01-01T00:00:00Z",
+                                 "updated_at": "2026-01-01T00:00:00Z", "author_association": "MEMBER",
+                                 "draft": True, "html_url": node["url"], "title": "Implementation",
+                                 "head": {"ref": "implementation"}}])
+        query = self.raw.gql.call_args.args[0]
+        self.assertIn("states:OPEN", query)
+        self.assertEqual(self.raw.gql.call_args.kwargs["owner"], s.OWNER)
+
+    def test_open_pull_graphql_incomplete_page_fails(self):
+        self.raw.gql.return_value = {"repository": {"pullRequests": {
+            "totalCount": 2, "nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": None}}}}
+        with self.assertRaises(s.Failure) as caught:
+            self.api.open_pulls()
+        self.assertEqual(caught.exception.public_code, s.FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+
     def test_only_design_paths_count_and_ordinary_docs_still_complete(self):
         paths = ["docs/design/sub/design.md", "docs/reference/decisions.md", "GLOSSARY.md"]
         self.raw.gql.return_value = {"nodes": [self.files(1, paths), self.files(2, ["docs/guide.md"]),

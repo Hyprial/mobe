@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from .daemon import (
+    DaemonPort,
+    DaemonProxyPort,
+    DaemonProxyService,
+    DaemonServiceReadinessPort,
+)
 from .messaging.conversations import ConversationsPort
 from .messaging.message import MessagePort
 from .node.adapter import AdapterPort, AdapterRemoval
@@ -28,6 +34,10 @@ __all__ = [
     "AgentDirectory",
     "AgentPort",
     "ConversationsPort",
+    "DaemonPort",
+    "DaemonProxyPort",
+    "DaemonProxyService",
+    "DaemonServiceReadinessPort",
     "IdentityPort",
     "MaintenancePort",
     "MessagePort",

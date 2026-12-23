@@ -726,6 +726,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/ports/messaging/message.py": ("resident", ("new-module: edge.api consumer-owned MessagePort Protocol for message.*, outbox.*, progress.list, targets and conversations.post handlers (#1357, #1414)",)),
     "core/edge/api/ports/messaging/conversations.py": ("resident", ("new-module: edge.api consumer-owned ConversationsPort Protocol for conversations.* handlers (#1357, #1414)",)),
     "core/edge/api/ports/node/mobile.py": ("resident", ("new-module: edge.api consumer-owned MobilePort Protocol for mobile pairing, admission and stream handlers (#1357, #1414)",)),
+    "core/edge/api/ports/daemon/__init__.py": ("resident", ("new-module: edge.api typed daemon readiness, lifecycle, and proxy ports (#1357, #1414)",)),
     "core/edge/api/ports/organization/__init__.py": ("resident", ("new-module: edge.api consumer-owned OrgPort Protocol for org, OrgFS and status handlers (#1357, #1414)",)),
     "core/app/configuration/operator_settings.py": ("resident", ("new-module: read-only operator settings view behind config.get (#1452)",)),
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),

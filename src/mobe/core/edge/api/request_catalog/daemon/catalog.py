@@ -22,8 +22,9 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import DaemonPort
 from .declared import DECLARED_ONLY_REASON, declared_only_names
-from .readiness import READINESS_PROBES
+from .readiness import READINESS_PROBES, ReadinessProbe
 
 JsonObject = dict[str, Any]
 
@@ -233,38 +234,21 @@ DAEMON_CATALOG_SPEC = MethodSpec(
 )
 
 
-def onboarding_host_registered(app: Any) -> bool:
-    """Whether a real onboarding host registered itself on this application.
-
-    A host owns the request port and the durable phase decision.  The marker is
-    set by that host only (never by a request, bearer, phase/home/view field or
-    trusted message origin); an unassembled daemon keeps every onboarding
-    method ``disabled`` rather than advertising work nobody can perform.
-    """
-
-    marker = getattr(app, "_onboarding_http_ready", False)
-    if callable(marker):
-        return bool(marker())
-    return bool(marker)
-
-
 def _method_state(
-    app: Any,
+    app: DaemonPort,
     spec: MethodSpec,
     *,
-    restore_done: Any,
-    probes: Mapping[str, Any],
+    probes: Mapping[str, ReadinessProbe],
 ) -> tuple[str, bool, str | None]:
     """Return ``(state, callable, reason)`` in the declaration's fixed order."""
 
     if not spec.http_exposed:
         return "disabled", False, None
-    if spec.owner == "daemon.onboarding" and not onboarding_host_registered(app):
+    if spec.owner == "daemon.onboarding" and not app.has_onboarding_host:
         return "disabled", False, None
     if spec.name in declared_only_names():
         return "unsupported", False, DECLARED_ONLY_REASON
-    restore_set = getattr(restore_done, "is_set", None)
-    if restore_set is None or not restore_set():
+    if not app.is_restore_complete():
         return "not-ready", False, "RESTORE_IN_PROGRESS"
     binding = spec.effective_http_binding
     if binding is None:
@@ -278,7 +262,7 @@ def _method_state(
 
 
 def daemon_catalog_handler(
-    app: Any,
+    app: DaemonPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -292,12 +276,7 @@ def daemon_catalog_handler(
     methods: list[JsonObject] = []
     for entry in entries:
         spec = specs[entry["name"]]
-        state, callable_, reason = _method_state(
-            app,
-            spec,
-            restore_done=getattr(app, "_restore_done", None),
-            probes=READINESS_PROBES,
-        )
+        state, callable_, reason = _method_state(app, spec, probes=READINESS_PROBES)
         methods.append(
             {
                 **entry,
@@ -318,4 +297,4 @@ def daemon_catalog_handler(
 
 CATALOG_BINDINGS = ((DAEMON_CATALOG_SPEC, daemon_catalog_handler),)
 
-__all__ = ["CATALOG_BINDINGS", "DAEMON_CATALOG_SPEC", "daemon_catalog_handler", "onboarding_host_registered"]
+__all__ = ["CATALOG_BINDINGS", "DAEMON_CATALOG_SPEC", "daemon_catalog_handler"]
