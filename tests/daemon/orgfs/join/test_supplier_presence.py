@@ -69,6 +69,7 @@ class _Interrupted:
         self.owner.fs.invite(space.space_id, "user:reader", "rw")
         for index in range(3):
             self.owner.fs.write_text(space.space_id, f"file-{index}.txt", f"body-{index}")
+        self.owner.sync(space.space_id)
         self.space = space
         self.original = self.reader.fs.apply_remote
         self.reader.fs.apply_remote = self._apply
