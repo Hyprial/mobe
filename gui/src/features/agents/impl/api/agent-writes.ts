@@ -302,12 +302,14 @@ const DESTROY_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
 const RESET_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   PREVIEW_UNKNOWN: '未找到该重置预览，重置未执行。请重新打开重置预览。',
   PREVIEW_EXPIRED: '重置预览已过期，重置未执行。请重新生成预览后再确认。',
-  PREVIEW_STALE: 'Agent 状态在预览后已变化，重置未执行。请重新生成预览后再确认。',
+  PREVIEW_STALE: 'Agent 状态在预览后已变化，重置没有完成，Agent 可能已经停止运行。请重新生成预览后再确认。',
   OPERATION_IN_PROGRESS: '该重置操作正在进行，结果未知；请核对 Agent 状态，不要重复提交。',
   RATE_LIMITED: '重置请求过于频繁，操作未执行。请稍后再试。',
   SUBMIT_OUTCOME_UNKNOWN: '重置受理结果未知；请核对 Agent 状态。',
   LIFECYCLE_OPERATION_UNSETTLED: '重置时的停止指令已发出但结果未知；请核对 Agent 状态，不要盲目重试。',
   USER_AGENT_IMMUTABLE: '用户 Agent 不能重置，操作未执行。',
+  AGENT_HOME_ACCESS_FAILED: 'Agent 的工作区检查未通过，重置未执行，设置没有改动。具体原因见 daemon 日志，处理后再重试。',
+  ORG_SOURCE_UNREACHABLE: 'OrgFS 已断开，重置未执行，设置没有改动。请恢复连接后重试。',
   LOCAL_OPERATOR_REQUIRED: '重置只能在这台电脑上发起，重置未执行。请在本机终端或桌面应用中操作。',
 };
 
