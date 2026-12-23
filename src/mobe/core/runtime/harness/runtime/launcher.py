@@ -192,15 +192,20 @@ class HarnessLauncher:
         self._turn_failure_observer = turn_failure_observer
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer
+        self._agent_sdk_uses_observer = agent_sdk_factory is None
         self._agent_sdk_factory = agent_sdk_factory or self._make_agent_sdk_process
         self._pi_rpc_factory = pi_rpc_factory or self._make_pi_process
         self._codex_app_server_factory = (
             codex_app_server_factory or self._make_codex_process
         )
+        self._python_worker_uses_observer = python_worker_factory is None
         self._python_worker_factory = python_worker_factory or self._make_python_process
         self._acp_factory = acp_factory or self._make_agy_process
         connectors = interactive_connectors or {}
-        self._dispatch: dict[tuple[str, LaunchMode], Callable[[HarnessLaunchSpec], ManagedHarnessProcess]] = {
+        self._dispatch: dict[
+            tuple[str, LaunchMode],
+            Callable[[HarnessLaunchSpec, Callable[[ManagedHarnessProcess], None] | None], ManagedHarnessProcess],
+        ] = {
             ("claude", "headless"): self._start_agent_sdk,
             ("pi", "headless"): self._start_pi_rpc,
             ("codex", "headless"): self._start_codex_app_server,
@@ -244,7 +249,10 @@ class HarnessLauncher:
         return launch
 
     def _make_agent_sdk_process(
-        self, spec: HarnessLaunchSpec
+        self,
+        spec: HarnessLaunchSpec,
+        *,
+        on_created: Callable[[ManagedHarnessProcess], None] | None = None,
     ) -> "ClaudeAgentSdkProcess":
         """ONE channel mint, ONE environment from that channel (B2)."""
 
@@ -264,6 +272,7 @@ class HarnessLauncher:
             ),
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
+            on_created=on_created,
         )
 
     def _make_codex_process(self, spec: HarnessLaunchSpec) -> "CodexAppServerProcess":
@@ -315,7 +324,12 @@ class HarnessLauncher:
             actor_host_fallback=self._actor_host_fallback,
         )
 
-    def _make_python_process(self, spec: HarnessLaunchSpec) -> "PythonHarnessProcess":
+    def _make_python_process(
+        self,
+        spec: HarnessLaunchSpec,
+        *,
+        on_created: Callable[[ManagedHarnessProcess], None] | None = None,
+    ) -> "PythonHarnessProcess":
         """Build the Jev worker with one identity and one complete env."""
 
         channel = self._worker_channel_for(spec)
@@ -329,6 +343,7 @@ class HarnessLauncher:
             complete_launch=complete_launch,
             logger=None,
             on_turn_completed=self._turn_completed_observer,
+            on_created=on_created,
             delivery_gate=self._python_delivery_gate,
         )
 
@@ -363,16 +378,27 @@ class HarnessLauncher:
             actor_host_fallback=self._actor_host_fallback,
         )
     def start(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
-        process = self._start_process(spec)
+        return self.start_with_observer(spec, None)
+
+    def start_with_observer(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
+        process = self._start_process(spec, on_created)
         if self._process_observer is not None:
-            self._process_observer(spec, process)
+            self._notify_created(process, partial(self._process_observer, spec))
         return process
 
-    def _start_process(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
+    def _start_process(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
         mode: LaunchMode = "headless" if spec.headless else "interactive"
         start = self._dispatch.get((spec.harness, mode))
         if start is not None:
-            return start(spec)
+            return start(spec, on_created)
         if not spec.headless:
             raise InteractiveHarnessStartError(
                 codes.UNSUPPORTED, spec, "interactive launch is unsupported for this harness; use headless mode in the CLI"
@@ -386,7 +412,10 @@ class HarnessLauncher:
         )
 
     def _start_interactive(
-        self, connector: InteractiveConnector | None, spec: HarnessLaunchSpec
+        self,
+        connector: InteractiveConnector | None,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
     ) -> ManagedHarnessProcess:
         if spec.model_binding is not None and (spec.model_provider is not None or spec.model is None):
             raise _interactive_key_refusal(spec)
@@ -412,14 +441,48 @@ class HarnessLauncher:
         except ValueError:
             raise _interactive_key_refusal(spec) from None
         if launch is None:
-            return connector(spec, channel, None, projected)
-        complete = type(launch.environment)(tuple(sorted(projected.items())))
-        return connector(spec, channel, replace(launch, environment=complete), {})
+            process = connector(spec, channel, None, projected)
+        else:
+            complete = type(launch.environment)(tuple(sorted(projected.items())))
+            process = connector(spec, channel, replace(launch, environment=complete), {})
+        self._notify_created(process, on_created)
+        return process
 
-    def _start_agent_sdk(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
-        process = self._agent_sdk_factory(spec)
+    @staticmethod
+    def _notify_created(
+        process: ManagedHarnessProcess,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> None:
+        if on_created is None:
+            return
+        try:
+            on_created(process)
+        except BaseException as error:
+            try:
+                process.stop()
+            except BaseException as stop_error:
+                error.add_note(f"Could not stop the worker after observation failed: {stop_error}")
+            raise
+
+    def _start_agent_sdk(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
+        if self._agent_sdk_uses_observer:
+            process = self._agent_sdk_factory(spec, on_created=on_created)
+        else:
+            process = self._agent_sdk_factory(spec)
+            self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=START_TIMEOUT_SECONDS_DEFAULT):
+            failure = process.creation_observer_error if isinstance(process, ClaudeAgentSdkProcess) else None
+            if failure is not None:
+                try:
+                    process.stop()
+                except BaseException as stop_error:
+                    failure.add_note(f"Could not stop the SDK wrapper: {stop_error}")
+                raise failure from None
             detail = getattr(process, "last_error", None)
             process.stop()
             raise HarnessStartError(
@@ -427,10 +490,15 @@ class HarnessLauncher:
             )
         return process
 
-    def _start_pi_rpc(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
+    def _start_pi_rpc(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
         """Only P2 Pi workers require an SDK readiness acknowledgement."""
 
         process = self._pi_rpc_factory(spec)
+        self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not getattr(process, "p2_managed", False):
             return process
@@ -443,8 +511,13 @@ class HarnessLauncher:
             raise HarnessStartError("pi", spec.command, str(detail or "pi RPC worker did not become ready"))
         return process
 
-    def _start_codex_app_server(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
+    def _start_codex_app_server(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
         process = self._codex_app_server_factory(spec)
+        self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=self._codex_startup_timeout_seconds):
             process.stop()
@@ -452,8 +525,17 @@ class HarnessLauncher:
             raise HarnessStartError("codex", (), str(detail or "app-server did not become ready"))
         return process
 
-    def _start_python_worker(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
-        process = self._python_worker_factory(spec)
+    def _start_python_worker(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
+        if self._python_worker_uses_observer:
+            observer = None if on_created is None else partial(self._notify_created, on_created=on_created)
+            process = self._python_worker_factory(spec, on_created=observer)
+        else:
+            process = self._python_worker_factory(spec)
+            self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=PYTHON_WORKER_STARTUP_TIMEOUT_SECONDS_DEFAULT):
             process.stop()
@@ -461,8 +543,13 @@ class HarnessLauncher:
             raise HarnessStartError(spec.harness, spec.command, str(detail or "python worker did not become ready"))
         return process
 
-    def _start_agy_acp(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
+    def _start_agy_acp(
+        self,
+        spec: HarnessLaunchSpec,
+        on_created: Callable[[ManagedHarnessProcess], None] | None,
+    ) -> ManagedHarnessProcess:
         process = self._acp_factory(spec)
+        self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=self._agy_request_timeout_seconds):
             process.stop()

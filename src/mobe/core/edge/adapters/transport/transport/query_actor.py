@@ -36,7 +36,7 @@ class QueryIoOwner:
     """
 
     def __init__(
-        self, name, handler, *, capacity=128, on_error=None, dispatcher=None,
+        self, name, handler, *, capacity=256, on_error=None, dispatcher=None,
         actor_host=None, actor_host_fallback=None,
     ):
         if capacity < 1:

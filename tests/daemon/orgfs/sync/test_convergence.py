@@ -11,7 +11,7 @@ from pycrdt import Map, Text
 
 from tests.daemon.orgfs.sync.support.bus import Bus
 from tests.daemon.orgfs.sync.support.host import MemoryHost
-from tests.daemon.orgfs.sync.support.nodes import converge, make_node, same_state, settle
+from tests.daemon.orgfs.sync.support.nodes import converge, make_node, pull, same_state, settle
 
 
 @pytest.fixture
@@ -257,7 +257,7 @@ def test_frontier_repair_terminates_after_convergence(bus: Bus) -> None:
         for node in nodes:
             for other in nodes:
                 if other is not node:
-                    assert node.sync.sync_from(other.name) == 0
+                    assert pull(node, other) == 0
         settle(*nodes)
     assert [node.host.frontier_repairs for node in nodes] == repairs
     assert [node.host.vectors()["tree"] for node in nodes] == trees

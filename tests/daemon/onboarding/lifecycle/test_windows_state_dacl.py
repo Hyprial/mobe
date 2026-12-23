@@ -31,6 +31,7 @@ from mobe.core.app.bootstrap import daemon_spawn
 from mobe.core.app.onboarding.first_run_attempt import FirstRunAttemptStore
 from mobe.core.app.onboarding.lifecycle import admission as admission_module
 from mobe.core.app.onboarding.lifecycle.admission import BootstrapAdmission
+from mobe.kernel import MachineIdentity
 from mobe.core.domain.cells.kinds.user.user_key.store import Store
 from mobe.gui.request.request_http.config import prepare_runtime_dir
 from mobe.kernel.impl.manysys.fs import private_access
@@ -355,7 +356,7 @@ def test_new_onboarding_key_and_http_directories_have_inheritable_protected_dacl
     state = private_access.secure_private_directory(tmp_path / "state", create=True)
     attempts = state / "onboarding" / "attempts"
     keys = Store(state_dir=state, owner="user:mobe:fixture", subject="fixture",
-                 device_uid="device", fingerprint="fixture")
+                 device_uid="device", identity=MachineIdentity("known", "test", "fixture"))
     runtime = state / "http" / "runtime"
 
     FirstRunAttemptStore(attempts)._require_root()

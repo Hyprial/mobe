@@ -342,6 +342,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     # daemon composition wires the provider_auth coordinator.
     (r"^(?:src/mobe/core/app/application/__init__\.py|src/mobe/core/app/application/restore\.py|src/mobe/core/app/application/shutdown\.py|src/mobe/core/app/application/startup\.py|src/mobe/core/app/application/wiring/transport\.py|src/mobe/core/app/application/actors/agents_admin/registry_ops\.py|src/mobe/core/app/application/actors/agents_registry\.py|src/mobe/core/app/application/actors/lifecycle_ops\.py|src/mobe/core/app/application/actors/agent_start/__init__\.py|src/mobe/core/app/application/actors/routines\.py|src/mobe/core/app/application/actors/sessions/registry\.py|src/mobe/core/app/application/actors/transfer\.py|src/mobe/core/app/application/messaging/visibility\.py|src/mobe/core/app/application/messaging/inbox_surface/queries\.py|src/mobe/core/app/application/messaging/inbox_surface/send\.py)$", r"provider_auth|provider\.auth\.|provider-auth"),
+    (r"^src/mobe/core/app/shutdown/steps\.py$", r"provider_auth"),
     # The same startup phase name, moved into the shared phase enum (#26); only
     # that one member line, whose value the daemon emits unchanged.
     (r"^(?:src/mobe/kernel/impl/contracts/daemon/daemon_diagnostics\.py)$", r'^\s*RESTORE_PROVIDER_AUTH = "restore-provider-auth"$'),

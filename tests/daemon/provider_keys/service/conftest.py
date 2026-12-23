@@ -22,6 +22,7 @@ import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.provider.provider_key_management import context, storage
 from mobe.core.app.user_key.verifier import Lookup
+from mobe.kernel import MachineIdentity
 from mobe.identity import UserKey
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
 
@@ -38,7 +39,8 @@ def bound_signer(state_dir: Path, *, bound: bool = True, enabled: bool = True,
                  expires_at: float | None = None, trusted: bool = True) -> Any:
     """A test U1 signer: generated key, test-only bound state and injected trust."""
     store = UserKey.Store(state_dir=state_dir, owner=OWNER, subject=SUB,
-                          device_uid=DEVICE, fingerprint="test-machine")
+                          device_uid=DEVICE,
+                          identity=MachineIdentity("known", "test", "test-machine"))
     store.ensure()
     if bound:
         path = store.root / "key.json"

@@ -11,14 +11,14 @@ from mobe.core.app.application.messaging import orgfs_binding
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import spaces_full
 from mobe.core.edge.adapters.transport.transport import session_actor
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.kernel import ipc_errors
 
 from .support import Node, seed
 
-ROOM_FOR_THREE = 64 + 4 * 4
+ROOM_FOR_THREE = 64 + 5 + 3
 
 
 def _bound(node: Node) -> set[str]:
@@ -35,7 +35,7 @@ def test_creation_is_refused_before_the_transport_is_full_and_the_restart_works(
                 created.append(node.create(f"space-{index}"))
                 assert node.runtime._mesh(created[-1]) is not None  # noqa: SLF001
         assert refused.value.code == ipc_errors.ORGFS_SPACES_FULL
-        assert 0 < len(created) < 12
+        assert len(created) == 100 - 64 - 5
         assert len(list((tmp_path / "orgfs" / "spaces").iterdir())) == len(created)
         for index in range(64):
             node.transport.subscribe(f"other/{index}", lambda _sample: None)
@@ -55,7 +55,7 @@ def test_startup_leaves_room_for_the_rest_of_the_daemon(tmp_path: Path) -> None:
     try:
         node.bind()
         bound = _bound(node)
-        assert 0 < len(bound) < 10
+        assert len(bound) == 3
         for index in range(64):
             node.transport.subscribe(f"other/{index}", lambda _sample: None)
         assert node.native.announces == [sorted(bound)]
@@ -106,14 +106,14 @@ def test_one_space_that_cannot_be_bound_does_not_stop_the_others(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     spaces = seed(tmp_path, 3)
-    declare = StateSpaceSync._declare  # noqa: SLF001
+    subscribe = TransportSessionAuthority.subscribe
 
-    def fail_for_one(sync: StateSpaceSync):
-        if sync.space_id == spaces[1]:
+    def fail_for_one(transport: TransportSessionAuthority, key: str, callback: object):
+        if key.endswith(spaces[1]):
             raise RuntimeError("refused by the transport")
-        return declare(sync)
+        return subscribe(transport, key, callback)
 
-    monkeypatch.setattr(StateSpaceSync, "_declare", fail_for_one)
+    monkeypatch.setattr(TransportSessionAuthority, "subscribe", fail_for_one)
     node = Node(tmp_path)
     try:
         node.bind()
@@ -170,7 +170,7 @@ def test_two_creations_with_room_for_one_refuse_the_second(tmp_path: Path) -> No
 
 
 def test_a_declaration_that_finds_the_transport_full_is_reported_as_full(tmp_path: Path) -> None:
-    node = Node(tmp_path, declarations=12)
+    node = Node(tmp_path, declarations=7)
     try:
         node.bind()
         node.runtime._registration_room = lambda: (1000, 500)  # noqa: SLF001 - a check that saw room
