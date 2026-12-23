@@ -387,8 +387,7 @@ class _AgentDestroyMixin:
             ):
                 continue
             member = spec.member or spec.name
-            if (deleting and destroying is not None and not spec.headless
-                    and spec.harness in {"claude", "pi", "codex"}):
+            if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex"}:
                 status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
                 if status is None or not status.running:
                     from mobe.core.app.terminals.members import member_supervisor
@@ -488,9 +487,7 @@ class _AgentDestroyMixin:
                 proposal = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, ids, "1", None)
                 self._call_session_route(
                     SessionRouteKind.RETIRE, actor=actor, session_ref=None,
-                    retirement=SessionRefRetirement(
-                        lambda refs: self.agents.save_destroy_plan(proposal, refs, reservation_token=token),
-                    ),
+                    retirement=SessionRefRetirement(lambda refs: self.agents.save_destroy_plan(proposal, refs, reservation_token=token)),
                 )
                 plan = proposal
             else:

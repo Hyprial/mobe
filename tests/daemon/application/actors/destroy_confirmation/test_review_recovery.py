@@ -1,12 +1,13 @@
 """Review regressions through the startup, harness, and IPC paths."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from mobe.core.app.application.startup import DaemonStartupPhase
 from mobe.core.app.composition.agent_directory import normalized_agent_row
-from mobe.core.app.composition.views import AgentIdentityProjectionView
+from mobe.core.app.composition.views import AgentIdentityProjectionView, harness_launch_projection
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
@@ -160,6 +161,7 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
 @pytest.mark.parametrize(("phase", "desired"), [
     ("timed-out", False), ("timed-out", True), ("starting", True),
     ("removed", False), ("removed", True), ("other-agent", True),
+    ("timed-out-removed", False), ("timed-out-removed", True),
 ])
 def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired):
     import subprocess
@@ -199,7 +201,7 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
     wait_until(entered_backoff, timeout=3)
     launched, release = Event(), Event()
     start = launcher.start
-    timeout = 0.2 if phase == "timed-out" else 60.0
+    timeout = 0.2 if phase.startswith("timed-out") else 60.0
     monkeypatch.setattr(harness, "_start_timeout_seconds", timeout)
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
@@ -221,13 +223,13 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
         now += 11.0
         client.reconcile()
         assert launched.wait(3)
-        if phase == "timed-out":
+        if phase.startswith("timed-out"):
             wait_until(lambda: not harness.read_harness(key).starting, timeout=3)
-        elif phase == "removed":
-            assert client.remove("pi", "worker", "helper")
-            assert harness.read_harness(key) is None
         else:
             assert harness.read_harness(key).starting
+        if phase.endswith("removed"):
+            assert client.remove("pi", "worker", "helper")
+            assert harness.read_harness(key) is None
         assert bool(app.desired_state.load().harnesses) is desired
         assert child.poll() is None
         if phase == "other-agent":
@@ -259,6 +261,95 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
         if child.poll() is None:
             child.kill()
         child.wait(timeout=3)
+
+
+@pytest.mark.parametrize("restart", ["failed", "succeeded"])
+@pytest.mark.parametrize("command", [
+    "agent.stop", "member-removal", "changed-start", "managed-start", "failed-removal", "failed-ensure",
+])
+def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch, command, restart):
+    from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, RemoveHarnessCommand
+    from mobe.core.runtime.ports import LifecycleMutationFailed
+    from mobe.kernel import LifecycleMutationRequest
+    from tests.daemon.cells.actor.actor_support import wait_until
+
+    app, launcher = real_rig
+    client = app._harnesses
+    harness = client.actor
+    monkeypatch.setattr(harness, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
+    now = 100.0
+    monkeypatch.setattr(harness, "_clock", lambda: now)
+    monkeypatch.setattr(harness, "_restart_backoff_seconds", 10.0)
+    app.handle("agent.create", {"name": "worker"})
+    sentinel = Path(app.agents.resolve_workspace_path("worker")) / "retained"
+    sentinel.touch()
+    spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    key = "pi:helper"
+    assert client.start(spec)
+    app.desired_state.upsert_harness(spec)
+    launcher.launches[-1][2].stop()
+
+    def entered_backoff():
+        client.reconcile()
+        return harness._records[key].restart_after == now + 10.0
+
+    wait_until(entered_backoff, timeout=3)
+    returned, stops = [], []
+    start = launcher.start
+
+    def restarted(launch_spec):
+        if restart == "failed":
+            raise RuntimeError("injected restart failure")
+        process = start(launch_spec)
+        stop = process.stop
+
+        def counted_stop():
+            stops.append(process)
+            stop()
+
+        process.stop = counted_stop
+        returned.append(process)
+        return process
+
+    with monkeypatch.context() as fault:
+        fault.setattr(launcher, "start", restarted)
+        now += 11.0
+        client.reconcile()
+        wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
+    assert len(returned) == (restart == "succeeded") and all(process.running for process in returned)
+    assert list(harness._start_inflight.values()) == ["worker"]
+
+    if command == "agent.stop":
+        assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    elif command == "member-removal":
+        assert client.remove("pi", "worker", "helper")
+    elif command == "changed-start":
+        client.start(replace(spec, model="another-model"))
+        client.reconcile()
+    elif command == "managed-start":
+        app._run_lifecycle_operation(LifecycleOperation.create("start-after-restart", app._lifecycle_spec(spec)))
+        client.reconcile()
+    else:
+        payload = (RemoveHarnessCommand("overtaken", "pi", "worker", member="helper") if command == "failed-removal"
+                   else EnsureHarnessCommand("overtaken", harness_launch_projection(spec)))
+        request = LifecycleMutationRequest("overtaken", "overtaken:0", "overtaken", None, payload)
+        failure = client.fail_lifecycle(request, "LIFECYCLE_OPERATION_TIMEOUT", "test deadline", 1)
+        assert isinstance(failure, LifecycleMutationFailed)
+
+    adopted = returned if command == "managed-start" else []
+    wait_until(lambda: not harness._start_inflight and all(p.running is (p in adopted) for p in returned), timeout=3)
+    assert stops == ([] if adopted else returned)
+    if command in {"changed-start", "managed-start"}:
+        assert harness.read_harness(key).running
+        assert [p for _, _, p in launcher.launches if p.running] == [launcher.launches[-1][2]]
+        assert len(launcher.launches) == (2 if command == "managed-start" else 2 + len(returned))
+    else:
+        assert harness.read_harness(key) is None
+    assert destroy_agent(app, "worker")["destroyed"]
+    assert stops == returned and not sentinel.exists()
+    assert not any(process.running for _, _, process in launcher.launches)
+    assert app.agents.find_destroy_plan("worker") is None
 
 
 @pytest.mark.parametrize(("action", "core"), [

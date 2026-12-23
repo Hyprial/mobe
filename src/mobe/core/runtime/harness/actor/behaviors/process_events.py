@@ -602,7 +602,7 @@ class _ProcessEventsBehavior:
         # Durable intent first, then memory, with no actor handoff in between.
         # Neither decision depends on a pid or on whether stop returned.
         if owns_resource and owns_custody:
-            self._records.pop(key, None)
+            self._redeliver_completed_start(self._records.pop(key, None))
         if owns_custody:
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
@@ -678,7 +678,7 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         if owns_custody:
-            self._records.pop(key, None)
+            self._redeliver_completed_start(self._records.pop(key, None))
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
         for correlation, (pending, _) in tuple(self._lifecycle_pending.items()):
