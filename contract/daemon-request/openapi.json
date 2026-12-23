@@ -72603,6 +72603,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "INVITE_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "ORG_REQUEST_AUTHORITY_CHANGED"
                         },
                         "message": {
@@ -178354,6 +178370,11 @@
           "code": "ORG_REQUESTS_CLOSED",
           "dataSchema": null,
           "description": "the invitation mailbox is closed"
+        },
+        {
+          "code": "INVITE_SUPERSEDED",
+          "dataSchema": null,
+          "description": "this device is using a newer invitation"
         },
         {
           "code": "ORG_REQUEST_AUTHORITY_CHANGED",

@@ -349,6 +349,21 @@ def test_org_join_says_that_a_new_link_can_be_tried_again(monkeypatch, tmp_path,
     assert len(seen.joins) == 1 and seen.sleeps == []
 
 
+@pytest.mark.parametrize('json_output', [False, True])
+def test_superseded_org_join_stops_waiting_and_displays_the_new_link_message(monkeypatch, tmp_path, json_output):
+    seen = _join_answers(monkeypatch, tmp_path, [
+        _cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER),
+        _cli_support.CliError('INVITE_SUPERSEDED', 'superseded'),
+    ])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK] + (['--json'] if json_output else []))
+    assert result.exit_code == 1
+    if json_output:
+        assert json.loads(result.stdout) == {'ok': False, 'code': 'INVITE_SUPERSEDED', 'error': '已改用新的邀请链接'}
+    else:
+        assert result.stderr.strip().splitlines()[-1].endswith('已改用新的邀请链接')
+    assert seen.joins == [{'link': LINK}] * 2 and seen.sleeps == [65.0]
+
+
 def test_org_join_waits_for_an_earlier_request_only_once(monkeypatch, tmp_path):
     seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER)] * 2)
     result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
