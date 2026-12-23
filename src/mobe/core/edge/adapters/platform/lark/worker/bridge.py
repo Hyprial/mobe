@@ -90,17 +90,13 @@ def _serve_reply_bridge(adapter: LarkAdapter, control_fd: int) -> None:
             while b"\n" in buffer:
                 raw, _, rest = buffer.partition(b"\n")
                 buffer = bytearray(rest)
+                frame = None
                 try:
                     frame = json.loads(raw)
                     response = _handle_reply_bridge_frame(adapter, frame)
                 except (NameError, ImportError):
                     raise
-                except (
-                    ValueError,
-                    TypeError,
-                    json.JSONDecodeError,
-                    UnicodeDecodeError,
-                ) as error:
+                except (ValueError, TypeError, RecursionError) as error:
                     response = {"ok": False, "error": str(error)}
                 if (
                     isinstance(frame, dict)

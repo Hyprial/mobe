@@ -212,7 +212,7 @@ def _group_followup(row: BatchRow) -> tuple[str, str] | None:
     member = agent_uri_actor(message.recipient)
     try:
         payload = json.loads(message.payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not member or not isinstance(payload, dict):
         return None

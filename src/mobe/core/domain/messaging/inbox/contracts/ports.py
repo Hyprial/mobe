@@ -261,7 +261,7 @@ class DiscardRetriesCommand:
     owner: str
     machine: str
     name: str
-    display: str
+    display: str | None
     agent_id: str
 
 

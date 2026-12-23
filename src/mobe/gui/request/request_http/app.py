@@ -573,7 +573,7 @@ async def _read_params(server: RequestHttpServer, request: Request) -> dict[str,
         return {}
     try:
         params = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise HttpFailure(
             ipc_errors.INVALID_ARGUMENT, "body must be a JSON object", status=400
         ) from error

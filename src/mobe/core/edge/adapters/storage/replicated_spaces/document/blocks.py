@@ -27,7 +27,7 @@ def encode(values: dict[str, str]) -> str:
 def decode(content: str, *, max_entry_bytes: int | None = None) -> dict[str, str]:
     try:
         values = json.loads(content)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise OrgFsError("invalid-argument", {"message": "invalid block document"}) from error
     if not isinstance(values, dict) or not values or not all(
         type(key) is str and bool(key) and type(value) is str for key, value in values.items()

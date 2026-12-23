@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from mobe.core.runtime.harness.runtime.ports import ClaimedHarnessResult
 from mobe.core.runtime.ports import (
     HarnessDelivery,
     HarnessResult,
@@ -462,6 +463,59 @@ def test_context_exhaustion_raises_the_existing_fail_loud_notice(
         assert notices[0]["failureCode"] == "CONTEXT_EXHAUSTED"
         assert notices[0]["terminal"] is True
         assert notices[0]["attempts"] == 1
+    finally:
+        runtime.stop()
+        inbox.close()
+
+
+@pytest.mark.parametrize(
+    "failure_code", ["", "x" * 201, chr(0xD800)], ids=["empty", "too-long", "invalid-utf8"],
+)
+def test_invalid_claimed_failure_settles_once_and_notifies_sender(
+    tmp_path: Path, failure_code: str, *, actor_host,
+) -> None:
+    inbox = _inbox(tmp_path / "inbox.sqlite3")
+    original = _message("invalid-failure")
+    now = time.time_ns() // 1_000_000
+    result = HarnessResult(original.message_id, ACTOR, HarnessResultStatus.FAILED,
+                           failure_code=failure_code)
+    token = "failure-claim"
+    claim = ClaimedHarnessResult(token, "pi:worker", 1, result)
+
+    class ClaimingHarnesses(_Harnesses):
+        pending = (claim,)
+
+        def settle_result(self, actual_token: str, delivery_id: str) -> bool:
+            assert actual_token == token
+            assert delivery_id == original.message_id
+            assert self.pending == (claim,)
+            self.pending = ()
+            return True
+
+    harnesses = ClaimingHarnesses()
+    logs: list[tuple[str, str, str, dict[str, object]]] = []
+    runtime = _bridge(tmp_path, inbox, harnesses, {"now": now}, logs, actor_host=actor_host)
+    try:
+        assert inbox.receive(original, now_ms=now).acknowledged
+        assert inbox.pending_messages(ACTOR) == (original,)
+        for pending in harnesses.pending:
+            assert runtime._settle_claimed_result(pending) is True
+        assert harnesses.pending == ()
+        assert inbox.consumption_state(original.message_id) is ConsumptionState.FAILED
+        assert inbox.dispatchable_messages(ACTOR, now_ms=now + 1_000) == ()
+        settlement = inbox.harness_failure_settlement(original.message_id)
+        assert settlement is not None
+        assert settlement.terminal is True
+        assert settlement.attempts == 1
+        assert settlement.failure_code == "INBOX_CONTENT_INVALID"
+        notices = [json.loads(item.message.payload) for item in inbox.outbox_items()
+                   if item.message.recipient == SENDER]
+        assert len(notices) == 1
+        assert notices[0]["notification"] == "provider-unavailable"
+        assert notices[0]["failureCode"] == settlement.failure_code
+        assert notices[0]["terminal"] is True
+        assert [event for _, _, event, _ in logs
+                if event.startswith("harness.result_settlement_")] == []
     finally:
         runtime.stop()
         inbox.close()

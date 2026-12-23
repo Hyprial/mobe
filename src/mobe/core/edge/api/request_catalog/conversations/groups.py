@@ -305,7 +305,7 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
     params_schema=_POST_PARAMS,
     result_schema=_POST_RESULT,
     errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
-            OUTCOME_UNKNOWN_ERROR),
+            MethodError(ipc_errors.INBOX_CONTENT_INVALID), OUTCOME_UNKNOWN_ERROR),
     mode="unary",
     mutates=True,
     retry="never",

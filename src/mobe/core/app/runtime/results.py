@@ -1,6 +1,8 @@
 """DaemonEventBridge result settlement: claimed results, terminal settlement, blocking failure observation and retry."""
 
 from __future__ import annotations
+from dataclasses import replace
+
 from .settlement import (
     HARNESS_FAILURE_BACKOFF_MS, HARNESS_FAILURE_MAX_ATTEMPTS, _InflightAttempt,
 )
@@ -17,6 +19,7 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.domain.messaging.inbox.contracts.settlement import settle_hint_for
+from mobe.error.codes import INBOX_CONTENT_INVALID
 from mobe.core.runtime.harness.turn_delivery.protocol import (
     is_mechanism_hook_request,
     mechanism_of,
@@ -26,6 +29,7 @@ from mobe.core.runtime.ports import (
     HarnessResult,
     HarnessResultStatus,
     classify_harness_failure,
+    harness_failure_code_error,
     harness_failure_is_permanent,
 )
 from mobe.core.runtime.ports import CadenceCompleted
@@ -61,6 +65,16 @@ def _worker_skip(result: HarnessResult) -> bool:
         result.status is HarnessResultStatus.INTERRUPTED
         and result.failure_code in {ALREADY_CONSUMED, EXPIRED, TERMINALLY_FAILED}
     )
+
+
+def _normalize_failure_code(result: HarnessResult) -> HarnessResult:
+    if (
+        result.status is HarnessResultStatus.FAILED
+        and result.failure_code is not None
+        and harness_failure_code_error(result.failure_code) is not None
+    ):
+        return replace(result, failure_code=INBOX_CONTENT_INVALID)
+    return result
 
 
 class _BridgeResultsMixin:
@@ -165,6 +179,7 @@ class _BridgeResultsMixin:
     def _settle_claimed_result_member(self, result: HarnessResult) -> bool:
         """Apply the pre-batch classifier to one inbox member."""
 
+        result = _normalize_failure_code(result)
         self._queued_delivery_holds.pop(result.delivery_id, None)
         terminal_attempt = self._finish_attempt(result.delivery_id)
         if terminal_attempt is None:
@@ -305,6 +320,7 @@ class _BridgeResultsMixin:
                 release_batch_claim(result.delivery_id, result.message_ids)
             results.extend(members)
         for result in results:
+            result = _normalize_failure_code(result)
             # The worker released this delivery from its queue before exposing
             # the result.  Reply/ack settlement has its own retry ownership.
             self._queued_delivery_holds.pop(result.delivery_id, None)
@@ -673,7 +689,10 @@ class _BridgeResultsMixin:
                 original.recipient,
                 original.message_id,
                 failure_code,
-                permanent=harness_failure_is_permanent(failure_code),
+                permanent=(
+                    failure_code == INBOX_CONTENT_INVALID
+                    or harness_failure_is_permanent(failure_code)
+                ),
                 delivery_id=result.delivery_id if hop is not None else None,
                 max_attempts=HARNESS_FAILURE_MAX_ATTEMPTS,
                 backoff_ms=HARNESS_FAILURE_BACKOFF_MS,

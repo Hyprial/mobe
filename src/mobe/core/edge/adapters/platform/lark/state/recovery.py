@@ -58,7 +58,7 @@ class _PendingRecoveryState:
             metadata = request["provider_metadata"]
             if not isinstance(request, dict) or not isinstance(metadata, dict):
                 raise ValueError("invalid metadata")
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, RecursionError):
             request, metadata = {}, {}
         letter = DeadLetter(
             message_id=message_id, event_id=event_id,

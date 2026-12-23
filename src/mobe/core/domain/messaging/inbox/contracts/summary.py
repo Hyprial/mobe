@@ -36,7 +36,7 @@ def body_text(message: InboxMessage) -> str:
 
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         body = None
     if isinstance(body, dict):
         text = body.get("message")

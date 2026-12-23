@@ -324,6 +324,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/links/service/views.py": ("resident", ("new-module: send-links WP2-A link store/service",)),
     "daemon/impl/inbox/service/link_ledger.py": ("resident", ("new-module: send-links WP2-B1 link ledger",)),
     "daemon/impl/inbox/contracts/settlement.py": ("resident", ("new-module: send-links WP5-A settle hint",)),
+    "daemon/impl/inbox/contracts/content.py": ("resident", ("new-module: inbox command content validation",)),
     "daemon/impl/inbox/contracts/origin.py": ("resident", ("new-module: cell model I5-3 origin claimant contracts",)),
     "daemon/impl/inbox/actor/internal/origin_claims.py": ("resident", ("new-module: cell model I5-3 in-memory origin custody table",)),
     "daemon/impl/inbox/envelope/__init__.py": ("resident", ("new-module: phase A S2 envelope class rules",)),

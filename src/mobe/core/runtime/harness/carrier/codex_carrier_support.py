@@ -19,6 +19,7 @@ REFUSED_REPORT_CODES = frozenset(
         ipc_errors.CALLER_NOT_AUTHORIZED,
         ipc_errors.STALE_SESSION,
         ipc_errors.SESSION_SUPERSEDED,
+        ipc_errors.INBOX_CONTENT_INVALID,
     }
 )
 REPORT_ATTEMPT_LIMIT = 8

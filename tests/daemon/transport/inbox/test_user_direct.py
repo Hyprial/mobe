@@ -83,15 +83,17 @@ def test_received_frame_summary_type(summary):
 
 
 @pytest.mark.parametrize("path", ["inbox", "custody"])
-@pytest.mark.parametrize("other", [{"summary": "a\ud83d"}, {"message_id": "a\ud83d"}, {"summary": "x" * (SUMMARY_MAX_BYTES + 1)},
+@pytest.mark.parametrize("other", [{"summary": "a\ud83d"}, {"message_id": "a\ud83d"}, None,
                                    {"summary": 123}, {"message_id": 123}, {"idempotency_key": []},
                                    {"created_at_ms": 10**30}, {"expires_at_ms": 10**30}],
-                         ids=["summary", "identifier", "limit", "type", "identifier-type", "key-type", "created", "expires"])
-def test_agent_messages_arrive_between_refused_ones(tmp_path, path, other):
+                         ids=["summary", "identifier", "summary-validation", "type", "identifier-type", "key-type", "created", "expires"])
+def test_agent_messages_arrive_between_refused_ones(tmp_path, path, other, caplog, monkeypatch):
     from types import SimpleNamespace
 
     from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport, ZenohInboxEndpoint
+    from mobe.core.domain.messaging.inbox.links import zenoh_link
     from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
+    from mobe.kernel import ipc_errors
 
     agent = "agent:owner:node:helper"
     session = SimpleNamespace(**{name: lambda *_args: SimpleNamespace(close=lambda: None)
@@ -103,14 +105,35 @@ def test_agent_messages_arrive_between_refused_ones(tmp_path, path, other):
         if path == "custody":
             inbox.accept_custody = lambda message, *, mailbox_node: calls.append(message.message_id)
         normal = replace(question(), sender="agent:owner:other:asker", recipient=agent, reply_device=None, summary="更新 ✅")
-        for number in range(8):
-            with pytest.raises((ValueError, DaemonRequestError)):
-                receive(SimpleNamespace(payload=encode_delivery_frame(
-                    replace(normal, **{"message_id": f"other-{number}", **other}))))
+        summary_case = other is None
+        if summary_case:
+            check_summary = zenoh_link.check_summary
+            sentinel = "sample summary"
+
+            def check(value, *, required):
+                if value == sentinel:
+                    raise DaemonRequestError(ipc_errors.SUMMARY_REQUIRED, "sample diagnostic")
+                return check_summary(value, required=required)
+
+            monkeypatch.setattr(zenoh_link, "check_summary", check)
+            other = {"summary": sentinel}
+
+        count = 20 if summary_case else 8
+        for number in range(count):
+            frame = SimpleNamespace(payload=encode_delivery_frame(
+                replace(normal, **{"message_id": f"other-{number}", **other})))
+            receive(frame)
             receive(SimpleNamespace(payload=encode_delivery_frame(replace(normal, message_id=f"m-{number}"))))
+        refusals = [record for record in caplog.records if "inbox.content_refused" in record.message]
+        assert [record.levelname for record in refusals] == ["WARNING"]
+        assert not any(record.levelname == "ERROR" for record in caplog.records)
+        if summary_case:
+            assert "field=summary" in refusals[0].message
+            assert "sample summary" not in caplog.text
+            assert "sample diagnostic" not in caplog.text
         if path == "inbox":
             calls = [item.message_id for item in inbox.pending_messages(agent)]
-        assert calls == [f"m-{number}" for number in range(8)]
+        assert calls == [f"m-{number}" for number in range(count)]
         endpoint.close()
 
 

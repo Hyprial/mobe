@@ -14,6 +14,7 @@ an agent's session over IPC, which is the same handler.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from typing import Any
 
@@ -124,6 +125,25 @@ def test_a_replayed_http_post_writes_nothing_more(golden_daemon, monkeypatch) ->
     assert again["result"]["messageId"] == first["result"]["messageId"]
     assert len([entry for entry in _entries(booted, group)
                 if entry["messageClass"] == "interaction"]) == 1
+
+
+def test_http_post_reports_a_definite_content_refusal(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    server = http_server(booted)
+    before = _entries(booted, group)
+    original = group_messages._message
+    with monkeypatch.context() as patch:
+        patch.setattr(group_messages, "_message", lambda *args, **kw: replace(original(*args, **kw), summary=7))
+        status, refused = http_call(server, "conversations.post", _post("hello", FIRST_KEY, group))
+    assert (status, refused["ok"], refused["code"], refused["dispatch"]) == (
+        400, False, "INBOX_CONTENT_INVALID", "dispatched",
+    )
+    assert _entries(booted, group) == before
+    status, accepted = http_call(server, "conversations.post", _post("hello", FIRST_KEY, group))
+    assert (status, accepted["result"]["deliveries"][0]["accepted"]) == (200, True)
 
 
 def test_the_http_post_refusals(golden_daemon, monkeypatch) -> None:

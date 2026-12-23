@@ -14,6 +14,7 @@ same bytes with delivered group rows present.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from typing import Any
 
@@ -70,6 +71,31 @@ def _direct_script(booted: GroupDaemon, monkeypatch) -> list[dict[str, Any]]:
                               conversationId=head["conversationId"], mode="tail", limit=1))
     answers.append(handle(booted, "conversations.list", "alpha"))
     return answers
+
+
+def test_direct_send_reports_definite_refused_target(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    inbox = booted.app._inbox
+    generation = inbox.generation
+    refused_target = booted.address("alpha")
+    valid_target = booted.address("beta")
+    submit = inbox.submit
+
+    def submit_with_refused_target(message, **kwargs):
+        return submit(replace(message, summary=7) if message.recipient == refused_target else message, **kwargs)
+
+    monkeypatch.setattr(inbox, "submit", submit_with_refused_target)
+    answer = handle(booted, "message.send", BOUND_TARGET, to=[refused_target, valid_target],
+                    message="hello", summary="hello", idempotencyKey="two-targets")
+    assert answer["ok"] is False
+    refused, delivered = answer["deliveries"]
+    assert (refused["target"], refused["accepted"], refused["queued"], refused["code"]) == (
+        refused_target, False, False, "INBOX_CONTENT_INVALID",
+    )
+    assert (delivered["target"], delivered["accepted"]) == (valid_target, True)
+    assert inbox.generation == generation
+    assert not inbox.pending_messages(refused_target)
 
 
 def _bytes(answers: list[dict[str, Any]]) -> str:

@@ -111,7 +111,7 @@ def _notice_kind(message: InboxMessage) -> str | None:
 
     try:
         body = json.loads(message.payload)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     kind = body.get("notification") if isinstance(body, dict) else None
     return kind if isinstance(kind, str) else None
@@ -122,7 +122,7 @@ def _in_channel_notice_key(message: InboxMessage) -> tuple[str, str]:
 
     try:
         body = json.loads(message.payload)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         body = None
     fields = body if isinstance(body, dict) else {}
     kind = fields.get("notification")
@@ -142,10 +142,10 @@ def _notice_text(message: InboxMessage) -> str:
 
     try:
         body = json.loads(message.payload)
-    except (TypeError, ValueError):
+        text = body.get("message") if isinstance(body, dict) else None
+        return text if isinstance(text, str) else json.dumps(body, ensure_ascii=False)
+    except (TypeError, ValueError, RecursionError):
         return str(message.payload)
-    text = body.get("message") if isinstance(body, dict) else None
-    return text if isinstance(text, str) else json.dumps(body, ensure_ascii=False)
 
 
 _OWNER_HIDDEN_NOTICE_LABELS = ("- worker:", "- 静默预算:", "- attempt:")

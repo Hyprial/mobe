@@ -507,12 +507,7 @@ class LarkWorkerProcess:
                         raise ConnectionError("Lark reply worker disconnected")
                     buffer.extend(chunk)
                 response = json.loads(buffer.partition(b"\n")[0])
-        except (
-            OSError,
-            RuntimeError,
-            json.JSONDecodeError,
-            UnicodeError,
-        ):
+        except (OSError, RuntimeError, ValueError):
             self._break_control_channel(control)
             return False
         if (

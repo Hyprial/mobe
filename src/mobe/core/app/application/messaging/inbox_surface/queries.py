@@ -72,7 +72,7 @@ def _payload_reply_to(payload: bytes) -> str | None:
 
     try:
         body = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     if not isinstance(body, dict):
         return None
@@ -314,7 +314,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
         ]:
             try:
                 body = json.loads(message.payload)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+            except (ValueError, RecursionError):
                 body = {}
             row: JsonObject = {
                 "messageId": message.message_id,
@@ -752,7 +752,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
     ) -> JsonObject:
         try:
             body = json.loads(message.payload)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             body = {}
         return {
             "ok": True,

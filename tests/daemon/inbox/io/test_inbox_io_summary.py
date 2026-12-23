@@ -403,3 +403,23 @@ def test_the_shell_workflow_sender_uses_only_the_public_face() -> None:
     assert not [
         module for module in imported if module.startswith("mobe.core.app")
     ], imported
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+def test_content_frames_keep_their_fallback(monkeypatch, error):
+    from mobe.core.domain.messaging.dispatch.remote.wire import RemoteWire
+    from mobe.core.domain.messaging.inbox.links.pull import query_delivery_status
+    from mobe.core.edge.adapters.platform.worker.wire import WorkerWireError, _loads
+    from tests.daemon.inbox.authority.full_writer.support import PARSED_PAYLOAD, stop_parsing
+
+    sample = SimpleNamespace(key="reply", payload=PARSED_PAYLOAD)
+    session = SimpleNamespace(get=lambda *args, **kwargs: [sample])
+    wire = object.__new__(RemoteWire)
+    wire.closed = False
+    stop_parsing(monkeypatch, PARSED_PAYLOAD, error)
+    report = query_delivery_status(session, SENDER, message_id="sample")
+    assert [item.key for item in report.undecodable] == [sample.key]
+    assert wire.receive(sample) is None
+    assert wire.reply(sample) is None
+    with pytest.raises(WorkerWireError):
+        _loads(sample.payload)

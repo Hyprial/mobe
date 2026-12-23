@@ -264,3 +264,17 @@ def test_the_default_ready_budget_covers_the_observed_production_start() -> None
 
     # 43 s op-start -> processed ready on 2026-09-26; the old 10 s failed it.
     assert PYTHON_WORKER_STARTUP_TIMEOUT_SECONDS_DEFAULT > 43.0
+
+
+def test_unreadable_input_uses_the_worker_rejection(monkeypatch, capsys):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from tests.daemon.inbox.authority.full_writer.support import PARSED_PAYLOAD, stop_parsing
+
+    line = b'{"v":1,"op":"call","id":"sample","payload":' + PARSED_PAYLOAD + b'}\n'
+    monkeypatch.setenv(LAUNCH_ENV, BINDING.encode())
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=BytesIO(line)))
+    stop_parsing(monkeypatch, line)
+    assert worker.run("jev") == 1
+    assert [json.loads(row)["type"] for row in capsys.readouterr().out.splitlines()] == ["ready"]

@@ -44420,6 +44420,11 @@
      "description": "the group document cannot be read or written now; retry the same call"
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
      "dataSchema": {
       "additionalProperties": false,
@@ -52697,6 +52702,11 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -52811,6 +52821,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,
@@ -52910,6 +52925,11 @@
     },
     {
      "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     },
@@ -53412,6 +53432,11 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -53714,6 +53739,11 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     }
@@ -54239,6 +54269,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MESSAGE_BODY_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
@@ -54540,6 +54575,11 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     },
@@ -54924,6 +54964,11 @@
       "type": "object"
      },
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": "the command was refused during content validation"
     },
     {
      "code": "SENDER_UNRESOLVED",
@@ -97711,6 +97756,11 @@
      "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": "the command was refused during content validation"
     },
     {
      "code": "INVALID_AGENT_NAME",

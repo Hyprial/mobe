@@ -47,6 +47,7 @@ from mobe.kernel import (
     DaemonRequestError,
     MethodSpec,
     MethodSpecError,
+    RequestPortError,
     SchemaValidator,
     ipc_errors,
     validate_method_specs,
@@ -289,6 +290,12 @@ class MethodRegistry:
         except DaemonRequestError as error:
             self._check_declared_error(binding, error, app)
             raise
+        except RequestPortError as error:
+            if error.code != ipc_errors.INBOX_CONTENT_INVALID:
+                raise
+            refusal = DaemonRequestError(error.code, str(error))
+            self._check_declared_error(binding, refusal, app)
+            raise refusal from None
         self._refuse_invalid(
             self._results_validator(method),
             result,

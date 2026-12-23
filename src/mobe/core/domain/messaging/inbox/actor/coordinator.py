@@ -55,6 +55,9 @@ from mobe.core.domain.messaging.inbox.service.policy  import RetryPolicy
 
 
 from .custody import DeliveryCustody
+from mobe.error.codes import INBOX_CONTENT_INVALID
+from mobe.core.domain.messaging.inbox.contracts.content import InboxContentInvalid
+
 from .errors import InboxAuthorityTimeout, InboxAuthorityUnavailable
 from .events import (
     CompletionReceiptClaim,
@@ -288,6 +291,8 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         if isinstance(event, PortCommandRejected):
             if event.code == "MESSAGE_NOT_FOUND":
                 raise KeyError(event.detail)
+            if event.code == INBOX_CONTENT_INVALID:
+                raise InboxContentInvalid(event.detail)
             raise InboxAuthorityUnavailable(f"{event.code}: {event.detail}")
         return event
 

@@ -448,7 +448,7 @@ class AdapterRuntime:
         if isinstance(command, DeliverLarkMessageCommand):
             try:
                 delivery = self._decode_delivery(command.message_json)
-            except (TypeError, ValueError, UnicodeError, json.JSONDecodeError) as error:
+            except (TypeError, ValueError, RecursionError) as error:
                 if not self._events.reserve():
                     return PortAdmission.OVERLOADED
                 self._events.publish_reserved(
