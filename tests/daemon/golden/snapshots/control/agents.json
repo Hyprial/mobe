@@ -969,7 +969,8 @@
        "lark-golden": {
         "adapter": "lark-golden"
        }
-      }
+      },
+      "agent.device": "node-1"
      }
     },
     "snapshot": {
