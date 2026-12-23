@@ -734,6 +734,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/composition/state/holders.py": ("resident", ("new-module: OrgFS join rounds over the space's holders and the callers' deadline (#1833)",)),
     "core/domain/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
+    "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
     "core/domain/messaging/conversations/groups/reception.py": ("resident", ("new-module: validate ordered root reception settings (#1723)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/reception/__init__.py": ("resident", ("new-module: bound reception on direct messages (#1723)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/reception/scope.py": ("resident", ("new-module: match one explicitly designated root and live entry (#1723)",)),

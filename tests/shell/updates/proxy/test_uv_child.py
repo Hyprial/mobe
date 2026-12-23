@@ -130,7 +130,7 @@ from mobe.core.app import updates
 from mobe.core.app.terminals import acquisition
 
 assert updates.managed_child_proxy_snapshot({}) is None
-assert updates.uv_install_environment({})["UV_HTTP_TIMEOUT"] == "90"
+assert updates.uv_install_environment({})["UV_HTTP_TIMEOUT"] == "30"
 assert not any(name.startswith("mobe.core.app.configuration.daemon_proxy") for name in sys.modules)
 job = {"MOBE_AUTOUPDATE_IN_PROCESS_CHILD": "1", "MOBE_PROXY": "direct"}
 assert updates.managed_child_proxy_snapshot(job).value == "direct"
@@ -247,7 +247,7 @@ def test_unmarked_manual_upgrade_ignores_mobe_proxy_and_preserves_ambient_env(
     assert child_env["HTTPS_PROXY"] == "http://manual.example.com:3128"
     assert child_env["ALL_PROXY"] == "http://manual-all.example.com:3129"
     assert child_env["NO_PROXY"] == "manual.example.com"
-    assert child_env["UV_HTTP_TIMEOUT"] == "90" and "UV_HTTP_TIMEOUT" not in os.environ
+    assert child_env["UV_HTTP_TIMEOUT"] == "30" and "UV_HTTP_TIMEOUT" not in os.environ
 
 
 @pytest.mark.parametrize(
@@ -292,21 +292,23 @@ def test_marked_job_fails_closed_on_unavailable_proxy_without_running_uv(
 @pytest.mark.parametrize(
     ("raw_timeout", "install_timeout", "expected"),
     [
-        (None, 300.0, "90"),
+        (None, 300.0, "30"),
         ("25", 300.0, "25"),
         (" 45 ", 300.0, "45"),
         ("120", 300.0, "120"),
         ("300", 300.0, "299"),
         ("900", 300.0, "299"),
         ("9" * 5000, 300.0, "299"),
-        ("", 300.0, "90"),
-        ("0", 300.0, "90"),
-        ("-5", 300.0, "90"),
-        ("abc", 300.0, "90"),
-        ("12.5", 300.0, "90"),
-        ("045", 300.0, "90"),
-        (None, 60.0, "59"),
+        ("", 300.0, "30"),
+        ("0", 300.0, "30"),
+        ("-5", 300.0, "30"),
+        ("abc", 300.0, "30"),
+        ("12.5", 300.0, "30"),
+        ("045", 300.0, "30"),
+        (None, 20.0, "19"),
         ("30", 60.0, "30"),
+        ("899", 900.0, "899"),
+        ("900", 900.0, "899"),
     ],
 )
 def test_uv_http_timeout_defaults_and_bounds_below_install_timeout(
@@ -359,7 +361,7 @@ def test_uv_failure_timeout_and_oserror_redact_raw_output_and_never_retry(
     )
     with pytest.raises(_CliError) as timed_out:
         _run_install(uv_bin, wheel, tool_dir)
-    assert timed_out.value.code == "UPGRADE_FAILED" and "timed out after 300s" in str(
+    assert timed_out.value.code == "UPGRADE_FAILED" and "timed out after 900s" in str(
         timed_out.value
     )
     assert timed_out.value.__cause__ is None and "super-secret" not in str(

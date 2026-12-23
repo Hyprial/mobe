@@ -31813,6 +31813,7 @@
                       "nextRunAt": "2026-11-04T03:00:00+00:00",
                       "ok": true,
                       "pending": false,
+                      "retryAt": null,
                       "running": true,
                       "schedule": [
                         {
@@ -31876,6 +31877,7 @@
                           "object"
                         ]
                       },
+                      "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
                       "properties": {},
                       "type": [
                         "object",
@@ -31911,6 +31913,13 @@
                     },
                     "pending": {
                       "type": "boolean"
+                    },
+                    "retryAt": {
+                      "description": "Scheduled retry time, or null when no retry is pending.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "running": {
                       "type": "boolean"
@@ -31974,6 +31983,7 @@
                     "active",
                     "pending",
                     "nextRunAt",
+                    "retryAt",
                     "lastTriggeredAt",
                     "lastTrigger",
                     "lastExitCode",
@@ -32124,6 +32134,7 @@
               "nextRunAt": "2026-11-04T03:00:00+00:00",
               "ok": true,
               "pending": false,
+              "retryAt": null,
               "running": true,
               "schedule": [
                 {
@@ -147702,6 +147713,7 @@
                 "object"
               ]
             },
+            "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
             "properties": {},
             "type": [
               "object",
@@ -147737,6 +147749,13 @@
           },
           "pending": {
             "type": "boolean"
+          },
+          "retryAt": {
+            "description": "Scheduled retry time, or null when no retry is pending.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "running": {
             "type": "boolean"
@@ -147800,6 +147819,7 @@
           "active",
           "pending",
           "nextRunAt",
+          "retryAt",
           "lastTriggeredAt",
           "lastTrigger",
           "lastExitCode",
@@ -147835,6 +147855,7 @@
             "nextRunAt": "2026-11-04T03:00:00+00:00",
             "ok": true,
             "pending": false,
+            "retryAt": null,
             "running": true,
             "schedule": [
               {
@@ -147971,6 +147992,7 @@
                     "object"
                   ]
                 },
+                "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
                 "properties": {},
                 "type": [
                   "object",
@@ -148004,6 +148026,13 @@
               "pending": {
                 "type": "boolean"
               },
+              "retryAt": {
+                "description": "Scheduled retry time, or null when no retry is pending.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "running": {
                 "type": "boolean"
               }
@@ -148013,6 +148042,7 @@
               "active",
               "pending",
               "nextRunAt",
+              "retryAt",
               "lastTriggeredAt",
               "lastTrigger",
               "lastExitCode",
