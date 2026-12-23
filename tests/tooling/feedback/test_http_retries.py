@@ -1,4 +1,5 @@
 import io
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 from unittest.mock import Mock, call, patch
 
-from scripts.feedback import phase3_runner, sync
+from scripts.feedback import http_transport, phase3_runner, sync
 
 
 REST = 'https://api.github.com/fixture?secret=fixture-private-url'
@@ -32,7 +33,7 @@ class HttpRetries(unittest.TestCase):
         opener = Mock()
         opener.open.side_effect = outcomes
         stdout, stderr = io.StringIO(), io.StringIO()
-        with (patch.object(sync, 'build_opener', return_value=opener), patch('time.sleep') as sleep,
+        with (patch.object(sync, 'build_opener', return_value=opener), patch.object(http_transport, 'sleep') as sleep,
               patch.object(phase3_runner, 'run', side_effect=lambda *_: operation()),
               redirect_stdout(stdout), redirect_stderr(stderr)):
             result = phase3_runner.main(['sync'])
@@ -40,6 +41,17 @@ class HttpRetries(unittest.TestCase):
         for private in (PRIVATE, 'fixture-private-url', 'fixture-token'):
             self.assertNotIn(private, output)
         return result, opener.open.call_count, sleep.call_args_list, output
+
+    def test_retry_delays_do_not_patch_the_process_wide_clock(self):
+        original = time.sleep
+        observed = []
+
+        def read():
+            observed.append(time.sleep)
+            return sync.request('GitHub issue', REST)
+
+        self.assertEqual(self.invoke(read, [http_error(503), good()])[:3], (0, 2, [call(1)]))
+        self.assertEqual(observed, [original])
 
     def test_read_retries_rate_limit_and_disconnection(self):
         read = partial(sync.request, 'GitHub issue', REST, 'fixture-token')

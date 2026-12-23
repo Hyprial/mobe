@@ -1,10 +1,10 @@
 """Bounded retries for explicitly read-only GitHub and Feishu operations."""
 
 import json
-import time
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from http.client import IncompleteRead
+from time import sleep, time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -51,7 +51,7 @@ def retry_delay(error, default):
             delay = int(value) if len(value) <= 4 else _MAX_RETRY_DELAY + 1
         else:
             try:
-                delay = parsedate_to_datetime(value).timestamp() - time.time()
+                delay = parsedate_to_datetime(value).timestamp() - time()
             except (ValueError, TypeError, OverflowError, OSError):
                 delay = default
         return max(default, delay) if delay <= _MAX_RETRY_DELAY else None
@@ -71,7 +71,7 @@ def fetch[T](opener, request, consume: Callable[..., T], *, phase) -> T:
                 raise
             if isinstance(error, HTTPError):
                 error.close()
-            time.sleep(delay)
+            sleep(delay)
             attempt += 1
 
 
