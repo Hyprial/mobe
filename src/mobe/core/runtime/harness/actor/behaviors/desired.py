@@ -573,9 +573,12 @@ class _DesiredBehavior:
         if not isinstance(result, int):
             raise TypeError("Harness lifecycle failure count must be an integer")
         correlation_id = event.correlation_id
+        ended = correlation_id in self._ended_replacements
+        self._ended_replacements.discard(correlation_id)
         retry_budget = self._failure_budget or 3
         if (
             event.code not in _PERMANENT_LIFECYCLE_CODES
+            and not ended
             and not self._awaits_dependency(request)
             and result < retry_budget
             and not self._closing

@@ -314,6 +314,23 @@ class _Record:
 
 
 @dataclass(frozen=True, slots=True)
+class _Replacement:
+    """A start that waits for its dependency while the old process keeps running.
+
+    The record knows nothing of it: until the hand-over it describes the old
+    process, whose ``generation`` this is.  ``launch`` tells whether the start
+    follows here or the caller only asked for the preparation.
+    """
+
+    spec: HarnessLaunchSpec
+    correlation_id: str
+    preparation_id: str
+    generation: int
+    lifecycle: bool
+    launch: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _StopAllOutcome:
     stopped: tuple[str, ...]
     bindings_closed: tuple[str, ...]

@@ -77,6 +77,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     StageHarnessDesiredCommand,
     WaitHarnessReadyCommand,
     ConfirmHarnessMemberObservationCommand,
+    PrepareHarnessReplacementCommand,
 )
 from mobe.kernel import (
     START_ADMISSION_WIDTH_DEFAULT,
@@ -145,6 +146,7 @@ class HarnessRuntimeActor(
         runtime_facts_authority: RuntimeFactsAuthority | None = None,
     ) -> None:
         self._init_start_tracking()
+        self._init_replacements()
         # Composition-owned capability authority for the restore-only native
         # observation port.  A standalone actor is its own authority; the
         # composition layer hands the same instance to the harness port client
@@ -746,6 +748,8 @@ class HarnessRuntimeActor(
             self._on_wait_ready(command)
         elif isinstance(command, ConfirmHarnessMemberObservationCommand):
             self._on_confirm_member_observation(command)
+        elif isinstance(command, PrepareHarnessReplacementCommand):
+            self._on_prepare_replacement(command)
         elif isinstance(command, DispatchHarnessDeliveryCommand):
             self._on_dispatch(command)
         elif isinstance(command, SteerHarnessDeliveryCommand):

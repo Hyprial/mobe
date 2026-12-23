@@ -151,6 +151,20 @@ class ConfirmHarnessMemberObservationCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class PrepareHarnessReplacementCommand:
+    """Prepare what ``spec`` needs while the process it replaces keeps running.
+
+    Answered with ``HarnessMutationCompleted`` when the replacement may be
+    started, and at once when nothing that runs would be replaced.  With
+    ``restart`` an unchanged spec counts as a replacement too.
+    """
+
+    correlation_id: str
+    spec: HarnessLaunchProjection
+    restart: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class WaitHarnessReadyCommand:
     correlation_id: str
     harness: str
@@ -343,6 +357,7 @@ HarnessCommand: TypeAlias = (
     | DrainHarnessReadinessCommand
     | WaitHarnessReadyCommand
     | ConfirmHarnessMemberObservationCommand
+    | PrepareHarnessReplacementCommand
     | DispatchHarnessDeliveryCommand
     | SteerHarnessDeliveryCommand
     | DrainHarnessResultsCommand

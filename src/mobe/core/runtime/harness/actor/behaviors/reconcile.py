@@ -173,6 +173,8 @@ class _ReconcileBehavior:
                     self._orphan_processes.refresh_pid(
                         key, record.process, pid=late_pid, marker=marker
                     )
+            if key in self._replacements and not self._runs(record):
+                self._end_exited_replacement(key)
             if key in self._lifecycle_effect_resources:
                 continue
             restarted += self._harvest_automatic_start(key, record)

@@ -44,6 +44,9 @@ class _IncarnationBehavior:
         except Exception:
             return None
 
+    def _start_admission_full(self) -> bool:
+        return len(self._start_inflight) >= self._start_admission_width * 4
+
     def _finish_start(self, correlation: str) -> None:
         self._start_inflight.pop(correlation, None)
 

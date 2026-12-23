@@ -500,28 +500,33 @@ def _replaced_during_a_download(uv: FakeUv, tmp_path: Path, workers: list[Worker
     return actor, events, facade, store
 
 
-def test_a_replaced_agent_has_at_most_one_process_while_its_sdk_downloads(
+def test_a_replaced_agent_keeps_its_process_until_its_sdk_is_downloaded(
     uv: FakeUv, tmp_path: Path
 ) -> None:
     workers: list[Worker] = []
-    actor, _events, facade, store = _replaced_during_a_download(uv, tmp_path, workers)
-    try:
-        assert [worker.running for worker in workers] == [False]
-        [row] = facade.status()
-        assert (row["running"], row["state"]) == (False, "retrying")
+    actor, events, facade, store = _replaced_during_a_download(uv, tmp_path, workers)
 
-        uv.finish_downloads()
-        wait_for(
-            lambda: (facade.reconcile(), facade.status()[0]["running"])[1], "the running agent"
-        )
-        for _ in range(5):
-            facade.reconcile()
-        assert [worker.running for worker in workers] == [False, True]
-        assert [worker.others_running for worker in workers] == [0, 0]
-        assert [worker.spec.model for worker in workers] == [None, None]
+    def assert_old_worker_runs() -> None:
+        assert [worker.running for worker in workers] == [True]
         assert states(store) == {"first": "running"}
         [row] = facade.status()
+        assert row["running"]
         assert not (row.get("state") or row.get("error") or row.get("starting"))
+
+    try:
+        assert_old_worker_runs()
+        uv.finish_downloads()
+        wait_for(lambda: (uv.cache / "sdk").exists(), "the download")
+        until = time.monotonic() + 3.0
+        while time.monotonic() < until:
+            facade.reconcile()
+            time.sleep(0.05)
+        assert_old_worker_runs()
+
+        events.wait(_ensure(actor, "again", replace(claude("first"), model="opus")), 20.0)
+        assert [worker.running for worker in workers] == [False, True]
+        assert [worker.others_running for worker in workers] == [0, 0]
+        assert [worker.spec.model for worker in workers] == [None, "opus"]
     finally:
         for worker in workers:
             worker.stop()
@@ -550,19 +555,19 @@ def test_an_agent_stopped_while_its_replacement_downloads_stays_stopped(
         assert actor.close_runtime(5.0)
 
 
-def test_nothing_is_prepared_when_the_old_process_does_not_stop() -> None:
+def test_nothing_is_launched_when_the_old_process_does_not_stop() -> None:
     launcher = _WaitingLauncher()
     launcher.ready.set()
     old = _Process(stop_failures=1)
-    launcher.start = lambda _spec: old
+    launched: list[HarnessLaunchSpec] = []
+    launcher.start = lambda spec: (launched.append(spec), old)[1]
     runtime = _managed(launcher, _ManualClock(), start_timeout_seconds=1.0)
     try:
         assert runtime.start(claude("first"))
-        launcher.ready.clear()
         with pytest.raises(RuntimeError, match="injected stop failure"):
             runtime.start(replace(claude("first"), model="opus"))
         assert old.stop_calls == 1
-        assert len(launcher.waits) == 1
+        assert launched == [claude("first")]
     finally:
         runtime.stop(5.0)
 

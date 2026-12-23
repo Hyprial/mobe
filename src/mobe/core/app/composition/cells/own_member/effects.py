@@ -334,7 +334,7 @@ class OwnMemberEffects(SelfStartingMembers):
         before: _Before,
     ) -> MemberEffectCompletion:
         action = "apply" if intent.action is MemberEffectAction.POLICY_APPLY else "ensure"
-        refusal = self._own_preflight(own)
+        refusal = self._own_preflight(harnesses, own)
         if refusal is not None:
             code, detail = refusal
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec, previous=previous,
@@ -488,14 +488,22 @@ class OwnMemberEffects(SelfStartingMembers):
             return "MEMBER_NOT_RUNNING", f"{own.harness_id} is not running after start"
         return None, None
 
-    def _own_preflight(self, own: _OwnHarness) -> tuple[str, str] | None:
+    def _own_preflight(self, harnesses: Any, own: _OwnHarness) -> tuple[str, str] | None:
+        """Refuse a restart that cannot succeed, before it stops anything.
+
+        That is a session that cannot be resumed, or a dependency of the new
+        process that is still being downloaded (#2279).
+        """
+
         session_ref = getattr(own.spec, "session_ref", None)
         check = getattr(self._app, "_require_resumable_session", None)
-        if not session_ref or not callable(check):
-            return None
+        prepare = getattr(harnesses, "prepare_replacement", None)
         try:
-            check(own.spec, session_ref)
-        except Exception as error:  # noqa: BLE001 - a refused resume stops nothing
+            if session_ref and callable(check):
+                check(own.spec, session_ref)
+            if callable(prepare):
+                prepare(own.spec, restart=True)
+        except Exception as error:  # noqa: BLE001 - a refusal stops nothing
             return _error_code(error), str(error)[:300]
         return None
 

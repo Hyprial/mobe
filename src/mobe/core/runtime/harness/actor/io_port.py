@@ -125,14 +125,16 @@ class ProcessIoPort:
         spec: HarnessLaunchSpec,
         *,
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
-        prepare_wait_seconds: float = 0.0,
+        prepare_wait_seconds: float | None = 0.0,
     ) -> None:
         """Stop the process to replace, prepare the new one and launch it.
 
-        The actor has already given up the old process, and a start that waits
-        for a dependency ends without a launch.  The old process is therefore
-        stopped before the preparation: nobody would stop it afterwards.  The
-        start timer covers both, so the stop shortens the wait.
+        A running process is only handed over after ``prepare``, and its start
+        has no ``prepare_wait_seconds``.  Otherwise ``replace`` is a process
+        that has already ended.  The actor has given it up, and a start that
+        waits for a dependency ends without a launch.  It is therefore reaped
+        before the preparation: nobody would do it afterwards.  The start timer
+        covers both, so the stop shortens the wait.
         """
 
         def operation() -> HarnessProcessStarted:
@@ -158,8 +160,7 @@ class ProcessIoPort:
                     if not stopped:
                         raise RuntimeError(detail or "incumbent harness did not stop")
                     stopping = time.monotonic() - began
-                prepare_start = getattr(self._launcher, "prepare_start", None)
-                if callable(prepare_start) and prepare_start(
+                if prepare_wait_seconds is not None and self.prepare(
                     validated_spec, max(0.0, prepare_wait_seconds - stopping)
                 ):
                     self._observe(
@@ -305,6 +306,15 @@ class ProcessIoPort:
             ),
             orphan_start=True,
         )
+
+    @property
+    def prepares_starts(self) -> bool:
+        """Whether a start may have to wait for something before its launch."""
+
+        return callable(getattr(self._launcher, "prepare_start", None))
+
+    def prepare(self, spec: HarnessLaunchSpec, wait_seconds: float) -> bool:
+        return self.prepares_starts and self._launcher.prepare_start(spec, wait_seconds)
 
     def stop(
         self,

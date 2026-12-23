@@ -369,6 +369,10 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             "HARNESS_RUNTIME_STOPPED", "harness runtime stopped"
         )
         deadline = command.deadline_ms / 1000.0
+        for harness_id in tuple(self._replacements):
+            self._end_replacement(
+                harness_id, "HARNESS_RUNTIME_STOPPED", "harness runtime stopped"
+            )
         for harness_id, record in self._records.items():
             if record.completed_start is not None and record.completed_start.error is None:
                 self._harvest_automatic_start(harness_id, record)
@@ -532,6 +536,8 @@ class _DeliveryBehavior(_DeliveryGateMixin):
 
     def _on_start_timeout(self, event: HarnessStartTimerElapsedCommand) -> None:
         self._cancel_start_timer(event.harness_id, event.generation)
+        if self._expire_replacement(event.correlation_id):
+            return
         record = self._records.get(event.harness_id)
         if (
             record is None
@@ -577,6 +583,8 @@ class _DeliveryBehavior(_DeliveryGateMixin):
 
 
     def _on_call_completed(self, event: HarnessCallIoCompleted) -> None:
+        if self._on_replacement_prepared(event.correlation_id, event.error):
+            return
         pending = self._calls.pop(event.correlation_id)
         if pending is None:
             if event.error is not None:

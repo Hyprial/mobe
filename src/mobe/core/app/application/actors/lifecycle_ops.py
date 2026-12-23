@@ -593,6 +593,42 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         except (AgentError, DomainCommandError) as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
+    def _with_learned_session(self, spec: HarnessLaunchSpec) -> HarnessLaunchSpec:
+        """Keep the session ref that the running connector has learned.
+
+        A managed restart reuses the desired spec, but ``lifecycle.start``
+        rebuilds it from the IPC payload; only the caller can explicitly
+        replace the ref (card 708).
+        """
+
+        for item in self.desired_state.load().harnesses:
+            if (item.harness, item.name, item.member or item.name) == (
+                spec.harness, spec.name, spec.member or spec.name
+            ):
+                return spec if item.session_ref is None else replace(
+                    spec, session_ref=item.session_ref
+                )
+        return spec
+
+    def _prepare_replacement(self, spec: HarnessLaunchSpec) -> None:
+        """Let the process that this start replaces work until ``spec`` can run (#2279).
+
+        This comes before the lifecycle operation: until then nothing durable
+        has changed, no resource is held, and a stop or a removal acts on the
+        old process at once.  The refusal names no waiting start, because
+        nothing will start by itself.
+        """
+
+        prepare = getattr(self._harnesses, "prepare_replacement", None)
+        if not callable(prepare):
+            return
+        try:
+            prepare(spec)
+        except DomainCommandError as error:
+            raise DaemonRequestError(error.code, str(error)) from error
+        except TimeoutError as error:
+            raise DaemonRequestError(ipc_errors.HARNESS_START_TIMEOUT, str(error)) from error
+
     def _ipc_lifecycle_start(
         self, method, params, *, expected_entity_token: str | None = None,
         retained_stopped_launch: HarnessLaunchSpec | None = None,
@@ -676,20 +712,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")
         spec = replace(spec, args=effective_args)
         if "sessionRef" not in params:
-            # A managed restart reuses the desired spec but lifecycle.start
-            # rebuilds it from the IPC payload.  Keep a session ref learned
-            # from the running connector; only the caller can explicitly
-            # replace it (card 708).
-            prior = next(
-                (
-                    item
-                    for item in self.desired_state.load().harnesses
-                    if item.harness == spec.harness and item.name == spec.name and (item.member or item.name) == (spec.member or spec.name)
-                ),
-                None,
-            )
-            if prior is not None and prior.session_ref is not None:
-                spec = replace(spec, session_ref=prior.session_ref)
+            spec = self._with_learned_session(spec)
         if spec.pinned_owner is not None and spec.pinned_owner != self.owner:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
@@ -703,6 +726,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             from .agent_start.preflight import check_codex_launch
 
             check_codex_launch(self, spec, registered_agent, home_receipt)
+        self._prepare_replacement(spec)
+        if "sessionRef" not in params:
+            spec = self._with_learned_session(spec)
         self._create_record_before_start(
             spec, fenced=expected_entity_token is not None
         )

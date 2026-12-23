@@ -49,8 +49,9 @@ class _ProcessEventsBehavior:
         correlation_id: str,
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         allow_lifecycle: bool = False,
+        prepared: bool = False,
     ) -> None:
-        if len(self._start_inflight) >= self._start_admission_width * 4:
+        if self._start_admission_full():
             # Same slots as ProcessIoPort. A caller timeout cannot make room
             # while its native start/late cleanup still owns a process.
             batch_id = record.restore_batch
@@ -121,7 +122,9 @@ class _ProcessEventsBehavior:
             record.spec,
             replace=replace,
             prepare_wait_seconds=(
-                self._explicit_prepare_wait() if kind == "explicit" else 0.0
+                None
+                if prepared
+                else self._explicit_prepare_wait() if kind == "explicit" else 0.0
             ),
         )
         if allow_lifecycle:
@@ -697,7 +700,9 @@ class _ProcessEventsBehavior:
         deferred_start = None
         if owns_custody:
             waiting = self._awaits_dependency(request)
-            record = self._records.pop(key, None)
+            record = self._records.get(key)
+            if record is not None and not self._kept_its_process(record, request):
+                self._records.pop(key)
             if waiting and record is not None:
                 if self._keep_desired_start(key, record, desired):
                     deferred_start = record.deferred_start
@@ -728,6 +733,20 @@ class _ProcessEventsBehavior:
         self._lifecycle_failures[request.attempt_token] = failure
         self._publish()
         return failure
+
+
+    @staticmethod
+    def _kept_its_process(record: _Record, request: object) -> bool:
+        """Whether the failed ensure never took the record over.
+
+        A hand-over clears the process and names the attempt that launches the
+        next one, so a process of another attempt is the one that ran before.
+        """
+
+        return (
+            record.process is not None
+            and record.launch_attempt_token != request.attempt_token
+        )
 
 
     def _schedule_ensure_failure_stop(
@@ -770,6 +789,10 @@ class _ProcessEventsBehavior:
             if correlation.startswith(f"{request.correlation_id}:io:"):
                 timer.cancel()
                 self._lifecycle_retry_timers.pop(correlation)
+        for key, replacement in tuple(self._replacements.items()):
+            pending = self._lifecycle_pending.get(replacement.correlation_id)
+            if pending is not None and pending[0].attempt_token == attempt_token:
+                self._forget_replacement(key)
         for _correlation, (attempt, harness_id, generation) in tuple(
             self._lifecycle_ensure_io.items()
         ):

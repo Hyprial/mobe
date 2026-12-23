@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
     from mobe.core.runtime.harness.runtime.ports import HarnessFailureNotice as HarnessFailureNotice
     from mobe.core.runtime.harness.runtime.ports import HarnessMemberObservationConfirmed as HarnessMemberObservationConfirmed
+    from mobe.core.runtime.harness.runtime.ports import PrepareHarnessReplacementCommand as PrepareHarnessReplacementCommand
     from mobe.core.runtime.harness.runtime.launcher import is_streaming_spec as is_streaming_spec
     from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient as PiRpcClient
     from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess as PiRpcProcess
@@ -60,6 +61,7 @@ _EXPORTS = {
     'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
     'HarnessFailureNotice': ('mobe.core.runtime.harness.runtime.ports', 'HarnessFailureNotice'),
     'HarnessMemberObservationConfirmed': ('mobe.core.runtime.harness.runtime.ports', 'HarnessMemberObservationConfirmed'),
+    'PrepareHarnessReplacementCommand': ('mobe.core.runtime.harness.runtime.ports', 'PrepareHarnessReplacementCommand'),
     'is_streaming_spec': ('mobe.core.runtime.harness.runtime.launcher', 'is_streaming_spec'),
     'PiRpcClient': ('mobe.core.edge.adapters.harness.pi.rpc_client', 'PiRpcClient'),
     'PiRpcProcess': ('mobe.core.edge.adapters.harness.pi.rpc_process', 'PiRpcProcess'),
@@ -85,6 +87,7 @@ __all__ = [
     "PLUGIN_KINDS",
     "PiRpcClient",
     "PiRpcProcess",
+    "PrepareHarnessReplacementCommand",
     "ProbeRun",
     "ProbeRunner",
     "PythonHarnessProcess",

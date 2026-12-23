@@ -1,4 +1,9 @@
-"""Starts that wait for a dependency instead of failing (#2237)."""
+"""Starts that wait for a dependency instead of failing (#2237).
+
+A start that would replace a running process waits before it takes over: the
+old process and its record stay as they are until the dependency is ready
+(#2279).
+"""
 
 from __future__ import annotations
 
@@ -6,11 +11,13 @@ import uuid
 
 from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
+    HarnessMutationCompleted,
     HarnessStartPreparedCommand,
+    PrepareHarnessReplacementCommand,
 )
 from mobe.kernel import HarnessLaunchSpec, ipc_errors
 
-from ..contracts import _Record
+from ..contracts import _launch_spec, _Record, _Replacement
 
 _EXPLICIT_PREPARE_WAIT_SECONDS = 50.0
 _EXPLICIT_PREPARE_WAIT_SHARE = 5 / 6
@@ -132,3 +139,191 @@ class _DeferredStartBehavior:
                 self._records[key] = record
                 return True
         return False
+
+
+    def _init_replacements(self) -> None:
+        self._replacements: dict[str, _Replacement] = {}
+        self._ended_replacements: set[str] = set()
+
+
+    @staticmethod
+    def _runs(record: _Record | None) -> bool:
+        return (
+            record is not None
+            and record.process is not None
+            and record.process.running
+            and not record.starting
+        )
+
+
+    def _on_prepare_replacement(self, command: PrepareHarnessReplacementCommand) -> None:
+        """Prepare a replacement whose start is a separate, later command."""
+
+        spec = _launch_spec(command.spec)
+        key = self._key(spec)
+        if self._reject_harness_owner(command, key, spec.name):
+            return
+        self._supersede_replacement(key)
+        record = self._records.get(key)
+        if record is not None:
+            self._harvest_automatic_start(key, record)
+        assert self._io is not None
+        if (
+            not self._runs(record)
+            or key in self._lifecycle_effect_resources
+            or (record.spec == spec and not command.restart)
+            or not self._io.prepares_starts
+        ):
+            self._emit_event(
+                HarnessMutationCompleted(
+                    command.correlation_id, self._handler_generation, self._version, key, False
+                )
+            )
+            return
+        self._prepare_replacement(
+            key, record, spec, command.correlation_id, lifecycle=False, launch=False
+        )
+
+
+    def _prepare_replacement(
+        self,
+        key: str,
+        record: _Record,
+        spec: HarnessLaunchSpec,
+        correlation_id: str,
+        *,
+        lifecycle: bool,
+        launch: bool,
+    ) -> None:
+        """Wait for the dependency of ``spec``; ``record`` is not touched."""
+
+        if self._start_admission_full():
+            self._reject_correlation(
+                correlation_id, ipc_errors.PORT_OVERLOADED, "start admission is full"
+            )
+            return
+        replacement = _Replacement(
+            spec, correlation_id, f"harness:prepare:{uuid.uuid4().hex}",
+            record.generation, lifecycle, launch,
+        )
+        self._replacements[key] = replacement
+        self._start_inflight[replacement.preparation_id] = spec.member or spec.name
+        io, wait_seconds = self._io, self._explicit_prepare_wait()
+        assert io is not None
+        io.call(
+            replacement.preparation_id, replacement.generation, self._version,
+            lambda: io.prepare(spec, wait_seconds),
+        )
+        if lifecycle:
+            self._mark_lifecycle_native_admitted(correlation_id)
+        self._arm_start_timer(
+            key, replacement.generation, replacement.preparation_id, self._version
+        )
+
+
+    def _on_replacement_prepared(
+        self, preparation_id: str, error: BaseException | None
+    ) -> bool:
+        """Settle a finished preparation; whether ``preparation_id`` was one.
+
+        When it belongs to no replacement any more, it changes nothing.
+        """
+
+        if self._start_inflight.pop(preparation_id, None) is None:
+            return False
+        key = self._replacement_key(preparation_id)
+        if key is not None:
+            self._settle_replacement(key, error)
+        return True
+
+
+    def _settle_replacement(self, key: str, error: BaseException | None) -> None:
+        """Hand the record over, or leave it alone when the preparation failed."""
+
+        replacement = self._replacements[key]
+        record = self._records.get(key)
+        if error is not None:
+            self._end_replacement(
+                key,
+                ipc_errors.HARNESS_START_FAILED,
+                getattr(error, "first_start_message", None) or str(error),
+            )
+            return
+        if not self._runs(record) or record.generation != replacement.generation:
+            self._end_exited_replacement(key)
+            return
+        self._forget_replacement(key)
+        if not replacement.launch:
+            self._emit_event(
+                HarnessMutationCompleted(
+                    replacement.correlation_id,
+                    self._handler_generation, self._version, key, False,
+                )
+            )
+            return
+        self._start_explicitly(
+            key, record, replacement.spec, replacement.correlation_id,
+            lifecycle=replacement.lifecycle, prepared=True,
+        )
+        if replacement.lifecycle:
+            self._track_lifecycle_launch(key, replacement.correlation_id)
+
+
+    def _replacement_key(self, preparation_id: str) -> str | None:
+        return next(
+            (
+                key
+                for key, replacement in self._replacements.items()
+                if replacement.preparation_id == preparation_id
+            ),
+            None,
+        )
+
+
+    def _forget_replacement(self, key: str) -> _Replacement | None:
+        replacement = self._replacements.pop(key, None)
+        if replacement is not None:
+            self._cancel_start_timer(key, replacement.generation)
+        return replacement
+
+
+    def _end_replacement(self, key: str, code: str, detail: str) -> None:
+        """Answer the caller of a replacement that will not take place.
+
+        Its lifecycle effect ends with this answer: a repetition would only
+        wait again, or undo the command that ended it.
+        """
+
+        replacement = self._forget_replacement(key)
+        if replacement is None:
+            return
+        if replacement.lifecycle:
+            self._ended_replacements.add(replacement.correlation_id)
+        self._reject_correlation(replacement.correlation_id, code, detail)
+
+
+    def _supersede_replacement(self, key: str) -> None:
+        self._end_replacement(
+            key, "HARNESS_START_SUPERSEDED", "harness start superseded by a newer command"
+        )
+
+
+    def _end_exited_replacement(self, key: str) -> None:
+        self._end_replacement(
+            key,
+            ipc_errors.HARNESS_START_FAILED,
+            f"{key} exited while its replacement was being prepared; start it again",
+        )
+
+
+    def _expire_replacement(self, preparation_id: str) -> bool:
+        key = self._replacement_key(preparation_id)
+        if key is None:
+            return False
+        self._end_replacement(
+            key,
+            ipc_errors.HARNESS_START_TIMEOUT,
+            "harness start was not prepared within "
+            f"{self._start_timeout_seconds:g}s",
+        )
+        return True

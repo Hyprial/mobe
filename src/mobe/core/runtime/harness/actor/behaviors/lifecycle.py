@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal, cast
 from mobe.identity import AgentAlreadyRunning
-from mobe.kernel import AdmissionResult
+from mobe.kernel import AdmissionResult, HarnessLaunchSpec
 from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
@@ -158,6 +158,8 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
         fenced_noop = not provenance.changed and request.expected_resource_token is not None
+        if not (same_attempt or fenced_noop):
+            self._supersede_replacement(harness_id)
         if not provenance.changed and (
             isinstance(payload, RemoveHarnessCommand) or runtime_satisfied or fenced_noop
         ):
@@ -214,21 +216,27 @@ class _LifecycleBehavior:
             self._lifecycle_effect_requests[resource_id] = (request, provenance)
         if isinstance(internal_payload, EnsureHarnessCommand):
             self._on_ensure(internal_payload, lifecycle=True)
-            record = self._records.get(resource_id)
-            if (
-                record is not None
-                and record.starting
-                and record.attempt_correlation_id == internal_correlation
-            ):
-                record.launch_attempt_token = request.attempt_token
-                self._lifecycle_ensure_io[internal_correlation] = (
-                    request.attempt_token,
-                    resource_id,
-                    record.generation,
-                )
+            self._track_lifecycle_launch(resource_id, internal_correlation)
         else:
             assert isinstance(internal_payload, RemoveHarnessCommand)
             self._on_lifecycle_remove(internal_payload)
+
+
+    def _track_lifecycle_launch(self, key: str, correlation_id: str) -> None:
+        """Name the lifecycle attempt that a launch just handed to I/O belongs to."""
+
+        pending = self._lifecycle_pending.get(correlation_id)
+        record = self._records.get(key)
+        if (
+            pending is None
+            or record is None
+            or not record.starting
+            or record.attempt_correlation_id != correlation_id
+        ):
+            return
+        attempt_token = pending[0].attempt_token
+        record.launch_attempt_token = attempt_token
+        self._lifecycle_ensure_io[correlation_id] = (attempt_token, key, record.generation)
 
 
     def _replay_lifecycle_completion(
@@ -286,6 +294,7 @@ class _LifecycleBehavior:
         self._restore_eligibility.pop(command.member or command.name, None)
         self._restore_eligibility.pop(command.name, None)
         harness_id = f"{command.harness}:{command.member or command.name}"
+        self._supersede_replacement(harness_id)
         record = self._records.get(harness_id)
         if record is None:
             self._emit_event(
@@ -636,6 +645,7 @@ class _LifecycleBehavior:
                 f"{key} is owned by an incomplete lifecycle effect",
             )
             return
+        self._supersede_replacement(key)
         record = self._records.get(key)
         if record is not None:
             self._harvest_automatic_start(key, record)
@@ -659,6 +669,12 @@ class _LifecycleBehavior:
                 )
             )
             return
+        assert self._io is not None
+        if self._runs(record) and self._io.prepares_starts:
+            self._prepare_replacement(
+                key, record, spec, command.correlation_id, lifecycle=lifecycle, launch=True
+            )
+            return
         if record is None:
             record = _Record(spec=spec)
             self._records[key] = record
@@ -674,6 +690,23 @@ class _LifecycleBehavior:
                     "harness start superseded by a newer command",
                 )
                 record.explicit_correlation_id = None
+        self._start_explicitly(
+            key, record, spec, command.correlation_id, lifecycle=lifecycle
+        )
+
+
+    def _start_explicitly(
+        self,
+        key: str,
+        record: _Record,
+        spec: HarnessLaunchSpec,
+        correlation_id: str,
+        *,
+        lifecycle: bool,
+        prepared: bool = False,
+    ) -> None:
+        """Hand the record over to ``spec`` and replace the process it has."""
+
         incumbent = (
             (record.process, record.identity)
             if record.process is not None
@@ -696,14 +729,15 @@ class _LifecycleBehavior:
         # An explicit start is the documented way out of both failed
         # states (budget-exhausted and the U0b restore verdict).
         record.restore_failed_terminal = False
-        record.explicit_correlation_id = command.correlation_id
+        record.explicit_correlation_id = correlation_id
         self._begin_start(
             key,
             record,
             "explicit",
-            correlation_id=command.correlation_id,
+            correlation_id=correlation_id,
             replace=incumbent,
             allow_lifecycle=lifecycle,
+            prepared=prepared,
         )
 
 
@@ -718,6 +752,7 @@ class _LifecycleBehavior:
                 f"{harness_id} is owned by an incomplete lifecycle effect",
             )
             return
+        self._supersede_replacement(harness_id)
         record = self._records.pop(harness_id, None)
         if record is None:
             self._emit_event(
