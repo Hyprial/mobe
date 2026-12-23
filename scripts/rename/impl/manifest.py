@@ -80,13 +80,6 @@ JUDGEMENTS: tuple[dict, ...] = (
         "kept_by": ("historical_label", "local_path"),
     },
     {
-        "id": "download_worker_and_bucket",
-        "question": "edge worker hyprial-dl and its R2 bucket hyprial-releases",
-        "authority": "t1rd for the owner, 2026-12-03",
-        "result": "only the directory moves, to edge/mobe-dl",
-        "kept_by": ("deployed_infrastructure",),
-    },
-    {
         "id": "oidc_issuer_host",
         "question": "auth.hyprial.com as issuer and as the owner of two signed namespaces",
         "authority": "t1rd for the owner, 2026-12-03",

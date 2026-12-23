@@ -8,7 +8,7 @@ import anyio
 import pytest
 from starlette.requests import Request
 
-from mobe.gui.request.request_http.app import _discard_oversized_body
+from mobe.gui.request.request_http.app import _discard_oversized_body, _safe_body
 
 
 def _server():
@@ -62,3 +62,9 @@ def test_disconnect_stops_discarding():
         return {"type": "http.disconnect"}
 
     anyio.run(_discard_oversized_body, _server(), _request(receive), 16)
+
+
+def test_response_body_keeps_other_rows_when_one_text_needs_replacement():
+    import json
+
+    assert json.loads(_safe_body({"rows": ["first", "a\ud83d", "更新 ✅"]})) == {"rows": ["first", "a?", "更新 ✅"]}

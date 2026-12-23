@@ -10,6 +10,7 @@ explains; no case may leave one.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -221,17 +222,6 @@ def test_glossary_company_entry_keeps_its_spelling() -> None:
     assert "当前 mobe 实例" in got.splitlines()[1]
 
 
-def test_deployed_download_worker_keeps_its_names() -> None:
-    text = 'name = "hyprial-dl"\nbucket_name = "hyprial-releases"\nroute = "hyprial-dl.example"\n'
-
-    got, _ = rules.apply_rules(text, relative="edge/mobe-dl/wrangler.toml")
-
-    assert (
-        got
-        == 'name = "hyprial-dl"\nbucket_name = "hyprial-releases"\nroute = "mobe-dl.example"\n'
-    )
-
-
 CHANGELOG_SYNC_TEST = "tests/tooling/release/homepage/test_public_changelog_sync.py"
 ORG_CLI_TEST = "tests/shell/cli/org/test_cli_org.py"
 
@@ -424,15 +414,8 @@ PATH_RULED: tuple[tuple[str, str, str, str, str], ...] = (
         "default profile",
         "src/hyprial/daemon/impl/configuration/network_profile.py",
         "src/mobe/daemon/impl/configuration/network_profile.py",
-        'issuer="https://auth.hyprial.com"\nNAME = "hyprial-dl"\n',
-        'issuer="https://auth.hyprial.ai"\nNAME = "mobe-dl"\n',
-    ),
-    (
-        "download worker config",
-        "edge/hyprial-dl/wrangler.toml",
-        "edge/mobe-dl/wrangler.toml",
-        'name = "hyprial-dl"\nbucket_name = "hyprial-releases"\nroute = "hyprial-dl.example"\n',
-        'name = "hyprial-dl"\nbucket_name = "hyprial-releases"\nroute = "mobe-dl.example"\n',
+        'issuer="https://auth.hyprial.com"\nNAME = "hyprial-app"\n',
+        'issuer="https://auth.hyprial.ai"\nNAME = "mobe-app"\n',
     ),
 )
 
@@ -448,12 +431,38 @@ def test_rules_see_a_file_under_its_path_after_the_moves(
     """The measurement before the moves and the rewrite after them agree.
 
     ``plan`` runs on the unrenamed tree, where these files still carry their
-    old paths, and counts what the rules will do.  The rules list the runtime
-    issuer and the two deployed lines by their new paths, so a measurement that
-    went by the old path counted neither: the count gate then compared a number
-    that did not describe the rename.
+    old paths, and counts what the rules will do.  Path-scoped rules list files
+    by their new paths, so a measurement that went by the old path would miss
+    them and compare a count that does not describe the rename.
     """
 
+    for relative in (before, after):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    change = engine.measure(tmp_path, before, {})
+    after_move = engine.measure(tmp_path, after, {})
+
+    assert engine.rule_path(before) == after
+    assert (change.new if change else None, after_move.new if after_move else None) == (
+        want,
+        want,
+    )
+
+
+def test_file_protected_rule_sees_a_file_under_its_path_after_the_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = "src/hyprial/config.toml"
+    after = "src/mobe/config.toml"
+    text = 'fixed = "hyprial-fixed"\nroute = "hyprial-app.example"\n'
+    want = 'fixed = "hyprial-fixed"\nroute = "mobe-app.example"\n'
+    monkeypatch.setitem(
+        rules.FILE_PROTECTED,
+        after,
+        ("moved_file_rule", re.compile(r'(?m)^fixed\s*=\s*"hyprial-fixed"$')),
+    )
     for relative in (before, after):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -485,8 +494,8 @@ MOVED_PATHS: tuple[tuple[str, str], ...] = (
     ),
     ("src/hyprial/skills/hyprial-ops/SKILL.md", "src/mobe/skills/mobe-ops/SKILL.md"),
     ("src/hyprial/skills/zen-hyprial/SKILL.md", "src/mobe/skills/zen-mobe/SKILL.md"),
-    ("edge/hyprial-dl/wrangler.toml", "edge/mobe-dl/wrangler.toml"),
-    ("edge/hyprial-dl/src/hyprial_worker.ts", "edge/mobe-dl/src/mobe_worker.ts"),
+    (".agents/skills/hyprial-e2e/SKILL.md", ".agents/skills/mobe-e2e/SKILL.md"),
+    ("crates/hyprial-core/src/hyprial_actor.rs", "crates/mobe-core/src/mobe_actor.rs"),
     ("tests/x/test_hyprial_rename.py", "tests/x/test_mobe_rename.py"),
     (
         "tests/daemon/harnesses/pi/extension/test_pi_harness_bridge_extension.py",

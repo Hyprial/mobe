@@ -87,6 +87,9 @@ R2 的生命周期规则只看对象年龄，不知道哪个版本仍在使用�
 
 ## Worker 的退场
 
-`edge/mobe-dl` 标为已停用，源码保留到运维确认切换完成，因为回滚要用它。确认之后另开 PR 删除。
-切换之前它仍是线上服务。
-切换成功后不得在 `edge/mobe-dl` 执行 `wrangler deploy`：其配置声明了 `dl.hyprial.com`，会试图把域名抢回去。
+运维 2026-12-23 确认切换完成，回滚不依赖仓库源码。因此仓库里的 `edge/mobe-dl` 由 #2123 删除，源码仍可从 git 历史取回。
+
+- **线上 Worker 保留，留作回滚路径。** 回滚是在 Cloudflare 把 `dl.hyprial.com` 从 R2 桶摘下、挂回 Worker。何时删除 Worker 需要负责人授权。
+- **不得用旧源码执行 `wrangler deploy`。** 其配置声明了 `dl.hyprial.com`，会试图把域名抢回去。
+- **切换后的稳定性，运维没有独立复核。** 依据是我们 2026-12-23 的线上检查：internal 与 stable 指针、三个 wheel 的 `SHA256SUMS` 和安装脚本都能取到。
+- **`nightly.json` 尚未写过。** `release-nightly-promote.yml` 还没有运行过，公开地址返回 404；nightly 首次五端发布后再核对（UNKNOWN）。

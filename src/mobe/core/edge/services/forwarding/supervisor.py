@@ -29,7 +29,7 @@ from .slots.endpoints import (
 
 from .authority import ExposureControl
 from .controller import ForwardingControllerAuthority, ForwardingSidecarController
-from .policy import ADMISSION_KEYS, ForwardingSidecarError, sidecar_exposure
+from .policy import ADMISSION_KEYS, ForwardingSidecarError, SidecarCapabilityMissing, sidecar_exposure
 
 
 _FORWARDING_LAUNCH_KEY = "forwarding-sidecar-relaunch"
@@ -479,13 +479,13 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         try:
             result = backend.controller.membership_request(op, params, timeout=timeout)
         except ForwardingSidecarError as error:
-            self.last_membership_observation = {'code': error.code, 'observedAtMs': int(time.time() * 1000)}
+            if not isinstance(error, SidecarCapabilityMissing):
+                self.last_membership_observation = {'code': error.code, 'observedAtMs': int(time.time() * 1000)}
             raise
         if op == 'membership-status' and not params.get('tailnetId'):
             from mobe.core.edge.services.tailnet import public_observation
             self.last_membership_observation = public_observation(result) | {
-                'observedAtMs': int(time.time() * 1000), 'observedMonotonic': time.monotonic(),
-                'sidecarPid': self.current_pid}
+                'observedAtMs': int(time.time() * 1000), 'observedMonotonic': time.monotonic(), 'sidecarPid': self.current_pid}
         return result
 
     def derive_client_key(

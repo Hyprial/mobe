@@ -8105,6 +8105,7 @@
                         "object"
                       ]
                     },
+                    "description": "Replaces the entire params map. Omit params to leave it unchanged. If the Agent has a registered machine, omit agent.device, supply that machine, or repeat the value stored at expectedRevision. The daemon writes the registered machine in the same update and rejects any other value with INVALID_ARGUMENT.",
                     "properties": {
                       "responsibility": {
                         "description": "What the agent is responsible for, in the owner's words; shown on its card.",
@@ -19096,6 +19097,13 @@
                   "value": {
                     "operationId": "stale"
                   }
+                },
+                "workspace-refused": {
+                  "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+                  "summary": "workspace-refused",
+                  "value": {
+                    "operationId": "workspace-not-private"
+                  }
                 }
               },
               "schema": {
@@ -19106,6 +19114,9 @@
                   },
                   {
                     "operationId": "stale"
+                  },
+                  {
+                    "operationId": "workspace-not-private"
                   }
                 ],
                 "properties": {
@@ -19134,11 +19145,13 @@
                       "actor": "agent:example:host:mobe",
                       "agent": "mobe",
                       "cleared": [
+                        "customDeny",
+                        "customAllow",
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19146,6 +19159,7 @@
                         "lastSessionId",
                         "runtimeCapabilities"
                       ],
+                      "displayName": "My-Mobe",
                       "kept": [
                         "address",
                         "displayName",
@@ -19153,10 +19167,14 @@
                         "memory",
                         "conversations",
                         "groups",
+                        "adapters",
                         "main"
                       ],
                       "main": true,
                       "ok": true,
+                      "removedMembers": [
+                        "mobe-codex"
+                      ],
                       "reset": true,
                       "stopped": [
                         "agent:example:host:mobe"
@@ -19175,11 +19193,13 @@
                     "cleared": {
                       "items": {
                         "enum": [
+                          "customDeny",
+                          "customAllow",
                           "harness",
                           "modelBindings",
+                          "cwd",
                           "launchSpecs",
                           "harnessArgs",
-                          "cwd",
                           "preferredHarness",
                           "provider",
                           "model",
@@ -19190,6 +19210,12 @@
                       },
                       "type": "array"
                     },
+                    "displayName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "kept": {
                       "items": {
                         "enum": [
@@ -19199,6 +19225,7 @@
                           "memory",
                           "conversations",
                           "groups",
+                          "adapters",
                           "main"
                         ]
                       },
@@ -19209,6 +19236,13 @@
                     },
                     "ok": {
                       "const": true
+                    },
+                    "removedMembers": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "reset": {
                       "const": true
@@ -19226,9 +19260,11 @@
                     "reset",
                     "actor",
                     "agent",
+                    "displayName",
                     "main",
                     "stopped",
                     "cleared",
+                    "removedMembers",
                     "kept"
                   ],
                   "type": "object"
@@ -19513,6 +19549,38 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_HOME_ACCESS_FAILED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_SOURCE_UNREACHABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -19545,11 +19613,13 @@
               "actor": "agent:example:host:mobe",
               "agent": "mobe",
               "cleared": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -19557,6 +19627,7 @@
                 "lastSessionId",
                 "runtimeCapabilities"
               ],
+              "displayName": "My-Mobe",
               "kept": [
                 "address",
                 "displayName",
@@ -19564,10 +19635,14 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ],
               "main": true,
               "ok": true,
+              "removedMembers": [
+                "mobe-codex"
+              ],
               "reset": true,
               "stopped": [
                 "agent:example:host:mobe"
@@ -19596,6 +19671,18 @@
             "name": "stale",
             "params": {
               "operationId": "stale"
+            }
+          },
+          {
+            "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+            "error": {
+              "code": "AGENT_HOME_ACCESS_FAILED",
+              "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
+            },
+            "kind": "domain-error",
+            "name": "workspace-refused",
+            "params": {
+              "operationId": "workspace-not-private"
             }
           }
         ],
@@ -19639,6 +19726,13 @@
                     "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
                   }
                 },
+                "ready-ordinary": {
+                  "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+                  "summary": "ready-ordinary",
+                  "value": {
+                    "name": "worker"
+                  }
+                },
                 "user-agent": {
                   "description": "The owner's user agent is never administered.",
                   "summary": "user-agent",
@@ -19655,6 +19749,9 @@
                   },
                   {
                     "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "name": "worker"
                   },
                   {
                     "name": "missing"
@@ -19689,11 +19786,13 @@
                       "actor": "agent:example:host:mobe",
                       "agent": "mobe",
                       "clears": [
+                        "customDeny",
+                        "customAllow",
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19701,6 +19800,7 @@
                         "lastSessionId",
                         "runtimeCapabilities"
                       ],
+                      "displayName": "My-Mobe",
                       "expiresAt": 4102444800000,
                       "keeps": [
                         "address",
@@ -19709,11 +19809,15 @@
                         "memory",
                         "conversations",
                         "groups",
+                        "adapters",
                         "main"
                       ],
                       "main": true,
                       "ok": true,
                       "operationId": "example-reset-operation",
+                      "removedMembers": [
+                        "mobe-codex"
+                      ],
                       "running": true,
                       "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
                     },
@@ -19721,11 +19825,13 @@
                       "actor": "agent:example:host:mobe",
                       "agent": "mobe",
                       "clears": [
+                        "customDeny",
+                        "customAllow",
                         "harness",
                         "modelBindings",
+                        "cwd",
                         "launchSpecs",
                         "harnessArgs",
-                        "cwd",
                         "preferredHarness",
                         "provider",
                         "model",
@@ -19733,6 +19839,7 @@
                         "lastSessionId",
                         "runtimeCapabilities"
                       ],
+                      "displayName": "My-Mobe",
                       "expiresAt": 4102444800000,
                       "keeps": [
                         "address",
@@ -19741,12 +19848,49 @@
                         "memory",
                         "conversations",
                         "groups",
+                        "adapters",
                         "main"
                       ],
                       "main": true,
                       "ok": true,
                       "operationId": "example-reset-operation",
+                      "removedMembers": [
+                        "mobe-codex"
+                      ],
                       "running": true,
+                      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+                    },
+                    {
+                      "actor": "agent:example:host:worker",
+                      "agent": "worker",
+                      "clears": [
+                        "harness",
+                        "modelBindings",
+                        "cwd",
+                        "launchSpecs",
+                        "harnessArgs",
+                        "preferredHarness",
+                        "provider",
+                        "model",
+                        "lastHarness",
+                        "lastSessionId",
+                        "runtimeCapabilities"
+                      ],
+                      "displayName": null,
+                      "expiresAt": 4102444800000,
+                      "keeps": [
+                        "address",
+                        "displayName",
+                        "avatar",
+                        "memory",
+                        "conversations",
+                        "groups"
+                      ],
+                      "main": false,
+                      "ok": true,
+                      "operationId": "example-reset-operation",
+                      "removedMembers": [],
+                      "running": false,
                       "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
                     }
                   ],
@@ -19762,11 +19906,13 @@
                     "clears": {
                       "items": {
                         "enum": [
+                          "customDeny",
+                          "customAllow",
                           "harness",
                           "modelBindings",
+                          "cwd",
                           "launchSpecs",
                           "harnessArgs",
-                          "cwd",
                           "preferredHarness",
                           "provider",
                           "model",
@@ -19776,6 +19922,12 @@
                         ]
                       },
                       "type": "array"
+                    },
+                    "displayName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "expiresAt": {
                       "minimum": 0,
@@ -19790,6 +19942,7 @@
                           "memory",
                           "conversations",
                           "groups",
+                          "adapters",
                           "main"
                         ]
                       },
@@ -19805,6 +19958,13 @@
                       "minLength": 1,
                       "type": "string"
                     },
+                    "removedMembers": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "running": {
                       "type": "boolean"
                     },
@@ -19817,12 +19977,14 @@
                     "ok",
                     "actor",
                     "agent",
+                    "displayName",
                     "main",
                     "operationId",
                     "expiresAt",
                     "summary",
                     "running",
                     "clears",
+                    "removedMembers",
                     "keeps"
                   ],
                   "type": "object"
@@ -20139,11 +20301,13 @@
               "actor": "agent:example:host:mobe",
               "agent": "mobe",
               "clears": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -20151,6 +20315,7 @@
                 "lastSessionId",
                 "runtimeCapabilities"
               ],
+              "displayName": "My-Mobe",
               "expiresAt": 4102444800000,
               "keeps": [
                 "address",
@@ -20159,11 +20324,15 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ],
               "main": true,
               "ok": true,
               "operationId": "example-reset-operation",
+              "removedMembers": [
+                "mobe-codex"
+              ],
               "running": true,
               "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
             }
@@ -20179,11 +20348,13 @@
               "actor": "agent:example:host:mobe",
               "agent": "mobe",
               "clears": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -20191,6 +20362,7 @@
                 "lastSessionId",
                 "runtimeCapabilities"
               ],
+              "displayName": "My-Mobe",
               "expiresAt": 4102444800000,
               "keeps": [
                 "address",
@@ -20199,12 +20371,57 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ],
               "main": true,
               "ok": true,
               "operationId": "example-reset-operation",
+              "removedMembers": [
+                "mobe-codex"
+              ],
               "running": true,
+              "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+            }
+          },
+          {
+            "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+            "kind": "success",
+            "name": "ready-ordinary",
+            "params": {
+              "name": "worker"
+            },
+            "result": {
+              "actor": "agent:example:host:worker",
+              "agent": "worker",
+              "clears": [
+                "harness",
+                "modelBindings",
+                "cwd",
+                "launchSpecs",
+                "harnessArgs",
+                "preferredHarness",
+                "provider",
+                "model",
+                "lastHarness",
+                "lastSessionId",
+                "runtimeCapabilities"
+              ],
+              "displayName": null,
+              "expiresAt": 4102444800000,
+              "keeps": [
+                "address",
+                "displayName",
+                "avatar",
+                "memory",
+                "conversations",
+                "groups"
+              ],
+              "main": false,
+              "ok": true,
+              "operationId": "example-reset-operation",
+              "removedMembers": [],
+              "running": false,
               "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
             }
           },
@@ -124664,6 +124881,7 @@
                 "object"
               ]
             },
+            "description": "Replaces the entire params map. Omit params to leave it unchanged. If the Agent has a registered machine, omit agent.device, supply that machine, or repeat the value stored at expectedRevision. The daemon writes the registered machine in the same update and rejects any other value with INVALID_ARGUMENT.",
             "properties": {
               "responsibility": {
                 "description": "What the agent is responsible for, in the owner's words; shown on its card.",
@@ -137963,6 +138181,16 @@
           "code": "USER_AGENT_IMMUTABLE",
           "dataSchema": null,
           "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+        },
+        {
+          "code": "AGENT_HOME_ACCESS_FAILED",
+          "dataSchema": null,
+          "description": "The Agent's private workspace failed its check; no setting was changed and the message states the reason; no data payload."
+        },
+        {
+          "code": "ORG_SOURCE_UNREACHABLE",
+          "dataSchema": null,
+          "description": "The cell cannot be written because the organization source is unavailable; no setting was changed; no data payload."
         }
       ],
       "httpBinding": {
@@ -138010,11 +138238,13 @@
           "cleared": {
             "items": {
               "enum": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -138025,6 +138255,12 @@
             },
             "type": "array"
           },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kept": {
             "items": {
               "enum": [
@@ -138034,6 +138270,7 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ]
             },
@@ -138044,6 +138281,13 @@
           },
           "ok": {
             "const": true
+          },
+          "removedMembers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
           },
           "reset": {
             "const": true
@@ -138061,9 +138305,11 @@
           "reset",
           "actor",
           "agent",
+          "displayName",
           "main",
           "stopped",
           "cleared",
+          "removedMembers",
           "kept"
         ],
         "type": "object"
@@ -138084,11 +138330,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "cleared": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -138096,6 +138344,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "kept": [
               "address",
               "displayName",
@@ -138103,10 +138352,14 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "reset": true,
             "stopped": [
               "agent:example:host:mobe"
@@ -138135,6 +138388,18 @@
           "name": "stale",
           "params": {
             "operationId": "stale"
+          }
+        },
+        {
+          "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+          "error": {
+            "code": "AGENT_HOME_ACCESS_FAILED",
+            "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
+          },
+          "kind": "domain-error",
+          "name": "workspace-refused",
+          "params": {
+            "operationId": "workspace-not-private"
           }
         }
       ]
@@ -138288,11 +138553,13 @@
           "clears": {
             "items": {
               "enum": [
+                "customDeny",
+                "customAllow",
                 "harness",
                 "modelBindings",
+                "cwd",
                 "launchSpecs",
                 "harnessArgs",
-                "cwd",
                 "preferredHarness",
                 "provider",
                 "model",
@@ -138302,6 +138569,12 @@
               ]
             },
             "type": "array"
+          },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "expiresAt": {
             "minimum": 0,
@@ -138316,6 +138589,7 @@
                 "memory",
                 "conversations",
                 "groups",
+                "adapters",
                 "main"
               ]
             },
@@ -138331,6 +138605,13 @@
             "minLength": 1,
             "type": "string"
           },
+          "removedMembers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
           "running": {
             "type": "boolean"
           },
@@ -138343,12 +138624,14 @@
           "ok",
           "actor",
           "agent",
+          "displayName",
           "main",
           "operationId",
           "expiresAt",
           "summary",
           "running",
           "clears",
+          "removedMembers",
           "keeps"
         ],
         "type": "object"
@@ -138369,11 +138652,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -138381,6 +138666,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "expiresAt": 4102444800000,
             "keeps": [
               "address",
@@ -138389,11 +138675,15 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
@@ -138409,11 +138699,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -138421,6 +138713,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "expiresAt": 4102444800000,
             "keeps": [
               "address",
@@ -138429,12 +138722,57 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
+            "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+          }
+        },
+        {
+          "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+          "kind": "success",
+          "name": "ready-ordinary",
+          "params": {
+            "name": "worker"
+          },
+          "result": {
+            "actor": "agent:example:host:worker",
+            "agent": "worker",
+            "clears": [
+              "harness",
+              "modelBindings",
+              "cwd",
+              "launchSpecs",
+              "harnessArgs",
+              "preferredHarness",
+              "provider",
+              "model",
+              "lastHarness",
+              "lastSessionId",
+              "runtimeCapabilities"
+            ],
+            "displayName": null,
+            "expiresAt": 4102444800000,
+            "keeps": [
+              "address",
+              "displayName",
+              "avatar",
+              "memory",
+              "conversations",
+              "groups"
+            ],
+            "main": false,
+            "ok": true,
+            "operationId": "example-reset-operation",
+            "removedMembers": [],
+            "running": false,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
         },
