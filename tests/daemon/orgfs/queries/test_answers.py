@@ -102,10 +102,10 @@ def test_a_block_answer_requires_the_named_space_reference(
     def unexpected_read(_request: object) -> bytes:
         pytest.fail("a block without a reference should not be read")
 
-    monkeypatch.setattr(serving.runtime.blobs, "get_referenced_chunk", referenced, raising=False)
+    monkeypatch.setattr(serving.runtime.blobs, "get_referenced_chunk", referenced)
     monkeypatch.setattr(serving.runtime.blobs, "get_chunk", unexpected_read)
     assert serving.chunk(space, "1" * 64, author) == answer
-    assert inspected == ([space] if answer == "unknown-blob" else [])
+    assert inspected == ([space, space] if answer == "unknown-blob" else [])
 
 
 def test_a_space_this_node_never_had_is_unknown(serving: Serving) -> None:

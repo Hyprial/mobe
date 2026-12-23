@@ -323,21 +323,41 @@ class SpaceSyncHost:
             return False
         return author in space.removed_members and author not in space.members
 
-    def has_blob_node(self, digest: str) -> bool:
-        """Read the named space's committed binary nodes without waiting for a writer."""
+    def blob_node_snapshot(self, digest: str) -> tuple[bool, object]:
+        """Read the indexed result and immutable projection version without waiting."""
 
         facade, space_id = self._facade, self.space_id
-        lock = facade._space_lock(space_id)
+        if not facade._lock.acquire(blocking=False):
+            raise QueryRefused("busy", "the space's nodes are busy")
+        try:
+            lock = facade._space_locks.get(space_id)
+        finally:
+            facade._lock.release()
+        if lock is None:
+            raise QueryRefused("unavailable", "the space's nodes are unavailable")
         if not lock.acquire(blocking=False):
             raise QueryRefused("busy", "the space's nodes are busy")
         try:
-            with facade._lock:
+            if not facade._lock.acquire(blocking=False):
+                raise QueryRefused("busy", "the space's nodes are busy")
+            try:
                 space = facade._spaces.get(space_id)
                 registry = facade._registries.get(space_id)
-                ready = space_id not in facade._joining and facade._space_locks.get(space_id) is lock
-            if not ready or space is None or registry is None or registry.broken or registry.suspect:
+                ready = (
+                    facade._space_locks.get(space_id) is lock
+                    and space_id not in facade._joining
+                    and space_id not in facade._beginning_joins
+                    and space_id not in facade._detached_spaces
+                    and space_id not in facade._refused_spaces
+                )
+            finally:
+                facade._lock.release()
+            if (
+                not ready or space is None or registry is None or registry.broken or registry.suspect
+                or not facade._has_committed_tree_root(space)
+            ):
                 raise QueryRefused("unavailable", "the space's nodes are unavailable")
-            return facade._bound_index(space, registry).has_blob(digest)
+            return facade._bound_index(space, registry).has_blob(digest), registry.vectors
         finally:
             lock.release()
 

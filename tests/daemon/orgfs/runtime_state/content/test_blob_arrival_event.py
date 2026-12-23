@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+from threading import Event, get_ident
 import time
 from typing import Any
 
@@ -84,9 +85,9 @@ def _catalog_blob(peers: Peers, payload: bytes = PAYLOAD) -> tuple[Peer, str, st
     space = owner.fs.create_space("team").space_id
     owner.fs.write_bytes(space, "image.bin", payload)
     owner.fs.invite(space, MEMBER, "rw")
-    member.fs.join(space)
+    eventually(lambda: member.fs.join(space))
     assert digest is not None
-    assert member.fs.listdir(space, "")[0].content_state == "arrived"
+    eventually(lambda: _equal(member.fs.stat(space, "image.bin").content_state, "arrived"))
     assert member.runtime is not None
     assert member.runtime.blobs.references(space, digest) == ()
     return member, space, local, digest
@@ -98,6 +99,140 @@ def _block_reply(
     assert peer.runtime is not None
     request = encode_request(space, digest, offset, requester_node="node-reader", requester_author=author)
     return peer.runtime._node_queries._answer_blob("", request, True)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("second_read", ["ledger", "catalog", "ledger-again"])
+def test_block_request_during_reference_transition(peers, monkeypatch, second_read):
+    member, space, _local, digest = _catalog_blob(peers)
+    runtime = member.runtime
+    assert runtime is not None
+    store = runtime.blobs
+    read = store.get_referenced_chunk
+    first_miss, continue_lookup = Event(), Event()
+    node_id = member.fs.stat(space, "image.bin").node_id
+    row_reads = 0
+    reader = None
+    owner = next(peer for peer in peers.nodes if peer.author == OWNER)
+    owner.close()
+
+    def observe(request):
+        nonlocal row_reads
+        if get_ident() != reader or request["spaceId"] != space or request["digest"] != digest:
+            return read(request)
+        row_reads += 1
+        if row_reads == 1:
+            result = read(request)
+            assert result is None
+            first_miss.set()
+            assert continue_lookup.wait(5)
+            return result
+        assert row_reads == 2
+        if second_read == "ledger":
+            return read(request)
+        assert store.references(space, digest)
+        member.fs.write_bytes(space, "image.bin", PAYLOAD)
+        store.release(space, digest)
+        result = read(request)
+        assert result is None
+        if second_read == "ledger-again":
+            store.pin(space, digest, "replica")
+            member.fs.write_bytes(space, "image.bin", b"replacement")
+        return result
+
+    def answer():
+        nonlocal reader
+        reader = get_ident()
+        return _block_reply(member, space, digest)
+
+    monkeypatch.setattr(store, "get_referenced_chunk", observe)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(answer)
+        try:
+            assert first_miss.wait(5)
+            store.pin(space, digest, "replica")
+            assert store.references(space, digest)
+            replacement = member.fs.write_bytes(space, "image.bin", b"replacement")
+            assert replacement.node_id == node_id and replacement.blob_hash != digest
+            assert store.references(space, digest)
+        finally:
+            continue_lookup.set()
+        reply = request.result(timeout=5)
+    body = json.loads(reply)
+    if second_read == "ledger":
+        assert body["type"] == "orgfs-blob-chunk", body
+        assert assemble(digest, [reply]) == PAYLOAD
+    else:
+        assert body["code"] == "busy", body
+    assert row_reads == 2
+    assert bool(store.references(space, digest)) is (second_read != "catalog")
+    assert assemble(digest, [_block_reply(member, space, digest)]) == PAYLOAD
+
+
+@pytest.mark.parametrize("cutpoint", ["before-space-lock", "after-space-lock"])
+def test_block_node_lookup_defers_while_another_space_is_creating(peers, monkeypatch, cutpoint):
+    member, space, _local, digest = _catalog_blob(peers)
+    runtime = member.runtime
+    assert runtime is not None
+    facade = member.fs
+    actual_lock = facade._space_lock(space)
+    open_store = facade._store_factory
+    lookup, creating, release = Event(), Event(), Event()
+    reader = None
+
+    def paused_open(space_id, create):
+        if create:
+            creating.set()
+            assert release.wait(5)
+        return open_store(space_id, create)
+
+    def create_space():
+        assert lookup.wait(5)
+        return facade.create_space("other")
+
+    class ObserveLock:
+        def acquire(self, *args, **kwargs):
+            acquired = actual_lock.acquire(*args, **kwargs)
+            if acquired and get_ident() == reader:
+                lookup.set()
+                assert creating.wait(5)
+            return acquired
+
+        def release(self):
+            return actual_lock.release()
+
+    read = runtime.blobs.get_referenced_chunk
+
+    def observe_read(request):
+        result = read(request)
+        if get_ident() == reader and request["digest"] == digest:
+            assert result is None
+            lookup.set()
+            assert creating.wait(5)
+        return result
+
+    def answer():
+        nonlocal reader
+        reader = get_ident()
+        return _block_reply(member, space, digest)
+
+    monkeypatch.setattr(facade, "_store_factory", paused_open)
+    if cutpoint == "before-space-lock":
+        monkeypatch.setattr(runtime.blobs, "get_referenced_chunk", observe_read)
+    else:
+        monkeypatch.setitem(facade._space_locks, space, ObserveLock())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        creation = pool.submit(create_space)
+        reply = pool.submit(answer)
+        try:
+            assert creating.wait(5)
+            assert json.loads(reply.result(timeout=1))["code"] == "busy"
+            acquired = actual_lock.acquire(blocking=False)
+            if acquired:
+                actual_lock.release()
+            assert acquired
+        finally:
+            release.set()
+        creation.result(timeout=5)
 
 
 @pytest.mark.parametrize("state", ["current", "reopened", "trash"])
