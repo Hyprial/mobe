@@ -20,6 +20,7 @@ NUMBER, TITLE, LINK, DEV_STATUS, PRS = "Issue 编号", "标题", "链接", "开�
 PROGRESS_FIELDS = (TITLE, NUMBER, LINK, s.GH_STATE, DEV_STATUS, PRS, *PM, OWNER)
 PM_PENDING_DUPLICATES = frozenset({916, 1053})
 STATUS_HOLDS = frozenset({611, 1250, 1254})
+CLEARABLE_DONE = frozenset({"automation-done", "reopened-after-human-done"})
 HUMAN_OVERRIDE = "9_human_override"
 PM_KNOWN_PENDING = "8_pm_known_pending"
 PM_MULTI_ROW_CONFLICTS = "8_pm_multi_row_conflicts"
@@ -83,25 +84,13 @@ def index_prs(pulls):
     return dict(out)
 
 
-def design_marker(pr):
-    return ((pr.get("title") or "").startswith(("design:", "design(")) or
-            (pr.get("head") or {}).get("ref", "").startswith("design/"))
-
-
-def design_path(path):
-    return path.startswith("docs/design/") or path in ("docs/reference/decisions.md", "GLOSSARY.md")
-
-
 def dev_status(issue, pulls):
     state = str(issue["state"]).lower()
     if state not in ("open", "closed") or any(p["state"] not in ("open", "closed") for p in pulls):
         raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID, "Unexpected issue or PR state")
-    merged = [pr for pr in pulls if pr.get("merged_at")]
-    if any(not design_marker(pr) and not pr["design_files_only"] for pr in merged):
+    if state == "closed":
         return "Done"
-    if merged or any(pr["state"] == "open" for pr in pulls):
-        return "In progress"
-    return "Done" if state == "closed" else "Todo"
+    return "In progress" if any(pr["state"] == "open" or pr.get("merged_at") for pr in pulls) else "Todo"
 
 
 def normalize_people(value):
@@ -257,6 +246,7 @@ class Snapshot:
     read_started_at: datetime | None = None
     pulls: tuple = ()
     repaired_links: frozenset = frozenset()
+    automated_done: frozenset = frozenset()
 
 
 def snapshot(api, *, records=None, use_members=True, use_pulls=True):
@@ -402,7 +392,7 @@ def changes(state, *, numbers=None, use_pm=True, use_dev=True):
     return board, assignees, missing_items, creates, updates, unmapped, findings
 
 
-def report_check_plan(state, board, creates, updates):
+def report_check_plan(state, board, creates, updates, *, corrections=()):
     numbers = {one["html_url"]: one["number"] for one in state.issues}
     rank = {"Todo": 0, "In progress": 1, "Done": 2}
     directions, regressions = defaultdict(list), set()
@@ -415,7 +405,7 @@ def report_check_plan(state, board, creates, updates):
             source = previous
         number = numbers[url]
         directions[f"{source} -> {target}"].append(number)
-        if source in rank and rank[source] > rank[target]:
+        if number not in corrections and source in rank and rank[source] > rank[target]:
             regressions.add(number)
     open_refs, merged_refs = set(), set()
     if regressions:
@@ -553,25 +543,33 @@ def legacy_preflight(api, links, *, check=False):
     return seeds
 
 
+def report_preserved_done(holds):
+    print("Preserved open Done:", json.dumps({"count": len(holds), "issues": holds}, sort_keys=True), flush=True)
+
+
 def defer_downgrades(api, state, numbers):
-    candidates = [issue["number"] for issue in state.issues
+    candidates = {issue["number"]: state.items[issue["html_url"]]["id"] for issue in state.issues
                   if (numbers is None or issue["number"] in numbers)
                   and issue["number"] not in state.status_holds
                   and state.items.get(issue["html_url"], {}).get("values", {}).get(STATUS) == "Done"
-                  and dev_status(issue, state.prs.get(issue["number"], [])) != "Done"]
-    deferred = {number for number in candidates if api.issue_is_closed(number)}
-    if deferred != set(candidates):
-        merged = index_prs(pr for pr in api.pulls() if pr["merged_at"])
-        deferred.update(set(candidates) & merged.keys())
-    if deferred:
-        print("Deferred development status: " + " ".join(map(str, sorted(deferred))), flush=True)
-    return frozenset(deferred)
+                  and dev_status(issue, state.prs.get(issue["number"], [])) != "Done"}
+    fresh = {number: api.read_issue(number) for number in candidates}
+    closed = {number for number, issue in fresh.items() if issue["state"] == "closed"}
+    if closed:
+        print("Refreshed closed Issues:", " ".join(map(str, sorted(closed))), flush=True)
+    ids = {candidates[number]: number for number in sorted(candidates.keys() - closed)}
+    history = api.done_status_history(list(ids)) if ids else {}
+    holds = {ids[item]: reason for item, reason in history.items() if reason not in CLEARABLE_DONE}
+    report_preserved_done(holds)
+    return replace(state, issues=[fresh.get(issue["number"], issue) for issue in state.issues],
+                   deferred_status=frozenset(holds),
+                   automated_done=frozenset(ids[item] for item, reason in history.items() if reason == "automation-done"))
 
 
 def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals=None, capture=None):
     counts = schema_gaps(state)
     if use_dev and state.deferred_status is None:
-        state = replace(state, deferred_status=defer_downgrades(api, state, numbers))
+        state = defer_downgrades(api, state, numbers)
     if not check and not state.table:
         raise s.Failure("Provision 开发进度 in the browser before applying Phase 3")
     if use_pm:
@@ -593,14 +591,21 @@ def run(api, state, *, check, numbers=None, use_pm=True, use_dev=True, approvals
         counts["project." + name] = sum(field == name for _, field, _ in board)
     for name in PROGRESS_FIELDS:
         counts["progress." + name] = sum(name in row for row in creates) + sum(name in row for row in updates.values())
+    numbers_by_url = {issue["html_url"]: issue["number"] for issue in state.issues}
+    corrections = sorted(numbers_by_url[url] for url, field, value in board
+                         if field == STATUS and value == "In progress" and numbers_by_url[url] in state.automated_done)
+    if use_dev:
+        print("Automated Done corrections:", json.dumps({"count": len(corrections), "issues": corrections}), flush=True)
     if check:
-        report_check_plan(state, board, creates, updates)
+        report_check_plan(state, board, creates, updates, corrections=corrections)
     else:
         fields = api.ensure_project_fields(state.schema) if use_pm and any(
             value for key, value in counts.items() if key.startswith(("schema.project.", "schema.options."))) else state.fields
         items = api.ensure_project_items(missing, state.items) if missing else state.items
         if board:
-            api.write_project([(items[url]["id"], field, value) for url, field, value in board], fields)
+            status_urls = {items[url]["id"]: url for url, field, _ in board if field == STATUS}
+            options = {"status_urls": status_urls} if status_urls else {}
+            api.write_project([(items[url]["id"], field, value) for url, field, value in board], fields, **options)
         for number, logins in assignees:
             api.set_assignees(number, logins)
         if creates or updates:
@@ -731,7 +736,7 @@ def reviewed_decisions(api, decisions, *, check, expected_link=None):
 
 def reconcile(api, *, check=False, allow_creates=False, capture=None):
     state = snapshot(api)
-    state = replace(state, deferred_status=defer_downgrades(api, state, None))
+    state = defer_downgrades(api, state, None)
     state, approvals, _ = process_approvals(api, state, check=check, allow_creates=allow_creates)
     return run(api, state, check=check, approvals=approvals, capture=capture)
 
@@ -799,11 +804,16 @@ def _changed_after(record, started_at, version=None):
                for name in ("created_at", "updated_at"))
 
 
-def audit(api, planned=None):
-    state = snapshot(api, records=None if planned is None else planned.records, use_members=planned is None)
-    if planned is None:
+def audit(api, planned=None, *, check=False):
+    if check or planned is None:
+        state = snapshot(api)
+        if planned is not None and planned.deferred_status:
+            still_done = {issue["number"] for issue in state.issues
+                          if state.items.get(issue["html_url"], {}).get("values", {}).get(STATUS) == "Done"}
+            state = replace(state, deferred_status=planned.deferred_status & still_done)
         findings = changes(state)[-1]
     else:
+        state = snapshot(api, records=planned.records, use_members=False)
         current = {issue["number"]: issue for issue in state.issues}
         known = {issue["number"] for issue in planned.issues}
         started_at = planned.read_started_at

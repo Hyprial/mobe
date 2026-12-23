@@ -211,7 +211,7 @@ def audit(api, phase_api, *, gate=False, legacy=None, planned=None):
             print("Deferred feedback changes: " + " ".join(sorted(set(deferred))), flush=True)
     else:
         data = build(records, current, board, {})
-    findings = phase3.audit(phase_api, planned)
+    findings = phase3.audit(phase_api, planned, check=not gate)
     if set(findings) != set(phase3.AUDIT_CATEGORIES):
         raise s.Failure(FailureCode.FEEDBACK_AUDIT_SCHEMA_ERROR)
     data["counts"].update({name: len(items) for name, items in findings.items()})

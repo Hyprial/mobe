@@ -26,7 +26,7 @@ def run(mode, environ):
     planned = []
     phase3.reconcile(api, check=check, allow_creates=environ.get("PHASE3_PUBLIC_CREATES") == "true",
                      capture=planned.append)
-    check_consistency.audit(cloud, api, gate=not check, legacy=legacy, planned=None if check else planned[0])
+    check_consistency.audit(cloud, api, gate=not check, legacy=legacy, planned=planned[0])
 
 
 def main(argv=None):

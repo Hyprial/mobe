@@ -23,7 +23,10 @@ class Workflow(unittest.TestCase):
         self.assertIn('  issue_comment:\n    types: [created]', workflow)
         self.assertIn("  schedule:\n    - cron: '7,22,37,52 * * * *'", workflow)
         self.assertNotIn('pull_request:', workflow)
-        self.assertNotIn('pull_request_target:', workflow)
+        self.assertIn('  pull_request_target:\n    branches: [dev]\n    types: [opened, edited, closed, reopened]', workflow)
+        self.assertNotIn('github.event.pull_request.head', workflow)
+        self.assertIn("(github.event_name == 'workflow_dispatch' || vars.SYNC_ENABLED == 'true')", workflow)
+        self.assertIn('scripts.feedback.phase3_runner "$MODE"', workflow)
         self.assertNotIn('repository_dispatch:', workflow)
         self.assertNotIn('upload-artifact', workflow)
         self.assertNotIn('ISSUE_DISPATCH_TOKEN', workflow)
@@ -54,29 +57,35 @@ class Workflow(unittest.TestCase):
                     runner.run(mode, env)
                 cloud.assert_not_called()
 
-    def test_scheduled_sync_accepts_dev_without_an_event_payload(self):
-        env = {'GITHUB_EVENT_NAME': 'schedule', 'GITHUB_REF': 'refs/heads/dev', 'SYNC_ENABLED': 'true'}
-        with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
-                patch.object(sync, 'main') as github_plan, patch.object(runner.phase3, 'reconcile') as phase_plan, \
-                patch.object(runner.check_consistency, 'audit') as audit:
-            phase_plan.side_effect = lambda api, *, capture, **options: capture('phase snapshot')
-            runner.run('sync', env)
-        cloud.assert_called_once_with(check=False)
-        github_plan.assert_called_once_with(cloud.return_value, check=False, phase3=True)
-        phase_plan.assert_called_once_with(phase_cloud.return_value, check=False, allow_creates=False, capture=ANY)
-        audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True,
-                                      legacy=github_plan.return_value, planned='phase snapshot')
+    def test_scheduled_and_pr_triggered_sync_use_the_same_runner(self):
+        for event in ('schedule', 'pull_request_target'):
+            with (
+                self.subTest(event=event),
+                patch.object(sync, 'Cloud') as cloud,
+                patch.object(runner, 'PhaseCloud') as phase_cloud,
+                patch.object(sync, 'main') as github_plan,
+                patch.object(runner.phase3, 'reconcile') as phase_plan,
+                patch.object(runner.check_consistency, 'audit') as audit,
+            ):
+                phase_plan.side_effect = lambda api, *, capture, **options: capture('phase snapshot')
+                runner.run('sync', {'GITHUB_EVENT_NAME': event, 'GITHUB_REF': 'refs/heads/dev', 'SYNC_ENABLED': 'true'})
+                cloud.assert_called_once_with(check=False)
+                github_plan.assert_called_once_with(cloud.return_value, check=False, phase3=True)
+                phase_plan.assert_called_once_with(phase_cloud.return_value, check=False, allow_creates=False, capture=ANY)
+                audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=True,
+                                              legacy=github_plan.return_value, planned='phase snapshot')
 
     def test_check_runs_both_read_only_plans_without_writes_enabled(self):
         with patch.object(sync, 'Cloud') as cloud, patch.object(runner, 'PhaseCloud') as phase_cloud, \
                 patch.object(sync, 'main') as github_plan, patch.object(runner.phase3, 'reconcile') as phase_plan, \
                 patch.object(runner.check_consistency, 'audit') as audit:
+            phase_plan.side_effect = lambda api, *, capture, **options: capture('phase snapshot')
             runner.run('check', {'PHASE3_PUBLIC_CREATES': 'true'})
         cloud.assert_called_once_with(check=True)
         github_plan.assert_called_once_with(cloud.return_value, check=True, phase3=True)
         phase_plan.assert_called_once_with(phase_cloud.return_value, check=True, allow_creates=True, capture=ANY)
         audit.assert_called_once_with(cloud.return_value, phase_cloud.return_value, gate=False,
-                                      legacy=github_plan.return_value, planned=None)
+                                      legacy=github_plan.return_value, planned='phase snapshot')
 
 
 class PrivateReview(unittest.TestCase):

@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from http.client import IncompleteRead
 from unittest.mock import Mock, patch
 
 from scripts.feedback import phase3 as p
@@ -21,12 +22,6 @@ class CloudTests(unittest.TestCase):
                 "head": {"ref": "docs/streaming"}, "body": "Issue: #10", "state": "closed",
                 "merged_at": "2026-01-01", "html_url": f"https://github.com/{s.PUBLIC_REPO}/pull/{number}",
                 "author_association": "MEMBER", **fields}
-
-    @staticmethod
-    def files(number, paths, cursor=None, total=None):
-        return {"id": f"PR_{number}", "changedFiles": len(paths) if total is None else total,
-                "files": {"nodes": [{"path": path} for path in paths],
-                          "pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor}}}
 
     def test_open_pull_graphql_refresh_maps_fields_and_checks_pagination(self):
         node = {"number": 25, "id": "PR_25", "body": "Issue: #10", "state": "OPEN",
@@ -124,34 +119,12 @@ class CloudTests(unittest.TestCase):
             self.api.open_pulls()
         self.assertEqual(caught.exception.public_code, s.FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
 
-    def test_only_design_paths_count_and_ordinary_docs_still_complete(self):
-        paths = ["docs/design/sub/design.md", "docs/reference/decisions.md", "GLOSSARY.md"]
-        self.raw.gql.return_value = {"nodes": [self.files(1, paths), self.files(2, ["docs/guide.md"]),
-                                                self.files(3, paths + ["docs/design-notes.md"])]}
-        with patch.object(s, "request", return_value=[self.merged(i) for i in (1, 2, 3)]):
-            pulls = self.api.pulls()
-        self.assertEqual([p.dev_status({"state": "open"}, [pr]) for pr in pulls],
-                         ["In progress", "Done", "Done"])
-        self.raw.gql.assert_called_once()
-
-    def test_skip_file_lookups_for_unlinked_unmerged_and_marked_design_prs(self):
-        prs = [self.merged(1, body="unlinked"), self.merged(2, merged_at=None),
-               self.merged(3, title="design(scope): feature"), self.merged(4, head={"ref": "design/x"})]
+    def test_merged_prs_count_as_progress_without_any_file_lookups(self):
+        prs = [self.merged(1), self.merged(2, title="design(scope): feature")]
         with patch.object(s, "request", return_value=prs):
-            self.assertEqual(p.dev_status({"state": "open"}, self.api.pulls()[1:]), "In progress")
+            pulls = self.api.pulls()
+        self.assertEqual([p.dev_status({"state": "open"}, [pr]) for pr in pulls], ["In progress", "In progress"])
         self.raw.gql.assert_not_called()
-
-    def test_design_first_page_does_not_hide_implementation_on_next_page(self):
-        self.raw.gql.side_effect = [{"nodes": [self.files(1, ["GLOSSARY.md"], "next", 2)]},
-                                    {"nodes": [self.files(1, ["src/main.py"], total=2)]}]
-        with patch.object(s, "request", return_value=[self.merged(1)]):
-            self.assertEqual(p.dev_status({"state": "open"}, self.api.pulls()), "Done")
-        self.assertEqual(self.raw.gql.call_args.kwargs["after"], "next")
-
-    def test_incomplete_design_file_list_stops_before_any_status_write(self):
-        self.raw.gql.return_value = {"nodes": [self.files(1, ["GLOSSARY.md"], total=2)]}
-        with patch.object(s, "request", return_value=[self.merged(1)]), self.assertRaises(s.Failure):
-            self.api.pulls()
 
     def test_single_record_read_validates_identity_and_requests_pm_projection(self):
         self.api.source_fields = {"负责人（人员）": {"id": "fldOwner", "type": "user"}}
@@ -180,12 +153,16 @@ class CloudTests(unittest.TestCase):
         })
 
     def test_project_writes_use_option_ids_and_clear_empty_values(self):
-        self.raw.gql.return_value = {f"m{i}": {"projectV2Item": {"id": "itemA"}} for i in range(3)}
+        self.raw.gql.side_effect = [
+            {"nodes": [{"id": "itemA", "status": {"name": "In progress"},
+                        "content": {"number": 10, "url": s.DEST + "10", "state": "OPEN"}}]},
+            {f"m{i}": {"projectV2Item": {"id": "itemA"}} for i in range(3)},
+        ]
         fields = {"Status": {"id": "status", "type": "SINGLE_SELECT", "options": {"Todo": "optA"}},
                   "处理状态": {"id": "triage", "type": "SINGLE_SELECT", "options": {}},
                   "解决版本": {"id": "version", "type": "TEXT", "options": {}}}
         self.api.write_project([("itemA", "Status", "Todo"), ("itemA", "处理状态", None),
-                                ("itemA", "解决版本", "1.2.0")], fields)
+                                ("itemA", "解决版本", "1.2.0")], fields, status_urls={"itemA": s.DEST + "10"})
         query = self.raw.gql.call_args.args[0]
         x = self.raw.gql.call_args.kwargs
         self.assertIn("clearProjectV2ItemFieldValue", query)
@@ -203,6 +180,80 @@ class CloudTests(unittest.TestCase):
         self.assertEqual(self.api.recent_status_edits(['a', 'b', 'c'], now=now), {'c'})
         self.assertEqual(self.raw.gql.call_args.kwargs['since'], '2026-12-18T08:00:00Z')
         self.assertIn('since:$since', self.raw.gql.call_args.args[0])
+
+    def test_done_history_uses_latest_real_change_without_age_limit(self):
+        manual = {"status": "Done", "previousStatus": "Todo", "project": {"id": "P_test"},
+                  "createdAt": "2020-01-01T00:00:00Z", "actor": {"__typename": "User"}, "wasAutomated": False}
+        bot = {**manual, "actor": {"__typename": "Bot"}}
+        other = {**bot, "project": {"id": "other"}}
+        noop = {**bot, "previousStatus": "Done"}
+        automated = {**manual, "wasAutomated": True}
+        unknown = {**manual, "actor": None}
+        later = {"createdAt": "2020-01-02T00:00:00Z"}
+        older = {"createdAt": "2019-12-31T00:00:00Z"}
+        cases = (
+            ("old human Done", [manual, other, noop], [older], "human-done"),
+            ("latest is bot", [manual, bot], [], "automation-done"),
+            ("automation with User actor", [automated], [], "automation-done"),
+            ("reopened after Done", [manual], [later], "reopened-after-human-done"),
+            ("same-second reopen", [manual], [{"createdAt": manual["createdAt"]}], "status-history-unavailable"),
+            ("unknown actor", [unknown], [], "status-actor-unknown"),
+            ("no relevant events", [other], [], "status-history-unavailable"),
+            ("malformed timestamp", [{**bot, "createdAt": "fixture private body"}], [], "status-history-unavailable"),
+            ("latest status disagrees", [{**bot, "status": "Todo", "previousStatus": "Done"}], [],
+             "status-history-unavailable"),
+        )
+        for label, events, reopens, reason in cases:
+            with self.subTest(label=label):
+                self.raw.gql.return_value = {"nodes": [{"id": "itemA", "content": {
+                    "history": {"nodes": events}, "reopens": {"nodes": reopens},
+                }}]}
+                self.assertEqual(self.api.done_status_history(["itemA"]), {"itemA": reason})
+        query = self.raw.gql.call_args.args[0]
+        self.assertIn("PROJECT_V2_ITEM_STATUS_CHANGED_EVENT", query)
+        self.assertIn("REOPENED_EVENT", query)
+        self.assertNotIn("since", query)
+
+    def test_status_history_reads_past_events_on_another_project(self):
+        bot = {"status": "Done", "previousStatus": "Todo", "project": {"id": "P_test"},
+               "createdAt": "2020-01-01T00:00:00Z", "actor": {"__typename": "Bot"}, "wasAutomated": False}
+        first = {"nodes": [{**bot, "project": {"id": "other"}}],
+                 "pageInfo": {"hasPreviousPage": True, "startCursor": "older"}}
+        older = {"nodes": [bot], "pageInfo": {"hasPreviousPage": False}}
+        self.raw.gql.side_effect = [{"nodes": [{"id": "itemA", "content": {"history": history}}]}
+                                    for history in (first, older)]
+        self.assertEqual(self.api.done_status_history(["itemA"]), {"itemA": "automation-done"})
+        self.assertEqual(self.raw.gql.call_args.kwargs, {"ids": ["itemA"], "before": "older"})
+
+    def test_unreadable_done_history_holds_each_item(self):
+        for error in (s.Failure("Fixture private response"), IncompleteRead(b"Fixture private response")):
+            with self.subTest(error=type(error).__name__):
+                self.raw.gql.side_effect = error
+                self.assertEqual(self.api.done_status_history(["itemA", "itemB"]), {
+                    "itemA": "status-history-unavailable", "itemB": "status-history-unavailable",
+                })
+
+    def test_late_human_done_aborts_before_lower_status_mutation(self):
+        self.raw.gql.return_value = {'nodes': [{'id': 'itemA', 'status': {'name': 'Done'},
+                                               'content': {'number': 10, 'url': s.DEST + '10', 'state': 'OPEN'}}]}
+        with patch.object(self.api, 'done_status_history', return_value={'itemA': 'human-done'}) as histories, \
+                self.assertRaises(s.Failure):
+            self.api.write_project([('itemA', 'Status', 'In progress')], {}, status_urls={'itemA': s.DEST + '10'})
+        histories.assert_called_once_with(['itemA'])
+        self.assertEqual(self.raw.gql.call_count, 1)
+        self.assertIn('fieldValueByName', self.raw.gql.call_args.args[0])
+
+    def test_moved_or_reopened_issue_blocks_stale_status_mutation(self):
+        for target, url, state in (('In progress', s.DEST + '11', 'OPEN'),
+                                   ('In progress', s.DEST + '10', 'CLOSED'),
+                                   ('Done', s.DEST + '10', 'OPEN')):
+            with self.subTest(target=target, url=url, state=state):
+                self.raw.gql.reset_mock()
+                self.raw.gql.return_value = {'nodes': [{'id': 'itemA', 'status': {'name': 'Todo'},
+                                                       'content': {'number': 10, 'url': url, 'state': state}}]}
+                with patch.object(self.api, 'recent_status_edits', return_value=set()), self.assertRaises(s.Failure):
+                    self.api.write_project([('itemA', 'Status', target)], {}, status_urls={'itemA': s.DEST + '10'})
+                self.assertEqual(self.raw.gql.call_count, 1)
 
     def test_late_human_edit_aborts_before_done_mutation(self):
         with patch.object(self.api, 'recent_status_edits', return_value={'itemA'}), self.assertRaises(s.Failure):
