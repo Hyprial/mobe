@@ -21,6 +21,10 @@ _NAME = "claude-agent-sdk 1.2.3"
             "正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动",
         ),
         (
+            f"正在检查依赖 {_NAME}，完成后自动启动",
+            "正在检查依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top",
+        ),
+        (
             f"下载依赖 {_NAME} 失败，5 秒后重试：再次启动 secret=do-not-display",
             "下载依赖 claude-agent-sdk 失败，会自动重试；原因见 mobe agent top",
         ),

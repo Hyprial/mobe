@@ -161,6 +161,33 @@ def test_a_download_over_its_limit_is_stopped_and_reported(uv: FakeUv, owners) -
     wait_for(lambda: all(map(process_is_gone, uv.downloads())), "the child to end")
 
 
+def test_automatic_starts_share_one_short_wait_for_a_stuck_check(uv: FakeUv, owners) -> None:
+    uv.fill_cache()
+    uv.hold_checks()
+    owner = AgentSdkDependency(uv.cache, log=_Log(), automatic_check_wait_seconds=0.3)
+    owners.append(owner)
+
+    started = time.monotonic()
+    assert _pending(owner).startswith("正在检查依赖 claude-agent-sdk")
+    first = time.monotonic() - started
+    for _ in range(4):
+        _pending(owner)
+    assert 0.3 <= first < 2.0
+    assert time.monotonic() - started - first < 0.2
+
+    explicit: list[bool] = []
+    caller = threading.Thread(target=lambda: explicit.append(owner.prepare(0.1)))
+    caller.start()
+    caller.join(0.5)
+    assert caller.is_alive()
+    uv.release_checks()
+    caller.join(20.0)
+
+    assert explicit == [True]
+    assert len(uv.preparations(offline=True)) == 1
+    assert uv.downloads() == []
+
+
 @pytest.mark.parametrize("before", [0, 1], ids=["check", "download"])
 def test_an_unexpected_error_is_a_failed_attempt_that_is_retried(
     uv: FakeUv, owners, monkeypatch: pytest.MonkeyPatch, before: int

@@ -98,6 +98,66 @@ def test_restored_agents_outlast_a_download_longer_than_the_start_timeout(
         runtime.stop(5.0)
 
 
+def test_a_stuck_check_holds_up_neither_the_restore_nor_another_agent(
+    uv: FakeUv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv.fill_cache()
+    uv.hold_checks()
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    names = [f"agent-{index}" for index in range(5)]
+    for name in names:
+        store.upsert_harness(claude(name))
+    workers: list[Worker] = []
+    limit = 1.0
+    runtime = build_runtime(
+        uv, store, workers, start_timeout_seconds=20.0,
+        agent_sdk_dependency=AgentSdkDependency(
+            uv.cache, log=_ignore_log, automatic_check_wait_seconds=limit
+        ),
+    )
+    launch = runtime._launcher.start_with_observer
+    other = _Process()
+
+    def start(spec: HarnessLaunchSpec, on_created):
+        return other if spec.harness == "codex" else launch(spec, on_created)
+
+    monkeypatch.setattr(runtime._launcher, "start_with_observer", start)
+    try:
+        started = time.monotonic()
+        summary = runtime.restore(tuple(store.load().harnesses))
+        assert time.monotonic() - started < limit + 1.0
+        assert (summary.attempted, summary.failed, summary.deferred) == (5, 0, 5)
+        assert all("正在检查依赖" in str(row["error"]) for row in _rows(runtime).values())
+
+        started = time.monotonic()
+        assert runtime.start(HarnessLaunchSpec("codex", "other", True))
+        assert time.monotonic() - started < 1.0
+        assert workers == []
+
+        uv.release_checks()
+        wait_for(_reconciled(runtime, 6), "every agent")
+        assert uv.downloads() == []
+        assert len(uv.preparations(offline=True)) == 1
+        assert {states(store)[name] for name in names} == {"running"}
+    finally:
+        runtime.stop(5.0)
+
+
+def test_a_ready_cache_restores_in_one_attempt(uv: FakeUv, store: DesiredStateStore) -> None:
+    uv.fill_cache()
+    workers: list[Worker] = []
+    runtime = build_runtime(
+        uv, store, workers, start_timeout_seconds=20.0,
+        agent_sdk_dependency=AgentSdkDependency(uv.cache, log=_ignore_log),
+    )
+    try:
+        summary = runtime.restore(tuple(store.load().harnesses))
+        assert (summary.attempted, summary.failed, summary.deferred) == (2, 0, 0)
+        assert len(workers) == 2
+    finally:
+        runtime.stop(5.0)
+
+
 def test_agents_recover_after_a_failed_download(uv: FakeUv, store: DesiredStateStore) -> None:
     workers: list[Worker] = []
     pauses_passed = 0.0

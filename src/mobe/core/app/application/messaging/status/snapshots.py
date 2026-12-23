@@ -61,16 +61,17 @@ def _sdk_download_message(error: str) -> str:
 
     state = error.partition("：")[0]
     failed = "失败" in state
+    step = "检查" if "正在检查" in state else "下载"
     if "再次启动" in state:
         return (
             "下载依赖 claude-agent-sdk 失败，请稍后再次启动"
             if failed
-            else "正在下载依赖 claude-agent-sdk，下载在后台继续，完成后请再次启动"
+            else f"正在{step}依赖 claude-agent-sdk，{step}在后台继续，完成后请再次启动"
         )
     return (
         "下载依赖 claude-agent-sdk 失败，会自动重试；原因见 mobe agent top"
         if failed
-        else "正在下载依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
+        else f"正在{step}依赖 claude-agent-sdk，完成后自动启动；进度见 mobe agent top"
     )
 
 
@@ -135,7 +136,7 @@ class _WorkerSnapshotMixin:
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
-        elif "下载依赖 claude-agent-sdk " in error:
+        elif any(f"{step}依赖 claude-agent-sdk " in error for step in ("检查", "下载")):
             message = _sdk_download_message(error)
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}

@@ -41,6 +41,7 @@ from mobe.kernel import (
 )
 
 CHECK_LIMIT_SECONDS = 15.0
+AUTOMATIC_CHECK_WAIT_SECONDS = 5.0
 DOWNLOAD_LIMIT_SECONDS = 30 * 60.0
 RETRY_BASE_SECONDS = 5.0
 RETRY_CAP_SECONDS = 60.0
@@ -112,6 +113,7 @@ class AgentSdkDependency:
         environ: Mapping[str, str] | None = None,
         clock: Callable[[], float] = time.monotonic,
         check_limit_seconds: float = CHECK_LIMIT_SECONDS,
+        automatic_check_wait_seconds: float = AUTOMATIC_CHECK_WAIT_SECONDS,
         download_limit_seconds: float = DOWNLOAD_LIMIT_SECONDS,
         retry_base_seconds: float = RETRY_BASE_SECONDS,
     ) -> None:
@@ -120,6 +122,8 @@ class AgentSdkDependency:
         self._environ = os.environ if environ is None else environ
         self._clock = clock
         self._check_limit = check_limit_seconds
+        self._automatic_check_wait = automatic_check_wait_seconds
+        self._check_started = 0.0
         self._download_limit = download_limit_seconds
         self._retry_base = retry_base_seconds
         self._changed = threading.Condition()
@@ -140,9 +144,12 @@ class AgentSdkDependency:
     def prepare(self, wait_seconds: float) -> bool:
         """Return once the SDK is importable offline; tell whether that took a wait.
 
-        The bounded local check is always awaited.  A download is awaited for at
-        most ``wait_seconds``; after that :class:`AgentSdkDependencyPending`
-        says what the start is waiting for while the download continues.
+        A start somebody waits for passes ``wait_seconds``: it awaits the whole
+        local check and then the download for at most that long.  An automatic
+        start passes zero: it awaits the check only until a few seconds after
+        the check began, however many starts share it, because each one holds a
+        thread every other start needs.  :class:`AgentSdkDependencyPending`
+        then says what the start is waiting for while the work continues.
         """
 
         if self._environ.get("MOBE_BUNDLED_SDK_BOOTSTRAP") is not None:
@@ -159,12 +166,15 @@ class AgentSdkDependency:
             ):
                 self._begin_attempt()
             while not self._closed and self._phase in (_CHECKING, _DOWNLOADING):
-                limit = (
-                    max(wait_seconds, 2 * self._check_limit + CLOSE_LIMIT_SECONDS)
-                    if self._phase == _CHECKING
-                    else wait_seconds
-                )
-                remaining = started + limit - self._clock()
+                if self._phase == _DOWNLOADING:
+                    until = started + wait_seconds
+                elif wait_seconds > 0:
+                    until = started + max(
+                        wait_seconds, 2 * self._check_limit + CLOSE_LIMIT_SECONDS
+                    )
+                else:
+                    until = self._check_started + self._automatic_check_wait
+                remaining = until - self._clock()
                 if remaining <= 0:
                     break
                 self._changed.wait(remaining)
@@ -205,9 +215,10 @@ class AgentSdkDependency:
                 f"{failed}，{pause} 秒后重试：{self._reason}",
                 f"{failed}，请在 {pause} 秒后再次启动：{self._reason}",
             )
+        step = "检查" if self._phase == _CHECKING else "下载"
         return AgentSdkDependencyPending(
-            f"正在下载依赖 {name}，完成后自动启动",
-            f"正在下载依赖 {name}，下载在后台继续，完成后请再次启动",
+            f"正在{step}依赖 {name}，完成后自动启动",
+            f"正在{step}依赖 {name}，{step}在后台继续，完成后请再次启动",
         )
 
     def _command(self, *, offline: bool) -> tuple[str, ...]:
@@ -250,6 +261,7 @@ class AgentSdkDependency:
         )
         thread.start()
         self._phase = _DOWNLOADING if check is None else _CHECKING
+        self._check_started = self._clock()
         self._thread = thread
 
     def _attempt(

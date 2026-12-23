@@ -1,7 +1,7 @@
 """A fake uv with a controllable download, and a launcher that runs it (#2237).
 
 The fake keeps its state in a control directory: every call is appended to
-``calls``, a download blocks until ``release`` appears and then fills the cache
+``calls``, an offline check blocks while ``stuck`` exists, a download blocks until ``release`` appears and then fills the cache
 unless ``broken`` exists.  Run as the worker it reports readiness and stays.
 """
 
@@ -35,6 +35,8 @@ cache = pathlib.Path(argv[argv.index("--cache-dir") + 1])
 offline = "--offline" in argv
 with open(control / "calls", "a") as stream:
     stream.write(json.dumps({{"argv": argv, "pid": os.getpid(), "env": dict(os.environ)}}) + "\\n")
+while offline and (control / "stuck").exists():
+    time.sleep(0.01)
 if not (cache / "sdk").exists():
     if offline:
         sys.exit("error: not found in the cache")
@@ -106,6 +108,12 @@ class FakeUv:
         else:
             marker.unlink(missing_ok=True)
         (self.control / "release").touch()
+
+    def hold_checks(self) -> None:
+        (self.control / "stuck").touch()
+
+    def release_checks(self) -> None:
+        (self.control / "stuck").unlink()
 
     def fill_cache(self) -> None:
         self.cache.mkdir(parents=True)
