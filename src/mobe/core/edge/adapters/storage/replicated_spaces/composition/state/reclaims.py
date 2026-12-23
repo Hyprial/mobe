@@ -27,7 +27,7 @@ class RuntimeBlobReclaims:
             budget = remaining
             wrapped = False
             incomplete = False
-            while budget and self.blobs.pending_reclaim_count():
+            while budget > 0 and self.blobs.pending_reclaim_count():
                 batch = self._next_reclaim_page(min(budget, _RECLAIM_BATCH))
                 if not batch:
                     if wrapped or not self._blob_reclaim_cursor:
@@ -35,10 +35,15 @@ class RuntimeBlobReclaims:
                     self._blob_reclaim_cursor = ""
                     wrapped = True
                     continue
-                self._blob_reclaim_cursor = batch[-1]
+                self._blob_reclaim_cursor = batch[0]
                 processed = self._reclaim_blob_batch(batch)
-                incomplete |= processed != len(batch)
-                budget -= min(budget, len(batch))
+                if processed == len(batch):
+                    self._blob_reclaim_cursor = batch[-1]
+                else:
+                    incomplete = True
+                budget -= max(1, processed)
+                if not processed:
+                    break
             if not self.blobs.pending_reclaim_count():
                 self._blob_reclaim_cursor = ""
             elif incomplete:

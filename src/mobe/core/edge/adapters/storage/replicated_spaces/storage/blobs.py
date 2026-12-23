@@ -531,7 +531,9 @@ class BlobStore:
             return
         values = tuple((_require_digest(digest),) for digest in digests)
         with self._db_lock:
-            self._db.execute("PRAGMA synchronous=FULL")
+            self._db.execute(
+                "PRAGMA synchronous=FULL; -- durability: FULL -- Persist reclaim candidates and ledger releases before cleanup continues."
+            )
             try:
                 with self._db:
                     inserted = self._db.executemany("INSERT OR IGNORE INTO blob_reclaims VALUES (?)", values).rowcount

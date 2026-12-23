@@ -800,7 +800,7 @@ def test_reclaim_continues_after_one_failed_unlink(offline_runtime, monkeypatch)
         patch.setattr(runtime.blobs._store, "reclaim_candidates", record_page)
         patch.setattr(Path, "unlink", fail_one)
         runtime._retry_blob_reclaims()
-    assert pages == [("", 2), (others[0], 2), (others[2], 1)]
+    assert pages == [("", 2), (first, 2), (others[2], 2), (others[3], 1), ("", 1)]
     assert runtime.blobs.contains(first)
     assert not any(runtime.blobs.contains(digest) for digest in others)
     assert runtime.blobs.reclaim_candidates() == (first,)

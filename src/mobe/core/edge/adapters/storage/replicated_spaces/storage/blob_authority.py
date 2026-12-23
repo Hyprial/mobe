@@ -468,23 +468,35 @@ class BlobAuthority:
             ),
         )
 
+    def _register_call(
+        self, operation: _BlobOperation, call_id: str, waiter: _Waiter, *, reclamation: bool,
+    ) -> _BlobCommand | None:
+        """Register a call under the authority lock."""
+        if self._closing or self._closed:
+            raise BlobError("blob authority is closed")
+        if reclamation and self._waiters:
+            return None
+        command = _BlobCommand(call_id, self._generation, operation)
+        self._waiters[call_id] = waiter
+        self._calls[call_id] = command
+        return command
+
     def _call(self, operation: _BlobOperation) -> Any:
         call_id = uuid.uuid4().hex
         waiter = _Waiter(threading.Event())
         reclamation = isinstance(operation, (_ListReclaims, _ReclaimBlobs))
-        if not self._lock.acquire(blocking=not reclamation):
-            return None
-        try:
-            if self._closing or self._closed:
-                raise BlobError("blob authority is closed")
-            if reclamation and self._waiters:
+        if reclamation:
+            if not self._lock.acquire(blocking=False):
                 return None
-            self._waiters[call_id] = waiter
-            generation = self._generation
-            command = _BlobCommand(call_id, generation, operation)
-            self._calls[call_id] = command
-        finally:
-            self._lock.release()
+            try:
+                command = self._register_call(operation, call_id, waiter, reclamation=True)
+            finally:
+                self._lock.release()
+        else:
+            with self._lock:
+                command = self._register_call(operation, call_id, waiter, reclamation=False)
+        if command is None:
+            return None
         while True:
             admitted = self._cell.tell(command)
             if admitted is AdmissionResult.ACCEPTED:
@@ -503,7 +515,7 @@ class BlobAuthority:
             if admitted is AdmissionResult.OVERLOADED:
                 raise BlobError("blob authority mailbox is full")
             raise BlobError("blob authority is closed")
-        if isinstance(operation, (_ReclaimBlobs, _ListReclaims)):
+        if reclamation:
             return waiter
         if not waiter.done.wait(_BLOB_CALL_TIMEOUT):
             # Timeout reports only that this caller stopped waiting. The
@@ -572,23 +584,26 @@ class BlobAuthority:
     def try_reclaim(
         self, unused: tuple[str, ...], retained: tuple[str, ...], deadline: float,
     ) -> tuple[int, _Waiter] | None:
-        """Fence cancellation from before admission until unlink can no longer start."""
+        """Fence cancellation from before admission until unlink has finished or cannot start.
+
+        The guarantee covers one interruption during the call or its cleanup.
+        """
         operation = _ReclaimBlobs(unused, retained, deadline)
+
+        def cancel() -> None:
+            with operation.fence:
+                operation.cancelled = True
+
         try:
-            receipt = self._call(operation)
-            if receipt is not None:
-                operation.unlinked.wait(max(0.0, deadline - time.monotonic()))
-        finally:
-            interruption = None
-            while True:
-                try:
-                    with operation.fence:
-                        operation.cancelled = True
-                    break
-                except BaseException as error:
-                    interruption = error
-            if interruption is not None:
-                raise interruption
+            try:
+                receipt = self._call(operation)
+                if receipt is not None:
+                    operation.unlinked.wait(max(0.0, deadline - time.monotonic()))
+            finally:
+                cancel()
+        except BaseException:
+            cancel()
+            raise
         return None if receipt is None else (operation.processed, receipt)
 
     def reclaim_finished(self, receipt: _Waiter, timeout: float) -> bool:
