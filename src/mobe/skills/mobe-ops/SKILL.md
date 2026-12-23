@@ -110,8 +110,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe log --name <worker> / --actor / --since / --conversation / --correlation-id`
   — daemon 结构化日志查询;原始日志 `~/.mobe/state/logs/daemon.jsonl`
 - `mobe daemon upgrade` — 只升级脚本安装（install.sh / install.ps1，`installKind=script`）：
-  读安装轨道（安装回执 `~/.config/mobe/install.json`）的 `dl.hyprial.com/wheel/<track>/SHA256SUMS`，
-  选本平台 wheel。摘要相同或完整版本相同默认跳过，显式 `--force` 可重装。
+  读安装轨道（安装回执 `~/.config/mobe/install.json`）的清单：macOS/Linux 读
+  `dl.hyprial.com/wheel/<track>/SHA256SUMS`，Windows 读
+  `dl.hyprial.com/wheel/<track>/SHA256SUMS.v2`（404 时回退到 `SHA256SUMS`，若回退到的
+  Windows 条目旧于当前版本则按降级拒绝，不安装也不破坏现状），选本平台 wheel。摘要相同或完整版本相同默认跳过，显式 `--force` 可重装。
   核对 SHA-256 后用 uv 在隔离目录安装，自检通过才切换，切换后复查并重写回执，再
   平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
   安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回

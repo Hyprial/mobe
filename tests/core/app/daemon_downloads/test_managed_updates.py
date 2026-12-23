@@ -259,7 +259,7 @@ def test_channel_http_failure_does_not_keep_the_proxy_response(tmp_path, asset):
         env = {AUTOUPDATE_CHILD_ENV: "1", "MOBE_PROXY": "direct", "MOBE_DL_BASE": server.url}
         with pytest.raises(channel.UpdateProbeError, match="HTTP 502") as caught:
             if asset == "manifest":
-                channel.fetch_manifest("stable", environ=env)
+                channel.fetch_manifest("stable", environ=env, system="Linux")
             else:
                 wheel = channel.ChannelWheel("stable", server.url + path, WHEEL_NAME, WHEEL_SHA, "0.9.1")
                 channel.download_wheel(wheel, tmp_path, environ=env)
