@@ -18,15 +18,14 @@ from mobe.core.edge.api.request_catalog.daemon.readiness import READINESS_PROBES
 from mobe.core.edge.api.request_catalog.message.query import MESSAGE_QUERY_SPEC
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
 from mobe.kernel import HttpBinding, IdentityBinding, MethodSpecError
+from tests.support.application_port.daemon import FakeDaemonPort
 
 
-class _App:
+class _App(FakeDaemonPort):
     def __init__(self, *, restoring: bool = False, inbox: object | None = None) -> None:
         self.epoch = "epoch-1"
-        self._restore_done = threading.Event()
-        if not restoring:
-            self._restore_done.set()
-        self._inbox = inbox
+        self.restore_done = not restoring
+        self.inbox_service_ready = inbox is not None
 
 
 def _entry(document: dict, name: str) -> dict:
@@ -95,12 +94,10 @@ def test_unwired_service_is_not_ready_not_disabled() -> None:
 
 def test_method_state_order_and_unsupported_cases() -> None:
     app = _App(inbox=object())
-    restore = app._restore_done
     # No binding means the generic no-selector default, not a missing route.
     assert _method_state(
         app,
         replace(MESSAGE_QUERY_SPEC, http_binding=None),
-        restore_done=restore,
         probes=READINESS_PROBES,
     ) == ("available", True, None)
     assert _method_state(
@@ -112,13 +109,11 @@ def test_method_state_order_and_unsupported_cases() -> None:
                 readiness="missing-probe",
             ),
         ),
-        restore_done=restore,
         probes=READINESS_PROBES,
     ) == ("unsupported", False, "READINESS_PROBE_MISSING")
     assert _method_state(
         app,
         MESSAGE_QUERY_SPEC,
-        restore_done=restore,
         probes={},
     ) == ("unsupported", False, "READINESS_PROBE_MISSING")
 
@@ -135,7 +130,6 @@ def test_eligible_but_unbound_synthetic_method_is_unsupported_not_fatal() -> Non
     assert _method_state(
         app,
         spec,
-        restore_done=app._restore_done,
         probes=READINESS_PROBES,
     ) == ("available", True, None)
 
@@ -155,10 +149,13 @@ def test_router_serves_the_meta_method_before_business_assertions() -> None:
     )
     from mobe.kernel import ipc_errors
 
-    class _Router(_IpcDispatchMixin):
+    class _Router(_IpcDispatchMixin, FakeDaemonPort):
         def __init__(self) -> None:
             self.epoch = "epoch-1"
             self._restore_done = threading.Event()
+
+        def is_restore_complete(self) -> bool:
+            return self._restore_done.is_set()
 
     assert "daemon.catalog" in _RESTORE_GATE_LIGHT_METHODS
 

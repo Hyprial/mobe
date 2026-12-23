@@ -10,15 +10,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from types import MappingProxyType
-from typing import Any
 
-ReadinessProbe = Callable[[Any], bool]
+from ...ports import DaemonServiceReadinessPort
+
+ReadinessProbe = Callable[[DaemonServiceReadinessPort], bool]
 
 
 READINESS_PROBES: MappingProxyType[str, ReadinessProbe] = MappingProxyType(
     {
-        "lark-service": lambda app: getattr(app, "_lark_client", None) is not None,
-        "inbox-service": lambda app: getattr(app, "_inbox", None) is not None,
+        "lark-service": lambda app: app.lark_service_ready,
+        "inbox-service": lambda app: app.inbox_service_ready,
     }
 )
 

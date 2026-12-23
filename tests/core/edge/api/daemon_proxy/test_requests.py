@@ -19,6 +19,7 @@ from mobe.core.app.configuration.daemon_proxy import (
     StoreUnavailable,
 )
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
+from mobe.core.edge.api.interface import DaemonProxyService
 from mobe.core.edge.api.request_catalog.daemon_proxy.examples import (
     EXAMPLES as DAEMON_PROXY_EXAMPLES,
 )
@@ -37,6 +38,8 @@ from mobe.kernel import (
     validate_method_specs,
 )
 
+from tests.support.application_port.daemon import FakeDaemonProxyPort
+
 ROOT = Path(__file__).resolve().parents[5]
 SYNTHETIC_PROXY = "http://proxy.example.test:8080"
 
@@ -48,8 +51,8 @@ def _private_home(tmp_path: Path) -> Path:
     return home
 
 
-def _operator_app(daemon_proxy: object) -> SimpleNamespace:
-    return SimpleNamespace(daemon_proxy=daemon_proxy)
+def _operator_app(daemon_proxy: DaemonProxyService | None) -> FakeDaemonProxyPort:
+    return FakeDaemonProxyPort(daemon_proxy)
 
 
 def _wrapped_proxy(
@@ -588,12 +591,11 @@ def test_result_schema_rejects_inconsistent_or_unbounded_payloads(
 
 
 def test_diagnostic_error_mapping_and_missing_port() -> None:
-    for missing in (None, SimpleNamespace()):
-        with pytest.raises(DaemonRequestError) as caught:
-            METHOD_REGISTRY.invoke(
-                _operator_app(missing), "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
-            )
-        assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            _operator_app(None), "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
+        )
+    assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
 
     def _raise(exc: BaseException):
         def _fn(*, expected_revision: int) -> dict[str, Any]:
