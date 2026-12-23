@@ -176,15 +176,7 @@ impl SessionOwner {
                 return;
             }
         };
-        let mut inner = lock_poison(&self.shared.inner);
-        if validate_rebuild(&inner, generation).is_err() {
-            drop(inner);
-            let _ = factory.close(session, Some(REOPEN_CLOSE_BUDGET));
-            return;
-        }
-        inner.install_open_session(session, TransportEvent::SessionReopened);
-        drop(inner);
-        self.start_recovery_worker();
+        let _ = self.install_session(session, config, TransportEvent::SessionReopened, generation);
     }
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {

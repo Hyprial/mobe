@@ -396,3 +396,20 @@ def test_transport_closed_error_message():
         assert "session closed" in str(error)
     else:
         raise AssertionError("closed transport accepted a put")
+
+
+@pytest.mark.parametrize("timeout", [float("inf"), 1e300, 1e19, float("nan"), -1.0])
+def test_extreme_timeouts_are_bounded_instead_of_panicking(timeout) -> None:
+    transport = _transport(listen=[_endpoint()])
+    try:
+        for read in (
+            lambda: transport.get_liveliness("mobe/v1/liveliness/actor/*", timeout),
+            lambda: transport.get("mobe/v1/org/request/none", None, timeout, False),
+        ):
+            try:
+                read()
+            except actors.transport.TransportTimeout:
+                assert not timeout > 0
+    finally:
+        transport.close(timeout if timeout > 0 else 15.0)
+    assert transport.session_health()["state"] == "closed"

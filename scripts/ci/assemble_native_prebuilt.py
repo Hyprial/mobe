@@ -108,12 +108,12 @@ def _verify_module(path: Path, target: str, sha256: str, size: int) -> None:
 
 def _probe_transport_abi(path: Path, python: str) -> int:
     probe = (
-        "import importlib.machinery, importlib.util, sys\\n"
-        "loader = importlib.machinery.ExtensionFileLoader('mobe._core.actors', sys.argv[1])\\n"
-        "spec = importlib.util.spec_from_file_location('mobe._core.actors', sys.argv[1], loader=loader)\\n"
-        "module = importlib.util.module_from_spec(spec)\\n"
-        "loader.exec_module(module)\\n"
-        "print(module.transport.TRANSPORT_ABI_VERSION)\\n"
+        "import importlib.machinery, importlib.util, sys\n"
+        "loader = importlib.machinery.ExtensionFileLoader('mobe._core.actors', sys.argv[1])\n"
+        "spec = importlib.util.spec_from_file_location('mobe._core.actors', sys.argv[1], loader=loader)\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(module)\n"
+        "print(module.transport.TRANSPORT_ABI_VERSION)\n"
     )
     try:
         completed = subprocess.run(

@@ -290,6 +290,21 @@ fn query_reopens_a_dead_session_once_and_retries_on_the_new_generation() {
 }
 
 #[test]
+fn a_reopen_started_by_a_query_runs_both_rebuild_hooks_once() {
+    let factory = Arc::new(Factory::default());
+    let owner = factory.owner();
+    let (events, seen) = mpsc::channel();
+    let before = events.clone();
+    let _before = owner.on_rebuild(Arc::new(move || before.send("before").unwrap()));
+    let _after = owner.on_rebuild_complete(Arc::new(move || events.send("after").unwrap()));
+    Operation::Query.call(&owner, WAIT).unwrap();
+    assert_eq!(seen.recv_timeout(WAIT), Ok("before"));
+    assert_eq!(seen.recv_timeout(WAIT), Ok("after"));
+    assert_eq!(seen.recv_timeout(PENDING), Err(RecvTimeoutError::Timeout));
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 2);
+}
+
+#[test]
 fn eight_mixed_operations_that_hit_the_dead_session_share_one_open() {
     let factory = Arc::new(Factory {
         simultaneous: Some(Arc::new(Barrier::new(8))),
