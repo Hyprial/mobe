@@ -299,7 +299,7 @@ def test_only_an_existing_workflow_of_this_repository_needs_no_ref() -> None:
         "./.github/actions/local",
         ".github/workflows/wheel-build.yml",
         "owner/repo/.github/workflows/wheel-build.yml",
-        "Hyprial/mobe/.github/workflows/wheel-build.yml@dev",
+        "owner/repo/.github/workflows/wheel-build.yml@dev",
     ):
         assert unpinned_reason(value) is not None, value
 
