@@ -1,6 +1,6 @@
 """Order guards for the agent.destroy confirmation (#1357).
 
-The snapshot is rechecked after the destroy marker and before the claim, a
+The snapshot is rechecked before the claim and the destroy marker, a
 failure is recorded only for a claimed preview, and a ``BaseException`` that is
 not an ``Exception`` reaches the caller unchanged.
 When another caller finishes the same preview first, the loser replays that
@@ -52,7 +52,8 @@ def test_stale_snapshot_is_rechecked_inside_reservation_before_claim(app, monkey
     with pytest.raises(DaemonRequestError, match="Agent deletion did not complete") as error:
         call(app, "agent.destroy", {"operationId": preview["operationId"]})
     assert error.value.code == "PREVIEW_STALE"
-    assert events == ["mark", "snapshot"]
+    assert events == ["snapshot"]
+    assert app.agents.list_destroy_plans() == ()
     assert not registry._records[preview["operationId"]].claimed
 
 

@@ -130,8 +130,8 @@ def test_destroy_still_refuses_a_home_it_cannot_read(make_app, monkeypatch) -> N
     assert app.agents.get("wk") is not None
 
 
-def test_destroy_still_refuses_a_home_that_is_not_absent(make_app) -> None:  # noqa: F811
-    """Tolerating a missing home must not tolerate a tampered one."""
+def test_destroy_leaves_a_home_that_is_a_symlink(make_app) -> None:  # noqa: F811
+    """The Agent can be deleted while the unowned directory remains."""
 
     app = make_app(SOURCE)
     _seed_worker(app)
@@ -143,8 +143,11 @@ def test_destroy_still_refuses_a_home_that_is_not_absent(make_app) -> None:  # n
     home.symlink_to(elsewhere)
 
     try:
-        with pytest.raises(DaemonRequestError):
-            destroy_agent(app, "wk")
-        assert app.agents.get("wk") is not None
+        result = destroy_agent(app, "wk")
+        assert result["destroyed"] is True
+        assert result["workspace"]["deleted"] is False
+        assert app.agents.get("wk") is None
+        assert home.is_symlink()
+        assert elsewhere.is_dir()
     finally:
         home.unlink()
