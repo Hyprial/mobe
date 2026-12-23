@@ -365,7 +365,7 @@ class AgentCopies:
                 rt.kick()
             if cid in rt._dirty or current != rt._cache.copies(cid).get(sid):
                 return local is None
-        rt._drop_old(found)
+        rt._drop_old(found, lambda: self.still_holder(cell.binding.value, cid, sid))
         return False
 
     def observe(
@@ -584,6 +584,9 @@ class AgentCopies:
         self.written.pop(key, None)
         try:
             found = rt._mirror.read(space, cell.kind, cell.cell_id, writer_of)
+        except DocumentDeferred as error:
+            self.defer_read(cell.cell_id, sid, str(error))
+            return False
         except Exception as error:
             self.unreadable.add(sid)
             return rt._write_failed(space, cell, type(error).__name__)
