@@ -21,15 +21,15 @@ _OPERATION = re.compile(r"[a-z][a-z0-9-]{0,31}/[a-z][a-z0-9-]{0,31}")
 
 class Signer:
     def __init__(self, store, *, trust=UserKey.unavailable_binding,
-                 enabled=False, purposes=None, clock=time.time):
+                 enabled=False, purposes=None, clock=time.time, limiter=None, lock=None):
         self.store = store
         self.trust = trust
         self.enabled = enabled
         self.purposes = MappingProxyType(dict(UserKey.PURPOSES if purposes is None else purposes))
         self.clock = clock
         self.audit = Audit(store)
-        self.limiter = RateLimiter()
-        self._lock = threading.RLock()
+        self.limiter = RateLimiter() if limiter is None else limiter
+        self._lock = threading.RLock() if lock is None else lock
 
     def refuse(self, operation: str, caller: Caller, code: str):
         self.audit.append({
