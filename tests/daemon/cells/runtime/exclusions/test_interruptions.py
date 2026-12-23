@@ -485,3 +485,101 @@ def test_orphan_blank_outside_organization_targets_is_untouched(pub, monkeypatch
     monkeypatch.setattr(rt._spaces, "write_spaces", lambda *args: ())
     rt.run_once()
     assert w.fs.read_text(w.space, w.path)[0] == "{}" and not w.cache.withdrawals()
+
+
+def _retiring(w, layout="current"):
+    """A retired cell not written yet, with its copy in a space excluded since."""
+    rt = w.open()
+    cell = w.seed(rt)
+    if layout == "old":
+        w.fs.remove(w.space, w.path)
+        write_as_older_release(w.fs, w.space, w.old, encode(cell), w.fs.author)
+    gone = rt.retire(CID)
+    w.policy.held = False
+    w.policy.excluded.add(w.space)
+    w.history.clear()
+    return rt, gone
+
+
+def _written_only_after_withdrawal(w, rt, path):
+    for _ in range(3):
+        rt.run_once()
+        if CID not in rt.dirty():
+            absent(w, path)
+    absent(w, path)
+    assert not rt.dirty() and not w.cache.withdrawals() and not w.cache.copies(CID)
+    assert [x[2] for x in w.history] == ["{}"]
+
+
+@pytest.mark.parametrize("layout", ["current", "old"])
+@pytest.mark.parametrize("registered", [False, True])
+def test_retired_cell_withdraws_its_excluded_copy_before_it_is_written(
+    pub, layout, registered
+):
+    w = pub
+    rt, gone = _retiring(w, layout)
+    w.policy.held = registered
+    _written_only_after_withdrawal(w, rt, w.old if layout == "old" else w.path)
+    assert rt.lookup(CID) == gone
+
+
+@pytest.mark.parametrize(
+    "stop",
+    ["start", *STEPS],
+)
+def test_retired_cell_finishes_its_excluded_withdrawal_after_restart(
+    pub, monkeypatch, stop
+):
+    w = pub
+    rt, gone = _retiring(w)
+    if stop != "start":
+        owner = w.fs if stop in ("write_text", "remove") else w.cache
+        real = getattr(owner, stop)
+
+        def crash(*args, **kwargs):
+            real(*args, **kwargs)
+            raise PowerLoss
+
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, stop, crash)
+            with pytest.raises(PowerLoss):
+                rt.run_once()
+    assert w.cache.load()[CID] == (gone, True)
+    rt.close()
+    rt = w.open()
+    _written_only_after_withdrawal(w, rt, w.path)
+    assert rt.lookup(CID) == gone
+
+
+@pytest.mark.parametrize("document", ["foreign", "unknown"])
+@pytest.mark.parametrize("restart", [False, True])
+def test_retired_cell_leaves_an_unverified_excluded_document_and_is_written(
+    pub, document, restart
+):
+    w = pub
+    rt, gone = _retiring(w)
+    if document == "foreign":
+        w.fs.invite(w.space, "user:other", "rw")
+        write_as_older_release(
+            w.fs,
+            w.space,
+            w.path,
+            encode(replace(gone, name="other")),
+            "user:other",
+            expect_version=w.fs.stat(w.space, w.path).version,
+        )
+    else:
+        w.fs.write_text(w.space, w.path, '{"schema":"mobe-cell/v2"}')
+    before = w.fs.read_text(w.space, w.path)[0], w.fs.stat(w.space, w.path).version
+    w.history.clear()
+    if restart:
+        rt.close()
+        rt = w.open()
+    for _ in range(2):
+        rt.run_once()
+    assert not rt.dirty() and rt.lookup(CID) == gone and not w.cache.withdrawals()
+    assert not w.history
+    assert before == (
+        w.fs.read_text(w.space, w.path)[0],
+        w.fs.stat(w.space, w.path).version,
+    )

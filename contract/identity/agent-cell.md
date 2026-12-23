@@ -81,15 +81,27 @@ to reconsider that Agent in that space.
 
 All devices of one owner share the document path, so the node may belong to
 another device once the Agent moves there. The membership read at the start
-of a pass does not authorize a withdrawal step. After it knows the version it
-will use, the device asks the registry again whether it still holds the
-Agent. It does so before it records a pending withdrawal, before the blank,
-before the removal, and before it drops the copy record or the pending
-withdrawal. A local retirement that is not yet written still counts as
-holding. If the Agent is no longer on this device, or the registry cannot be
-read, the device writes and removes nothing, records no new withdrawal, and
-keeps an existing pending withdrawal and copy record unchanged. It continues
-on a pass in which the registry confirms it again.
+of a pass does not authorize a full write, a repair or a withdrawal step.
+After it knows the version it will use, the device asks the registry again
+whether it still holds the Agent. A local retirement that is not yet written
+still counts as holding.
+
+For a full write the device asks immediately before the document write: an
+update and a conflict correction once the version they replace is known, a
+first write once the path is known to be empty. A first write also asks
+before it creates the writer's directory. Repair asks once for each cell,
+before it changes any document of that cell. A withdrawal asks before it
+records a pending withdrawal, before the blank, before the removal, before it
+drops the copy record, and once more after the last settings read, before it
+marks the cell for recreation or clears the pending withdrawal.
+
+If the Agent is no longer on this device, or the registry cannot be read,
+none of these steps writes, moves or removes a cell document. The device
+records no copy and no new withdrawal, keeps the cell dirty, and keeps an
+existing pending withdrawal and copy record unchanged. It continues on a pass
+in which the registry confirms it again. A device that lost the Agent and got
+it back within one pass is confirmed. The version condition of its full write
+or withdrawal step then protects what the other device wrote in between.
 
 A sole path writer's `{}` means withdrawn. Readers omit it without reporting
 a rejection or making the directory partial. It cannot establish retirement.
@@ -97,9 +109,17 @@ If the journal is missing, the holder records the blank and finishes its
 conditional removal before recreating an active copy on a later pass.
 Mixed authors and other malformed content remain subject to verification.
 Excluded spaces retain unverified documents untouched. An excluded space
-requires no full write, regardless of the document there. Only a pending
+requires no full write, regardless of the document there. A pending
 withdrawal or an unavailable space or Agent in that pass blocks completion
 for that space. The scan decides which verified copies to withdraw.
+
+A retired cell that is not written yet is the exception to the last rule. It
+holds the Agent only until it counts as written, and no later scan would
+withdraw for it. Before it counts as written in an excluded space, the device
+therefore reads the cell's documents there in both layouts and withdraws each
+verified copy. Until that withdrawal has finished the cell stays unwritten,
+also across a restart. A document that cannot be verified stays untouched
+and does not block completion.
 
 A pass may skip work based on its settings snapshot. Adoption, conflict
 correction, repair and old-layout removal require a fresh check outside the

@@ -82,7 +82,7 @@ def withdraw_document(
     if not blank:
         version = str(_blank(fs, space_id, node, version).version)
     record_blank(version)
-    if not blank and not confirm():
+    if not confirm():
         return False
     fs.remove(space_id, node, expect_version=version)
     return True

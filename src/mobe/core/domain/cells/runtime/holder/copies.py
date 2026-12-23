@@ -11,8 +11,16 @@ holder checks current content before removing a legacy document because a
 previous read-only pass may have adopted a newer legacy revision.
 The pass snapshot of membership never authorizes a write to a document. The
 Agent may move to another device of the owner during the pass. That device
-then owns the node at the shared path. One live check serves adoption and
-every step of a withdrawal, with or without a local cell.
+then owns the node at the shared path. One live check serves adoption,
+every full write, every repair and every step of a withdrawal, with or
+without a local cell. A full write asks it once the version it writes over is
+known, or once the path is known to be empty: before the writer's directory
+is made and again before the document. Unconfirmed, nothing is written, no
+copy is recorded and the cell stays dirty.
+A retired cell holds the Agent only until it is written, so nothing withdraws
+its copies afterwards. In an excluded space such a cell therefore reads its
+documents in flush and withdraws each verified one first. A document it
+cannot verify stays as it is and does not hold the cell back.
 """
 
 from __future__ import annotations
@@ -134,7 +142,7 @@ class AgentCopies:
         return False
 
     def still_holder(self, aid: str, cid: str, sid: str) -> bool:
-        """Confirm the holder live before a withdrawal step, even without a local cell."""
+        """Confirm the holder live before a document changes, even without a local cell."""
         with self.rt._lock:
             return self._live_membership(aid, self.rt._cells.get(cid), cid, sid, True)
 
@@ -178,7 +186,8 @@ class AgentCopies:
 
     def allow_repair(self, cell: Cell, sid: str) -> bool:
         """Only a changed document needs a live check after the shared listing."""
-        return self.publication.row(cell, sid, "unverified", live=True) is Row.B11
+        row = self.publication.row(cell, sid, "unverified", live=True)
+        return row is Row.B11 and self.still_holder(cell.binding.value, cell.cell_id, sid)
 
     def unchanged(self, cell: Cell, sid: str) -> bool:
         return self.publication.row(cell, sid, "present") in (Row.B2, Row.B7)
@@ -250,18 +259,30 @@ class AgentCopies:
         elif row in (Row.A1, Row.B1, Row.B10):
             self.deferred.add((cell.cell_id, sid))
 
-    def _excluded_ready(self, space: SpaceRef, cell: Cell) -> bool:
-        """Only a failed listing blocks flush. Scan decides what to withdraw."""
+    def _excluded_ready(
+        self, space: SpaceRef, cell: Cell, writer_of: WriterOf | None = None
+    ) -> bool:
+        """A failed listing blocks flush, and so does a retiring cell's verified copy."""
+        rt = self.rt
         cid, sid = cell.cell_id, space.space_id
+        found: tuple[ReadResult, ...] = ()
         try:
-            current = self.rt._mirror.stat(space, cell.kind, cid)
+            current = rt._mirror.stat(space, cell.kind, cid)
+            if writer_of is not None and cell.retired:
+                found = rt._mirror.documents(space, cid, writer_of)
         except Exception:
             self._stat_failed(cell, sid)
             return False
         self.written.pop((cid, sid), None)
-        if current is None and sid in self.rt._cache.copies(cid):
-            self.rt._cache.drop_copy(cid, sid)
-        return True
+        if current is None and sid in rt._cache.copies(cid):
+            rt._cache.drop_copy(cid, sid)
+        verified = [
+            copy for copy in found
+            if isinstance(copy, RemoteCopy) and copy.cell.authority == rt._authority
+        ]
+        for copy in verified:
+            self.publication.withdraw(space, copy)
+        return not verified
 
     def _read_only(self, found: RemoteCopy, local: Cell | None) -> bool:
         rt = self.rt
@@ -454,14 +475,21 @@ class AgentCopies:
         rt = self.rt
         key = (cell.cell_id, space.space_id)
 
+        def confirm() -> None:
+            if not self.still_holder(cell.binding.value, *key):
+                raise StorageError("publication-deferred")
+
         def before_write() -> None:
             row = self.publication.row(
                 cell, space.space_id, "present" if expect else "missing", live=True
             )
             if row not in (Row.B7, Row.B8):
                 raise StorageError("publication-deferred")
+            confirm()
 
-        node, version = rt._mirror.write(space, cell, expect, before_write=before_write)
+        node, version = rt._mirror.write(
+            space, cell, expect, before_write=before_write, before_directory=confirm
+        )
         row = self.publication.row(cell, space.space_id, "present", live=True)
         if row is Row.B4 and self.still_holder(cell.binding.value, *key):
             self.publication.withdraw(space, RemoteCopy(cell, space.space_id, node, version))
@@ -482,7 +510,7 @@ class AgentCopies:
             return False
         row = self.publication.row(cell, sid, "missing")
         if row is Row.B5:
-            return self._excluded_ready(space, cell)
+            return self._excluded_ready(space, cell, writer_of)
         if row is not Row.B8:
             return False
         expect = rt._cache.copies(cell.cell_id).get(sid)

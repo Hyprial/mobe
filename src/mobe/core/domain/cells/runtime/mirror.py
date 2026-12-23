@@ -32,6 +32,11 @@ Decision notes (phase A, S3):
   check. Each cell is visited once per space in that phase. The missing check
   starts fresh after flush. Stale writes always reread live storage; create_only
   and expect_version remain the final guards against races.
+- A write takes two checks from its caller and runs both once it knows the
+  version it writes over or that the path is empty: ``before_directory`` ahead
+  of creating the writer's directory, ``before_write`` ahead of the document.
+- ``documents`` reads one Agent cell in both layouts without the skips of a
+  scan, for the one caller that must know every copy before it stops looking.
 """
 
 from __future__ import annotations
@@ -216,6 +221,7 @@ class CellMirror:
     def write(
         self, space: SpaceRef, cell: Cell, expect: tuple[str, str] | None,
         *, before_write: Callable[[], None] | None = None,
+        before_directory: Callable[[], None] | None = None,
     ) -> tuple[str, str]:
         """Write *cell* to *space* over the *expect* (node, version); returns the new pair."""
 
@@ -236,6 +242,8 @@ class CellMirror:
         batch = cell.kind == "agent" and self._agent_rows is not None
         directory = self._create_dirs.get(space.space_id) if batch else None
         if directory is None:
+            if before_directory is not None:
+                before_directory()
             directory = make_writer_directory(
                 self._fs, space.space_id, cell.kind, space.owner, self._writer(space)
             )
@@ -247,6 +255,27 @@ class CellMirror:
             space.space_id, f"{directory}/{cell_filename(cell.cell_id)}", content, create_only=True
         )
         return node.node_id, str(node.version)
+
+    def documents(
+        self, space: SpaceRef, cell_id: str, writer_of: WriterOf
+    ) -> tuple[ReadResult, ...]:
+        """Every document of one Agent cell, in the writer's directory and the old layout."""
+
+        sid = space.space_id
+        found: list[ReadResult] = []
+        for old, directories in (
+            (False, self._directories(space, "agent")),
+            (True, kind_directories(self._fs, sid, "agent", space.owner)),
+        ):
+            for row in cell_documents(self._fs, sid, directories).get(cell_id, ()):
+                if row.kind != "doc":
+                    continue
+                copy = self._read_node(
+                    space, "agent", str(row.node_id), cell_id, writer_of, old=old
+                )
+                if copy is not None:
+                    found.append(replace(copy, old_layout=old))
+        return tuple(found)
 
     def stat(self, space: SpaceRef, kind: str, cell_id: str) -> tuple[str, str] | None:
         """Check current-layout metadata by node id without reading document bodies."""

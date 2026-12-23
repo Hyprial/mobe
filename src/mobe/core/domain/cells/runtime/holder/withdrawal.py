@@ -6,7 +6,8 @@ is the subject of recovery. A newer version requires fresh verification.
 A version read during the pass proves nothing about who holds the Agent now.
 Each journal change, blank and removal follows a live holder check made after
 the version is known. Without that confirmation the pass leaves the node, the
-journal and the copy record as they are.
+journal and the copy record as they are. The last policy read is storage I/O
+as well, so the check is repeated after it and before the journal row goes.
 """
 
 from __future__ import annotations
@@ -238,7 +239,7 @@ class Publication:
                 self.rt.kick()
                 return
             result = self._row(True, aid, cid, sid, "finished", False, live=True)
-            if result not in (Row.B5, Row.B6):
+            if result not in (Row.B5, Row.B6) or not held():
                 return
             cell = self.rt.lookup(cid)
             if cell is not None and result is Row.B6:
