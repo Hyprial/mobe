@@ -32,7 +32,7 @@ def setup(tmp_path):
         desired_state=store, _cell_runtime=cells,
         agents=SimpleNamespace(get=lambda _name: agent),
     )
-    app._ipc_agent_model_action = lambda action, params: operate_model_binding(app, action, params)
+    app.dispatch_model_action = lambda action, params: operate_model_binding(app, action, params)
     config = Configuration("connection", "hy4-flash", "pi", "headless", "a" * 64, "ref", 1)
     authorized = []
 

@@ -132,7 +132,7 @@ class _WiringServicesMixin:
             membership_migration=membership_migration,
         )
 
-    def _ipc_agent_model_action(self, action: str, params: Any) -> Any:
+    def dispatch_model_action(self, action: str, params: Mapping[str, Any]) -> Any:
         from mobe.core.app.application.model_binding.configure.service import handle as operate
 
         return operate(self, action, params)

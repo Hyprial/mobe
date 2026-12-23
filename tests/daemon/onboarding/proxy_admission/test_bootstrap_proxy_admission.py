@@ -281,6 +281,12 @@ def test_proxy_methods_require_admission_in_both_phases() -> None:
         "userKey.renew",
         "user.profile.get",
         "user.profile.set",
+        "agent.model.configure",
+        "agent.model.status",
+        "agent.model.cancel",
+        "notifications.list",
+        "notifications.seen",
+        "notifications.status",
     ],
 )
 def test_ownerless_wire_refuses_registered_serving_methods(tmp_path, monkeypatch, method):

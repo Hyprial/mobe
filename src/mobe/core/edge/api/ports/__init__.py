@@ -13,6 +13,8 @@ from .daemon import (
 from .messaging.conversations import ConversationsPort
 from .messaging.feed import FeedPort
 from .messaging.message import MessagePort
+from .messaging.notifications import NotificationsPort
+from .model import ModelConfigurationPort
 from .node.adapter import AdapterPort, AdapterRemoval
 from .node.agent import AgentDirectory, AgentPort
 from .node.identity import IdentityPort
@@ -47,7 +49,9 @@ __all__ = [
     "MaintenancePort",
     "MessagePort",
     "MobilePort",
+    "ModelConfigurationPort",
     "NetworkPort",
+    "NotificationsPort",
     "OrgPort",
     "OrgRequestService",
     "PacControlPort",

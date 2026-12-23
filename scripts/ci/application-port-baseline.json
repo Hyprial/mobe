@@ -1,8 +1,6 @@
 {
   "schema": 1,
   "entries": [
-    {"path":"src/mobe/core/edge/api/request_catalog/model/__init__.py","name":"_ipc_agent_model_action","kind":"attribute","count":1},
-    {"path":"src/mobe/core/edge/api/request_catalog/notifications/__init__.py","name":"_ipc_notifications","kind":"attribute","count":1},
     {"path":"src/mobe/core/edge/api/request_catalog/onboarding/handlers.py","name":"_log","kind":"string","count":1},
     {"path":"src/mobe/core/edge/api/request_catalog/onboarding/handlers.py","name":"onboarding_context","kind":"string","count":1},
     {"path":"src/mobe/core/edge/api/request_catalog/registry.py","name":"_log","kind":"string","count":1},

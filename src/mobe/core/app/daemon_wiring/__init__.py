@@ -117,8 +117,9 @@ if TYPE_CHECKING:
     from mobe.core.edge.api.interface import (
         AdapterPort, AgentPort, ConversationsPort, DaemonPort, DaemonProxyPort,
         DaemonServiceReadinessPort, FeedPort,
-        IdentityPort, MaintenancePort, MessagePort, MobilePort, NetworkPort, OrgPort,
-        PacControlPort, RoutinePort, ServiceConnectPort, UserAccountPort, WorkflowPort,
+        IdentityPort, MaintenancePort, MessagePort, MobilePort, ModelConfigurationPort, NetworkPort,
+        NotificationsPort, OrgPort, PacControlPort, RoutinePort, ServiceConnectPort, UserAccountPort,
+        WorkflowPort,
     )
 
     _check_adapter_port: AdapterPort = cast("DaemonApplication", None)
@@ -133,7 +134,9 @@ if TYPE_CHECKING:
     _check_maintenance_port: MaintenancePort = cast("DaemonApplication", None)
     _check_message_port: MessagePort = cast("DaemonApplication", None)
     _check_mobile_port: MobilePort = cast("DaemonApplication", None)
+    _check_model_configuration_port: ModelConfigurationPort = cast("DaemonApplication", None)
     _check_network_port: NetworkPort = cast("DaemonApplication", None)
+    _check_notifications_port: NotificationsPort = cast("DaemonApplication", None)
     _check_org_port: OrgPort = cast("DaemonApplication", None)
     _check_pac_control_port: PacControlPort = cast("DaemonApplication", None)
     _check_routine_port: RoutinePort = cast("DaemonApplication", None)
