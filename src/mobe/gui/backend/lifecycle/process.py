@@ -28,7 +28,8 @@ import sys
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -146,6 +147,7 @@ def _read_captured(
     mock_capture: bool,
     redactions: set[str],
 ) -> None:
+    """Own the output pipe and log until the last line has been captured."""
     try:
         for line in iter(stream.readline, ""):
             if mock_capture:
@@ -161,10 +163,9 @@ def _read_captured(
     except (OSError, ValueError):
         pass
     finally:
-        try:
-            log.close()
-        except OSError:
-            pass
+        for handle in (stream, log):
+            with suppress(OSError, ValueError):
+                handle.close()
         lines.put(_EOF)
 
 
@@ -217,6 +218,65 @@ def attach_failure_context(
     error.data = {**error.data, **context}
 
 
+def _readiness_lines(
+    lines: queue.Queue[Any],
+    process: Any,
+    *,
+    sleep: Callable[[float], None],
+    monotonic: Callable[[], float],
+    timeout: float,
+    exit_message: str,
+    eof_message: str,
+    timeout_message: str,
+    on_slow: Callable[[], None] | None = None,
+) -> Iterator[Any]:
+    """Read through pipe EOF after exit, allowing at most one poll interval.
+
+    The reader may still be publishing a line written before the child exited.
+    A descendant can hold the pipe open, so the drain has its own deadline
+    within the startup budget, even while output continues to arrive. While
+    the child is live, keep the existing readiness check before testing for a
+    timeout on an empty queue.
+    """
+    started = monotonic()
+    deadline = started + timeout
+    notice_at = started + BACKEND_SLOW_NOTICE_SECONDS
+    exit_code = None
+    while True:
+        read_timeout = READY_POLL_INTERVAL_SECONDS
+        if exit_code is None:
+            exit_code = process.poll()
+            if exit_code is not None:
+                now = monotonic()
+                deadline = min(deadline, now + read_timeout)
+                read_timeout = deadline - now
+        else:
+            read_timeout = deadline - monotonic()
+        if read_timeout <= 0:
+            break
+        try:
+            item = lines.get(timeout=read_timeout)
+        except queue.Empty:
+            if exit_code is not None:
+                break
+            now = monotonic()
+            if now >= deadline:
+                break
+            if on_slow is not None and now >= notice_at:
+                on_slow()
+                on_slow = None
+            sleep(READY_POLL_INTERVAL_SECONDS)
+            continue
+        if item is _EOF:
+            if exit_code is not None:
+                break
+            raise GuiError("GUI_START_FAILED", eof_message)
+        yield item
+    if exit_code is not None:
+        raise GuiError("GUI_START_FAILED", exit_message, {"exit_code": int(exit_code or 0)})
+    raise GuiError("GUI_READY_TIMEOUT", timeout_message)
+
+
 def _wait_for_mock(
     plan: GuiLaunchPlan,
     backend: GuiChild,
@@ -229,31 +289,20 @@ def _wait_for_mock(
         raise GuiError(
             "GUI_BACKEND_CONTRACT", "the Contract Mock has no captured readiness stream"
         )
+    output = _readiness_lines(
+        lines,
+        backend.process,
+        sleep=sleep,
+        monotonic=monotonic,
+        timeout=BACKEND_READY_TIMEOUT_SECONDS,
+        exit_message="the Contract Mock exited before publishing its private endpoint",
+        eof_message="the Contract Mock closed its private output early",
+        timeout_message="the Contract Mock did not become ready",
+    )
     endpoint: str | None = None
     token: str | None = None
-    deadline = monotonic() + BACKEND_READY_TIMEOUT_SECONDS
     while endpoint is None or token is None:
-        code = backend.process.poll()
-        if code is not None:
-            raise GuiError(
-                "GUI_START_FAILED",
-                "the Contract Mock exited before publishing its private endpoint",
-                {"exit_code": int(code or 0)},
-            )
-        try:
-            item = lines.get(timeout=READY_POLL_INTERVAL_SECONDS)
-        except queue.Empty:
-            if monotonic() >= deadline:
-                raise GuiError(
-                    "GUI_READY_TIMEOUT", "the Contract Mock did not become ready"
-                ) from None
-            sleep(READY_POLL_INTERVAL_SECONDS)
-            continue
-        if item is _EOF:
-            raise GuiError(
-                "GUI_START_FAILED", "the Contract Mock closed its private output early"
-            )
-        kind, value = item
+        kind, value = next(output)
         if kind == "endpoint" and isinstance(value, str):
             match = _source.MOCK_ENDPOINT_RE.fullmatch(value.strip())
             if match is not None:
@@ -278,34 +327,19 @@ def _wait_for_host_ready(
         raise GuiError(
             "GUI_BACKEND_CONTRACT", f"the {label} has no captured readiness stream"
         )
-    started = monotonic()
-    deadline = started + timeout
-    notice_at = started + BACKEND_SLOW_NOTICE_SECONDS
+    output = _readiness_lines(
+        lines,
+        child.process,
+        sleep=sleep,
+        monotonic=monotonic,
+        timeout=timeout,
+        exit_message=f"the {label} exited before its readiness line",
+        eof_message=f"the {label} closed its readiness stream early",
+        timeout_message=f"the {label} did not become ready",
+        on_slow=on_slow,
+    )
     while True:
-        code = child.process.poll()
-        if code is not None:
-            raise GuiError(
-                "GUI_START_FAILED",
-                f"the {label} exited before its readiness line",
-                {"exit_code": int(code or 0)},
-            )
-        try:
-            line = lines.get(timeout=READY_POLL_INTERVAL_SECONDS)
-        except queue.Empty:
-            now = monotonic()
-            if now >= deadline:
-                raise GuiError(
-                    "GUI_READY_TIMEOUT", f"the {label} did not become ready"
-                ) from None
-            if on_slow is not None and now >= notice_at:
-                on_slow()
-                on_slow = None
-            sleep(READY_POLL_INTERVAL_SECONDS)
-            continue
-        if line is _EOF:
-            raise GuiError(
-                "GUI_START_FAILED", f"the {label} closed its readiness stream early"
-            )
+        line = next(output)
         if isinstance(line, str) and line.startswith(_source.HOST_READY_PREFIX):
             return parse(line.strip())
 
