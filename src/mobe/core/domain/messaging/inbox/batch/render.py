@@ -12,6 +12,10 @@ values (the group id) are interpolated; direct items render as before.
 Slice GH: the line names the harness tool that reads the group's earlier
 messages (``harness_read`` with the group id as ``conversationId``) and the
 request behind it, for an agent that has only the CLI.
+
+Every renderer returns through ``_rendered``: the text of all batch fields is
+handled the same way, by the rule message bodies use (``readable_text``).
+Stored messages and ids keep their values.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from mobe.core.domain.messaging.inbox.batch.contract import (
     BatchItem,
     BatchSnapshot,
 )
+from mobe.core.domain.messaging.inbox.contracts.summary import readable_text
 
 __all__ = [
     "BEGIN_MARKER",
@@ -68,6 +73,12 @@ def _escape(value: str) -> str:
     return _DELIMITER.sub(
         lambda match: match.group(0).replace("-", "\u2011"), escaped
     )
+
+
+def _rendered(lines: list[str]) -> str:
+    """The finished text of a rendering; every renderer returns through here."""
+
+    return readable_text("\n".join(lines))
 
 
 def _created_at(created_at_ms: int) -> str:
@@ -159,7 +170,7 @@ def render_full(snapshot: BatchSnapshot) -> str:
         "separately with harness_reply or harness_ack; an accepted injection "
         "is not a reply, an ack or a workflow completion."
     )
-    return "\n".join(lines)
+    return _rendered(lines)
 
 
 def render_inline(snapshot: BatchSnapshot) -> str:
@@ -197,7 +208,7 @@ def render_spill(
         "separately with harness_reply or harness_ack; an accepted injection "
         "is not a reply, an ack or a workflow completion."
     )
-    return "\n".join(lines)
+    return _rendered(lines)
 
 
 def render_scalar_notice(
@@ -220,7 +231,7 @@ def render_scalar_notice(
         "[Harness Network notice end] Acknowledge this notice with harness_ack "
         "for its message id; a notice needs no reply.",
     ]
-    return "\n".join(lines)
+    return _rendered(lines)
 
 
 def render_scalar_summary(
@@ -248,7 +259,7 @@ def render_scalar_summary(
         f'harness_reply("{message_id}", …); if no reply is needed, '
         f'harness_ack("{message_id}").',
     ]
-    return "\n".join(lines)
+    return _rendered(lines)
 
 
 def spill_inline_limit(text: str, budget: InlineBudget) -> bool:

@@ -16,10 +16,10 @@ from mobe.kernel import check_summary, summary_from_text
 
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 
-__all__ = ["body_bytes", "body_text", "check_summary", "summary_from_text"]
+__all__ = ["body_bytes", "body_text", "check_summary", "readable_text", "summary_from_text"]
 
 
-def _readable(text: str) -> str:
+def readable_text(text: str) -> str:
     """Text that can always be written as UTF-8."""
 
     try:
@@ -41,7 +41,7 @@ def body_text(message: InboxMessage) -> str:
     if isinstance(body, dict):
         text = body.get("message")
         if isinstance(text, str):
-            return _readable(text)
+            return readable_text(text)
     return message.payload.decode("utf-8", errors="replace")
 
 
