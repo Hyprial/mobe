@@ -39,6 +39,7 @@ def _app(tmp_path: Path) -> Any:
     fs.create_space(org_space_name("group-acme"))
     logged: list[str] = []
     return SimpleNamespace(
+        agents=SimpleNamespace(list=lambda: (SimpleNamespace(agent_id=AGENT_ID),)),
         state_dir=tmp_path / "state",
         mobe_home=tmp_path / "home",
         owner="alice",

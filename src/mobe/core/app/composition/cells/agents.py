@@ -33,9 +33,9 @@ Decision notes (phase A final integration, acceptance open issue for S3):
   a stale record snapshot, or edited by hand, is put back to the record.
   The record is the authority for an external agent cell's membership.
 - Outcomes: ``recorded``; ``skipped`` (owner is not the runtime author,
-  phase A rule); ``refused`` (a ``CellError`` other than stale-revision, for
+  phase A rule); ``refused`` (a permanent ``CellError``, for
   example a retired cell: not retried until the record changes);
-  ``deferred`` (stale-revision or any other exception: retried).  A deferred
+  ``deferred`` (stale revision, unreadable registry or unexpected failure).  A deferred
   outcome schedules a retry timer (``RETRY_BASE_S`` doubling to
   ``RETRY_MAX_S``), so healing never waits for a daemon restart or for an
   unrelated trigger; ``detach`` cancels it.
@@ -480,7 +480,7 @@ class AgentCellRegistrar:
             cells = tuple(self._seed_policy(cell, agent, harness) for cell in cells)
         except CellError as error:
             self.failed(agent, error)
-            if error.code == "stale-revision":
+            if error.code in {"stale-revision", "registry-unavailable"}:
                 self._defer(agent)
                 return DEFERRED, ()
             self._settle(agent, _Settled(agent.actor, key, REFUSED, found))

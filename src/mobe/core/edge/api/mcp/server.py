@@ -1,6 +1,11 @@
 # Decision record (OrgFS package D4b, 2026-11-25, design §1.1 / §1.2):
 # ``orgfs_remove`` takes ``permanent`` (default false, a soft removal) and
 # always forwards it; ``orgfs_restore`` takes no ``version``.
+# Tool registration wraps every MCP tool in one place to convert expected
+# daemon/IPC errors (DaemonRequestRejected, ipc_errors.DaemonRequestError,
+# DaemonDisconnected) into ToolError so mcp >= 2.1 preserves wire error codes
+# while unexpected bugs stay behind the SDK's generic tool-error text and
+# cancellation/BaseException propagate untouched.
 """Official MCP Python SDK facade for Harness daemon operations.
 
 Decision (2026-11-19, slice GH): an agent reads a conversation's history,
@@ -16,9 +21,11 @@ conversation id.  That branch never goes through the channel adapter, whose
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import sys
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp.server import MCPServer
@@ -29,7 +36,7 @@ from pydantic import Field
 from mobe import __version__
 from mobe.kernel import IPC_MESSAGE_READ_BODY, ipc_errors
 
-from mobe.core.edge.api.mcp.api  import DaemonRequestRejected
+from mobe.core.edge.api.mcp.api  import DaemonDisconnected, DaemonRequestRejected
 from mobe.core.edge.api.mcp.proxy  import StatelessDaemonProxy
 
 if TYPE_CHECKING:
@@ -37,6 +44,11 @@ if TYPE_CHECKING:
 
 NonEmpty = Annotated[str, Field(min_length=1)]
 ExpansionText = Annotated[str, Field(min_length=1, max_length=65_536)]
+_EXPECTED_TOOL_ERRORS = (
+    DaemonRequestRejected,
+    ipc_errors.DaemonRequestError,
+    DaemonDisconnected,
+)
 
 
 def _bounded_expansion(value: str) -> str:
@@ -160,7 +172,28 @@ def create_mcp_server(
                 )
             ) from exc
 
-    @server.tool(
+    def tool(
+        *tool_args: Any, **tool_kwargs: Any
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Register one tool and convert expected daemon/IPC errors to ToolError."""
+
+        register = server.tool(*tool_args, **tool_kwargs)
+
+        def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            @functools.wraps(fn)
+            async def wrapped(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    return await fn(*args, **kwargs)
+                except ToolError:
+                    raise
+                except _EXPECTED_TOOL_ERRORS as exc:
+                    raise ToolError(str(exc)) from exc
+
+            return register(wrapped)
+
+        return decorator
+
+    @tool(
         description=(
             "Send one independent durable asynchronous Harness Network message "
             "to one or more explicit agent or user:<owner> targets. "
@@ -189,7 +222,7 @@ def create_mcp_server(
         params: dict[str, Any] = {"to": targets, "summary": summary, "message": message}
         return await invoke(ctx, "message.send", params, mutation=True)
 
-    @server.tool(
+    @tool(
         description=(
             "Reply to one pending Harness request and acknowledge it only after "
             "the daemon durably accepts the reply. ``summary`` is required and "
@@ -234,7 +267,7 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(
+    @tool(
         description=(
             "Read one message body by ID. A consuming action: the daemon "
             "records it as fetched, but the message stays pending until "
@@ -251,7 +284,7 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(
+    @tool(
         description=(
             "Read the daemon-owned durable inbox as one coalesced batch "
             "(inbox-batch-v1): every pending item with its full body, or the "
@@ -289,7 +322,7 @@ def create_mcp_server(
             return await channel_adapter.harness_read()
         return await invoke(ctx, "message.pending.batch", {}, mutation=False)
 
-    @server.tool(
+    @tool(
         description=(
             "List non-authoritative progress events for this actor. Events are "
             "self-contained, may have sequence gaps, are read non-destructively, "
@@ -308,7 +341,7 @@ def create_mcp_server(
             params["sinceSeq"] = sinceSeq
         return await invoke(ctx, "progress.list", params, mutation=False)
 
-    @server.tool(
+    @tool(
         description=(
             "Acknowledge one pending Harness message without replying. Use for "
             "terminal replies or events that require no response."
@@ -320,14 +353,14 @@ def create_mcp_server(
             return await channel_adapter.harness_ack(messageId)
         return await invoke(ctx, "message.ack", {"messageId": messageId}, mutation=True)
 
-    @server.tool(description="Inspect the authenticated Harness actor identity.")
+    @tool(description="Inspect the authenticated Harness actor identity.")
     async def harness_whoami(ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "identity.whoami", {}, mutation=False)
 
-    @server.tool(description="List live Harness targets visible to this actor.")
+    @tool(description="List live Harness targets visible to this actor.")
     async def harness_targets(ctx: Context, kind: str | None = None) -> dict[str, Any]:
         if kind not in {None, "agent", "user"}:
-            raise ValueError("harness_targets kind must be agent or user")
+            raise ToolError("harness_targets kind must be agent or user")
         # The daemon registers this as "targets" (see cli.py); "targets.list"
         # is METHOD_NOT_FOUND.
         return await invoke(
@@ -337,27 +370,27 @@ def create_mcp_server(
             mutation=False,
         )
 
-    @server.tool(description="List orgfs spaces joined on this node.")
+    @tool(description="List orgfs spaces joined on this node.")
     async def orgfs_spaces(ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.spaces", {}, mutation=False)
 
-    @server.tool(description="Create an orgfs shared folder.")
+    @tool(description="Create an orgfs shared folder.")
     async def orgfs_create(name: NonEmpty, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.create", {"name": name}, mutation=True)
 
-    @server.tool(description="Resolve an orgfs path, including ambiguous same-name nodes; path may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Resolve an orgfs path, including ambiguous same-name nodes; path may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_resolve(spaceId: NonEmpty, path: str, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.resolve", {"spaceId": spaceId, "path": path}, mutation=False)
 
-    @server.tool(description="List an orgfs directory; path may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="List an orgfs directory; path may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_ls(spaceId: NonEmpty, path: str, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.ls", {"spaceId": spaceId, "path": path}, mutation=False)
 
-    @server.tool(description="Stat an orgfs node; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Stat an orgfs node; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_stat(spaceId: NonEmpty, node: NonEmpty, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.stat", {"spaceId": spaceId, "node": node}, mutation=False)
 
-    @server.tool(description="Read an orgfs text or small binary node; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Read an orgfs text or small binary node; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_read(
         spaceId: NonEmpty,
         node: NonEmpty,
@@ -371,7 +404,7 @@ def create_mcp_server(
             mutation=False,
         )
 
-    @server.tool(
+    @tool(
         description=(
             "Export an orgfs node to a local file. The destination must be an "
             "absolute path inside your workspace or session working directory; "
@@ -403,7 +436,7 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(
+    @tool(
         description=(
             "Import a local file into orgfs. The source must be an absolute "
             "path inside your workspace or session working directory."
@@ -424,7 +457,7 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(description="Write orgfs text with optional merge and strict versions; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Write orgfs text with optional merge and strict versions; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_write(
         spaceId: NonEmpty,
         node: NonEmpty,
@@ -440,11 +473,11 @@ def create_mcp_server(
             params["expectVersion"] = expectVersion
         return await invoke(ctx, "orgfs.write", params, mutation=True)
 
-    @server.tool(description="Create an orgfs directory.")
+    @tool(description="Create an orgfs directory.")
     async def orgfs_mkdir(spaceId: NonEmpty, path: NonEmpty, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.mkdir", {"spaceId": spaceId, "path": path}, mutation=True)
 
-    @server.tool(description="Move or rename one orgfs node; sourcePath/destinationPath may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Move or rename one orgfs node; sourcePath/destinationPath may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_move(
         spaceId: NonEmpty, sourcePath: NonEmpty, destinationPath: NonEmpty, ctx: Context
     ) -> dict[str, Any]:
@@ -455,7 +488,7 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(description="Remove an orgfs node into the trash, or delete it for good with permanent=true; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Remove an orgfs node into the trash, or delete it for good with permanent=true; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_remove(
         spaceId: NonEmpty, node: NonEmpty, ctx: Context, permanent: bool = False
     ) -> dict[str, Any]:
@@ -466,11 +499,11 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(description="List soft-deleted orgfs nodes.")
+    @tool(description="List soft-deleted orgfs nodes.")
     async def orgfs_trash(spaceId: NonEmpty, ctx: Context, limit: int = 100) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.trash", {"spaceId": spaceId, "limit": limit}, mutation=False)
 
-    @server.tool(description="Restore a removed orgfs node from the trash as a new attributed operation; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
+    @tool(description="Restore a removed orgfs node from the trash as a new attributed operation; node may be id:<nodeId> or a full orgfs:<owner>:<spaceId>:<nodeId> URI (must match spaceId).")
     async def orgfs_restore(
         spaceId: NonEmpty,
         node: NonEmpty,
@@ -484,7 +517,7 @@ def create_mcp_server(
             mutation=True,
         )
 
-    @server.tool(description="Poll orgfs changes since a version.")
+    @tool(description="Poll orgfs changes since a version.")
     async def orgfs_watch(
         spaceId: NonEmpty, ctx: Context, glob: str = "*", sinceVersion: str | None = None
     ) -> dict[str, Any]:
@@ -493,11 +526,11 @@ def create_mcp_server(
             params["sinceVersion"] = sinceVersion
         return await invoke(ctx, "orgfs.watch", params, mutation=False)
 
-    @server.tool(description="Show orgfs sync state, online holders, pending content and rejected updates.")
+    @tool(description="Show orgfs sync state, online holders, pending content and rejected updates.")
     async def orgfs_status(spaceId: NonEmpty, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.status", {"spaceId": spaceId}, mutation=False)
 
-    @server.tool(description="Invite a user into an orgfs space; inbox notification is a separate send.")
+    @tool(description="Invite a user into an orgfs space; inbox notification is a separate send.")
     async def orgfs_invite(
         spaceId: NonEmpty, user: NonEmpty, ctx: Context, mode: str = "rw"
     ) -> dict[str, Any]:
@@ -505,7 +538,7 @@ def create_mcp_server(
             ctx, "orgfs.invite", {"spaceId": spaceId, "user": user, "mode": mode}, mutation=True
         )
 
-    @server.tool(description="Remove an orgfs member from future writes.")
+    @tool(description="Remove an orgfs member from future writes.")
     async def orgfs_remove_member(
         spaceId: NonEmpty, user: NonEmpty, ctx: Context
     ) -> dict[str, Any]:
@@ -513,16 +546,16 @@ def create_mcp_server(
             ctx, "orgfs.remove_member", {"spaceId": spaceId, "user": user}, mutation=True
         )
 
-    @server.tool(description="List current orgfs members.")
+    @tool(description="List current orgfs members.")
     async def orgfs_members(spaceId: NonEmpty, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.members", {"spaceId": spaceId}, mutation=False)
 
-    @server.tool(description="Join an invited orgfs space by cloning from an online holder.")
+    @tool(description="Join an invited orgfs space by cloning from an online holder.")
     async def orgfs_join(spaceId: NonEmpty, ctx: Context) -> dict[str, Any]:
         return await invoke(ctx, "orgfs.join", {"spaceId": spaceId}, mutation=True)
 
     if workflow_tools:
-        @server.tool(
+        @tool(
             description=(
                 "Execute one manager-approved group admission for the exact fetched, "
                 "pending application addressed to this worker. Use its messageId and "
@@ -543,7 +576,7 @@ def create_mcp_server(
             )
             return {"entryId": result["entryId"], "conversationId": conversationId}
 
-        @server.tool(
+        @tool(
             description=(
                 "Preview a PAC child expansion for one existing graph placeholder. "
                 "The daemon validates the expansion against the authenticated "
@@ -567,7 +600,7 @@ def create_mcp_server(
                 mutation=False,
             )
 
-        @server.tool(
+        @tool(
             description=(
                 "Complete your own PAC workflow node against its exact current "
                 "request (the Graph, node and request-id from the dispatch "
@@ -603,7 +636,7 @@ def create_mcp_server(
                 mutation=True,
             )
 
-        @server.tool(
+        @tool(
             description=(
                 "Report explicit failure of your own PAC workflow node against "
                 "its exact current request; the graph's declared failure "

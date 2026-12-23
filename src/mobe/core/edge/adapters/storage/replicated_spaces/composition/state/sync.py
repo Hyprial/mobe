@@ -425,6 +425,7 @@ class StateLifecycle:
             self.logger,
             announcement_source=self._announcement_spaces if node_level else None,
             holder_discovery=self._holder_discovery(space_id),
+            retry_blob_reclaims=self._retry_blob_reclaims,
             asks_by_itself=node_level,
             stop=None if node_level else self._closed_event.is_set,
         )
@@ -512,6 +513,7 @@ class StateLifecycle:
     def _maintain_spaces(self, now: float) -> None:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
 
+        self._retry_blob_reclaims()
         self._start_missing_syncs()
         with self._resource_lock:
             syncs = tuple(self._meshes.items())
