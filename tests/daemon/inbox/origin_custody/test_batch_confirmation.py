@@ -1,13 +1,18 @@
 """Batch confirmation and origin claims follow the prepared response."""
 
+import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from mobe.core.domain.messaging.inbox import InboxService
 from mobe.core.domain.messaging.inbox.actor.errors import InboxAuthorityUnavailable
+from mobe.core.domain.messaging.inbox.batch import contract as batch_contract
+from mobe.core.domain.messaging.inbox.batch import render as batch_render
 from mobe.core.domain.messaging.inbox.batch import service as batch
 from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
+from mobe.core.runtime.ports import StorageError, published_message_origin
 from .support import make_message
 from .test_origin_claims_core import _new_facade
 
@@ -81,7 +86,8 @@ def test_claims_follow_prepared_batch(inbox, tmp_path, monkeypatch, claimant, st
     assert inbox.read_origin_claims()["next"].owner_kind == claimant.owner_kind
 
 
-def test_confirmation_uses_live_members_of_prepared_batch(inbox, monkeypatch):
+@pytest.mark.parametrize("minimal", [False, True], ids=["full", "minimal"])
+def test_confirmation_uses_live_members_of_prepared_batch(inbox, monkeypatch, caplog, minimal):
     now = 100
     monkeypatch.setattr(InboxService, "_now_ms", staticmethod(lambda: now))
     for message in (
@@ -92,10 +98,16 @@ def test_confirmation_uses_live_members_of_prepared_batch(inbox, monkeypatch):
     ):
         assert inbox.receive(message).accepted
     render = batch.render_full
+    header = batch_render._item_header
     intervened = False
     headless = OriginClaimant.headless(ACTOR)
 
-    def change_members(snapshot):
+    def display(item, index, total):
+        if item.message_id == "kept":
+            raise RuntimeError("display test")
+        return header(item, index, total)
+
+    def change_members(snapshot, **kwargs):
         nonlocal intervened, now
         if not intervened:
             intervened = True
@@ -113,14 +125,32 @@ def test_confirmation_uses_live_members_of_prepared_batch(inbox, monkeypatch):
             assert inbox.receive(
                 make_message("later", ACTOR, created_at_ms=111)
             ).accepted
-        return render(snapshot)
+        return render(snapshot, **kwargs)
 
     monkeypatch.setattr(batch, "render_full", change_members)
+    if minimal:
+        monkeypatch.setattr(batch_render, "_item_header", display)
     view = batch.capture_batch(
         inbox, ACTOR, keys=(ACTOR,), origin_claim=OriginClaimant.principal()
     )
 
     assert view.message_ids == ("kept",)
+    assert ("Content cannot be displayed." in view.text) is minimal
+    assert sum(record.name == batch_render.__name__ for record in caplog.records) == int(minimal)
+    if minimal:
+        replay = batch.capture_batch(
+            inbox, ACTOR, keys=(ACTOR,), cursor_token=view.cursor,
+            origin_claim=OriginClaimant.principal(),
+        )
+        assert replay.cursor == view.cursor
+        assert replay.text == view.text
+        monkeypatch.setattr(batch_render, "_item_header", header)
+        replay = batch.capture_batch(
+            inbox, ACTOR, keys=(ACTOR,), cursor_token=view.cursor,
+            origin_claim=OriginClaimant.principal(),
+        )
+        assert replay.cursor == view.cursor
+        assert "Content cannot be displayed." not in replay.text
     assert inbox.has_fetched("kept")
     assert not inbox.has_fetched("due")
     assert not inbox.has_fetched("claimed")
@@ -178,3 +208,74 @@ def test_batch_can_be_prepared_after_storage_reopens(tmp_path, monkeypatch):
     finally:
         reopened.close()
         host.shutdown()
+
+
+def test_display_keeps_the_batch_cursor(inbox, tmp_path, monkeypatch):
+    names = tuple(f"message-{index:05d}" for index in range(64))
+    for name in names:
+        assert inbox.receive(make_message(name, ACTOR)).accepted
+    options = {"keys": (ACTOR,), "actor_home": tmp_path, "limit_bytes": 1024}
+    ordinary = batch.capture_batch(inbox, ACTOR, mark_fetched=False, **options)
+
+    def display(*_args):
+        raise ValueError("display test")
+
+    monkeypatch.setattr(batch_render, "_item_header", display)
+    prepared = batch.capture_batch(inbox, ACTOR, **options)
+
+    assert prepared.cursor == ordinary.cursor
+    assert prepared.message_ids == ordinary.message_ids == names
+    assert prepared.text.count("Content cannot be displayed.") == len(names)
+    assert all(inbox.has_fetched(name) for name in names)
+
+
+@pytest.mark.parametrize("stage", ["origin", "group", "class"])
+def test_batch_prepares_display_fields_per_member(inbox, monkeypatch, stage):
+    for name, sender in (("first", "agent:op:node-1:v"), ("human", "user:op"), ("last", "agent:op:node-1:v")):
+        assert inbox.receive(replace(make_message(name, ACTOR, body=name), sender=sender)).accepted
+    options = {"keys": (ACTOR,)}
+    with monkeypatch.context() as fault:
+        if stage == "origin":
+            def resolve(payload, sender):
+                if sender == "user:op":
+                    raise RecursionError("display test")
+                return published_message_origin(payload, sender)
+
+            options["_origin_resolver_for_test"] = resolve
+        else:
+            name = "_group_followup" if stage == "group" else "_classify"
+            original = getattr(batch_contract, name)
+
+            def field(row, **kwargs):
+                if row.message.message_id == "human":
+                    raise MemoryError("display test")
+                return original(row, **kwargs)
+
+            fault.setattr(batch_contract, name, field)
+        prepared = batch.capture_batch(inbox, ACTOR, **options)
+
+    expected = ("human", "first", "last") if stage == "origin" else ("first", "last", "human")
+    assert prepared.message_ids == expected
+    assert prepared.text.count("Content cannot be displayed.") == 1
+    assert 'harness_read_body("human")' in prepared.text
+    assert "body:\nfirst" in prepared.text
+    assert "body:\nlast" in prepared.text
+    assert all(inbox.has_fetched(name) for name in expected)
+    replay = batch.capture_batch(inbox, ACTOR, keys=(ACTOR,), cursor_token=prepared.cursor)
+    assert replay.cursor == prepared.cursor
+    assert replay.message_ids == expected
+    assert "body:\nhuman" in replay.text
+    for name in expected:
+        assert inbox.ack(ACTOR, name).acknowledged
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError, OSError, InboxAuthorityUnavailable, StorageError])
+def test_batch_origin_preserves_store_errors(inbox, error):
+    assert inbox.receive(make_message("pending", ACTOR)).accepted
+
+    def resolve(_payload, _sender):
+        raise error("store test")
+
+    with pytest.raises(error, match="store test"):
+        batch.capture_batch(inbox, ACTOR, keys=(ACTOR,), _origin_resolver_for_test=resolve)
+    assert not inbox.has_fetched("pending")

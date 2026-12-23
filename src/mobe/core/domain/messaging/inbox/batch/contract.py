@@ -145,15 +145,29 @@ class BatchItem:
     #: the sender-standing description; never part of the wire projection.
     payload: bytes = b""
     group_quote: tuple[str, str] | None = None
+    display_error: str | None = None
 
     @classmethod
     def from_row(cls, row: BatchRow) -> BatchItem:
+        quote = _group_followup(row)
+        batch_class, expected = _classify(row, followup=quote is not None)
+        return cls._from_row(row, batch_class, expected, quote)
+
+    @classmethod
+    def unclassified(cls, row: BatchRow) -> BatchItem:
+        """Use the last display class and no reply requirement."""
+
+        return cls._from_row(row, CLASS_SYSTEM, "ack", None)
+
+    @classmethod
+    def _from_row(
+        cls, row: BatchRow, batch_class: BatchClass, expected: ExpectedAction,
+        quote: tuple[str, str] | None,
+    ) -> BatchItem:
         message = row.message
         kind: Literal["message", "notice"] = (
             "notice" if row.source == SOURCE_NOTICE else "message"
         )
-        quote = _group_followup(row)
-        batch_class, expected = _classify(row, followup=quote is not None)
         return cls(
             message_id=message.message_id,
             delivery_id=message.message_id,

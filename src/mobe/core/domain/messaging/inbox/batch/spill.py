@@ -23,7 +23,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.core.domain.messaging.inbox.batch.cursor import cursor_digest
 from mobe.kernel import path_is_reparse
 
 __all__ = [
@@ -147,18 +146,13 @@ def prune(actor_home: Path, *, keep: Path | None = None, now: float | None = Non
     return removed
 
 
-def _target(directory: Path, cursor: str) -> Path:
-    return directory / (
-        f"{BATCH_FILE_PREFIX}{cursor_digest(cursor)[:32]}{BATCH_FILE_SUFFIX}"
-    )
-
-
-def publish(actor_home: Path, cursor: str, text: str) -> SpillFile:
-    """Atomically publish the exact full rendering, deterministic per cursor."""
+def publish(actor_home: Path, text: str) -> SpillFile:
+    """Atomically publish the full rendering at a path based on its bytes."""
 
     directory = spill_directory(actor_home)
     payload = text.encode("utf-8")
-    target = _target(directory, cursor)
+    sha256 = hashlib.sha256(payload).hexdigest()
+    target = directory / f"{BATCH_FILE_PREFIX}{sha256}{BATCH_FILE_SUFFIX}"
     scratch = directory / (
         f"{BATCH_FILE_PREFIX}{secrets.token_hex(8)}.{os.getpid()}.tmp"
     )
@@ -189,5 +183,5 @@ def publish(actor_home: Path, cursor: str, text: str) -> SpillFile:
     return SpillFile(
         path=target,
         size_bytes=len(payload),
-        sha256=hashlib.sha256(payload).hexdigest(),
+        sha256=sha256,
     )

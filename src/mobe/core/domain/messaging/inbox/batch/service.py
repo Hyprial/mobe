@@ -30,6 +30,7 @@ from mobe.core.domain.messaging.inbox.batch.cursor import (
 )
 from mobe.core.domain.messaging.inbox.batch.render import (
     InlineBudget,
+    prepare_rendering,
     render_full,
     render_spill,
 )
@@ -177,6 +178,8 @@ def capture_batch(
             after_digest = cursor_digest(after_token)
     except CursorError:
         raise
+    preserve_order = cursor is not None
+    logged: set[tuple[str, str]] = set()
     batch_snapshot_fn = inbox.batch_snapshot  # type: ignore[attr-defined]
     snapshot_kwargs: dict[str, Any] = {
         "keys": keys,
@@ -196,6 +199,7 @@ def capture_batch(
             snapshot = build_snapshot(
                 selection,
                 key=key,
+                preserve_order=preserve_order,
                 _origin_resolver_for_test=_origin_resolver_for_test,
             )
             response = _render_enriched_response(
@@ -203,6 +207,7 @@ def capture_batch(
                 limit_bytes=limit_bytes,
                 actor_home=actor_home,
                 epoch=epoch,
+                logged=logged,
             )
             if not mark_fetched or not snapshot.items:
                 break
@@ -220,6 +225,7 @@ def capture_batch(
             if len(confirmed.rows) == len(snapshot.items):
                 break
             selection = confirmed
+            preserve_order = True
     except BaseException:
         if origin_claim is not None and claim_seq is not None and new_claim_ids:
             try:
@@ -260,11 +266,13 @@ def _render_enriched_response(
     limit_bytes: int,
     actor_home: Path | None,
     epoch: str,
+    logged: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     if not snapshot.items:
         return _empty(snapshot.actor, epoch, limit_bytes)
+    rendered = prepare_rendering(snapshot, logged=logged)
     items = [item_json(item) for item in snapshot.items]
-    full = render_full(snapshot)
+    full = render_full(snapshot, rendered=rendered)
     delivery: dict[str, Any] = {
         "mode": "inline",
         "text": full,
@@ -277,7 +285,7 @@ def _render_enriched_response(
     if not InlineBudget(limit_bytes).fits(full):
         if actor_home is None:
             raise SpillUnavailable("no private actor state root for the batch")
-        spilled = publish(actor_home, snapshot.cursor, full)
+        spilled = publish(actor_home, full)
         for row in items:
             row["body"] = None
         delivery = {
@@ -287,6 +295,7 @@ def _render_enriched_response(
                 spill_path=spilled.path,
                 spill_bytes=spilled.size_bytes,
                 spill_sha256=spilled.sha256,
+                rendered=rendered,
             ),
             "spillPath": str(spilled.path),
             "spillBytes": spilled.size_bytes,
