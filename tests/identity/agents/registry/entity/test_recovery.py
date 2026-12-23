@@ -884,6 +884,7 @@ def test_destroy_retires_a_live_cell_member_missing_from_desired_state(tmp_path,
         projection=SimpleNamespace(read_launch_spec=lambda _key: member),
         read_harnesses=lambda: tuple(statuses.values()),
         read_harness=statuses.get,
+        has_inflight_start=lambda name: name != agent.actor,
     )
     harnesses = app._harnesses
     monkeypatch.setattr(harnesses, "actor", actor, raising=False)

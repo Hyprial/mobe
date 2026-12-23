@@ -176,8 +176,7 @@ class _AgentDestroyMixin:
         try:
             current = self.agents.current(record.params["name"])
             if current is None and record.params.get("plan") is not None:
-                planned = self.agents.find_destroy_plan(record.params["name"])
-                current = None if planned is None else planned[1]
+                current = (self.agents.find_destroy_plan(record.params["name"]) or (None, None))[1]
             if current is None or current.entity_token != record.resource_version:
                 raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent incarnation changed; preview again")
             result = self._destroy_agent(record.params["name"], expected_entity_token=record.resource_version,
@@ -350,10 +349,10 @@ class _AgentDestroyMixin:
             return False
         return True
 
-    def _destroy_launch_specs(self, agent: Agent, desired: tuple[HarnessLaunchSpec, ...] | None = None) -> tuple[HarnessLaunchSpec, ...]:
+    def _destroy_launch_specs(self, agent: Agent) -> tuple[HarnessLaunchSpec, ...]:
         owning = (agent.actor, agent.owner)
         specs = {(spec.harness, spec.member or spec.name): spec
-                 for spec in (self.desired_state.load().harnesses_to_stop() if desired is None else desired)
+                 for spec in self.desired_state.load().harnesses_to_stop()
                  if (spec.name, spec.pinned_owner or self.owner) == owning}
         if (harness := getattr(self._harnesses, "actor", None)) is not None:
             for row in harness.read_harnesses():
@@ -374,9 +373,8 @@ class _AgentDestroyMixin:
     ) -> list[str]:
         """Retire all owned launches on destroy, or just the displaced runtime on takeover."""
 
-        state = self.desired_state.load()
         destroying = self.agents.require(actor) if keep is None else None
-        specs = self._destroy_launch_specs(destroying, state.harnesses_to_stop()) if deleting else state.harnesses_to_stop()
+        specs = self._destroy_launch_specs(destroying) if deleting else self.desired_state.load().harnesses_to_stop()
         harness = getattr(self._harnesses, "actor", None) if deleting else None
         stopped: list[str] = []
         for spec in specs:
@@ -397,13 +395,11 @@ class _AgentDestroyMixin:
                     from mobe.core.app.terminals.supervisor.pair import observe_pair
                     from mobe.core.runtime.ports import MemberTerminalKey
                     supervisor = member_supervisor(self)
-                    key = MemberTerminalKey(destroying.agent_id, member, "tui")
-                    pair = observe_pair(supervisor, key)
+                    pair = observe_pair(supervisor, MemberTerminalKey(destroying.agent_id, member, "tui"))
                     if pair.action == "defer" and not supervisor.core_absent():
                         raise RuntimeError("Cannot verify member terminal")
-                    for role in (pair.tui, pair.server):
-                        if role is not None:
-                            supervisor.stop_member_terminal(role)
+                    for role in filter(None, (pair.tui, pair.server)):
+                        supervisor.stop_member_terminal(role)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)
@@ -413,11 +409,12 @@ class _AgentDestroyMixin:
             if deleting and harness is not None and harness.read_harness(f"{spec.harness}:{member}") is not None:
                 raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
             stopped.append(f"{spec.harness}:{spec.name}")
+        if harness is not None and harness.has_inflight_start(destroying.actor):
+            raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
         return stopped
 
     def _settle_destroy_launches(self, agent: Agent) -> None:
-        cells = getattr(self, "_cell_reconcile_effects", None)
-        if cells is not None and cells.launching_agent(agent.agent_id):
+        if (cells := getattr(self, "_cell_reconcile_effects", None)) is not None and cells.launching_agent(agent.agent_id):
             raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent member launch is settling")
         journal = self._state_persistence.settled_journal
         for operation_id in journal.pending():
@@ -498,13 +495,11 @@ class _AgentDestroyMixin:
                 plan = proposal
             else:
                 plan = planned[0]
-            if recovering:
-                self.agents.record_destroy_step(plan, step=plan.step, last_error="Automatic continuation interrupted")
-                plan = replace(plan, last_error="Automatic continuation interrupted")
+            last_error = "Automatic continuation interrupted" if recovering else plan.last_error
+            self.agents.record_destroy_step(plan, step="1", last_error=last_error)
+            plan = replace(plan, step="1", last_error=last_error)
             live = (record := self.agents.current(agent.actor)) is not None and record.entity_token == plan.entity_token
             attempt = f"plan:{agent.agent_id}"
-            self.agents.record_destroy_step(plan, step="1", last_error=plan.last_error)
-            plan = replace(plan, step="1")
             workspace = self._destroy_preview_workspace(agent.actor, live=live)
             if live:
                 mark_destroy(self, current, attempt)
