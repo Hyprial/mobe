@@ -147,6 +147,7 @@ from mobe.core.domain.cells.ports import (
 from mobe.core.domain.cells.persistence.cache import CellCache
 from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.kinds.user.interface import user_identity_error, validate_user_cell
+from mobe.core.domain.cells.runtime.maintenance import tend_documents
 from mobe.core.domain.cells.runtime.mirror import (
     CellMirror,
     ReadResult,
@@ -766,57 +767,7 @@ class CellRuntime:
             self._log("warn", "cell.old_document_kept", cell=cid, space=sid)
 
     def _tend_documents(self) -> None:
-        """Write back this owner's cells whose document is gone or not the owner's."""
-
-        documents = self._documents
-        if documents is None:
-            return
-        with self._lock:
-            held = [
-                cell for kind in ("org", "agent") for cell in self._index.of_kind(kind)
-                if cell.authority == self._authority
-            ]
-        places: dict[tuple[str, str], dict[str, Cell]] = {}
-        for cell in held:
-            if cell.kind == "agent" and self._agents is not None:
-                for space in self._agents.repair_spaces(cell):
-                    places.setdefault((space.space_id, cell.kind), {})[cell.cell_id] = cell
-                continue
-            for space_id in self._cache.copies(cell.cell_id):
-                if cell.kind == "agent" or space_id == cell.param("org.directorySpace"):
-                    places.setdefault((space_id, cell.kind), {})[cell.cell_id] = cell
-        for (space_id, kind), cells in places.items():
-            try:
-                agents = self._agents if kind == "agent" else None
-                states = documents.tend(
-                    space_id, kind, tuple(cells),
-                    (lambda cid: agents.allow_repair(cells[cid], space_id)) if agents else None,
-                    lambda cid, error: self._log("warn", "cell.settle_failed", space=space_id,
-                                                 cell=cid, errorType=error),
-                )
-            except Exception as error:
-                self._log("warn", "cell.tend_failed", space=space_id, kind=kind,
-                          errorType=type(error).__name__)
-                if kind == "agent" and self._agents is not None:
-                    self._agents.unreadable.add(space_id)
-                continue
-            for cell_id, state in states.items():
-                if kind == "agent" and self._agents is not None:
-                    if state == "unknown":
-                        self._agents.deferred.add((cell_id, space_id))
-                    if state == "missing":
-                        self._agents.missing(cells[cell_id], space_id)
-                    continue
-                if state != "missing" or (kind == "org" and documents.deleted(space_id)):
-                    continue
-                with self._lock:
-                    if self._cells.get(cell_id) is not cells[cell_id]:
-                        continue
-                    self._cache.drop_copy(cell_id, space_id)
-                    self._cache.put(cells[cell_id], dirty=True)
-                    self._dirty.add(cell_id)
-                self._log("warn" if kind == "org" else "info", f"cell.{kind}_document_restored",
-                          cell=cell_id, space=space_id)
+        tend_documents(self)
 
     def _counts(self, copy: RemoteCopy, held: Cell | None) -> bool:
         """False when *copy* of this owner's org cell must not replace the *held* one."""
