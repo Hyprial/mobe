@@ -7,6 +7,8 @@ passing :class:`ChangeEvent` objects to :meth:`CheckoutManager.apply`.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
@@ -57,6 +59,33 @@ def make_checkout_writable(root: Path) -> None:
             observed = path.lstat()
             if stat.S_ISREG(observed.st_mode) and observed.st_nlink == 1 and not path_is_reparse(observed):
                 path.chmod(stat.S_IMODE(observed.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
+
+
+@contextmanager
+def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
+    """Allow one replacement or deletion of a read-only checkout file on Windows.
+
+    Windows refuses both while the target file carries the read-only attribute,
+    which ``chmod(0o444)`` sets.  Other systems report no file attributes and
+    allow both, so there the file is left as it is.  A refused operation puts
+    the attribute back.
+    """
+
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        read_only = False
+    else:
+        attributes = getattr(info, "st_file_attributes", 0)
+        read_only = stat.S_ISREG(info.st_mode) and bool(attributes & stat.FILE_ATTRIBUTE_READONLY)
+    if read_only:
+        path.chmod(0o600)
+    try:
+        yield
+    except OSError:
+        if read_only:
+            path.chmod(0o444)
+        raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,9 +315,11 @@ class CheckoutManager:
                 output.flush()
                 os.fsync(output.fileno())
             temporary.chmod(0o444)
-            os.replace(temporary, safe)
+            with _read_only_attribute_cleared(safe):
+                os.replace(temporary, safe)
         finally:
-            temporary.unlink(missing_ok=True)
+            with _read_only_attribute_cleared(temporary):
+                temporary.unlink(missing_ok=True)
 
     def _record(self, info: NodeInfo, path: Path, reason: str) -> None:
         try:
@@ -345,7 +376,8 @@ class CheckoutManager:
             make_checkout_writable(safe)
             shutil.rmtree(safe)
         else:
-            safe.unlink()
+            with _read_only_attribute_cleared(safe):
+                safe.unlink()
 
     def _remove_empty_parents(self, path: Path, projected_paths: set[Path]) -> None:
         while path != self.root:

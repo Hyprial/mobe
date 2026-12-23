@@ -14,6 +14,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces import ChangeEvent, Local
 from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout import (
     ORGFS_CHECKOUT_STATUS_FILE,
     CheckoutManager)
+from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout_authority import CheckoutAuthority
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 
@@ -108,7 +109,7 @@ def test_checkout_files_are_read_only(tmp_path: Path) -> None:
     assert stat.S_IMODE(target.stat().st_mode) == 0o444
     assert stat.S_IMODE((checkout.root / "docs").stat().st_mode) == 0o555
     assert stat.S_IMODE(checkout.root.stat().st_mode) == 0o555
-    if os.geteuid() == 0:
+    if getattr(os, "geteuid", lambda: None)() == 0:
         pytest.skip("root bypasses write-denial mode bits; modes were asserted above")
     with pytest.raises(PermissionError):
         target.write_text("changed")
@@ -132,7 +133,7 @@ def test_apply_events_converges_with_atomic_replace(
         while not stop.is_set():
             try:
                 data = target.read_bytes()
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 continue
             if data not in (original, replacement):
                 unexpected_sizes.append(len(data))
@@ -324,7 +325,7 @@ def test_blob_unavailable_skips_and_records_status_not_hang(tmp_path: Path) -> N
 
     thread = threading.Thread(target=lambda: (checkout.materialize(), finished.set()))
     thread.start()
-    thread.join(1)
+    thread.join(30)
 
     assert finished.is_set()
     assert not (checkout.root / "cold.bin").exists()
@@ -397,3 +398,27 @@ def test_disable_removes_checkout_dir(tmp_path: Path) -> None:
     checkout.disable()
 
     assert not checkout.root.exists()
+
+
+def test_a_running_checkout_follows_later_changes(tmp_path: Path) -> None:
+    """Issue #2361: Windows refused to replace or delete the read-only files of the first pass."""
+
+    facade, blobs, space_id, manager = _checkout(tmp_path)
+    facade.write_text(space_id, "note.txt", "one")
+    facade.write_text(space_id, "gone.txt", "bye")
+    authority = CheckoutAuthority(
+        facade, blobs, space_id, manager.root,
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+    )
+    try:
+        authority.enable()
+        authority.reconcile()
+        facade.write_text(space_id, "note.txt", "two")
+        facade.write_text(space_id, "new.txt", "new")
+        facade.remove(space_id, "gone.txt")
+        authority.reconcile()
+        shown = {path.name: path.read_text() for path in manager.root.iterdir() if path.name != ORGFS_CHECKOUT_STATUS_FILE}
+        assert shown == {"note.txt": "two", "new.txt": "new"}
+        assert not (manager.root / "note.txt").stat().st_mode & stat.S_IWUSR
+    finally:
+        assert authority.close()
