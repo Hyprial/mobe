@@ -76,6 +76,18 @@ def test_the_model_gets_path_and_size_and_reviews_the_rest(run, monkeypatch, dec
     assert not any(path.startswith(('contents/docs/notes', 'git/blobs')) for path in paths)
 
 
+@pytest.mark.parametrize(('file', 'size', 'extra'), [
+    (image(patch=''), 86271, {}), (image(sha=review.EMPTY_BLOB), 0, {}),
+    (image(status='renamed', previous_filename='docs/old.JPG'), 86271, {'previous_path': 'docs/old.JPG'}),
+], ids=['empty-patch', 'empty-file', 'rename-inside-docs'])
+def test_an_image_is_listed_even_when_its_diff_counts_as_empty(run, monkeypatch, file, size, extra):
+    monkeypatch.setattr(review, 'base_blob', lambda *_: file['sha'])
+    report, [(content, _prompt)], _paths = run([PRODUCT, file], [entry(sha=file['sha'], size=size)])
+    assert report == ALIGNED
+    assert content['docs_images'] == [{'path': IMAGE, 'status': file['status'], 'size': size} | extra]
+    assert content['changes'] == [review.checked_patch(PRODUCT)]
+
+
 def test_a_removed_image_has_no_size_and_needs_no_lookup(run):
     _report, [(content, _prompt)], paths = run([PRODUCT, image(status='removed')])
     assert content['docs_images'] == [{'path': IMAGE, 'status': 'removed', 'size': None}]

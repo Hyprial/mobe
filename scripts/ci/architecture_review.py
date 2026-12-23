@@ -323,7 +323,7 @@ def checked_patch(file, base=None):
 def docs_image(file, head):
     """Path, status and size of an image under docs/ without a text diff, or None when the file is not one."""
     paths = [file['filename'], *([file['previous_filename']] if file.get('previous_filename') else [])]
-    if (file.get('patch') is not None or file['additions'] or file['deletions'] or
+    if (file.get('patch') or file['additions'] or file['deletions'] or
             not all(DOCS_IMAGE.fullmatch(path) for path in paths)):
         return None
     size = None
@@ -339,7 +339,8 @@ def docs_image(file, head):
             confirmed = False
         if not confirmed:
             raise IncompletePatch(f'Image size could not be read: {file["filename"]}')
-    return {'path': file['filename'], 'status': file['status'], 'size': size}
+    previous = {'previous_path': file['previous_filename']} if file.get('previous_filename') else {}
+    return {'path': file['filename'], 'status': file['status'], 'size': size} | previous
 
 
 def merge_base_of(pull):
@@ -754,17 +755,17 @@ def report_for(pull, files, *, actor_done=None):
     for file in handwritten:
         path = file['filename']
         try:
+            if path not in residuals and (image := docs_image(file, pull.get('head', {}).get('sha'))) is not None:
+                images.append(image)
+                continue
             patches = residuals[path] if path in residuals else [checked_patch(file, pull.get('base', {}).get('sha'))]
             reviewed.extend((path, patch) for patch in patches)
         except IncompletePatch as error:
             finding = str(error)
             try:
-                if (image := docs_image(file, pull.get('head', {}).get('sha'))) is not None:
-                    images.append(image)
-                    continue
                 change = dependency_change(file, pull, dependency_sources)
-            except (IncompletePatch, lockdiff.DependencyDataError) as unreadable:
-                finding = str(unreadable)
+            except lockdiff.DependencyDataError as dependency_error:
+                finding = str(dependency_error)
             except Exception as unexpected:
                 finding = f'{path}: dependency data could not be read ({type(unexpected).__name__})'
             else:
