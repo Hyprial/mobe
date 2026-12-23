@@ -247,7 +247,9 @@ class CellDocumentsPort(Protocol):
     def retirement(self, space_id: str, version: str) -> bool | None: ...
 
     def tend(
-        self, space_id: str, kind: str, cell_ids: Sequence[str]
+        self, space_id: str, kind: str, cell_ids: Sequence[str],
+        allow_repair: Callable[[str], bool] | None = None,
+        on_error: Callable[[str, str], None] | None = None,
     ) -> Mapping[str, CellDocumentState]: ...
 
     def keeps(self, space_id: str, cell_id: str, tailnet_id: str) -> bool | None: ...

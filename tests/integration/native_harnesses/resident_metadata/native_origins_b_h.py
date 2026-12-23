@@ -280,6 +280,8 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/cells/runtime/service.py": ("resident", ("new-module: phase A S3 cell runtime",)),
     "core/domain/cells/runtime/holder/__init__.py": ("resident", ("new-module: Agent cell holder decisions",)),
     "core/domain/cells/runtime/holder/copies.py": ("resident", ("new-module: apply Agent holder actions",)),
+    "core/domain/cells/runtime/holder/publication.py": ("resident", ("new-module: Agent publication decisions",)),
+    "core/domain/cells/runtime/holder/withdrawal.py": ("resident", ("new-module: recover Agent withdrawals",)),
     "core/domain/cells/runtime/holder/wait.py": ("resident", ("new-module: per-space Agent conflict wait",)),
     "daemon/impl/composition/cells/__init__.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),
     "daemon/impl/composition/cells/params.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),

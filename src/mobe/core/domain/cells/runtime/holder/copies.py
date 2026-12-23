@@ -29,6 +29,8 @@ from mobe.core.domain.cells.runtime.mirror import (
 from mobe.core.runtime.ports import StorageError
 
 from . import Action, ConflictWait, decide
+from .publication import Row
+from .withdrawal import Publication
 
 if TYPE_CHECKING:
     from mobe.core.domain.cells.runtime.service import CellRuntime
@@ -47,6 +49,7 @@ class AgentCopies:
     ) -> None:
         self.rt = runtime
         self.registry = holder
+        self.publication = Publication(self)
         self.wait = ConflictWait(monotonic_ms or _milliseconds)
         self.written: dict[tuple[str, str], int] = {}
         self.membership: dict[str, bool | None] = {}
@@ -65,6 +68,7 @@ class AgentCopies:
         snapshot = getattr(self.registry, "begin_pass", None)
         if snapshot is not None:
             snapshot()
+        self.publication.begin()
 
     def _lookup(self, aid: str, *, live: bool = False) -> bool | None:
         lookup = (
@@ -88,7 +92,9 @@ class AgentCopies:
             raise CellError("registry-unavailable")
 
     def held(self, cell: Cell) -> bool | None:
-        aid = cell.binding.value
+        return self.membership_for(cell.binding.value, cell)
+
+    def membership_for(self, aid: str, cell: Cell | None) -> bool | None:
         with self.rt._lock:
             if aid in self.membership:
                 return self.membership[aid]
@@ -98,11 +104,25 @@ class AgentCopies:
             if result is not False:
                 self.membership[aid] = result
                 return result
-            return (
-                cell.retired
-                and self.rt._cells.get(cell.cell_id) is cell
-                and cell.cell_id in self.rt._dirty
-            )
+            return self._pending_retirement(cell)
+
+    def _pending_retirement(self, cell: Cell | None) -> bool:
+        return (
+            cell is not None
+            and cell.retired
+            and self.rt._cells.get(cell.cell_id) is cell
+            and cell.cell_id in self.rt._dirty
+        )
+
+    def _membership_matches(self, cell: Cell, sid: str, held: bool) -> bool:
+        """Under the runtime lock, veto a stale row without choosing another one."""
+        current = self._lookup(cell.binding.value, live=True)
+        if current is False:
+            current = self._pending_retirement(cell)
+        if current is held:
+            return True
+        self.deferred.add((cell.cell_id, sid))
+        return False
 
     def _local(self, cell: Cell | None) -> str:
         if cell is None:
@@ -112,14 +132,6 @@ class AgentCopies:
         if cell.retired:
             return "retired-unwritten" if dirty else "retired-written"
         return "dirty" if dirty else "clean"
-
-    def action(self, cell: Cell, space: str, state: str) -> Action:
-        return decide(
-            self.held(cell),
-            self._local(cell),
-            state,
-            self.wait.active((cell.cell_id, space)),
-        )
 
     def write_spaces(self, scope: CellScope) -> tuple[SpaceRef, ...]:
         if scope not in self._targets:
@@ -140,38 +152,69 @@ class AgentCopies:
         cid = cell.cell_id
         with self.rt._lock:
             dirty = cid in self.rt._dirty
-            copies = self.rt._cache.copies(cid) if dirty else {}
-            return tuple(
-                space
-                for space in targets
-                if not self.wait.active((cid, space.space_id))
-                and (
-                    not dirty
-                    or space.space_id in copies
-                    or (space.space_id, cid) in self.rt._blocked
-                )
-            )
+            blocked = {s.space_id for s in targets if (s.space_id, cid) in self.rt._blocked}
+        copies = self.rt._cache.copies(cid) if dirty else {}
+        return tuple(
+            space for space in targets
+            if (not dirty or space.space_id in copies or space.space_id in blocked)
+            and not self.unavailable(cid, space.space_id)
+            and not self.wait.active((cid, space.space_id))
+            and self.publication.row(cell, space.space_id, "unverified") is Row.B11
+        )
+
+    def allow_repair(self, cell: Cell, sid: str) -> bool:
+        """Only a changed document needs a live check after the shared listing."""
+        return self.publication.row(cell, sid, "unverified", live=True) is Row.B11
+
+    def unchanged(self, cell: Cell, sid: str) -> bool:
+        return self.publication.row(cell, sid, "present") in (Row.B2, Row.B7)
+
+    def can_clean(self, cell: Cell, spaces: tuple[SpaceRef, ...]) -> bool:
+        copies = self.rt._cache.copies(cell.cell_id)
+        for space in spaces:
+            sid = space.space_id
+            if self.unavailable(cell.cell_id, sid):
+                return False
+            row = self.publication.row(cell, sid, "missing")
+            if row is Row.B5:
+                continue
+            if row is not Row.B8 or sid not in copies:
+                return False
+        return True
 
     def unavailable(self, cid: str, sid: str) -> bool:
         return sid in self.unreadable or (cid, sid) in self.deferred
 
-    def missing(self, cell: Cell, space: str) -> None:
+    def missing(self, cell: Cell, space: str, *, drop: bool = True) -> None:
         rt = self.rt
-        key = (cell.cell_id, space)
-        self.written.pop(key, None)
         with rt._lock:
             if rt._cells.get(cell.cell_id) is not cell:
                 return
-            rt._cache.put(cell, dirty=True)
-            rt._dirty.add(cell.cell_id)
-            rt._cache.drop_copy(*key)
+            if not self._membership_matches(cell, space, True):
+                return
+            self._mark_missing(cell, space, drop=drop)
         rt.kick()
+
+    def _mark_missing(self, cell: Cell, space: str, *, drop: bool) -> None:
+        """Apply a missing copy after identity and membership checks under the lock."""
+        key = (cell.cell_id, space)
+        self.written.pop(key, None)
+        self.rt._cache.put(cell, dirty=True)
+        self.rt._dirty.add(cell.cell_id)
+        if drop:
+            self.rt._cache.drop_copy(*key)
 
     def check_missing(self, cell: Cell, space: SpaceRef) -> None:
         sid = space.space_id
         if self.unavailable(cell.cell_id, sid) or self.held(cell) is not True:
             return
-        action = self.action(cell, sid, "none")
+        row = self.publication.row(cell, sid, "missing")
+        if row is Row.B5:
+            self._excluded_ready(space, cell)
+            return
+        if row is not Row.B8:
+            return
+        action = decide(True, self._local(cell), "none", False)
         if action is Action.A8_RETIRED:
             if sid not in self.rt._cache.copies(cell.cell_id):
                 self.missing(cell, sid)
@@ -186,6 +229,26 @@ class AgentCopies:
         if present is None:
             self.missing(cell, sid)
 
+    def _stat_failed(self, cell: Cell, sid: str) -> None:
+        row = self.publication.row(cell, sid, "unreadable")
+        if row is Row.B13 and decide(True, self._local(cell), "unreadable", False) is Action.A14_RETRY:
+            self.unreadable.add(sid)
+        elif row in (Row.A1, Row.B1, Row.B10):
+            self.deferred.add((cell.cell_id, sid))
+
+    def _excluded_ready(self, space: SpaceRef, cell: Cell) -> bool:
+        """Only a failed listing blocks flush. Scan decides what to withdraw."""
+        cid, sid = cell.cell_id, space.space_id
+        try:
+            current = self.rt._mirror.stat(space, cell.kind, cid)
+        except Exception:
+            self._stat_failed(cell, sid)
+            return False
+        self.written.pop((cid, sid), None)
+        if current is None and sid in self.rt._cache.copies(cid):
+            self.rt._cache.drop_copy(cid, sid)
+        return True
+
     def _read_only(self, found: RemoteCopy, local: Cell | None) -> bool:
         rt = self.rt
         incoming = found.cell
@@ -199,22 +262,17 @@ class AgentCopies:
             return rt._install(found, dropped=local if dirty else None)
         return False
 
-    def _old(self, space: SpaceRef, found: ReadResult) -> bool:
-        if (
-            not isinstance(found, RemoteCopy)
-            or found.cell.authority != self.rt._authority
-        ):
-            self.rt._seen[(found.space_id, found.node_id)] = found.version
-            return False
+    def _old(self, space: SpaceRef, found: RemoteCopy, held: bool) -> bool:
         rt = self.rt
         cell = found.cell
         cid, sid = cell.cell_id, space.space_id
         with rt._lock:
             local = rt._cells.get(cid)
-            held = self.held(local or cell)
+            if not self._membership_matches(local or cell, sid, held):
+                return False
             waiting = self.wait.active((cid, sid))
             action = decide(held, self._local(local), "old", waiting)
-            if action is not Action.A17_MIGRATE or held is None:
+            if action is not Action.A17_MIGRATE:
                 return False
             if local is not None and local.authority != cell.authority:
                 return False
@@ -235,13 +293,18 @@ class AgentCopies:
                 return False
             if copy.cell.revision < local.revision or not rt._same_content(local, copy.cell):
                 return self.observe(space, copy, intent=local)
+        if self.publication.row(cell, sid, "present", True, live=True) is not Row.B9:
+            return False
         with rt._lock:
             if rt._cells.get(cid) is not local:
+                return False
+            if not self._membership_matches(local or cell, sid, held):
                 return False
             if local is None:
                 rt._commit_local(cell)
             if current is None:
-                self.missing(local or cell, sid)
+                self._mark_missing(local or cell, sid, drop=True)
+                rt.kick()
             if cid in rt._dirty or current != rt._cache.copies(cid).get(sid):
                 return local is None
         rt._drop_old(found)
@@ -254,10 +317,30 @@ class AgentCopies:
         cid = found.cell_id if isinstance(found, Rejection) else found.cell.cell_id
         if self.unavailable(cid, sid):
             return False
-        if found.old_layout:
-            return self._old(space, found)
         rt = self.rt
         incoming = found.cell if isinstance(found, RemoteCopy) else None
+        verified = incoming is not None and incoming.authority == rt._authority
+        if found.old_layout and not verified:
+            rt._seen[(found.space_id, found.node_id)] = found.version
+            return False
+        subject = rt.lookup(cid) or incoming
+        if subject is None:
+            return False
+        status = "present" if verified else "unverified"
+        row = self.publication.row(subject, sid, status, found.old_layout)
+        if row in (Row.B7, Row.B9, Row.B11):
+            row = self.publication.row(subject, sid, status, found.old_layout, live=True)
+        if row is Row.B4 and isinstance(found, RemoteCopy):
+            with rt._lock:
+                if not self._membership_matches(rt._cells.get(cid) or subject, sid, True):
+                    return False
+            self.publication.withdraw(space, found)
+            return False
+        if row not in (Row.B2, Row.B7, Row.B9, Row.B11):
+            return False
+        held = row is not Row.B2
+        if found.old_layout and isinstance(found, RemoteCopy):
+            return self._old(space, found, held)
         key = (cid, sid)
         with rt._lock:
             local = rt._cells.get(cid)
@@ -265,16 +348,14 @@ class AgentCopies:
                 return False
             if local is not None and local.authority != rt._authority:
                 return False
-            subject = local or incoming
-            if subject is None:
+            if not self._membership_matches(local or subject, sid, held):
                 return False
             state = "unverified"
-            if incoming is not None and incoming.authority == rt._authority:
+            if verified:
                 if local is not None and rt._same_content(local, incoming):
                     state = "same"
                 else:
                     state = "retired" if incoming.retired else "diff"
-            held = self.held(subject)
             waiting = self.wait.active(key)
             action = decide(held, self._local(local), state, waiting)
             if action in (Action.A1_DEFER, Action.A5_CREATE):
@@ -315,6 +396,7 @@ class AgentCopies:
                 if behind:
                     rt._dirty.add(cid)
                     self.written.pop(key, None)
+                    rt.kick()
                 else:
                     self.written[key] = match.revision
             elif action is Action.A10_CORRECT:
@@ -340,8 +422,12 @@ class AgentCopies:
         )
         try:
             self._write(space, winner, (found.node_id, found.version))
+            targets = self.write_spaces(winner.scope)
+            if len(targets) == 1 and targets[0].space_id == sid and self.can_clean(winner, targets):
+                rt._finish_write(winner)
         except StorageError as error:
-            rt._write_failed(space, winner, error.code)
+            if error.code != "publication-deferred":
+                rt._write_failed(space, winner, error.code)
         except Exception as error:
             rt._write_failed(space, winner, type(error).__name__)
         finally:
@@ -353,7 +439,20 @@ class AgentCopies:
     ) -> None:
         rt = self.rt
         key = (cell.cell_id, space.space_id)
-        node, version = rt._mirror.write(space, cell, expect)
+
+        def before_write() -> None:
+            row = self.publication.row(
+                cell, space.space_id, "present" if expect else "missing", live=True
+            )
+            if row not in (Row.B7, Row.B8):
+                raise StorageError("publication-deferred")
+
+        node, version = rt._mirror.write(space, cell, expect, before_write=before_write)
+        row = self.publication.row(cell, space.space_id, "present", live=True)
+        if row is Row.B4:
+            self.publication.withdraw(space, RemoteCopy(cell, space.space_id, node, version))
+        if row is not Row.B7:
+            raise StorageError("publication-deferred")
         rt._cache.set_copy(*key, node, version)
         self.written[key] = cell.revision
         rt._unblock(space.space_id, cell.cell_id)
@@ -362,28 +461,49 @@ class AgentCopies:
         rt = self.rt
         sid = space.space_id
         key = (cell.cell_id, sid)
-        if self.held(cell) is not True or rt.lookup(cell.cell_id) is not cell:
+        held = self.held(cell)
+        if held is not True or rt.lookup(cell.cell_id) is not cell:
             return False
         if self.unavailable(cell.cell_id, sid):
             return False
+        row = self.publication.row(cell, sid, "missing")
+        if row is Row.B5:
+            return self._excluded_ready(space, cell)
+        if row is not Row.B8:
+            return False
         expect = rt._cache.copies(cell.cell_id).get(sid)
-        if expect is not None and self.written.get(key) == cell.revision:
-            return self.action(cell, sid, "written") is Action.A12_WRITTEN
+        written = expect is not None and self.written.get(key) == cell.revision
         waiting = self.wait.active(key)
-        if waiting:
-            action = decide(self.held(cell), self._local(cell), "edit", waiting)
+        if waiting and not written:
+            action = decide(held, self._local(cell), "edit", waiting)
             if action is Action.A13_KEEP_EDIT:
                 return False
         try:
-            rt._mirror.stat(space, cell.kind, cell.cell_id)
+            current = rt._mirror.stat(space, cell.kind, cell.cell_id)
         except Exception:
-            if self.action(cell, sid, "unreadable") is Action.A14_RETRY:
-                self.unreadable.add(sid)
+            self._stat_failed(cell, sid)
+            return False
+        if written:
+            if current == expect:
+                return decide(held, self._local(cell), "written", waiting) is Action.A12_WRITTEN
+            if current is not None or waiting:
+                return False
+            self.written.pop(key, None)
+        if current is None:
+            try:
+                if rt._mirror.legacy_blank(space, cell.cell_id):
+                    return False
+            except Exception as error:
+                self.deferred.add(key)
+                rt._log("warn", "cell.legacy_read_failed", space=sid, cell=cell.cell_id,
+                        errorType=type(error).__name__)
                 return False
         try:
             self._write(space, cell, expect)
             return True
         except StorageError as error:
+            if error.code == "publication-deferred":
+                return False
             collision = expect is None and error.code in {
                 "ambiguous-path",
                 "already-exists",

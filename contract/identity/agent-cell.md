@@ -47,8 +47,55 @@ copy alone leaves the holder free to create revision one. The correction
 then exceeds the observed retirement revision. For the legacy path
 `cells/agent/<cellId>.json`, the holder preserves existing local content,
 migrates a verified live first copy and removes the old document only after
-the current document is safely stored. An empty object `{}` is invalid cell
-data and cannot establish retirement.
+the current document is safely stored.
+
+## Organization exclusions and withdrawal
+
+A holder publishes to active organizations except those listed for the Agent
+in `OrgAgentExclusionStore`, keyed by directory space ID. Exclusion affects
+only that space. It preserves the local cell and is reversible. A device
+without the Agent reads verified copies without applying local exclusions.
+Local registration and messaging remain available when settings cannot be read
+or landing is incomplete. The runtime defers adoption, withdrawal, repair and
+publication while settings are unreadable or the carried exclusions file remains
+in place, even for an empty list. Changing an exclusion wakes the runtime.
+
+The holder withdraws verified copies in both layouts. It records the pending
+path, node and version locally before replacing the body with `{}` using that
+version. It saves the resulting version and uses it for ordinary `remove` by
+node ID. A version mismatch returns `stale-write` and requires verification
+again. Success or confirmed absence drops the copy record, then the pending
+withdrawal. Pending withdrawals survive restart and take priority over repair
+and recreation. Unreadable settings or a transient read error keep the record.
+
+On resumption the holder checks the recorded node at its original path and
+uses its current version. A moved node or a document with another author is
+left alone. For a sole-writer `{}`, the holder finishes conditional removal
+even after cancellation and recreates an active copy on a later pass. For a
+nonblank document, the holder withdraws only a verified copy that is still
+excluded. If the exclusion was cancelled before blanking, a peer restored a
+live document in an active space, or the document cannot be verified, the
+holder leaves the document intact. In every case where it leaves the node
+alone, it drops the copy record before clearing the pending withdrawal and
+waits until the next pass to reconsider that Agent in that space.
+
+A sole path writer's `{}` means withdrawn. Readers omit it without reporting
+a rejection or making the directory partial. It cannot establish retirement.
+If the journal is missing, the holder records the blank and finishes its
+conditional removal before recreating an active copy on a later pass.
+Mixed authors and other malformed content remain subject to verification.
+Excluded spaces retain unverified documents untouched. An excluded space
+requires no full write, regardless of the document there. Only a pending
+withdrawal or an unavailable space or Agent in that pass blocks completion
+for that space. The scan decides which verified copies to withdraw.
+
+A pass may skip work based on its settings snapshot. Adoption, conflict
+correction, repair and old-layout removal require a fresh check outside the
+runtime lock. The holder also checks immediately before and after a full write. If an
+exclusion arrives during the write, the holder starts withdrawal in the same
+pass without acknowledging the revision. After an interruption the next pass
+rediscovers the excluded copy. Other devices see the change after sync.
+Withdrawal cannot erase copies already saved by a reader.
 
 ## Conflicts and recovery
 

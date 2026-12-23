@@ -258,6 +258,8 @@ def test_org_cell_actor_maintains_exclusions_and_republishes_member_agents(
         _orgs=lambda: ["group-team", "group-other"],
         _store=None,
     )
+    changed_agents = []
+    app._agent_cell_registrar = SimpleNamespace(exclusions_changed=changed_agents.append)
     actors = ensure_org_cell_actors(app, service_factory=lambda: service)
     try:
         actor = actors.for_org("group-team")
@@ -280,6 +282,7 @@ def test_org_cell_actor_maintains_exclusions_and_republishes_member_agents(
         included = actor.include_agent(AGENT_A)
         assert included["excluded"] is False
         assert included["changed"] is True
+        assert changed_agents == [AGENT_A, AGENT_A]
         assert actor.agent_exclusions() == ()
         listed_after = MemberAgentDirectory(facade).list("group-team")
         assert [row["agentId"] for row in listed_after["agents"]] == [AGENT_A, AGENT_B]

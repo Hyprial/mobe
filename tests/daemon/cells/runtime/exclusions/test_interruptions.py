@@ -1,0 +1,487 @@
+"""Reopen SQLite after each durable effect and inspect every storage write."""
+
+from dataclasses import replace
+
+import pytest
+
+from mobe.core.domain.cells.codec import encode
+from mobe.core.runtime.ports import StorageError
+from mobe.identity import org_space_name
+from tests.daemon.cells.runtime.cell_runtime_support import write_as_older_release
+from tests.daemon.cells.runtime.holder.test_rows import CID, SPEC, PowerLoss
+from tests.daemon.cells.runtime.holder.test_rows import world as world
+
+from .test_publication import absent, interrupted
+from .test_publication import pub as pub
+
+
+STEPS = [
+    "begin_withdrawal",
+    "write_text",
+    "advance_withdrawal",
+    "remove",
+    "drop_copy",
+    "clear_withdrawal",
+]
+
+
+@pytest.mark.parametrize("old", [True, False])
+@pytest.mark.parametrize("stop", STEPS)
+def test_withdrawal_restart_at_each_commit(pub, monkeypatch, stop, old):
+    w = pub
+    c = w.seed(w.start("peer"))
+    if old:
+        w.fs.remove(w.space, w.path)
+        write_as_older_release(w.fs, w.space, w.old, encode(c), w.fs.author)
+    w.policy.excluded.add(w.space)
+    w.history.clear()
+    rt = w.open()
+    events = []
+    with monkeypatch.context() as patch:
+
+        def watch(name):
+            obj = w.fs if name in ("write_text", "remove") else w.cache
+            method = getattr(obj, name)
+
+            def invoke(*args, **kwargs):
+                if obj is w.fs:
+                    assert args[1].startswith("id:") and kwargs["expect_version"]
+                result = method(*args, **kwargs)
+                events.append(name)
+                if name == stop:
+                    raise PowerLoss
+                return result
+
+            patch.setattr(obj, name, invoke)
+
+        for name in STEPS:
+            watch(name)
+        with pytest.raises(PowerLoss):
+            rt.run_once()
+    assert events == STEPS[: STEPS.index(stop) + 1]
+    rt.close()
+    rt = w.open()
+    assert bool(w.cache.pending_withdrawal(CID, w.space)) == (
+        stop != "clear_withdrawal"
+    )
+    for _ in range(3):
+        rt.run_once()
+    absent(w, w.old if old else w.path)
+    assert not w.cache.pending_withdrawal(CID, w.space) and not w.cache.copies(CID)
+    assert rt.lookup(CID) is None and [x[2] for x in w.history] == ["{}"]
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        "include",
+        "remove",
+        "drop_copy",
+        "clear_withdrawal",
+        "put",
+        "write_text",
+        "set_copy",
+        "mark_clean",
+    ],
+)
+def test_cancel_and_reopen_at_every_commit(pub, monkeypatch, stop):
+    w = pub
+    rt = w.open()
+    c = w.seed(rt)
+    interrupted(w, rt, monkeypatch)
+    w.policy.excluded.clear()
+    rt = w.open()
+    if stop != "include":
+        owner = w.fs if stop in ("remove", "write_text") else w.cache
+        real = getattr(owner, stop)
+
+        def crash(*args, **kwargs):
+            real(*args, **kwargs)
+            raise PowerLoss
+
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, stop, crash)
+            with pytest.raises(PowerLoss):
+                rt.run_once()
+                absent(w)
+                rt.run_once()
+    rt.close()
+    rt = w.open()
+    for _ in range(4):
+        rt.run_once()
+    assert rt.lookup(CID) == w.read() == c and not rt.dirty()
+    assert not w.cache.pending_withdrawal(CID, w.space)
+    writes = [x[2] for x in w.history]
+    assert writes[0] == "{}" and writes[1:] in ([encode(c)], [encode(c), encode(c)])
+    assert len(writes) == 2 or stop == "set_copy"
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_cancel_before_first_blank_preserves_live_version(pub, monkeypatch, old):
+    w = pub
+    cell = w.seed(w.start("peer"))
+    path = w.old if old else w.path
+    if old:
+        w.fs.remove(w.space, w.path)
+        write_as_older_release(w.fs, w.space, path, encode(cell), w.fs.author)
+    before = w.fs.read_text(w.space, path)
+    w.policy.excluded.add(w.space)
+    rt = w.open()
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            w.fs, "write_text", lambda *a, **kw: (_ for _ in ()).throw(PowerLoss())
+        )
+        with pytest.raises(PowerLoss):
+            rt.run_once()
+    assert w.cache.pending_withdrawal(CID, w.space)
+    rt.close()
+    rt = w.open()
+    w.policy.excluded.clear()
+    w.history.clear()
+    rt.run_once()
+    assert not w.history and not w.cache.withdrawals()
+    assert w.fs.read_text(w.space, path) == before and rt.lookup(CID) is None
+    rt.run_once()
+    assert rt.lookup(CID) == cell
+
+
+def test_peer_replaces_active_blank_before_conditional_remove(pub, monkeypatch):
+    w = pub
+    cell = w.seed(w.start("peer"))
+    w.fs.write_text(w.space, w.path, "{}")
+    edit = replace(cell, name="peer edit", revision=9)
+    remove = w.fs.remove
+
+    def race(sid, node, **kwargs):
+        w.fs.write_text(
+            sid, node, encode(edit), expect_version=kwargs["expect_version"]
+        )
+        return remove(sid, node, **kwargs)
+
+    rt = w.open()
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "remove", race)
+        rt.run_once()
+    assert w.cache.pending_withdrawal(CID, w.space) and w.read() == edit
+    w.history.clear()
+    rt.run_once()
+    assert not w.history and not w.cache.withdrawals() and rt.lookup(CID) is None
+    rt.run_once()
+    assert rt.lookup(CID) == w.read() == edit
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+def test_pending_replaced_by_unknown_schema_releases_without_writing(
+    pub, monkeypatch, excluded
+):
+    w = pub
+    rt = w.open()
+    w.seed(rt)
+    interrupted(w, rt, monkeypatch)
+    if not excluded:
+        w.policy.excluded.clear()
+    w.fs.write_text(w.space, w.path, '{"schema":"mobe-cell/v2"}')
+    before = w.fs.read_text(w.space, w.path)
+    w.history.clear()
+    rt = w.open()
+    for _ in range(3):
+        rt.run_once()
+    assert not w.cache.withdrawals() and not w.history
+    assert w.fs.read_text(w.space, w.path) == before
+    assert "cell.withdrawal_failed" not in w.log.names()
+
+
+@pytest.mark.parametrize("change", ["active", "unknown", "pending", "excluded"])
+def test_resume_decides_on_one_verified_version_and_live_policy(
+    pub, monkeypatch, change
+):
+    w = pub
+    rt = w.open()
+    cell = w.seed(rt)
+    interrupted(w, rt, monkeypatch)
+    w.put(replace(cell, revision=8, name="new live version"))
+    before = w.fs.read_text(w.space, w.path)
+    w.history.clear()
+    rt = w.open()
+    read = w.fs.read_text_snapshot
+    reads = []
+
+    def on_read(sid, node):
+        reads.append(node)
+        if change == "pending":
+            raise StorageError("ORGFS_CONTENT_PENDING")
+        if change == "active":
+            w.policy.excluded.clear()
+        if change == "unknown":
+            w.policy.excluded = None
+        return read(sid, node)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "read_text_snapshot", on_read)
+        patch.setattr(rt, "_read_spaces", lambda: None)
+        rt.run_once()
+    assert len(reads) == 1
+    assert bool(w.cache.withdrawals()) == (change in ("pending", "unknown"))
+    if change == "excluded":
+        absent(w)
+        assert [entry[2] for entry in w.history] == ["{}"]
+    else:
+        assert not w.history and w.fs.read_text(w.space, w.path) == before
+
+
+def test_stale_delete_preserves_changed_node_until_reverified(pub, monkeypatch):
+    w = pub
+    rt = w.open()
+    c = w.seed(rt)
+    w.policy.excluded.add(w.space)
+    remove = w.fs.remove
+    other = replace(c, revision=8, name="changed")
+    seen = []
+
+    def race(sid, path, **kwargs):
+        assert path.startswith("id:") and not kwargs.get("permanent")
+        w.fs.write_text(
+            sid, path, encode(other), expect_version=kwargs["expect_version"]
+        )
+        with pytest.raises(StorageError) as stale:
+            remove(sid, path, **kwargs)
+        seen.append(stale.value.code)
+        raise stale.value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "remove", race)
+        rt.run_once()
+    assert seen == ["stale-write"] and w.read() == other
+    assert w.cache.pending_withdrawal(CID, w.space) and w.cache.copies(CID)
+    rt.run_once()
+    absent(w)
+    assert rt.lookup(CID) == c
+
+
+def test_f6b_interrupted_old_layout_withdrawal_completes_on_later_pass(
+    pub, monkeypatch
+):
+    w = pub
+    c = w.seed(w.start("origin"))
+    write_as_older_release(w.fs, w.space, w.old, encode(c), w.fs.author)
+    w.history.clear()
+    w.policy.excluded.add(w.space)
+    rt = w.open()
+    remove = w.fs.remove
+    old = w.fs.stat(w.space, w.old)
+
+    def fail(sid, path, **kwargs):
+        if path == f"id:{old.node_id}":
+            raise StorageError("unavailable")
+        remove(sid, path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "remove", fail)
+        for _ in range(3):
+            rt.run_once()
+        assert w.fs.read_text(w.space, w.old)[0] == "{}"
+    rt.close()
+    rt = w.open()
+    rt.run_once()
+    absent(w)
+    absent(w, w.old)
+    assert rt.lookup(CID) is None and [x[2] for x in w.history] == ["{}", "{}"]
+
+
+def test_leaving_during_withdrawal_only_blocks_that_space_on_rejoin(pub, monkeypatch):
+    w = pub
+    other = w.fs.create_space(org_space_name("group-other")).space_id
+    rt = w.open()
+    w.seed(rt)
+    w.policy.excluded.add(w.space)
+    w.history.clear()
+
+    def offline(*args, **kwargs):
+        raise StorageError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "remove", offline)
+        rt.run_once()
+    pending = w.cache.pending_withdrawal(CID, w.space)
+    assert pending and w.fs.read_text(w.space, w.path)[0] == "{}"
+    spaces = w.fs.spaces
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            w.fs, "spaces", lambda: tuple(s for s in spaces() if s.space_id != w.space)
+        )
+        edit = rt.update(CID, name="changed while away")
+        for _ in range(6):
+            rt.run_once()
+        assert (
+            w.read(other) == edit
+            and w.cache.pending_withdrawal(CID, w.space) == pending
+        )
+        assert not rt.dirty() and not w.cache.load()[CID][1]
+        rt.close()
+        rt = w.open()
+        assert not rt.dirty() and w.cache.pending_withdrawal(CID, w.space) == pending
+    w.policy.excluded.clear()
+    rt.run_once()
+    absent(w)
+    assert not w.cache.pending_withdrawal(CID, w.space) and CID in rt.dirty()
+    assert [body for sid, _, body, *_ in w.history if sid == w.space] == ["{}"]
+    rt.run_once()
+    assert w.read() == w.read(other) == edit and not rt.dirty()
+
+
+@pytest.mark.parametrize("old", [False, True])
+@pytest.mark.parametrize("excluded", [False, True])
+@pytest.mark.parametrize("local", [False, True])
+def test_orphan_blank_journal_before_conditional_remove(
+    pub, monkeypatch, old, excluded, local
+):
+    w = pub
+    w.seed(w.start("peer"))
+    path = w.old if old else w.path
+    if old:
+        w.fs.remove(w.space, w.path)
+        write_as_older_release(w.fs, w.space, path, "{}", w.fs.author)
+    else:
+        w.fs.write_text(w.space, path, "{}")
+    blank = w.fs.stat(w.space, path)
+    if excluded:
+        w.policy.excluded.add(w.space)
+    rt = w.open()
+    if local:
+        cell = rt.ensure(SPEC)
+    w.history.clear()
+    attempts = []
+
+    def stop(sid, node, **kw):
+        attempts.append((sid, node, kw, w.cache.pending_withdrawal(CID, sid)))
+        raise StorageError("transport-error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.fs, "remove", stop)
+        rt.run_once()
+    assert attempts == [
+        (
+            w.space,
+            f"id:{blank.node_id}",
+            {"expect_version": blank.version},
+            (blank.node_id, blank.version),
+        )
+    ]
+    assert not w.history
+    rt.close()
+    rt = w.open()
+    rt.run_once()
+    absent(w, path)
+    assert not w.history and not w.cache.pending_withdrawal(CID, w.space)
+    rt.run_once()
+    assert not rt.dirty()
+    if local and not excluded:
+        assert w.read() == cell
+    else:
+        absent(w)
+        assert not w.history
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_non_holder_ignores_orphan_blank(pub, old):
+    w = pub
+    w.seed(w.start("peer"))
+    if old:
+        w.fs.remove(w.space, w.path)
+        write_as_older_release(w.fs, w.space, w.old, "{}", w.fs.author)
+    else:
+        w.fs.write_text(w.space, w.path, "{}")
+    w.policy.held = False
+    rt = w.open()
+    w.history.clear()
+    rt.run_once()
+    assert not w.history and not w.cache.withdrawals() and not w.policy.reads
+    assert w.fs.read_text(w.space, w.old if old else w.path)[0] == "{}"
+
+
+@pytest.mark.parametrize("change", ["author", "move", "layout", "transport-error"])
+def test_pending_ownership_rechecked_before_removal(pub, monkeypatch, change):
+    w = pub
+    rt = w.open()
+    w.seed(rt)
+    interrupted(w, rt, monkeypatch)
+    rt = w.open()
+    node, version = w.cache.pending_withdrawal(CID, w.space)
+    path = f"id:{node}"
+    if change == "move":
+        w.fs.mkdir(w.space, "archive")
+        w.fs.move(w.space, path, "archive/moved.json")
+    elif change == "layout":
+        w.fs.move(w.space, path, w.old)
+    elif change == "author":
+        w.fs.invite(w.space, "user:other", "rw")
+        write_as_older_release(w.fs, w.space, path, "other", "user:other")
+    before = w.fs.read_text(w.space, path)
+    w.history.clear()
+    w.policy.excluded.clear()
+    edit = rt.update(CID, name="new")
+    steps = []
+    clear = w.cache.clear_withdrawal
+
+    def record(cid, sid):
+        steps.append((w.cache.copies(cid), w.cache.pending_withdrawal(cid, sid)))
+        clear(cid, sid)
+
+    def offline(*args, **kwargs):
+        raise StorageError("transport-error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.cache, "clear_withdrawal", record)
+        if change == "transport-error":
+            patch.setattr(w.fs, "read_text_snapshot", offline)
+        rt.run_once()
+    assert not w.history and w.fs.read_text(w.space, path) == before
+    if change == "transport-error":
+        assert not steps and w.cache.pending_withdrawal(CID, w.space) == (node, version)
+    else:
+        assert steps == [({}, (node, version))] and not w.cache.withdrawals()
+    for _ in range(3):
+        rt.run_once()
+    assert w.read() == edit and not rt.dirty()
+    if change == "move":
+        assert w.fs.read_text(w.space, path) == before
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_move_during_verification_preserves_node(pub, monkeypatch, resume):
+    w = pub
+    rt = w.open()
+    cell = w.seed(rt)
+    if resume:
+        interrupted(w, rt, monkeypatch)
+        rt = w.open()
+        w.put(replace(cell, revision=8))
+    w.policy.excluded.add(w.space)
+    w.fs.mkdir(w.space, "archive")
+    node = f"id:{w.fs.stat(w.space, w.path).node_id}"
+    text = w.fs.read_text(w.space, node)[0]
+    real = rt._mirror._read_node
+    moved = []
+
+    def move_before_verification(*args, **kwargs):
+        if not moved:
+            moved.append(w.fs.move(w.space, node, "archive/moved.json"))
+        return real(*args, **kwargs)
+
+    w.history.clear()
+    monkeypatch.setattr(rt._mirror, "_read_node", move_before_verification)
+    rt.run_once()
+    assert moved and not w.history
+    rt.run_once()
+    assert w.fs.read_text(w.space, node)[0] == text
+    assert not w.cache.pending_withdrawal(CID, w.space)
+
+
+def test_orphan_blank_outside_organization_targets_is_untouched(pub, monkeypatch):
+    w = pub
+    rt = w.open()
+    w.seed(rt)
+    w.fs.write_text(w.space, w.path, "{}")
+    monkeypatch.setattr(rt._spaces, "write_spaces", lambda *args: ())
+    rt.run_once()
+    assert w.fs.read_text(w.space, w.path)[0] == "{}" and not w.cache.withdrawals()
