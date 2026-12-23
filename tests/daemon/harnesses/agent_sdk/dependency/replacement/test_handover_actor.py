@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -210,3 +211,26 @@ def test_nothing_is_started_while_the_runtime_ends(rig: _Prepared) -> None:
     rig.refusal(rig.start("change", token))
     assert rig.launcher.events == ["start None", "stop None"]
     assert [spec.model for spec in rig.store.load().harnesses] == [None]
+
+
+def test_a_restart_is_not_prepared_while_another_start_is_under_way(rig: _Prepared) -> None:
+    """Its holder would stop and start beside that start; an ordinary start only gets no credential."""
+
+    launch, reached, go_on = rig.launcher.start, threading.Event(), threading.Event()
+
+    def held(spec: HarnessLaunchSpec):
+        reached.set()
+        assert go_on.wait(20.0)
+        return launch(spec)
+
+    rig.launcher.start = held
+    other = rig.start("other", None, _SONNET)
+    try:
+        assert reached.wait(20.0)
+        rig.actor.submit(PrepareHarnessReplacementCommand("restart", _projection(_OPUS), True))
+        rig.assert_refused("restart")
+        assert rig.prepare() is None
+    finally:
+        go_on.set()
+    rig.events.wait(other, 20.0)
+    assert rig.launcher.running() == ["sonnet"]

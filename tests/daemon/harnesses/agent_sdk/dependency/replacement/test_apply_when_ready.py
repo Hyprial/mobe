@@ -135,10 +135,13 @@ def test_only_the_newest_settings_are_applied(download: _Download) -> None:
 
 
 def test_another_model_is_applied_too(download: _Download) -> None:
+    """Waiting has not spent the one restart a member gets for settings that differ."""
+
     _set_model(download.app, "claude-other-model")
     wait_until(lambda: _state(download).state is CellReconcileState.DEGRADED, timeout=30.0)
     download.assert_old_worker_runs()
     _settled(download, 0.3)
+    assert download.app._cell_reconcile_effects._drift_exhausted == {}
     download.finished.set()
     _tick_until(download, lambda: _state(download).state is CellReconcileState.ACTIVE)
     _settled(download)
