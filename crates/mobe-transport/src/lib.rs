@@ -1,9 +1,10 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub mod config;
+mod deadline;
 pub mod diagnostics;
 mod events;
 mod keys;
@@ -39,6 +40,10 @@ pub struct TransportConfig {
     pub multicast_enabled: bool,
     pub gossip_enabled: bool,
     pub shared_memory: bool,
+    pub lock_wait_seconds: f64,
+    pub put_slow_seconds: f64,
+    pub callback_queue_capacity: usize,
+    pub query_queue_capacity: usize,
 }
 
 impl PartialEq<&TransportConfig> for TransportConfig {
@@ -47,20 +52,33 @@ impl PartialEq<&TransportConfig> for TransportConfig {
     }
 }
 
+impl TransportConfig {
+    pub const DEFAULT_LEASE_MS: u64 = 30_000;
+    pub const DEFAULT_CONNECT_RETRY_MAX_MS: u64 = 8_000;
+    pub const DEFAULT_LOCK_WAIT_SECONDS: f64 = 30.0;
+    pub const DEFAULT_PUT_SLOW_SECONDS: f64 = 5.0;
+    pub const DEFAULT_CALLBACK_QUEUE_CAPACITY: usize = 4096;
+    pub const DEFAULT_QUERY_QUEUE_CAPACITY: usize = 512;
+}
+
 impl Default for TransportConfig {
     fn default() -> Self {
         Self {
             listen: Vec::new(),
             connect: Vec::new(),
             mode: "peer".to_owned(),
-            lease_ms: 30_000,
+            lease_ms: Self::DEFAULT_LEASE_MS,
             keep_alive: 4,
             connect_retry_initial_ms: 500,
-            connect_retry_max_ms: 8_000,
+            connect_retry_max_ms: Self::DEFAULT_CONNECT_RETRY_MAX_MS,
             connect_retry_multiplier: 2.0,
             multicast_enabled: false,
             gossip_enabled: false,
             shared_memory: false,
+            lock_wait_seconds: Self::DEFAULT_LOCK_WAIT_SECONDS,
+            put_slow_seconds: Self::DEFAULT_PUT_SLOW_SECONDS,
+            callback_queue_capacity: Self::DEFAULT_CALLBACK_QUEUE_CAPACITY,
+            query_queue_capacity: Self::DEFAULT_QUERY_QUEUE_CAPACITY,
         }
     }
 }
@@ -79,7 +97,7 @@ pub struct TransportSample {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TransportEvent {
     SessionOpened,
     SessionClosed,
@@ -97,13 +115,19 @@ pub enum TransportEvent {
     QueryableDropFailed,
     QueryableRetireFailed,
     LockWaitExceeded,
-    PutSlow,
+    PutSlow {
+        key: String,
+        elapsed_seconds: f64,
+        threshold_seconds: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportError {
     Closed,
     Timeout,
+    RebuildQueryDrainTimeout,
+    CloseQueryDrainTimeout,
     Overloaded,
     KeyRejected,
     ConfigInvalid(String),
@@ -115,6 +139,12 @@ impl fmt::Display for TransportError {
         match self {
             Self::Closed => formatter.write_str("session closed"),
             Self::Timeout => formatter.write_str("transport timeout"),
+            Self::RebuildQueryDrainTimeout => {
+                formatter.write_str("native query effects did not drain before rebuild")
+            }
+            Self::CloseQueryDrainTimeout => {
+                formatter.write_str("native query effects did not drain")
+            }
             Self::Overloaded => formatter.write_str("transport overloaded"),
             Self::KeyRejected => formatter.write_str("transport key rejected"),
             Self::ConfigInvalid(message) => {
@@ -162,7 +192,7 @@ pub trait Sink: Send + Sync {
 }
 
 pub struct Transport {
-    config: Mutex<TransportConfig>,
+    initial_config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
     owner: recovery::SessionOwner,
     closed: AtomicBool,
@@ -181,7 +211,7 @@ impl Transport {
         config.validate()?;
         let owner = recovery::SessionOwner::with_factory(config.clone(), Arc::clone(&factory))?;
         Ok(Self {
-            config: Mutex::new(config),
+            initial_config: config,
             factory,
             owner,
             closed: AtomicBool::new(false),
@@ -189,10 +219,7 @@ impl Transport {
     }
 
     pub fn config(&self) -> TransportConfig {
-        self.config
-            .lock()
-            .map(|config| config.clone())
-            .unwrap_or_default()
+        self.owner.config()
     }
 
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
@@ -209,7 +236,18 @@ impl Transport {
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        self.owner.put(key_expr, payload)
+        let threshold_seconds = self.initial_config.put_slow_seconds;
+        let started = Instant::now();
+        self.owner.put(key_expr, payload)?;
+        let elapsed_seconds = started.elapsed().as_secs_f64();
+        if elapsed_seconds > threshold_seconds {
+            self.owner.emit(TransportEvent::PutSlow {
+                key: key_expr.to_owned(),
+                elapsed_seconds,
+                threshold_seconds,
+            });
+        }
+        Ok(())
     }
 
     pub fn get(
@@ -322,16 +360,12 @@ impl Transport {
 
     pub fn reconfigure_connect(&self, endpoints: Vec<String>) -> TransportResult<()> {
         self.ensure_open()?;
-        let mut config = self.config();
-        config.connect = endpoints;
+        let config = TransportConfig {
+            connect: endpoints,
+            ..self.initial_config.clone()
+        };
         config.validate()?;
-        let result = self.owner.reconfigure(config.clone());
-        if result.is_ok() {
-            if let Ok(mut current) = self.config.lock() {
-                *current = config;
-            }
-        }
-        result
+        self.owner.reconfigure(config)
     }
 
     pub fn on_rebuild(&self, hook: Arc<dyn Fn() + Send + Sync>) -> Registration {

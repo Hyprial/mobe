@@ -23,6 +23,10 @@
 #   ``::test_request_blob_coalesces_fetches_and_stores_the_blob``.
 # - ``test_round3_r5_zero_length_holder_reply_fails_bounded`` is unchanged
 #   (it passes on both runtimes; package S renames ``OrgFsRuntime``).
+# - S6 slice A4 (2026-12-22): the two real-transport tests run on python and
+#   rust through ``open_transport_session``; ``test_review_fix_6_fetches_missing_update_blob_and_retries_once``
+#   also covers both mixed python/rust directions. The three ``state_peers``
+#   tests use an in-process network and never open a transport session.
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
@@ -30,26 +34,41 @@ from collections.abc import Iterator
 import hashlib
 import json
 import threading
-import time
 
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
 from tests.daemon.orgfs.mesh.replication.state_support import (
     StatePeers,
     open_state_peers,
     shared_space,
 )
 from tests.daemon.orgfs.runtime_state.support import Peer, eventually, holds, text
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 from ..support import (
-    _port,
     isolated_orgfs_environment as isolated_orgfs_environment,
 )
 
 _LARGE = "x" * 1_800_000
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 @pytest.fixture
@@ -67,17 +86,33 @@ def _pending(peer: Peer, space_id: str, ref: str) -> None:
     assert error.value.code == "content-pending"
 
 
-def test_review_fix_6_fetches_missing_update_blob_and_retries_once(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("owner_impl", "reader_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_review_fix_6_fetches_missing_update_blob_and_retries_once(
+    tmp_path, owner_impl: str, reader_impl: str
+) -> None:
     """Review P1 fix 6: a >512000-byte write crosses two Zenoh loopback sessions."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        reader_transport = open_transport_session(reader_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, reader_transport)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
-        time.sleep(0.3)
 
         def online(node: str) -> bool:
             return node in {"node-a", "node-b"}
@@ -104,12 +139,18 @@ def test_review_fix_6_fetches_missing_update_blob_and_retries_once(tmp_path) -> 
         owner_transport.close()
 
 
-def test_round3_r5_zero_length_holder_reply_fails_bounded(tmp_path) -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_round3_r5_zero_length_holder_reply_fails_bounded(tmp_path, impl: str) -> None:
     """R5: a holder replying length 0 yields bounded blob-unavailable."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    holder_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    receiver_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    holder_transport = open_transport_session(impl, listen=(endpoint,))
+    try:
+        receiver_transport = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        holder_transport.close()
+        raise
+    wait_pair_connected(holder_transport, receiver_transport)
     device_owners = {"node-a": "user:owner"}
     receiver = OrgFsRuntime(
         tmp_path / "receiver", node_id="node-b", author="user:owner",
@@ -117,7 +158,6 @@ def test_round3_r5_zero_length_holder_reply_fails_bounded(tmp_path) -> None:
     actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     registration = None
     try:
-        time.sleep(0.3)
         digest = hashlib.sha256(b"data").hexdigest()
         response = json.dumps(
             {

@@ -14,13 +14,31 @@ Decision record (file header; no inline comments by repository rule):
 - The wire contract gives ``get_liveliness`` the ``actor`` and ``mailbox``
   families only; ``daemon`` tokens can be declared and observed but not
   fetched. Each test uses a key the contract allows for its operation.
+- ``get_liveliness`` has three endings and they are not interchangeable: a
+  key nobody holds ends the reply channel with nothing; a client asking a
+  holder that has stopped answering gets an error reply and raises a timeout;
+  a budget that is already spent is refused before any query is sent. Only
+  the first is an empty list. The last two go to the adapter directly,
+  because the authority refuses a spent budget itself and would make that
+  case pass for a reason that is not under test.
 """
 
 from __future__ import annotations
 
-from mobe.core.runtime.ports import KeySpace
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+from contextlib import closing
 
-from .support import SILENCE, Collector, unique_actor, wait_until
+import pytest
+
+from mobe.core.runtime.ports import KeySpace, NativeTransport
+
+from .conftest import open_native
+from .support import SILENCE, Collector, free_endpoint, unique_actor, wait_until
 
 
 def _live(session, key: str) -> list[str]:
@@ -131,6 +149,119 @@ def test_get_liveliness_returns_nothing_for_a_key_with_no_token(pair) -> None:
     owner, peer = pair
 
     assert peer.get_liveliness(KeySpace().actor_liveliness(unique_actor("nobody"))) == []
+
+
+@pytest.mark.parametrize("budget", [0.0, -1.0])
+def test_a_spent_budget_is_a_timeout_not_an_absent_token(
+    native: NativeTransport, budget: float
+) -> None:
+    """A caller that has no time left must not be told that nobody is online.
+
+    Both adapters are asked directly: the authority refuses a spent budget
+    before an adapter sees it, so through ``pair`` this case would pass for a
+    reason that is not the one under test. The budget is spent on a key whose
+    token is live, so an adapter that answered from the network would return
+    a token and one that hid the spent budget would return nothing; neither is
+    the outcome a caller can act on.
+    """
+
+    keys = KeySpace()
+    key = keys.actor_liveliness(unique_actor("actor"))
+    token = native.declare_liveliness(key, generation=1)
+    try:
+        assert wait_until(lambda: _live(native, key) == [key], timeout=10.0), _live(native, key)
+
+        with pytest.raises(TimeoutError):
+            native.get_liveliness(key, timeout=budget)
+        assert _live(native, key) == [key], "a refused budget left the session unusable"
+    finally:
+        token.close()
+
+    assert wait_until(lambda: _live(native, key) == [], timeout=10.0)
+
+
+_TOKEN_HOLDER = """
+import sys
+
+from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
+
+implementation, endpoint, key = sys.argv[1:4]
+with build_native_transport(None, implementation="python") as probe:
+    config = type(probe.config).from_environment(listen=(endpoint,))
+holder = build_native_transport(config, implementation=implementation)
+token = holder.declare_liveliness(key, generation=1)
+print("ready", flush=True)
+sys.stdin.buffer.read(1)
+token.close()
+holder.close()
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="suspending the token holder needs SIGSTOP")
+def test_a_silent_holder_is_a_timeout_for_a_client_and_still_live_for_a_peer(impl: str) -> None:
+    """What a session concludes from a holder that is known and has stopped answering.
+
+    A client holds no liveliness state of its own, so it waits for the holder
+    and Zenoh ends the wait with an error reply. Both adapters raise a
+    timeout for it. The Rust adapter used to drop that reply and return
+    nothing, which a reader takes for "nobody holds this key". A key that no
+    session ever held ends the reply channel without an error; that case is
+    the test above.
+
+    A peer answers from the token it was told about and keeps reporting it
+    until the holder's lease expires, on both adapters. That is the protocol's
+    behaviour and is recorded here so that the client case is not mistaken
+    for the only outcome.
+
+    The holder is another process of the same implementation, stopped with
+    SIGSTOP: nothing inside one process can keep a Zenoh session from
+    answering a query it receives. Both askers connect and see the token
+    before the holder is stopped, because a stopped holder cannot answer a
+    session that connects later. The askers are adapters without the
+    authority, for the reason given in the test above.
+    """
+
+    keys = KeySpace()
+    key = keys.actor_liveliness(unique_actor("actor"))
+    endpoint = free_endpoint()
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _TOKEN_HOLDER, impl, endpoint, key],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert holder.stdout is not None
+        readable, _, _ = select.select([holder.stdout], [], [], 15.0)
+        assert readable and holder.stdout.readline() == b"ready\n", "the token holder did not start"
+        with (
+            closing(open_native(impl, connect=(endpoint,))) as peer,
+            closing(open_native(impl, connect=(endpoint,), mode="client")) as client,
+        ):
+            for name, asker in (("peer", peer), ("client", client)):
+                assert wait_until(lambda: _live(asker, key) == [key], timeout=15.0), (
+                    f"the {name} never saw the token: {_live(asker, key)}"
+                )
+
+            holder.send_signal(signal.SIGSTOP)
+            _, status = os.waitpid(holder.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status), "the token holder did not stop"
+
+            assert _live(peer, key) == [key], "a peer no longer reports a token it was told about"
+
+            budget = 1.0
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                client.get_liveliness(key, timeout=budget)
+            assert time.monotonic() - started >= budget * 0.9
+    finally:
+        if holder.poll() is None:
+            holder.send_signal(signal.SIGCONT)
+            holder.terminate()
+            try:
+                holder.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                holder.kill()
+                holder.wait()
 
 
 def test_get_liveliness_stops_returning_a_token_once_it_is_dropped(pair) -> None:

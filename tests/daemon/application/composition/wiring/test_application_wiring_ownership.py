@@ -1,4 +1,12 @@
-"""Native startup checkpoints, one graph definition and conservative routine probes."""
+"""Native startup checkpoints, one graph definition and conservative routine probes.
+
+Decision record (S6 slice A5, 2026-12-22):
+- ``_start_native_runtime`` guards ``endpoints.build_native_transport`` instead
+  of ``ZenohConfig.build`` so the loopback/isolation assertions run on both
+  python and rust transports without importing ``ZenohConfig``.
+- ``test_native_startup_keeps_actor_checkpoint_order_without_late_forwarding``
+  runs explicitly on both python and rust via ``MOBE_TRANSPORT_IMPL``.
+"""
 from __future__ import annotations
 
 import ast
@@ -10,14 +18,24 @@ import socket
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from mobe.core.app.application.netendpoints import endpoints as endpoints_module
 from mobe.core.app.application.wiring import graph as graph_module
 from mobe.core.app.user_key import ipc as signing_ipc
-from mobe.core.edge.adapters.transport.transport import ZenohConfig
 from mobe.identity import DeviceRecord, UserKey, write_device_record
 from mobe.kernel import DaemonRequestError, DaemonStartupPhase, atomic_json_write, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.runtime.environment import UNIT_USER_ID
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    require_transport_impl,
+)
 from tests.support.pac import TIER_LAUNCHES
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
 @pytest.fixture
@@ -41,18 +59,18 @@ def _start_native_runtime(application, monkeypatch):
         application.zenoh_listen = (
             f"tcp/127.0.0.1:{reservation.getsockname()[1]}",
         )
-    native_build = ZenohConfig.build
+    native_build = endpoints_module.build_native_transport
 
-    def guarded_build(config):
+    def guarded_build(config, **options):
         assert not config.gossip_scouting
         assert not config.multicast_scouting
         assert config.listen
         for endpoint in (*config.listen, *config.connect):
             host = endpoint.partition("/")[2].rsplit(":", 1)[0].strip("[]")
             assert host in {"127.0.0.1", "::1", "localhost"}
-        return native_build(config)
+        return native_build(config, **options)
 
-    monkeypatch.setattr(ZenohConfig, "build", guarded_build)
+    monkeypatch.setattr(endpoints_module, "build_native_transport", guarded_build)
     application._home_guard.claim()
     application._migrate_logs_at_startup()
     application._startup_step(
@@ -68,8 +86,14 @@ def _closed_records(application):
     ]
 
 
-def test_native_startup_keeps_actor_checkpoint_order_without_late_forwarding(application, monkeypatch):
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_native_startup_keeps_actor_checkpoint_order_without_late_forwarding(
+    application, monkeypatch, impl: str
+):
+    require_transport_impl(impl)
+    monkeypatch.setenv("MOBE_TRANSPORT_IMPL", impl)
     _start_native_runtime(application, monkeypatch)
+    assert application._transport.transport_info()["impl"] == impl
     records = _closed_records(application)
     expected = [
         DaemonStartupPhase.ACTOR_RUNTIME,

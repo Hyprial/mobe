@@ -42,7 +42,7 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
@@ -70,6 +70,9 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 from mobe.core.runtime.ports import LocalReferences, Scope
+
+if TYPE_CHECKING:
+    from mobe.core.runtime.ports import TransportControl
 
 
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
@@ -527,9 +530,9 @@ class _ForwardingOpsMixin:
         self._forwarding_effective = current
         poll = getattr(backend, "last_poll", None)
         peers = poll.get("peers") if isinstance(poll, dict) else None
-        set_endpoint_peers = getattr(self._transport, "set_endpoint_peers", None)
-        if isinstance(peers, dict) and callable(set_endpoint_peers):
-            set_endpoint_peers(peers)
+        transport: TransportControl | None = self._transport
+        if isinstance(peers, dict) and transport is not None:
+            transport.set_endpoint_peers(peers)
         self._redial_forwarding(current)
         if current == previous:
             return
@@ -597,7 +600,7 @@ class _ForwardingOpsMixin:
         if withdrawal is None:
             return
         remaining_forwarding, connect = withdrawal
-        transport = getattr(self, "_transport", None)
+        transport: TransportControl | None = self._transport
         if transport is None:
             self._forwarding_effective = remaining_forwarding
             self._forwarding_dialed = remaining_forwarding
@@ -606,9 +609,7 @@ class _ForwardingOpsMixin:
             return
         started_at = time.monotonic()
         transport.reconfigure_connect(connect)
-        set_endpoint_peers = getattr(transport, "set_endpoint_peers", None)
-        if callable(set_endpoint_peers):
-            set_endpoint_peers(remaining_endpoint_peers)
+        transport.set_endpoint_peers(remaining_endpoint_peers)
         self._forwarding_effective = remaining_forwarding
         self._forwarding_dialed = remaining_forwarding
         self._forwarding_redial_attempted = None

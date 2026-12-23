@@ -266,15 +266,15 @@ def _verify_liveliness_wait_releases_gil() -> None:
             ready.set()
             timeout = 1.0
             started = time.monotonic()
-            samples = _call_with_progress(
-                client.get_liveliness,
-                (key, timeout),
-                ready,
-                threading.Event(),
-                window=(timeout / 4, timeout * 3 / 4),
-            )
+            with pytest.raises(actors.transport.TransportTimeout):
+                _call_with_progress(
+                    client.get_liveliness,
+                    (key, timeout),
+                    ready,
+                    threading.Event(),
+                    window=(timeout / 4, timeout * 3 / 4),
+                )
             assert time.monotonic() - started >= timeout * 0.9
-            assert samples == []
         finally:
             if peer.poll() is None:
                 peer.send_signal(signal.SIGCONT)

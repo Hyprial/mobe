@@ -1,10 +1,25 @@
-"""Seed a committed session through receive, then migrate between two serving daemons."""
+"""Seed a committed session through receive, then migrate between two serving daemons.
 
+Decision record (S6 slice A4, 2026-12-22):
+- Overrides the module-scoped ``pair`` fixture locally to run the two serving
+  daemons and the seeding ``TeleportLink`` session on python, rust, and both
+  mixed python/rust source-vs-target directions via ``MOBE_TRANSPORT_IMPL``
+  (for the isolated daemon subprocesses) and ``open_transport_session`` (for
+  the in-process seeding client).
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
 import json
+from pathlib import Path
+import shutil
+import socket
 import sqlite3
+import tempfile
 from uuid import uuid4
 
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+import pytest
+
 from mobe.core.engine.teleport.protocol import (
     CommitRequest,
     PrepareRequest,
@@ -15,17 +30,90 @@ from mobe.core.engine.teleport.stream import pack_bundle
 from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT
 from mobe.core.engine.transfer.archive.bundle import export_bundle
 from mobe.kernel import user_service_manager, write_private_file_atomic
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    open_transport_session,
+    require_transport_impl,
+)
 
 from .conftest import (
+    Pair,
     SOURCE_NODE,
     TARGET_NODE,
+    _daemon,
+    _stop,
+    _stub_directory,
     agent_home,
     agent_rows,
     desired_harness,
+    free_tcp_endpoint,
     request,
     running,
+    short_temp_root,
     teleport,
 )
+
+
+@dataclass
+class _TypedPair(Pair):
+    source_impl: str = "python"
+    target_impl: str = "python"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def pair(
+    _warm_native_transport: None, request: pytest.FixtureRequest
+) -> Iterator[_TypedPair]:
+    source_impl, target_impl = request.param
+    require_transport_impl(source_impl)
+    require_transport_impl(target_impl)
+    root = Path(tempfile.mkdtemp(prefix="tp-", dir=short_temp_root()))
+    calls_log = root / "stub-calls.log"
+    stubs = _stub_directory(root, calls_log)
+    endpoint = free_tcp_endpoint()
+    source = _daemon(root, "src", SOURCE_NODE, stubs, listen=endpoint)
+    target = _daemon(root, "tgt", TARGET_NODE, stubs, connect=endpoint)
+    source.env["MOBE_TRANSPORT_IMPL"] = source_impl
+    target.env["MOBE_TRANSPORT_IMPL"] = target_impl
+    try:
+        with socket.socket() as offline:
+            offline.bind(("127.0.0.1", 0))
+            addr = f"127.0.0.1:{offline.getsockname()[1]}"
+            for daemon in (source, target):
+                daemon.env["MAGPIE_ADDR"] = addr
+            source.start()
+            target.start()
+            yield _TypedPair(
+                root,
+                source,
+                target,
+                calls_log,
+                source_impl=source_impl,
+                target_impl=target_impl,
+            )
+    finally:
+        _stop(source)
+        _stop(target)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def seed_committed_session(pair, root, name, session, content):
@@ -46,8 +134,9 @@ def seed_committed_session(pair, root, name, session, content):
         extra_files={TRANSCRIPT: (content, 0o600)},
     )
     packed = pack_bundle(root / "bundle", root / "bundle.tar")
-    transport = ZenohTransport(
-        ZenohConfig(connect=(pair.source.env["MOBE_ZENOH_LISTEN"],))
+    transport = open_transport_session(
+        pair.source_impl,
+        connect=(pair.source.env["MOBE_ZENOH_LISTEN"],),
     )
     try:
         link = TeleportLink(transport)

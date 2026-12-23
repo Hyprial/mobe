@@ -5,13 +5,16 @@
 #   raises the sync package's ``SyncError`` (the state runtime catches that,
 #   not the journal's ``StoreError``).  ``test_d5...`` passes on both runtimes
 #   and keeps ``OrgFsRuntime``, which package S points at the new runtime.
+# - S6 slice A4 (2026-12-22): both loopback tests run on python and rust
+#   through ``open_transport_session``;
+#   ``test_d3_liveliness_flicker_settles_holder_and_fetches_blob`` also covers
+#   both mixed python/rust directions.
 """Loopback coverage for OrgFS holder settlement under liveliness flicker."""
 
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
-import socket
 import threading
 import time
 
@@ -20,17 +23,24 @@ import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
 @pytest.fixture(autouse=True)
 def isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
@@ -60,15 +70,29 @@ def _assert_equal(actual, expected):
     return actual
 
 
+@pytest.mark.parametrize(
+    ("owner_impl", "reader_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_d3_liveliness_flicker_settles_holder_and_fetches_blob(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, owner_impl: str, reader_impl: str
 ) -> None:
     """D3: announce after liveliness but before the shared verdict must settle."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Holder settlement models private sidecar admission (§7), retaining presence gates.
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        reader_transport = open_transport_session(reader_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, reader_transport)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     events: list[tuple[str, str, dict[str, object]]] = []
@@ -81,7 +105,6 @@ def test_d3_liveliness_flicker_settles_holder_and_fetches_blob(
     actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner_token = reader_token = None
     try:
-        time.sleep(0.3)
         owner.bind_transport(owner_transport, supplier_online=lambda _node: True)
         live = {"node-a": True}
         reader.bind_transport(
@@ -192,14 +215,20 @@ def test_d3_liveliness_flicker_settles_holder_and_fetches_blob(
         owner_transport.close()
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_d5_agent_liveliness_has_no_effect_before_host_syncs_over_loopback(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, impl: str
 ) -> None:
     """D5: only a host token may drive OrgFS announce and sync effects."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(impl, listen=(endpoint,))
+    try:
+        reader_transport = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, reader_transport)
     device_owners = {"node-owner": "user:owner", "node-reader": "user:reader"}
     owner = OrgFsRuntime(
         tmp_path / "owner", node_id="node-owner", author="user:owner",
@@ -219,7 +248,6 @@ def test_d5_agent_liveliness_has_no_effect_before_host_syncs_over_loopback(
     scheduled: list[str] = []
     agent_token = host_token = None
     try:
-        time.sleep(0.3)
         owner.bind_transport(owner_transport, supplier_online=lambda _node: True)
         reader.bind_transport(reader_transport, supplier_online=lambda _node: True)
         space = owner.facade.create_space("team")

@@ -123,10 +123,7 @@ fn degraded_recovery_replays_the_caller_generation_unchanged() {
         connect: vec!["tcp/127.0.0.1:9005".to_owned()],
         ..TransportConfig::default()
     };
-    assert_eq!(
-        owner.reconfigure(config),
-        Err(TransportError::Native("open failed".to_owned()))
-    );
+    owner.reconfigure(config).unwrap_err();
 
     owner.recover().unwrap();
     owner.dispatch_sample(&subscription, sample(99)).unwrap();

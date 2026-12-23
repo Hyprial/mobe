@@ -13,21 +13,24 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from mobe.core.runtime.ports import ActorHostRegistryPort
     from mobe.kernel import ActorHost
 
 
-from mobe.core.edge.adapters.transport.transport.api import Registration, TransportSample
+from mobe.core.edge.adapters.transport.transport.api import (
+    Registration,
+    TransportSample,
+    TransportSession,
+)
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.transport.presence_actor import (
     ActorOnlineTransition,
     PresenceAuthority,
     PresenceProjection,
 )
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +53,16 @@ class PresenceObservation:
     admission: str
 
 
+class _PresenceSession(TransportSession, Protocol):
+    def on_rebuild(self, hook: Callable[[], None]) -> Callable[[], None]: ...
+
+
 class LivelinessDirectory:
     """Materialized actor/mailbox presence from Zenoh liveliness tokens."""
 
     def __init__(
         self,
-        session: ZenohTransport,
+        session: _PresenceSession,
         keys: KeySpace | None = None,
         *,
         on_actor_online: Callable[[str], None] | None = None,

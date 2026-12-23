@@ -37,7 +37,8 @@ from mobe.kernel import (
 
 from mobe.kernel import EffectCompleted, EffectRequest
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample, TransportSession
+from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
+from mobe.core.runtime.ports import ControlledTransportSession
 
 from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
 
@@ -554,7 +555,7 @@ class RuntimeDirectory:
 
     def bind_transport(
         self,
-        session: TransportSession,
+        session: ControlledTransportSession,
         *,
         supplier_online: Callable[[str], bool] | None = None,
         holder_candidates: Callable[[], tuple[str, ...]] | None = None,
@@ -581,13 +582,11 @@ class RuntimeDirectory:
                 f"{KeySpace().prefix}/org/fs/announce/*",
                 lambda sample: self._admit_directory_sample("announce", sample),
             )
-            observe_liveliness = getattr(session, "observe_liveliness", None)
-            if callable(observe_liveliness):
-                self._liveliness_registration = observe_liveliness(
-                    f"{KeySpace().prefix}/liveliness/actor/*",
-                    lambda sample: self._admit_directory_sample("liveliness", sample),
-                    history=True,
-                )
+            self._liveliness_registration = session.observe_liveliness(
+                f"{KeySpace().prefix}/liveliness/actor/*",
+                lambda sample: self._admit_directory_sample("liveliness", sample),
+                history=True,
+            )
             self._open_node_queries()
             self._bind_spaces(() if bind_first is None else bind_first())
         finally:
@@ -600,11 +599,9 @@ class RuntimeDirectory:
             self._stop_supplier_online = observe_supplier_online(
                 self._supplier_became_online
             )
-        on_rebuild_complete = getattr(session, "on_rebuild_complete", None)
-        if callable(on_rebuild_complete):
-            self._stop_rebuild_complete = on_rebuild_complete(
-                self._transport_rebuild_completed
-            )
+        self._stop_rebuild_complete = session.on_rebuild_complete(
+            self._transport_rebuild_completed
+        )
 
 
     def _scan_device_owner_index(self, directory_space: str) -> dict[str, str]:

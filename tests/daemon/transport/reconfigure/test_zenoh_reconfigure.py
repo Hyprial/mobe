@@ -6,27 +6,63 @@ it (forwarding defaults plan §C, step 2; the brief interruption is approved).
 These run against real loopback sessions: the claim is that TRAFFIC reaches a
 peer the session did not dial before, through the declarations the caller
 already holds -- not that a new tuple was stored.
+
+Decision record (S6 slice A1, 2026-12-22): behavioural reconfigure tests run on
+both python and rust through ``open_transport_session`` (wrapping
+``build_native_transport`` in ``TransportSessionAuthority``), using contract
+``KeySpace`` families where the original test used ad-hoc ``reconf/*`` keys.
+
+Python-only tests in this file (no Rust factory/replay-injection seam from Python):
+- test_a_close_that_raises_after_closing_is_still_replaced: replaces private _session with _FakeSession and monkeypatches zenoh.open.
+- test_both_opens_failing_never_keeps_the_closed_session: replaces private _session and monkeypatches zenoh.open to fail both opens.
+- test_a_failed_replay_still_clears_rebuilding: monkeypatches private ZenohTransport._replay and asserts private _rebuilding.
+- test_a_publish_on_a_closed_session_reopens_and_retries_once: injects private _session with put_error and monkeypatches zenoh.open.
+- test_concurrent_publishes_reopen_the_dead_session_once: injects private _session=_AlwaysClosedSession and monkeypatches zenoh.open to count opens.
+- test_a_declare_on_a_closed_session_reopens_and_retries_once: injects private _session with declare_error and monkeypatches zenoh.open.
+- test_a_degraded_session_recovers_without_a_terminal_attempt: mutates private _session/_replay/_emit_diagnostic/_DEGRADED_RECOVERY_* and monkeypatches zenoh.open.
+- test_recovery_and_redial_never_install_two_sessions: mutates private _session/_DEGRADED_RECOVERY_* and monkeypatches zenoh.open to synchronize recovery with redial.
 """
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from collections.abc import Callable, Iterator
 import socket
 import time
-from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from threading import Timer
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
-from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
+from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
+from mobe.core.edge.adapters.transport.transport.presence import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 from mobe.kernel import GenerationScheduler
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    open_transport_session,
+    require_transport_impl,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(params=IMPLEMENTATIONS)
+def impl(request: pytest.FixtureRequest) -> str:
+    return require_transport_impl(request.param)
 
 
 def _endpoint() -> str:
@@ -48,9 +84,25 @@ def _eventually(check: Callable[[], bool], *, act: Callable[[], None] | None = N
 
 
 @pytest.fixture
-def pair() -> Iterator[tuple[ZenohTransport, ZenohTransport, str]]:
+def pair(impl: str) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority, str]]:
     """A (dials nobody) and B (listening on b): not connected to each other."""
 
+    a_listen, b_listen = _endpoint(), _endpoint()
+    a = open_transport_session(impl, listen=(a_listen,))
+    try:
+        b = open_transport_session(impl, listen=(b_listen,))
+    except BaseException:
+        a.close()
+        raise
+    try:
+        yield a, b, b_listen
+    finally:
+        a.close()
+        b.close()
+
+
+@pytest.fixture
+def python_pair() -> Iterator[tuple[ZenohTransport, ZenohTransport, str]]:
     a_listen, b_listen = _endpoint(), _endpoint()
     a = ZenohTransport(ZenohConfig(listen=(a_listen,)))
     b = ZenohTransport(ZenohConfig(listen=(b_listen,)))
@@ -63,17 +115,18 @@ def pair() -> Iterator[tuple[ZenohTransport, ZenohTransport, str]]:
 
 def test_a_rebuilt_session_reaches_a_new_peer_through_existing_subscriptions(pair) -> None:
     a, b, b_endpoint = pair
+    keys = KeySpace()
+    actor = f"reconf-sub.{time.time_ns():x}"
     received: list[bytes] = []
-    subscription = a.subscribe("reconf/**", lambda sample: received.append(sample.payload))
+    subscription = a.subscribe(keys.inbox_all(actor), lambda sample: received.append(sample.payload))
 
-    # Not connected yet: a put from B cannot arrive.
-    b.put("reconf/x", b"before")
+    b.put(keys.inbox(actor, "before"), b"before")
     time.sleep(0.5)
     assert received == []
 
     a.reconfigure_connect((b_endpoint,))
 
-    assert _eventually(lambda: bool(received), act=lambda: b.put("reconf/x", b"after"))
+    assert _eventually(lambda: bool(received), act=lambda: b.put(keys.inbox(actor, "after"), b"after"))
     assert set(received) == {b"after"}
     subscription.close()
 
@@ -102,18 +155,18 @@ def test_orgfs_queryable_answers_after_responder_session_rebuild(pair) -> None:
 
 def test_a_registration_closed_before_the_rebuild_is_not_replayed(pair) -> None:
     a, b, b_endpoint = pair
+    keys = KeySpace()
+    actor = f"reconf-closed.{time.time_ns():x}"
     closed: list[bytes] = []
     live: list[bytes] = []
-    a.subscribe("reconf/**", lambda sample: closed.append(sample.payload)).close()
-    a.subscribe("reconf/**", lambda sample: live.append(sample.payload))
+    a.subscribe(keys.inbox_all(actor), lambda sample: closed.append(sample.payload)).close()
+    a.subscribe(keys.inbox_all(actor), lambda sample: live.append(sample.payload))
 
-    # The transport forgot the closed one, so a long-lived daemon's list of
-    # declarations does not grow with every handle it ever closed.
-    assert len(a._registrations) == 1
+    assert a.projection().registrations == 1
 
     a.reconfigure_connect((b_endpoint,))
 
-    assert _eventually(lambda: bool(live), act=lambda: b.put("reconf/x", b"m"))
+    assert _eventually(lambda: bool(live), act=lambda: b.put(keys.inbox(actor, "m"), b"m"))
     assert closed == []
 
 
@@ -142,15 +195,16 @@ def test_presence_is_rebuilt_not_carried_over(pair) -> None:
 
 def test_an_invalid_endpoint_is_refused_before_the_session_is_touched(pair) -> None:
     a, b, b_endpoint = pair
+    keys = KeySpace()
+    actor = f"reconf-invalid.{time.time_ns():x}"
     a.reconfigure_connect((b_endpoint,))
     received: list[bytes] = []
-    a.subscribe("reconf/**", lambda sample: received.append(sample.payload))
+    a.subscribe(keys.inbox_all(actor), lambda sample: received.append(sample.payload))
 
     with pytest.raises(ValueError):
         a.reconfigure_connect(("not-an-endpoint",))
 
-    # The old session and its declarations still carry traffic.
-    assert _eventually(lambda: bool(received), act=lambda: b.put("reconf/x", b"still"))
+    assert _eventually(lambda: bool(received), act=lambda: b.put(keys.inbox(actor, "still"), b"still"))
 
 
 class _FakeSession:
@@ -239,11 +293,11 @@ def test_both_opens_failing_never_keeps_the_closed_session(monkeypatch) -> None:
         a.close()
 
 
-def test_a_failed_replay_still_clears_rebuilding(pair, monkeypatch) -> None:
+def test_a_failed_replay_still_clears_rebuilding(python_pair, monkeypatch) -> None:
     """Replay runs inside the rebuild gate; an exception there must not leave
     every caller waiting forever."""
 
-    a, b, b_endpoint = pair
+    a, b, b_endpoint = python_pair
     a.reconfigure_connect((b_endpoint,))
 
     def boom() -> None:

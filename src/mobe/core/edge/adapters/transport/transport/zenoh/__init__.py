@@ -6,7 +6,7 @@ from mobe.core.edge.adapters.transport.transport.zenoh.config import (
 )
 from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import _QueryDispatcher
 from mobe.core.edge.adapters.transport.transport.zenoh.locks import TransportLockTimeout
-from mobe.core.edge.adapters.transport.transport.zenoh.presence import (
+from mobe.core.edge.adapters.transport.transport.presence import (
     LivelinessDirectory,
     PresenceObservation,
 )

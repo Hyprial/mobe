@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::mem::{discriminant, Discriminant};
 use std::sync::{Arc, Mutex};
 
 use crate::{EventSink, TransportEvent};
@@ -6,7 +7,7 @@ use crate::{EventSink, TransportEvent};
 #[derive(Clone, Default)]
 pub(crate) struct EventRecorder {
     events: Arc<Mutex<Vec<TransportEvent>>>,
-    overflow_counts: Arc<Mutex<HashMap<(TransportEvent, String), u64>>>,
+    overflow_counts: Arc<Mutex<HashMap<(Discriminant<TransportEvent>, String), u64>>>,
     sink: Arc<Mutex<Option<EventSink>>>,
 }
 
@@ -51,7 +52,7 @@ impl EventRecorder {
             .lock()
             .map(|mut counts| {
                 let count = counts
-                    .entry((event.clone(), key_expr.to_owned()))
+                    .entry((discriminant(event), key_expr.to_owned()))
                     .or_insert(0);
                 *count += 1;
                 *count == 1 || *count % 100 == 0
