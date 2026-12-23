@@ -200,6 +200,9 @@ class RustTransport:
     def callback_overflow_count(self):
         return self._native.callback_overflow_count()
 
+    def lock_holder(self):
+        return self._call(self._native.lock_holder)
+
     def close(self, deadline=None):
         return self._call(self._native.close, deadline)
 

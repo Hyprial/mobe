@@ -1,7 +1,7 @@
 use std::mem;
 use std::sync::Arc;
 
-use super::{lock_poison, short_error, EventSink, Inner, SessionOwner};
+use super::{short_error, EventSink, Inner, SessionOwner};
 use crate::{Session, SessionState, TransportEvent};
 
 impl Inner {
@@ -10,6 +10,7 @@ impl Inner {
         session: Arc<dyn Session>,
         event: TransportEvent,
         sink: Option<EventSink>,
+        rebuild: &std::sync::Mutex<Option<crate::LockHolder>>,
     ) {
         if let Some(sink) = sink {
             session.set_event_sink(sink);
@@ -32,7 +33,7 @@ impl Inner {
         }
         self.events.push(event);
         self.reopen_error = None;
-        self.finish_foreground_rebuild(Ok(()));
+        self.finish_foreground_rebuild(rebuild, Ok(()));
     }
 
     pub(super) fn take_completed_replay_hooks(&mut self) -> Vec<Arc<dyn Fn() + Send + Sync>> {
@@ -67,7 +68,7 @@ impl Inner {
 impl SessionOwner {
     pub(super) fn retry_missing_declarations(&self, generation: u64) {
         let hooks = {
-            let mut inner = lock_poison(&self.shared.inner);
+            let mut inner = self.shared.inner.lock_poison();
             if inner.state != SessionState::Open
                 || inner.generation != generation
                 || inner.recovery_last_error.is_none()

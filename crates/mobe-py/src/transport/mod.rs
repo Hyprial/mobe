@@ -22,6 +22,53 @@ create_exception!(transport, TransportNativeError, PyRuntimeError);
 
 const LONGEST_WAIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
+/// Label the calling Python thread for ``lock_holder`` reports, once per thread.
+///
+/// Python threads have no Rust name; the Python name and identifier let the
+/// report show the holder's live Python stack.
+fn label_thread(py: Python<'_>) {
+    thread_local! {
+        static LABELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if LABELLED.with(|labelled| labelled.replace(true)) {
+        return;
+    }
+    let labelled = py
+        .import("threading")
+        .and_then(|threading| {
+            let name = threading
+                .getattr("current_thread")?
+                .call0()?
+                .getattr("name")?
+                .extract::<String>()?;
+            let ident = threading.getattr("get_ident")?.call0()?.extract::<u64>()?;
+            Ok((name, ident))
+        })
+        .unwrap_or_else(|_| ("<python thread>".to_owned(), 0));
+    mobe_transport::name_current_thread(&labelled.0, labelled.1);
+}
+
+/// The live Python stack of a thread, or the marker the Python transport uses.
+fn python_stack(py: Python<'_>, ident: Option<u64>) -> PyResult<String> {
+    let Some(ident) = ident.filter(|ident| *ident != 0) else {
+        return Ok("<no Python frame>".to_owned());
+    };
+    let frames = py
+        .import("sys")?
+        .getattr("_current_frames")?
+        .call0()?
+        .cast_into::<PyDict>()?;
+    let Some(frame) = frames.get_item(ident)? else {
+        return Ok("<no Python frame>".to_owned());
+    };
+    let lines = py
+        .import("traceback")?
+        .getattr("format_stack")?
+        .call1((frame,))?
+        .extract::<Vec<String>>()?;
+    Ok(lines.concat())
+}
+
 /// Seconds from Python as a wait that can neither panic nor overflow a deadline.
 fn bounded_wait(seconds: f64) -> Duration {
     Duration::try_from_secs_f64(seconds.max(0.0))
@@ -169,17 +216,20 @@ impl Transport {
 
     #[getter]
     fn listen(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        label_thread(py);
         let config = self.inner.config();
         Ok(PyTuple::new(py, config.listen)?.unbind().into_any())
     }
 
     #[getter]
     fn connect(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        label_thread(py);
         let config = self.inner.config();
         Ok(PyTuple::new(py, config.connect)?.unbind().into_any())
     }
 
     fn put(&self, py: Python<'_>, key: &str, payload: &[u8]) -> PyResult<()> {
+        label_thread(py);
         let transport = Arc::clone(&self.inner);
         let key = key.to_owned();
         let payload = payload.to_vec();
@@ -196,6 +246,7 @@ impl Transport {
         timeout: f64,
         all_replies: bool,
     ) -> PyResult<(Vec<(String, Py<PyBytes>, String, u64)>, Vec<String>)> {
+        label_thread(py);
         let transport = Arc::clone(&self.inner);
         let key_expr = key_expr.to_owned();
         let payload = payload.map(ToOwned::to_owned);
@@ -233,6 +284,7 @@ impl Transport {
         key_expr: &str,
         timeout: f64,
     ) -> PyResult<Vec<(String, Py<PyBytes>, String, u64)>> {
+        label_thread(py);
         let transport = Arc::clone(&self.inner);
         let key_expr = key_expr.to_owned();
         let samples = py
@@ -255,6 +307,7 @@ impl Transport {
         callback: Py<PyAny>,
         generation: u64,
     ) -> PyResult<Registration> {
+        label_thread(py);
         validate_callable(py, &callback)?;
         let sink = Arc::new(PySink {
             callback,
@@ -278,6 +331,7 @@ impl Transport {
         history: bool,
         generation: u64,
     ) -> PyResult<Registration> {
+        label_thread(py);
         validate_callable(py, &callback)?;
         let sink = Arc::new(PySink {
             callback,
@@ -300,6 +354,7 @@ impl Transport {
         handler: Py<PyAny>,
         generation: u64,
     ) -> PyResult<Registration> {
+        label_thread(py);
         validate_callable(py, &handler)?;
         let log_key = key_expr.to_owned();
         let native_handler = Box::new(move |selector: &str| {
@@ -331,6 +386,7 @@ impl Transport {
         handler: Py<PyAny>,
         generation: u64,
     ) -> PyResult<Registration> {
+        label_thread(py);
         validate_callable(py, &handler)?;
         let log_key = key_expr.to_owned();
         let native_handler = Box::new(
@@ -367,6 +423,7 @@ impl Transport {
         key: &str,
         generation: u64,
     ) -> PyResult<Registration> {
+        label_thread(py);
         let transport = Arc::clone(&self.inner);
         let key = key.to_owned();
         let registration = py
@@ -379,18 +436,21 @@ impl Transport {
 
     #[pyo3(signature = (deadline = None))]
     fn close(&self, py: Python<'_>, deadline: Option<f64>) -> PyResult<()> {
+        label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.close(deadline.map(bounded_wait)))
             .map_err(to_py_err)
     }
 
     fn reconfigure_connect(&self, py: Python<'_>, endpoints: Vec<String>) -> PyResult<()> {
+        label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.reconfigure_connect(endpoints))
             .map_err(to_py_err)
     }
 
     fn on_rebuild(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
+        label_thread(py);
         validate_callable(py, &hook)?;
         let hook = Python::attach(|py| hook.clone_ref(py));
         let registration = self.inner.on_rebuild(Arc::new(move || {
@@ -404,6 +464,7 @@ impl Transport {
     }
 
     fn on_rebuild_complete(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
+        label_thread(py);
         validate_callable(py, &hook)?;
         let hook = Python::attach(|py| hook.clone_ref(py));
         let registration = self.inner.on_rebuild_complete(Arc::new(move || {
@@ -416,7 +477,8 @@ impl Transport {
         })
     }
 
-    fn session_health(&self) -> PyResult<Py<PyAny>> {
+    fn session_health(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        label_thread(py);
         Python::attach(|py| {
             let health = self.inner.session_health();
             let dict = PyDict::new(py);
@@ -442,11 +504,13 @@ impl Transport {
         })
     }
 
-    fn set_endpoint_peers(&self, peers: std::collections::HashMap<String, String>) {
+    fn set_endpoint_peers(&self, py: Python<'_>, peers: std::collections::HashMap<String, String>) {
+        label_thread(py);
         self.inner.set_endpoint_peers(peers.into_iter().collect());
     }
 
     fn link_diagnostic_counters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        label_thread(py);
         link_counters_dict(py, py.detach(|| self.inner.link_diagnostic_counters()))
     }
 
@@ -459,19 +523,31 @@ impl Transport {
     }
 
     fn lock_holder(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        let holder = self.inner.lock_holder();
-        holder
-            .map(|values| {
-                let dict = PyDict::new(py);
-                for (key, value) in values {
-                    dict.set_item(key, value)?;
-                }
-                Ok(dict.into_any().unbind())
-            })
-            .transpose()
+        label_thread(py);
+        let Some(holder) = self.inner.lock_holder() else {
+            return Ok(None);
+        };
+        let dict = PyDict::new(py);
+        dict.set_item("thread", &holder.thread)?;
+        dict.set_item(
+            "role",
+            match holder.role {
+                mobe_transport::LockRole::Lock => "lock",
+                mobe_transport::LockRole::Rebuild => "rebuild",
+            },
+        )?;
+        let held = (holder.since.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+        dict.set_item("heldSeconds", held)?;
+        dict.set_item("stack", python_stack(py, holder.python_thread)?)?;
+        dict.set_item(
+            "acquiredAt",
+            holder.acquired_at.map(|site| site.to_string()),
+        )?;
+        Ok(Some(dict.into_any().unbind()))
     }
 
     fn query_status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        label_thread(py);
         let values = self.inner.query_status();
         let rows = values
             .into_iter()
@@ -481,6 +557,7 @@ impl Transport {
     }
 
     fn set_event_sink(&self, py: Python<'_>, sink: Py<PyAny>) -> PyResult<()> {
+        label_thread(py);
         validate_callable(py, &sink)?;
         self.inner.set_event_sink(binding_event_sink(Some(sink)));
         Ok(())

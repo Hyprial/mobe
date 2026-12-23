@@ -14,7 +14,28 @@ pub mod recovery;
 pub mod session;
 
 pub use recovery::EventSink;
+pub use deadline::name_current_thread;
 pub use session::{Registration, Session, SessionFactory};
+
+/// Who the owner lock report names as blocking the transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockRole {
+    Lock,
+    Rebuild,
+}
+
+/// The holder of the owner lock, or of a rebuild that runs without it.
+///
+/// ``python_thread`` is the Python thread identifier when the holder entered
+/// through the binding; a reader uses it to show that thread's Python stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockHolder {
+    pub thread: String,
+    pub role: LockRole,
+    pub since: Instant,
+    pub acquired_at: Option<&'static std::panic::Location<'static>>,
+    pub python_thread: Option<u64>,
+}
 
 pub type TransportResult<T> = Result<T, TransportError>;
 
@@ -415,8 +436,8 @@ impl Transport {
         self.drops.queries()
     }
 
-    pub fn lock_holder(&self) -> Option<std::collections::BTreeMap<String, String>> {
-        None
+    pub fn lock_holder(&self) -> Option<LockHolder> {
+        self.owner.lock_holder()
     }
 
     pub fn query_status(&self) -> Vec<(usize, usize)> {

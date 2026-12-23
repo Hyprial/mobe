@@ -1,6 +1,6 @@
 use std::io;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,7 @@ use super::{
     ensure_accepting, lock_poison, short_error, validate_rebuild, Declaration, Inner,
     ReplayDeclaration, SessionOwner,
 };
-use crate::deadline::{lock_before, remaining};
+use crate::deadline::{current_rebuild_holder, lock_before, remaining, TrackedGuard};
 use crate::{
     Session, SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent,
     TransportResult, TransportSample,
@@ -47,14 +47,23 @@ impl Inner {
         Ok(id)
     }
 
-    pub(super) fn begin_foreground_rebuild(&mut self) -> Arc<ForegroundRebuild> {
+    pub(super) fn begin_foreground_rebuild(
+        &mut self,
+        record: &Mutex<Option<crate::LockHolder>>,
+    ) -> Arc<ForegroundRebuild> {
+        *lock_poison(record) = Some(current_rebuild_holder());
         let rebuild = Arc::new(ForegroundRebuild::default());
         self.enter_rebuilding();
         self.foreground_rebuild = Some(Arc::clone(&rebuild));
         rebuild
     }
 
-    pub(super) fn finish_foreground_rebuild(&mut self, result: TransportResult<()>) {
+    pub(super) fn finish_foreground_rebuild(
+        &mut self,
+        record: &Mutex<Option<crate::LockHolder>>,
+        result: TransportResult<()>,
+    ) {
+        *lock_poison(record) = None;
         if let Some(rebuild) = self.foreground_rebuild.take() {
             *lock_poison(&rebuild.result) = Some(result);
             rebuild.finished.notify_all();
@@ -77,9 +86,9 @@ impl SessionOwner {
             .ok_or(TransportError::Timeout)
     }
 
-    pub(super) fn lock_open_session(&self, end: Instant) -> TransportResult<MutexGuard<'_, Inner>> {
+    pub(super) fn lock_open_session(&self, end: Instant) -> TransportResult<TrackedGuard<'_, Inner>> {
         loop {
-            let inner = lock_before(&self.shared.inner, end)?;
+            let inner = self.shared.inner.lock_before(end)?;
             if let Some(rebuild) = inner.foreground_rebuild.clone() {
                 drop(inner);
                 rebuild.wait(end)?;
@@ -141,7 +150,7 @@ impl SessionOwner {
         end: Instant,
         spawn: impl FnOnce(Self, Reopen) -> io::Result<()>,
     ) -> TransportResult<()> {
-        let mut inner = lock_before(&self.shared.inner, end)?;
+        let mut inner = self.shared.inner.lock_before(end)?;
         if inner.draining_for_reconfigure {
             inner = self.wait_for_reconfigure_drain(inner, end)?;
         }
@@ -166,7 +175,7 @@ impl SessionOwner {
             old_session: inner.retire_session(),
             generation,
         };
-        let rebuild = inner.begin_foreground_rebuild();
+        let rebuild = inner.begin_foreground_rebuild(&self.shared.rebuild);
         drop(inner);
         if let Err(error) = spawn(self.clone(), reopen) {
             self.fail_foreground_rebuild(
@@ -189,13 +198,13 @@ impl SessionOwner {
         generation: u64,
         error: TransportError,
     ) -> TransportResult<()> {
-        let mut inner = lock_poison(&self.shared.inner);
+        let mut inner = self.shared.inner.lock_poison();
         validate_rebuild(&inner, generation)?;
         inner.state = SessionState::Degraded;
         inner.recovery_attempts = 0;
         inner.recovery_last_error = Some(short_error(&error));
         inner.reopen_error = Some(error.clone());
-        inner.finish_foreground_rebuild(Err(error));
+        inner.finish_foreground_rebuild(&self.shared.rebuild, Err(error));
         drop(inner);
         self.start_recovery_worker();
         Ok(())
@@ -316,7 +325,7 @@ mod tests {
         let (_, generation) = owner.current_session(end).unwrap();
         let mut waiting = None;
         let result = owner.reopen_after(generation, end, |owner, _| {
-            waiting = lock_poison(&owner.shared.inner).foreground_rebuild.clone();
+            waiting = owner.shared.inner.lock_poison().foreground_rebuild.clone();
             Err(io::Error::other("injected launch failure"))
         });
 
