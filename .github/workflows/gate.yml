@@ -79,6 +79,10 @@
 #   compared. static prints new inline comments as ::warning annotations
 #   (scripts/ci/check_inline_comments.py without --strict exits 0); it is a
 #   reminder, which is how this workflow keeps continue-on-error out.
+# - gui-unit also runs the GUI request-architecture gate, its self-test and the
+#   unavailable-copy gate with its self-test (#1878, KP-434), in a step of
+#   their own with the same exact-base rule, so the earlier ledger step stays
+#   unchanged.
 # - The old-name gate (2026-12-03, product rename, task brief deliverable 3)
 #   runs in `static` before the locked environment is installed, like the other
 #   gates there, so it stays standard library only. Its whitelist only shrinks
@@ -536,6 +540,21 @@ jobs:
           fi
           node scripts/ci/check_gui_request_paths.mjs "${args[@]}"
           node scripts/ci/check_gui_mock_source.mjs "${args[@]}"
+      - name: Check GUI request architecture and unavailable copy against the base
+        env:
+          GUI_ARCHITECTURE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          node --test gui/tests/architecture/daemon-request.node.mjs gui/tests/architecture/unavailable-copy-ledger.node.mjs
+          args=()
+          if [[ "${GUI_ARCHITECTURE_BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${GUI_ARCHITECTURE_BASE_SHA}" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "${GUI_ARCHITECTURE_BASE_SHA}"
+            args=(--base-ref "${GUI_ARCHITECTURE_BASE_SHA}")
+          else
+            echo "no base commit for this event: the ledgers are checked, not compared"
+          fi
+          node scripts/ci/check_gui_request_architecture.mjs "${args[@]}"
+          node scripts/ci/check_gui_unavailable_copy.mjs "${args[@]}"
       - name: Test GUI motion rules
         run: node --test scripts/ci/check_gui_motion.selftest.mjs
       - name: Check GUI motion tokens and imports

@@ -230,22 +230,53 @@ def _associated(method: str, params: dict[str, Any], result: dict[str, Any]) -> 
     )
 
 
+_RECEPTION_TARGET = {"from": "user:guest", "recipient": WORKER_ADDRESS, "org": "support"}
+_OFFER = {"document": "c." + "a" * 26, "replyId": "4" * 32}
+_PRIVATE_CHAT = {"ok": True, "conversationId": "dc." + "b" * 26, "document": _OFFER["document"]}
+_EXAMPLE_DEADLINE_MS = 4_102_444_800_000
+
+
 GROUP_EXAMPLES = (
     MethodExampleSet(
         method="conversations.reception",
         cases=(
             MethodExample(
                 name="prompt", kind="success", description="The question and reply were stored in this private chat",
-                params={"from": OPERATOR, "recipient": WORKER_ADDRESS, "org": "support",
-                        "action": "send", "text": "我想进群", "operation": "1" * 32},
-                result={"ok": True, "phase": "prompt", "messageId": "1" * 32, "replyId": "2" * 32,
-                        "document": "c." + "a" * 26, "conversationId": "dc." + "b" * 26,
-                        "expiresAt": CREATED_AT_MS + 300000},
+                params={**_RECEPTION_TARGET, "action": "send", "text": "我想进群", "operation": "1" * 32},
+                result={**_PRIVATE_CHAT, "phase": "prompt", "messageId": "1" * 32, "replyId": "2" * 32,
+                        "expiresAt": _EXAMPLE_DEADLINE_MS},
+            ),
+            MethodExample(
+                name="offer", kind="success", description="The original chat contains a group to confirm",
+                params={**_RECEPTION_TARGET, "action": "send", "text": "请拉我进release", "operation": "3" * 32},
+                result={**_PRIVATE_CHAT, **_OFFER, "phase": "offered", "messageId": "3" * 32,
+                        "expiresAt": _EXAMPLE_DEADLINE_MS},
+            ),
+            MethodExample(
+                name="display", kind="success", description="The session host retains the one-use receipt",
+                params={**_RECEPTION_TARGET, **_OFFER, "action": "displayed"},
+                result={"ok": True, "phase": "displayed", "receipt": "5" * 32},
+            ),
+            MethodExample(
+                name="confirm", kind="success", description="The host attached the receipt to the confirmation",
+                params={**_RECEPTION_TARGET, **_OFFER, "action": "send", "text": "确认",
+                        "operation": "6" * 32, "receipt": "5" * 32},
+                result={**_PRIVATE_CHAT, **_OFFER, "phase": "pending", "messageId": "6" * 32},
+            ),
+            MethodExample(
+                name="status", kind="success", description="Only the result of this request was checked",
+                params={**_RECEPTION_TARGET, **_OFFER, "action": "result"},
+                result={"ok": True, "phase": "pending"},
+            ),
+            MethodExample(
+                name="forget", kind="success", description="The original view closed before confirmation",
+                params={**_RECEPTION_TARGET, **_OFFER, "action": "forget"},
+                result={"ok": True, "phase": "forgotten"},
             ),
             MethodExample(
                 name="none", kind="empty", description="No request in this chat",
                 reason="No confirmation by this local account and device",
-                params={"from": OPERATOR, "recipient": WORKER_ADDRESS, "org": "support", "action": "result"},
+                params={**_RECEPTION_TARGET, "action": "result"},
                 result={"ok": True, "phase": "none"},
             ),
             MethodExample(

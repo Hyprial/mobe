@@ -87,6 +87,7 @@
 | <a id="d-machine-identity-unknown"></a>平台机器身份读取分为 KNOWN、UNREADABLE 和 ABSENT。UNREADABLE 不修改设备绑定或密钥记录并由 daemon 在后台以有界退避重试。ABSENT 保留现有身份并告警，创建新身份时使用本机稳定替代值。KNOWN 只把当前主机的替代值原地升级为平台值，其他不匹配按换机处理。 | 2026-12-22 | 协调者裁定（t1rd，2026-12-22），#1937 | 由 #2036 实现，合入后生效 | 平台身份读取、设备绑定、用户签名密钥、设备加密密钥、serving recovery | key.json 字段不变。绑定可选记录 machineSource 供来源类型日志使用，决策只比较当前操作计算的替代值 |
 | <a id="d-org-authority-recovery"></a>多授权方的凭据刷新与复归设备成员补齐 | 2026-12-18 | [恢复设计](../design/org-authority-refresh-and-rejoin.md)（#1224） | 提交评审，合入后约束实现 | 由凭据层完成已开始的刷新。复归授权方从已信任的授权方补齐传输记录，再应用组织文档中的授权列表 | #1221、#1222。核对刷新中断、三端传输就绪与托管冷启动 |
 | <a id="d-daemon"></a>daemon 作为唯一常驻后端，GUI 先确保 daemon | 2026-11-15 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | bootstrap、GUI launcher | 关闭界面不停止 daemon |
+| <a id="d-daemon-final-close"></a>daemon 关闭尾部沿用最后一次关闭的模式 | 2026-12-22 | Issue #1948、PR #2044 | 生效中 | 登出关闭结束时检查是否已收到其他停止请求。若已收到，保留已完成的步骤并在原退出时限内补跑最终关闭。只向出生标记可核实的进程组首进程所在组发送终止信号，已发送终止信号的组在共用宽限期后可继续清理。主动停止但关闭不完整时记录失败并以 0 退出（systemd 的显式停止不重启，但会把返回 1 的单元标为 failed）。登出关闭不完整时补跑最终关闭，不在原进程重开 | 检查后到达的停止请求可能使进程退出而未执行最终关闭，由 #1948 跟踪。无法核实已回收的首进程时保留记录并报告关闭不完整。启动、运行失败和关闭超时强制退出仍为非零；进程组身份检查与发信号之间存在系统调用窗口 |
 | <a id="d-login"></a>init 不登录，登录统一由 daemon 托管 | 2026-11-18 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | init、login、auth.relogin | 检查历史 CLI 和 HTTP 登录说明 |
 | <a id="d-no-daemon"></a>login --no-daemon 和进程内登录 | 2026-11-18 | [变更记录 L358](../../CHANGELOG.md#L358) | 被 [init 不登录，登录统一由 daemon 托管](#d-login) 取代 | 登录选项 | 保留 Codex 和构建工具同名选项 |
 | <a id="d-switch"></a>login --switch-account 与 owner 自动改写 | 2026-11-23 | [参考记录](known-problems.md) | 被 [一个 home 永久绑定单一账号，换账号换 home](#d-one-home) 取代 | CLI、owner_migration | KP-112，检查旧稿的跨账号流程 |
@@ -96,6 +97,7 @@
 | <a id="d-interactive"></a>交互会话自登记、旧启动方法与会话 effect 表 | 2026-12-09 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 被 [交互成员由 daemon 创建和监督，载体经成员 relay 上报](#d-member) 取代 | session.*、交互场景 | 四个跑者仍读恒空数组，升级老端断言保留 |
 | <a id="d-member"></a>交互成员由 daemon 创建和监督，载体经成员 relay 上报 | 2026-12-09 | [现行契约](../../contract/daemon-lifecycle/interactive-turn-refresh.md) | 生效中 | 成员启动、turn 回执 | S10 终端驱动迁移另验，KP-307 不恢复旧数组 |
 | <a id="d-pty"></a>旧 PTY 连接器与 ConPTY 传输 | UNKNOWN | [变更记录 L394](../../CHANGELOG.md#L394) | 已退役 | HarnessLauncher | 保留现有成员终端与真实终端测试 |
+| <a id="d-agent-destroy-resumable"></a>删除 Agent 先保存计划再清理。清理期间显示“正在删除”、拒收新消息、占住名字。重启后自动续一次，之后由用户用同一命令继续。对不上的残留记录后跳过 | 2026-12-22 | #1899、#1902、[中断后继续删除 Agent](../design/agent-destroy-resumable-2026-12-22.md) | 设计阶段，待负责人批准，待 #1903 实现 | Agent 注册表、收件、定时任务、CLI 与 GUI | 迟到写入落到同名新 Agent 的问题现在就有，放到第二步。同名创建的参数重放另见 #1894 |
 | <a id="d-frozen-name"></a>已销毁 agent 的名字冻结账本 | 2026-11-19 | [变更记录 L356](../../CHANGELOG.md#L356) | 已退役 | 注册表、命名 | 名字可复用，身份不可继承 |
 | <a id="d-gateway"></a>旧会员模型网关 | 2026-12-05 | [设计记录](../design/design-model-router-integration-2026-10-09.md) | 已退役 | 旧网关服务 | 本机 Magpie 和服务暴露类别仍有效 |
 | <a id="d-provider-cli"></a>mobe user provider 命令组 | 2026-12-08 合入 | [迁移与操作](../guides/migration-provider-magpie.md) | 已退役 | CLI | 使用顶层 mobe provider，保留 user.provider.* 请求 |

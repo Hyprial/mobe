@@ -87,6 +87,14 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
         'node scripts/ci/check_gui_mock_source.mjs "${args[@]}"',
     ):
         assert fragment in ledgers
+    architecture = commands.pop(2)
+    for fragment in (
+        "node --test gui/tests/architecture/daemon-request.node.mjs gui/tests/architecture/unavailable-copy-ledger.node.mjs",
+        'args=(--base-ref "${GUI_ARCHITECTURE_BASE_SHA}")',
+        'node scripts/ci/check_gui_request_architecture.mjs "${args[@]}"',
+        'node scripts/ci/check_gui_unavailable_copy.mjs "${args[@]}"',
+    ):
+        assert fragment in architecture
     assert commands == [
         'uv sync --locked --python "${PYTHON_VERSION}" --extra test',
         "npm --prefix gui ci",

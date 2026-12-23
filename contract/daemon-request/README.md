@@ -924,9 +924,18 @@ changed or removed method, a `x-mobe-mutates` or example change) MUST
 regenerate `gui/src/dev/contract-mock/contract.generated.json` in the same PR with
 `node gui/scripts/generate-reference-client.mjs`. That file is generated and is
 never edited by hand; `npm --prefix gui run client:reference:check` fails when it
-is stale. A new method needs no other GUI change: the Contract Mock, its
-in-browser form and the same-origin host derive the method list, `mutates` and
-examples from that table.
+is stale. The Contract Mock, its in-browser form and the same-origin host
+derive the method list, `mutates` and examples from the contract. When adding
+a parameter pattern, run `uv run python scripts/verify/gen_pattern_parity.py`
+to record the daemon validator's decisions for the browser tests.
+
+The in-browser mock also implements the [GUI host's view checks](../gui-session/README.md).
+The HTTP envelope's `x-mobe-session-reception` field identifies the method
+whose display receipt belongs to a single view. Test the request sequence
+against both forms. Send the confirmation without a receipt from the browser.
+The host attaches the one it retained from the matching display, exactly once.
+The mock's fixed example deadline keeps the scenario replayable. The daemon
+sets the real deadline to five minutes after issuing the reply.
 
 The same module also runs inside the browser for front-end development
 (`connectContractMock` in `gui/src/dev/contract-mock`). The Python package

@@ -348,6 +348,9 @@ class HarnessPortClient:
             **({"lastError": error} if error is not None else {}),
         }
 
+    def cleanup_member_processes(self, timeout: float) -> bool:
+        return self.actor.cleanup_member_processes(timeout)
+
     def orphan_status(self) -> tuple[dict[str, object], ...]:
         return self.actor.orphan_status()
 
@@ -602,20 +605,25 @@ class HarnessPortClient:
         if lane is not None and not lane.close(max(0.0, deadline - time.monotonic())):
             self.drain_complete = False
             raise RuntimeError("orphan collection did not drain before harness teardown")
-        try:
-            command_complete = self.call(
-                StopHarnessesCommand(
-                    f"harness:stop:{uuid.uuid4().hex}", int(deadline * 1000)
-                ),
-                HarnessesStopped,
-                timeout=timeout,
-            ).drain_complete
-        except BaseException:
-            self.drain_complete = False
-            raise
-        if not command_complete:
-            self.drain_complete = False
-            return
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.drain_complete = False
+                return
+            try:
+                command_complete = self.call(
+                    StopHarnessesCommand(
+                        f"harness:stop:{uuid.uuid4().hex}", int(deadline * 1000)
+                    ),
+                    HarnessesStopped,
+                    timeout=remaining,
+                ).drain_complete
+            except BaseException:
+                self.drain_complete = False
+                raise
+            if command_complete:
+                break
+            time.sleep(min(0.01, max(0.0, remaining)))
         runtime_complete = self.actor.close_runtime(
             max(0.0, deadline - time.monotonic())
         )

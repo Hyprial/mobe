@@ -104,6 +104,97 @@ export function createApi(client) {
   assert.equal(kinds(report).includes('request-fanout'), false);
 });
 
+test('a function is named by its property, assignment or variable, and a callback counts for its caller', () => {
+  const repo = fixture();
+  write(repo, 'gui/src/features/demo.ts', `
+export function createApi(client, retry) {
+  const ports = {};
+  ports.read = async () => client.agent.list({});
+  ports.write = async () => client.agent.create({});
+  const twice = async () => { await client.agent.list({}); await client.agent.create({}); };
+  return {
+    ports,
+    twice,
+    list: async () => client.agent.list({}),
+    create: (async name => client.agent.create({ name })),
+    async poll() { while (true) await retry(() => client.agent.list({})); },
+    async both() { await retry(() => client.agent.list({})); await retry(() => client.agent.create({})); },
+  };
+}
+`);
+  const report = script.scan(repo);
+  assert.deepEqual(report.findings, [
+    { kind: 'request-fanout', path: 'gui/src/features/demo.ts', subject: 'createApi.both', count: 2 },
+    { kind: 'request-fanout', path: 'gui/src/features/demo.ts', subject: 'createApi.twice', count: 2 },
+    { kind: 'request-in-loop', path: 'gui/src/features/demo.ts', subject: 'createApi.poll', count: 1 },
+  ]);
+});
+
+test('splitting one operation into local arrow functions does not hide its requests', () => {
+  const repo = fixture();
+  write(repo, 'gui/src/features/demo.tsx', `
+export async function submit(client) {
+  const read = () => client.agent.list({});
+  const write = () => client.agent.create({});
+  await read();
+  await write();
+}
+export function Page({ client }) {
+  const load = async () => { await client.agent.list({}); };
+  const add = async () => { await client.agent.create({}); };
+  useEffect(() => { void load(); void add(); }, []);
+  return null;
+}
+export function createPorts(client) {
+  const list = () => client.agent.list({});
+  const create = () => client.agent.create({});
+  return { list, create };
+}
+`);
+  assert.deepEqual(script.scan(repo).findings.map(row => [row.kind, row.subject, row.count]), [
+    ['request-fanout', 'Page', 2], ['request-fanout', 'submit', 2],
+  ]);
+});
+
+test('a lookup in a local collection is not a request, but the same path on another field is', () => {
+  const repo = fixture();
+  const body = field => `
+export class Demo {
+  private readonly agent = ${field};
+  pick() { this.agent.list({}); this.agent.create({}); }
+}
+`;
+  write(repo, 'gui/src/features/demo.ts', body('new Map()'));
+  assert.deepEqual(script.scan(repo).findings, []);
+  write(repo, 'gui/src/features/demo.ts', body('client.agent'));
+  assert.deepEqual(kinds(script.scan(repo)), ['request-fanout']);
+  write(repo, 'gui/src/features/demo.ts', `
+export class Demo {
+  private agent = new Map();
+  private transport = new Map();
+  bind(client) { this.agent = client.agent; }
+  pick() { this.agent.list({}); this.agent.create({}); }
+  send() { this.transport.invoke('agent.list', {}); }
+}
+`);
+  assert.deepEqual(kinds(script.scan(repo)), ['request-fanout', 'transport-bypass']);
+});
+
+test('a reviewed exception covers only the reviewed calls and must stay in use', () => {
+  const repo = fixture();
+  const store = (key, value) => `window.localStorage.setItem(${key}, ${value});\n`;
+  const reviewed = store('THEME_STORAGE_KEY', 'preference');
+  write(repo, 'gui/src/app/theme.tsx', reviewed);
+  assert.deepEqual(script.scan(repo).findings, []);
+  for (const text of [reviewed + reviewed, store("'mobe.session'", 'token')]) {
+    write(repo, 'gui/src/app/theme.tsx', text);
+    assert.deepEqual(kinds(script.scan(repo)), ['browser-storage']);
+  }
+  assert.ok(script.scan(repo).unusedExceptions.includes('gui/src/app/theme.tsx window.localStorage.setItem'));
+  for (const exception of script.REVIEWED_EXCEPTIONS) assert.ok(exception.reason.length > 0);
+  assert.deepEqual(script.scan(root).unusedExceptions, []);
+});
+
 test('server tests and declaration files are outside production source findings', () => {
   const repo = fixture();
   write(repo, 'gui/server/live/service.test.mjs', 'export const testOnly = true;\n');
