@@ -3,9 +3,12 @@
  * - Members come from the group admin controller shared with the chat page, so the panel, the mention picker and
  *   group creation read `conversations.get` once and keep one unsettled key per write.
  * - 「＋ 添加成员」 needs `canManageMembers === true` and a served `conversations.members.add`.
- * - Members are added one at a time in selection order. The first refusal or unknown result stops the run and
- *   stays on its row even if the live directory removes that candidate. An unknown result offers 重试 with
- *   the same key, every failure offers 放弃. Nothing is resent automatically.
+ * - Members are added one at a time in selection order. The first refusal or unknown result stops the run.
+ *   An unknown result offers 重试 with the same key even when the candidate row is unavailable: the shared
+ *   controller keeps the unsettled add per group with the selected member's display identity, so reopening the
+ *   panel can still name the member and offer 重试 or 放弃 whatever the candidate list's state is. A member
+ *   found in the group is reported as already joined; nothing is resent or counted as added on that basis.
+ *   Every failure offers 放弃. Nothing is resent automatically.
  * - Removing members has no entry (owner decision #4); the controller keeps the adapter.
  * - DEV-UI-04 (2026-12-12): adds search and surviving selected summary in add-members view, explicit cancel
  *   without discarding unknown operations, factual owner/device/addedBy attribution, separate ordinary member
@@ -87,6 +90,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const [attempted, setAttempted] = useState<{
     readonly id: string;
     readonly seed: GroupCandidateSeed | undefined;
+    readonly targetNotice?: string;
   } | null>(null);
   const groupOrg = resolveViewedOrgId(input.currentOrgId ?? null, org.snapshot);
   useLayoutEffect(() => {
@@ -117,9 +121,8 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
   const roster = useGroupRoster(groupOrg, id, view === 'add');
   const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)), [candidates.candidateSeeds, present]);
-  const add = snapshot.addMember;
-  const ownAdd = add.status !== 'idle' && add.groupId === id ? add : null;
-  const retainedSeed = ownAdd ? attempted?.seed : undefined;
+  const ownAdd = snapshot.addMembers[id];
+  const retainedSeed = ownAdd?.status === 'rejected' || ownAdd?.status === 'pending' ? attempted?.seed : undefined;
   const displaySeeds = useMemo(() => {
     if (!retainedSeed || openSeeds.some(seed => seed.id === retainedSeed.id)) return openSeeds;
     return [...openSeeds, retainedSeed];
@@ -234,13 +237,28 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     };
   }), [displaySeeds, avatars, roster.reason]);
 
-  const failedId = ownAdd?.status === 'unknown'
-    ? displaySeeds.find(seed => seed.reference === ownAdd.member)?.id ?? ownAdd.member
-    : ownAdd?.status === 'rejected' ? attempted?.id ?? null : null;
-  const failedCode = ownAdd?.status === 'rejected' ? ownAdd.code : undefined;
-  const failed = ownAdd && failedId && (ownAdd.status === 'unknown' || ownAdd.status === 'rejected')
-    ? { id: failedId, code: failedCode, notice: ownAdd.message, crossOwner: failedCode === 'UNSUPPORTED_TARGET' }
-    : null;
+  const unknownAdd = ownAdd?.status === 'unknown' ? ownAdd : null;
+  const unknownSeed = unknownAdd && candidates.candidateSeeds.find(seed =>
+    seed.id === unknownAdd.identity?.id || (seed.reference ?? seed.id) === unknownAdd.member);
+  const unknownId = unknownAdd ? unknownSeed?.id || unknownAdd.identity?.id || unknownAdd.member : null;
+  const joined = unknownAdd && members.find(row => row.memberId === unknownId || row.address === unknownAdd.member);
+  const unknownLabel = joined?.displayName || unknownSeed?.name || unknownAdd?.identity?.name || unknownId;
+  const failed: GroupPanelModel['add']['failed'] = unknownAdd && unknownId
+    ? {
+      id: joined?.memberId ?? unknownId,
+      notice: unknownAdd.message,
+      crossOwner: false,
+      targetNotice: joined ? `${unknownLabel} 已在群里。` : `添加 ${unknownLabel}`,
+    }
+    : ownAdd?.status === 'rejected' && attempted
+      ? {
+        id: attempted.id,
+        code: ownAdd.code,
+        notice: ownAdd.message,
+        crossOwner: ownAdd.code === 'UNSUPPORTED_TARGET',
+        targetNotice: attempted.targetNotice,
+      }
+      : null;
 
   const visibleCandidates = useMemo(() => candidateRows.filter((row) =>
     row.id === failed?.id
@@ -263,18 +281,23 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   };
   const runAdds = async (queue: readonly string[], retryMember?: string) => {
     const scope = addView.current;
-    if (!controller || scope === null || addRun.current !== null || controller.getSnapshot().addMember.status === 'pending') return;
+    if (!controller || scope === null || addRun.current !== null) return;
+    const state = controller.getSnapshot().addMembers[id];
+    if (state?.status === 'pending' || (retryMember ? state !== unknownAdd : state?.status === 'unknown')) return;
     addRun.current = scope;
     try {
       const membersToAdd = retryMember ? [retryMember, ...queue.filter(member => member !== retryMember)] : queue;
       for (const member of membersToAdd) {
         const seed = openSeeds.find(row => row.id === member);
         if (member !== retryMember && (!seed || !eligibleNow.current.has(member))) return;
-        setAttempted(current => {
-          const previousSeed = current?.id === member ? current.seed : undefined;
-          return { id: member, seed: seed ?? previousSeed };
+        setAttempted({
+          id: member,
+          seed,
+          targetNotice: member === retryMember ? failed?.targetNotice : undefined,
         });
-        const result = member === retryMember ? await controller.retryAddMember() : await controller.addMember(id, seed?.reference ?? member);
+        const result = member === retryMember
+          ? await controller.retryAddMember(id)
+          : await controller.addMember(id, seed?.reference ?? member, seed && { id: seed.id, name: seed.name });
         if (addView.current !== scope || !result) return;
         setSelected(current => current.filter(row => row !== member));
       }
@@ -353,7 +376,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onAddSelected: () => { if (canAdd && remaining.length > 0 && !failed) void runAdds(remaining); },
     onCancelAdd: () => {
       if (ownAdd?.status === 'pending' || ownAdd?.status === 'unknown') return;
-      if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState();
+      if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState(id);
       setSelected([]);
       setAddQuery('');
       setAttempted(null);
@@ -361,9 +384,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     },
     onRetryCandidates: candidates.retry,
     onRefreshRoster: roster.reload ? () => { setSelected([]); roster.reload?.(); } : undefined,
-    onRetryMember: ownAdd?.status === 'unknown' ? () => { void runAdds(remaining, failedId ?? ownAdd.member); } : undefined,
+    onRetryMember: unknownId ? () => { void runAdds(remaining, unknownId); } : undefined,
     onDismissMember: controller && failed ? () => {
-      controller.dismissAddMemberState();
+      controller.dismissAddMemberState(id);
       const rest = selected.filter(row => row !== failed.id);
       setSelected(rest);
       setAttempted(null);
