@@ -17,7 +17,11 @@ import sys
 import pytest
 
 
+from scripts.ci import architecture_section
+
+
 ROOT = Path(__file__).resolve().parents[4]
+BODY = "## Architecture\n" + "\n".join(f"{key}：无" for key in architecture_section.KEYS)
 REVIEW_SPEC = importlib.util.spec_from_file_location('architecture_review_ledger', ROOT / 'scripts/ci/architecture_review.py')
 assert REVIEW_SPEC and REVIEW_SPEC.loader
 review = importlib.util.module_from_spec(REVIEW_SPEC)
@@ -116,14 +120,14 @@ def test_registry_declares_the_ledger_and_the_gate_that_generates_it():
     assert set(registry) == {GROUP, 'application-port-ledger', *OLD_GROUPS}
 
 
-@pytest.mark.parametrize('verified', [True, False])
-def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, verified):
+def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch):
     """Undeclared, the ledger deletion is handwritten and exceeds the budget; declared, it is reproduction evidence."""
 
     source = dict(filename='src/mobe/core/edge/adapters/platform/x.py', status='modified', additions=1, deletions=0,
                   patch='@@ -0,0 +1 @@\n+new')
     ledger = deletion([ROW % (name, name) for name in ('x', 'y', 'z')], 1)
-    pull = {'base': {'ref': 'dev', 'sha': BASE}, 'head': {'sha': HEAD}, 'number': 1, 'title': 'Prune', 'body': ''}
+    pull = {'base': {'ref': 'dev', 'sha': BASE}, 'head': {'sha': HEAD}, 'number': 1,
+            'merge_commit_sha': 'c' * 40, 'title': 'Prune', 'body': BODY}
     seen = []
 
     def ask(_policy, content, **_):
@@ -138,20 +142,15 @@ def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, v
     monkeypatch.setattr(review, 'LIMIT', len(json.dumps([review.checked_patch(source)], ensure_ascii=False)))
     monkeypatch.setattr(review, 'ask', ask)
     monkeypatch.setattr(review, 'api', lambda *_, **__: 'policy')
-    monkeypatch.setattr(review, 'verified_generated', lambda _: verified)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda _: [])
     monkeypatch.setattr(review, 'generated_registry', lambda: {group: spec for group, spec in declared.items() if group != GROUP})
     before = review.report_for(pull, [source, ledger])
     assert before == {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
     assert seen.pop() == ('按声明审查', [source['filename'], LEDGER])
     monkeypatch.setattr(review, 'generated_registry', lambda: declared)
     after = review.report_for(pull, [source, ledger])
-    if verified:
-        assert after == {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
-        assert seen == [(None, [source['filename']])]
-    else:
-        assert after['status'] == 'incomplete'
-        assert after['findings'] == [f'{LEDGER}: reproduction not verified for this head and base']
-        assert seen == []
+    assert after == {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
+    assert seen == [(None, [source['filename']])]
 
 
 def test_a_ledger_change_without_a_source_change_is_refused(monkeypatch, tmp_path):

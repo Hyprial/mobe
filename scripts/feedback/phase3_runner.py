@@ -22,9 +22,11 @@ def run(mode, environ):
         priority_approval.write_candidate_review(api)
         return
     check = mode == "check"
-    sync.main(cloud, check=check, phase3=True)
-    phase3.reconcile(api, check=check, allow_creates=environ.get("PHASE3_PUBLIC_CREATES") == "true")
-    check_consistency.audit(cloud, api, gate=not check)
+    legacy = sync.main(cloud, check=check, phase3=True)
+    planned = []
+    phase3.reconcile(api, check=check, allow_creates=environ.get("PHASE3_PUBLIC_CREATES") == "true",
+                     capture=planned.append)
+    check_consistency.audit(cloud, api, gate=not check, legacy=legacy, planned=None if check else planned[0])
 
 
 def main(argv=None):

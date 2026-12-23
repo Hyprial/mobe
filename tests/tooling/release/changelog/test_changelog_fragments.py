@@ -1,5 +1,6 @@
 """Fragments merge into the released section and no entry is lost on the way."""
 
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -119,3 +120,66 @@ def test_fragments_written_a_little_differently_are_accepted(repo, name, text, e
     assert run(repo, "assemble", "1.1.0", "--date", "2026-02-03") == 0
     assert f"- old fix\n{expected}\n\n" in (repo / "CHANGELOG.md").read_text(encoding="utf-8")
     assert sorted(p.name for p in (repo / fragments.FRAGMENTS).iterdir()) == [".gitkeep", "README.md"]
+
+
+OLD_CONTENT_CASES = [
+    ("dash", "- old dash\n"),
+    ("star", "* old star\n"),
+    ("plus", "+ old plus\n"),
+    ("plain_text", "Plain text entry.\nSecond explanatory line.\n"),
+    ("nested_lines", "* old star\n  nested detail\n    deeper line\n"),
+    ("empty", ""),
+]
+
+
+@pytest.mark.parametrize(("label", "old_body"), OLD_CONTENT_CASES)
+@pytest.mark.parametrize("second_assemble", [False, True], ids=["normal_section", "existing_version"])
+def test_merge_preserves_every_non_empty_line_of_existing_kind_content(label, old_body, second_assemble):
+    section_head = "## [1.1.0] - 2026-02-03" if second_assemble else "## [Next]"
+    target_head = "## [1.1.0] - 2026-02-04" if second_assemble else "## [1.1.0] - 2026-02-03"
+    old_section = f"{section_head}\n\n### Fixed\n\n{old_body}\n" if old_body else f"{section_head}\n\n### Fixed\n\n"
+    changelog = HEAD + old_section + PAST
+    new_bullet = f"- added for {label}"
+
+    whole, merged = fragments.merge(changelog, [(Path("x.fixed.md"), "Fixed", new_bullet)], target_head)
+
+    old_non_empty = [line for line in old_body.splitlines() if line.strip()]
+    merged_lines = merged.splitlines()
+    for line in old_non_empty:
+        assert line in merged_lines, f"lost line {line!r} in:\n{merged}"
+    assert new_bullet in merged_lines
+    if not old_body:
+        assert f"### Fixed\n\n{new_bullet}\n\n" in merged
+    else:
+        assert f"{old_body.rstrip()}\n{new_bullet}\n\n" in merged
+    assert PAST.strip() in whole
+
+
+def test_next_bullets_recognizes_dash_star_and_plus_bullets(repo, capsys):
+    sample = (
+        HEAD
+        + "## [Next]\n\n### Fixed\n\n- dash bullet\n* star bullet\n+ plus bullet\n\n"
+        + PAST
+    )
+    assert fragments.next_bullets(sample) == {"- dash bullet", "* star bullet", "+ plus bullet"}
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("tag", "base")
+    (repo / "CHANGELOG.md").write_text(
+        HEAD + NEXT.replace("- old fix", "- old fix\n* added star\n+ added plus") + PAST,
+        encoding="utf-8",
+    )
+    git("add", ".")
+    git("commit", "-qm", "star-and-plus")
+    assert run(repo, "remind", "--base", "base") == 0
+    assert "[Next] 新增了 2 行" in capsys.readouterr().out

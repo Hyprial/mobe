@@ -163,6 +163,24 @@ def _supervisor(
     return supervisor, recorder
 
 
+def test_failed_status_event_carries_internal_cause_without_changing_detail() -> None:
+    events: list[tuple[str, str, dict[str, Any]]] = []
+    error = ForwardingSidecarError("sidecar pipe closed")
+    error.cause = "pipe-closed"
+
+    class Controller(_Controller):
+        def status(self):
+            raise error
+
+    supervisor, _recorder = _supervisor(lambda _env, _exit: Controller(), events)
+    supervisor.ensure_started()
+    assert supervisor.endpoints().list_reachable_endpoints() == SLOTS
+
+    failed = next(fields for _level, event, fields in events if event == "zenoh.forwarding.failed")
+    assert failed["cause"] == "pipe-closed"
+    assert failed["detail"] == "sidecar pipe closed"
+
+
 def test_two_start_failures_then_success_recovers_endpoints() -> None:
     events: list[tuple[str, str, dict[str, Any]]] = []
     factory = _FlakyFactory(failures=2)

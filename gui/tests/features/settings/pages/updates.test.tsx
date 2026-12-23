@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../../src/client';
 import type { AutoupdateStatusResult } from '../../../../src/client/generated/types';
-import { connectContractMock } from '../../../../src/dev/contract-mock/index.ts';
+import { connectContractMock, contractExamples } from '../../../../src/dev/contract-mock/index.ts';
 import {
   UpdatesView,
   createDeviceApis,
@@ -22,27 +22,19 @@ function diagnostics(method: string, dispatch: RequestDiagnostics['dispatch']): 
   return { method, requestId: null, status: null, dispatch, catalogDigest: 'd', attempts: 0, startedAt: 0, durationMs: 0 };
 }
 
+function contractStatus(overrides: Partial<AutoupdateStatusResult> = {}): AutoupdateStatusResult {
+  const example = contractExamples('autoupdate.status').find((entry) => entry.kind === 'success');
+  if (!example || !('result' in example)) throw new Error('missing autoupdate.status contract example');
+  return { ...(structuredClone(example.result) as unknown as AutoupdateStatusResult), ...overrides };
+}
+
 function status(overrides: Partial<AutoupdateStatusResult> = {}): AutoupdateStatusResult {
-  return {
-    active: false,
-    autoUpgradeEnabled: true,
-    installKind: 'script',
-    track: 'nightly',
-    supportedTracks: ['stable', 'nightly', 'internal'],
-    environmentPathDigest: 'digest',
+  return contractStatus({
     lastExitCode: 0,
-    lastRun: null,
-    lastSkipReason: null,
-    lastTrigger: null,
-    lastTriggeredAt: null,
     nextRunAt: null,
-    ok: true,
-    pending: false,
-    running: true,
     schedule: [{ hour: 4, minute: 5 }],
-    trigger: 'daemon',
     ...overrides,
-  };
+  });
 }
 
 const STEP: UpgradeStep = { id: 'mcp-entry-v1', key: 'mcp-entry', state: 'done', attempts: 1, updatedAt: null, hasDetail: false };
@@ -236,4 +228,150 @@ it('withholds the configure action when updates cannot be read back', () => {
   expect(result.current.model.autoupdate).toBeNull();
   expect(result.current.actions.onConfigure).toBeUndefined();
   expect(configureUpdate).not.toHaveBeenCalled();
+});
+
+describe('automatic upgrade failure warning', () => {
+  const RETRY_ISO = '2026-12-22T04:20:00+00:00';
+  const NEXT_ISO = '2026-12-23T03:00:00+00:00';
+  const RAW_ERROR = 'download failed at https://dl.hyprial.com/wheel/internal/mobe.whl into /var/tmp/mobe-upgrade-secret';
+
+  it.each([
+    ['UPGRADE_CHECK_FAILED', '无法检查或下载新版本，可能是网络不通。'],
+    ['UPGRADE_FAILED', '安装没有完成，可能是下载太慢或中断。'],
+    ['UPGRADE_INTERRUPTED', '升级中途被中断。'],
+  ])('explains %s with retryAt and reassures that the current version still works', async (code, reason) => {
+    const formattedRetry = new Date(RETRY_ISO).toLocaleString();
+    const formattedNext = new Date(NEXT_ISO).toLocaleString();
+    render(
+      <Updates
+        apis={{
+          autoupdate: vi.fn(async () => contractStatus({
+            nextRunAt: NEXT_ISO,
+            retryAt: RETRY_ISO,
+            lastRun: { ok: false, code, error: RAW_ERROR },
+          })),
+        }}
+      />,
+    );
+    const region = screen.getByRole('region', { name: '自动更新' });
+    expect(await within(region).findByText('上次自动升级没有成功')).toBeInTheDocument();
+    const expectedText = `${reason}将在 ${formattedRetry} 再试一次。当前版本可以继续使用。`;
+    expect(within(region).getByText(expectedText)).toBeInTheDocument();
+    expect(expectedText).not.toContain(formattedNext);
+    expect(region.textContent).not.toContain(RAW_ERROR);
+    expect(region.textContent).not.toContain('https://dl.hyprial.com');
+    expect(region.textContent).not.toContain('/var/tmp/mobe-upgrade-secret');
+    expect(region.textContent).not.toContain(code);
+  });
+
+  it('uses the daily schedule wording when retryAt is null', async () => {
+    render(
+      <Updates
+        apis={{
+          autoupdate: vi.fn(async () => contractStatus({
+            nextRunAt: NEXT_ISO,
+            retryAt: null,
+            lastRun: { ok: false, code: 'UPGRADE_FAILED', error: RAW_ERROR },
+          })),
+        }}
+      />,
+    );
+    const region = screen.getByRole('region', { name: '自动更新' });
+    expect(await within(region).findByText('上次自动升级没有成功')).toBeInTheDocument();
+    expect(
+      within(region).getByText('安装没有完成，可能是下载太慢或中断。下次按每日计划再试。当前版本可以继续使用。'),
+    ).toBeInTheDocument();
+    expect(region.textContent).not.toContain(RAW_ERROR);
+    expect(region.textContent).not.toContain('UPGRADE_FAILED');
+  });
+
+  it.each([
+    ['unknown code', { ok: false, code: 'UPGRADE_ROLLBACK_BROKEN', error: RAW_ERROR }],
+    ['missing code', { ok: false, error: RAW_ERROR }],
+  ])('uses generic guidance without claiming the current version works for %s', async (_label, lastRun) => {
+    render(
+      <Updates
+        apis={{
+          autoupdate: vi.fn(async () => contractStatus({
+            retryAt: null,
+            lastRun,
+          })),
+        }}
+      />,
+    );
+    const region = screen.getByRole('region', { name: '自动更新' });
+    expect(await within(region).findByText('上次自动升级没有成功')).toBeInTheDocument();
+    expect(
+      within(region).getByText('升级没有完成。请运行 mobe doctor 查看原因。下次按每日计划再试。'),
+    ).toBeInTheDocument();
+    expect(region.textContent).not.toContain('当前版本可以继续使用');
+    expect(region.textContent).not.toContain(RAW_ERROR);
+    expect(region.textContent).not.toContain('UPGRADE_ROLLBACK_BROKEN');
+  });
+
+  it('omits both retry sentences when automatic upgrades are switched off', async () => {
+    const view = render(
+      <Updates
+        apis={{
+          autoupdate: vi.fn(async () => contractStatus({
+            autoUpgradeEnabled: false,
+            retryAt: RETRY_ISO,
+            lastRun: { ok: false, code: 'UPGRADE_CHECK_FAILED', error: RAW_ERROR },
+          })),
+        }}
+      />,
+    );
+    const region = screen.getByRole('region', { name: '自动更新' });
+    expect(await within(region).findByText('上次自动升级没有成功')).toBeInTheDocument();
+    expect(
+      within(region).getByText('无法检查或下载新版本，可能是网络不通。当前版本可以继续使用。'),
+    ).toBeInTheDocument();
+    expect(region.textContent).not.toContain('再试');
+
+    view.rerender(
+      <Updates
+        apis={{
+          autoupdate: vi.fn(async () => contractStatus({
+            autoUpgradeEnabled: false,
+            retryAt: null,
+            lastRun: { ok: false, code: 'OTHER_CODE', error: RAW_ERROR },
+          })),
+        }}
+      />,
+    );
+    expect(await within(region).findByText('升级没有完成。请运行 mobe doctor 查看原因。')).toBeInTheDocument();
+    expect(region.textContent).not.toContain('再试');
+    expect(region.textContent).not.toContain('当前版本可以继续使用');
+  });
+
+  it.each([
+    ['succeeded', contractStatus({ lastRun: { ok: true, upgraded: false } })],
+    ['skipped run', contractStatus({ lastSkipReason: 'disabled', lastRun: { ok: true, skipped: true } })],
+    ['skipped without run', contractStatus({ lastSkipReason: 'disabled', lastRun: null })],
+  ])('shows no warning when the last run %s', async (_label, payload) => {
+    render(<Updates apis={{ autoupdate: vi.fn(async () => payload) }} />);
+    const region = screen.getByRole('region', { name: '自动更新' });
+    await within(region).findByText('升级调度');
+    expect(within(region).queryByText('上次自动升级没有成功')).toBeNull();
+    expect(within(region).queryByText('调度异常')).toBeNull();
+  });
+
+  it('gives scheduler lastError priority over lastRun failure', async () => {
+    render(
+      <Updates
+        apis={{
+          autoupdate: vi.fn(async () => contractStatus({
+            lastError: 'scheduler boom',
+            retryAt: RETRY_ISO,
+            lastRun: { ok: false, code: 'UPGRADE_FAILED', error: RAW_ERROR },
+          })),
+        }}
+      />,
+    );
+    const region = screen.getByRole('region', { name: '自动更新' });
+    expect(await within(region).findByText('调度异常')).toBeInTheDocument();
+    expect(within(region).queryByText('上次自动升级没有成功')).toBeNull();
+    expect(region.textContent).not.toContain(RAW_ERROR);
+    expect(region.textContent).not.toContain('scheduler boom');
+  });
 });

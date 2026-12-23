@@ -408,6 +408,13 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
+def _join_with_errors(app: Any, link: str, *, declared_errors: tuple[MethodError, ...]) -> dict:
+    try:
+        return _join_and_settle(app, link)
+    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
+        raise _translate(error, declared_errors=declared_errors) from error
+
+
 def ipc_checked_invite(app, params, *, confirm):
     from .preview.session import _invalid, _unavailable, preview, take
 
@@ -462,10 +469,7 @@ def ipc_org_join(
         return port.accept_invitation(
             link, deadline_seconds=deadline_seconds, declared_errors=declared_errors,
         )
-    try:
-        return _join_and_settle(app, link)
-    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error, declared_errors=declared_errors) from error
+    return _join_with_errors(app, link, declared_errors=declared_errors)
 
 
 def ipc_org_leave(app: Any, params: JsonObject) -> dict:
@@ -529,14 +533,23 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
                 confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
                 operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
             )
-        settled = _access_changed(app, "org-delete", result, org=org)
-        ports = getattr(app, "_request_mailbox_ports", None)
-        if result.get("phase") == "complete" and ports is not None and not getattr(app, "network_isolated", False):
-            from .request.invitations.upkeep import close_deleted_org
+        complete = result.get("phase") == "complete"
+        try:
+            settled = _access_changed(app, "org-delete", result, org=org)
+            org_registry_changed(app, "delete", result)
+            if complete and app.mobe_home is not None:
+                from .request.invitations.upkeep import mailbox_close_pending
 
-            close_deleted_org(Path(app.mobe_home), ports, app._log, result["spaceId"])
-        org_registry_changed(app, "delete", result)
-        return settled
+                if mailbox_close_pending(Path(app.mobe_home), result["spaceId"]):
+                    settled = {**settled, "mailboxClosePending": True}
+            return settled
+        finally:
+            if complete:
+                from .request.worker import OrgRequestMailboxWorker
+
+                worker = getattr(app, "_org_request_mailbox_worker", None)
+                if isinstance(worker, OrgRequestMailboxWorker):
+                    worker.wake_upkeep()
     except OrgFsError as error:
         registry_teardown_failed(app, org, params)
         raise _translate(error) from error

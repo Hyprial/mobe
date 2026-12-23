@@ -18,6 +18,8 @@
 //!   slot. Spawn and registration are atomic against stop; the runner-owned
 //!   generation clears its registration only after the existing stop/reap path.
 
+#[cfg(target_os = "macos")]
+mod app_update;
 mod bootstrap;
 mod child;
 mod command;
@@ -27,6 +29,8 @@ mod origin;
 mod platform;
 mod record;
 
+#[cfg(target_os = "macos")]
+pub use app_update::{try_app_update, Outcome as AppUpdateOutcome};
 pub use bootstrap::{
     init_ready, initialize_bundled_home, prepare_gui, BootstrapConfig, BootstrapError,
     BootstrapRepair, ChildProcessRunner, ProcessError, ProcessOutput, ProcessRequest,

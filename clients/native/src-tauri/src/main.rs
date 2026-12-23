@@ -72,7 +72,9 @@ use mobe_shell_launcher::{
     LauncherError, ShellRequest, StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
-use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
+use mobe_shell_launcher::{
+    prepare_gui, try_app_update, AppUpdateOutcome, BootstrapConfig, TerminationSignals,
+};
 #[cfg(all(not(mobile), any(target_os = "macos", windows)))]
 use mobe_shell_launcher::{BootstrapChildSlot, BootstrapError, SupervisedChildProcessRunner};
 #[cfg(not(mobile))]
@@ -539,6 +541,11 @@ fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
 #[cfg(not(mobile))]
 fn main() {
     #[cfg(target_os = "macos")]
+    let update_cleanup = match try_app_update() {
+        AppUpdateOutcome::Relaunched => return,
+        AppUpdateOutcome::Continue(cleanup) => Mutex::new(cleanup),
+    };
+    #[cfg(target_os = "macos")]
     let termination = match TerminationSignals::block() {
         Ok(termination) => termination,
         Err(error) => {
@@ -563,6 +570,21 @@ fn main() {
             let window_shell = Arc::clone(&setup_shell);
             let window =
                 WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()));
+            #[cfg(target_os = "macos")]
+            let window = {
+                let page_shell = Arc::clone(&setup_shell);
+                window.on_page_load(move |_, payload| {
+                    if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                        && lock(&page_shell.origin).as_ref().is_some_and(|origin| {
+                            mobe_shell_launcher::same_origin(payload.url(), origin)
+                        })
+                    {
+                        if let Some(cleanup) = lock(&update_cleanup).take() {
+                            thread::spawn(move || cleanup.after_gui_loaded());
+                        }
+                    }
+                })
+            };
             window
                 .initialization_script(include_str!("external-links.js"))
                 .title("mobe")

@@ -1,7 +1,6 @@
 """Authenticated HTTP device removal with real OrgFS replicas and a sidecar fixture."""
 
 from pathlib import Path
-from threading import Event
 
 from mobe import __version__
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
@@ -10,13 +9,15 @@ from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.cell_actor.test_org_cell_actor import joined_org as joined_org
 from tests.integration.request_http.conftest import HttpProcess, Isolation
+from tests.support.application_port.daemon import FakeDaemonPort
 
 
 def test_org_remove_only_device_receives_preview_and_preserves_seat(joined_org, tmp_path: Path) -> None:
     owner, member, org, space_id = joined_org
     owner.epoch = "org-remove-http-test"
-    owner._restore_done = Event()
-    owner._restore_done.set()
+    daemon = FakeDaemonPort()
+    daemon.epoch = owner.epoch
+    daemon.restore_done = True
     config = RequestHttpConfig(
         socket_path=tmp_path / "daemon.sock",
         owner=owner.owner,
@@ -39,7 +40,7 @@ def test_org_remove_only_device_receives_preview_and_preserves_seat(joined_org, 
                 "epoch": owner.epoch, "phase": "serving",
             }
         try:
-            return METHOD_REGISTRY.invoke(owner, method, params)
+            return METHOD_REGISTRY.invoke(daemon if method == "daemon.catalog" else owner, method, params)
         except DaemonRequestError as error:
             backend_errors.append(f"{error.code}: {error}")
             raise

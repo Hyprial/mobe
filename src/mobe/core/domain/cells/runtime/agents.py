@@ -30,7 +30,7 @@ Decision notes (phase B, S8 attach):
 - ``register_agents`` reconciles an external agent's cell to the record:
   only the membership and the ``agent.custody`` key are rewritten, every
   other param an owner wrote is kept.  A daemon-managed agent keeps the
-  phase A ensure-only path, byte for byte.
+  existing membership. Registration refreshes agent.device from the record.
 - ``registration_key`` folds the attachment state into the registrar's
   per-cell key, so an attach or detach is reconciled by the next trigger
   even when it happened while no runtime was composed; ``cell_matches`` lets
@@ -180,13 +180,16 @@ def agent_cell_spec(agent: Any) -> CellSpec:
         if (external and not is_attached(agent)) or is_user_agent(agent)
         else (CellMember(agent.uri, HARNESS_ROLE),)
     )
+    params = {CUSTODY_PARAM: CUSTODY_EXTERNAL} if external else {}
+    if device := getattr(agent, "machine", None):
+        params["agent.device"] = device
     return CellSpec(
         kind="agent",
         binding=CellBinding.subject(agent.agent_id),
         scope=CellScope.of_org(),
         name=agent.actor,
         members=members,
-        params={CUSTODY_PARAM: CUSTODY_EXTERNAL} if external else {},
+        params=params,
     )
 
 
@@ -338,6 +341,12 @@ def register_agents(
             cell = runtime.ensure(agent_cell_spec(agent))
         if cell.cell_id != agent.cell_id:
             raise CellError("id-mismatch", f"agent {agent.uri} cell id drifted")
+        device = getattr(agent, "machine", None)
+        if device and cell.param("agent.device") != device:
+            current = {key: cell.param(key) for key in cell.params}
+            cell = runtime.update(
+                cell.cell_id, params={**current, "agent.device": device}, expect_revision=cell.revision,
+            )
         registered.append(cell)
     return tuple(registered)
 

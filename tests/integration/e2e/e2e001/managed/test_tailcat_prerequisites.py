@@ -3,6 +3,7 @@
 import json
 import shlex
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,14 +74,14 @@ def test_org_invite_join_uses_public_lifecycle_and_stdin_only(monkeypatch):
     runner = load_runner()
     space = "fixture-space"
     name = "group-e2e001-fixture"
-    invite = "mobe://join#v3.EPHEMERAL_TEST_TOKEN"
+    invite = "mobe://join#v4.EPHEMERAL_TEST_TOKEN"
     actor = f"agent:e2e:{runner.NODES[1]}:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
     monkeypatch.setattr(runner, "_ORG_NAMES", {space: name}, raising=False)
     calls = []
 
     def command(node, *args, **kwargs):
         calls.append((node, args))
-        if args == ("org", "invite", name):
+        if args == ("org", "invite", name, "--verify-account"):
             return {"ok": True, "link": invite}
         if args == ("ps",):
             return {"daemon": {"owner": "e2e"}}
@@ -105,3 +106,32 @@ def test_org_invite_join_uses_public_lifecycle_and_stdin_only(monkeypatch):
     runner.invite_org_owner(runner.NODES[0], space, "e2e")
     runner.join_org_space(runner.NODES[1], space, actor=actor)
     assert not any("fs" in args for _, args in calls)
+    assert (runner.NODES[0], ("org", "acl", "grant", name, actor)) in calls
+
+
+def test_docker_login_keeps_account_data_off_argv_and_reports_unreachable(monkeypatch, tmp_path):
+    runner = load_runner()
+    from _org_network_membership_auth import StagingAccount
+
+    ca_file = tmp_path / "test-ca.pem"
+    ca_file.write_text("fixture public CA", encoding="utf-8")
+    account = StagingAccount(1, "tester-2@example.test", "private-fixture-password")
+    settings = SimpleNamespace(
+        profile=SimpleNamespace(issuer="https://issuer.invalid", client_id="mobe"),
+        accounts=(None, account), ca_file=ca_file,
+    )
+    monkeypatch.setattr(runner, "_VERIFIED_INVITES", settings)
+    monkeypatch.setattr(runner, "wait_for", lambda *args, **kwargs: None)
+
+    def execute(argv, **kwargs):
+        assert argv[-1] == "/app/contract/e2e/docker/login.py"
+        assert "PYTHONPATH=/app:/app/contract/e2e" in argv
+        assert account.password not in str(argv) and account.email not in str(argv)
+        assert kwargs["capture_output"] is True
+        assert json.loads(kwargs["input"])[2]["password"] == account.password
+        return CompletedProcess(argv, 2, account.password, account.email)
+
+    monkeypatch.setattr(runner.subprocess, "run", execute)
+    with pytest.raises(runner.PrerequisiteUnavailable, match="inside Docker") as blocked:
+        runner._image_ops.login_container(runner._two_machine_ports(), runner.NODES[1])
+    assert account.password not in str(blocked.value)

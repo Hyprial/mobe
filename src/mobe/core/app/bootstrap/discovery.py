@@ -40,6 +40,17 @@ from mobe.core.edge.services.interface import (
 DISCOVERY_TIMEOUT_SECONDS = 5.0
 
 
+class _ForwardingStatusFailure(str):
+    """Carry the poll exception through the string-valued health hook."""
+
+    error: Exception
+
+    def __new__(cls, error: Exception) -> _ForwardingStatusFailure:
+        detail = super().__new__(cls, str(error))
+        detail.error = error
+        return detail
+
+
 class ForwardingEndpoints:
     """The fixed slot pool as an ``EndpointDiscovery`` (design §5).
 
@@ -128,7 +139,7 @@ class ForwardingEndpoints:
                 "peersReported": getattr(self._controller, "peers_reported", None),
             }
             if self._on_failure is not None:
-                self._on_failure(str(error))
+                self._on_failure(_ForwardingStatusFailure(error))
             return endpoints
         # The sidecar can withdraw mappings on lease expiry independently of
         # this daemon. A successful status is authoritative, including an

@@ -75,7 +75,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     materialize_tree,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import load_snapshot
-from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore, apply_stored_update
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 CONTENT_CAPACITY = 256
@@ -237,9 +237,12 @@ class DocRegistry:
         meta = Doc(client_id=self.client_id)
         meta_state = self.store.load("meta")
         if meta_state:
-            meta.apply_update(meta_state)
+            apply_stored_update(meta, meta_state)
+        tree = Doc(client_id=self.client_id)
         tree_state = self.store.load("tree")
-        self.tree.rebind(StateTree(client_id=self.client_id, update=tree_state).doc)
+        if tree_state:
+            apply_stored_update(tree, tree_state)
+        self.tree.rebind(tree)
         self._install_meta(meta)
         self.staged_meta.reset(meta.get_update())
         self.staged_tree.reset(self.tree.doc.get_update())
@@ -519,28 +522,35 @@ class VectorTable(Mapping[str, bytes]):
 
 
 class NodeIndex:
-    """Children by ``(parent, name)`` and nodes by doc id over one ``space.nodes``."""
+    """Children, document IDs and binary digests over one ``space.nodes``."""
 
     def __init__(self, nodes: Mapping[str, Any]) -> None:
         self.nodes = nodes
         self._children: dict[tuple[str | None, str], dict[str, None]] = {}
         self._docs: dict[str, dict[str, None]] = {}
-        self._keys: dict[str, tuple[tuple[str | None, str], str | None]] = {}
+        self._blobs: dict[str, int] = {}
+        self._keys: dict[str, tuple[tuple[str | None, str], str | None, str | None]] = {}
         for node in nodes.values():
-            self._add(node)
+            self._add(node, self._key(node))
 
-    def _add(self, node: Any) -> None:
-        key = (node.parent, node.name)
+    @staticmethod
+    def _key(node: Any) -> tuple[tuple[str | None, str], str | None, str | None]:
+        return (node.parent, node.name), node.doc_id, node.blob_hash if node.kind == "blob" else None
+
+    def _add(self, node: Any, entry: tuple[tuple[str | None, str], str | None, str | None]) -> None:
+        key, doc_id, digest = entry
         self._children.setdefault(key, {})[node.node_id] = None
-        if node.doc_id:
-            self._docs.setdefault(node.doc_id, {})[node.node_id] = None
-        self._keys[node.node_id] = (key, node.doc_id)
+        if doc_id:
+            self._docs.setdefault(doc_id, {})[node.node_id] = None
+        if digest:
+            self._blobs[digest] = self._blobs.get(digest, 0) + 1
+        self._keys[node.node_id] = entry
 
     def _remove(self, node_id: str) -> None:
         entry = self._keys.pop(node_id, None)
         if entry is None:
             return
-        key, doc_id = entry
+        key, doc_id, digest = entry
         children = self._children.get(key)
         if children is not None:
             children.pop(node_id, None)
@@ -552,6 +562,12 @@ class NodeIndex:
                 docs.pop(node_id, None)
                 if not docs:
                     del self._docs[doc_id]
+        if digest:
+            remaining = self._blobs[digest] - 1
+            if remaining:
+                self._blobs[digest] = remaining
+            else:
+                del self._blobs[digest]
 
     def note(self, node: Any) -> None:
         """Re-register ``node`` after a local change of its row or a new node."""
@@ -559,10 +575,16 @@ class NodeIndex:
         if self.nodes.get(node.node_id) is not node:
             self._remove(node.node_id)
             return
-        if self._keys.get(node.node_id) == ((node.parent, node.name), node.doc_id):
+        entry = self._key(node)
+        if self._keys.get(node.node_id) == entry:
             return
         self._remove(node.node_id)
-        self._add(node)
+        self._add(node, entry)
+
+    def has_blob(self, digest: str) -> bool:
+        """Whether any current or trashed binary node names this digest."""
+
+        return digest in self._blobs
 
     def children(self, parent: str | None, name: str) -> list[Any]:
         """The nodes now under ``parent`` named ``name``, deleted ones included."""

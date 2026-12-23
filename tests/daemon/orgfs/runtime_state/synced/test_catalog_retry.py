@@ -81,6 +81,7 @@ def _joined_with_a_failed_tree(peers: Peers, monkeypatch: pytest.MonkeyPatch) ->
         owner.fs.mkdir(space_id, f"folder-{index:03}")
         owner.fs.write_text(space_id, f"folder-{index:03}/doc-{index:03}.md", f"body {index}")
     owner.fs.invite(space_id, MEMBER, "rw")
+    owner.sync(space_id)
     failing = Event()
     failing.set()
     timeouts = _blob_queries(member, failing)
@@ -166,6 +167,34 @@ def test_status_does_not_call_an_empty_tree_synced_while_the_holder_is_ahead(
     assert member.runtime is not None
 
     assert member.runtime.status(space_id).synced is not True
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_purge_preserves_bytes_while_the_first_catalog_is_missing(peers, monkeypatch, reopen):
+    owner, member, space, failing, _timeouts = _joined_with_a_failed_tree(peers, monkeypatch)
+    payload = b"\x00catalog is still missing"
+    monkeypatch.setattr(owner.sync(space), "publish", lambda *_args: None)
+    owner.fs.write_bytes(space, "shared.bin", payload)
+    other = member.fs.create_space("cleanup").space_id
+    digest = member.fs.write_bytes(other, "local.bin", payload).blob_hash
+    owner.close()
+    runtime = member.reopen() if reopen else member.runtime
+    assert runtime is not None
+    assert space in {item.space_id for item in member.fs.spaces()}
+    assert member.fs._space(space).tree.row("root") is None
+    assert runtime.purge_space(other)["purged"]
+    assert runtime.blobs.get(space, digest) == payload
+    assert not runtime.blobs.references(digest=digest)
+    owner.open()
+    owner.sync(space)
+    failing.clear()
+    member.sync(space).sync_from(owner.node_id)
+    assert member.fs.read_bytes(space, "shared.bin") == payload
+    def candidate_retired():
+        runtime._retry_blob_reclaims()
+        assert runtime.blobs.reclaim_candidates() == (), member.events.seen[-10:]
+
+    eventually(candidate_retired)
 
 
 def _assert(condition: bool) -> None:

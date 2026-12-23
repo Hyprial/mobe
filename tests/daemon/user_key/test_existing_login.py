@@ -128,7 +128,7 @@ def test_existing_login_quarantines_copied_key(existing):
     assert recovered["userKey"]["state"] == "unbound"
     current = json.loads((store.root / "key.json").read_text())
     assert current["keyId"] != old["keyId"]
-    archive = store.root / "quarantine" / (old["keyId"] + ".json")
+    archive = store.root / "quarantine" / (old["keyId"].replace(":", "-", 1) + ".json")
     assert "privateKey" not in json.loads(archive.read_text())
     assert private not in json.dumps(recovered) + archive.read_text()
 

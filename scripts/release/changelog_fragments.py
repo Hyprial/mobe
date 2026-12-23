@@ -33,7 +33,7 @@ from pathlib import Path
 FRAGMENTS = "docs/changelog/next"
 CHANGELOG = "CHANGELOG.md"
 KINDS = ("Added", "Changed", "Fixed", "Removed")
-NAME = re.compile(r".+\.(added|changed|fixed|removed)\.md", re.IGNORECASE)
+NAME = re.compile(r"[^/]+\.(added|changed|fixed|removed)\.md", re.IGNORECASE)
 VERSION = re.compile(r"\d+(?:\.\d+){2,}")
 NEXT = "## [Next]"
 
@@ -80,7 +80,8 @@ def add_bullets(section: str, kind: str, bullets: str) -> str:
     parts = re.split(r"(?m)^(?=### )", section)
     for index, part in enumerate(parts):
         if part.splitlines()[0].strip() == f"### {kind}":
-            parts[index] = f"{part.rstrip()}\n{bullets}\n\n" if part.count("\n- ") else f"### {kind}\n\n{bullets}\n\n"
+            body = part.partition("\n")[2]
+            parts[index] = f"{part.rstrip()}\n{bullets}\n\n" if body.strip() else f"### {kind}\n\n{bullets}\n\n"
             return "".join(parts)
     later = KINDS[KINDS.index(kind) + 1:]
     at = next(
@@ -123,7 +124,7 @@ def git(root: Path, *args: str) -> str:
 
 def next_bullets(changelog: str) -> set[str]:
     match = re.search(r"(?ms)^## \[Next\].*?(?=^## |\Z)", changelog)
-    return {line for line in match.group().splitlines() if line.startswith("- ")} if match else set()
+    return {line for line in match.group().splitlines() if line.startswith(("- ", "* ", "+ "))} if match else set()
 
 
 def reminders(root: Path, base: str) -> list[str]:

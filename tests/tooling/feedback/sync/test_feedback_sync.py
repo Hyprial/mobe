@@ -75,6 +75,44 @@ class Test(unittest.TestCase):
         self.assertNotIn(s.STATUS, self.api.row)
 
 
+class TestIssueListing(unittest.TestCase):
+    def setUp(self):
+        self.api = s.Cloud.__new__(s.Cloud)
+        self.api.gh = "mock-token"
+
+    def test_issue_added_before_page_two_does_not_shift_earlier_pages(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+
+        items: list[dict[str, object]] = [{"number": number} for number in range(1, 102)]
+        items[-1]["pull_request"] = {}
+        pages = []
+
+        def request(_service, url, _token):
+            query = parse_qs(urlsplit(url).query)
+            page = int(query["page"][0])
+            pages.append(page)
+            if page == 2:
+                items.append({"number": 102})
+            ascending = query.get("sort") == ["created"] and query.get("direction") == ["asc"]
+            ordered = items if ascending else list(reversed(items))
+            page_size = int(query["per_page"][0])
+            return ordered[(page - 1) * page_size : page * page_size]
+
+        with patch.object(s, "request", side_effect=request):
+            issues = self.api.mobe_issues()
+        self.assertEqual(pages, [1, 2])
+        self.assertEqual([issue["number"] for issue in issues], [*range(1, 101), 102])
+
+    def test_repeated_issue_across_pages_still_fails(self):
+        from unittest.mock import patch
+
+        pages = [[{"number": number} for number in range(1, 101)], [{"number": 100}]]
+        with patch.object(s, "request", side_effect=pages), self.assertRaises(s.Failure) as raised:
+            self.api.mobe_issues()
+        self.assertIs(raised.exception.public_code, s.FailureCode.GITHUB_ISSUE_LIST_INVALID)
+
+
 class TestAccess(unittest.TestCase):
     def test_independent_check(self):
         from unittest.mock import patch

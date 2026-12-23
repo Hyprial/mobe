@@ -304,6 +304,8 @@ class EchoBackend:
             client.close()
             return
         with upstream:
+            client.settimeout(None)
+            upstream.settimeout(None)
             sender = threading.Thread(target=self._pump, args=(client, upstream), daemon=True)
             sender.start()
             self._pump(upstream, client)

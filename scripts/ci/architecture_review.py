@@ -6,16 +6,12 @@
 # Decision 2026-12-07: a patchless rename with zero counts is a pure rename only when its blob equals the
 # base blob of previous_filename; truncated renames with edits look identical in the GitHub file list,
 # so an unequal blob, a missing base or a failed lookup keeps reporting a missing text diff.
-# Decision 2026-12-07: when the gate's merge commit carries reproduction inputs that differ from the
-# trusted evaluator's checkout on dev, the review reports those inputs with the merge and base SHAs and
-# asks for a rebase onto current dev; "reproduction not verified" stays for missing or mismatched evidence.
-# Decision 2026-12-07: an input the trusted checkout cannot read counts as changed, so a missing reproduction
-# input gets the same rebase finding instead of crashing the review. The actor turn checker inputs use the
-# same comparison and raise their own stale finding; no gate run for the exact pair stays a separate hint.
-# Decision 2026-12-22 (owner, #1737): gate.yml is compared by structure (gate_workflow_scope), first with the
-# merge's first parent, then with dev. A protected part changed by the PR needs an owner merge; other
-# inputs stay whole-file. That module needs PyYAML, which only the review job installs, so it is imported on use.
-# Gate evidence is read from the complete job list, and a repeated job or trusted step name fails.
+# Decision 2026-12-22 (#1997): the review starts alongside gate and uses the required gate for the
+# runtime guard and generated-file reproduction. It checks merge inputs against trusted dev files.
+# gate.yml uses the structural comparison from #1737 against the first parent and trusted dev. Other
+# changed workflows are checked for required check names and write grants even on model-free PRs.
+# Both YAML checks import PyYAML only on use so the generator entry point can use the product environment.
+# Decision 2026-12-23 (#2167): patchless modified dependency files use bounded merge-base/head data; other incomplete patches block.
 # Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
 # prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
 # replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
@@ -31,10 +27,6 @@
 # still return split-required when implementation and normative changes are mixed.
 # Decision 2026-12-20 (#1357): run_replay logs the replay subprocess wall time, completed or not, through
 # note(), so the review log and step summary give an exact CI number against the 100 s timeout.
-# Decision 2026-12-08: the PR API refreshes base.sha only when the PR is pushed, while GitHub recomputes
-# merge_commit_sha on the current base tip. gate_run therefore accepts a two-parent merge whose second
-# parent is the head and whose first parent is base.sha or lies in the history of the base branch tip
-# (compare behind_by 0). A failed ref or compare lookup counts as no gate run, never as an accept.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -73,11 +65,18 @@ REQUEST_TIMEOUT = 240
 ATTEMPTS = 2
 ROOT = Path(__file__).resolve().parents[2]
 GENERATED_REGISTRY = 'scripts/ci/architecture-review-generated.json'
-GENERATED_STEP = 'Verify generated architecture review inputs'
 OMITTED_GENERATED_LIMIT = 8_000
-OMITTED_GENERATED_NOTICE = ('The gate reproduced the files in omitted_generated.files exactly, '
+OMITTED_GENERATED_NOTICE = ('The required check gate verifies exact reproduction of the files in omitted_generated.files, '
                             'so do not flag those files as missing from changes or files.')
+DEPENDENCY_CHANGES_LIMIT = 16_000
+DEPENDENCY_CHANGES_NOTICE = ('dependency_changes contains parsed, untrusted content for files whose GitHub text diff was omitted; '
+                             'judge whether new dependencies are justified and do not flag those files as missing.')
 GATE_WORKFLOW = actor_check.GATE_WORKFLOW
+REQUIRED_GATE_BASES = frozenset({'dev', 'main'})
+MERGE_WAIT = 120
+MERGE_POLL_INTERVAL = 5
+STATUS_TIMEOUT = 10
+STATUS_ATTEMPTS = 3
 REPRODUCTION_INPUTS = (GATE_WORKFLOW, GENERATED_REGISTRY, 'scripts/ci/architecture_review.py')
 REGENERATE = {
     'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
@@ -116,7 +115,7 @@ For any non-aligned verdict return 1–3 strings in findings, each with file/hun
 and the question for the author. A low-confidence guess is not evidence. Use inconclusive for incomplete input.'''
 
 
-def api(path, *, data=None, pages=False, raw=False) -> Any:
+def api(path, *, data=None, pages=False, raw=False, timeout: float = 100) -> Any:
     cmd = ['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/{path}']
     if raw:
         cmd += ['-H', 'Accept: application/vnd.github.raw+json']
@@ -125,7 +124,7 @@ def api(path, *, data=None, pages=False, raw=False) -> Any:
     if data is not None:
         cmd += ['--input', '-']
     result = subprocess.run(cmd, input=json.dumps(data) if data is not None else None,
-                            capture_output=True, text=True, timeout=100, check=True)
+                            capture_output=True, text=True, timeout=timeout, check=True)
     if raw:
         return result.stdout
     value = json.loads(result.stdout)
@@ -168,14 +167,8 @@ def verify_generated_worktree(base):
     return 0
 
 
-def run_matches_pull(run, pull):
-    return (run['event'] == 'pull_request' and run['head_sha'] == pull['head']['sha'] and
-            any(candidate['number'] == pull['number'] and identity(candidate) == identity(pull)
-                for candidate in run['pull_requests']))
-
-
 class StaleReproductionInputs(Exception):
-    """The gate reproduced generated files with inputs that differ from the trusted evaluator's."""
+    """The merge tree carries reproduction inputs that differ from the trusted checkout."""
 
     def __init__(self, paths, merge, base):
         super().__init__(f'Trusted reproduction inputs changed: {", ".join(paths)} (merge {merge}, base {base}); '
@@ -210,7 +203,7 @@ def gate_workflow_is_older(merge, trusted):
     return kind != 'normal'
 
 
-def changed_inputs(merge, paths):
+def changed_inputs(merge, paths, *, gate_changed=False):
     changed = []
     for path in paths:
         try:
@@ -218,9 +211,11 @@ def changed_inputs(merge, paths):
         except OSError:
             changed.append(path)
             continue
-        if api(f'contents/{path}?ref={merge}')['sha'] == blob_id(blob):
-            continue
-        if path != GATE_WORKFLOW or gate_workflow_is_older(merge, blob):
+        same = api(f'contents/{path}?ref={merge}')['sha'] == blob_id(blob)
+        if path == GATE_WORKFLOW:
+            if (gate_changed or not same) and gate_workflow_is_older(merge, blob):
+                changed.append(path)
+        elif not same:
             changed.append(path)
     return changed
 
@@ -229,105 +224,62 @@ def changed_reproduction_inputs(merge):
     return changed_inputs(merge, REPRODUCTION_INPUTS)
 
 
-def gate_run(pull):
-    """Return (run, merge) of the completed gate run for this exact head and merge pair, else None."""
-    query = urlencode({'event': 'pull_request', 'head_sha': pull['head']['sha'], 'status': 'completed'})
-    runs = api('actions/workflows/gate.yml/runs?' + query)['workflow_runs']
-    run = next((run for run in runs if run_matches_pull(run, pull)), None)
-    merge = pull.get('merge_commit_sha')
-    if not run or not merge:
-        return None
-    parents = [parent['sha'] for parent in api('git/commits/' + merge)['parents']]
-    if len(parents) != 2 or parents[1] != pull['head']['sha']:
-        return None
-    if parents[0] != pull['base']['sha'] and not in_base_history(pull, parents[0]):
-        return None
-    return run, merge
-
-
-def in_base_history(pull, commit):
-    """Whether commit is in the history of the current tip of the PR's base branch; any lookup failure is False."""
-    try:
-        tip = api('git/ref/heads/' + quote(pull['base']['ref'], safe='/'))['object']
-        if tip['type'] != 'commit' or not all(re.fullmatch(r'[0-9a-f]{40}', sha) for sha in (commit, tip['sha'])):
-            return False
-        compare = api(f'compare/{commit}...{tip["sha"]}')
-        return compare['status'] in {'ahead', 'identical'} and compare['behind_by'] == 0
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
-        return False
-
-
-def verified_generated(pull):
-    """Consume GitHub-owned gate status for an exact pair of commits."""
-    found = gate_run(pull)
-    if not found:
-        return False
-    run, merge = found
-    if changed := changed_reproduction_inputs(merge):
-        raise StaleReproductionInputs(changed, merge, pull['base']['sha'])
-    try:
-        [job] = [job for job in gate_jobs(run) if job['name'] == 'static' and job['head_sha'] == pull['head']['sha']]
-        return trusted_steps(job, GENERATED_STEP).get(f'{GENERATED_STEP} ({merge})') == 'success'
-    except ValueError:
-        return False
-
-
-def gate_jobs(run):
-    """Every job of the run; fails when the list is incomplete or two names differ only in case or spacing."""
-    page = api(f'actions/runs/{run["id"]}/jobs?per_page=100')
-    jobs, seen = page['jobs'], {}
-    if page['total_count'] != len(jobs):
-        raise ValueError(f'gate job list is incomplete: {len(jobs)} of {page["total_count"]}')
-    for job in jobs:
-        normalized = actor_check.normalized_name(job['name'])
-        if normalized in seen:
-            raise ValueError(f'duplicate gate job name: {seen[normalized]!r} and {job["name"]!r}')
-        seen[normalized] = job['name']
-    return jobs
-
-
-def trusted_steps(job, prefix):
-    """Conclusions of the job's steps whose name starts with prefix; a repeated name fails."""
-    steps, wanted = {}, actor_check.normalized_name(prefix)
-    for step in job['steps']:
-        normalized = actor_check.normalized_name(step['name'])
-        if not normalized.startswith(wanted):
-            continue
-        if normalized in {actor_check.normalized_name(name) for name in steps}:
-            raise ValueError(f'duplicate gate step name: {step["name"]!r}')
-        steps[step['name']] = step['conclusion']
-    return steps
-
-
-def actor_gate_steps(pull):
-    """Step conclusions per job of the actor turn checks in the exact gate run, or None without that run."""
-    found = gate_run(pull)
-    if not found:
-        return None
-    run, merge = found
-    if changed := changed_inputs(merge, actor_check.TRUSTED_INPUTS):
+def actor_trusted_inputs(pull, files):
+    merge = pull['merge_commit_sha']
+    gate_changed = any(GATE_WORKFLOW in (file['filename'], file.get('previous_filename')) for file in files)
+    if changed := changed_inputs(merge, actor_check.TRUSTED_INPUTS, gate_changed=gate_changed):
         raise actor_check.StaleInputs(changed, merge, pull['base']['sha'])
-    return {job['name']: trusted_steps(job, actor_check.GUARD_STEP) for job in gate_jobs(run)
-            if job['name'].startswith(actor_check.SHARD_JOB) and job['head_sha'] == pull['head']['sha']}
 
 
-def note(line):
-    print(line, flush=True)
+def workflow_findings(files):
+    from scripts.ci import architecture_review_workflows as workflows
+
+    findings = []
+    for file in files:
+        path = file['filename']
+        before_path = file.get('previous_filename') or path
+        if ((path == GATE_WORKFLOW and before_path == path) or not workflows.WORKFLOW_PATH.fullmatch(path)
+                or file['status'] == 'removed'):
+            continue
+        try:
+            before = None
+            if file['status'] != 'added' and before_path == path:
+                trusted = ROOT / path
+                try:
+                    before = trusted.read_text(encoding='utf-8')
+                except FileNotFoundError:
+                    pass
+            sha = file['sha']
+            if not re.fullmatch(r'[0-9a-f]{40}', sha):
+                raise ValueError('invalid workflow blob SHA')
+            blob = api(f'git/blobs/{sha}')
+            contents = base64.b64decode(''.join(blob['content'].split()), validate=True)
+            if blob['encoding'] != 'base64' or blob['sha'] != sha or blob_id(contents) != sha:
+                raise ValueError('unexpected workflow blob')
+            findings.extend(workflows.problems(path, before_path, before, contents.decode('utf-8')))
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+            findings.append(f'{path!r}: cannot read workflow for required check policy ({type(error).__name__})')
+    return findings
+
+
+def safe_text(text):
+    escaped = ''.join(char if char.isprintable() or char in '\n\t' else ascii(char)[1:-1] for char in text)
+    return escaped.replace('::', r'\u003a\u003a').replace('##[', r'\u0023#[')
+
+
+def note(line, *, end='\n\n'):
+    line = safe_text(line)
+    print(line, end=end, flush=True)
     if path := os.environ.get('GITHUB_STEP_SUMMARY'):
-        with Path(path).open('a') as summary:
-            summary.write(line + '\n\n')
+        with Path(path).open('a', encoding='utf-8') as summary:
+            summary.write(line + end)
 
 
 def actor_turn(pull, files, mappings):
-    """Run the actor turn wait check before the model and publish its own commit status."""
     objects = actor_check.Objects(ROOT, f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}.git')
-    verdict = actor_check.check(pull, files, mappings, objects=objects, root=ROOT, steps=actor_gate_steps)
-    for line in [verdict.line(), *verdict.notes, *verdict.problems]:
-        note(line)
-    state, description = verdict.status()
-    url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ.get("GITHUB_RUN_ID", "")}'
-    publish(pull, state, description, url, context=actor_check.CONTEXT)
-    return verdict
+    return actor_check.check(pull, files, mappings, objects=objects, root=ROOT,
+                             required_gate=pull['base']['ref'] in REQUIRED_GATE_BASES,
+                             check_inputs=lambda current: actor_trusted_inputs(current, files))
 
 
 class IncompletePatch(ValueError):
@@ -359,6 +311,55 @@ def checked_patch(file, base=None):
         if sum(line.startswith(prefix) for line in lines) != file[key]:
             raise IncompletePatch(f'Incomplete diff: {file["filename"]}')
     return json.dumps([file.get('previous_filename'), file['filename'], file['status'], patch], ensure_ascii=False)
+
+
+def merge_base_of(pull):
+    """The before side of GitHub's three-dot diff for this PR, from the compare API; None when it cannot be read."""
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    try:
+        base, head = pull['base']['sha'], pull['head']['sha']
+        if not all(isinstance(sha, str) and lockdiff.SHA.fullmatch(sha) for sha in (base, head)):
+            return None
+        answer = api(f'compare/{base}...{head}?per_page=1')
+        merge_base = answer['merge_base_commit']['sha']
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+    return merge_base if isinstance(merge_base, str) and lockdiff.SHA.fullmatch(merge_base) else None
+
+
+def dependency_source(pull):
+    """The trusted checkout with both sides of GitHub's diff present, and the merge base; fetches only missing commits."""
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    merge_base = merge_base_of(pull)
+    if merge_base is None:
+        raise lockdiff.DependencyDataError('cannot read the merge base of this PR from GitHub')
+    objects = actor_check.Objects(ROOT, f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}.git')
+    try:
+        missing = [sha for sha in (merge_base, pull['head']['sha'])
+                   if objects.git('cat-file', '-e', f'{sha}^{{commit}}').returncode != 0]
+        if missing:
+            objects.fetch(missing)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise lockdiff.DependencyDataError(
+            f'cannot fetch the merge base {merge_base} or the head into the trusted checkout') from None
+    return objects, merge_base
+
+
+def dependency_change(file, pull, sources):
+    """Structured data for a patchless allowed file, or None when the file is not one; sources is shared by one review."""
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    if file['status'] != 'modified' or file['filename'] not in lockdiff.ALLOWED_PATHS:
+        return None
+    try:
+        if not sources:
+            sources.append(dependency_source(pull))
+    except lockdiff.DependencyDataError as error:
+        raise lockdiff.DependencyDataError(f'{file["filename"]}: {error}') from None
+    objects, merge_base = sources[0]
+    return lockdiff.dependency_diff(file, pull, objects, merge_base)
 
 
 def validate(report, finish):
@@ -424,36 +425,185 @@ def explanation(body, sha, *, author, commenter, state, awaiting):
     return match[2].strip()
 
 
+def skip_review(reason, pull=None):
+    note(f'{reason}. To review a current open PR, run:\n\n    {retry_command(pull)}')
+
+
 def resolve(event):
     if 'workflow_run' in event:
         run = event['workflow_run']
         if run['event'] != 'pull_request' or not run.get('head_repository'):
+            skip_review('The gate event has no pull request source')
             return None
         repo = run['head_repository']
         query = urlencode({'state': 'open', 'head': repo['owner']['login'] + ':' + run['head_branch']})
-        pulls = api('pulls?' + query)
-        matches = [pr for pr in pulls if pr['head']['sha'] == run['head_sha'] and pr['head']['repo']['id'] == repo['id']]
+        pulls = [pr for pr in api('pulls?' + query) if (pr['head'].get('repo') or {}).get('id') == repo['id']]
+        if not pulls:
+            skip_review('No open PR for this branch')
+            return None
+        matches = [pr for pr in pulls if pr['head']['sha'] == run['head_sha']]
         if not matches:
+            skip_review('The event head was superseded', pulls[0] if len(pulls) == 1 else None)
             return None
         if len(matches) != 1:
             raise ValueError('Ambiguous PR')
-        current = api(f'pulls/{matches[0]["number"]}')
-        return current if current['state'] == 'open' and identity(current) == identity(matches[0]) else None
+        match = matches[0]
+        current = current_pull(match)
+        if current['state'] != 'open':
+            skip_review(f'PR #{int(match["number"])} is closed', match)
+        elif current['head']['sha'] != run['head_sha']:
+            skip_review('The event head was superseded', match)
+        elif identity(current) != identity(match):
+            skip_review('The PR base changed while resolving the event', match)
+        else:
+            return current
+        return None
     number = event['issue']['number'] if 'issue' in event else int(event['inputs']['pr'])
     pull = api(f'pulls/{number}')
-    return pull if pull['state'] == 'open' else None
+    if pull['state'] == 'open':
+        return pull
+    skip_review(f'PR #{int(number)} is closed', pull)
+    return None
 
 
 def identity(pull):
     return pull['head']['sha'], pull['base']['sha'], pull['base']['ref']
 
 
+class PullChanged(ValueError):
+    """The open PR no longer has the head or base pinned by this review."""
+
+
+class MergeUnavailable(ValueError):
+    """The requested PR has a conflict or still has no test merge commit."""
+
+
+def retry_command(pull):
+    number = int(pull['number']) if pull is not None else '<PR-number>'
+    return f'gh workflow run architecture-review.yml --ref dev -f pr={number}'
+
+
+def current_pull(pull, **kwargs):
+    return api(f'pulls/{int(pull["number"])}', **kwargs)
+
+
+def wait_for_merge(pull, *, clock=None, sleep=None):
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    deadline = clock() + MERGE_WAIT
+    current = pull
+    while True:
+        if current['state'] != 'open' or identity(current) != identity(pull):
+            raise PullChanged('PR changed during merge calculation')
+        if current.get('mergeable') is False:
+            raise MergeUnavailable(f'Resolve merge conflicts with {pull["base"]["ref"]} first.')
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        sha = current.get('merge_commit_sha')
+        if current.get('mergeable') is True and isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha) and set(sha) != {'0'}:
+            try:
+                commit = api('git/commits/' + sha, timeout=min(STATUS_TIMEOUT, remaining))
+                parents = [parent['sha'] for parent in commit['parents']]
+                if len(parents) == 2 and parents[1] == pull['head']['sha'] and clock() < deadline:
+                    return sha
+            except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+                pass
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        sleep(min(MERGE_POLL_INTERVAL, remaining))
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        try:
+            current = current_pull(pull, timeout=min(STATUS_TIMEOUT, remaining))
+        except (subprocess.TimeoutExpired, TimeoutError):
+            continue
+    raise MergeUnavailable(f'Merge commit still unavailable. Run again: {retry_command(pull)}')
+
+
+def transient_status_error(error):
+    if isinstance(error, (subprocess.TimeoutExpired, TimeoutError)):
+        return True
+    return isinstance(error, subprocess.CalledProcessError) and bool(
+        re.search(r'\(HTTP (?:408|429|5[0-9]{2})\)', error.stderr or ''))
+
+
+def write_status(pull, context, state, description, url):
+    description = ' '.join(safe_text(description).split())[:140]
+    data = {'context': context, 'state': state, 'description': description, 'target_url': url}
+    for attempt in range(STATUS_ATTEMPTS):
+        try:
+            api('statuses/' + pull['head']['sha'], data=data, timeout=STATUS_TIMEOUT)
+            return
+        except (subprocess.SubprocessError, OSError) as error:
+            if attempt == STATUS_ATTEMPTS - 1 or not transient_status_error(error):
+                raise
+            time.sleep(2 ** attempt)
+
+
 def publish(pull, state, description, url, *, context=CONTEXT):
-    current = api(f'pulls/{pull["number"]}')
+    current = current_pull(pull)
     if current['state'] != 'open' or identity(current) != identity(pull):
-        raise ValueError('PR changed; rerun for its current head and base')
-    api('statuses/' + pull['head']['sha'], data={'context': context, 'state': state,
-        'description': description, 'target_url': url})
+        raise PullChanged('PR changed; rerun for its current head and base')
+    write_status(pull, context, state, description, url)
+
+
+class ReviewStatuses:
+    def __init__(self, pull, url):
+        self.pull, self.url = pull, url
+        self.stopped = False
+        self.failed = False
+
+    def current_identity(self, context):
+        try:
+            current = current_pull(self.pull, timeout=STATUS_TIMEOUT)
+            actual = identity(current)
+            if current['state'] != 'open' or actual[0] != self.pull['head']['sha']:
+                self.stopped = True
+                self.log_failure('PR closed or head changed; stopped publishing statuses')
+                return None
+            return actual
+        except Exception as error:
+            self.failed = True
+            self.log_failure(f'Could not publish {context}: unable to confirm the current PR ({type(error).__name__}); '
+                             f'{retry_command(self.pull)}')
+            return None
+
+    def write(self, context, state, description):
+        if self.failed and state == 'success':
+            state, description = 'error', 'Could not publish the full review; see run and retry'
+        try:
+            write_status(self.pull, context, state, description, self.url)
+        except Exception as error:
+            self.failed = True
+            self.log_failure(f'Could not publish {context} ({type(error).__name__}); {retry_command(self.pull)}')
+
+    def send(self, outcomes):
+        for context, (state, description) in outcomes.items():
+            if self.stopped:
+                return
+            actual = self.current_identity(context)
+            if actual is None:
+                continue
+            if actual != identity(self.pull):
+                message = f'base changed; run again: {retry_command(self.pull)}'
+                for changed_context in (actor_check.CONTEXT, CONTEXT):
+                    if not self.stopped and self.current_identity(changed_context) is not None:
+                        self.write(changed_context, 'error', message)
+                self.stopped = self.failed = True
+                self.log_failure(message)
+                return
+            self.write(context, state, description)
+
+    @staticmethod
+    def log_failure(message):
+        line = '    ' + message.replace('\n', r'\n')
+        try:
+            note(line)
+        except OSError:
+            print(safe_text(line), file=sys.stderr, flush=True)
 
 
 def changed_files(pull):
@@ -472,11 +622,29 @@ def needs_model(files):
     return touches_product(files) or any(GENERATED_REGISTRY in (file['filename'], file.get('previous_filename')) for file in files)
 
 
+def patchless_dependency_file(file):
+    """A modified allowed dependency file for which GitHub's text diff is unusable; the review parses its blobs instead.
+
+    GitHub leaves the patch key out when it omits a diff, so a missing key counts as an unusable diff.
+    """
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
+    if file['status'] != 'modified' or file['filename'] not in lockdiff.ALLOWED_PATHS:
+        return False
+    if 'patch' not in file:
+        return True
+    try:
+        checked_patch(file)
+    except IncompletePatch:
+        return True
+    return False
+
+
 def section_required(files, body):
     """Whether this review would hand the PR to the model, so its body must declare ## Architecture."""
     added_or_modified = {file['filename'] for file in files if file['status'] in {'added', 'modified'}}
     return (needs_model(files) or bool(generated_groups(added_or_modified, generated_registry())) or
-            '/architecture-review replay' in (body or ''))
+            any(patchless_dependency_file(file) for file in files) or '/architecture-review replay' in (body or ''))
 
 
 def file_metadata(file):
@@ -523,26 +691,36 @@ def run_replay(path, pull, files):
     return result
 
 
-def report_for(pull, files):
+def report_for(pull, files, *, actor_done=None):
+    from scripts.ci import architecture_review_lockdiff as lockdiff
+
     registry = generated_registry()
     generated = generated_groups({file['filename'] for file in files if file['status'] in {'added', 'modified'}}, registry)
     outputs = {path for paths in generated.values() for path in paths}
     handwritten = [file for file in files if file['filename'] not in outputs]
     replay = None
     replay_error = None
+    manifest = None
     try:
         if manifest := replay_declaration(pull.get('body')):
             replay = run_replay(manifest, pull, files)
     except ValueError as error:
         replay_error = str(error)
     actor = actor_turn(pull, files, replay['summary'].get('symbol_mappings', []) if replay else [])
+    if actor_done is not None:
+        actor_done(actor)
     if actor.problems:
-        return actor.report()
+        report = actor.report()
+        if actor.reason == actor_check.NO_REQUIRED_GATE:
+            report['status'] = 'incomplete'
+            report['summary'] = ' '.join(filter(None, (actor.mark(), 'Review incomplete: ' + actor.reason)))
+        return report
     if replay_error is not None:
         return {'status': 'incomplete', 'summary': 'LibCST replay could not verify this mechanical declaration.',
                 'findings': [replay_error]}
     residuals = replay['patches'] if replay else {}
     reviewed = []
+    dependency_changes, dependency_sources = [], []
     findings = []
     for file in handwritten:
         path = file['filename']
@@ -550,7 +728,18 @@ def report_for(pull, files):
             patches = residuals[path] if path in residuals else [checked_patch(file, pull.get('base', {}).get('sha'))]
             reviewed.extend((path, patch) for patch in patches)
         except IncompletePatch as error:
-            findings.append(str(error))
+            finding = str(error)
+            try:
+                change = dependency_change(file, pull, dependency_sources)
+            except lockdiff.DependencyDataError as dependency_error:
+                finding = str(dependency_error)
+            except Exception as unexpected:
+                finding = f'{path}: dependency data could not be read ({type(unexpected).__name__})'
+            else:
+                if change is not None:
+                    dependency_changes.append(change)
+                    continue
+            findings.append(finding)
     changes = [patch for _, patch in reviewed]
     if findings:
         return {'status': 'incomplete', 'summary': 'GitHub did not provide a complete text diff. Arrange a manual review of the full diff.',
@@ -562,21 +751,28 @@ def report_for(pull, files):
         for group, group_outputs in generated.items():
             if not has_changed_input(paths, registry[group]['sources']):
                 findings.extend(f'{path}: no generator or source change in this PR' for path in group_outputs)
-        try:
-            verified = not findings and verified_generated(pull)
-        except StaleReproductionInputs as stale:
-            return {'status': 'incomplete',
-                    'summary': 'The PR gate reproduced generated files with outdated trusted inputs.',
-                    'findings': [str(stale)]}
-        except actor_check.ProtectedGateChange as protected:
-            return {'status': 'incomplete', 'summary': actor_check.OWNER_HINT, 'findings': protected.reasons}
-        if not verified:
+        if findings:
             return {'status': 'incomplete',
                     'summary': 'Generated files require a source change and exact reproduction in the PR gate.',
-                    'findings': findings or [f'{path}: reproduction not verified for this head and base' for path in sorted(outputs)]}
-    if not replay and not generated and not needs_model(handwritten):
+                    'findings': findings}
+        if pull['base']['ref'] not in REQUIRED_GATE_BASES:
+            return {'status': 'incomplete', 'summary': actor_check.NO_REQUIRED_GATE, 'findings': sorted(outputs)}
+        merge = pull['merge_commit_sha']
+        try:
+            if changed := changed_reproduction_inputs(merge):
+                raise StaleReproductionInputs(changed, merge, pull['base']['sha'])
+        except StaleReproductionInputs as stale:
+            return {'status': 'incomplete',
+                    'summary': 'The merge tree has outdated trusted reproduction inputs.', 'findings': [str(stale)]}
+        except actor_check.ProtectedGateChange as protected:
+            return {'status': 'incomplete', 'summary': actor_check.OWNER_HINT, 'findings': protected.reasons}
+    if not replay and not generated and not needs_model(handwritten) and not dependency_changes:
         return None
-    architecture, _missing = architecture_section.parse(pull.get('body'))
+    architecture, missing = architecture_section.parse(pull.get('body'))
+    if missing:
+        return {'status': 'incomplete',
+                'summary': f'Complete ## Architecture in the PR body, then run again: {retry_command(pull)}',
+                'findings': [f'Missing key: {key}' for key in missing]}
     content = {'title': pull['title'][:512], 'body': (pull['body'] or '')[:4096],
                'architecture': (architecture or '')[:ARCHITECTURE_LIMIT]}
     if over_budget:
@@ -584,6 +780,13 @@ def report_for(pull, files):
     else:
         content['changes'] = changes
     separators = (',', ':') if replay else None
+    if dependency_changes:
+        size = len(json.dumps(dependency_changes, ensure_ascii=False, separators=separators))
+        if size > DEPENDENCY_CHANGES_LIMIT:
+            return {'status': 'incomplete',
+                    'summary': 'Dependency change data exceeds model input capacity. Arrange a manual review of the full files.',
+                    'findings': [f'dependency_changes has {size} serialized characters']}
+        content['dependency_changes'] = dependency_changes
     if generated:
         omitted = {'notice': OMITTED_GENERATED_NOTICE,
                    'files': [file_metadata(file) for file in files if file['filename'] in outputs]}
@@ -608,23 +811,92 @@ def report_for(pull, files):
     else:
         policy = '\n'.join(path + '\n' + (ROOT / path).read_text(encoding='utf-8') for path in DOCS)
     serialized = json.dumps(content, ensure_ascii=False, separators=separators)
+    prompt = PROMPT
     if generated:
-        return ask(policy, serialized, prompt=f'{PROMPT}\n{OMITTED_GENERATED_NOTICE}')
+        prompt += '\n' + OMITTED_GENERATED_NOTICE
+    if dependency_changes:
+        prompt += '\n' + DEPENDENCY_CHANGES_NOTICE
+    if prompt != PROMPT:
+        return ask(policy, serialized, prompt=prompt)
     return ask(policy, serialized)
+
+
+def render_report(pull, report):
+    number, sha = pull['number'], pull['head']['sha']
+    rendered = json.dumps(report, ensure_ascii=False, indent=2)
+    text = f'### PR #{number} · `{sha}`\n\n' + '\n'.join('    ' + line for line in rendered.splitlines()) + '\n'
+    if report['status'] in WAIVABLE:
+        text += f'\nPR author: comment on the PR with a reason on the next line:\n\n    /architecture-review accept {sha}\n    <why this PR must do this>\n'
+    note(text, end='')
+
+
+def evaluate(pull, statuses, marker):
+    pending = ('pending', f'PR {pull["number"]}: evaluating current head')
+    contexts = (actor_check.CONTEXT, CONTEXT)
+    statuses.send(dict.fromkeys(contexts, pending))
+    if statuses.stopped:
+        return int(statuses.failed)
+    actor_result = None
+
+    def actor_done(verdict):
+        nonlocal actor_result
+        actor_result = verdict.status()
+        statuses.send({actor_check.CONTEXT: actor_result})
+        if statuses.stopped:
+            raise PullChanged('PR changed while publishing the actor verdict')
+        for line in [verdict.line(), *verdict.notes, *verdict.problems]:
+            note('    ' + line.replace('\n', r'\n'))
+
+    try:
+        if statuses.failed:
+            raise RuntimeError('Could not publish both pending statuses')
+        merge = wait_for_merge(pull)
+        pull = pull | {'merge_commit_sha': merge}
+        note(f'Merge commit: {merge}')
+        files = changed_files(pull)
+        if findings := workflow_findings(files):
+            message = 'Required check name or permission policy failed; owner merge required'
+            statuses.send(dict.fromkeys(contexts, ('failure', message)))
+            render_report(pull, {'status': 'incomplete', 'summary': message, 'findings': findings})
+            return 1
+        report = report_for(pull, files, actor_done=actor_done)
+        if statuses.stopped:
+            return int(statuses.failed)
+        if report is None:
+            arch = ('success', f'PR {pull["number"]}: within budget; model review not needed')
+        else:
+            render_report(pull, report)
+            status = report['status']
+            arch = ('success' if status == 'aligned' else 'failure', marker if status in WAIVABLE else status)
+    except MergeUnavailable as unavailable:
+        statuses.send(dict.fromkeys(contexts, ('failure', str(unavailable))))
+        ReviewStatuses.log_failure(f'Review incomplete. {unavailable}')
+        return 1
+    except PullChanged:
+        statuses.send(dict.fromkeys(contexts, ('error', 'PR changed; run again')))
+        return int(statuses.failed or not statuses.stopped)
+    except Exception as error:
+        arch = ('error', f'Architecture review incomplete; {retry_command(pull)}')
+        outcomes = dict.fromkeys(contexts if actor_result is None else (CONTEXT,), arch)
+        statuses.send(outcomes)
+        ReviewStatuses.log_failure(f'{type(error).__name__}: {error}')
+        return 1
+    if actor_result is None:
+        statuses.send(dict.fromkeys(contexts, ('error', 'Missing actor wait verdict; see run and retry')))
+        return 1
+    statuses.send({CONTEXT: arch})
+    return int(statuses.failed or (not statuses.stopped and arch[0] != 'success'))
 
 
 def main():
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     pull = resolve(event)
     if pull is None:
-        print('No current open PR for this event')
         return 0
     sha, base, base_ref = identity(pull)
     number = pull['number']
     ref_digest = hashlib.sha256(base_ref.encode()).hexdigest()[:12]
     marker = f'PR {number} base {base}/{ref_digest}: explanation requested'
-    repo = os.environ['GITHUB_REPOSITORY']
-    run_url = f'https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
     if 'comment' in event:
         comment = event['comment']
         latest = next((s for s in api(f'commits/{sha}/statuses?per_page=100', pages=True) if s['context'] == CONTEXT), {})
@@ -633,31 +905,9 @@ def main():
                     (latest.get('creator') or {}).get('login') == 'github-actions[bot]')
         publish(pull, 'success', f'PR {number}: author explained this decision (this commit only)', comment['html_url'])
         return 0
-    try:
-        files = changed_files(pull)
-    except Exception:
-        publish(pull, 'error', 'Architecture review incomplete; see run and retry', run_url)
-        raise
-    if needs_model(files) or '/architecture-review replay' in (pull.get('body') or ''):
-        publish(pull, 'pending', f'PR {number}: reading architecture and PR diff', run_url)
-    try:
-        report = report_for(pull, files)
-        if report is None:
-            publish(pull, 'success', f'PR {number}: within budget; model review not needed', run_url)
-            return 0
-        rendered = json.dumps(report, ensure_ascii=False, indent=2)
-        text = f'### PR #{number} · `{sha}`\n\n' + '\n'.join('    ' + line for line in rendered.splitlines()) + '\n'
-        if report['status'] in WAIVABLE:
-            text += f'\nPR author: comment on the PR with a reason on the next line:\n\n    /architecture-review accept {sha}\n    <why this PR must do this>\n'
-        with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
-            summary.write(text)
-        print(text, flush=True)
-        status = report['status']
-        publish(pull, 'success' if status == 'aligned' else 'failure', marker if status in WAIVABLE else status, run_url)
-        return int(status != 'aligned')
-    except Exception:
-        publish(pull, 'error', 'Architecture review incomplete; see run and retry', run_url)
-        raise
+    repo = os.environ['GITHUB_REPOSITORY']
+    run_url = f'https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
+    return evaluate(pull, ReviewStatuses(pull, run_url), marker)
 
 
 if __name__ == '__main__':

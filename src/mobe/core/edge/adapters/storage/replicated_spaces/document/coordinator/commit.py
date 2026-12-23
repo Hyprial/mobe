@@ -200,6 +200,7 @@ class StateCommit:
         with self._lock:
             registry = self._registries.get(space_id)
         if registry is None:
+            self._raise_space_refusal(space_id)
             raise OrgFsError("unknown-space", {"spaceId": space_id})
         if registry.broken:
             raise OrgFsError("unavailable", {"spaceId": space_id, "message": "state store is broken"})
@@ -712,8 +713,10 @@ class StateCommit:
         with self._lock:
             return self._publish_dropped.get(space_id, 0)
 
-    def detach_space(self, space_id: str, timeout: float = 5.0) -> bool:
-        if not super().detach_space(space_id, timeout):
+    def detach_space(
+        self, space_id: str, timeout: float = 5.0, *, before_drop: Callable[[], None] | None = None,
+    ) -> bool:
+        if not super().detach_space(space_id, timeout, before_drop=before_drop):
             return False
         with self._lock:
             registry = self._registries.pop(space_id, None)

@@ -19,9 +19,12 @@
  *   unnegotiated methods omit `mode`. `createMobileTransport` enforces at most
  *   one active stream per generation and cancels active streams on retire or
  *   page visibility hide.
- * - Pairing by QR (#1478): the unpaired page leads with 扫码配对 (`MobileScanPairing`, camera port injectable
- *   through `camera`), which imports the scanned intro code and starts pairing in one step; the paste forms stay
- *   under 手动配对. The device name field is shared by both paths.
+ * - Pairing by QR (#1478, #2136): the unpaired page opens a full-screen scanner and photo picker. A valid code
+ *   imports the intro and starts pairing in one step. Both paths use the same editable device name, with the
+ *   platform default for empty input. The pairing page and its dialog share the existing system theme.
+ * - Importing an intro is only the first pairing step (#2162). While another computer is connected the bridge still
+ *   answers `connected`, so an import updates the known computers and keeps the pairing page; a failed pairing then
+ *   shows its reason there and can be retried. A protocol mismatch leaves it for the page with the update advice.
  * Decision update (#1487, 2026-12-20; owner phone feedback):
  * - The connected view has no connection bar. The connected computer, switching, adding and disconnecting are a
  *   host link (`features/settings`) that this root creates once, publishes its state into, and hands to the App in
@@ -50,6 +53,7 @@ import { browserQrCamera, type QrCamera } from '../../components/qr';
 import type { AccountActions } from '../../features/account';
 import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '../../features/settings';
 import type { GuiPage } from '../../state/gui-view-model';
+import { ThemeProvider } from '../theme';
 import { createBackendConnection } from './connection';
 import { MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
 import type { BackendMethod, ManagedBackendConnection } from './types';
@@ -484,9 +488,8 @@ export function MobileShellRoot({
   const [hostLabel, setHostLabel] = useState('');
   const [selectedHost, setSelectedHost] = useState('');
   const [pairingCode, setPairingCode] = useState('');
-  const [installName, setInstallName] = useState(() =>
-    defaultInstallationName(typeof navigator === 'undefined' ? '' : navigator.userAgent),
-  );
+  const defaultName = defaultInstallationName(globalThis.navigator?.userAgent ?? '');
+  const [installName, setInstallName] = useState(defaultName);
   const lastPageRef = useRef<GuiPage>('chat');
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
   const activeStreamsRef = useRef<Set<() => void>>(new Set());
@@ -510,16 +513,23 @@ export function MobileShellRoot({
     }
   }, [closeActiveStreams]);
 
+  const togglePairingPage = useCallback((open: boolean) => {
+    setFormError(null);
+    setShowPairingForm(open);
+  }, []);
+
   const applyShellState = useCallback(
-    (rawNext: MobileShellState) => {
+    (rawNext: MobileShellState, keepPairingPage = false) => {
       const next = normalizeShellState(rawNext);
       setState(next);
       if (next.status !== 'connected') {
         retireActiveConnection();
       }
-      if (next.status === 'connected') {
+      if (next.status === 'pairing_pending') {
         setShowPairingForm(false);
-        setFormError(null);
+      }
+      if (next.status === 'connected' && !keepPairingPage) {
+        togglePairingPage(false);
       }
       if (next.hosts.length > 0) {
         setSelectedHost((prev) =>
@@ -529,7 +539,7 @@ export function MobileShellRoot({
         );
       }
     },
-    [retireActiveConnection],
+    [retireActiveConnection, togglePairingPage],
   );
 
   const refreshState = useCallback(async () => {
@@ -655,11 +665,20 @@ export function MobileShellRoot({
       const next = await bridge.importIntro(introText.trim(), hostLabel.trim() || null);
       setIntroText('');
       setHostLabel('');
-      applyShellState(next);
+      applyShellState(next, true);
     } catch (error) {
       setFormError(normalizeBridgeError(error));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const showPairingFailure = (error: unknown) => {
+    const normalized = normalizeBridgeError(error);
+    setFormError(normalized);
+    if (normalized.versionMismatch) {
+      setShowPairingForm(false);
+      void refreshState();
     }
   };
 
@@ -671,16 +690,12 @@ export function MobileShellRoot({
       const next = await bridge.startPairing(
         selectedHost || null,
         pairingCode.trim(),
-        installName.trim() || 'My Phone',
+        installName.trim() || defaultName,
       );
       setPairingCode('');
       applyShellState(next);
     } catch (error) {
-      const normalized = normalizeBridgeError(error);
-      setFormError(normalized);
-      if (normalized.versionMismatch) {
-        void refreshState();
-      }
+      showPairingFailure(error);
     } finally {
       setBusy(false);
     }
@@ -690,23 +705,15 @@ export function MobileShellRoot({
     setBusy(true);
     setFormError(null);
     try {
-      applyShellState(await bridge.importIntro(scanned.introCode, null));
+      applyShellState(await bridge.importIntro(scanned.introCode, null), true);
       applyShellState(
-        await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || 'My Phone'),
+        await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || defaultName),
       );
     } catch (error) {
-      const normalized = normalizeBridgeError(error);
-      setFormError(normalized);
-      if (normalized.versionMismatch) {
-        void refreshState();
-      }
+      showPairingFailure(error);
     } finally {
       setBusy(false);
     }
-  };
-
-  const handleScanRejected = (message: string) => {
-    setFormError({ code: 'PAIRING_QR_REJECTED', dispatch: 'not-dispatched', message });
   };
 
   const handlePollNow = async () => {
@@ -762,7 +769,7 @@ export function MobileShellRoot({
   useEffect(() => {
     hostActionsRef.current = {
       switchTo: (targetHost) => { void handleConnectOrSwitch(targetHost, true); },
-      addComputer: () => setShowPairingForm(true),
+      addComputer: () => togglePairingPage(true),
       disconnect: () => { void handleDisconnect(); },
     };
   });
@@ -883,7 +890,7 @@ export function MobileShellRoot({
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => setShowPairingForm(true)}
+              onClick={() => togglePairingPage(true)}
             >
               管理或配对电脑
             </Button>
@@ -900,13 +907,13 @@ export function MobileShellRoot({
   const lastError = formError ?? (state.status === 'unpaired' ? state.lastError : undefined);
   const pairedHosts = state.hosts.filter((host) => host.paired);
 
-  return (
+  const pairingPage = (
     <main className="app app-first-run bootstrap-page">
       <section className="bootstrap-card mobile-shell__card" data-page="mobile-unpaired">
         {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
         <h1 className="bootstrap-card__title">配对并连接目标电脑</h1>
         <p className="bootstrap-card__body">
-          在电脑上打开「设置 → 设备 → 连接手机 → 配对手机」（或运行 <code>mobe mobile pair</code>），然后扫码，再在电脑上点「允许」。
+          在电脑上打开「设置 → 设备 → 连接手机 → 配对手机」（或运行 <code>mobe mobile pair</code>）。扫描二维码后，在电脑上点「允许」。
         </p>
 
         {noticeText && (
@@ -940,7 +947,7 @@ export function MobileShellRoot({
               ))}
             </ul>
             {state.status === 'connected' && (
-              <Button variant="ghost" onClick={() => setShowPairingForm(false)}>
+              <Button variant="ghost" onClick={() => togglePairingPage(false)}>
                 返回当前会话
               </Button>
             )}
@@ -951,13 +958,13 @@ export function MobileShellRoot({
           camera={qrCamera}
           busy={busy}
           installName={installName}
+          defaultName={defaultName}
           onInstallNameChange={setInstallName}
           onScanned={(scanned) => void handleScanned(scanned)}
-          onRejected={handleScanRejected}
         />
 
         <details className="mobile-shell__manual">
-          <summary>手动配对（粘贴引介码，输入配对短码）</summary>
+          <summary>手动配对</summary>
           <form className="mobile-shell__form" onSubmit={(event) => void handleImportIntro(event)}>
             <h2 className="mobile-shell__section-title">1. 导入目标电脑引介码</h2>
             <label className="mobile-shell__field">
@@ -1012,7 +1019,7 @@ export function MobileShellRoot({
                 required
               />
             </label>
-            <Button type="submit" variant="primary" disabled={busy || !pairingCode.trim() || !installName.trim()}>
+            <Button type="submit" variant="primary" disabled={busy || !pairingCode.trim()}>
               发起配对
             </Button>
           </form>
@@ -1020,4 +1027,5 @@ export function MobileShellRoot({
       </section>
     </main>
   );
+  return <ThemeProvider>{pairingPage}</ThemeProvider>;
 }

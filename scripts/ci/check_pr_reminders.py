@@ -9,10 +9,15 @@ Decision (owner, 2026-12-20, relayed by t1rd; decisions.md d-pr-reminders):
   (``src/mobe/cli/``, ``skills/``, ``src/mobe/skills/``) should carry exactly
   one of ``Skill-Impact: updated`` or ``Skill-Impact: not-needed: <reason>``.
   A malformed Skill-Impact line is reported for any pull request.
-* changelog: a user-facing pull request adds a fragment under
-  docs/changelog/next/; a line under ``## [Next]`` in CHANGELOG.md still counts. User-facing means a product path changed and the title type is
+* changelog: a user-facing pull request adds a valid fragment under
+  docs/changelog/next/; a line under ``## [Next]`` in CHANGELOG.md still counts.
+  Fragments are validated by reusing ``problem`` from
+  ``scripts/release/changelog_fragments.py`` against the PR head commit already
+  fetched by contributing-rules.yml; an empty, heading-bearing or badly named
+  fragment does not silence the reminder and is reported with its file and
+  reason. User-facing means a product path changed and the title type is
   not one of NOT_USER_FACING. ``Changelog: not-needed: <reason>`` in the body
-  silences the reminder. The rule itself lives in CONTRIBUTING.md.
+  silences the missing-entry reminder. The rule itself lives in CONTRIBUTING.md.
 * Input is the live pull JSON and its complete file list, both read from the
   API by contributing-rules.yml, so editing the body reruns the reminders.
 """
@@ -20,8 +25,13 @@ Decision (owner, 2026-12-20, relayed by t1rd; decisions.md d-pr-reminders):
 import argparse
 import json
 import re
+import runpy
+import subprocess
 import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_FRAGMENT_PROBLEM = runpy.run_path(str(ROOT / "scripts" / "release" / "changelog_fragments.py"))["problem"]
 
 SKILL_PATHS = ("src/mobe/cli/", "skills/", "src/mobe/skills/")
 SKILL_LINE = re.compile(r"^ {0,3}Skill-Impact\s*:(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -51,21 +61,67 @@ def skill_impact(body: str, files: list[str]) -> list[str]:
     return []
 
 
-def changelog(title: str, body: str, files: list[str]) -> list[str]:
+def _fragment_name(path: str) -> str | None:
+    if not path.startswith(FRAGMENTS):
+        return None
+    name = path[len(FRAGMENTS):]
+    if name.startswith(".") or name.lower() == "readme.md":
+        return None
+    return name
+
+
+def _read_fragment_contents(root: Path, head_sha: str | None, paths: list[str]) -> dict[str, str]:
+    if not head_sha:
+        return {}
+    contents: dict[str, str] = {}
+    for path in sorted(set(paths)):
+        if _fragment_name(path) is None:
+            continue
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"{head_sha}:{path}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if result.returncode == 0:
+            contents[path] = result.stdout
+    return contents
+
+
+def changelog(
+    title: str,
+    body: str,
+    files: list[str],
+    fragment_contents: dict[str, str] | None = None,
+) -> list[str]:
+    findings: list[str] = []
+    valid_fragment = False
+    for path in sorted(set(files)):
+        name = _fragment_name(path)
+        if name is None:
+            continue
+        text = fragment_contents[path] if fragment_contents is not None and path in fragment_contents else "- entry\n"
+        reason = _FRAGMENT_PROBLEM(name, text)
+        if reason:
+            findings.append(f"变更片段 {path} 无效：{reason}。")
+        else:
+            valid_fragment = True
     match = TITLE_TYPE.match(title.strip())
     if match and match.group(1).lower() in NOT_USER_FACING:
-        return []
+        return findings
     product = sorted(
         path for path in files if path.startswith(PRODUCT_PATHS) or path in PRODUCT_FILES
     )
-    written = "CHANGELOG.md" in files or any(path.startswith(FRAGMENTS) for path in files)
+    written = "CHANGELOG.md" in files or valid_fragment
     if not product or written or CHANGELOG_OPT_OUT.search(body):
-        return []
-    return [
+        return findings
+    findings.append(
         f"本 PR 改动了产品代码（如 {product[0]}），面向用户的改动请在 "
         "`docs/changelog/next/` 下加一个片段文件并带 PR 号；不面向用户时在正文写 "
         "`Changelog: not-needed: <理由>`。规则见 CONTRIBUTING.md。"
-    ]
+    )
+    return findings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -73,14 +129,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("check", choices=("skill-impact", "changelog"))
     parser.add_argument("pr_file", type=Path, help="pull JSON from the GitHub API")
     parser.add_argument("files_file", type=Path, help="pull files JSON list from the GitHub API")
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository root for reading PR fragment contents")
     args = parser.parse_args(argv)
     pull = json.loads(args.pr_file.read_text(encoding="utf-8"))
-    files = [row["filename"] for row in json.loads(args.files_file.read_text(encoding="utf-8"))]
+    raw_files = json.loads(args.files_file.read_text(encoding="utf-8"))
+    files = [row["filename"] for row in raw_files]
     body = (pull.get("body") or "").replace("\r\n", "\n")
     if args.check == "skill-impact":
         findings = skill_impact(body, files)
     else:
-        findings = changelog(pull.get("title") or "", body, files)
+        active_files = [
+            row["filename"]
+            for row in raw_files
+            if row.get("status") != "removed" or not row["filename"].startswith(FRAGMENTS)
+        ]
+        head_sha = (pull.get("head") or {}).get("sha")
+        fragment_contents = _read_fragment_contents(args.root, head_sha, active_files)
+        findings = changelog(pull.get("title") or "", body, active_files, fragment_contents)
     for finding in findings:
         print(f"::warning title={args.check}::{finding}")
     if not findings:

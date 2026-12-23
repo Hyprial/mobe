@@ -40,12 +40,24 @@ class _OnboardingAssemblyMixin:
     """Hold the one assembled onboarding request port for this application."""
 
     _onboarding_port: Any | None = None
+    _onboarding_http_ready: bool = False
     #: True only when this daemon assembled a *serving* account port; the IPC
     #: operator context is synthesized solely behind this marker.
     _onboarding_serving: bool = False
     #: One operator surface per daemon generation (never re-minted per request),
     #: so get/cancel see the same view that begin_auth recorded.
     _onboarding_operator_surface: Any | None = None
+
+    @property
+    def has_onboarding_host(self) -> bool:
+        """Whether a real onboarding host registered itself on this application.
+
+        The host owns the request port and the durable phase decision. Only
+        that host sets the marker. A request, bearer, phase/home/view field,
+        or trusted message origin cannot set it. Without registration, every
+        onboarding method stays disabled.
+        """
+        return self._onboarding_http_ready
 
     @property
     def onboarding(self) -> Any:
@@ -147,6 +159,13 @@ class _OnboardingAssemblyMixin:
         port = self._onboarding_port
         hook = getattr(port, "on_daemon_ready", None) if port is not None else None
         if callable(hook):
+            launch_identity = getattr(self, "_startup_identity_transaction", None)
+            if launch_identity is not None:
+                from .account_lifecycle import ServingOnboardingGateway
+
+                if isinstance(port, ServingOnboardingGateway):
+                    port.on_daemon_ready(borrow_identity=launch_identity.borrow)
+                    return
             hook()
 
     def _assemble_onboarding(self) -> None:
@@ -174,6 +193,7 @@ class _OnboardingAssemblyMixin:
         if self._onboarding_port is not None:
             port = self._onboarding_port
             if isinstance(port, ServingOnboardingGateway):
+                port._recovery.user_key_ready = self._request_signing_key_handover
                 port._relogin_driver.discover_organizations = self._discover_organizations_on_login
                 if getattr(port, "first_run_attempt", None) is None:
                     port.first_run_attempt = self._first_run_attempt_port(port, port._operations.root)
@@ -195,6 +215,7 @@ class _OnboardingAssemblyMixin:
             transport=transport,
             scheduler=getattr(self, "_maintenance_scheduler", None),
         )
+        gateway._recovery.user_key_ready = self._request_signing_key_handover
         gateway._relogin_driver.discover_organizations = self._discover_organizations_on_login
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
         self.install_onboarding(gateway)
@@ -233,11 +254,17 @@ class _OnboardingAssemblyMixin:
 
         self._organization_discovery_after_restore = discover
 
+    def _request_signing_key_handover(self) -> None:
+        from mobe.core.app.application.netendpoints.reconciliation.signing_keys import handover_for
+
+        handover_for(self).request()
+
     def _discover_organizations_on_login(
         self, *, before_join: Callable[[], None] | None = None
     ) -> None:
         from mobe.core.app.daemon_wiring.onboarding.org_registry import discover_organizations_for_app
 
+        self._request_signing_key_handover()
         discover_organizations_for_app(self, before_join=before_join)
 
     def _first_run_attempt_port(self, gateway: Any, onboarding_root: Any) -> Any:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,10 @@ from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.domain.cells.runtime import CellCache
 from mobe.core.domain.cells.runtime.mirror import CellMirror, Rejection
 from mobe.core.app.composition.cells.spaces import CellSpaces, OWNER_HOME_KIND
+from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
+from tests.support.actor_hosts import module_actor_host_registry
 from mobe.identity import org_space_name
 from mobe.kernel import keyed_cell_id
 
@@ -80,6 +84,57 @@ def test_a_pass_writes_the_document_with_create_only_then_expect_version(tmp_pat
     assert _read(inner, space, cell)["name"] == "Eng"
     cells.run_once()
     assert len(fs.writes) == 2
+
+
+def test_owner_cell_flush_retries_in_the_same_home_after_restart(tmp_path, monkeypatch):
+    def open_orgfs():
+        return OrgFsRuntime(
+            tmp_path / "node", node_id="node-a", author="user:alice",
+            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+        )
+
+    orgfs = open_orgfs()
+    try:
+        home = CellSpaces(orgfs.facade).private_space(orgfs.facade.author)
+        orgfs.facade.write_text(home.space_id, "before.txt", "existing data")
+    finally:
+        orgfs.close()
+    root = tmp_path / "node" / "orgfs" / "spaces"
+    read_bytes = Path.read_bytes
+
+    def fail_meta(path):
+        if path == root / home.space_id / "meta.delta":
+            raise OSError(errno.EIO, "injected home read failure", path)
+        return read_bytes(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", fail_meta)
+        orgfs = open_orgfs()
+    cells, log = runtime(tmp_path, orgfs.facade)
+    try:
+        cell = cells.ensure(_spec(scope=CellScope("owner")))
+        cells.run_once()
+        cells.run_once()
+        assert log.names().count("cell.spaces_unavailable") == 2
+        assert cells.dirty() == {cell.cell_id}
+        assert cells.lookup(cell.cell_id) == cell
+        assert [path.name for path in root.iterdir()] == [home.space_id]
+    finally:
+        cells.close()
+        orgfs.close()
+
+    orgfs = open_orgfs()
+    cells, _ = runtime(tmp_path, orgfs.facade)
+    try:
+        assert cells.dirty() == {cell.cell_id}
+        cells.run_once()
+        assert cells.dirty() == frozenset()
+        assert CellSpaces(orgfs.facade).home_spaces(orgfs.facade.author) == (home,)
+        assert orgfs.facade.read_text(home.space_id, "before.txt")[0] == "existing data"
+        assert _read(orgfs.facade, home.space_id, cell)["cellId"] == cell.cell_id
+    finally:
+        cells.close()
+        orgfs.close()
 
 
 def test_lookups_answer_from_the_cache_while_orgfs_is_unreachable(tmp_path: Path) -> None:

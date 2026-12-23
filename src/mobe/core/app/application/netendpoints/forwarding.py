@@ -141,7 +141,7 @@ class _ForwardingOpsMixin:
             slot_transport=slot_transport(),
             on_slots_reported=lambda ids: record_tcp_slot_ports(self, ids),
             up_slots=lambda: slot_store_for_app(self).specs(),
-            on_installed=getattr(self, "_service_admission_installed", None),
+            on_installed=getattr(self, "_sidecar_installed", None),
             dm_roster_source=getattr(self, "_serve_dm_roster", None),
             launch_environ=lambda source: _project_forwarding_environment(
                 self.mobe_home, source
@@ -496,7 +496,9 @@ class _ForwardingOpsMixin:
         """
 
         from .reconciliation import reconcile_invitations
+        from .reconciliation.signing_keys import handover_for
 
+        handover_for(self).run()
         try:
             reconcile_invitations(self)
             self._retry_degraded_redemption_throttled()

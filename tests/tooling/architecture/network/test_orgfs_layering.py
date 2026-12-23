@@ -83,6 +83,17 @@ def test_new_site(tree, path, code):
     if 'config()' in code:
         assert '<dynamic>' in output
 
+def test_signing_key_set_is_a_local_action(tree):
+    root, base = tree
+    (root / PY).write_text(CALL + 'def hand_over(rpc):\n    rpc.request("signing-key-set", {})\n')
+    check(root, base)
+
+@pytest.mark.parametrize('op', ['signing-key-get', 'signing-keys-set', 'signing-key-set-v2'])
+def test_a_similar_new_action_is_still_refused(tree, op):
+    root, base = tree
+    (root / PY).write_text(CALL + f'def hand_over(rpc):\n    rpc.request("{op}", {{}})\n')
+    assert op in check(root, base, 1)
+
 def test_prune(tree):
     root, _ = tree
     file = root / WIRE

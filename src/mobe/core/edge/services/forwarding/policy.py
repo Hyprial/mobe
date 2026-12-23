@@ -364,8 +364,24 @@ def parse_derp_map(event: dict[str, object]) -> tuple[str | None, str | None]:
 
 
 class ForwardingSidecarError(TailnetError):
-    def __init__(self, message: str, *, code: str = "FORWARD_PROTOCOL", details: dict | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "FORWARD_PROTOCOL",
+        details: dict | None = None,
+        cause: str | None = None,
+    ) -> None:
+        self.cause = cause
         super().__init__(message, code=code, details=details)
+
+
+class SidecarCapabilityMissing(ForwardingSidecarError):
+    """Refused before sending: this sidecar did not declare the command's capability.
+
+    Nothing was asked of the sidecar, so the refusal says nothing about its health
+    and does not replace the supervisor's last membership observation.
+    """
 
 
 REQUEST_MEMBERSHIP_WAIT_SECONDS = MEMBERSHIP_BUDGETS["membership-status"].seconds

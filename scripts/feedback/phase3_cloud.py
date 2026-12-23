@@ -355,6 +355,14 @@ class PhaseCloud:
             raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID, "Incomplete or inconsistent GitHub issue listing")
         return issues
 
+    def issue_is_closed(self, number):
+        issue, redirect = s.resolve_issue(self.cloud, number)
+        if (not isinstance(issue, dict) or redirect or issue.get("number") != number
+                or issue.get("html_url") != s.DEST + str(number)
+                or issue.get("state") not in ("open", "closed") or "pull_request" in issue):
+            raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
+        return issue["state"] == "closed"
+
     def pulls(self):
         out, seen = [], set()
         for page in range(1, 101):
@@ -378,6 +386,60 @@ class PhaseCloud:
                 self._classify_merges(out)
                 return out
         raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE, "GitHub PR pagination limit reached")
+
+    def open_pulls(self):
+        """Fresh open-PR overlay; closed and merged history still comes from pulls()."""
+        owner, _, repo = s.PUBLIC_REPO.partition("/")
+        query = """query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){
+            pullRequests(first:100,after:$cursor,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){
+              totalCount pageInfo{hasNextPage endCursor}
+              nodes{id number body state mergedAt createdAt updatedAt authorAssociation isDraft url title headRefName}
+            }
+        }}"""
+        out, seen, cursors = [], set(), set()
+        cursor, expected = None, None
+        for _ in range(100):
+            data = self.cloud.gql(query, owner=owner, repo=repo, cursor=cursor)
+            repository = data.get("repository") if isinstance(data, dict) else None
+            page = repository.get("pullRequests") if isinstance(repository, dict) else None
+            if not isinstance(page, dict) or type(page.get("totalCount")) is not int or not isinstance(page.get("nodes"), list):
+                raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+            if expected is None:
+                expected = page["totalCount"]
+            if page["totalCount"] != expected or expected < 0:
+                raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+            for node in page["nodes"]:
+                if (not isinstance(node, dict) or type(node.get("number")) is not int or node["number"] < 1
+                        or node.get("state") != "OPEN" or node.get("mergedAt") is not None
+                        or node.get("url") != f"https://github.com/{s.PUBLIC_REPO}/pull/{node['number']}"
+                        or not isinstance(node.get("id"), str) or not isinstance(node.get("title"), str)
+                        or not isinstance(node.get("headRefName"), str)
+                        or not isinstance(node.get("createdAt"), str) or not isinstance(node.get("updatedAt"), str)
+                        or not isinstance(node.get("authorAssociation"), str) or type(node.get("isDraft")) is not bool
+                        or (node.get("body") is not None and not isinstance(node.get("body"), str))):
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+                number = node["number"]
+                if number in seen:
+                    raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+                seen.add(number)
+                out.append({
+                    "number": number, "node_id": node["id"], "body": node["body"], "state": "open",
+                    "merged_at": None, "created_at": node["createdAt"], "updated_at": node["updatedAt"],
+                    "author_association": node["authorAssociation"], "draft": node["isDraft"],
+                    "html_url": node["url"], "title": node["title"], "head": {"ref": node["headRefName"]},
+                })
+            info = page.get("pageInfo")
+            if not isinstance(info, dict) or type(info.get("hasNextPage")) is not bool:
+                raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
+            if not info["hasNextPage"]:
+                if len(out) != expected:
+                    raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+                return out
+            cursor = info.get("endCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
+            cursors.add(cursor)
+        raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
 
     def _classify_merges(self, pulls):
         candidates = [pr for pr in pulls if pr["merged_at"] and not p.design_marker(pr)
