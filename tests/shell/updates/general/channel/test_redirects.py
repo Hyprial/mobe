@@ -52,8 +52,7 @@ def test_channel_redirects(monkeypatch, tmp_path: Path, resource, destination, a
         if resource == "wheel":
             wheel = channel.ChannelWheel("stable", initial, name, digest, "1.0")
             return channel.download_wheel(wheel, tmp_path).read_bytes()
-        system = "Windows" if resource == "SHA256SUMS.v2" else "Linux"
-        return channel.fetch_manifest("stable", environ={"MOBE_DL_BASE": base}, system=system)
+        return channel.fetch_manifest("stable", environ={"MOBE_DL_BASE": base}, names=(resource,))
 
     if allowed:
         assert download() == (body if resource == "wheel" else f"{digest}  {name}\n")

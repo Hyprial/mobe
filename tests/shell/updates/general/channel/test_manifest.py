@@ -140,7 +140,7 @@ def test_channel_base_defaults_and_honours_an_explicit_value() -> None:
 )
 def test_manifest_failures_are_update_probe_errors(error: BaseException, message: str) -> None:
     with pytest.raises(updates.UpdateProbeError, match=message):
-        updates.fetch_manifest("stable", opener=_failing_opener(error), system="Linux")
+        updates.fetch_manifest("stable", opener=_failing_opener(error))
 
 
 def test_wheel_version_is_cut_like_the_installer() -> None:
@@ -211,7 +211,7 @@ def test_windows_does_not_fall_back_on_non_404_or_transport_error(
         raise error
 
     with pytest.raises(updates.UpdateProbeError, match=match):
-        updates.fetch_manifest("stable", opener=open_url, system="Windows")
+        updates.fetch_manifest("stable", opener=open_url, names=updates.channel.manifest_names("win_amd64"))
     assert seen == ["https://dl.hyprial.com/wheel/stable/SHA256SUMS.v2"]
 
 

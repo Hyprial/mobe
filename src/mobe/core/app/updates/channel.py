@@ -50,6 +50,9 @@ MANIFEST_NAME = "SHA256SUMS"
 WINDOWS_MANIFEST_NAME = "SHA256SUMS.v2"
 
 
+WINDOWS_WHEEL_PATTERN = "win_amd64"
+
+
 MANIFEST_TIMEOUT = 120.0
 
 
@@ -114,7 +117,7 @@ def platform_pattern(system: str | None = None, machine: str | None = None) -> s
     if system == "Linux" and machine in ("x86_64", "aarch64"):
         return f"manylinux_[0-9]+_[0-9]+_{machine}([.]manylinux[0-9]+_{machine})?"
     if system == "Windows" and machine.upper() == "AMD64":
-        return "win_amd64"
+        return WINDOWS_WHEEL_PATTERN
     raise UpdateProbeError(f"unsupported platform: {system}/{machine}")
 
 
@@ -237,9 +240,10 @@ def _download_error_detail(error: Exception, *, managed: bool) -> str:
     return "download transport failed"
 
 
-def _manifest_names(system: str | None = None) -> tuple[str, ...]:
-    effective = platform.system() if system is None else system
-    if effective == "Windows":
+def manifest_names(pattern: str) -> tuple[str, ...]:
+    """The manifests to try, in order, for one ``platform_pattern`` result."""
+
+    if pattern == WINDOWS_WHEEL_PATTERN:
         return (WINDOWS_MANIFEST_NAME, MANIFEST_NAME)
     return (MANIFEST_NAME,)
 
@@ -249,11 +253,10 @@ def fetch_manifest(
     *,
     environ: Mapping[str, str] | None = None,
     opener: Opener | None = None,
-    system: str | None = None,
+    names: tuple[str, ...] = (MANIFEST_NAME,),
 ) -> str:
     base = track_url(track, environ)
     open_url, managed = _channel_opener(environ, opener)
-    names = _manifest_names(system)
     failure = ""
     for index, manifest_name in enumerate(names):
         url = f"{base}/{manifest_name}"
@@ -286,7 +289,7 @@ def resolve_channel_wheel(
     machine: str | None = None,
 ) -> ChannelWheel:
     pattern = platform_pattern(system, machine)
-    manifest = fetch_manifest(track, environ=environ, opener=opener, system=system)
+    manifest = fetch_manifest(track, environ=environ, opener=opener, names=manifest_names(pattern))
     matches = select_wheel(manifest, pattern)
     if len(matches) != 1:
         raise UpdateProbeError(
