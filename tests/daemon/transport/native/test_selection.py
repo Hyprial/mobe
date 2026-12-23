@@ -50,10 +50,17 @@ def test_rust_selection_fails_without_binding(monkeypatch):
     monkeypatch.setattr(loader, "importlib", SimpleNamespace(import_module=import_missing))
 
     with pytest.raises(TransportImplementationError) as raised:
-        build_native_transport(SimpleNamespace())
+        build_native_transport(SimpleNamespace(), selection=select_transport_impl())
 
     assert raised.value.event == "zenoh.transport.impl_unavailable"
     assert "missing extension" in raised.value.fields["reason"]
+
+
+def test_the_builder_never_selects_by_itself(monkeypatch):
+    monkeypatch.setenv("MOBE_TRANSPORT_IMPL", "rust")
+
+    with pytest.raises(TypeError, match="needs a selection or implementation"):
+        build_native_transport(SimpleNamespace())
 
 
 def test_rust_selection_fails_on_abi_mismatch(monkeypatch):
