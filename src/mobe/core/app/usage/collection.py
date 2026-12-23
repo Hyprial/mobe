@@ -674,11 +674,13 @@ class UsageCache:
             )
             self._thread.start()
 
-    def stop(self, *, timeout: float = 2.0) -> None:
+    def stop(self, *, timeout: float = 2.0) -> bool:
         self._stop.set()
         thread = self._thread
-        if thread is not None:
-            thread.join(timeout=timeout)
+        if thread is None:
+            return True
+        thread.join(timeout=timeout)
+        return not thread.is_alive()
 
     def _run(self) -> None:
         while not self._stop.is_set():

@@ -35,6 +35,7 @@ class ProcessCustodyCommand:
     harness_id: str = ""
     pid: int | None = None
     marker: str | None = None
+    timeout: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
