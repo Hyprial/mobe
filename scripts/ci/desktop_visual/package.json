@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": { "test": "node --test checks.test.mjs" },
   "dependencies": {
-    "@wdio/tauri-service": "1.5.1",
+    "@wdio/tauri-service": "2.0.0",
     "pngjs": "7.0.0",
-    "webdriverio": "9.31.9"
+    "webdriverio": "10.2.0"
   }
 }
