@@ -167,8 +167,7 @@ class CheckoutManager:
             self._deferred = {
                 path for path in self._deferred if path in expected or os.path.lexists(path)
             }
-            self._write_status()
-            self._make_read_only()
+            self._finish(projected)
 
     @property
     def has_deferred(self) -> bool:
@@ -194,8 +193,7 @@ class CheckoutManager:
                 if path in by_path:
                     self._unmaterialized.pop(by_path[path].info.node_id, None)
                     self._materialize_node(by_path[path])
-            self._write_status()
-            self._make_read_only()
+            self._finish(projected)
 
     def reconcile(self) -> None:
         """Fully reconcile the projection, including unavailable blob retries."""
@@ -252,8 +250,7 @@ class CheckoutManager:
             self._paths_by_node = {
                 node_id: item.path for node_id, item in projected.items()
             }
-            self._write_status()
-            self._make_read_only()
+            self._finish(projected)
 
     def disable(self) -> None:
         """Remove the checkout tree without following checkout symlinks."""
@@ -385,6 +382,8 @@ class CheckoutManager:
             if not self._holds(target, content):
                 self._defer(target, error)
                 return
+            if not self._set_file_read_only(target):
+                return
         self._deferred.discard(target)
 
     @staticmethod
@@ -447,9 +446,16 @@ class CheckoutManager:
             "reason": reason,
         }
 
-    def _write_status(self) -> None:
+    def _finish(self, projected: dict[str, _ProjectedNode]) -> None:
+        """Restore the read-only modes, then report what this pass left behind."""
+
+        self._make_read_only()
+        self._write_status(projected)
+        self.root.chmod(0o555)
+
+    def _write_status(self, projected: dict[str, _ProjectedNode]) -> None:
         status_path = self.root / ORGFS_CHECKOUT_STATUS_FILE
-        nodes = {path: node_id for node_id, path in self._paths_by_node.items()}
+        nodes = {item.path: node_id for node_id, item in projected.items()}
         deferred = [
             {
                 "nodeId": nodes.get(path, ""),
@@ -500,7 +506,7 @@ class CheckoutManager:
             return True
         try:
             mode = safe.lstat().st_mode
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             self._deferred.discard(safe)
             return True
         parent = safe.parent
@@ -575,15 +581,18 @@ class CheckoutManager:
                 path = current_path / name
                 if not path.is_symlink():
                     path.chmod(0o555)
-        self.root.chmod(0o555)
 
-    def _set_file_read_only(self, path: Path) -> None:
+    def _set_file_read_only(self, path: Path) -> bool:
+        """Make ``path`` read-only; answer False when Windows refused and it was deferred."""
+
         info = path.lstat()
         if not _is_plain_file(info) or stat.S_IMODE(info.st_mode) == 0o444:
-            return
+            return True
         try:
             path.chmod(0o444)
         except OSError as error:
             if not _is_deferrable(error):
                 raise
             self._defer(path, error)
+            return False
+        return True

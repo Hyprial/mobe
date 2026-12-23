@@ -199,6 +199,121 @@ def test_a_directory_waits_for_the_busy_file_that_has_its_name(checkout: _Checko
     assert checkout.listed() == {}
 
 
+def test_a_deferred_file_below_a_busy_file_can_be_removed_again(checkout: _Checkout, busy: set[str]) -> None:
+    checkout.write("name", "file")
+    checkout.manager.materialize()
+    checkout.facade.remove(checkout.space, "name")
+    checkout.facade.mkdir(checkout.space, "name")
+    checkout.write("name/inner.txt", "inner")
+    busy.add("name")
+    checkout.manager.reconcile()
+    checkout.facade.remove(checkout.space, "name/inner.txt")
+
+    checkout.manager.retry_deferred()
+
+    assert checkout.texts() == {"name": "file"}
+    assert checkout.listed() == {"name": "update-deferred"}
+
+    busy.clear()
+    checkout.manager.retry_deferred()
+
+    assert (checkout.root / "name").is_dir()
+    assert checkout.texts() == {}
+    assert checkout.listed() == {}
+
+
+def test_a_file_waits_for_the_directory_that_keeps_a_busy_file(checkout: _Checkout, busy: set[str]) -> None:
+    checkout.facade.mkdir(checkout.space, "name")
+    checkout.write("name/inner.txt", "inner")
+    checkout.write("a.txt", "one")
+    checkout.manager.materialize()
+    checkout.facade.remove(checkout.space, "name")
+    checkout.write("name", "file")
+    checkout.write("a.txt", "two")
+    busy.add("inner.txt")
+
+    checkout.manager.reconcile()
+
+    assert checkout.texts() == {"a.txt": "two", "name/inner.txt": "inner"}
+    assert checkout.listed() == {"name": "update-deferred", "name/inner.txt": "removal-deferred"}
+
+    busy.clear()
+    checkout.manager.retry_deferred()
+
+    assert checkout.texts() == {"a.txt": "two", "name": "file"}
+    assert checkout.listed() == {}
+
+
+def test_the_status_after_a_retry_names_the_current_document(checkout: _Checkout, busy: set[str]) -> None:
+    def entries() -> list[tuple[str, str, str]]:
+        value = json.loads((checkout.root / ORGFS_CHECKOUT_STATUS_FILE).read_text())
+        return [(item["nodeId"], item["path"], item["reason"]) for item in value["unmaterialized"]]
+
+    def node_id() -> str:
+        return str(checkout.facade.stat(checkout.space, "busy.txt").node_id)
+
+    checkout.write("busy.txt", "one")
+    checkout.manager.materialize()
+    checkout.write("busy.txt", "two")
+    busy.add("busy.txt")
+    checkout.manager.reconcile()
+    first = node_id()
+    assert entries() == [(first, "busy.txt", "update-deferred")]
+
+    checkout.facade.remove(checkout.space, "busy.txt")
+    checkout.manager.retry_deferred()
+    assert entries() == [("", "busy.txt", "removal-deferred")]
+
+    checkout.write("busy.txt", "three")
+    checkout.manager.retry_deferred()
+    assert node_id() != first
+    assert entries() == [(node_id(), "busy.txt", "update-deferred")]
+
+
+def test_a_file_that_is_busy_again_is_logged_again(checkout: _Checkout, busy: set[str]) -> None:
+    checkout.write("busy.txt", "one")
+    checkout.manager.materialize()
+    for count, text in enumerate(("two", "three"), start=1):
+        checkout.write("busy.txt", text)
+        busy.add("busy.txt")
+        checkout.manager.reconcile()
+        checkout.manager.retry_deferred()
+        assert checkout.logged == ["busy.txt"] * count
+        busy.clear()
+        checkout.manager.retry_deferred()
+        assert checkout.listed() == {}
+
+
+def test_a_current_file_that_stays_writable_is_listed_and_logged_once(
+    checkout: _Checkout, busy: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout.write("busy.txt", "one")
+    checkout.manager.materialize()
+    make_checkout_writable(checkout.root)
+    busy.add("busy.txt")
+    chmod = Path.chmod
+
+    def refuse(path: Path, mode: int, **kwargs: object) -> None:
+        if path.name == "busy.txt":
+            error = PermissionError(13, "refused")
+            error.winerror = 5
+            raise error
+        chmod(path, mode, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "chmod", refuse)
+        for update in (checkout.manager.reconcile, checkout.manager.retry_deferred, checkout.manager.retry_deferred):
+            update()
+            assert checkout.listed() == {"busy.txt": "update-deferred"}
+        assert checkout.logged == ["busy.txt"]
+
+    checkout.manager.retry_deferred()
+
+    assert checkout.listed() == {}
+    assert not checkout.manager.has_deferred
+    assert not (checkout.root / "busy.txt").stat().st_mode & stat.S_IWUSR
+
+
 def test_a_file_takes_the_place_of_a_directory(checkout: _Checkout) -> None:
     checkout.facade.mkdir(checkout.space, "name")
     checkout.write("name/inner.txt", "inner")
