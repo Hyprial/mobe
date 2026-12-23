@@ -5,7 +5,7 @@ from .binding import (
 )
 from .crypto import canonical_bytes as canonical_bytes, digest as digest, sign as sign, verify as verify
 from .models import (
-    Busy as Busy, Error as Error, Record as Record, StorageFault as StorageFault, Trust as Trust,
+    AccountUnavailable as AccountUnavailable, Busy as Busy, Error as Error, Record as Record, StorageFault as StorageFault, Trust as Trust,
 )
 from .purposes import PURPOSES as PURPOSES, Purpose as Purpose
 from .store import Store as Store
@@ -14,6 +14,7 @@ from .store import Store as Store
 class UserKey:
     Store = Store
     Error = Error
+    AccountUnavailable = AccountUnavailable
     Busy = Busy
     StorageFault = StorageFault
     Record = Record

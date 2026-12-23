@@ -60,7 +60,7 @@ def test_a_lasting_read_fault_stops_after_seven_attempts_until_the_next_start(da
 @pytest.mark.parametrize("content", ["{", "[]", None])
 def test_settings_that_are_wrong_and_not_unreadable_end_at_once(daemon, monkeypatch, content):
     attempts, hand_over = [], signing_keys.hand_over
-    monkeypatch.setattr(signing_keys, "hand_over", lambda app: attempts.append(app) or hand_over(app))
+    monkeypatch.setattr(signing_keys, "hand_over", lambda app, **kw: attempts.append(app) or hand_over(app, **kw))
     settings = daemon.home / "settings.json"
     settings.unlink()
     if content is None:

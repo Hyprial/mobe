@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from types import SimpleNamespace
 from uuid import UUID
@@ -69,6 +70,7 @@ def daemon(tmp_path, monkeypatch):
         yield SimpleNamespace(
             app=app, home=home, sidecar=sidecar, reading=reading, log=log, store=store, lock=lock, path=path,
             record=lambda: json.loads(path.read_text()),
+            digest=lambda: hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None,
         )
     finally:
         lock.release()

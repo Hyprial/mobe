@@ -35,6 +35,11 @@ def _handed(daemon):
     return [("signing-key-set", {"deviceUid": UID, "publicKey": record["publicKey"]})]
 
 
+def _same(daemon, before) -> bool:
+    """Compare key files by digest only: a failing assertion never prints a record."""
+    return daemon.digest() == before
+
+
 def _no_answer(*_args, **_kwargs):
     raise ForwardingSidecarError("no answer", code="MEMBERSHIP_SIDECAR_TIMEOUT")
 
@@ -145,10 +150,10 @@ def test_a_held_lock_delays_the_key_without_blocking_the_callback(daemon):
         assert 0.2 < time.perf_counter() - started < 1.0
     assert daemon.sidecar.calls == []
     daemon.lock.release()
-    before = daemon.path.read_bytes()
+    before = daemon.digest()
     _cycles(daemon, 1, 9 * CYCLE)
     assert daemon.sidecar.calls == _handed(daemon)
-    assert daemon.path.read_bytes() == before
+    assert _same(daemon, before)
 
 
 def test_after_the_hand_over_a_hundred_cycles_never_touch_the_key_store(daemon, monkeypatch):
@@ -227,7 +232,7 @@ def _state(daemon, state):
 def test_a_final_answer_stops_after_one_attempt(daemon, monkeypatch, case):
     attempts = []
     hand_over = signing_keys.hand_over
-    monkeypatch.setattr(signing_keys, "hand_over", lambda app: attempts.append(app) or hand_over(app))
+    monkeypatch.setattr(signing_keys, "hand_over", lambda app, **kw: attempts.append(app) or hand_over(app, **kw))
     settings = daemon.home / "settings.json"
     if case in ("quarantined", "retired"):
         _state(daemon, case)
@@ -245,11 +250,11 @@ def test_a_final_answer_stops_after_one_attempt(daemon, monkeypatch, case):
     else:
         daemon.sidecar.failure = ForwardingSidecarError("old", code="PEER_UPGRADE_REQUIRED")
         daemon.store.ensure()
-    before = daemon.path.read_bytes() if daemon.path.exists() else None
+    before = daemon.digest()
     daemon.app._sidecar_installed()
     _cycles(daemon, 20)
     assert len(attempts) == 1 and len(daemon.sidecar.calls) == (case == "old-sidecar")
-    assert (daemon.path.read_bytes() if daemon.path.exists() else None) == before
+    assert _same(daemon, before)
 
 
 def test_a_login_during_an_attempt_starts_a_new_one(daemon):
@@ -364,7 +369,19 @@ def test_a_sidecar_restart_never_leaves_the_new_sidecar_without_the_key(daemon, 
     """At least once: the new sidecar gets the key, possibly twice; the sidecar acts only on a changed value."""
     built = itertools.count()
     sent, supervisor = _supervised(daemon, monkeypatch, capable=lambda: timing != "old-refused" or next(built) > 0)
-    restarted = []
+    restarted, detached, log = [], threading.Event(), supervisor._event_log
+
+    def logged(level, event, **fields):
+        if event == "forwarding-restart-requested":
+            detached.set()
+        log(level, event, **fields)
+
+    def answer_after_detach(answer, *args, **kwargs):
+        restart(wait=False)
+        assert detached.wait(5.0)
+        return answer(*args, **kwargs)
+
+    supervisor._event_log = logged
 
     def restart(*, wait=True):
         if not restarted:
@@ -381,7 +398,7 @@ def test_a_sidecar_restart_never_leaves_the_new_sidecar_without_the_key(daemon, 
         elif timing == "awaiting-answer":
             old = supervisor.endpoints().controller._controller
             answer = old._next
-            old._next = lambda *a, **k: restart(wait=False) or time.sleep(0.2) or answer(*a, **k)
+            old._next = lambda *a, **k: answer_after_detach(answer, *a, **k)
         else:
             service = daemon.app._tailnet_service
             hand = service.set_signing_key

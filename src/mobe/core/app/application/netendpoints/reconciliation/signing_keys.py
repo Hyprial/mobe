@@ -14,11 +14,22 @@
 #   An UNREADABLE machine identity (#1937) is a file error too.
 # - At least once, not exactly once: a sidecar restarted during a hand-over may
 #   get the same key twice. The sidecar submits only a changed key.
+# - A pass that outlives its account, device or daemon does nothing (#1849
+#   review). The account, device record and stop event are read again inside
+#   the key file lock before a first key is created (the store's ``current``,
+#   as in #1854), and once more right before the sidecar request, together with
+#   a check that no newer hand-over was marked. A stale pass ends without a
+#   warning and never settles a newer request.
+# - Accepted: a sign-out between that last check and the request can still
+#   send one public key to the local sidecar, which is about to stop. No lock
+#   is shared with sign-out, none is held during the request, and the identity
+#   transaction lock is not taken here.
 # - No login credential is read here (rule T11).
 """Hand this device's public signing key to its sidecar at least once after each start and login."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import threading
 import time
@@ -33,22 +44,36 @@ _LOCK_SECONDS = 0.25
 _REQUEST_SECONDS = 1.0
 
 
-def hand_over(app: Any) -> tuple[str, str] | None:
-    """Give the sidecar the current key, creating a missing one; ``None`` without a usable key."""
+def _account(app: Any) -> tuple[str, str] | None:
+    """This home's subject and device uid, or ``None`` when signed out or stopping."""
+    stopping = getattr(app, "stop_event", None)
+    if stopping is not None and stopping.is_set():
+        return None
     identity, _, subject = read_onboarding_identity(Path(app.mobe_home))
     if subject is None or identity.owner != app.owner:
+        return None
+    return subject.user_id, subject.device_uid
+
+
+def hand_over(app: Any, *, superseded: Callable[[], bool] = lambda: False) -> tuple[str, str] | None:
+    """Give the sidecar the current key, creating a missing one; ``None`` without a usable key."""
+    found = _account(app)
+    if found is None:
         return None
     reading = machine_identity()
     if reading.fingerprint is None:
         raise UserKey.StorageFault
-    key = UserKey.Store(
-        state_dir=app.state_dir, owner=app.owner, subject=subject.user_id,
-        device_uid=subject.device_uid, identity=reading,
-    ).ensure_absent_only(lock_timeout=_LOCK_SECONDS)
-    if key["state"] not in ("unbound", "bound"):
+    try:
+        key = UserKey.Store(
+            state_dir=app.state_dir, owner=app.owner, subject=found[0], device_uid=found[1],
+            identity=reading, current=lambda: _account(app),
+        ).ensure_absent_only(lock_timeout=_LOCK_SECONDS)
+    except UserKey.AccountUnavailable:
         return None
-    app._tailnet_service.set_signing_key(subject.device_uid, key["publicKey"], deadline=_REQUEST_SECONDS)
-    return subject.device_uid, key["publicKey"]
+    if key["state"] not in ("unbound", "bound") or superseded() or _account(app) != found:
+        return None
+    app._tailnet_service.set_signing_key(found[1], key["publicKey"], deadline=_REQUEST_SECONDS)
+    return found[1], key["publicKey"]
 
 
 def _unreadable(error: IdentityRecordError) -> bool:
@@ -84,7 +109,7 @@ class SigningKeyHandover:
         error: Exception | None = None
         limited = final = False
         try:
-            handed = hand_over(self._app)
+            handed = hand_over(self._app, superseded=lambda: self._requested != requested)
             final = True
         except UserKey.Busy as busy:
             error = busy

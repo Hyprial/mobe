@@ -337,7 +337,8 @@ class Store:
 
         A record of another account or machine is reported as quarantined
         without rewriting it. A quarantined copy without a current record
-        also means that this home had a key, so none is created.
+        also means that this home had a key, so none is created. An account
+        that ``current`` no longer confirms creates nothing: ``AccountUnavailable``.
         """
 
         self._require_identity()
@@ -355,6 +356,8 @@ class Store:
                         raise Error(ipc_errors.USER_KEY_QUARANTINED)
             except FileNotFoundError:
                 pass
+            if self._stale():
+                raise AccountUnavailable
             return self._create()
 
     def _require_identity(self) -> None:

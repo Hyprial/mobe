@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -26,6 +27,15 @@ print(json.dumps(getattr(store, sys.argv[4])()), flush=True)
 """
 
 
+def _digest(path):
+    """Compare key files by digest only: a failing assertion never prints a record."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _same(path, before) -> bool:
+    return _digest(path) == before
+
+
 def _store(tmp_path, machine=MACHINE, **fields):
     return identity.UserKey.Store(state_dir=tmp_path / "state", **{**FIELDS, **fields},
                                   identity=MachineIdentity(*machine))
@@ -34,10 +44,10 @@ def _store(tmp_path, machine=MACHINE, **fields):
 def test_an_absent_key_is_created_once(tmp_path):
     store = _store(tmp_path)
     created = store.ensure_absent_only()
-    before = (store.root / "key.json").read_bytes()
+    before = _digest(store.root / "key.json")
     assert created["state"] == "unbound" and created["publicKey"]
     assert store.ensure_absent_only() == created == store.ensure()
-    assert (store.root / "key.json").read_bytes() == before
+    assert _same(store.root / "key.json", before)
 
 
 @pytest.mark.parametrize("state", ["unbound", "bound", "quarantined", "retired"])
@@ -47,9 +57,9 @@ def test_an_existing_record_is_returned_unchanged(tmp_path, state):
     path = store.root / "key.json"
     atomic_json_write(path, {**json.loads(path.read_text()), "state": state})
     path.chmod(0o600)
-    before = path.read_bytes()
+    before = _digest(path)
     assert store.ensure_absent_only()["state"] == state
-    assert path.read_bytes() == before and not (store.root / "quarantine").exists()
+    assert _same(path, before) and not (store.root / "quarantine").exists()
 
 
 @pytest.mark.parametrize("content", ["", "{", "{}"])
@@ -130,19 +140,19 @@ def test_a_record_of_another_identity_is_reported_but_not_rewritten(tmp_path, fi
     other = (_store(tmp_path, machine=("known", "test", "other")) if field == "fingerprint"
              else _store(tmp_path, **{field: "other"}))
     path = other.root / "key.json"
-    before = path.read_bytes()
+    before = _digest(path)
     assert other.ensure_absent_only()["state"] == "quarantined"
-    assert path.read_bytes() == before
+    assert _same(path, before)
 
 
 def test_the_answer_follows_the_machine_rules_of_read_without_writing(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "machine_fallback_fingerprint", lambda: "machine-a")
     _store(tmp_path).ensure()
     path = _store(tmp_path).root / "key.json"
-    before = path.read_bytes()
+    before = _digest(path)
     for machine in (("absent", "fallback-host-node", "changed-fallback"), ("known", "test", "machine-id")):
         assert _store(tmp_path, machine=machine).ensure_absent_only()["state"] == "unbound"
-    assert path.read_bytes() == before
+    assert _same(path, before)
     assert _store(tmp_path, machine=("known", "test", "machine-id")).load_for_signing().machine_fingerprint == "machine-id"
 
 
