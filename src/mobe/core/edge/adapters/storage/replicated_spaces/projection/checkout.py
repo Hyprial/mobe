@@ -68,7 +68,8 @@ def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
     Windows refuses both while the target file carries the read-only attribute,
     which ``chmod(0o444)`` sets.  Other systems report no file attributes and
     allow both, so there the file is left as it is.  A refused operation puts
-    the attribute back.
+    the attribute back.  A file with another hard link is left alone, because
+    the attribute belongs to every name of the file.
     """
 
     try:
@@ -77,7 +78,8 @@ def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
         read_only = False
     else:
         attributes = getattr(info, "st_file_attributes", 0)
-        read_only = stat.S_ISREG(info.st_mode) and bool(attributes & stat.FILE_ATTRIBUTE_READONLY)
+        single = stat.S_ISREG(info.st_mode) and info.st_nlink <= 1
+        read_only = single and bool(attributes & stat.FILE_ATTRIBUTE_READONLY)
     if read_only:
         path.chmod(stat.S_IMODE(info.st_mode) | stat.S_IWUSR)
     try:
