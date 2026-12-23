@@ -69,6 +69,15 @@ class RuntimeCheckout:
                     )
 
 
+    def _retry_deferred_checkouts(self) -> None:
+        """Maintenance hook: ask each checkout for the paths it had to defer."""
+
+        with self._checkout_lock:
+            checkouts = tuple(self._checkouts.values())
+        for checkout in checkouts:
+            checkout.request_retry()
+
+
     def _set_checkout(
         self, space_id: str, enabled: bool, *, persist: bool
     ) -> dict[str, object]:
@@ -81,6 +90,7 @@ class RuntimeCheckout:
                 authority = CheckoutAuthority(
                     self.facade, self.blobs, space_id, root,
                     actor_host=self._actor_hosts.host,
+                    logger=self.logger,
                 )
                 if enabled:
                     self._checkouts[space_id] = authority
