@@ -430,6 +430,68 @@ func (e *Engine) DirectMessage(ctx context.Context, op string, c keys.DMContext,
 	return json.Marshal(result)
 }
 
+func (e *Engine) OrgRead(ctx context.Context, cmd membership.OrgRead) (json.RawMessage, error) {
+	e.mu.Lock()
+	if !e.up || e.membership == nil {
+		e.mu.Unlock()
+		return nil, ErrNotUp
+	}
+	m, self, material := e.membership, e.deviceID, e.material
+	e.mu.Unlock()
+	h := cmd.Header
+	peer := ""
+	if cmd.Purpose != "" {
+		local := h.FromDeviceID
+		peer = h.ToDeviceID
+		if cmd.Opening {
+			local, peer = peer, local
+		}
+		if local != self || !h.Valid(cmd.Purpose, time.Now().UnixMilli()) {
+			return nil, ErrBadInput
+		}
+		cmd.Scope = membership.AdmissionFetchParams{TailnetID: h.TailnetID, SpaceID: h.SpaceID}
+	}
+	before, err := m.RosterEvidence(cmd.Scope, peer)
+	if err != nil {
+		return nil, err
+	}
+	if cmd.Purpose == "" {
+		return json.Marshal(before)
+	}
+	authority := h.ToDeviceID
+	if cmd.Purpose == "reply" {
+		authority = h.FromDeviceID
+	}
+	if authority != before.Authority.DeviceID {
+		return nil, ErrBadInput
+	}
+	var master, server string
+	for _, row := range before.Members {
+		if row.DeviceID == peer {
+			master, server = row.MasterPublic, row.ServerPublic
+		}
+	}
+	apply, field := material.SealRoster, "box"
+	if cmd.Opening {
+		apply, field = material.OpenRoster, "plaintext"
+	}
+	value, err := apply(self, master, server, h, cmd.Purpose, cmd.Value)
+	if err != nil {
+		return nil, ErrBadInput
+	}
+	after, err := m.RosterEvidence(cmd.Scope, peer)
+	if err != nil {
+		return nil, err
+	}
+	if !before.SameSnapshot(after) {
+		return nil, &membership.Error{Value: "MEMBER_CONFLICT"}
+	}
+	if ctx.Err() != nil || !h.Valid(cmd.Purpose, time.Now().UnixMilli()) {
+		return nil, ErrBadInput
+	}
+	return json.Marshal(map[string]string{field: value})
+}
+
 func (e *Engine) Readiness() membership.Readiness {
 	e.mu.Lock()
 	m := e.membership

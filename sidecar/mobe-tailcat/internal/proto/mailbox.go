@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
@@ -73,8 +74,67 @@ func parseDM(op string, raw map[string]json.RawMessage) (Command, error) {
 	return Command{Op: op, RequestID: requestID, DM: &cmd}, nil
 }
 
+func parseOrgRead(cmd Command, line []byte, raw map[string]json.RawMessage) (Command, error) {
+	if len(line)+1 > membership.MaxFrame {
+		return Command{}, ProtocolError("oversized roster line")
+	}
+	op := cmd.Op
+	id, err := optionalRequestID(raw)
+	bad := ProtocolError("invalid local roster command")
+	if err != nil || id == "" || requireExactKeys(raw, "v", "op", "requestId", "params") != nil {
+		return Command{}, bad
+	}
+	var c membership.OrgRead
+	strict := jsonv2.RejectUnknownMembers(true)
+	if op == "org-roster-evidence" {
+		if jsonv2.Unmarshal(raw["params"], &c.Scope, strict) != nil || !membership.ID(c.Scope.TailnetID, 1024) || !membership.ID(c.Scope.SpaceID, 1024) {
+			return Command{}, bad
+		}
+	} else {
+		c.Opening = op == "org-roster-open"
+		field := "plaintext"
+		if c.Opening {
+			field = "box"
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw["params"], &fields) != nil || requireExactKeys(fields, "purpose", "header", field) != nil ||
+			jsonv2.Unmarshal(fields["header"], &c.Header, strict) != nil || json.Unmarshal(fields["purpose"], &c.Purpose) != nil ||
+			!c.Header.Valid(c.Purpose, time.Now().UnixMilli()) || json.Unmarshal(fields[field], &c.Value) != nil || !keys.ValidRosterPayload(c.Purpose, c.Value, c.Opening) {
+			return Command{}, bad
+		}
+	}
+	cmd.RequestID, cmd.OrgRead = id, &c
+	return cmd, nil
+}
+
+func (cmd Command) OrgReadResult(data json.RawMessage) Event {
+	event := Event{V: Version, Event: "membership-result", RequestID: cmd.RequestID, Data: data}
+	switch cmd.Op {
+	case "org-roster-evidence":
+		event.Op = "org-roster-evidence"
+	case "org-roster-seal":
+		event.Op = "org-roster-seal"
+	case "org-roster-open":
+		event.Op = "org-roster-open"
+	default:
+		return Error("BAD_REQUEST", "Invalid roster operation.")
+	}
+	return event
+}
+
 func validMembershipResult(op string, data json.RawMessage) bool {
 	switch op {
+	case "org-roster-evidence":
+		var e membership.OrgEvidence
+		return membership.DecodeFields(data, &e) == nil && e.Valid()
+	case "org-roster-seal", "org-roster-open":
+		var fields map[string]string
+		box := op == "org-roster-seal"
+		field := "plaintext"
+		if box {
+			field = "box"
+		}
+		return jsonv2.Unmarshal(data, &fields) == nil && len(fields) == 1 && keys.ValidRosterPayload("reply", fields[field], box)
 	case "dm-seal":
 		var box keys.DMBox
 		return jsonv2.Unmarshal(data, &box, jsonv2.RejectUnknownMembers(true)) == nil && box.Valid()

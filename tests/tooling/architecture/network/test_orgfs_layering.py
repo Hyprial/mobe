@@ -83,6 +83,15 @@ def test_new_site(tree, path, code):
     if 'config()' in code:
         assert '<dynamic>' in output
 
+@pytest.mark.parametrize('op', ['org-roster-evidence', 'org-roster-seal', 'org-roster-open'])
+def test_local_roster_actions_do_not_permit_remote_dispatch(tree, op):
+    root, base = tree
+    (root / PY).write_text(CALL + f'def local(rpc):\n    rpc.request("{op}", {{}})\n')
+    check(root, base)
+    (root / GO).write_text(GO_CALL + f'func remote() {{ switch r.Op {{ case "{op}": run() }} }}')
+    assert op in check(root, base, 1)
+
+
 def test_signing_key_set_is_a_local_action(tree):
     root, base = tree
     (root / PY).write_text(CALL + 'def hand_over(rpc):\n    rpc.request("signing-key-set", {})\n')

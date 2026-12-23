@@ -144,6 +144,14 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	_ = json.NewEncoder(conn).Encode(response(r, data, err))
 }
 
+type OrgRead struct {
+	Scope   AdmissionFetchParams
+	Purpose string
+	Header  keys.RosterHeader
+	Opening bool
+	Value   string
+}
+
 func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 	code := m.codes[tn.TailnetID]
 	if !tn.Closed && code == "" && m.valid(tn, time.Now()) {

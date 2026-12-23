@@ -891,12 +891,29 @@ func TestDMRosterUnavailableLeaseDoesNotImplyRevocation(t *testing.T) {
 	if err := m.ApplyRoster(Roster{"tn", authority(a), 1, []Member{ra, row(b)}, 300, "", false, 0}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	scope := AdmissionFetchParams{"tn", "tn"}
+	before, err := m.RosterEvidence(scope, a.DeviceID)
+	if err != nil || !before.Valid() {
+		t.Fatal("invalid active evidence", err)
+	}
+	m.leases["tn"] = time.Now().Add(time.Minute)
+	after, err := m.RosterEvidence(scope, a.DeviceID)
+	if err != nil || *before.Lease == *after.Lease || !before.SameSnapshot(after) {
+		t.Fatal("lease countdown changed stable evidence", err)
+	}
+	after.Members[0].State = "tombstone"
+	if before.SameSnapshot(after) || after.Valid() {
+		t.Fatal("ignored authority removal")
+	}
 	m.leases["tn"] = time.Now().Add(-time.Second)
 	m.Expire()
 	read := request(dmRosterOp, AdmissionFetchParams{TailnetID: "tn", SpaceID: "tn"})
 	for _, want := range []string{"MEMBERSHIP_LEASE_EXPIRED", "AUTHORITY_UNREACHABLE", "MEMBER_REVOKED"} {
 		if want != "MEMBERSHIP_LEASE_EXPIRED" {
 			m.noteFailure("tn", want)
+		}
+		if _, err := m.RosterEvidence(AdmissionFetchParams{"tn", "tn"}, a.DeviceID); Code(err) != want {
+			t.Errorf("local evidence: want %s, got %s", want, Code(err))
 		}
 		if data, err := m.Execute(context.Background(), read); Code(err) != want || data != nil {
 			t.Errorf("want %s, got %s, data present %v", want, Code(err), data != nil)

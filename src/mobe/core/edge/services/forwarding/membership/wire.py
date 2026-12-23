@@ -38,7 +38,8 @@ from ..replies import ReplyWaiter
 PREVIEW_OPERATIONS = frozenset({
     "invite-preview-v1", "invite-confirm-v1", "invite-project-v1", "invite-invalidate-v1",
 })
-OPERATIONS = PREVIEW_OPERATIONS | frozenset({
+LOCAL_ROSTER_OPS = frozenset({'org-roster-evidence', 'org-roster-seal', 'org-roster-open'})
+OPERATIONS = PREVIEW_OPERATIONS | LOCAL_ROSTER_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
@@ -128,6 +129,10 @@ class MembershipWireMixin:
     @property
     def invite_preview_capable(self) -> bool:
         return getattr(self, "_invite_preview_capable", False) is True
+
+    @property
+    def org_read_local_capable(self) -> bool:
+        return getattr(self, '_org_read_local_capable', False) is True
 
     def _validate_running_membership(self, event):
         readiness = event.get('readiness')
@@ -239,12 +244,16 @@ class MembershipWireMixin:
             raise SidecarCapabilityMissing("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
         if op == "signing-key-set" and getattr(self, "_signing_key_capable", False) is not True:
             raise SidecarCapabilityMissing("This sidecar has no signing keys.", code="PEER_UPGRADE_REQUIRED")
+        if op in LOCAL_ROSTER_OPS and not self.org_read_local_capable:
+            raise SidecarCapabilityMissing('Local roster operations unavailable.', code='PEER_UPGRADE_REQUIRED')
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex
         request = {"v": FORWARD_PROTOCOL_VERSION, "op": op,
                    "requestId": request_id, "params": dict(params)}
-        if len(json.dumps(request).encode()) > CONTROL_FRAME_MAX_BYTES:
+        size = (len(json.dumps(request, separators=(',', ':')).encode()) + 1
+                if op in LOCAL_ROSTER_OPS else len(json.dumps(request).encode()))
+        if size > CONTROL_FRAME_MAX_BYTES:
             raise ForwardingSidecarError("Membership frame is too large.", code="MEMBERSHIP_LIMIT_EXCEEDED")
         wait = membership_wait_seconds(op, timeout)
         waiter = self._register_reply(request_id)
