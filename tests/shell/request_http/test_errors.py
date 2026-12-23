@@ -157,6 +157,27 @@ def test_mailbox_limit_is_a_definite_refusal_not_an_unknown_operation(method: st
     assert rate.payload["code"] == "RATE_LIMITED" and rate.payload["data"] == {"retryAfterMs": 12810}
 
 
+@pytest.mark.parametrize(
+    ("code", "status", "data"),
+    [
+        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, {"deviceId": "other-device"}),
+        (ipc_errors.AGENT_NOT_ON_THIS_DEVICE, 409, None),
+        (ipc_errors.ORG_SPACE_NOT_JOINED, 500, None),
+        (ipc_errors.SERVICE_UNAVAILABLE, 500, {"retryable": True}),
+    ],
+)
+def test_agent_org_refusal_preserves_dispatch_and_data(code, status, data) -> None:
+    server, _ = _server()
+    method = "agent.org.remove"
+    envelope = server._daemon_failure(
+        RequestPortError(code, "private details", data), server._view.routes[method], "http-1", method,
+    )
+    assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (
+        status, code, "dispatched",
+    )
+    assert envelope.payload.get("data") == data
+
+
 @pytest.mark.parametrize("method", ["org.join", "org.invite"])
 def test_org_actor_timeout_preserves_data_and_reports_unknown_operation_outcome(method: str) -> None:
     server, _ = _server()
