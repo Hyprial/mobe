@@ -120,7 +120,7 @@ def select_authority(
     }
 
 
-def _org_metadata(fs, space_id: str) -> dict:
+def read_org_metadata(fs, space_id: str) -> dict:
     try:
         text, _version = fs.read_text(space_id, ORG_META_DOC)
         record = json.loads(text)
@@ -133,16 +133,19 @@ def _org_metadata(fs, space_id: str) -> dict:
 
 def org_state(fs, space_id: str) -> str | None:
     """The explicit ``directory/org.json`` state, or None when absent/unreadable."""
-    state = _org_metadata(fs, space_id).get("state")
+    state = read_org_metadata(fs, space_id).get("state")
     return state if isinstance(state, str) else None
 
 
-def space_skip_reason(fs, space, home: Path, *, local_owner: str) -> str | None:
+def space_skip_reason(
+    fs, space, home: Path, *, local_owner: str, metadata: dict | None = None,
+) -> str | None:
     """Return the skip reason for ``space`` before any directory row is read."""
     org = org_from_space_name(space.name, space_id=space.space_id)
     if org in read_left_orgs(home):
         return SKIP_LEFT
-    metadata = _org_metadata(fs, space.space_id)
+    if metadata is None:
+        metadata = read_org_metadata(fs, space.space_id)
     if metadata.get("state") == "deleted":
         return SKIP_ORG_DELETED
     if (
@@ -297,9 +300,10 @@ def offline_rows(fs, space) -> tuple[list[dict], dict]:
                     continue
                 accepted.append(row)
             except Exception as error:  # noqa: BLE001
-                rejected.append(
-                    {"path": path, "code": getattr(error, "code", "INVALID_ROW")}
-                )
+                refusal = {"path": path, "code": getattr(error, "code", "INVALID_ROW")}
+                if refusal["code"] == "unavailable" and (reason := error.details.get("reason")):
+                    refusal["reason"] = reason
+                rejected.append(refusal)
     kept, dropped = dedupe_rows(accepted)
     members = [
         {key: value for key, value in row.items() if key != "updatedAt"}

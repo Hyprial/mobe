@@ -9607,7 +9607,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.authority",
-      "help": "Pin the import authority for an org whose membership table does not exist yet.\n\nWorks with the daemon stopped or running: it reads the local directory rows\nand writes only `forwarding.tailnet.authorities[<spaceId>]` in settings.json.\nRefuses with MEMBERSHIP_ALREADY_INITIALIZED once the sidecar table exists\n(then `mobe org repin` is the tool). Restart the daemon afterwards; start\nthe pinned authority device first.",
+      "help": "Pin the import authority for an org whose membership table does not exist yet.\n\nStop the daemon first. This command holds daemon state ownership from\npreview through confirmation and writes the selected authority setting.\nAcquiring ownership may create `daemon.lock` if it is absent.\nUse `mobe org repin` once the membership table exists. Start the daemon\non the pinned authority device first.",
       "params": [
         {
           "opts": [
@@ -9709,7 +9709,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.authority",
-      "help": "Per org space: pin, receipt state, accepted/rejected/dropped rows and last sidecar error (offline).",
+      "help": "Read local OrgFS membership migration status with the daemon running or stopped.",
       "params": [
         {
           "opts": [

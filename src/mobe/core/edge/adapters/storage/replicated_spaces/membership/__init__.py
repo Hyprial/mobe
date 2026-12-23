@@ -36,6 +36,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import 
     read_member_rows,
     read_members,
     read_space,
+    read_space_info,
     readded_at,
     write_space,
 )
@@ -105,6 +106,7 @@ __all__ = [
     "read_member_rows",
     "read_members",
     "read_space",
+    "read_space_info",
     "readded_at",
     "write_space",
     "CommitStamp",

@@ -114,6 +114,11 @@ class FacadeContent:
     ) -> tuple[NodeInfo, ...]:
         space = self._space(space_id)
         parent = self._one(space, node)
+        return self._list_projected_children(space, parent, recursive=recursive)
+
+    def _list_projected_children(
+        self, space: _Space, parent: _Node, *, recursive: bool = False,
+    ) -> tuple[NodeInfo, ...]:
         if parent.kind != "dir":
             raise OrgFsError("invalid-argument", {"message": "not a directory"})
         if type(recursive) is not bool:
