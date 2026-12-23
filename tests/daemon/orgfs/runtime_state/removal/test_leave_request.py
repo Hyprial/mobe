@@ -88,6 +88,7 @@ def test_a_leave_request_reaches_the_owner_and_completes_on_sweep(
     service.create(ORG)
     space_id = next(space.space_id for space in owner.fs.spaces() if space.name == ORG)
     owner.fs.invite(space_id, carol.author, "rw")
+    owner.sync(space_id)
     carol.fs.join(space_id)
     added_at = next(row.added_at for row in carol.fs.members(space_id) if row.user == carol.author)
 

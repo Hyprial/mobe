@@ -177,3 +177,44 @@ def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtim
     runtime._retry_blob_reclaims()
     assert not any(runtime.blobs._path(digest).exists() for digest in candidates)
     assert runtime.blobs.reclaim_candidates() == ()
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["at-start", "while-running"])
+def test_a_missing_spaces_directory_keeps_pending_blobs(peers, running):
+    local = peers.add("local", OWNER)
+    source = peers.add("source", OWNER)
+    first = local.fs.create_space("first").space_id
+    other = source.fs.create_space("other").space_id
+    digest = local.fs.write_bytes(first, "local.bin", PAYLOAD).blob_hash
+    source.fs.write_bytes(other, "shared.bin", PAYLOAD)
+    _join(source, local, other)
+    assert local.runtime.purge_space(first)["purged"]
+    assert not local.runtime.blobs.references(other, digest)
+    local.runtime.blobs.queue_reclaims(None, (digest,))
+    root = local.spaces_root
+    away, kept = root.with_name("spaces-away"), root.with_name("space-kept")
+    local.close()
+    if running:
+        (root / other).rename(kept)
+        (root / other).mkdir()
+        (root / other / "journal.sqlite3").write_bytes(b"SQLite format 3\x00")
+        local.reopen()
+        assert other in local.fs._refused_spaces
+        root.rename(away)
+        local.runtime._maintain_spaces(0)
+    else:
+        root.rename(away)
+        local.reopen()
+    assert local.runtime.blobs.contains(digest)
+    local.close()
+    assert not root.exists() or not any(root.iterdir())
+    if root.exists():
+        root.rmdir()
+    away.rename(root)
+    if running:
+        (root / other / "journal.sqlite3").unlink()
+        (root / other).rmdir()
+        kept.rename(root / other)
+    local.reopen()
+    assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
+    assert local.runtime.blobs.pending_reclaim_count() == 0

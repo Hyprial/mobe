@@ -122,11 +122,10 @@ class RuntimeBlobReclaims:
         try:
             metadata = root.lstat()
         except FileNotFoundError:
-            paths = ()
-        else:
-            if not stat.S_ISDIR(metadata.st_mode) or path_is_reparse(metadata):
-                raise _ReclaimDeferred("space-unreadable")
-            paths = tuple(root.iterdir())
+            raise _ReclaimDeferred("spaces-missing") from None
+        if not stat.S_ISDIR(metadata.st_mode) or path_is_reparse(metadata):
+            raise _ReclaimDeferred("space-unreadable")
+        paths = tuple(root.iterdir())
         present = {path.name for path in paths}
         for space_id in facade._refused_spaces.keys() - present:
             if space_id not in facade._spaces:
