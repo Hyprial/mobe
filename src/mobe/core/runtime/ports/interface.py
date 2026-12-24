@@ -63,7 +63,8 @@ from .model_provider import (
     anthropic_base_url, claude_context_defaults, claude_provider_environment,
     codex_provider_configuration, configuration, integer, openai_base_url,
     pi_effective_model_selection, pi_model_args, pi_model_definitions,
-    pi_provider_environment, require_deepseek_key, require_terminal_provider, split_effort_args,
+    own_sign_in_command, pi_provider_environment, require_deepseek_key, require_usable_model_choice,
+    split_effort_args,
     validate_endpoint, validate_key, validate_model_selection, with_reasoning_effort,
 )
 from .cadence.bounded_cadence import (
@@ -819,7 +820,8 @@ __all__ = [
     "anthropic_base_url", "claude_context_defaults", "claude_provider_environment",
     "codex_provider_configuration", "configuration", "integer", "openai_base_url",
     "pi_effective_model_selection", "pi_model_args", "pi_model_definitions",
-    "pi_provider_environment", "require_deepseek_key", "require_terminal_provider", "split_effort_args",
+    "own_sign_in_command", "pi_provider_environment", "require_deepseek_key", "require_usable_model_choice",
+    "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
     "ignore_agent_directory_notice",
     "ChatTarget", "FailureState", "OperationFailure", "PlatformMessaging", "SendReceipt", "SendRequest",

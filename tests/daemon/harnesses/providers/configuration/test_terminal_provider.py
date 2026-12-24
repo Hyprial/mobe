@@ -14,11 +14,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.actors.agent_start.preflight import check_provider
+from mobe.core.app.application.actors.agent_start.preflight import check_model_choice
 from mobe.core.app.composition.cells.agents import attach_agent_cells
 from mobe.core.runtime.ports.interface import (
     AgentProviderCredentialMissing, HarnessModelProviderError, TerminalProviderUnsupported,
-    require_terminal_provider,
+    require_usable_model_choice,
 )
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
@@ -152,14 +152,14 @@ def test_the_named_command_goes_back_to_claudes_own_sign_in_for_good(app, pinned
     assert start(app, harness="claude", mode="interactive", provider="anthropic", model="sonnet")["running"] is True
 
     assert [spec.model for spec in launched] == ["sonnet"]
-    check_provider(HarnessLaunchSpec("claude", "worker", False), app.agents.get("worker"))
+    check_model_choice(HarnessLaunchSpec("claude", "worker", False), app.agents.get("worker"))
 
 
 def test_saved_arguments_and_a_named_member_change_the_command() -> None:
     spec = HarnessLaunchSpec("claude", "worker", False, member="harness", args=("--model", "deepseek-flash"))
 
     with pytest.raises(TerminalProviderUnsupported) as refused:
-        require_terminal_provider(spec)
+        require_usable_model_choice(spec)
 
     assert "mobe agent args clear worker claude" in str(refused.value)
     assert "mobe agent start worker --member harness --harness claude" in str(refused.value)
@@ -173,20 +173,33 @@ def test_agy_is_refused_before_a_row_and_never_sent_to_magpie(app, monkeypatch) 
     assert "agy in a terminal uses only its own sign-in" in text and "Magpie" not in text and app.agents.get("worker") is None
 
 
+def test_saved_agy_arguments_go_away_with_the_named_command(app, pinned_binary, monkeypatch) -> None:
+    saved = {"agy": ["--provider", "google"]}
+    app.handle("agent.create", {"name": "worker", "preferredHarness": "agy", "harnessArgs": saved})
+    monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda *args, **kwargs: {})
+
+    assert "mobe agent args clear worker agy" in _refusal(app, harness="agy")
+    assert "args clear" not in _refusal(app, harness="agy", provider="google", ignoreStoredHarnessArgs=True)
+    app.handle("agent.harness-args.clear", {"name": "worker", "harness": "agy", "expectedHarnessArgs": saved})
+
+    assert app.agents.get("worker").args_for("agy") == ()
+    assert start(app, harness="agy", mode="interactive")["ok"] is True
+
+
 def test_the_provider_saved_with_a_claude_agent_counts(app) -> None:
     saved = app.agents.create("worker", provider="deepseek", preferred_harness="claude")
     plain = HarnessLaunchSpec("claude", "worker", False)
 
     with pytest.raises(DaemonRequestError) as refused:
-        check_provider(plain, saved)
+        check_model_choice(plain, saved)
 
     assert refused.value.code == "INTERACTIVE_PROVIDER_UNSUPPORTED"
-    check_provider(HarnessLaunchSpec("claude", "worker", False, model_binding=BINDING), saved)
-    check_provider(HarnessLaunchSpec("claude", "worker", False, model_provider="anthropic"), saved)
+    check_model_choice(HarnessLaunchSpec("claude", "worker", False, model_binding=BINDING), saved)
+    check_model_choice(HarnessLaunchSpec("claude", "worker", False, model_provider="anthropic"), saved)
 
 
 def test_a_provider_saved_for_another_program_does_not_stop_claude(app) -> None:
     saved = app.agents.create("worker", provider="deepseek", preferred_harness="pi")
 
-    check_provider(HarnessLaunchSpec("claude", "worker", False), saved)
-    check_provider(HarnessLaunchSpec("pi", "worker", False, model_provider="deepseek"), saved)
+    check_model_choice(HarnessLaunchSpec("claude", "worker", False), saved)
+    check_model_choice(HarnessLaunchSpec("pi", "worker", False, model_provider="deepseek"), saved)

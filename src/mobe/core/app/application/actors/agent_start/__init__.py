@@ -196,8 +196,9 @@ class _AgentStartMixin:
         from mobe.core.runtime.agent.interface import LogicalConfiguration
 
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
+        stored_args = () if agent is None or params.get("ignoreStoredHarnessArgs") is True else agent.args_for(harness)
         check_member(
-            self, agent, replace(selected, args=tuple(params.get("args", ()))), members, logical=logical,
+            self, agent, replace(selected, args=(*stored_args, *params.get("args", ()))), members, logical=logical,
             confirm_deadline=confirm_deadline,
         )
         prior = next((item for item in members if item.harness == harness), None)

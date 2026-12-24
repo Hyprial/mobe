@@ -71,7 +71,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from mobe.core.runtime.ports.interface import main_checkout, require_agent_workspace, require_terminal_provider
+from mobe.core.runtime.ports.interface import main_checkout, require_agent_workspace, require_usable_model_choice
 from mobe.kernel import (
     HarnessLaunchSpec,
     child_state_environment,
@@ -362,7 +362,7 @@ def prepare_claude_terminal(
     """
     if spec.harness != "claude" or spec.headless or not agent_id or not member or member != spec.member:
         raise ValueError("Claude terminal requires a matching interactive member")
-    require_terminal_provider(spec)
+    require_usable_model_choice(spec)
     if mode not in ("fresh", "resume") or spec.session_ref not in (None, session_ref):
         raise ValueError("Claude launch mode or retained session reference is inconsistent")
     if str(UUID(session_ref)) != session_ref:

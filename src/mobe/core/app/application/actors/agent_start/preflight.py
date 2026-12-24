@@ -32,16 +32,16 @@
 #   the launch but still passes service secrets, so those have to be revoked in
 #   every case.  The program's own sign-in needs all of them gone: a revoked
 #   grant leaves the value in the Agent's store, and that value is refused too.
-# - A terminal Claude with a provider it cannot use is refused here, before
-#   anything is written (2026-12-24).  The provider and model saved with the
-#   Agent count when they were saved for Claude and the start names none: the
-#   launch never passes them on, so the start would quietly be Claude's own.
+# - A terminal program with a model vendor it cannot use is refused here, before
+#   anything is written (2026-12-24).  The choice saved with the Agent counts too;
+#   ``require_usable_model_choice`` holds the rule and its texts.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
 from pathlib import Path
 
 from mobe.core.runtime.harness import safe_gateway_setting
+from mobe.core.runtime.ports.interface import own_sign_in_command
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
 from mobe.kernel import (
     ForeignLocalIpcOwnerError,
@@ -101,7 +101,7 @@ def _secret_refusal(app, agent, spec, *, logical):
             "A new Claude Agent would get the default Claude token of this computer. "
             f"Create the Agent without a program first: 'mobe agent create {spec.name}'. "
             "Then choose a Magpie model for it, or sign in with "
-            f"'mobe agent provider login claude --actor {spec.name}', and start it."
+            f"'{own_sign_in_command('claude', spec.name)}', and start it."
         )
     grants = app._agent_registry.secret_inventory(agent.actor)
     revoke = {grant.grant_id: f"'mobe agent secret revoke {agent.actor} {grant.grant_id}'" for grant in grants}
@@ -114,7 +114,7 @@ def _secret_refusal(app, agent, spec, *, logical):
         for service in dict.fromkeys(_stored_keys(app._agent_registry, agent))
     ]
     keys = [*revoke.values(), *stored]
-    sign_in = f"'mobe agent provider login {spec.harness} --actor {agent.actor}'"
+    sign_in = f"'{own_sign_in_command(spec.harness, agent.actor)}'"
     if services:
         remove_services += "A Magpie model does not replace this step. "
     if not keys:
@@ -269,17 +269,15 @@ def _pipe_terminals(socket, *, without_interactive_row):
         raise DaemonRequestError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, message) from error
 
 
-def check_provider(spec, agent=None):
-    """Refuse a provider the terminal program would ignore; the saved choice of *agent* counts too."""
-    from mobe.core.runtime.ports.interface import require_terminal_provider
+def check_model_choice(spec, agent=None):
+    """Refuse a model vendor the terminal program would ignore; the saved choice of *agent* counts too."""
+    from mobe.core.runtime.ports.interface import require_usable_model_choice
 
-    saved = agent is not None and spec.model_provider is None and agent.preferred_harness in (None, spec.harness)
-    require_terminal_provider(spec, stored_provider=agent.provider if saved else None,
-                              stored_model=agent.model if saved else None)
+    require_usable_model_choice(spec, saved=agent)
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
-    check_provider(spec, agent)
+    check_model_choice(spec, agent)
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,

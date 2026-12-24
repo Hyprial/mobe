@@ -698,9 +698,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         resume_ref = spec.session_ref if "sessionRef" in params else None
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
-        from .agent_start.preflight import check_provider
+        from .agent_start.preflight import check_model_choice
 
-        check_provider(spec, registered_agent)
+        check_model_choice(spec, registered_agent)
         home_receipt = self._prepare_managed_agent_home(registered_agent)
         if not spec.headless and spec.harness == "codex":
             from .agent_start.preflight import check_codex_launch

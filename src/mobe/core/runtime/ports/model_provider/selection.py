@@ -14,7 +14,7 @@
 #   end-to-end runners read it as a missing prerequisite, not as a failure.
 # - Claude in a terminal (2026-12-24): mobe starts it with its own sign-in or a
 #   Magpie model.  Any other provider was dropped without a word, and the start
-#   used the user's own Claude quota.  ``require_terminal_provider`` refuses it.
+#   used the user's own Claude quota.  ``require_usable_model_choice`` refuses it.
 #   No provider, ``anthropic`` and ``claude`` mean Claude itself.  A model is
 #   refused only when it is a DeepSeek one.  A launch with a Magpie model is
 #   judged by its admission, so its model name says nothing here.  The error code
@@ -32,6 +32,7 @@ import shlex
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Protocol
 
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors, merge_harness_launch_args
 
@@ -68,7 +69,8 @@ __all__ = [
     "pi_model_definitions",
     "pi_provider_environment",
     "require_deepseek_key",
-    "require_terminal_provider",
+    "own_sign_in_command",
+    "require_usable_model_choice",
     "split_effort_args",
     "validate_model_selection",
     "with_reasoning_effort",
@@ -305,15 +307,33 @@ class TerminalProviderUnsupported(ModelProviderError):
     permanent_start_failure = True
 
 
+class _SavedChoice(Protocol):
+    provider: str | None
+    model: str | None
+    preferred_harness: str | None
+
+
+def own_sign_in_command(harness: str, actor: str) -> str:
+    """The command that stores a sign-in of the program's own for this Agent."""
+
+    return f"mobe agent provider login {harness} --actor {shlex.quote(actor)}"
+
+
+def _clear_saved_args_step(spec: HarnessLaunchSpec, what: str) -> str:
+    """Saved start arguments come back at every start, so leaving the option out does not help."""
+
+    return (
+        f" If the {what} is in the saved start arguments of this Agent, first run "
+        f"'mobe agent args clear {shlex.quote(spec.name)} {spec.harness}', which removes all of them."
+    )
+
+
 def _claude_sign_in_step(spec: HarnessLaunchSpec, *, model_in_args: bool) -> str:
     """How to go back to Claude's own sign-in: only named values replace the saved ones."""
 
     name = shlex.quote(spec.name)
     member = f" --member {shlex.quote(spec.member)}" if spec.member not in (None, spec.name) else ""
-    saved = (
-        f" If the model is in the saved start arguments of this Agent, run 'mobe agent args clear {name} claude' first."
-        if model_in_args else ""
-    )
+    saved = _clear_saved_args_step(spec, "model") if model_in_args else ""
     return (
         " To use Claude's own sign-in instead, run "
         f"'mobe agent start {name}{member} --harness claude --provider anthropic --model sonnet'; "
@@ -321,25 +341,33 @@ def _claude_sign_in_step(spec: HarnessLaunchSpec, *, model_in_args: bool) -> str
     )
 
 
-def require_terminal_provider(
-    spec: HarnessLaunchSpec, *, stored_provider: str | None = None, stored_model: str | None = None
+def require_usable_model_choice(
+    spec: HarnessLaunchSpec, *, saved: _SavedChoice | None = None
 ) -> None:
-    """Refuse a provider the terminal program cannot use; what *spec* names wins over what is stored.
+    """Refuse a provider the terminal program cannot use; what *spec* names wins over what *saved* holds.
 
+    The choice saved with the Agent counts when it was saved for this program and *spec* names no
+    provider: a launch never passes it on, so the start would quietly use Claude's own account.
     agy has no value that means its own sign-in, so only a named provider is refused there.
     """
 
     if spec.headless:
         return
-    if spec.harness == "agy" and spec.model_provider is not None:
+    provider_in_args = _extract_option_value(spec.args, "--provider")
+    if spec.harness == "agy" and (spec.model_provider or provider_in_args) is not None:
+        clear = _clear_saved_args_step(spec, "provider") if provider_in_args is not None else ""
         raise TerminalProviderUnsupported(
-            f"agy in a terminal uses only its own sign-in, so it cannot use provider {spec.model_provider!r}. "
-            "Start the Agent again without --provider and --model. If agy is not signed in, run "
-            f"'mobe agent provider login agy --actor {shlex.quote(spec.name)}' first."
+            "agy in a terminal uses only its own sign-in, so it cannot use provider "
+            f"{spec.model_provider or provider_in_args!r}. Start the Agent again without --provider and --model."
+            f"{clear} If agy is not signed in, run '{own_sign_in_command('agy', spec.name)}' first."
         )
     if spec.harness != "claude" or spec.model_binding is not None:
         return
-    provider = spec.model_provider or _extract_option_value(spec.args, "--provider") or stored_provider
+    if saved is None or spec.model_provider is not None or saved.preferred_harness not in (None, spec.harness):
+        stored_provider = stored_model = None
+    else:
+        stored_provider, stored_model = saved.provider, saved.model
+    provider = spec.model_provider or provider_in_args or stored_provider
     model_in_args = _extract_option_value(spec.args, "--model")
     model = spec.model or model_in_args or stored_model
     sign_in = _claude_sign_in_step(spec, model_in_args=(model_in_args or "").startswith("deepseek-"))
