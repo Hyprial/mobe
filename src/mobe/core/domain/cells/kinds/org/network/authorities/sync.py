@@ -33,7 +33,7 @@ from ..create.metadata import org_key_for_space_id
 from ..request.address import decode_address_v2, encode_address_v2
 from ..request.invitations.upkeep import may_rebuild, registered_address
 from ..request.policy import (
-    RequestPolicyPlan, commit_request_policy_set, planned_mailbox, policy_operation_lock, settle_published_mailbox,
+    RequestPolicyPlan, commit_request_policy_set, planned_mailbox, policy_operation_lock, record_mailbox,
 )
 from ..request.ports import MailboxRequestInvalid, MailboxRequestItem
 
@@ -111,7 +111,7 @@ def _publish_pending(app, service, pending) -> None:
         return
     if commit_request_policy_set(service, org, None, issuer=ours[0], mailbox_id=ours[1], plan=plan) is None:
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", f"the mailbox of org {org!r} changed; trying again")
-    settle_published_mailbox(service, org, root, *ours)
+    record_mailbox(service, org, root, *ours)
 
 
 def _finish(app, service, pending, target):

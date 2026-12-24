@@ -52,9 +52,9 @@ it again answers 200. The daemon therefore:
   with 401 `invalid_capability`. Any other refusal, a sign-in problem, a timeout
   or a network error says nothing about the credential. A directory, credential or authority
   document that cannot be read now is unknown, and the check waits.
-- replaces in this order: publish the new mailbox in the directory, save the
-  local record, then close the other public mailboxes this device holds for the
-  organization and forget their credentials. Until then the old credential stays.
+- replaces in this order: publish the new mailbox in the directory, then save the
+  local record. The old mailbox keeps its credential and is served until it can
+  be closed by the rule for replaced mailboxes below.
   A public mailbox whose credential the issuer refuses as invalid cannot be
   closed by this device; its credential is dropped and the mailbox stays open at
   the issuer. Invitation mailboxes are not treated this way.
@@ -69,19 +69,21 @@ it again answers 200. The daemon therefore:
   two cases it publishes even when the registry names another device. Otherwise
   the published mailbox stays. The registry is read last, right before the write. If
   the registry or the directory cannot be read, the device keeps waiting.
-- keeps serving its own mailbox after another device replaced it, also after a
-  restart, while it is an authority. It closes that mailbox only when a listing
+- keeps serving its own mailbox after another device or this one replaced it,
+  also after a restart, while it is an authority. It closes that mailbox only when a listing
   leaves nothing to answer, the registry does not name it, and the directory
   still names another one. It asks the registry only once the listing is empty,
   and at most every five minutes. If any of this cannot be read, the mailbox
   stays open. A mailbox it holds a credential for, but neither recorded nor
   finds published, is served and closed the same way, each on its own.
 - asks the registry and the directory again right before it closes a public
-  mailbox of an active organization. If either names the mailbox, it is served
-  again; if either cannot be read, the close is retried later. After an ordinary
+  mailbox of an active organization. If either names the mailbox or cannot be
+  read, it is not closed: it is served again and must be found empty again. A
+  mailbox entry in the directory that is malformed counts as unreadable. After an ordinary
   replacement the old mailbox therefore stays until the new address is
   registered. Invitation mailboxes and those of a deleted or left organization
-  close without this check.
+  close without this check. Deleting an organization closes every public mailbox
+  the deleting device holds for it.
 - registers an address only for a mailbox it answers itself, because the address
   carries the key of the answering device.
 - opens missing mailboxes one organization at a time. An organization refused

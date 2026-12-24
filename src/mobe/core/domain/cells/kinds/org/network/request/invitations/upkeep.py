@@ -9,8 +9,9 @@
 # - A marked mailbox is never used again.  Issuing checks ``still_usable``
 #   under the same lock that writes the marker.
 # - Public mailboxes are closed here only when marked, by the deletion of their
-#   organization or after another one was published in their place; idleness
-#   never closes them.
+#   organization or by the release of a replaced one; idleness never closes them.
+#   A deletion marks every public mailbox held for the organization, and its
+#   markers are never taken back.
 # - Marked mailboxes are tried last, so one the issuer keeps refusing cannot
 #   use up the attempts of a reclaim.
 # - A replaced mailbox no longer looks closed, so a failed publication cannot be
@@ -23,34 +24,35 @@
 #   only authority. Whatever cannot be read is unknown and waits for a later scan.
 # - The scan hands over the mailbox it saw published. When the directory names
 #   another one by then, nothing is opened and the next scan decides again.
-# - A mailbox another device replaced may still hold requests, and the registry
-#   may still send applicants to it. The worker keeps polling it, and it is
-#   released only after a poll left nothing to do in it, when the registry does
-#   not name it, and when a fresh read under the policy lock still finds another
-#   mailbox published. The registry is read only once the first holds, and at
-#   most every five minutes. The caller polls only as a live authority. Each
-#   mailbox is released on its own, never together with another one.
+# - A replaced mailbox, whether by another device or by this one, may still hold
+#   requests, and the registry may still send applicants to it. The worker keeps
+#   polling it, and it is released only after a poll left nothing to do in it,
+#   when the registry does not name it, and when a fresh read under the policy
+#   lock still finds another mailbox published. The registry is read only once
+#   the first holds, and at most every five minutes. The caller polls only as a
+#   live authority. Each mailbox is released on its own, never together with
+#   another one.
 # - An address may reach the registry after its mailbox was marked. A public
 #   mailbox of an active organization is therefore looked up again right before
 #   it is closed, here and when making room for another one. If the registry or
-#   the directory names it, the marker is removed and it is served again; if
-#   either cannot be read, nothing is closed. After an ordinary replacement this
-#   keeps the old mailbox until the new address is registered; the worker or the
-#   next backfill scan then marks it again.
+#   the directory names it, or cannot be read, the marker is removed: a marked
+#   mailbox takes no requests, so it is served and must be found empty again.
+#   After an ordinary replacement the old mailbox therefore stays until the new
+#   address is registered.
 # - Only the issuer's exact answer that a credential is invalid makes it
 #   unusable. A public mailbox is then replaced like a closed one, and its
 #   credential is dropped here, since this device can never close it. Invitation
 #   mailboxes keep their retries.
 # - Backfill retries an organization refused for a full account every six to
 #   seven hours.
-# - The policy lock is taken here only by a backfill scan and by the release of
-#   a replaced mailbox, without waiting, so a mailbox about to be published is
-#   never released. No other function here
-#   takes one: a caller may hold the policy lock of another organization.
+# - The policy lock is taken here only by the release of a replaced mailbox,
+#   without waiting, so a mailbox about to be published is never released. No
+#   other function here takes one: a caller may hold the policy lock of another
+#   organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
 
 from collections.abc import Callable, Iterator, Mapping, Set
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from pathlib import Path
 import random
 from threading import Lock
@@ -157,8 +159,16 @@ def mailbox_close_pending(home: Path, space_id: str) -> bool:
     return False
 
 
-def _mark(home: Path, space_id: str, mailbox_id: str) -> None:
-    _write_json(_marker_path(home, mailbox_id), {"version": 1, "spaceId": space_id, "mailboxId": mailbox_id})
+def _mark(home: Path, space_id: str, mailbox_id: str, *, deleted: bool = False) -> None:
+    row = {"version": 1, "spaceId": space_id, "mailboxId": mailbox_id, **({"deleted": True} if deleted else {})}
+    _write_json(_marker_path(home, mailbox_id), row)
+
+
+def _marked_by_deletion(home: Path, mailbox_id: str) -> bool:
+    try:
+        return bool((_read_json(_marker_path(home, mailbox_id)) or {}).get("deleted"))
+    except (MailboxStoreError, OSError):
+        return False
 
 
 def releasing(home: Path, mailbox_id: str) -> bool:
@@ -191,33 +201,30 @@ def credential_is_refused(error: Exception) -> bool:
     )
 
 
-def mark_deleted_org(home: Path, space_id: str) -> None:
-    """Mark both mailboxes of a deleted organization. Call under its space lock."""
+def mark_deleted_org(
+    home: Path, space_id: str, ports: RequestMailboxPorts | None = None,
+    log: Callable[..., None] = lambda *_args, **_fields: None,
+) -> None:
+    """Mark every mailbox of a deleted organization. Call under its space lock.
+
+    Mailboxes without a record are found through ``ports``. A credential store
+    that cannot be read now is logged and does not stop the deletion.
+    """
 
     public = read_private_mailbox(home, space_id)
     if public and public["state"] != "closed":
-        _mark(home, space_id, public["mailboxId"])
+        _mark(home, space_id, public["mailboxId"], deleted=True)
     box = invitation_box(home, space_id)
     if box:
-        _mark(home, space_id, box.address.mailbox_id)
-
-
-def retire_leftovers(home: Path, ports: RequestMailboxPorts, space_id: str, published_id: str) -> None:
-    """Mark the organization's other public mailboxes, now that ``published_id`` is published.
-
-    Call under the policy lock. Upkeep closes each one and forgets its credential.
-    """
-
-    leftovers = [
-        row.mailbox_id for row in ports.mailbox.local_mailboxes()
-        if row.org_id == space_id and row.mailbox_id != published_id
-    ]
-    if not leftovers:
+        _mark(home, space_id, box.address.mailbox_id, deleted=True)
+    try:
+        held = () if ports is None else ports.mailbox.local_mailboxes()
+    except Exception as error:  # noqa: BLE001
+        _release_failed(log, error)
         return
-    with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
-        for mailbox_id in leftovers:
-            if not releasing(home, mailbox_id):
-                _mark(home, space_id, mailbox_id)
+    for row in held:
+        if row.org_id == space_id:
+            _mark(home, space_id, row.mailbox_id, deleted=True)
 
 
 def registered_address(app: Any, space_id: str) -> str | None:
@@ -230,37 +237,30 @@ def registered_address(app: Any, space_id: str) -> str | None:
 
 
 def still_named(app: Any, space_id: str, mailbox_id: str) -> bool:
-    """Whether the registry or the directory of an active organization names the mailbox.
+    """Whether the registry or the directory of an organization that is not deleted names the mailbox.
 
-    Raise when either cannot be read. The registry is asked with no lock held,
-    so the organization may be deleted meanwhile; its state is read again.
+    Raise when either cannot be read.
     """
 
     from ...directory import space_state_details
     from ..policy import published_mailbox
 
     fs = app._orgfs_runtime.facade
-
-    def active() -> bool:
-        return any(space.space_id == space_id for space in fs.spaces()) and (
-            space_state_details(fs, space_id, org=space_id)[0] in {"active", "legacy-active"}
-        )
-
-    if not active():
+    if all(space.space_id != space_id for space in fs.spaces()):
+        return False
+    if space_state_details(fs, space_id, org=space_id)[0] == "deleted":
         return False
     registered = registered_address(app, space_id)
-    if not active():
-        return False
     if registered is not None and decode_address_v2(registered).mailbox_id == mailbox_id:
         return True
-    published = published_mailbox(fs, space_id)
+    published = published_mailbox(fs, space_id, strict=True)
     return published is not None and published[1] == mailbox_id
 
 
 def release_replaced(
     app: Any, org: str, space_id: str, mailbox_id: str, *, clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Release our mailbox that another device replaced, after a poll left nothing to do in it.
+    """Release a replaced mailbox of ours, after a poll left nothing to do in it.
 
     It stays while the registry names it, when the directory names it again, and
     when either cannot be read.
@@ -281,7 +281,7 @@ def release_replaced(
         if registered is not None and decode_address_v2(registered).mailbox_id == mailbox_id:
             return
         with policy_operation_lock(home, org, timeout=0.0):
-            published = published_mailbox(app._orgfs_runtime.facade, space_id)
+            published = published_mailbox(app._orgfs_runtime.facade, space_id, strict=True)
             if published is not None and published[1] != mailbox_id:
                 with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
                     if not releasing(home, mailbox_id):
@@ -339,9 +339,9 @@ def _release(
             if now_ms - _idle_since(home, space_id, row) < idle_ms:
                 return None
             _mark(home, space_id, row.mailbox_id)
-    if _named_again(ports, space_id, row.mailbox_id):
-        with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
-            _marker_path(home, row.mailbox_id).unlink(missing_ok=True)
+    if _served_again(
+        home, ports, space_id, row.mailbox_id, mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS),
+    ):
         return None
     event = _close_remote(ports, row.mailbox_id)
     _settle(home, space_id, row.mailbox_id, now_ms)
@@ -363,12 +363,31 @@ def _close_remote(ports: RequestMailboxPorts, mailbox_id: str) -> str:
     return event
 
 
-def _named_again(ports: RequestMailboxPorts, space_id: str, mailbox_id: str) -> bool:
-    """Whether a marked public mailbox must stay after all; raise when that cannot be told."""
+def _served_again(
+    home: Path, ports: RequestMailboxPorts, space_id: str, mailbox_id: str, lock: AbstractContextManager[None],
+) -> bool:
+    """Remove the marker of a public mailbox that is still named; ``lock`` is its space lock.
 
-    return (
-        ports.still_named is not None and _is_public(ports, mailbox_id) and ports.still_named(space_id, mailbox_id)
-    )
+    When that cannot be told, the marker goes as well and the error is raised: a
+    marked mailbox takes no requests, so it must be found empty again. The
+    marker of a deletion always stays.
+    """
+
+    if ports.still_named is None or _marked_by_deletion(home, mailbox_id):
+        return False
+    unknown = None
+    try:
+        if not _is_public(ports, mailbox_id) or not ports.still_named(space_id, mailbox_id):
+            return False
+    except Exception as error:  # noqa: BLE001
+        unknown = error
+    with lock:
+        if _marked_by_deletion(home, mailbox_id):
+            return False
+        _marker_path(home, mailbox_id).unlink(missing_ok=True)
+    if unknown is not None:
+        raise unknown
+    return True
 
 
 def _is_public(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
@@ -465,9 +484,7 @@ def _background_release(
             _mark(home, space_id, mailbox_id)
     if not running():
         return None
-    if _named_again(ports, space_id, mailbox_id):
-        with _upkeep_space_lock(home, space_id):
-            _marker_path(home, mailbox_id).unlink(missing_ok=True)
+    if _served_again(home, ports, space_id, mailbox_id, _upkeep_space_lock(home, space_id)):
         return None
     if not running():
         return None
@@ -657,18 +674,6 @@ def _is_sole_authority(app: Any, fs: Any, root: str) -> bool:
     return policy.authorities == (app.node_id,)
 
 
-def _retire_on_scan(app: Any, home: Path, fs: Any, org: str, space_id: str, published_id: str) -> None:
-    from ..policy import policy_operation_lock, published_mailbox
-
-    ports = app._request_mailbox_ports
-    if all(row.org_id != space_id or row.mailbox_id == published_id for row in ports.mailbox.local_mailboxes()):
-        return
-    with policy_operation_lock(home, org, timeout=0.0):
-        ref = published_mailbox(fs, space_id)
-        if ref is not None and ref[1] == published_id:
-            retire_leftovers(home, ports, space_id, published_id)
-
-
 def may_rebuild(app: Any, home: Path, fs: Any, space_id: str, root: str, published_id: str) -> bool:
     """Whether an unusable published mailbox may be replaced: it was ours, or nobody else can receive.
 
@@ -686,7 +691,7 @@ def may_rebuild(app: Any, home: Path, fs: Any, space_id: str, root: str, publish
     )
 
 
-def _needs_mailbox(app: Any, home: Path, fs: Any, org: str, space_id: str, root: str) -> ScannedMailbox | None:
+def _needs_mailbox(app: Any, home: Path, fs: Any, space_id: str, root: str) -> ScannedMailbox | None:
     """Apply the rebuild rule to one organization and return what the scan saw, None to leave it alone.
 
     Raise when anything the rule depends on cannot be read.
@@ -706,8 +711,6 @@ def _needs_mailbox(app: Any, home: Path, fs: Any, org: str, space_id: str, root:
         held and private is not None and (private["issuer"], private["mailboxId"]) == ref
         and private["state"] == "active" and not releasing(home, ref[1])
     ):
-        with suppress(Exception):
-            _retire_on_scan(app, home, fs, org, space_id, ref[1])
         return None
     return ScannedMailbox(ref[1]) if may_rebuild(app, home, fs, space_id, root, ref[1]) else None
 
@@ -744,7 +747,7 @@ def _backfill_candidates(
             continue
         try:
             root = effective_tailnet_id(fs, home_path, org, space_id=space_id)
-            scanned = _needs_mailbox(app, home_path, fs, org, space_id, root)
+            scanned = _needs_mailbox(app, home_path, fs, space_id, root)
         except Exception:  # noqa: BLE001
             continue
         if scanned is None or is_live_authority is not None and not is_live_authority(root):

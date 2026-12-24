@@ -1,12 +1,15 @@
 # Decision record (replaced mailboxes, 2026-12-24):
 # - The public target is the mailbox this device recorded as its own. When the
-#   directory names another one, ours was replaced by another device: it is
-#   still polled, marked ``replaced``, until ``release_replaced`` lets it go.
-#   Both facts come from saved records, so a restart changes nothing.
-# - A public mailbox this device holds a credential for, but neither recorded nor
-#   published, is served the same way: the power may have failed between its
-#   publication and its record. It rests on that credential and on the absence
-#   of a release marker, and it has no saved cursor.
+#   directory names another one, ours was replaced: it is still polled, marked
+#   ``replaced``, until ``release_replaced`` lets it go. Both facts come from
+#   saved records, so a restart changes nothing.
+# - A public mailbox this device holds a credential for, but neither recorded
+#   nor published, is served the same way: this device replaced it, or the power
+#   failed between its publication and its record. It rests on that credential
+#   and on the absence of a release marker.
+# - It needs no saved cursor. The service lists only pending requests, at most
+#   200, and a mailbox accepts at most 200 pending ones. There is one page, and
+#   answered requests are not on it.
 """Keep public application and private invitation mailboxes separate, including their cursors."""
 
 from dataclasses import dataclass

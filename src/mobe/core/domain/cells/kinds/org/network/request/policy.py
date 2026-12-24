@@ -77,7 +77,6 @@ from .address import (
 )
 from .invitations.upkeep import (
     INVITE_PREFIX, credential_is_refused, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing,
-    retire_leftovers,
 )
 from .ports import (
     MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, login_busy_text,
@@ -235,10 +234,20 @@ def read_request_mailbox_ref(fs: Any, space_id: str) -> tuple[str, str] | None:
     return _mailbox_ref(_read_org_meta(fs, space_id))
 
 
-def published_mailbox(fs: Any, space_id: str) -> tuple[str, str] | None:
-    """Like ``read_request_mailbox_ref``, but raise when the directory cannot be read."""
+def published_mailbox(fs: Any, space_id: str, *, strict: bool = False) -> tuple[str, str] | None:
+    """Like ``read_request_mailbox_ref``, but raise when the directory cannot be read.
 
-    return _mailbox_ref(_load_org_meta(fs, space_id))
+    With ``strict``, a mailbox entry that is present but malformed raises too.
+    """
+
+    record = _load_org_meta(fs, space_id)
+    ref = _mailbox_ref(record)
+    if (
+        strict and ref is None and record is not None and record.get("state") not in _NON_ACTIVE_STATES
+        and record.get("requestMailbox") is not None
+    ):
+        raise ValueError("The published mailbox entry is malformed.")
+    return ref
 
 
 def planned_mailbox(fs: Any, space_id: str) -> tuple[tuple[str, str] | None, bool]:
@@ -731,19 +740,6 @@ def record_mailbox(service: Any, org: str, space_id: str, issuer: str, mailbox_i
         raise mailbox_failure(service._log, "open-requests", error) from None
 
 
-def settle_published_mailbox(service: Any, org: str, space_id: str, issuer: str, mailbox_id: str) -> None:
-    """After the directory commit: record the mailbox, then release those it replaced.
-
-    Backfill repeats both, so a failed release is only logged.
-    """
-
-    record_mailbox(service, org, space_id, issuer, mailbox_id)
-    try:
-        retire_leftovers(service._home, _require_ports(service), space_id, mailbox_id)
-    except Exception as error:  # noqa: BLE001
-        service._log("warn", "org", "org.mailbox.settle_failed", spaceId=space_id, errorClass=type(error).__name__)
-
-
 def settle_commit(
     service: Any, plan: RequestPolicyPlan, result: dict[str, Any] | None, issuer: str, mailbox_id: str,
 ) -> dict[str, Any] | None:
@@ -752,7 +748,7 @@ def settle_commit(
     if result is None:
         return None
     if not result.pop("mailboxKept", False):
-        settle_published_mailbox(service, plan.org, plan.space_id, issuer, mailbox_id)
+        record_mailbox(service, plan.org, plan.space_id, issuer, mailbox_id)
     notify_request_policy_enabled(service, plan.org, plan.space_id)
     return result
 
@@ -802,5 +798,4 @@ __all__ = [
     "record_mailbox",
     "set_request_policy",
     "settle_commit",
-    "settle_published_mailbox",
 ]

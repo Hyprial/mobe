@@ -39,7 +39,6 @@ from ..request.policy import (
     policy_operation_lock,
     read_accept_requests,
     record_mailbox,
-    settle_published_mailbox,
 )
 
 _IDENTITY_CODES = frozenset({ipc_errors.IDENTITY_CONFLICT, "PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"})
@@ -120,7 +119,7 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
                     app._log("info", "org", "org.authority.active", orgId=root, waitingForSync=False)
                     return True
                 else:
-                    settle_published_mailbox(service, org, root, issuer, mailbox)
+                    record_mailbox(service, org, root, issuer, mailbox)
             notify_request_policy_enabled(service, org, root)
             locator = encode_address_v2(address)
             if locator != record.join_address:
