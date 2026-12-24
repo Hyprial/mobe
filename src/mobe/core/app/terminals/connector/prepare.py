@@ -50,6 +50,11 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         except BaseException:
             shutil.rmtree(directory)
             raise
+    if spec.harness == 'agy':
+        from .agy import prepare_agy_member
+
+        return prepare_agy_member(spec, member=key.member, channel=channel, context=context, environment=environment,
+                                  cwd=cwd, session_ref=session_ref, directory=directory)
     if spec.harness != 'claude':
         raise ValueError('Unsupported interactive member harness')
     command = spec.command or ()

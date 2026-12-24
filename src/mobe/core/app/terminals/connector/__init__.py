@@ -51,7 +51,7 @@ class MemberTerminalConnector:
     def automatic_restore_allowed(self, spec):
         if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:
             return False
-        if spec.headless or spec.harness not in {'claude', 'pi', 'codex'}:
+        if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'agy'}:
             return True
         try:
             row = _row(self.desired.load(), spec)
@@ -147,6 +147,7 @@ class MemberTerminalConnector:
                 raise RuntimeError('Member program did not reach a live terminal')
             process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory, endpoint)
             process.launch_binding = binding
+            process.startup_warnings = getattr(prepared, 'startup_warnings', ())
             return self._register(process)
         except BaseException:
             if process is not None:
