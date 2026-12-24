@@ -116,7 +116,7 @@
 | <a id="d-gateway"></a>旧会员模型网关 | 2026-12-05 | [设计记录](../design/design-model-router-integration-2026-10-09.md) | 已退役 | 旧网关服务 | 本机 Magpie 和服务暴露类别仍有效 |
 | <a id="d-provider-cli"></a>mobe user provider 命令组 | 2026-12-08 合入 | [迁移与操作](../guides/migration-provider-magpie.md) | 已退役 | CLI | 使用顶层 mobe provider，保留 user.provider.* 请求 |
 | <a id="d-worker-proxy"></a>workerProxy 上游代理设置 | 2026-11-27 | [设计记录](../design/provider-magpie-2026-11-27.md) | 已退役 | 设置和启动环境 | 不移除本机 daemon 代理 |
-| <a id="d-provider-key"></a>旧 provider-key 写入、授权、撤销、状态与登出 | 2026-12-11 发布 | [变更记录 L73](../../CHANGELOG.md#L73) | 已退役 | provider_key_management、请求目录 | 核对独立测试契约，保留有效登录 |
+| <a id="d-provider-key"></a>旧 provider-key 写入、授权、撤销、状态与登出 | 2026-12-11 发布 | [变更记录 L73](../../CHANGELOG.md#L73) | 已退役 | 请求目录；本机 provider key 存储代码已删除（#2804） | 核对独立测试契约，保留有效登录 |
 | <a id="d-provider-test"></a>旧 provider-configure、provider-test 与原生授权清单 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | 模型服务配置与凭据测试 | 旧路由读取须单独判断 |
 | <a id="d-message-history"></a>message.history 请求 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | 聊天读取 | 改用 conversations.history，CLI 同名命令另核 |
 | <a id="d-org-execute"></a>org.execute 请求别名 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | org.join | 同名日志不代表请求仍可用 |

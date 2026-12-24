@@ -5,7 +5,7 @@
 ## 1. 变更摘要
 
 - **取消个人 org（J10）**：移除 `ORG_KIND_PERSONAL`、`personal_org_for`、`ensure_personal_org`、`resolve_personal_org`、`org.personal.ensure`、`AGENT_LAST_ORG` 与 `AGENT_PERSONAL_ORG`。仅保留工作组织（`group-*`）；agent 所属组织列表允许为空（可离开最后一个工作组织）。
-- **本机归属与模型凭据授权存储（J22）**：`org/membership/owner_store.py` 改为 `<MOBE_HOME>/state/owner-store/` 本机存储；模型凭据记录与授权（`provider_keys`）默认存于本机 `<MOBE_HOME>/state/provider-keys/store/`，不再依赖个人 org 或跨设备同步。
+- **本机归属与模型凭据授权存储（J22）**：`org/membership/owner_store.py` 改为 `<MOBE_HOME>/state/owner-store/` 本机存储；模型凭据记录与授权（`provider_keys`）默认存于本机 `<MOBE_HOME>/state/provider-keys/store/`，不再依赖个人 org 或跨设备同步。（本机 provider key 存储与 `owner_store.py` 已删除，#2804：旧文件留在原处，不读不删；模型账号由 Magpie 保存。）
 - **移除遗留 `binding.json` 读写面（J21）**：`directory/people/<slug>/binding.json` 不再存在任何产品代码读写面；**注意保留 `<MOBE_HOME>/state/tailcat/machine-binding.json`（Tailcat 机器绑定）勿删**。
 
 ## 2. 迁移前备份
@@ -29,8 +29,8 @@ cp -a "$MOBE_HOME/state" "$MOBE_HOME/state.bak-pre-oc4"
 
 升级前曾写入 OrgFS 个人空间的 provider key / agent grant 不会自动搬迁到本机：
 
-1. 确认 `<MOBE_HOME>/settings.json` 中的 `providerKeys.authority` 与所需模型配置有效。
-2. 通过 `mobe agent secret` CLI 或 GUI Settings → Provider Keys 重新写入本机 provider secret 与 agent 授权（写入路径为 `<MOBE_HOME>/state/provider-keys/store/`）。
+1. 用 `mobe provider login` 或 GUI 重新登录模型账号（由 Magpie 保存）。
+2. 需要给 agent 单独下发密钥时，用 `mobe agent secret set` 写入，再用 `mobe agent secret grant` 授权。
 3. 使用 `mobe daemon restart` 并检查日志及 CLI 输出确认已恢复。
 
 ### 3.3 确认遗留 `binding.json` 与 Tailcat `machine-binding.json`

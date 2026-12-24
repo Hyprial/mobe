@@ -36,10 +36,10 @@
 | KP-027 | Rust native engine 与现有五平台 wheel 发布、文件名消费契约不兼容 | 已修复（v0.5.5.5，#284） |
 | KP-028 | message thread/history 的两条协议词汇 import 未获 CLI import ratchet 准入 | 已修复（v0.5.5.5，归档 #2597） |
 | KP-029 | 本地 IPC 方法扫描器将多 IM 平台 SDK 方法与正则变量误判为 IPC 路由 | 已修复（v0.5.5.5，归档 #2606） |
-| KP-030 | provider key 记录在 OrgFS 写入侧没有准入挂接点 | BLOCKED（owner-home 已有；provider 身份映射、存储适配与写入准入未接通）；核实 2026-12-14 |
-| KP-031 | provider key UsageReceipt 在解封时写入，之后才失败的启动仍留 injected 行 | 不修（本版），需两阶段 seam；核实 2026-12-14 |
-| KP-032 | 植入的、签名钥锚不可用的 provider-key meta 让 `user.provider.list` 与旧 provider-write 查找 fail closed | 不修（本版），由 KP-030 根治；核实 2026-12-14 |
-| KP-033 | provider key 回滚标记只在本地 state 目录存活期间有效 | 不修（本版），跨设备由 KP-030 根治；核实 2026-12-14 |
+| KP-030 | provider key 记录在 OrgFS 写入侧没有准入挂接点 | 已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25 |
+| KP-031 | provider key UsageReceipt 在解封时写入，之后才失败的启动仍留 injected 行 | 已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25 |
+| KP-032 | 植入的、签名钥锚不可用的 provider-key meta 让 `user.provider.list` 与旧 provider-write 查找 fail closed | 已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25 |
+| KP-033 | provider key 回滚标记只在本地 state 目录存活期间有效 | 已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25 |
 | KP-034 | 组织创建长链浏览器用例在重复创建后的文件页切换超时 | 已过时（组织创建旧脚本已删除，归档 #2868） |
 | KP-035 | 隔离 GUI 焦点验收的 daemon 准入启动失败 | 已过时（旧验收宿主已删除，归档 #2868） |
 | KP-036 | 独立方法注册测试额外报告已迁移方法的旧路由 shadow | 已修复（v0.5.5.5，归档 #2606） |
@@ -714,8 +714,8 @@
 
 ## KP-030 provider key 记录在 OrgFS 写入侧没有准入挂接点
 
-- 决定：BLOCKED（owner-home 已有；provider 身份映射、存储适配与写入准入未接通）；核实 2026-12-14
-- 核实依据：`src/mobe/core/edge/adapters/provider/provider_key_management/ops/marks.py:4` 记录目前没有 OrgFS 写入准入。#590 退役部分旧方法，未提供该准入路径。
+- 决定：已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25
+- 核实依据：`edge/adapters/provider/provider_keys`、`provider_key_management` 与 `org/membership/owner_store.py` 已删除，下列现象与规避描述的是删除前的代码；磁盘上的旧文件不读、不删。
 
 - 2026-11-14 清理后复核 `ccca186d5`：U2 仍只有本地验证能力；`user_key/ipc.compose` 的 signer 默认 disabled，`user_key/publication.publish` 拒绝，登录的 user-key 阶段不调用 issuer。已合入 #2195 的说明及 `contract/identity/user-key.md` 同样明确未交付生产发行/撤销/发布。T10 须先核对这组依赖，再完成 store/准入装配，不能以本地自签或手动打开 gate 作为修复。原生 Auth 文件导入不依赖该共享 Key 服务，可独立接线。
 
@@ -729,8 +729,8 @@
 
 ## KP-031 provider key UsageReceipt 在解封时写入
 
-- 决定：不修（本版），需两阶段 seam；核实 2026-12-14
-- 核实依据：`src/mobe/core/edge/adapters/provider/provider_key_management/ops/grants.py:491,496` 在解封后立即记录 `injected`，尚未等到启动结果再提交回执。
+- 决定：已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25
+- 核实依据：`edge/adapters/provider/provider_keys`、`provider_key_management` 与 `org/membership/owner_store.py` 已删除，下列现象与规避描述的是删除前的代码；磁盘上的旧文件不读、不删。
 
 - 现象：`launch_secrets` 在所有槽位都校验通过后，一次性写入 `injected` 回执；如果在其后的旧 grant 解析或子进程环境构建阶段失败，启动被拒，但回执仍记为 `injected`，`lastUsedAt` 也会更新。
 - 影响：只影响本地用量回执的精确性，不涉及明文，也不改变启动结果。
@@ -740,8 +740,8 @@
 
 ## KP-032 植入的、锚不可用的 provider-key meta 让 list 与旧查找 fail closed
 
-- 决定：不修（本版），由 KP-030 根治；核实 2026-12-14
-- 核实依据：`src/mobe/core/edge/adapters/provider/provider_key_management/ops/keys.py:257` 列举时仍要验证记录。签名锚不可用会阻断列举，即使部分旧写入方法已退役。
+- 决定：已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25
+- 核实依据：`edge/adapters/provider/provider_keys`、`provider_key_management` 与 `org/membership/owner_store.py` 已删除，下列现象与规避描述的是删除前的代码；磁盘上的旧文件不读、不删。
 
 - 现象：`directory/provider-keys/<keyId>/meta.json` 如果是被植入的、签名钥在 U2 锚里查不到（unavailable）的记录，`user.provider.list` 和当时 `agent.secret.provider-write` 的 legacyRef 查找会报 `PROVIDER_STORE_UNAVAILABLE`。grant 记录的同类情况已改为逐条跳过并告警。`agent.secret.provider-write` 已于 2026-12-10 退役。
 - 影响：拒绝服务，不会泄漏或伪造。契约规定 `invalid[].code` 只能是 `PROVIDER_KEY_SIGNATURE_INVALID` 或 `PROVIDER_KEY_NOT_FOUND`，§9.5.3 又不允许把 unavailable 报成篡改，因此保持 fail closed。
@@ -751,8 +751,8 @@
 
 ## KP-033 provider key 回滚标记只在本地 state 目录存活期间有效
 
-- 决定：不修（本版），跨设备由 KP-030 根治；核实 2026-12-14
-- 核实依据：`src/mobe/core/edge/adapters/provider/provider_key_management/ops/marks.py:7,24,56` 只在本机状态目录保存高水位标记。目录丢失或设备更换后不能据此识别回滚。
+- 决定：已过时（本机 provider key 存储已删除，#2804）；核实 2026-12-25
+- 核实依据：`edge/adapters/provider/provider_keys`、`provider_key_management` 与 `org/membership/owner_store.py` 已删除，下列现象与规避描述的是删除前的代码；磁盘上的旧文件不读、不删。
 
 - 现象：持久回滚标记 `state/provider-keys/high-water-*.json` 记录每条记录已见过的 `(seq, digest)`，能拒绝重启后被回放的旧记录和被删除的记录。但 state 目录被清空或换新设备后，标记从零开始。
 - 影响：在没有写入侧准入的前提下，新 state 目录上第一次读取到的被回放旧记录会被接受。跨设备的回滚防护依赖 §4.5 准入。
