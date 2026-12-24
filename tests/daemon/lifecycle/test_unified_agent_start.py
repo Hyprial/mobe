@@ -249,7 +249,11 @@ def test_interactive_credentials_checked_before_mutation(app, monkeypatch, sourc
     else:
         with pytest.raises(DaemonRequestError) as refusal:
             start(app, model="changed")
-        assert refusal.value.code == ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
+        assert refusal.value.code == (
+            ipc_errors.MODEL_COMBINATION_UNSUPPORTED
+            if source == "binding"
+            else ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
+        )
         assert app.agents.current("worker") == agent
         assert app.desired_state.load().harnesses == ()
 

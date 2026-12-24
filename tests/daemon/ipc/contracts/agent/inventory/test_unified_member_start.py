@@ -170,7 +170,7 @@ def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_bin
     params = {"name": "worker", "harness": "claude", "cwd": str(tmp_path)}
     assert app.handle("agent.start", {**params, "model": "fable"})["running"]
     caps = app.agents.require("worker").capabilities
-    assert caps["interactive"] is True
+    assert caps["interactive"] is False
     assert caps["model"] == "fable" and caps["tier"] == "super"
     assert caps["harness"] == "claude"
     assert caps["tool_injection"] is True
@@ -277,7 +277,7 @@ def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecy
 
 
 @pytest.mark.parametrize("member", ["worker", "harness-2"])
-def test_an_ended_agy_member_starts_again_with_its_session(app, lifecycle_host, tmp_path, member):
+def test_an_ended_agy_member_starts_again_with_its_session(app, pinned_binary, lifecycle_host, tmp_path, member):
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
 

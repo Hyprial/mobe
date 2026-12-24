@@ -457,7 +457,7 @@ def test_agent_create_survives_already_running_through_registry_and_ipc(
             "boundAtMs": 1760000000000,
         },
         "requestedHarness": "claude",
-        "requestedRuntime": RUNTIME_HEADLESS,
+        "requestedRuntime": "interactive",
     }
     with pytest.raises(DaemonRequestError) as ipc:
         app.handle("agent.create", params)
