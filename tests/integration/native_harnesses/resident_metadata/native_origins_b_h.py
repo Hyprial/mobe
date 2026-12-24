@@ -710,6 +710,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/transport/defaults.py": ("resident", ("new-module: session timing defaults shared by both transport implementations; no credentials",)),
     "core/runtime/ports/transport/keys.py": ("resident", ("relocated from core/edge/adapters/transport/transport/keys.py: transport keyspace layout (#1333)",)),
     "core/runtime/ports/transport/presence.py": ("resident", ("relocated from core/edge/adapters/transport/transport/presence_actor.py: presence projection values (#1333)",)),
+    "core/runtime/ports/transport/settings.py": ("resident", ("new-module: transport session settings and their environment overrides; no credentials",)),
     "core/domain/pac/interface.py": ("resident", ("new-module: PAC domain public face (#1333)",)),
     "core/edge/api/request_catalog/user_key/__init__.py": ("resident", ("new-module: userKey IPC method specifications and app-delegating handlers (#1332)",)),
     "core/runtime/ports/inbox_watch/__init__.py": ("resident", ("new-module: I/O-free inbox watch state machine owned by runtime ports (#1332)",)),
