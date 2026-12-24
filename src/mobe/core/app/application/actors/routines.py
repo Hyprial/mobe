@@ -403,7 +403,7 @@ class _RoutinesMixin:
             launch = {"harness": choice.harness, "model": choice.model, "provider": choice.provider}
         self._refuse_routine_launch_while_restoring()
         launched = self._ipc_lifecycle_start("lifecycle.start", {
-            "provider": launch["harness"], "name": actor_name, "headless": True,
+            "provider": launch["harness"], "name": actor_name, "headless": False,
             "nickname": marker, "model": launch.get("model"),
             **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),
             **({"cwd": launch["cwd"]} if launch.get("cwd") is not None else {}),
@@ -760,8 +760,7 @@ class _RoutinesMixin:
 
         Borrowed actors are resolve-or-reject.  A routine-owned ``produces``
         actor may not exist yet, so absent capabilities are observable but are
-        not guessed to be either interactive or headless, matching
-        :func:`dispatch_gate`.
+        not guessed, matching :func:`dispatch_gate`.
         """
 
         from mobe.core.domain.cells.user_agent.naming import refuse_user_agent_work
