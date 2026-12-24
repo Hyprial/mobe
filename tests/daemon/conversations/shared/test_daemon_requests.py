@@ -79,7 +79,7 @@ def test_history_of_a_quiet_conversation_after_a_restart(booted) -> None:
     app = booted.app
     document = cell(booted, say(booted, FRIEND, "long ago", "k1"), BOUND_TARGET, FRIEND)
     app._close_conversation_files()
-    _open_conversation_files(app, app._conversation_placement, booted.clock.ms)
+    _open_conversation_files(app, app._conversation_placement, booted.daemon.clock.ms)
     page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
     assert [entry["message"] for entry in page["entries"]] == ["long ago"]
 
