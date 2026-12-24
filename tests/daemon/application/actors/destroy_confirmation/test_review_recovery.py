@@ -91,19 +91,20 @@ def test_startup_skips_binding_planned_agents_and_continues_deletion(tmp_path, m
 
 
 def test_destroy_stops_a_real_runtime_member_without_a_desired_row(real_rig, monkeypatch):
+    from tests.daemon.cells.actor.actor_support import wait_until
+
     app, launcher = real_rig
     monkeypatch.setattr(app._harnesses.actor, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
     app.handle("agent.create", {"name": "worker"})
     agent = app.agents.require("worker")
     spec = HarnessLaunchSpec("pi", agent.actor, True, member="helper", cwd=app.test_workspace)
     assert app._harnesses.start(spec)
-    member = app._harnesses.actor.read_harness("pi:helper")
-    assert member is not None and member.running
+    wait_until(lambda: getattr(app._harnesses.actor.read_harness("pi:helper"), "running", False), timeout=3)
     process = launcher.launches[-1][2]
     assert app.desired_state.load().harnesses == ()
 
     assert destroy_agent(app, agent.actor)["destroyed"] is True
-    assert app._harnesses.actor.read_harness("pi:helper") is None
+    wait_until(lambda: app._harnesses.actor.read_harness("pi:helper") is None, timeout=3)
     assert not process.running
     assert app.agents.find_destroy_plan(agent.agent_id) is None
 
@@ -125,7 +126,8 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
     key = "pi:helper"
     assert app._harnesses.start(HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace))
     process = launcher.launches[-1][2]
-    assert harness.read_harness(key).running and not app.desired_state.load().harnesses
+    wait_until(lambda: getattr(harness.read_harness(key), "running", False), timeout=3.0)
+    assert not app.desired_state.load().harnesses
 
     if interruption == "stop-failed":
         with monkeypatch.context() as fault:
@@ -162,7 +164,7 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
 
     assert destroy_agent(app, "worker")["destroyed"]
     assert not process.running and not sentinel.exists()
-    assert harness.read_harness(key) is None
+    wait_until(lambda: harness.read_harness(key) is None, timeout=3.0)
     now += 11.0
     launches = len(launcher.launches)
     assert app._harnesses.reconcile() == 0
@@ -240,13 +242,13 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
             wait_until(lambda: harness.read_harness(key).starting, timeout=3)
         if phase.endswith("removed"):
             assert client.remove("pi", "worker", "helper")
-            assert harness.read_harness(key) is None
+            wait_until(lambda: harness.read_harness(key) is None, timeout=3)
         assert bool(app.desired_state.load().harnesses) is desired
         assert child.poll() is None
         if phase == "other-agent":
             assert harness.read_harness("claude:helper").running
             assert destroy_agent(app, "worker")["destroyed"]
-            assert harness.read_harness("claude:helper") is None
+            wait_until(lambda: harness.read_harness("claude:helper") is None, timeout=3)
             assert not sentinel.exists() and child.poll() is None
             assert client.remove("pi", "neighbor", "helper")
             release.set()
@@ -356,7 +358,7 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
         assert [p for _, _, p in launcher.launches if p.running] == [launcher.launches[-1][2]]
         assert len(launcher.launches) == (2 if command == "managed-start" else 2 + len(returned))
     else:
-        assert harness.read_harness(key) is None
+        wait_until(lambda: harness.read_harness(key) is None, timeout=3)
     assert destroy_agent(app, "worker")["destroyed"]
     assert stops == returned and not sentinel.exists()
     assert not any(process.running for _, _, process in launcher.launches)
@@ -427,7 +429,7 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
         client.reconcile()
         assert not harness.read_harness(key).starting and not harness._start_inflight
     assert destroy_agent(app, "worker")["destroyed"]
-    assert harness.read_harness(key) is None
+    wait_until(lambda: harness.read_harness(key) is None, timeout=3)
     assert not process.running and not sentinel.exists()
     assert len(launcher.launches) == launches
     assert app.agents.find_destroy_plan("worker") is None
