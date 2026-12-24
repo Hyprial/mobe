@@ -378,7 +378,11 @@ try {
         Write-Output 'The running mobe daemon was stopped before updating. Start it again with: mobe daemon start'
     }
     Write-Output 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.'
-    Write-Output 'Next: run "mobe init", then "mobe login".'
+    $mobeHome = $env:MOBE_HOME
+    if (-not $mobeHome) { $mobeHome = Join-Path $HOME '.mobe' }
+    if (-not (Test-Path -LiteralPath $mobeHome -PathType Container)) {
+        Write-Output 'Next: run "mobe init", then "mobe login".'
+    }
 } catch {
     if (-not $alreadyReported) {
         Write-Error "mobe install: $($_.Exception.Message)" -ErrorAction Continue

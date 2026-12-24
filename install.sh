@@ -511,4 +511,18 @@ if ! cp "$tmp/install.json" "$receipt_tmp" || ! mv -f "$receipt_tmp" "$receipt_d
 fi
 printf 'Installed mobe %s\nReceipt: %s/install.json\n' "$installed" "$receipt_dir"
 printf 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.\n'
-printf 'Next: run "mobe init", then "mobe login".\n'
+if [ ! -d "${MOBE_HOME:-$HOME/.mobe}" ]; then
+    printf 'Next: run "mobe init", then "mobe login".\n'
+elif [ -z "$local_seed" ]; then
+    old_daemon=$("$tool_dir/mobe/bin/mobe" daemon status --json </dev/null 2>/dev/null | "$tool_python" -I -B -c '
+import json, sys
+daemon = json.load(sys.stdin)["daemon"]
+version = daemon.get("version")
+if daemon.get("running") is True and version != sys.argv[1]:
+    print("the previous version" + (f" ({version})" if version else ""))
+' "$installed" 2>/dev/null) || old_daemon=''
+    if [ -n "$old_daemon" ]; then
+        printf 'The mobe daemon is still running %s. To switch to the new one, run: mobe daemon restart\n' "$old_daemon"
+        printf 'This briefly interrupts agents that are working.\n'
+    fi
+fi
