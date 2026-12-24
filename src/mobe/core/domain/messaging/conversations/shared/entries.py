@@ -164,7 +164,8 @@ _FIELDS = {
     MARK: lambda f: _text(f.get("target")) and _text(f.get("label")) and type(f.get("on")) is bool
     and isinstance(f.get("operations"), list) and all(_text(item) for item in f["operations"]),
     PROGRESS: lambda f: _map(f.get("handled"), _number) and _texts(f.get("working"))
-    and _map(f.get("interrupted"), _text) and _texts(f.get("told")) and _texts(f.get("skipped")),
+    and _map(f.get("interrupted"), _text) and _texts(f.get("told")) and _texts(f.get("skipped"))
+    and _texts(f.get("apart")),
 }
 
 

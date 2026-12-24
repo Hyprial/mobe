@@ -25,7 +25,7 @@ def take(device: Device, reader: str) -> list[str]:
 
     waiting = device.talk.updates(reader)
     if waiting:
-        device.talk.done(reader, waiting[-1].position, operation=waiting[-1].position)
+        device.talk.done(reader, [each.position for each in waiting], operation=waiting[-1].position)
     return texts(waiting)
 
 

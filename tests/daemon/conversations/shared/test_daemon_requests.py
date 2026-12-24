@@ -140,13 +140,11 @@ def test_an_agent_lists_reads_and_settles_its_messages(booted) -> None:
         (first, "first"), (second, "second")]
     body = handle(booted, "message.read_body", "alpha", messageId=first)
     assert (body["message"], body["pending"], body["from"]) == ("first\nwith detail", True, BOUND_TARGET)
-    early = handle(booted, "message.ack", "alpha", messageId=second)
-    assert (early["ok"], early["code"]) == (False, "MESSAGE_ACK_UNAVAILABLE")
-    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
-    listed = handle(booted, "message.pending.list", "alpha")["messages"]
-    assert [row["messageId"] for row in listed if row["kind"] == "message"] == [second]
     assert handle(booted, "message.ack", "alpha", messageId=second)["acknowledged"]
+    listed = handle(booted, "message.pending.list", "alpha")["messages"]
+    assert [row["messageId"] for row in listed if row["kind"] == "message"] == [first]
     assert handle(booted, "message.ack", "alpha", messageId=second)["code"] == "MESSAGE_ALREADY_SETTLED"
+    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
     assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
 
 
@@ -210,6 +208,17 @@ def test_a_started_message_is_not_pending_and_can_be_acknowledged(booted) -> Non
     assert handle(booted, "message.read_body", "alpha", messageId=sent)["pending"]
     assert handle(booted, "message.ack", "alpha", messageId=sent)["acknowledged"]
     assert files.updates(alpha) == ()
+
+
+def test_an_ack_of_what_is_not_the_callers_is_refused(booted) -> None:
+    alpha, files = booted.address("alpha"), booted.app._conversation_files
+    own = files.send(alpha, BOUND_TARGET, "mine", operation="own").id
+    others = files.send(FRIEND, BOUND_TARGET, "not for alpha", operation="other").id
+    recalled = say(booted, alpha, "gone", "k1")["messageId"]
+    files.recall(BOUND_TARGET, recalled, operation="away")
+    for id in (own, others, recalled, "entry.none", "interruption.none"):
+        answer = handle(booted, "message.ack", "alpha", messageId=id)
+        assert (answer["ok"], answer["acknowledged"], answer["code"]) == (False, False, "MESSAGE_ACK_UNAVAILABLE")
 
 
 def test_what_the_file_cannot_say_stays_on_the_queue(booted) -> None:

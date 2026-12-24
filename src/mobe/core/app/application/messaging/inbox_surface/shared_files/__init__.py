@@ -20,6 +20,8 @@
 #   reading it gives the original text, and an ack settles only that notice.
 # - A message the Agent has started is not listed as pending, so that it is not
 #   handed over twice.  It can still be read and acknowledged.
+# - An ack settles the one message or notice it names, in any order.  An ID that
+#   is not one of the caller's is left to the queue, which refuses it.
 """The existing message requests on top of the conversation interface."""
 
 from __future__ import annotations
@@ -45,7 +47,6 @@ from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri, parse_u
 
 JsonObject = dict[str, Any]
 _SUMMARY_CHARS = 200
-_NOTICE = "interruption."
 _REACTIONS = ("like", "heart", "smile", "check")
 
 
@@ -214,11 +215,9 @@ def pending_from_files(app: Any, reader: str) -> list[JsonObject]:
     if files is None:
         return []
     with _answers():
-        waiting = files.updates(reader)
+        waiting = files.updates(reader, started=False)
     rows = []
     for update in waiting:
-        if update.started:
-            continue
         row = _notice_row(update, reader) if update.interrupted else _consumer_row(update.message, reader)
         rows.append({**row, "deliveryId": update.id, "kind": "message"})
     return rows
@@ -231,18 +230,16 @@ def body_from_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
     if files is None:
         return None
     with _answers():
-        if message_id.startswith(_NOTICE):
-            if (notice := _notice(files, reader, message_id)) is None:
-                return None
-            return {"ok": True, **_notice_row(notice, reader), "message": notice.message.text, "pending": True,
+        update = _pending(files, reader, message_id)
+        if update and update.interrupted:
+            return {"ok": True, **_notice_row(update, reader), "message": update.message.text, "pending": True,
                     "fetched": True}
         try:
             message = files.find(reader, message_id).message
         except (NotAllowed, NotFound):
             return None
-        pending = message.id in _waiting(files, reader, message)
     row = _consumer_row(message, reader)
-    return {"ok": True, **row, "message": message.text, "pending": pending, "fetched": True}
+    return {"ok": True, **row, "message": message.text, "pending": update is not None, "fetched": True}
 
 
 def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
@@ -252,31 +249,21 @@ def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
     if files is None:
         return None
     with _answers():
-        if message_id.startswith(_NOTICE):
-            if (notice := _notice(files, reader, message_id)) is None:
-                return {"ok": False, "messageId": message_id, "acknowledged": False, "code": "MESSAGE_ALREADY_SETTLED"}
-            files.done(reader, notice.position, operation=f"ack:{notice.position}", state="working")
-            return {"ok": True, "messageId": message_id, "acknowledged": True}
         try:
-            message = files.find(reader, message_id).message
+            update = files.pending_update(reader, message_id)
         except (NotAllowed, NotFound):
             return None
-        waiting = _waiting(files, reader, message)
-        if message.id in waiting and next(iter(waiting)) == message.id:
-            files.done(reader, waiting[message.id], operation=f"ack:{waiting[message.id]}")
-            return {"ok": True, "messageId": message_id, "acknowledged": True}
-    code = ipc_errors.MESSAGE_ACK_UNAVAILABLE if message.id in waiting else "MESSAGE_ALREADY_SETTLED"
-    return {"ok": False, "messageId": message_id, "acknowledged": False, "code": code}
+        if update is None:
+            return {"ok": False, "messageId": message_id, "acknowledged": False, "code": "MESSAGE_ALREADY_SETTLED"}
+        files.done(reader, update.position, operation=f"ack:{update.position}")
+    return {"ok": True, "messageId": message_id, "acknowledged": True}
 
 
-def _waiting(files: Conversations, reader: str, message: Message) -> dict[str, str]:
-    return {update.id: update.position for update in files.updates(reader, message.conversation, limit=500)}
-
-
-def _notice(files: Conversations, reader: str, id: str) -> Update | None:
-    """The notice of an interruption that this Agent has not settled, or None."""
-
-    return next((update for update in files.updates(reader, limit=500) if update.id == id), None)
+def _pending(files: Conversations, reader: str, id: str) -> Update | None:
+    try:
+        return files.pending_update(reader, id)
+    except (NotAllowed, NotFound):
+        return None
 
 
 def _notice_row(update: Update, reader: str) -> JsonObject:

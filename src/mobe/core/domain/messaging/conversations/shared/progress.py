@@ -6,12 +6,19 @@
 #   entries of the reader together.  An Agent works only on the device its
 #   address names, so it has one entry, unless that device gets a new ID.
 # - The value: ``handled`` is, for each ``writer``, the number up to which all of
-#   its messages are handled; ``working`` lists the messages an Agent started;
+#   its messages are handled, but for those in ``skipped``: the reader's position
+#   is past them and it is not done with them, because they were recalled, not
+#   given out or not finished.  ``apart`` lists messages it is done with that the
+#   count cannot say: a number before them is missing, or theirs was used twice.
+#   ``working`` lists the messages an Agent started;
 #   ``interrupted`` gives the reason for each one it started and did not finish;
 #   ``told`` lists the interruptions of its own messages it started on or is done
-#   with; ``skipped`` lists messages that were recalled when the reader passed
-#   them.  They were never given to it, so they are not handled, and one that is
-#   restored is given then.
+#   with.
+# - This format was in no release and never on dev before ``skipped`` and
+#   ``apart``, so an entry without them is not read.
+# - Accepted limit: an entry has a largest size.  A reader that is done with the
+#   newest of very many messages first fills ``skipped`` until ``done`` is
+#   refused as too long; being done with older ones makes it shorter again.
 #   ``at`` is always 0: no time is stored, and none is used for a state.
 # - A number is never passed over: the first one that is missing here or not yet
 #   handled ends the count, so a message that comes late is not shown as read.
@@ -103,7 +110,7 @@ def check_step(reader: str, state: str, reason: str | None) -> None:
 
 def blank(reader: str) -> dict[str, Any]:
     return {"kind": PROGRESS, "by": reader, "at": 0, "handled": {}, "working": [], "interrupted": {},
-            "told": [], "skipped": []}
+            "told": [], "skipped": [], "apart": []}
 
 
 def after_step(before: Mapping[str, Any], message: str, state: str, reason: str | None) -> dict[str, Any]:
