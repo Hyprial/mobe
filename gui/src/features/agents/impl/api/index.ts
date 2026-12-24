@@ -415,6 +415,18 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
 
 export const UNKNOWN_AGENT_HOST = '未提供';
 
+const NOT_RESTORED = /not started again after the daemon restart.*`(mobe agent start [^`]+)`/;
+
+function startupFailureText(message: string): string {
+  const command = NOT_RESTORED.exec(message)?.[1];
+  if (command) {
+    return `重启后没有启动：终端程序没有回应。发一条消息会再试一次，也可以在终端运行 ${command}`;
+  }
+  return message.includes('configured Pi model')
+    ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
+    : '启动失败：运行程序未就绪，请检查配置后重新启动。';
+}
+
 function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   const row = raw as Record<string, unknown>;
   const actor = asString(row.actor, '');
@@ -448,9 +460,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
-          ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-          : '启动失败：运行程序未就绪，请检查配置后重新启动。',
+        message: startupFailureText(String((row.startupFailure as { message?: unknown }).message ?? '')),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),

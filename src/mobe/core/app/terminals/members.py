@@ -2,11 +2,25 @@
 
 Where terminal Agents are not supported (Windows, #2772), ``restore_member``
 does not ask the terminal host; the launch itself then refuses with its reason.
+
+A restore needs the terminal host, which is gone after a restart of the computer
+(#2853).  The first Agent of a restore round that gets no answer starts the host,
+once, and asks again until the host answers or the round's time is over; every
+other Agent of the round waits for that one result.  While the host answers, no
+Agent waits and none asks it more than before.  An Agent that could not be
+restored keeps its row, so the next daemon restart or the next message to it tries
+again; ``_not_restored`` holds the reason for the Agent list.  It counts only for
+the launch it was written for and while that member does not run, so nothing has
+to clear it.
 """
 
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
-from threading import Lock
+from shlex import quote
+from threading import Event, Lock, Thread
+from time import monotonic, time_ns
+from uuid import uuid4
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
@@ -17,6 +31,10 @@ from .supervisor.pair import observe_pair
 
 
 _supervisor_lock = Lock()
+_host_round_lock = Lock()
+_host_start_lock = Lock()
+_HOST_POLL_SECONDS = 0.5
+_RELAUNCH_RESERVE_SECONDS = 5.0
 
 
 def _active_members(app):
@@ -85,6 +103,149 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
     return True
 
 
+@dataclass(slots=True)
+class _HostRound:
+    """The one start of the terminal host and the one wait for it in a restore round."""
+
+    deadline: float
+    over: Event = field(default_factory=Event)
+    answered: bool = False
+
+
+def _host_answers(supervisor):
+    try:
+        return supervisor.member_roles_snapshot(()) is not None
+    except (OSError, ValueError, HcTransportError):
+        return False
+
+
+def _start_host(app, supervisor, wanted):
+    """Start or take over the host; the download comes first, so a stop meanwhile starts nothing."""
+    try:
+        with _host_start_lock:
+            if _host_answers(supervisor):
+                return
+            supervisor.viewer_executable()
+            if wanted():
+                supervisor.ensure_running()
+    except Exception as error:  # noqa: BLE001 - the host may still answer; the caller asks it
+        app._log("warn", "daemon", "member.terminal.host_start_failed",
+                 errorType=type(error).__name__, error=str(error)[:300])
+
+
+def _host_answered_in_round(app, supervisor):
+    """Whether the host answers before the restore round's time is over."""
+    deadline = getattr(app, "_restore_deadline", 0.0) - _RELAUNCH_RESERVE_SECONDS
+
+    def wanted():
+        if app.stop_event.is_set() or monotonic() >= deadline:
+            return False
+        state = app.desired_state.load()
+        return any(not spec.headless and app._running_row(state, spec) for spec in app._restore_targets)
+
+    with _host_round_lock:
+        current = getattr(app, "_host_round", None)
+        leads = current is None or current.deadline != deadline
+        if leads:
+            current = app._host_round = _HostRound(deadline)
+    if not leads:
+        while not current.over.wait(_HOST_POLL_SECONDS):
+            if app.stop_event.is_set() or monotonic() >= deadline:
+                return False
+        return current.answered
+    try:
+        if wanted():
+            _start_host(app, supervisor, wanted)
+        while not (answers := _host_answers(supervisor)) and wanted():
+            app.stop_event.wait(_HOST_POLL_SECONDS)
+        current.answered = answers
+    finally:
+        current.over.set()
+    return current.answered
+
+
+def _start_command(row):
+    member = f" --member {quote(row.member)}" if row.member and row.member != row.name else ""
+    return f"mobe agent start {row.harness} --name {quote(row.name)}{member}"
+
+
+def _remember_not_restored(app, row, token, *, answered):
+    if app.stop_event.is_set() or launch_resource_token(app.desired_state.load(), row) != token:
+        return
+    reason = "gave no clear state for its terminal" if answered else "did not answer"
+    message = (f"This Agent was not started again after the daemon restart: the terminal host {reason}. "
+               f"The next message to it tries again; to start it by hand, run `{_start_command(row)}`.")
+    app._log("error", "daemon", "member.terminal.not_restored", member=row.member or row.name, detail=message)
+    app.__dict__.setdefault("_not_restored", {})[app._canonical_harness_uri(row.name, row)] = (row.name, token, {
+        "operationId": f"restore:{uuid4().hex}", "code": ipc_errors.HARNESS_START_FAILED,
+        "message": message, "failedAtMs": time_ns() // 1_000_000,
+    })
+
+
+def _not_restored_row(app, address, state):
+    """The row a refused restore still stands for, or None once it was stopped, changed or deleted."""
+    _name, token, _failure = app._not_restored[address]
+    return next((row for row in state.harnesses if row.status == "running"
+                 and launch_resource_token(state, row) == token), None)
+
+
+def not_restored_failure(app, name, state, running):
+    """Why a member of *name* did not come back; *running* tells by address which members run."""
+    for address, (owner, _token, failure) in tuple(app.__dict__.get("_not_restored", {}).items()):
+        if owner == name and not running.get(address) and _not_restored_row(app, address, state) is not None:
+            return failure
+    return None
+
+
+def restore_on_message(app, address):
+    """A message arrived; an Agent the restore could not bring back is tried once more, off this thread."""
+    refused = app.__dict__.get("_not_restored", {})
+    if address not in refused or app.stop_event.is_set():
+        return
+    with _host_round_lock:
+        under_way = app.__dict__.setdefault("_restoring_on_message", set())
+        if address in under_way:
+            return
+        under_way.add(address)
+    Thread(target=_restore_again, args=(app, address), name="mobe-restore-on-message", daemon=True).start()
+
+
+def _restore_again(app, address):
+    try:
+        row = _not_restored_row(app, address, app.desired_state.load())
+        if row is None:
+            app._not_restored.pop(address, None)
+            return
+        _start_host(app, member_supervisor(app), lambda: not app.stop_event.is_set())
+        app._restore_after_the_round(row)
+    except Exception as error:  # noqa: BLE001 - the message stays; the next one tries again
+        app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
+                 errorType=type(error).__name__, error=str(error)[:300])
+    finally:
+        with _host_round_lock:
+            app._restoring_on_message.discard(address)
+
+
+def _read_member(app, row, token, read, unknown):
+    """What *read* gives; it is asked again once a host that gave no answer does.  Says why if it stays unknown."""
+    answered = True
+    try:
+        supervisor = member_supervisor(app)
+        result = read(supervisor)
+        if not unknown(result):
+            return result
+        answered = _host_answers(supervisor) or _host_answered_in_round(app, supervisor)
+        if answered:
+            result = read(supervisor)
+        if not unknown(result):
+            return result
+    except (OSError, ValueError, HcTransportError):
+        result = None
+    app._log("warn", "daemon", "member.terminal.restore_deferred", member=row.member or row.name)
+    _remember_not_restored(app, row, token, answered=answered)
+    return result
+
+
 def restore_member(app, state, row):
     if row.headless or row.harness not in {"claude", "pi", "codex"} or not terminal_agents_supported():
         return True
@@ -93,23 +254,28 @@ def restore_member(app, state, row):
     if agent is None or not token:
         return False
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
-    try:
-        supervisor = member_supervisor(app)
-        if row.harness == 'codex':
-            pair = observe_pair(supervisor, key)
+    if row.harness == 'codex':
+        pair = _read_member(app, row, token, lambda host: observe_pair(host, key),
+                            lambda pair: pair.action == 'defer')
+        if pair is None:
+            return False
+        try:
             if pair.action == 'retain-stopped' and shelve_member_launch(app, row, token):
-                pair.remove(supervisor)
-            return pair.action in ('adopt', 'relaunch')
-        snapshot = supervisor.member_snapshot(key)
-    except (OSError, ValueError, HcTransportError):
-        app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
+                pair.remove(member_supervisor(app))
+        except (OSError, ValueError, HcTransportError):
+            app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
+            return False
+        return pair.action in ('adopt', 'relaunch')
+    snapshot = _read_member(app, row, token, lambda host: host.member_snapshot(key),
+                            lambda snapshot: reconcile_snapshot(key, row.status, snapshot).action == "defer")
+    if snapshot is None:
         return False
     decision = reconcile_snapshot(key, row.status, snapshot)
     if decision.action == "retain-stopped" and shelve_member_launch(app, row, token):
         observed = next(item for item in snapshot if item.ref == decision.observed_ref)
         if observed.launch_id:
             try:
-                supervisor.stop_member_terminal(observed, ended_only=True)
+                member_supervisor(app).stop_member_terminal(observed, ended_only=True)
             except (OSError, RuntimeError, HcTransportError):
                 app._log("warn", "daemon", "member.terminal.cleanup_deferred", member=key.member)
     return decision.action in ("relaunch", "adopt")

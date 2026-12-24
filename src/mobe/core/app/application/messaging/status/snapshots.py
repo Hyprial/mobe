@@ -98,6 +98,12 @@ class _WorkerSnapshotMixin:
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}
+        if self.__dict__.get("_not_restored") and snapshot.desired is not None:
+            from mobe.core.app.terminals.members import not_restored_failure
+
+            refused = not_restored_failure(self, agent.actor, snapshot.desired, snapshot.running_by_actor)
+            if refused is not None:
+                return {"startupFailure": refused}
         row = getattr(snapshot, "start_failures", {}).get(agent.uri)
         if row is None:
             return {}
