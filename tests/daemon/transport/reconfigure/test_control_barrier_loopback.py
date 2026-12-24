@@ -11,7 +11,7 @@ from __future__ import annotations
 import socket
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from threading import Event
 from uuid import uuid4
 
@@ -19,12 +19,13 @@ import pytest
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport, session_recovery
 from mobe.core.edge.adapters.transport.transport.session_actor import (
     Reconfigure,
     TransportSessionAuthority,
 )
 from mobe.core.edge.adapters.transport.transport.session_recovery import reopen_native_once
+from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 
 WAIT = 20
 
@@ -126,7 +127,7 @@ def test_a_handler_can_send_while_its_session_is_being_reconfigured(mesh: Mesh, 
     rebuild = mesh.rebuild()
     rebuild.result(WAIT)
     assert [sample.payload for sample in asked.result(WAIT)] == [b"answered"]
-    assert said.wait(2)
+    assert said.wait(WAIT)
 
 
 def test_traffic_during_the_replay_reaches_the_new_session(mesh: Mesh) -> None:
@@ -159,28 +160,79 @@ def test_traffic_during_the_replay_reaches_the_new_session(mesh: Mesh) -> None:
 
 
 @pytest.mark.parametrize("answers", [True, False], ids=["answers-late", "never-answers"])
-def test_a_query_that_runs_when_a_reconfigure_is_admitted(mesh: Mesh, answers: bool) -> None:
-    entered, never = mesh.event(), mesh.event()
+def test_a_query_asked_after_a_reconfigure_was_admitted(mesh: Mesh, monkeypatch, answers: bool) -> None:
+    """``first`` keeps the reconfigure waiting until the later query is with its peer."""
+
+    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 3.0 * WAIT, raising=False)
+    holding, release, entered, never = (mesh.event() for _ in range(4))
+
+    def first(selector: str, _payload: bytes | None):
+        holding.set()
+        assert release.wait(2 * WAIT)
+        yield selector, b"first"
 
     def slow(selector: str, _payload: bytes | None):
         entered.set()
-        assert mesh.admitted.wait(WAIT)
-        if answers:
-            time.sleep(0.1)
-        else:
-            never.wait(WAIT)
+        never.wait(0.1 if answers else 2 * WAIT)
         yield selector, b"late"
 
+    mesh.b.declare_query_handler("barrier/first", first)
     mesh.b.declare_query_handler("barrier/slow", slow)
     mesh.synced()
-    asked = mesh.call(mesh.a.query, "barrier/slow", b"question", timeout=10.0)
+    earlier = mesh.call(mesh.a.query, "barrier/first", b"question", timeout=2.0 * WAIT)
+    assert holding.wait(WAIT)
+    rebuild = mesh.rebuild()
+    assert mesh.admitted.wait(WAIT)
+    asked = mesh.call(mesh.a.query, "barrier/slow", b"question", timeout=2.0 * WAIT)
     assert entered.wait(WAIT)
-    mesh.rebuild().result(WAIT)
     if answers:
         assert [sample.payload for sample in asked.result(WAIT)] == [b"late"]
-    else:
+    assert not rebuild.done()
+    release.set()
+    assert [sample.payload for sample in earlier.result(WAIT)] == [b"first"]
+    rebuild.result(WAIT)
+    if not answers:
         with pytest.raises(TimeoutError, match="session was replaced"):
-            asked.result(WAIT)
+            asked.result(3 * WAIT)
+
+
+@pytest.mark.parametrize("failing", [1, 2], ids=["back-to-the-old-endpoints", "both-opens-failed"])
+def test_a_query_is_cut_when_the_new_endpoints_do_not_open(mesh: Mesh, monkeypatch, failing: int) -> None:
+    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 0.1, raising=False)
+    entered, never = mesh.event(), mesh.event()
+
+    def silent(selector: str, _payload: bytes | None):
+        entered.set()
+        never.wait(2 * WAIT)
+        yield selector, b"late"
+
+    mesh.b.declare_query_handler("barrier/slow", silent)
+    mesh.b.declare_queryable("barrier/ready", lambda _selector: b"yes")
+    mesh.synced()
+    original = transport_module.zenoh.open
+    refused: list[int] = []
+
+    def open_session(config):
+        if len(refused) < failing:
+            refused.append(1)
+            raise RuntimeError("synthetic open refused")
+        return original(config)
+
+    def answered() -> bool:
+        try:
+            return bool(mesh.a.get("barrier/ready", timeout=0.2))
+        except Exception:  # noqa: BLE001 - no session yet
+            return False
+
+    asked = mesh.call(mesh.a.query, "barrier/slow", b"question", timeout=2.0 * WAIT)
+    assert entered.wait(WAIT)
+    monkeypatch.setattr(transport_module.zenoh, "open", open_session)
+    with pytest.raises(RuntimeError, match="synthetic open refused"):
+        mesh.rebuild().result(WAIT)
+    with pytest.raises(TimeoutError, match="session was replaced"):
+        asked.result(3 * WAIT)
+    assert len(refused) == failing
+    assert _until(answered, WAIT)
 
 
 @pytest.mark.parametrize("kind", ["put", "get"])
@@ -205,7 +257,9 @@ def test_an_operation_held_before_the_native_call_never_reports_success(mesh: Me
 
 
 @pytest.mark.parametrize("all_replies", [False, True])
-def test_a_query_for_a_local_key_during_the_drain_is_complete_or_times_out(mesh: Mesh, all_replies: bool) -> None:
+def test_a_query_for_a_local_key_during_the_drain_is_complete_or_times_out(
+    mesh: Mesh, monkeypatch, all_replies: bool,
+) -> None:
     entered, release = mesh.event(), mesh.event()
 
     def hold(selector: str, _payload: bytes | None):
@@ -218,10 +272,19 @@ def test_a_query_for_a_local_key_during_the_drain_is_complete_or_times_out(mesh:
     mesh.synced()
     holding = mesh.call(mesh.b.query, "barrier/hold", b"question", timeout=9.0)
     assert entered.wait(WAIT)
+    inside = mesh.event()
+    original = mesh.native.get
+
+    def get(*args, **kwargs):
+        inside.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mesh.native, "get", get)
     rebuild = mesh.rebuild()
     assert _until(mesh.refusing)
     asked = mesh.call(mesh.a.get, "barrier/local", timeout=1.0, all_replies=all_replies)
-    time.sleep(0.3)
+    assert inside.wait(WAIT)
+    wait([asked], timeout=2.0)
     release.set()
     rebuild.result(WAIT)
     assert [sample.payload for sample in holding.result(WAIT)] == [b"held"]

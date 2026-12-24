@@ -2,6 +2,7 @@
 
 from concurrent.futures import Future
 from threading import Event, Thread, Timer
+from time import monotonic, sleep
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -182,6 +183,13 @@ def publish(index):
 
 def control(index):
     return session.Retire(f"unused/{index}")
+
+
+def until(check):
+    deadline = monotonic() + WAIT
+    while not check():
+        assert monotonic() < deadline, "condition did not become true"
+        sleep(0.005)
 
 
 def release_all(gates):
