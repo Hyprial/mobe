@@ -22,7 +22,7 @@ from mobe.core.app.composition.cells.member_rows import live_member_digest, memb
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
 from mobe.core.app.plugins import selects_operator_skill
 from mobe.core.domain.cells.ports import MemberTurnSet
-from mobe.core.runtime.harness import reconcile_snapshot
+from mobe.core.runtime.harness import reconcile_snapshot, withheld_services_text
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import (
     DaemonRequestError, ipc_errors, process_birth_identity,
@@ -98,7 +98,7 @@ class MemberTerminalConnector:
     def __call__(self, spec, channel, launch, gateway):
         with ExitStack() as held:
             process = self._start(spec, channel, launch, gateway, held)
-        self.note_withheld(spec, getattr(launch, 'withheld_services', ()))
+        self.note_withheld(process, getattr(launch, 'withheld_services', ()))
         return process
 
     @contextmanager
@@ -114,7 +114,7 @@ class MemberTerminalConnector:
             self._claims[claim] = own
         try:
             yield
-            self.app.__dict__.setdefault('_sessions_in_use', {}).pop((agent_id, own), None)
+            self.app.__dict__.setdefault('_refused_for_session', {}).pop((agent_id, own), None)
         finally:
             with self._claiming:
                 del self._claims[claim]
@@ -245,10 +245,11 @@ class MemberTerminalConnector:
         self.app._log('warn', 'daemon', 'member.terminal.new_conversation', member=spec.member or spec.name,
                       harness=spec.harness, previousSessionRef=session_ref)
 
-    def note_withheld(self, spec, services):
-        """Remember which stored service keys this Agent did not get; ``agent.list`` shows them."""
-        self.app.__dict__.setdefault('_withheld_services', {})[spec.name] = services
+    def note_withheld(self, process, services):
+        """Say in the start warnings and the log which stored service keys this Agent did not get."""
         if services:
+            spec = process.spec
+            process.add_start_note(withheld_services_text(services))
             self.app._log('info', 'daemon', 'member.terminal.keys_not_given', member=spec.member or spec.name,
                           harness=spec.harness, services=list(services))
 

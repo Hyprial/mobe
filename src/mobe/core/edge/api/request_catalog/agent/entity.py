@@ -48,10 +48,6 @@ from mobe.identity import AgentError, AgentHomeError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 _STRING = {"type": "string", "minLength": 1}
-WITHHELD_SERVICES = {
-    "type": "array", "items": _STRING, "minItems": 1,
-    "description": "Entries of granted service keys that this Agent did not get, because it runs in a terminal. Names only.",
-}
 
 _CAPABILITIES = {"type": "object"}
 
@@ -374,7 +370,6 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
             "minLength": 1,
             "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
         },
-        "withheldServices": WITHHELD_SERVICES,
         "sessionInUse": {
             "type": "array", "minItems": 1,
             "description": "Members that were not started, because another member has their conversation open.",

@@ -27,7 +27,7 @@ owner 必须在首次发现后 7 天内轮换受影响的值。
 
 - 模型密钥（含 `default-claude`）：没有选 Magpie 模型时拒绝启动，错误码 `INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`。
   给 Agent 选一个 Magpie 模型，或使用已登录的 Agent。
-- 服务密钥和用途不明的密钥：照常启动。启动结果和 `mobe agent list` 用 `withheldServices` 写出条目名，日志事件是
+- 服务密钥和用途不明的密钥：照常启动。启动结果的 `warnings` 写出条目名，日志事件是
   `member.terminal.keys_not_given`；都不含值。
 - 只用 `set` 保存、没有 `grant` 的密钥从不给 Agent，也不影响启动。
 

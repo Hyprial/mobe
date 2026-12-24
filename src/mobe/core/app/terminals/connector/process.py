@@ -15,6 +15,8 @@ _AT_WORK = ("working", "blocked")
 
 
 class MemberProcess:
+    startup_warnings = start_notes = ()
+
     def __init__(self, connector, supervisor, observed, spec, token, channel, directory):
         self.connector = connector
         self.supervisor = supervisor
@@ -33,6 +35,11 @@ class MemberProcess:
             raise RuntimeError("Member terminal has no verifiable process identity")
         self.binding = MemberCarrierBinding(channel.actor, observed.key.member, observed.launch_id,
                                             self.session_ref, self.pid, marker)
+
+    def add_start_note(self, text):
+        with self._lock:
+            self.start_notes = (*self.start_notes, text)
+            self.startup_warnings = (*self.startup_warnings, text)
 
     def identities(self):
         return ((self.pid, self.binding.process_identity),)

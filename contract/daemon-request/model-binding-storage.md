@@ -101,8 +101,8 @@ No legacy model default or ambient credential fallback is allowed for bound laun
 No granted key goes into a terminal, because the terminal host stores its environment
 on disk. Without a Magpie model, a granted model key (also `default-claude`) refuses the
 start with `INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`. A granted service key, or one whose
-purpose is unknown, stops no start: `withheldServices` in the result of `agent.start` and
-in the `agent.list` row names its entry. Unbound launches with the sign-in of the program
+purpose is unknown, stops no start: the `warnings` of `agent.start` and the daemon log
+name its entry. Unbound launches with the sign-in of the program
 itself are unchanged.
 
 Destroy marks cleanupPending by immutable Agent.agent_id before destructive effects,

@@ -36,8 +36,6 @@ from .process import MemberProcess
 
 
 class CodexMemberProcess(MemberProcess):
-    startup_warnings = ()
-
     def __init__(self, owner, supervisor, observed, spec, token, channel, directory):
         signing, _ = read_private_file(directory / 'session-ref', max_bytes=256)
         super().__init__(owner, supervisor, observed, replace(spec, session_ref=signing.decode()), token, channel,
@@ -71,9 +69,10 @@ class CodexMemberProcess(MemberProcess):
         found = [ref for ref in found if ref not in taken]
         if len(found) == 1 and not unsure:
             self.spec, self.session_ref = replace(self.spec, session_ref=found[0]), found[0]
-            self.startup_warnings = ()
+            self.startup_warnings = self.start_notes
         elif found:
             self.startup_warnings = (
+                *self.start_notes,
                 'mobe cannot tell which Codex session belongs to this member, because more than one was started in '
                 f'this folder: {", ".join(found)}. The next start begins a new conversation; to continue one, start '
                 'the member with its session ID.',)

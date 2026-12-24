@@ -56,7 +56,7 @@ Use the binding revision (`0` for the first configuration) and the cell revision
 Use these only when the user asks for them or the device model account does not cover the harness:
 
 - **Native login:** `mobe agent provider login HARNESS --actor NAME` copies the selected harness's existing local login into one agent. The argument is the harness, not the model vendor. Use `mobe agent provider login --help` for the supported inputs and scope. Don't set a global default, replace stored credentials, or copy files between homes to work around a refusal.
-- **Existing key entry:** an agent runs in a terminal and gets no stored key there. A granted model key refuses the start unless the agent has a Magpie model; a granted service key is only named in the start result (`withheldServices`). Grant a saved field only when the user asks for it.
+- **Existing key entry:** an agent runs in a terminal and gets no stored key there. A granted model key refuses the start unless the agent has a Magpie model; a granted service key is only named in the start result (`warnings`). Grant a saved field only when the user asks for it.
 
   ```text
   mobe agent secret grant NAME --source user-provider --entry-id ENTRY --field-name apiKey --environment-name KEY_ENV --grant-id GRANT --revision 1 --json

@@ -24,7 +24,7 @@ _RUNTIME_NAMES = frozenset({
 })
 
 
-def withheld_services_text(services: list[str]) -> str:
+def withheld_services_text(services: tuple[str, ...]) -> str:
     return f"The stored keys of these services were not given to the Agent: {', '.join(services)}."
 
 

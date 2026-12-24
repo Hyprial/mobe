@@ -83,10 +83,13 @@ def pi_session_holder(app, spec, session_ref, *, supervisor=None, running=()):
 
 
 def refuse_session_in_use(app, spec, session_ref, holder):
-    """Refuse the start; the log and ``agent.list`` say it too, for a start that nobody waits for."""
+    """Refuse the start; the log and ``agent.list`` say it too, for a start that nobody waits for.
+
+    Only the refused member is remembered. ``agent.list`` asks the terminals who has the conversation at that moment.
+    """
     own = spec.member or spec.name
     agent = app.agents.require(spec.name)
-    app.__dict__.setdefault("_sessions_in_use", {})[(agent.agent_id, own)] = holder
+    app.__dict__.setdefault("_refused_for_session", {})[(agent.agent_id, own)] = True
     app._log("warn", "daemon", "member.terminal.session_in_use", member=own, usedBy=holder, sessionRef=session_ref)
     raise SessionInUse(f"The conversation {session_ref} is in use by member {holder}. Stop that member, or start "
                        f"{own} without --resume to open a new conversation.")

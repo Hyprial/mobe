@@ -83,7 +83,6 @@ from mobe.kernel import (
     ipc_errors,
 )
 
-from .entity import WITHHELD_SERVICES
 from .lifecycle import (
     AGENT_START,
     _CREATE_ERRORS,
@@ -175,7 +174,6 @@ _START_RESULT = {
         "terminal": _STRING,
         "sessionRef": _STRING,
         "harnessHandover": _HANDOVER,
-        "withheldServices": WITHHELD_SERVICES,
         "warnings": {
             "type": "array",
             "items": {"type": "string", "minLength": 1},
