@@ -658,6 +658,7 @@ describe('organisation overview page', () => {
     expect(within(card).queryByRole('textbox')).toBeNull();
     expect(within(card).queryByRole('switch', { name: '兼容旧版客户端' })).toBeNull();
     expect(card).toHaveTextContent('每台设备需要一条新邀请');
+    expect(card).toHaveTextContent('对方需要 mobe 0.5.7 或更新版本');
     expect(card).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
     expect(card).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
     expect(card).toHaveTextContent('请保持管理设备在线');
@@ -721,6 +722,9 @@ describe('organisation overview page', () => {
   it.each([
     ['MEMBERSHIP_NOT_INITIALIZED', 'dispatched', 500, '组织网络尚未就绪', '请检查本机网络连接，确认管理设备在线'],
     ['ORG_MAILBOX_LIMIT_REACHED', 'dispatched', 409, '账号的邀请和申请信箱已达上限', '关闭「接受申请」'],
+    ['RATE_LIMITED', 'dispatched', 429, '已达到数量限制', '请等待一段时间'],
+    ['ORG_ACTION_NOT_AUTHORIZED', 'dispatched', 403, '只有组织所有者', '请换到管理设备'],
+    ['IDENTITY_UNBOUND', 'dispatched', 401, '邀请链接未生成', '请先登录'],
     ['DAEMON_RESTORING', 'not-dispatched', 503, '本机服务正在恢复', '请等待恢复完成'],
     ['DAEMON_UNAVAILABLE', 'not-dispatched', 503, '无法连接本机服务', '请确认 mobe 正在运行'],
     ['HTTP_NOT_READY', 'not-dispatched', 503, '邀请功能尚未就绪', '请确认已登录'],

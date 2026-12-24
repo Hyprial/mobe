@@ -155,7 +155,7 @@ export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'
         </div>
       ) : (
         <>
-          <p className="org-overview__hint">单人邀请链接只能使用一次，请私发给受邀人。</p>
+          <p className="org-overview__hint">单人邀请链接只能使用一次，请私发给受邀人。对方需要 mobe 0.5.7 或更新版本。</p>
           <InviteInfo outcome={outcome} />
           <div className="org-overview__actions">
             {outcome?.tone === 'warning' ? (
