@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 from mobe.core.app.application.shutdown import (
     _RESTORE_THREAD_JOIN_TIMEOUT,
 )
+from mobe.core.app.lifecycle.program_check import wake_refused
 from mobe.core.app.application.startup import (
     _mirror_startup_event_to_stderr,
 )
@@ -471,13 +472,12 @@ class _RestoreMixin:
             return None
         return running
 
-    def _wake_ended_badly(self, operation_id):
-        """Whether this wake ended without success; reading it back would never start the Agent."""
+    def _wake_state(self, operation_id):
+        """How this wake stands, or None; one that ended without success would never start the Agent when read back."""
         try:
-            receipt = self._lifecycle_manager.result(operation_id)
+            return self._lifecycle_manager.result(operation_id).state
         except KeyError:
-            return False
-        return receipt.state in (LifecycleState.COMPENSATED, LifecycleState.FAILED)
+            return None
 
     def _wake_dormant_agent(self, actor: str, *, reason: str, new_message: bool = False) -> bool:
         agent = self.agents.get(actor)
@@ -527,10 +527,15 @@ class _RestoreMixin:
                 if legacy_running is None:
                     return False
                 if not legacy_running:
+                    failed = (LifecycleState.COMPENSATED, LifecycleState.FAILED)
                     wake_id, attempt = f"resume-wake:{suffix}", 1
-                    while new_message and self._wake_ended_badly(wake_id):
+                    while (state := self._wake_state(wake_id)) in failed:
+                        if not new_message:
+                            return False
                         attempt += 1
                         wake_id = f"resume-wake:{suffix}:{attempt}"
+                    if state is None and wake_refused(self, spec, wake_id, first=attempt == 1):
+                        return False
                     wake = LifecycleOperation.resume(
                         wake_id,
                         replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token,

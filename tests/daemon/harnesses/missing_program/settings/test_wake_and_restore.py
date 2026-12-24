@@ -103,7 +103,8 @@ def test_a_wake_launches_nothing_after_the_settings_changed(
 
     assert not launched
     assert way_out in _last_error(app)
-    assert _listed(app)["startupFailure"]["code"] == code
+    shown = _listed(app)["startupFailure"]
+    assert shown["code"] == code and "'mobe agent start claude --name worker'" in shown["message"]
     assert app.desired_state.load().harnesses == (row,)
     assert app.agents.projection("worker").restore_disposition is not None
 

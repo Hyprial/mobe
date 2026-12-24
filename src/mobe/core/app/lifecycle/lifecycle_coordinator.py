@@ -636,13 +636,13 @@ class LifecycleCoordinator:
     def record_refusal(
         self, operation: LifecycleOperation, cause: str, error_code: str, since: int,
     ) -> None:
-        """Keep a start refused before any step ran, so the Agent's row can show it.
+        """Keep a start refused before any step ran, so the Agent's row can show it; a wake is kept under its own id.
 
         Nothing is added while the Agent already shows this refusal for the same target, or when the member has had a
         newer operation since ``since``: an older refusal must not cover a later start or stop.
         """
         shown = self._store.read_runtime_receipts()[0].get(operation.target.actor)
-        if (shown is not None and error_code in shown[1]
+        if (operation.operation_id.startswith("start-refused:") and shown is not None and error_code in shown[1]
                 and _spec_payload(shown[0].target) == _spec_payload(operation.target)):
             return
         if self._store.record_refusal(operation, cause, error_code, since):
