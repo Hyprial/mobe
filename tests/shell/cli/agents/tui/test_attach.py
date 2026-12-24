@@ -88,12 +88,11 @@ def test_start_can_stay_out_of_the_screen(requests, extra, monkeypatch):
     assert 'mobe agent tui attach worker' in result.output
 
 
-@pytest.mark.parametrize('harness', ['jev', 'agy'])
-def test_harness_without_a_screen_is_left_to_the_daemon(requests, harness):
+def test_harness_without_a_screen_is_left_to_the_daemon(requests):
     calls = requests([{'ok': True}])
-    result = CliRunner().invoke(app, ['agent', 'start', harness, '--name', 'worker', '--json'])
+    result = CliRunner().invoke(app, ['agent', 'start', 'jev', '--name', 'worker', '--json'])
     assert result.exit_code == 0, result.output
-    assert [(method, params) for method, params, _ in calls] == [('agent.start', {'name': 'worker', 'harness': harness})]
+    assert [(method, params) for method, params, _ in calls] == [('agent.start', {'name': 'worker', 'harness': 'jev'})]
     assert 'attachCommand' not in json.loads(result.stdout)
 
 
@@ -231,7 +230,7 @@ def test_follow_only_new_terminal_after_pending(requests, monkeypatch):
     assert all(p["member"] == "m" and kw["tty_fd"] == 42 for _, p, kw in calls)
 
 
-@pytest.mark.parametrize('harness', ['claude', 'pi', 'codex'])
+@pytest.mark.parametrize('harness', ['claude', 'pi', 'codex', 'agy'])
 def test_interactive_start_enters_attach_and_stops_on_ended(
     requests, tmp_path, monkeypatch, harness
 ):
