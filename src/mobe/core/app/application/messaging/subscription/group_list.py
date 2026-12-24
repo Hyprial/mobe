@@ -15,8 +15,9 @@ A notice for a group the account is not in changes nothing and reads that group 
 A private or Agent conversation adds one row when the account can first see it in its file (#1309), so
 later messages change nothing and are not read.  The signal is the file's own commit or replication, not
 the delivery queue.  "Not the account's" holds only for the addresses it was decided with, because signing
-in again can add one.  Every open reads all of them again, which also starts this knowledge afresh.  When
-they cannot all be read, the groups are still answered and ``ALL_DIRECT`` is read again later.
+in again can add one; the revision's thread checks that, so a writer only looks in memory.  Every open
+reads all of them again, which also starts this knowledge afresh.  When they cannot all be read, the
+groups are still answered and ``ALL_DIRECT`` is read again later.
 """
 
 from __future__ import annotations
@@ -81,18 +82,10 @@ class DirectConversations:
         self._app = app
         self._known: dict[str, tuple[str, ...] | None] = {}
 
-    def _keys(self) -> tuple[str, ...]:
-        from ..inbox_surface.groups import owner_member_id
+    def listed(self, cell: str) -> bool:
+        return self._known.get(cell, ()) is None
 
-        return tuple(self._app._consumer_read_keys(owner_member_id(self._app)))
-
-    def settled(self, cell: str) -> bool:
-        """Whether another message in *cell* can change nothing: it is listed, or not the account's."""
-
-        known = self._known
-        return cell in known and (known[cell] is None or known[cell] == self._keys())
-
-    def rows(self, asked: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
+    def rows(self, member_id: str, asked: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
         from mobe.core.app.composition.agent_directory import UNREADABLE
         from ..inbox_surface.history import conversation_authority
         from ..inbox_surface.history.records import visible_cells_for
@@ -102,7 +95,9 @@ class DirectConversations:
         if cells == frozenset():
             return {}
         try:
-            keys = self._keys()
+            keys = tuple(self._app._consumer_read_keys(member_id))
+            if cells is not None:
+                cells = frozenset(cell for cell in cells if self._known.get(cell) != keys)
             found = visible_cells_for(self._app, keys=keys, authority=conversation_authority(self._app), cells=cells)
         except Exception:  # noqa: BLE001 - read again later; the groups must not wait for them
             listed = (cell for cell, hidden in self._known.items() if hidden is None)
@@ -128,7 +123,7 @@ def group_list_revision(app: Any, hub: SubscriptionHub) -> AgentDirectoryRevisio
         log, member_id = group_log(app), owner_member_id(app)
         groups = log.groups() if asked is None else filter(is_group_id_segment, asked)
         found = {group_id: _row(log, group_id, member_id) for group_id in groups}
-        return {**direct.rows(asked), **found}
+        return {**direct.rows(member_id, asked), **found}
 
     revision = AgentDirectoryRevision(rows, _GroupsHub(hub), name="group-list-revision", rescan_unknown=False)
     app._direct_conversations = direct
@@ -140,6 +135,6 @@ def notify_group_list(app: Any, document: str) -> None:
     if (revision := getattr(app, "_group_list", None)) is None:
         return
     if is_group_id_segment(document) or (
-        is_cell_id_segment(document) and not app._direct_conversations.settled(document)
+        is_cell_id_segment(document) and not app._direct_conversations.listed(document)
     ):
         revision.notice(document)

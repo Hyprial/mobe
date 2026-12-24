@@ -105,14 +105,15 @@ def test_a_known_conversation_is_not_read_again(booted, monkeypatch):
         assert watch.count() == 0 and reads == []
 
 
-def test_a_conversation_the_account_cannot_see_sends_nothing_and_is_read_once(booted, monkeypatch):
+def test_a_conversation_the_account_cannot_see_sends_nothing_and_is_read_once(booted):
     with watched(booted.app, READER) as watch:
-        reads = reads_counted(booted, monkeypatch)
-        for key in ("one", "two"):
+        documents, reads = booted.app._conversation_documents, []
+        for key in ("one", "two", "three"):
             booted.send(ALPHA, BETA, "conv-agents", key)
             booted.settle()
             assert watch.count() == 0
-        assert reads == [frozenset({cell_of(ALPHA, BETA, "conv-agents")})] and listed(booted) == set()
+            reads.append(documents.reads)
+        assert reads == [1, 1, 1] and listed(booted) == set()
 
 
 def test_a_conversation_hidden_only_until_sign_in_is_announced_by_its_next_message(booted, monkeypatch):
