@@ -244,6 +244,7 @@ def _members(tmp_path, rows, unread, start, entries=None):
     app = SimpleNamespace(
         desired_state=desired, _inbox=SimpleNamespace(has_pending_work=set(map(_uri, unread)).__contains__),
         agents=SimpleNamespace(get=agents.get), start_agent=start,
+        _lifecycle_manager=SimpleNamespace(start_mark=lambda: 0),
         _harness_entry_member=lambda agent: (entries or {}).get(agent.actor),
         _agent_address=lambda name, owner=None: f"agent:{owner}:node:{name}",
         _canonical_harness_uri=lambda name, row: _uri(member_actor_uri(name, row.member)),
