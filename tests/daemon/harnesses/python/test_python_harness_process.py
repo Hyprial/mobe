@@ -10,6 +10,7 @@ isolated HOME selection and the PATH-only failure probes remain unchanged.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -730,5 +731,21 @@ def test_a_second_stop_is_not_a_success_while_the_worker_still_runs(tmp_path: Pa
         assert child.poll() is not None
         worker.stop()
     finally:
+        child.kill()
+        child.wait(timeout=5)
+
+
+def test_stop_ends_a_running_worker_whose_stdin_is_already_closed(tmp_path: Path) -> None:
+    worker = _process(tmp_path)
+    child = worker._process
+    assert child is not None and child.stdin is not None
+    pipe, child.stdin = child.stdin, io.BytesIO()
+    child.stdin.close()
+    try:
+        assert child.poll() is None
+        worker.stop()
+        assert child.poll() is not None
+    finally:
+        pipe.close()
         child.kill()
         child.wait(timeout=5)
