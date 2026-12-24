@@ -46,6 +46,7 @@ import {
 } from '../api/agent-writes';
 import { onlineEntry, type ReadTargets } from '../launch/online-entry';
 import { prepareLaunch, useDirectoryApproval } from '../launch/prepare';
+import { notifyStartWarnings } from '../launch/start-warnings';
 import type { HarnessModelPorts } from '../api/model-binding';
 import type { RuntimeActionHandler } from '../api/contract-gateway';
 import type { DeleteAgentDialogProps } from './DeleteAgentDialog';
@@ -274,6 +275,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
       else if (outcome.text && outcome.tone === 'error') {
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
+      notifyStartWarnings(outcome.warnings, shellRef.current.notify);
       if (outcome.dispatched) await reload();
     } finally {
       if (current === lifecycle.current) {

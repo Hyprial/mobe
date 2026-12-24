@@ -7,6 +7,7 @@ import { draftFromCell, effectiveEntry, type CellDocument, type CellDraft } from
 import type { ModelEdits } from '../edit/model/publication';
 import type { AgentEditControllerInput } from '../edit/use-agent-edit-controller';
 import { harnessChoiceHint, prepareLaunch, START_REFRESH } from './prepare';
+import { notifyStartWarnings } from './start-warnings';
 
 interface Editing {
   readonly base: CellDocument | null;
@@ -116,7 +117,9 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
         submitted = true;
         let accepted = false;
         try {
-          accepted = (await start(id, launch.options)).accepted;
+          const outcome = await start(id, launch.options);
+          accepted = outcome.accepted;
+          if (active()) notifyStartWarnings(outcome.warnings, shell.notify);
         } catch (error) {
           const failure = toAgentRequestError(error);
           if (failure.dispatch !== 'unknown' && !UNSETTLED.has(failure.code)) return failed(startFailureMessage(failure).text);
