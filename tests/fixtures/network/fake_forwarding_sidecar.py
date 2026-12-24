@@ -309,7 +309,7 @@ for raw in sys.stdin:
         # the same environment.
         _offline = os.environ.get("FAKE_FORWARD_OFFLINE")
         if _offline and Path(_offline).exists():
-            emit(event="error", code=Path(_offline).read_text(encoding="utf-8") or "RELAY_MAP_UNREACHABLE", message="relay list is unreachable")
+            emit(event="error", code=Path(_offline).read_text(encoding="utf-8") or "RELAY_MAP_UNREACHABLE", message="relay list is unreachable", relayMapHost="relay.example")
             raise SystemExit(1)
         _error_once = os.environ.get("FAKE_FORWARD_UP_ERROR_ONCE")
         if _error_once:

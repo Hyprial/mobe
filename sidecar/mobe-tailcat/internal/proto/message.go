@@ -197,6 +197,7 @@ type Event struct {
 	DERPMapSource         string                `json:"derpMapSource,omitempty"`
 	Code                  string                `json:"code,omitempty"`
 	Message               string                `json:"message,omitempty"`
+	RelayMapHost          string                `json:"relayMapHost,omitempty"`
 	Peer                  string                `json:"peer,omitempty"`
 	Slot                  string                `json:"slot,omitempty"`
 	Port                  int                   `json:"port,omitempty"`

@@ -9,7 +9,10 @@
 #   exists", which is a different fact from "cannot ask now".
 # - The owed imports are planned again at replay time and limited to those owed at
 #   startup, so an organization left or created meanwhile is not imported.
-# - A replay that fails is logged once per code and tried again after 30 seconds.
+# - A replay that fails, or finds the membership service unavailable, is logged once
+#   per code and tried again after 30 seconds. Only a finished one is forgotten.
+# - The debt belongs to one start of one home. A home keeps its account for good, so
+#   a new start only has to drop what an earlier one left.
 #   At startup the same failure ends the daemon; a serving daemon keeps running.
 """Prepare the existing directory import before launching the local sidecar."""
 
@@ -96,14 +99,17 @@ def plan_migrations(app: Any) -> list[dict]:
     return tailnet.plan_startup_imports(spaces=spaces)
 
 
-def migrate_for_app(app: Any, plans: list[dict] | None = None) -> None:
+def migrate_for_app(app: Any, plans: list[dict] | None = None) -> bool:
+    """Import and replay; False when the membership service could not be asked."""
+
     tailnet = app._tailnet_service
     snapshot = tailnet.status(AllLocal())
     if snapshot.source == "unavailable":
-        return
+        return False
     if plans is None:
         plans = plan_migrations(app)
     tailnet.replay_startup_receipts(plans=plans, snapshot=snapshot)
+    return True
 
 
 def start_before_transport(
@@ -111,6 +117,7 @@ def start_before_transport(
 ) -> None:
     validate_managed_listeners(listen, connect)
     app.zenoh_listen = listen
+    app._owed_startup_replay = None
     plans = plan_migrations(app)
     startup_failure = app._start_forwarding_supervisor()
     if isinstance(startup_failure, TailnetError):
@@ -133,7 +140,8 @@ def replay_owed_receipts(app: Any) -> None:
         return
     try:
         plans = [plan for plan in plan_migrations(app) if plan["tailnetId"] in owed.tailnet_ids]
-        migrate_for_app(app, plans)
+        if not migrate_for_app(app, plans):
+            raise TailnetError("the membership service is unavailable", code="AUTHORITY_UNREACHABLE")
     except Exception as error:  # noqa: BLE001 - a serving daemon outlives a failed replay
         code = getattr(error, "code", None) or type(error).__name__
         if code != owed.failed_code:

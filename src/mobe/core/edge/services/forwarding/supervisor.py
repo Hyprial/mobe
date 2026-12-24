@@ -29,7 +29,7 @@ from .slots.endpoints import (
 from .authority import ExposureControl
 from .controller import ForwardingControllerAuthority, ForwardingSidecarController
 from .policy import ADMISSION_KEYS, ForwardingSidecarError, SidecarCapabilityMissing, sidecar_exposure
-from .relaunch import RelaunchLedger, network_wait_cause
+from .relaunch import NetworkWait, RelaunchLedger, close_quietly, network_wait_of
 
 
 _FORWARDING_LAUNCH_KEY = "forwarding-sidecar-relaunch"
@@ -57,7 +57,7 @@ class _SupervisorCommand:
     backend: ForwardingEndpointsPort | None = None
     expected_generation: int = 0
     exit_status: int | None = None
-    cause: str = ""
+    wait: NetworkWait | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +67,7 @@ class _SupervisorSnapshot:
     backend: ForwardingEndpointsPort | None
     generation: int
     closed: bool
-    network_wait: str | None
+    network_wait: NetworkWait | None
 
 
 class _SupervisorReply:
@@ -108,11 +108,11 @@ class ForwardingSupervisorState:
     def call(
         self, action: _SupervisorAction, *, token: str = "",
         backend: ForwardingEndpointsPort | None = None,
-        expected_generation: int = 0, exit_status: int | None = None, cause: str = "",
+        expected_generation: int = 0, exit_status: int | None = None, wait: NetworkWait | None = None,
     ) -> object | None:
         command = _SupervisorCommand(
             uuid.uuid4().hex, action, token, backend, expected_generation,
-            exit_status, cause,
+            exit_status, wait,
         )
         reply = _SupervisorReply()
         with self._guard:
@@ -230,7 +230,7 @@ class ForwardingSupervisorState:
                 return None
             return (*self._ledger.book(), self._generation)
         if action is _SupervisorAction.ACCOUNT_WAIT:
-            return None if self._closed else (*self._ledger.wait(command.cause), self._generation)
+            return None if self._closed else (*self._ledger.wait(command.wait), self._generation)
         raise TypeError("unsupported forwarding state action")
 
     def close(self, timeout: float = 5.0) -> bool:
@@ -352,7 +352,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             return self._ledger.down_state
 
     @property
-    def network_wait(self) -> str | None:
+    def network_wait(self) -> NetworkWait | None:
         if self._state_owner is not None:
             snapshot = self._state_owner.call(_SupervisorAction.SNAPSHOT)
             assert isinstance(snapshot, _SupervisorSnapshot)
@@ -855,12 +855,8 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 except ForwardingSidecarError as error:
                     self._event_log("warn", "network.mobile_exposure.rejected", port=mobile_port, detail=str(error)[:500])
         except Exception as error:  # noqa: BLE001 - visible no-fallback path
-            if controller is not None:
-                try:
-                    controller.close()
-                except Exception:  # noqa: BLE001 - preserve the startup cause
-                    pass
-            if wait := network_wait_cause(error):
+            close_quietly(controller)
+            if wait := network_wait_of(error):
                 self._wait_for_network(wait, str(error)[:500])
                 return None
             self._event_log(
@@ -872,25 +868,29 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             if isinstance(error, ForwardingSidecarError) and error.details.get("startupStage") in ("hello", "running"):
                 return error
             return None
-        if self._own_io:
-            controller = ForwardingControllerAuthority(
-                controller, actor_host=self._actor_host, exposure_control=exposure_control, logger=self._event_log,
+        child, installed = controller, None
+        try:
+            if self._own_io:
+                controller = ForwardingControllerAuthority(
+                    child, actor_host=self._actor_host, exposure_control=exposure_control, logger=self._event_log,
+                )
+            backend = self._endpoints_factory(
+                controller,
+                on_failure=self._note_status_failure,
+                on_success=self._note_status_success,
+                slots=self._slots,
+                slot_transport=self._slot_transport,
+                on_slots_reported=self._on_slots_reported,
+                exposure_control=controller if self._own_io else exposure_control,
             )
-        backend = self._endpoints_factory(
-            controller,
-            on_failure=self._note_status_failure,
-            on_success=self._note_status_success,
-            slots=self._slots,
-            slot_transport=self._slot_transport,
-            on_slots_reported=self._on_slots_reported,
-            exposure_control=controller if self._own_io else exposure_control,
-        )
+            if self._state_owner is not None:
+                installed = self._state_owner.call(
+                    _SupervisorAction.INSTALL, token=token, backend=backend, expected_generation=expected_generation,
+                )
+        except BaseException:
+            close_quietly(controller, child)
+            raise
         if self._state_owner is not None:
-            installed = self._state_owner.call(
-                _SupervisorAction.INSTALL,
-                token=token, backend=backend,
-                expected_generation=expected_generation,
-            )
             assert isinstance(installed, tuple)
             accepted, count, waits = installed
             if not accepted:
@@ -963,13 +963,13 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._event_log("warn", "zenoh.forwarding.restarting", **fields)
         self._schedule_relaunch(generation, delay)
 
-    def _wait_for_network(self, cause: str, detail: str) -> None:
-        """Try again later without spending the budget; log only a new cause."""
+    def _wait_for_network(self, wait: NetworkWait, detail: str) -> None:
+        """Try again later without spending the budget; log only a new cause or host."""
 
         if self._state_owner is not None:
             if self._state_owner_closed:
                 return
-            decision = self._state_owner.call(_SupervisorAction.ACCOUNT_WAIT, cause=cause)
+            decision = self._state_owner.call(_SupervisorAction.ACCOUNT_WAIT, wait=wait)
             if decision is None:
                 return
             assert isinstance(decision, tuple)
@@ -978,10 +978,10 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             with self._lock:
                 if self._closed:
                     return
-                news, delay = self._ledger.wait(cause)
+                news, delay = self._ledger.wait(wait)
                 generation = self._generation
         if news:
-            self._event_log("warn", "zenoh.forwarding.waiting_network", cause=cause, detail=detail)
+            self._event_log("warn", "zenoh.forwarding.waiting_network", cause=wait.cause, host=wait.host, detail=detail)
         self._schedule_relaunch(generation, delay)
 
     def _note_network_back(self, waits: int) -> None:

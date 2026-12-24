@@ -13,6 +13,9 @@
 // was not accepted, or an https request got an answer that is not TLS. A network
 // login page and a wrong local clock look like this. net/http replaces the record
 // header error with ErrSchemeMismatch when that answer is plain HTTP.
+//
+// WithoutURL drops the request address from such an error. The address can carry a
+// path, a query and a user name; callers name the host on its own instead.
 package outbound
 
 import (
@@ -214,6 +217,17 @@ var busy = []int{
 }
 
 var network = []string{"dial", "read", "write"}
+
+func WithoutURL(err error, listURL string) error {
+	var request *url.Error
+	if errors.As(err, &request) {
+		return request.Err
+	}
+	if status, found := strings.CutPrefix(err.Error(), "fetching "+listURL+": "); found {
+		return errors.New(status)
+	}
+	return err
+}
 
 func Untrusted(err error) bool {
 	var certificate *tls.CertificateVerificationError

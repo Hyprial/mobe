@@ -14,12 +14,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/engine"
@@ -134,7 +136,15 @@ func TestSilentDefaultListIsAnsweredInTimeWithoutAPreviousRegion(t *testing.T) {
 			return nil, errors.New("the fetch had no deadline")
 		}
 	}
-	wantWaiting(t, start(t, &engine.Engine{}, config(t, "")))
+	err := start(t, &engine.Engine{}, config(t, ""))
+	wantWaiting(t, err)
+	address, parseErr := url.Parse(tailcat.DefaultDERPMapURL)
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	if got := engine.RelayMapHost(err); got == "" || got != address.Hostname() {
+		t.Fatalf("host %q, want %q", got, address.Hostname())
+	}
 }
 
 func TestOnlyTemporaryServerAnswersWait(t *testing.T) {

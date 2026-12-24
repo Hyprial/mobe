@@ -7,18 +7,22 @@ and a real directory store; only the supervisor and the sidecar are doubles.
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
 
+from mobe.cli.commands.daemon import commands as daemon_commands
+from mobe.cli.output import CliResult, emit_result
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.composition.tailnet.startup import start_before_transport
 from mobe.core.app.configuration.impl.forwarding_config import AutomaticForwarding, automatic_forwarding
@@ -34,6 +38,7 @@ from tests.daemon.forwarding.membership.hardening.support import (
     LegacyHome,
     legacy_row,
 )
+from tests.daemon.ipc.contracts.maintenance.ps.test_ps_consumers import _stub_cli_services
 
 FIXTURE = Path(__file__).resolve().parents[3] / "tests/fixtures/network/fake_forwarding_sidecar.py"
 LISTEN = ("unixsock-stream//tmp/hr-offline-zenoh.sock",)
@@ -109,6 +114,7 @@ class _Offline:
         }), encoding="utf-8")
         monkeypatch.setenv("FAKE_FORWARD_ROSTER", str(roster))
         receipt = receipt_path(home, TAILNET)
+        (home / "tailnet").mkdir(mode=0o700, exist_ok=True)
         receipt.parent.mkdir(parents=True, exist_ok=True)
         receipt.write_text(json.dumps({
             "state": "complete", "diagnostics": {},
@@ -124,17 +130,20 @@ class _Offline:
     def start(self) -> None:
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
-        _until("the daemon is ready or gone", lambda: self.failure is not None or self.phase() in ("serving", "reconciled"))
+        _until("the daemon is ready or gone", lambda: self.failure is not None or self.count("daemon.ready") > 0)
         assert self.failure is None, f"the daemon exited: {self.failure!r}"
 
-    def phase(self) -> str | None:
-        try:
-            return self.app.handle("ping", {}).get("phase")
-        except Exception:  # noqa: BLE001 - not composed yet
-            return None
-
     def forwarding(self) -> dict[str, Any]:
-        return self.app.handle("ps", {})["daemon"]["forwarding"]
+        return self.app.handle("ps", {})["forwarding"]
+
+    def cli_status(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+        """What ``mobe daemon status`` answers, over this daemon's own ``ps``."""
+
+        shown: list[dict[str, Any]] = []
+        services = _stub_cli_services(lambda method, **_kwargs: self.app.handle(method, {}), captured=shown)
+        monkeypatch.setattr(daemon_commands, "get_services", lambda: services)
+        daemon_commands.daemon_status(json_output=True)
+        return shown[0]
 
     def ups(self) -> int:
         lines = (self.app.mobe_home.parent / "receipt.jsonl").read_text(encoding="utf-8").splitlines()
@@ -172,6 +181,14 @@ def test_offline_daemon_is_ready_and_connects_without_a_restart(offline, monkeyp
     status = daemon.forwarding()
     assert status["state"] == "waiting-network"
     assert "正在等网络" in status["detail"]
+    shown = daemon.cli_status(monkeypatch)
+    assert shown["network"] == {"state": "waiting", "detail": status["detail"]}
+    for as_json in (True, False):
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            emit_result(CliResult(shown), json_output=as_json)
+        text = "".join(printed.getvalue().split())
+        assert "relay.example" in text and "正在等网络" in text
     assert daemon.app.handle("daemon.status", {})["network"] == "waiting"
 
     monkeypatch.setattr("mobe.core.edge.services.forwarding.relaunch.NETWORK_WAIT_FIRST_SECONDS", 0.05)
@@ -187,6 +204,7 @@ def test_offline_daemon_is_ready_and_connects_without_a_restart(offline, monkeyp
     time.sleep(2.5)
     assert daemon.count("membership.startup_replay.completed") == 1
     assert "network" not in daemon.app.handle("daemon.status", {})
+    assert "network" not in daemon.cli_status(monkeypatch)
     snapshot = daemon.app._tailnet_service.status(AllLocal())
     assert snapshot.source != "unavailable"
     assert (snapshot.tailnet(TAILNET) is not None) is (kind == "joined")
@@ -213,7 +231,7 @@ def test_two_local_agents_exchange_messages_while_offline(offline, monkeypatch, 
     class Process(_Process):
         def __init__(self, spec: Any, *, worker_channel: Any, **_kwargs: Any) -> None:
             super().__init__()
-            channels[spec.name] = worker_channel
+            self.worker_channel = channels[spec.name] = worker_channel
 
     monkeypatch.setattr(launcher, "PiRpcProcess", Process)
     monkeypatch.setattr(shutil, "which", lambda name: str(root / name))
@@ -318,6 +336,33 @@ def test_a_failed_replay_is_logged_once_and_tried_again(importing, monkeypatch) 
     now[0] += 31.0
     replay_owed_receipts(app)
     assert _imports(node) == 1
+
+
+def test_an_unavailable_membership_service_keeps_the_replay_owed(importing, monkeypatch) -> None:
+    from mobe.core.app.composition.tailnet import replay_owed_receipts, startup
+
+    node, space = importing
+    app = node.app()
+    app._forwarding_supervisor = _Supervisor(node.sidecar, "waiting-network")
+    start_before_transport(app, listen=LISTEN, connect=())
+    now = [1000.0]
+    monkeypatch.setattr(startup, "time", type("Clock", (), {"monotonic": staticmethod(lambda: now[0])}))
+    app._forwarding_supervisor.state = "running"
+    rpc = app._tailnet_service._rpc
+    available = rpc.available
+    monkeypatch.setattr(rpc, "available", lambda: False)
+    replay_owed_receipts(app)
+    names = [event for _level, event, _fields in node.events]
+    assert "membership.startup_replay.completed" not in names
+    assert names.count("membership.startup_replay.failed") == 1
+
+    monkeypatch.setattr(rpc, "available", available)
+    replay_owed_receipts(app)
+    assert _imports(node) == 0
+    now[0] += 31.0
+    replay_owed_receipts(app)
+    assert _imports(node) == 1
+    assert json.loads(receipt_path(node.home, space).read_text())["state"] == "complete"
 
 
 def test_a_broken_sidecar_still_fails_the_start(importing) -> None:

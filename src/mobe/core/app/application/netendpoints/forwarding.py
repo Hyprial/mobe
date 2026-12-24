@@ -76,8 +76,8 @@ from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
 _NETWORK_WAIT_DETAILS = {
-    "waiting": "连不上中继清单服务器，正在等网络，恢复后会自动连接。如果其他网站能打开，请检查中继清单地址",
-    "untrusted": "中继清单服务器的证书不通过，会自动重试。可能是上网登录页还没通过，或本机时间不准",
+    "waiting": "连不上中继清单服务器 {host}，正在等网络，恢复后会自动连接。如果其他网站能打开，请检查中继清单地址",
+    "untrusted": "中继清单服务器 {host} 的证书不通过，会自动重试。可能是上网登录页还没通过，或本机时间不准",
 }
 
 
@@ -387,9 +387,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
                 "failures": supervisor.failures,
                 "pid": supervisor.current_pid,
             }
-            if status["state"] == "waiting-network":
-                status["network"] = supervisor.network_wait or "waiting"
-                status["detail"] = _NETWORK_WAIT_DETAILS[status["network"]]
+            if status["state"] == "waiting-network" and (wait := supervisor.network_wait):
+                status["network"] = wait.cause
+                status["detail"] = _NETWORK_WAIT_DETAILS[wait.cause].format(host=wait.host or "（未知）")
         elif self._forwarding_discovery is not None:
             status = {"state": "running", "failures": 0, "pid": None}
         else:

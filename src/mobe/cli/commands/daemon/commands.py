@@ -66,6 +66,7 @@ def daemon_status(
     services = get_services()
 
     def operation() -> JsonObject:
+        forwarding: object = None
         try:
             result = services.runtime.request("ps", restore_wait=0.0)
         except services.CliError as error:
@@ -94,6 +95,8 @@ def daemon_status(
             daemon = result["daemon"]
             restoring = result.get("restoring")
             restore_pending = result.get("restorePending")
+            forwarding = result.get("forwarding")
+        waiting = isinstance(forwarding, dict) and forwarding.get("network")
         return {
             "ok": True,
             **({"restoring": restoring} if isinstance(restoring, bool) else {}),
@@ -102,6 +105,7 @@ def daemon_status(
                 if isinstance(restore_pending, bool)
                 else {}
             ),
+            **({"network": {"state": waiting, "detail": forwarding.get("detail")}} if waiting else {}),
             "daemon": daemon,
         }
 

@@ -520,6 +520,33 @@ func TestMobileExposeThroughServe(t *testing.T) {
 	s.finish(t)
 }
 
+func TestARelayListFailureNamesOnlyTheHost(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if _, err := keys.Generate(keyFile, false); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := (&engine.Engine{}).Up(t.Context(), engine.UpConfig{
+		KeyFile: keyFile, PeerPort: 7447, AddressFile: filepath.Join(t.TempDir(), "address"),
+		DERPMapURL: "http://someone:secret@127.0.0.1:1/private/map.json?token=secret",
+	})
+	var line bytes.Buffer
+	if err := writeError(proto.NewWriter(&line), err, proto.CodeStartFailed, "up"); err != nil {
+		t.Fatal(err)
+	}
+	var event proto.Event
+	if err := json.Unmarshal(line.Bytes(), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Code != proto.CodeRelayMapUnreachable || event.RelayMapHost != "127.0.0.1" {
+		t.Fatalf("code %s, host %q", event.Code, event.RelayMapHost)
+	}
+	for _, private := range []string{"someone", "secret", "private", "http://"} {
+		if strings.Contains(line.String(), private) {
+			t.Errorf("the event shows %q: %s", private, line.String())
+		}
+	}
+}
+
 func TestAMissingNetworkHasItsOwnCode(t *testing.T) {
 	for cause, want := range map[error]string{
 		engine.ErrRelayMapUnreachable: "RELAY_MAP_UNREACHABLE",

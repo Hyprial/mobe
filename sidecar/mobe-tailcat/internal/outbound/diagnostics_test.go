@@ -272,3 +272,16 @@ func TestOtherFailuresAreNotUntrusted(t *testing.T) {
 		}
 	}
 }
+
+func TestWithoutURLKeepsTheCauseOnly(t *testing.T) {
+	const list = "https://someone@relay.example/map.json?token=private"
+	for want, err := range map[string]error{
+		"context deadline exceeded": &url.Error{Op: "Get", URL: list, Err: context.DeadlineExceeded},
+		"503 Service Unavailable":   errors.New("fetching " + list + ": 503 Service Unavailable"),
+		"no route":                  errors.New("no route"),
+	} {
+		if got := WithoutURL(err, list).Error(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

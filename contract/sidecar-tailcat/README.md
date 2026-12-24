@@ -245,7 +245,9 @@ region auto 从该 map 选路，并把最后一次成功 map 缓存在 sidecar �
 不计入重启次数，间隔从 5 秒加倍到 60 秒一直重试，`forwarding.state` 为
 `waiting-network`。服务器证书不通过（过期、未生效、签发方不认识、主机名不符），或 https
 请求得到的不是 TLS 应答时，用 `RELAY_MAP_UNTRUSTED`：重试方式相同，`forwarding.network`
-由 `waiting` 改为 `untrusted`；上网登录页没通过、本机时间不准都会这样。地址写错、其他
+由 `waiting` 改为 `untrusted`；上网登录页没通过、本机时间不准都会这样。这两种 `error`
+事件都带 `relayMapHost`：清单服务器的主机名，不含端口、路径、查询串和凭据；它们的 `message`
+也不含清单地址。daemon 收到 hello 后重新计 10 秒等 Running。地址写错、其他
 HTTP 状态和清单内容不合格不用这两个码，仍是 `START_FAILED`。`status` 的 Running 事件带 `derpMapURL` 与
 `derpMapSource`（`configured`/`override`/`default`）。这些字段可选：Running
 事件不带 `derpMapURL` 时，daemon 按默认 map 处理。这不是旧版本兼容路径：旧版本

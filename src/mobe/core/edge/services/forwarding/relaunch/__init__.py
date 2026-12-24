@@ -9,6 +9,9 @@
 #   RELAY_MAP_UNREACHABLE and RELAY_MAP_UNTRUSTED codes. A start that merely
 #   times out here is still an ordinary failure: a sidecar that is really stuck
 #   looks the same.
+# - The wait names the host of the list server, because a mistyped address cannot be
+#   told from a missing network. The sidecar reports the host on its own; it is
+#   never cut out of an error text.
 # - A booked failure ends the wait, so the state names the latest cause.
 """Failure accounting and relaunch delays of the forwarding sidecar."""
 
@@ -17,6 +20,8 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from mobe.kernel import SupervisionPolicy, capped_exponential
 
@@ -28,10 +33,30 @@ NETWORK_WAIT_FIRST_SECONDS = 5.0
 NETWORK_WAIT_LONGEST_SECONDS = 60.0
 
 
-def network_wait_cause(error: BaseException) -> str | None:
-    """Why the sidecar could not get the relay list, or None for a real failure."""
+@dataclass(frozen=True, slots=True)
+class NetworkWait:
+    """Why the relay list is out of reach, and the host it was asked from."""
 
-    return NETWORK_WAITS.get(error.code) if isinstance(error, ForwardingSidecarError) else None
+    cause: str
+    host: str
+
+
+def network_wait_of(error: BaseException) -> NetworkWait | None:
+    """The wait the sidecar asked for, or None for a real failure."""
+
+    cause = NETWORK_WAITS.get(error.code) if isinstance(error, ForwardingSidecarError) else None
+    return NetworkWait(cause, str(error.details.get("relayMapHost") or "")) if cause else None
+
+
+def close_quietly(*owners: Any) -> None:
+    """Close every owner of a child that never got installed; the first cause stays the error."""
+
+    for owner in owners:
+        try:
+            if owner is not None:
+                owner.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 class RelaunchLedger:
@@ -45,13 +70,13 @@ class RelaunchLedger:
         self._jitter_source = jitter_source
         self._failures: deque[float] = deque()
         self._waits = 0
-        self._cause: str | None = None
+        self._wait: NetworkWait | None = None
 
     @property
-    def network_wait(self) -> str | None:
-        """The latest cause while waiting for a network, else None."""
+    def network_wait(self) -> NetworkWait | None:
+        """The latest wait while waiting for a network, else None."""
 
-        return self._cause if self._waits else None
+        return self._wait if self._waits else None
 
     @property
     def failures(self) -> int:
@@ -80,12 +105,12 @@ class RelaunchLedger:
         count = len(self._failures)
         return count, None if self.exhausted else self._policy.delay(count, self._jitter_source())
 
-    def wait(self, cause: str) -> tuple[bool, float]:
-        """Note one more try without a network; return whether its cause is new, and the delay."""
+    def wait(self, wait: NetworkWait) -> tuple[bool, float]:
+        """Note one more try without a network; return whether it says something new, and the delay."""
 
-        news = cause != self.network_wait
+        news = wait != self.network_wait
         self._waits += 1
-        self._cause = cause
+        self._wait = wait
         return news, capped_exponential(
             NETWORK_WAIT_FIRST_SECONDS, NETWORK_WAIT_LONGEST_SECONDS, self._waits - 1
         )
