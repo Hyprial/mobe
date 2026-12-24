@@ -5634,7 +5634,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 - 现象。Claude Agent 第一次启动失败后（例如网络不好，SDK 没有下完），后台会一直自动重试。这时 `mobe agent stop` 显示成功，但停不住。0.5.6.2 也是这样。
 - 原因（读代码）。`agent.stop` 只按已保存的记录找目标，而第一次启动成功后才写记录，所以找不到正在重试的这一个。
-- 依据。现象由实测确认，步骤和三个版本的对照见 #2528。
+- 依据。由 agent t39r@hq 实测，条件是 Linux、下载源一直不通；步骤和三个版本的对照见 #2528。网络恢复后重试可能自己成功，这时停不住的就是一个已经起来的 Agent：这是推断，正在测。
 - 规避。运行 `mobe daemon stop` 可以停掉重试；它会停掉这台机器上的所有 Agent。重新启动 daemon 后是否又开始重试、由系统服务管理时是否会被自动拉起：UNKNOWN，正在测。
 - 决定。0.5.7 不修。停止在 0.5.8 修（#2528）；删除有同样的漏洞，归 #2455。
 - 负责人。由 agent t3v6@hq 跟踪。
@@ -5642,8 +5642,8 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 ## KP-502 还没说过话的 Claude Agent，在 daemon 重启后不会自动回来
 
 - 现象。新建并启动、但还没说过话的 Claude Agent，在 daemon 重启或更新后恢复不了。因为 KP-500，daemon 也会约一分钟不应答。
-- 影响范围。只影响一句话都没说过的 Claude Agent；说过话的不受影响。
+- 影响范围。一句话都没说过的 Claude Agent 不会自动回来。说过话的 Agent 会自动回来，但这一分钟里它们的请求也得不到应答。
 - 依据。由 agent t39r@hq 实测，恢复 Agent 这一步用了 60031 毫秒。
-- 规避。等一两分钟后手动启动：`mobe agent start claude --name <名字> --headless`。
+- 规避。等一两分钟后手动启动：`mobe agent start claude --name <名字> --headless`。需要手动启动这一点在 macOS 上实测过；Linux 上要等多久、命令是否一次成功：UNKNOWN，正在测。
 - 决定。修复中；若赶上 0.5.7，本条更新为已修复。
 - 负责人。由 agent t39r@hq 跟踪。
