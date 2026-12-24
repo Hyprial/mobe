@@ -10,8 +10,8 @@ Decisions:
   other account never receive it. The home that holds it is a temporary directory.
 * Videos are kept only when no protected string appeared on a page. With a recipient certificate they are encrypted to
   it before they reach the artifact directory. Plain videos need ``--plain-video`` and are refused on a hosted runner.
-* Whether a first private message shows in the recent list by itself, and whether the removed member is told so, are
-  recorded and do not decide the verdict.
+* Whether a first private message shows in the recent list by itself is recorded and does not decide the verdict.
+* The run passes only when the removed member's page says so and that member's daemon gives ``reason: removed``.
 * A failure's traceback goes to standard error only with ``--plain-video``, so a hosted log never holds it.
 * ``MOBE_E2E_SIGNIN_STAND_IN=1`` says that the sign-in service is a stand-in. The report and the opening card of each
   video repeat it, together with the tested commit.
@@ -116,7 +116,7 @@ def parse_report(text: str, *, segment: str, exit_code: int, answers: bool = Tru
         require(data["step"] == "complete" and not data["leak"])
         require(all(row["status"] == ("PASS" if answers or item not in QUESTIONS else "NOT_RUN")
                     for item, row in data["items"].items()))
-        require((data["addRequests"], data["removeRequests"]) == (1, 1))
+        require((data["addRequests"], data["removeRequests"]) == (1, 1) and data["removedNotice"] is True)
     return SegmentVerdict(segment, status), data
 
 
@@ -148,17 +148,16 @@ def members(daemon: Any, account: str, group: str) -> set[str]:
 
 
 def closed_to(daemon: Any, account: str, group: str) -> str:
-    """How this device refuses its own account the group, or an empty string while it still answers.
+    """The reason this device gives its own account for refusing the group, or an empty string without one.
 
-    A device that only held a copy answers CONVERSATION_NOT_FOUND once the copy is gone, which is no proof of a
-    removal, so the report keeps the code instead of calling it one.
+    A device that only lost its copy answers CONVERSATION_NOT_FOUND, which is no proof of a removal and never counts.
     """
     try:
-        return "" if "user:" + account in members(daemon, account, group) else "NOT_LISTED"
+        members(daemon, account, group)
     except RequestPortError as error:
-        if error.code in (ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUND):
-            return str(error.code)
-        return ""
+        if error.code == ipc_errors.CONVERSATION_NOT_MEMBER and isinstance(error.data, dict):
+            return str(error.data.get("reason") or "")
+    return ""
 
 
 def keep_recording(videos: Path, certificate: bytes, root: Path, output: Path) -> dict[str, Any]:

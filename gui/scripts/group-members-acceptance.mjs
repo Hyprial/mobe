@@ -15,8 +15,8 @@
  * - Each video opens with a card that names the tested commit and says what is real and what stands in.
  * - Two videos cover the whole session, one per account. Sign-in and joining happen before the pages open.
  * - Without `answers` no Agent runs, so the two question items stay NOT_RUN and the rest decides the verdict.
- * - `removedNotice` records whether B's open page says that B was removed. It does not decide the verdict while the
- *   daemon may not give the reason.
+ * - `removedNotice` records whether B's open page says that B was removed. REMOVE passes only with the notice, without a
+ *   message box and with the contacts one click away.
  * - A failure leaves its error next to the plain videos, never in the report.
  * - No write is retried. Counts of add and remove requests prove that choosing and cancelling submit nothing.
  */
@@ -407,15 +407,16 @@ async function exercise(a, b, input, facts) {
     await a.click(button(dialog, '确认移除'));
     await rosterIs(await openPanel(a, 2), two);
     quiet(1, 1);
-  });
-  await b.page.bringToFront();
-  facts.removedNotice = await chatOf(b.page).getByText('你已被移出该群，无法继续在群内发言', { exact: true })
-    .waitFor({ timeout: 60000 }).then(() => true, () => false);
-  if (facts.removedNotice) {
+    await b.page.bringToFront();
+    const notice = chatOf(b.page).getByText('你已被移出该群，无法继续在群内发言', { exact: true });
+    facts.removedNotice = await notice.waitFor({ timeout: 60000 }).then(() => true, () => false);
+    requireFact(facts.removedNotice);
     requireFact(await chatOf(b.page).getByRole('textbox', { name: '发消息', exact: true }).count() === 0);
+    await b.pause();
     await b.click(button(chatOf(b.page), '组织通讯录'));
     await b.page.locator('[data-contacts-group]').first().waitFor();
-  }
+    await b.pause();
+  });
 }
 
 export async function run(text, launch) {

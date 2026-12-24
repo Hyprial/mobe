@@ -28,7 +28,7 @@ def scene(monkeypatch):
 def full_report(scene, **changes):
     row = {"status": "PASS", "startA": 1.5, "endA": 2, "startB": 1, "endB": 2}
     return {"status": "PASS", "step": "complete", "leak": False, "video": False, "addRequests": 1,
-            "removeRequests": 1, "firstMessageListed": False, "removedNotice": None, "items": {item: dict(row) for item in scene.ITEMS}, **changes}
+            "removeRequests": 1, "firstMessageListed": False, "removedNotice": True, "items": {item: dict(row) for item in scene.ITEMS}, **changes}
 
 
 def test_key_leaves_the_environment_and_may_be_absent(scene, monkeypatch):
@@ -145,3 +145,22 @@ def test_recording_leaves_only_encrypted_bytes(scene, monkeypatch, tmp_path):
     opened = subprocess.run(["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(output),
                              "-inkey", str(key), "-recip", str(certificate)], check=True, capture_output=True).stdout
     assert scene.hashlib.sha256(opened).hexdigest() == facts["sha256"] and len(opened) == facts["bytes"]
+
+
+def test_only_the_removed_reason_counts_as_a_removal(scene, monkeypatch):
+    def refuse(code, data):
+        def request(*_args):
+            raise scene.RequestPortError(code, "refused", data)
+        monkeypatch.setattr(scene, "daemon_request", request)
+        return scene.closed_to(None, "bob", "g.example00")
+
+    group = {"conversationId": "g.example00"}
+    assert refuse("CONVERSATION_NOT_MEMBER", {**group, "reason": "removed"}) == "removed"
+    assert refuse("CONVERSATION_NOT_MEMBER", group) == ""
+    assert refuse("CONVERSATION_NOT_FOUND", group) == ""
+
+
+@pytest.mark.parametrize("notice", [None, False])
+def test_a_run_without_the_removal_notice_never_passes(scene, notice):
+    with pytest.raises(AssertionError):
+        scene.parse_report(json.dumps(full_report(scene, removedNotice=notice)), segment="group-members", exit_code=0)
