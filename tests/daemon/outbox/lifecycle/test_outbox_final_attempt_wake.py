@@ -6,6 +6,7 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ from mobe.core.app.application import DaemonApplication, _BoundedRecipientWakes
 from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS, DeliveryCustodyCoordinator, DeliveryCustodyFacade
 from mobe.core.domain.messaging.inbox.actor.custody import DeliveryCustody
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
+from mobe.core.domain.messaging.inbox.links.io import CorrelatedInboxEventRouter
+from mobe.core.domain.messaging.inbox.links.wake import RecipientWakeCoordinator
 from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.contracts.ports import WakeOutboxRecipientCommand
 from mobe.core.domain.messaging.inbox.service import InboxService
@@ -320,6 +323,41 @@ def test_online_callback_wake_is_applied_and_delivered_by_next_pump(
         assert transport.delivered == ["deferred-wake"]
         assert facade.outbox_count() == 0
     finally:
+        directory.close()
+        facade.close()
+
+
+@pytest.mark.parametrize(("online", "woken"), [("d.0ee3ea46a2da4e098499b05daabc553b", True), (OTHER_RECIPIENT, False)])
+def test_device_online_wakes_rows_pinned_to_a_device(tmp_path: Path, online: str, woken: bool) -> None:
+    """Presence names a device by id, a pinned row by public key: the row must not sit out its backoff."""
+    events = CorrelatedInboxEventRouter()
+    database = tmp_path / "pinned-wake.sqlite3"
+    coordinator = DeliveryCustodyCoordinator(database, MemoryDeliveryTransport(), events, actor_host=new_actor_host())
+    facade = DeliveryCustodyFacade(coordinator, database)
+    presence = _PresenceSession()
+    directory = LivelinessDirectory(presence, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
+    wakes = RecipientWakeCoordinator(
+        coordinator, events, facade, directory.presence_projection, actor_host=new_actor_host(), clock_ms=lambda: 250
+    )
+    stop = directory.bind_actor_online(wakes.submit)
+    try:
+        facade.submit(replace(_message("pinned"), reply_device="a" * 64), now_ms=0, defer_direct=True)
+        facade.submit(_message("unpinned"), now_ms=0, defer_direct=True)
+        facade.retry_due(now_ms=0)
+        waiting = {name: facade.outbox_item(name).next_attempt_ms for name in ("pinned", "unpinned")}
+        assert min(waiting.values()) > 250
+
+        presence.actor_event(online)
+        deadline = time.monotonic() + EVENT_WAIT_SECONDS
+        while wakes.pending_count and time.monotonic() < deadline:
+            time.sleep(0.001)
+
+        assert wakes.pending_count == 0
+        assert facade.outbox_item("pinned").next_attempt_ms == (250 if woken else waiting["pinned"])
+        assert facade.outbox_item("unpinned").next_attempt_ms == waiting["unpinned"]
+    finally:
+        stop()
+        wakes.close()
         directory.close()
         facade.close()
 
