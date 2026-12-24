@@ -20,6 +20,9 @@
  *   and the create page, have nothing to open.
  * - A member the page shows as running (ready or online) whose terminal reports `blocked` says what it waits for,
  *   from the reported kind only; a kind that is missing or unknown says that the reason was not reported.
+ * - agy stops once per new member at its own setup and sign-in, which only the user may answer. The report calls that a
+ *   question or a sign-in like any later one, so the member card adds what to do on a first start and does not claim
+ *   that this is one.
  */
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
@@ -346,6 +349,15 @@ function snapshotMember(snapshot: CellSnapshot | null, ref: string) {
 
 const WAITING_TEXT = { permission: '等你确认权限', question: '等你回答问题', auth: '等你登录' } as const;
 
+const AGY_FIRST_START = '。如果是第一次启动，请打开终端，完成 agy 的首次设置和登录';
+
+function cardWaitingOf(snapshot: CellSnapshot | null, ref: string, runtime: HarnessRuntime | undefined): string | undefined {
+  const waiting = waitingOf(snapshot, ref, runtime);
+  const member = snapshotMember(snapshot, ref);
+  const setup = member?.kind === 'agy' && ['question', 'auth'].includes(member.terminal?.statusKind ?? '');
+  return waiting && setup ? waiting + AGY_FIRST_START : waiting;
+}
+
 function waitingOf(snapshot: CellSnapshot | null, ref: string, runtime: HarnessRuntime | undefined): string | undefined {
   const terminal = snapshotMember(snapshot, ref)?.terminal;
   if ((runtime !== 'ready' && runtime !== 'online') || terminal?.status !== 'blocked') return undefined;
@@ -432,7 +444,7 @@ function connectionEditor(source: AgentEditSource, index: number): AgentEditEdit
   };
 }
 
-const HARNESSES_WITH_SCREEN: readonly string[] = ['claude', 'codex', 'pi'];
+const HARNESSES_WITH_SCREEN: readonly string[] = ['claude', 'codex', 'pi', 'agy'];
 
 function attachCommand(source: AgentEditSource, ref: string, kind: string | null): string | null {
   const agent = directoryAgent(source);
@@ -459,7 +471,7 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
     harness: kind,
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
     attachCommand: attachCommand(source, member.ref, kind),
-    waiting: waitingOf(source.snapshot, member.ref, row?.runtime),
+    waiting: cardWaitingOf(source.snapshot, member.ref, row?.runtime),
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),

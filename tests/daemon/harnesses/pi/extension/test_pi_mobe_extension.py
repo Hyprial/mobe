@@ -27,6 +27,8 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.adapters.harness.pi import PI_HARNESS_ATTACH_EXTENSION
+from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import link_directory
 from tests.daemon.harnesses.pi.extension._pi_test_support import RecordingDaemon, node_environment, sdk_root
 
@@ -101,6 +103,8 @@ def _respond(frame: dict[str, object]) -> dict[str, object]:
         }
     elif method == "progress.list":
         result = {"ok": True, "events": []}
+    elif method in {"workflow.complete", "workflow.fail"}:
+        result = {"ok": True}
     elif method in {"message.ack", "message.reply"}:
         result = {"ok": True, "messageId": params.get("messageId")}
     elif method == "message.read_body":
@@ -133,7 +137,7 @@ factory(pi, process.env.TEST_PI_ATTACHED ? { result() {}, rejection() {} } : und
 const [toolName, argsJson] = process.argv.slice(2);
 const tool = tools[toolName];
 if (!tool) {
-  process.stdout.write(JSON.stringify({ missing: toolName, have: Object.keys(tools) }) + "\\n");
+  process.stdout.write(JSON.stringify({ missing: toolName, have: Object.keys(tools), described: tools }) + "\\n");
   process.exit(0);
 }
 const result = await tool.execute("call-1", JSON.parse(argsJson));
@@ -193,17 +197,47 @@ def _result_text(result: dict[str, object]) -> str:
 def test_extension_registers_the_harness_toolset(rig) -> None:  # type: ignore[no-untyped-def]
     _, invoke = rig
     probe = invoke("__missing__", {})
-    assert set(probe["have"]) == {  # type: ignore[arg-type]
-        "harness_ack",
-        "harness_progress",
-        "harness_read",
-        "harness_read_body",
-        "harness_reply",
-        "harness_route",
-        "harness_send",
-        "harness_targets",
-        "harness_whoami",
-    }
+    assert set(probe["have"]) == {*MOBE_MESSAGE_TOOLS, "harness_route"}
+
+
+@pytest.mark.parametrize("tool", ["workflow_complete", "workflow_fail"])
+def test_workflow_tools_are_described_like_the_mcp_tools(rig, tool) -> None:
+    _, invoke = rig
+    pi_tool = invoke("__missing__", {})["described"][tool]
+    server = create_mcp_server(
+        StatelessDaemonProxy(None), actor="agent:a", session_ref="s", workflow_tools=True  # type: ignore[arg-type]
+    )
+    mcp_tool = server._tool_manager.get_tool(tool)
+    assert pi_tool["description"] == mcp_tool.description
+    assert set(pi_tool["parameters"]["properties"]) == set(mcp_tool.parameters["properties"])
+    assert set(pi_tool["parameters"]["required"]) == set(mcp_tool.parameters["required"])
+
+
+@pytest.mark.parametrize(("tool", "method", "extra"), [
+    ("workflow_complete", "workflow.complete", {}),
+    ("workflow_complete", "workflow.complete", {"outputText": "", "expansion": "nodes: []"}),
+    ("workflow_fail", "workflow.fail", {"outputText": "why"}),
+])
+def test_workflow_tools_settle_a_node_as_this_worker(rig, tool, method, extra) -> None:
+    daemon, invoke = rig
+    args = {"graphId": "wf-1", "nodeId": "plan", "requestId": "req-1", "reasonRef": "spec@abc", **extra}
+    result = invoke(tool, args, env={"MOBE_PI_TERMINAL": "1"})
+    assert "isError" not in result
+    (frame,) = daemon.frames
+    assert (frame["method"], frame["params"]) == (
+        method, {**args, "actor": "agent:allen:node-1:pi-worker", "sessionRef": "sess-pi-1"},
+    )
+    assert frame["id"]
+
+
+def test_an_expansion_over_the_byte_limit_stays_local(rig) -> None:
+    daemon, invoke = rig
+    result = invoke("workflow_complete", {
+        "graphId": "wf-1", "nodeId": "plan", "requestId": "req-1", "reasonRef": "r", "expansion": "x" * 65_535 + "字",
+    })
+    assert result["isError"] is True
+    assert _result_text(result) == "PAC_EXPANSION_INVALID: expansion exceeds 65536 UTF-8 bytes"
+    assert daemon.frames == []
 
 
 @pytest.mark.parametrize("env", [
@@ -214,8 +248,7 @@ def test_extension_registers_the_harness_toolset(rig) -> None:  # type: ignore[n
 def test_route_is_absent_outside_managed_headless_pi(rig, env):
     daemon, invoke = rig
     probe = invoke("__missing__", {}, env=env)
-    assert "harness_reply" in probe["have"]
-    assert "harness_route" not in probe["have"]
+    assert set(probe["have"]) == set(MOBE_MESSAGE_TOOLS)
     assert not daemon.frames
 
 

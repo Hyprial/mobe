@@ -179,6 +179,15 @@ class RawPipeStream:
             raise OSError("fake hc pipe flush did not end after disconnecting")
         handle.Close()
 
+    def abort(self) -> None:
+        """End the pipe at once, unread data included, as when its process ends."""
+        with self._lock:
+            handle, self._handle = self._handle, None
+        if handle is not None:
+            with suppress(pywintypes.error):
+                win32pipe.DisconnectNamedPipe(handle)
+            handle.Close()
+
 
 class RawPipeListener:
     def __init__(self, name: str) -> None:

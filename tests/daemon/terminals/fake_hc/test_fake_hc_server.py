@@ -95,7 +95,7 @@ def test_subscribe_response_precedes_concurrent_broadcast(tmp_path: Path) -> Non
 
 
 def test_fake_server_rejects_terminal_keys_as_a_string(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"])
@@ -107,6 +107,24 @@ def test_fake_server_rejects_terminal_keys_as_a_string(tmp_path: Path) -> None:
 
         assert error.value.kind == "invalid_params"
         assert server.frames[-1]["params"]["keys"] == "enter"
+
+
+def test_a_stopping_core_does_not_wait_for_a_subscriber_that_never_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform == "win32":
+        from tests.daemon.terminals.fake_hc import raw_pipe
+
+        monkeypatch.setattr(raw_pipe, "_FLUSH_SECONDS", 30.0)
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
+    with FakeHcServer(endpoint):
+        client = HcClient(endpoint, timeout=10.0)
+        client.terminal_run(["pi"])
+        subscription = HcEventSubscription(HcClient(endpoint))
+        try:
+            assert client.server_stop()["stopped"] is True
+        finally:
+            subscription.close()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires a Windows named pipe")
