@@ -74,10 +74,36 @@ def record_refused_start(app, row, error: Exception) -> None:
                  errorType=type(failure).__name__)
 
 
+def _secret_refusal(app, row) -> DaemonRequestError | None:
+    """The refusal a start by hand would give a terminal row whose Agent has keys, else None."""
+
+    from mobe.core.app.application.actors.agent_start.preflight import requires_secret
+    from mobe.core.app.application.model_binding.admission import status
+    from mobe.core.runtime.agent.interface import LogicalConfiguration
+
+    agent = app.agents.get(row.name)
+    if agent is None:
+        return None
+    try:
+        member = row.member or row.name
+        binding = status(app, agent, member if member != row.name else agent.uri).binding
+        logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
+        if not requires_secret(app, agent, row.harness, logical=logical):
+            return None
+    except Exception as error:  # noqa: BLE001 - unreadable settings are left to the launcher
+        app._log("warn", "daemon", "harness.restore.secrets_unread", actor=row.name,
+                 errorType=type(error).__name__)
+        return None
+    return DaemonRequestError(
+        ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
+        "Interactive launches require native authentication without injected credentials.",
+    )
+
+
 def restorable(app, row) -> bool:
     text = missing_program(row.harness, row.command)
     refusal = (DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text) if text is not None
-               else app._terminal_secret_refusal(row))
+               else _secret_refusal(app, row))
     if refusal is None:
         return True
     app._log("warn", "daemon", "harness.restore.start_refused", actor=row.name, harness=row.harness,

@@ -284,30 +284,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self._lifecycle_manager = manager
         self._agent_session_domains.cells.attach_coordinator(manager)
 
-    def _terminal_secret_refusal(self, row):
-        """The refusal a start by hand would give a terminal row whose Agent has keys, else None."""
-        from mobe.core.app.application.model_binding.admission import status
-        from mobe.core.runtime.agent.interface import LogicalConfiguration
-        from .agent_start.preflight import requires_secret
-
-        agent = None if row.headless else self.agents.get(row.name)
-        if agent is None:
-            return None
-        try:
-            member = row.member or row.name
-            binding = status(self, agent, member if member != row.name else agent.uri).binding
-            logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
-            if not requires_secret(self, agent, row.harness, logical=logical):
-                return None
-        except Exception as error:  # noqa: BLE001 - unreadable settings are left to the launcher
-            self._log("warn", "daemon", "harness.restore.secrets_unread", actor=row.name,
-                      errorType=type(error).__name__)
-            return None
-        return DaemonRequestError(
-            ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            "Interactive launches require native authentication without injected credentials.",
-        )
-
     def _lifecycle_spec(self, spec: HarnessLaunchSpec) -> LifecycleSpec:
         if spec.harness not in DECLARED_HARNESSES:
             raise DaemonRequestError(
