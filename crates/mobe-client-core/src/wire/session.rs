@@ -271,7 +271,12 @@ impl<T: TunnelTransport> MobileSession<T> {
                 .cloned()
                 .filter(|m| !m.mutates && m.is_unary() && m.callable)
                 .ok_or_else(|| ClientError::MethodNotFound(method.into()))?;
-            (desc, descriptor.capabilities().contains(CAPABILITY_METHOD_METADATA))
+            (
+                desc,
+                descriptor
+                    .capabilities()
+                    .contains(CAPABILITY_METHOD_METADATA),
+            )
         };
         let request_ms = request_timeout_ms(&desc, self.timeouts.request_ms);
         let req = build_read_request_with_metadata(
@@ -309,7 +314,14 @@ impl<T: TunnelTransport> MobileSession<T> {
         operation_key: &str,
         now_ms: i64,
     ) -> Result<WriteOutcome, ClientError> {
-        self.call_write_inner(ledger, method, resource, params, Some(operation_key), now_ms)
+        self.call_write_inner(
+            ledger,
+            method,
+            resource,
+            params,
+            Some(operation_key),
+            now_ms,
+        )
     }
 
     /// Prepare the operation key from the catalog active after any reconnect.

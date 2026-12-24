@@ -544,14 +544,15 @@ fn idle_reconnect_prepares_business_params_from_the_new_catalog() {
     for old_declared in [true, false] {
         let transport = FakeTransport::new();
         let old_methods = vec![write_with_business_declaration(old_declared)];
-        let (first, first_transcript) = FakeStream::from_responders(vec![Box::new(move |request| {
-            json_frame(hello_ok_json(
-                request["requestId"].as_str().unwrap(),
-                "u:owner-a",
-                1,
-                old_methods.clone(),
-            ))
-        })]);
+        let (first, first_transcript) =
+            FakeStream::from_responders(vec![Box::new(move |request| {
+                json_frame(hello_ok_json(
+                    request["requestId"].as_str().unwrap(),
+                    "u:owner-a",
+                    1,
+                    old_methods.clone(),
+                ))
+            })]);
         transport.push(first);
         let new_methods = vec![write_with_business_declaration(!old_declared)];
         let (second, second_transcript) = FakeStream::from_responders(vec![

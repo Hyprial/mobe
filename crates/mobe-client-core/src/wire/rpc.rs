@@ -57,7 +57,9 @@ pub(crate) fn build_read_request_with_metadata(
     metadata_negotiated: bool,
 ) -> Result<RpcRequest, ClientError> {
     if method.mutates || !method.is_unary() {
-        return Err(ClientError::InvalidRequest("expected unary read method".into()));
+        return Err(ClientError::InvalidRequest(
+            "expected unary read method".into(),
+        ));
     }
     validate_req(&request_id, &params, !metadata_negotiated)?;
     Ok(RpcRequest {

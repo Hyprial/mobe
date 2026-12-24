@@ -253,7 +253,10 @@ fn valid_preview_declaration(method: &MethodDescriptor) -> bool {
         .and_then(Value::as_array)
         .is_some_and(|binds| {
             binds.iter().all(|value| value.as_str().is_some())
-                && binds.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>()
+                && binds
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<BTreeSet<_>>()
                     == BTreeSet::from(["caller", "method", "paramsDigest", "expiry"])
         });
     preview.get("operationField").and_then(Value::as_str) == Some("operationId")
@@ -300,9 +303,12 @@ fn valid_execute_declaration(
         && params.get("additionalProperties").and_then(Value::as_bool) == Some(false)
         && properties.len() == 1
         && operation_valid
-        && params.get("required").and_then(Value::as_array).is_some_and(
-            |required| required.len() == 1 && required[0].as_str() == Some("operationId"),
-        )
+        && params
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|required| {
+                required.len() == 1 && required[0].as_str() == Some("operationId")
+            })
 }
 
 impl ValidatedDescriptor {
