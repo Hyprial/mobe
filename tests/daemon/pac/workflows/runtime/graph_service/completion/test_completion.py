@@ -336,6 +336,31 @@ def test_back_edge_does_not_start_another_round_by_itself(service):
     assert svc.status(run_id=graph)["state"] == "running"
 
 
+def test_a_returned_step_is_redone_reviewed_again_and_the_workflow_completes(service):
+    svc, sender, clock = service
+    graph, _old = _sent_back(service)
+    complete(svc, graph, "build")
+    assert {name: _node(svc, graph, name)["state"] for name in ("review", "reject", "accept")} == {
+        "review": "stale", "reject": "stale", "accept": "pending"}
+
+    store = PacGraphStore(svc.database)
+    try:
+        reactor = PacReactor(store, clock=svc.clock)
+        with pytest.raises(PacError) as refused:
+            reactor.reset_flag(graph, "review", actor=AGENT)
+        assert refused.value.code == "PAC_FLAG_NOT_OWNER"
+        before = set(sender.messages)
+        reactor.reset_flag(graph, "review", actor=USER)
+    finally:
+        store.close()
+    svc._tick()
+    [again] = [m for key, m in sender.messages.items() if key not in before]
+    assert again["recipient"] == USER and again["text"].startswith("review")
+    complete(svc, graph, "review")
+    complete(svc, graph, "accept")
+    assert svc.status(run_id=graph)["state"] == "completed"
+
+
 def test_a_step_returned_after_its_deadline_fails_and_says_so(service):
     svc, sender, _clock = service
     graph, _old = _sent_back(service, policy="hold", late=2 * 3_600_000)

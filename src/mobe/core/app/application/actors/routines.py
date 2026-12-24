@@ -325,6 +325,7 @@ class _RoutinesMixin:
                     errorType=type(error).__name__,
                     detail=str(error),
                 )
+                self._report_routine_fault(routine, error)
                 continue
             if coordinator is not None:
                 self._log(
@@ -334,6 +335,17 @@ class _RoutinesMixin:
                     routine=routine["name"],
                     **coordinator,
                 )
+
+    def _report_routine_fault(self, routine: dict[str, object], error: Exception) -> None:
+        """Send the reason to the routine's escalation recipient, not only to the log."""
+        name = str(routine.get("name"))
+        code = getattr(error, "code", None) or type(error).__name__
+        try:
+            accepted = self._routine_service.report_fault(name=name, code=str(code), detail=str(error))
+        except Exception as failure:  # noqa: BLE001 - a lost report must not stop the siblings
+            accepted, error = False, failure
+        if not accepted:
+            self._log("warn", "daemon", "routine.fault_report.unsent", routine=name, detail=str(error))
 
     def _ensure_added_routine_coordinator(self, routine: dict[str, object]) -> dict[str, object] | None:
         """Routine coordinator effect callback: ensure the produced actor for an added routine."""
