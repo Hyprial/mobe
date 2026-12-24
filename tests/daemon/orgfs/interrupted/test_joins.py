@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,6 +12,8 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncStopped, pull
 from tests.support.org_keys.service import make_org_network_service
 
 from .support import LIVELINESS, SYNC, wait_until
@@ -57,6 +60,31 @@ def test_a_join_that_stays_cut_can_be_repeated_and_leaves_nothing(
     assert node.runtime.join(space).space_id == space
 
 
+def test_a_join_that_is_cut_while_the_node_closes_says_so(
+    holder: Any, asker: Any, monkeypatch: pytest.MonkeyPatch, no_time_to_ask_again: None,
+) -> None:
+    """No time is left for a pause, and the stop is still the reason."""
+
+    space = holder.space("task", "user:bob")
+    node = asker("node-b")
+    ended: list[type[BaseException]] = []
+    sync_from = pull.SyncPullMixin.sync_from
+
+    def recorded(sync: Any, *args: Any, **options: Any) -> int:
+        try:
+            return sync_from(sync, *args, **options)
+        except Exception as error:
+            ended.append(type(error))
+            raise
+
+    monkeypatch.setattr(pull.SyncPullMixin, "sync_from", recorded)
+    stop = node.runtime._closed_event.set  # noqa: SLF001 - what the close of the node does first
+    error = node.cut(SYNC, lambda: node.runtime.join(space), before=stop)
+    assert ended == [SyncStopped]
+    assert _shape(error) == ("unavailable", None)
+    assert error.message == LIFECYCLE_CLOSING
+
+
 def test_a_cut_search_for_holders_is_not_the_answer_that_there_is_none(holder: Any, asker: Any) -> None:
     space = holder.space("task", "user:bob")
     node = asker()
@@ -92,6 +120,22 @@ def test_a_search_that_uses_its_whole_time_finds_no_holder(
         given_up.set()
     assert len(asked) == 1
     assert _shape(refused.value) == ("no-holder-online", None)
+
+
+@pytest.mark.parametrize(("used", "cut"), [(0.5, True), (0.95, False)])
+def test_a_search_that_ends_just_before_its_limit_used_its_time(
+    monkeypatch: pytest.MonkeyPatch, used: float, cut: bool,
+) -> None:
+    """A timer may fire a little early; the times are those of a clock the test sets."""
+
+    monkeypatch.setattr(holders, "CANDIDATE_QUERY_SECONDS", 1.0)
+    monkeypatch.setattr(holders, "time", SimpleNamespace(monotonic=iter((0.0, used)).__next__))
+
+    def silent(_key: str, *, timeout: float) -> list[Any]:
+        raise TimeoutError
+
+    session: Any = SimpleNamespace(get_liveliness=silent)
+    assert holders.transport_holder_candidates(session, "node-a", lambda _node: True) == ((), cut)
 
 
 def test_a_cut_search_does_not_matter_when_a_holder_is_known(holder: Any, asker: Any) -> None:

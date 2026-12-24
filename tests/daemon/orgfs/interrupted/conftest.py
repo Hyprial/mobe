@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +31,15 @@ def no_time_to_ask_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """The first pause is longer than any time a caller has, so one cut uses it up."""
 
     monkeypatch.setattr(pull, "INTERRUPTED_PAUSE_SECONDS", 3600.0, raising=False)
+
+
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The pauses before a repeated query, which take no time here."""
+
+    taken: list[float] = []
+    monkeypatch.setattr(pull, "time", SimpleNamespace(monotonic=time.monotonic, sleep=taken.append))
+    return taken
 
 
 @pytest.fixture

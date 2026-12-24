@@ -1,6 +1,6 @@
 """Two nodes whose queries a real reconfigure of the asking node cuts (#2144).
 
-Nothing here raises ``TimeoutError`` itself.  A held query stays inside the
+This rig never raises ``TimeoutError`` itself.  A held query stays inside the
 native session until the transport authority drains or replaces it, and then
 returns the real answer, which the authority throws away.
 """
@@ -121,12 +121,18 @@ class Asker(Serving):
     def replace_session(self) -> None:
         self.node.transport.reconfigure_connect(ENDPOINTS)
 
-    def cut(self, part: str, call: Callable[[], Any], *, skip: int = 0) -> Any:
-        """The result or error of ``call`` while a reconfigure cuts its query for ``part``."""
+    def cut(
+        self, part: str, call: Callable[[], Any], *, skip: int = 0, before: Callable[[], object] = lambda: None,
+    ) -> Any:
+        """The result or error of ``call`` while a reconfigure cuts its query for ``part``.
+
+        ``before`` runs while the query is held and the reconfigure has not begun.
+        """
 
         self.wire.hold(part, skip)
         with background(call) as results:
             assert self.wire.entered.acquire(timeout=WAIT), "the query was not asked"
+            before()
             self.replace_session()
         return results[0]
 
