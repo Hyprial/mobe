@@ -258,7 +258,7 @@ class StateContent:
         )
         sync = self._mesh(space_id)
         last_error: Exception | None = None
-        interrupted = False
+        interrupted: SyncInterrupted | None = None
         if sync is not None:
             for holder in candidates:
                 if not self._supplier_online(holder):
@@ -275,7 +275,8 @@ class StateContent:
                 except SyncError as exc:
                     last_error = exc
                 except SyncInterrupted as exc:
-                    last_error, interrupted = exc, True
+                    interrupted = exc
+        last_error = interrupted or last_error
         self._log(
             "warn",
             "orgfs.content.blob-fetch-failed",

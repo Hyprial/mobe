@@ -215,7 +215,11 @@ class SyncBlobMixin:
             for waiter in waiters:
                 waiter.set()
 
-    def _fetch_blob(self, digest: str, size: int | None, *, timeout: float, exact: bool = True) -> bytes:
+    def _fetch_blob(
+        self, digest: str, size: int | None, *, timeout: float, exact: bool = True, deadline: float | None = None,
+    ) -> bytes:
+        """Fetch a blob; every chunk has ``timeout``, but a cut query is not repeated after ``deadline``."""
+
         chunks: list[bytes] = []
         offset = 0
         total = size if exact else None
@@ -223,7 +227,8 @@ class SyncBlobMixin:
         while total is None or offset < total:
             hint = size if total is None else total
             length = min(ORGFS_BLOB_CHUNK_BYTES, hint - offset) if type(hint) is int and hint > offset else None
-            for seconds in self._attempts(timeout, time.monotonic() + timeout):
+            until = time.monotonic() + timeout
+            for seconds in self._attempts(timeout, until if deadline is None else min(until, deadline)):
                 with suppress(TimeoutError):
                     replies = self.session.query(
                         self._keys.orgfs_blob(digest),

@@ -232,21 +232,27 @@ class SyncPullMixin:
         """The time of each query, while a session replacement cuts them; then ``SyncInterrupted``.
 
         The caller leaves the loop with the first query that returns.  The next
-        attempt comes after a growing pause and not after ``until``.
+        attempt comes after a growing pause and not after ``until``.  A stop of
+        the owner is ``SyncStopped``, also when no time is left.
         """
 
         yield timeout
         pause = INTERRUPTED_PAUSE_SECONDS
-        while time.monotonic() + pause < until:
+        while not self._asking_ended() and time.monotonic() + pause < until:
             time.sleep(pause)
             pause = min(2 * pause, INTERRUPTED_PAUSE_LIMIT_SECONDS)
-            if self._asking_stopped is not None and self._asking_stopped():
-                raise SyncStopped(self.space_id)
             remaining = min(timeout, until - time.monotonic())
-            if self._closed or remaining <= 0:
+            if self._asking_ended() or remaining <= 0:
                 break
             yield remaining
         raise SyncInterrupted("this node replaced its transport session during the query")
+
+    def _asking_ended(self) -> bool:
+        """Whether this space is closed; ``SyncStopped`` when the owner of the pull stopped it."""
+
+        if self._asking_stopped is not None and self._asking_stopped():
+            raise SyncStopped(self.space_id)
+        return self._closed
 
     def _round(
         self, supplier: str, timeout: float, deadline: float | None
@@ -309,7 +315,7 @@ class SyncPullMixin:
             if reply.code == "no-holder-online":
                 raise SyncError("unknown-space", reply.message, reason=reply.code, **metrics)
             raise SyncError(reply.code, reply.message, reason=reply.code, **metrics)
-        accepted, dependency, incomplete, awaiting_authority, cut = self._apply_reply(reply, supplier)
+        accepted, dependency, incomplete, awaiting_authority, cut = self._apply_reply(reply, supplier, deadline)
         if awaiting_authority:
             metrics["authorityPending"] = len(awaiting_authority)
         with self._worker_lock:
@@ -327,10 +333,10 @@ class SyncPullMixin:
             if not cut:
                 retries = retries + 1 if dependency else 0
                 self._dependency_retries[supplier] = retries
-        if self._closed:
-            return accepted, False, metrics
         if cut:
             raise SyncInterrupted(f"{len(cut)} blobs of the page were not fetched")
+        if self._closed:
+            return accepted, False, metrics
         member_now = self._local_member()
         leftovers = member_now and (
             bool(reply.omitted or awaiting_authority) or incomplete or bool(self.host.pending_content(1))
@@ -344,7 +350,7 @@ class SyncPullMixin:
         return accepted, rerun, metrics
 
     def _apply_reply(
-        self, reply: SyncReply, supplier: str
+        self, reply: SyncReply, supplier: str, deadline: float | None
     ) -> tuple[int, bool, bool, set[str], set[str]]:
         order = {doc_id: index for index, doc_id in enumerate(ordered_ids(e.doc_id for e in reply.entries))}
         accepted = 0
@@ -364,7 +370,8 @@ class SyncPullMixin:
                     continue
                 try:
                     update = self._fetch_blob(
-                        str(entry.blob), int(entry.size or 0), timeout=SYNC_BLOB_FETCH_TIMEOUT_SECONDS
+                        str(entry.blob), int(entry.size or 0), timeout=SYNC_BLOB_FETCH_TIMEOUT_SECONDS,
+                        deadline=deadline,
                     )
                 except SyncInterrupted:
                     cut.add(entry.doc_id)

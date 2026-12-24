@@ -125,6 +125,7 @@ def transport_holder_candidates(
     The second value says that a session replacement cut the query, so that an
     empty result does not mean that no host is online.  A query that used its
     whole time was not cut: a silent peer ends in the same ``TimeoutError``.
+    The last tenth counts as the whole time, because a timer may fire early.
     """
 
     if session is None:
@@ -135,7 +136,7 @@ def transport_holder_candidates(
             f"{KeySpace().prefix}/liveliness/actor/*", timeout=CANDIDATE_QUERY_SECONDS
         )
     except TimeoutError:
-        return (), time.monotonic() - started < CANDIDATE_QUERY_SECONDS
+        return (), time.monotonic() - started < 0.9 * CANDIDATE_QUERY_SECONDS
     except Exception:
         return (), False
     prefix = f"{KeySpace().prefix}/liveliness/actor/"
