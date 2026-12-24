@@ -113,3 +113,5 @@ BUILD_ARGS=()
 [[ "${FEATURES}" == *conformance-handlers* ]] && BUILD_ARGS+=(--conformance)
 uv run --no-project --python 3.12 python src/mobe/cli/packaging/native_editable.py \
     build "${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}"
+PYTHONPATH=src uv run --no-project --python 3.12 python -c \
+    'from mobe._core import actors; assert actors.transport.TRANSPORT_ABI_VERSION == 1, actors.transport.TRANSPORT_ABI_VERSION'

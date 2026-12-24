@@ -1,6 +1,6 @@
 # Decision record (GUI session host, PR 2b):
-# - The launcher writes launch.url (the private handoff) and launch.ready (the
-#   publication marker); the host only ever removes them: at grant expiry, on
+# - The launcher writes launch.url or the page that opens the browser (the private
+#   handoff) and launch.ready (the publication marker); the host only ever removes them: at grant expiry, on
 #   grant consumption and at close. It writes no file.
 # - With a publication path the grant TTL starts only when launch.ready exists,
 #   so a slow launcher cannot lose the grant; the host looks for it on a fixed

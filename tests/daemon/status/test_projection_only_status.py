@@ -68,6 +68,9 @@ class _ChangingTransport:
     def session_health(self) -> dict[str, object]:
         return dict(self.status)
 
+    def transport_info(self) -> dict[str, object]:
+        return {}
+
 
 _WATCHDOG_SECONDS = 30.0
 _REFRESH_FIELDS = {"accepted", "queued", "operationId", "coalesced"}
@@ -85,6 +88,9 @@ class _BlackHoledTransport:
         self.entered.set()
         self.released_in_time = self.release.wait(_WATCHDOG_SECONDS)
         return {"state": "open"}
+
+    def transport_info(self) -> dict[str, object]:
+        return {}
 
 
 def test_stalled_presence_evidence_ages_from_online_to_stale_then_unknown(

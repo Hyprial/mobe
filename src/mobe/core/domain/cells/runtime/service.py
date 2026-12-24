@@ -288,17 +288,24 @@ class CellRuntime:
             self._agents.require(spec.binding.value)
         derived = spec.binding.derive(spec.kind, self._authority)
         cell_id = derived if derived is not None else mint_cell_id()
+        revision = 1
         with self._lock:
             existing = self._cells.get(cell_id)
             if existing is not None:
                 if existing.authority != self._authority:
                     raise CellError("not-authority", "cell is held by another authority")
                 if existing.retired:
-                    raise CellError("retired", f"{cell_id} is retired")
-                if spec.kind != "user":
+                    if (spec.kind != "agent" or self._agents is None
+                            or not self._agents.retirement.enabled):
+                        raise CellError("retired", f"{cell_id} is retired")
+                    self._agents.require(spec.binding.value)
+                    revision = existing.revision + 1
+                    existing = None
+                elif spec.kind != "user":
                     return existing
             assert spec.scope is not None
             cell = Cell(
+                revision=revision,
                 cell_id=cell_id,
                 kind=spec.kind,
                 authority=self._authority,
@@ -446,6 +453,7 @@ class CellRuntime:
                     writer_of = self._pass_writer_of()
                     if self._agents is not None:
                         self._agents.begin()
+                        self._agents.retirement.run(writer_of)
                     self._tend_documents()
                     with self._mirror.agent_batch(enabled=self._agents is not None):
                         self._flush(writer_of)
@@ -545,6 +553,8 @@ class CellRuntime:
             if cell is None or cell.authority != self._authority:
                 continue
             agents = self._agents if cell.kind == "agent" else None
+            if cell.kind == "agent" and cell.retired and agents is not None and agents.retirement.enabled:
+                continue
             if agents is not None and agents.held(cell) is not True:
                 continue
             try:
@@ -574,6 +584,10 @@ class CellRuntime:
         expect = self._cache.copies(cell.cell_id).get(space.space_id)
         for _attempt in range(WRITE_ATTEMPTS):
             try:
+                if cell.kind == "agent" and cell.retired and expect is None:
+                    if self._mirror.stat(space, cell.kind, cell.cell_id) is None:
+                        return True
+                    raise StorageError("stale-write")
                 node_id, version = self._mirror.write(space, cell, expect)
             except StorageError as error:
                 if error.code != "stale-write" and (error.code != "unknown-doc" or expect is None):
@@ -897,6 +911,7 @@ class CellRuntime:
                 if cell.authority == self._authority
                 and cell.scope.kind == "org"
                 and cell.scope.org is None
+                and not (cell.kind == "agent" and cell.retired and self._agents is None)
                 and cell.cell_id not in self._dirty
             ]
         if not candidates:

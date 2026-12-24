@@ -47,7 +47,7 @@ def synth_member(
 
 
 class StubKeyPort:
-    """In-memory TailnetDeviceKeyPort avoiding real home key files."""
+    """In-memory network identity avoiding real home key files."""
 
     def __init__(
         self,

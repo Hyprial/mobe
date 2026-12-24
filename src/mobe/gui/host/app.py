@@ -95,6 +95,16 @@ def _request_failure(scope: Scope, failure: HostFailure, headers: Mapping[str, s
     return failure_reply(state["request_id"], failure, headers)
 
 
+def _opens_the_page(scope: Scope, raw_path: str, headers: Headers) -> bool:
+    """A window going to the entry page, the one step a local launch page takes."""
+    return (
+        scope["method"] == "GET"
+        and raw_path == "/"
+        and headers.getlist("sec-fetch-mode") == ["navigate"]
+        and headers.getlist("sec-fetch-dest") == ["document"]
+    )
+
+
 class _Admission:
     """Gate each HTTP request or WebSocket upgrade without consuming its body."""
 
@@ -127,6 +137,8 @@ class _Admission:
             server = scope.get("server")
             origin = headers.getlist("origin")
             fetch_site = headers.getlist("sec-fetch-site")
+            if fetch_site == ["cross-site"] and not websocket and _opens_the_page(scope, raw_path, headers):
+                fetch_site = []
             require_same_origin(
                 host=single_header(headers, "host"),
                 origin=", ".join(origin) if origin else None,

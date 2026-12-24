@@ -365,7 +365,7 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
-  <application android:label="Mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
+  <application android:label="mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />

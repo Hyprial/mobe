@@ -11,6 +11,11 @@
 // Down drains Tailcat clients and the server concurrently under one deadline
 // so queued FINs can leave the in-process netstacks. Wait for Down to return
 // before calling Up again on the same Engine.
+//
+// keepRegion pins the server to the relay region peers already know (package
+// homeregion). It runs before Start, which overwrites the address file. Without a
+// previous region, Start selects as before. A failed fetch of the default list ends
+// Up here: Start would only fetch it a second time.
 package engine
 
 import (
@@ -35,6 +40,7 @@ import (
 	"tailscale.com/types/logger"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/homeregion"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
@@ -212,6 +218,26 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 	}
 }
 
+func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) error {
+	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
+	if len(previous) == 0 {
+		return nil
+	}
+	if dm == nil {
+		fetched, err := homeregion.Default.Fetch(ctx)
+		if err != nil {
+			return fmt.Errorf("fetch DERP map: %w", err)
+		}
+		dm = fetched
+	}
+	region, reason := homeregion.Default.Choose(ctx, dm, previous)
+	server.Region = region
+	if e.Logf != nil {
+		e.Logf("%s", reason)
+	}
+	return nil
+}
+
 // Up starts the Tailcat server from the key file, installs the admission
 // set, writes the Tailcat address to addressFile (0600), and, when an
 // inboundTarget is configured, listens on PeerPort and proxies to it.
@@ -252,6 +278,8 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		PresharedKey: material.PresharedKey,
 		Logf:         logger.Logf(e.network.Logf),
 	}
+	budget, stop := context.WithTimeout(ctx, homeregion.StartBudget)
+	defer stop()
 	if cfg.DERPMapURL != "" {
 		var cache tailcat.DERPMapCache
 		if cfg.DERPMapCacheDir != "" {
@@ -272,8 +300,13 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		server.RegionID = 0
 		server.DERPMapURL = cfg.DERPMapURL
 		server.DERPMapCache = cache
+		if err := e.keepRegion(budget, cfg, server, fetched); err != nil {
+			return "", "", err
+		}
 	} else if cfg.DERP != nil {
 		server.Region = regionFromOverride(cfg.DERP)
+	} else if err := e.keepRegion(budget, cfg, server, nil); err != nil {
+		return "", "", err
 	}
 	engineCtx, cancel := context.WithCancel(context.Background())
 

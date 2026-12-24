@@ -532,3 +532,65 @@ def test_earlier_daily_slot_supersedes_retry(tmp_path, private_home, actor_host)
         assert calls == ["schedule", "schedule"]
     finally:
         assert actor.stop(timeout=2)
+
+
+def test_actor_startup_prunes_staging_once_even_when_autoupgrade_disabled(
+    tmp_path, private_home, monkeypatch, actor_host
+):
+    (private_home / "settings.json").write_text(json.dumps({"autoUpgrade": False}))
+    tools = tmp_path / "tools"
+    prefix = tools / "mobe"
+    prefix.mkdir(parents=True)
+    leftover = tools / ".mobe-upgrade-startup01"
+    (leftover / "previous" / "Scripts").mkdir(parents=True)
+    (leftover / "previous" / "Scripts" / "python.exe").write_bytes(b"exe")
+    monkeypatch.setattr("sys.prefix", str(prefix))
+
+    prune_calls = []
+    real_prune = updates.staging.prune_current_installation_staging
+
+    def tracked_prune():
+        prune_calls.append(1)
+        real_prune()
+
+    monkeypatch.setattr(updates.staging, "prune_current_installation_staging", tracked_prune)
+    clock = [datetime(2026, 12, 22, 10, 0)]
+    actor, calendar = _start_update(
+        actor_host, private_home, tmp_path / "state", clock,
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0),
+    )
+    try:
+        actor.expect(lambda status: status["autoUpgradeEnabled"] is False)
+        assert not leftover.exists()
+        assert len(prune_calls) == 1
+
+        later = tools / ".mobe-upgrade-after-startup"
+        (later / "previous" / "Scripts").mkdir(parents=True)
+        (later / "previous" / "Scripts" / "python.exe").write_bytes(b"exe")
+        clock[0] = clock[0] + timedelta(seconds=31)
+        calendar.fire()
+        actor.expect(lambda status: status["autoUpgradeEnabled"] is False)
+        assert len(prune_calls) == 1
+        assert later.is_dir()
+    finally:
+        assert actor.stop(timeout=2)
+
+
+def test_actor_startup_survives_staging_prune_failure(
+    tmp_path, private_home, monkeypatch, actor_host
+):
+    monkeypatch.setattr(
+        updates.staging,
+        "prune_current_installation_staging",
+        lambda: (_ for _ in ()).throw(OSError("prune failed")),
+    )
+    clock = [datetime(2026, 12, 22, 10, 0)]
+    actor, _calendar = _start_update(
+        actor_host, private_home, tmp_path / "state", clock,
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0),
+    )
+    try:
+        actor.expect(lambda status: status["autoUpgradeEnabled"] is True)
+        assert actor.status()["running"] is True
+    finally:
+        assert actor.stop(timeout=2)

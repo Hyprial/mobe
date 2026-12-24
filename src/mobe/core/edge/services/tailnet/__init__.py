@@ -72,11 +72,13 @@ from .receipts import (
 )
 from .sidecar import (
     DeviceKeyReader,
+    DeviceKeys,
     daemon_forwarding_environment,
 )
 
 __all__ = [
     "DeviceKeyReader",
+    "DeviceKeys",
     "EXPIRED_REDEMPTION_TEXT",
     "LEFT_ORGS_RELPATH",
     "OfflineMembership",

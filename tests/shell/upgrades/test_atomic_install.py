@@ -47,6 +47,17 @@ def _wheel(directory: Path, version: str, mode: str = "ok") -> Path:
         if mode == "broken":
             body = "def main():\n    raise SystemExit(1)\n"
         archive.writestr("mobe/__init__.py", body)
+        for module in updates.staging._NATIVE_MODULES:
+            *packages, name = module.split(".")
+            for depth in range(1, len(packages) + 1):
+                init = "/".join([*packages[:depth], "__init__.py"])
+                if init not in archive.namelist():
+                    archive.writestr(init, "")
+            refused = mode == "refused-library" and module == updates.staging._NATIVE_MODULES[0]
+            archive.writestr(
+                "/".join([*packages, f"{name}.py"]),
+                "raise ImportError('different Team IDs')\n" if refused else "",
+            )
         archive.writestr(
             f"{info}/RECORD",
             "".join(f"{name},,\n" for name in archive.namelist())
@@ -118,6 +129,15 @@ def _public(tools: Path) -> Path:
     return tools.parent / "bin" / ("mobe.exe" if os.name == "nt" else "mobe")
 
 
+def _remaining_stages(tools: Path) -> list[Path]:
+    prefix = updates.staging._sibling_stage_prefix(tools)
+    return [
+        *tools.parent.glob(f"{prefix}*"),
+        *tools.glob("mobe-stage-*"),
+        *tools.glob(".mobe-upgrade-*"),
+    ]
+
+
 def _offer(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     body = path.read_bytes()
     wheel = updates.ChannelWheel(
@@ -150,7 +170,7 @@ def test_exact_version_skips_even_if_manifest_digest_changed(
     assert _version(_public(tools)) == "0.5.6.1"
 
 
-@pytest.mark.parametrize("mode", ["no-entry", "broken", "wrong-version", "receipt"])
+@pytest.mark.parametrize("mode", ["no-entry", "broken", "wrong-version", "refused-library", "receipt"])
 def test_failure_preserves_running_tool_and_receipt(
     mode: str, tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -169,6 +189,8 @@ def test_failure_preserves_running_tool_and_receipt(
         "UPGRADE_REPORT_FAILED",
         "UPGRADE_VERSION_MISMATCH",
     }
+    if mode == "refused-library":
+        assert "ImportError: different Team IDs" in str(caught.value)
     assert _public(tools).is_file()
     assert _version(_public(tools)) == "0.5.6.1"
     assert updates.receipt_path().read_bytes() == old
@@ -380,7 +402,7 @@ def test_noop_upgrade_prunes_abandoned_staging_and_keeps_an_active_stage(tools, 
     staging = updates.staging
     _offer(monkeypatch, _wheel(tmp_path, "0.5.6.1"))
     with monkeypatch.context() as patch:
-        patch.setattr(staging.shutil, "rmtree", lambda *_args, **_kwargs: None)
+        patch.setattr(staging, "_remove_stage", lambda *_args, **_kwargs: False)
         with staging.staging_directory(tools) as abandoned:
             (abandoned / "partial.whl").touch()
     unmarked = tools / ".mobe-upgrade-legacy"
@@ -398,7 +420,7 @@ def test_pruning_leaves_link_to_marked_stage_alone(tmp_path, monkeypatch):
     target_root = tmp_path / "other-root"
     target_root.mkdir()
     with monkeypatch.context() as patch:
-        patch.setattr(staging.shutil, "rmtree", lambda *_args, **_kwargs: None)
+        patch.setattr(staging, "_remove_stage", lambda *_args, **_kwargs: False)
         with staging.staging_directory(target_root) as abandoned:
             (abandoned / "wheel.whl").touch()
     link = tmp_path / ".mobe-upgrade-linked"
@@ -428,7 +450,8 @@ def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_
         return io.BytesIO(wheel.read_bytes()) if recovers and attempts == 2 else StalledResponse()
 
     def download_in_stage(target, directory):
-        assert directory.parent == tools and directory.name.startswith(".mobe-upgrade-")
+        assert directory.parent == tools.parent
+        assert directory.name.startswith(updates.staging._sibling_stage_prefix(tools))
         return download(target, directory, opener=opener)
 
     monkeypatch.setattr(updates, "download_wheel", download_in_stage)
@@ -436,7 +459,7 @@ def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_
     with pytest.raises(get_services().CliError) as failure:
         get_services()._perform_upgrade(force=False, restart=False)
     assert failure.value.code == "UPGRADE_CHECK_FAILED"
-    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert not _remaining_stages(tools)
     assert _version(_public(tools)) == "0.5.6.1"
     assert updates.receipt_path().read_bytes() == old_receipt
     if recovers:
@@ -449,7 +472,7 @@ def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_
         assert _version(_public(tools)) == "0.5.6.1"
         assert updates.receipt_path().read_bytes() == old_receipt
     assert attempts == 2
-    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert not _remaining_stages(tools)
 
 
 _REPO_SRC = str(Path(__file__).resolve().parents[3] / "src")
@@ -687,7 +710,7 @@ def test_windows_installing_marker_keeps_stage_until_marker_removed(
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     with monkeypatch.context() as patch:
-        patch.setattr(staging.shutil, "rmtree", lambda *_args, **_kwargs: None)
+        patch.setattr(staging, "_remove_stage", lambda *_args, **_kwargs: False)
         with staging.staging_directory(tmp_path) as stage:
             pending_restart._run_uv_install("uv", tmp_path / "mobe.whl", stage, "test", {})
             assert not (stage / ".mobe-stage-installing").exists()
@@ -745,6 +768,7 @@ def test_normal_failure_and_timeout_leave_no_marker_or_stage(
             get_services()._perform_upgrade(force=False, restart=False)
         assert caught.value.code == "UPGRADE_FAILED"
 
-    expected_guard = (False, True) if simulate_windows else (os.name != "nt", False)
+    use_posix_lock = (not simulate_windows) and (os.name != "nt")
+    expected_guard = (use_posix_lock, not use_posix_lock)
     assert observed == [expected_guard]
-    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert not _remaining_stages(tools)

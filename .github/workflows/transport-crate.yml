@@ -1,0 +1,45 @@
+name: transport crate
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "crates/**"
+      - ".github/workflows/transport-crate.yml"
+  pull_request:
+    paths:
+      - "crates/**"
+      - ".github/workflows/transport-crate.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transport-crate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cargo:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-x86_64
+          - os: ubuntu-24.04
+            name: linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+          - os: windows-2025
+            name: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Test transport crate
+        working-directory: crates
+        run: cargo test -p mobe-transport --locked
+      - name: Check Python bindings
+        working-directory: crates
+        run: cargo check -p mobe-py --locked

@@ -475,6 +475,8 @@ def test_cli_signal_during_blocking_opener_reclaims_children(
             raise SystemExit(error.exit_code)
         """
     )
+    user_home = tmp_path / "user-home"
+    user_home.mkdir()
     process = subprocess.Popen(
         [
             sys.executable,
@@ -486,6 +488,7 @@ def test_cli_signal_during_blocking_opener_reclaims_children(
             str(_write_stub_node(tmp_path)),
         ],
         cwd=str(worktree),
+        env={**os.environ, "HOME": str(user_home), "USERPROFILE": str(user_home)},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -516,6 +519,7 @@ def test_cli_signal_during_blocking_opener_reclaims_children(
         )
         pids = [int(pid) for pid in marker["pids"]]
         assert len(pids) == 2, marker
+        assert len(list(user_home.glob("mobe-open-*.html"))) == 1
         ports = [int(marker["frontend_port"]), int(marker["backend_port"])]
         assert all(port > 0 for port in ports), marker
         process.send_signal(signal_number)
@@ -543,6 +547,7 @@ def test_cli_signal_during_blocking_opener_reclaims_children(
         f"child ports survived blocking-opener {signal_number.name}: "
         f"pids={pids} ports={ports}"
     )
+    assert list(user_home.glob("mobe-open-*")) == []
     assert "Traceback" not in stderr
 
 

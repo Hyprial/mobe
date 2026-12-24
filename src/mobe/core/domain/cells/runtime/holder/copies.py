@@ -61,7 +61,10 @@ class AgentCopies:
         monotonic_ms: Callable[[], int] | None,
     ) -> None:
         self.rt = runtime
+        from ..retirement import Retirement
+
         self.registry = holder
+        self.retirement = Retirement(self)
         self.publication = Publication(self)
         self.wait = ConflictWait(monotonic_ms or _milliseconds)
         self.written: dict[tuple[str, str], int] = {}
@@ -124,7 +127,8 @@ class AgentCopies:
 
     def _pending_retirement(self, cell: Cell | None) -> bool:
         return (
-            cell is not None
+            not self.retirement.enabled
+            and cell is not None
             and cell.retired
             and self.rt._cells.get(cell.cell_id) is cell
             and cell.cell_id in self.rt._dirty
@@ -205,7 +209,7 @@ class AgentCopies:
             row = self.publication.row(cell, sid, "missing")
             if row is Row.B5:
                 continue
-            if row is not Row.B8 or sid not in copies:
+            if row is not Row.B8 or (not cell.retired and sid not in copies):
                 return False
         return True
 
@@ -224,6 +228,8 @@ class AgentCopies:
 
     def _mark_missing(self, cell: Cell, space: str, *, drop: bool) -> None:
         """Apply a missing copy after identity and membership checks under the lock."""
+        if cell.retired:
+            return
         key = (cell.cell_id, space)
         self.written.pop(key, None)
         self.rt._cache.put(cell, dirty=True)
@@ -242,10 +248,6 @@ class AgentCopies:
         if row is not Row.B8:
             return
         action = decide(True, self._local(cell), "none", False)
-        if action is Action.A8_RETIRED:
-            if sid not in self.rt._cache.copies(cell.cell_id):
-                self.missing(cell, sid)
-            return
         if action is not Action.A7_REBUILD:
             return
         try:
@@ -397,6 +399,8 @@ class AgentCopies:
         if row not in (Row.B2, Row.B7, Row.B9, Row.B11):
             return False
         held = row is not Row.B2
+        if not held and not self.retirement.adoptable(cid, found):
+            return False
         if found.old_layout and isinstance(found, RemoteCopy):
             return self._old(space, found, held)
         key = (cid, sid)
@@ -498,6 +502,9 @@ class AgentCopies:
         rt = self.rt
         key = (cell.cell_id, space.space_id)
 
+        if cell.retired and (expect is None or self.retirement.enabled):
+            raise StorageError("publication-deferred")
+
         def confirm() -> None:
             if not self.still_holder(cell.binding.value, *key):
                 raise StorageError("publication-deferred")
@@ -554,6 +561,8 @@ class AgentCopies:
             if current is not None or waiting:
                 return False
             self.written.pop(key, None)
+        if current is None and cell.retired:
+            return True
         if current is None:
             try:
                 if rt._mirror.legacy_blank(space, cell.cell_id):

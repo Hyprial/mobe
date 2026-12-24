@@ -102,6 +102,15 @@ class AgentDirectoryFacade:
         self.owner = domains._registry.owner
         self.machine = domains._registry.machine
 
+    def cell_cleanups(self):
+        return self._domains._registry.cell_cleanups()
+
+    def cleanup_current(self, record) -> bool:
+        return self._domains._registry.cleanup_current(record)
+
+    def registered_agent_id(self, agent_id: str) -> bool:
+        return self._domains._registry.get_by_agent_id(agent_id) is not None
+
     @property
     def imported_legacy(self) -> tuple[str, ...]:
         return self._domains.imported_legacy
@@ -611,9 +620,10 @@ class AgentDirectoryFacade:
     ) -> bool:
         event = self._domains.call_agent(
             DestroyAgentCommand(
-            f"agent-command:destroy:{uuid.uuid4().hex}",
-            actor,
-            expected_entity_token,
+                f"agent-command:destroy:{uuid.uuid4().hex}",
+                actor,
+                expected_entity_token,
+                cleanup_reason="destroyed",
             ),
             AgentMutationCompleted,
         )

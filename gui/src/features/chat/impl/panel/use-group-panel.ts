@@ -2,14 +2,16 @@
  * Decision record (GUI rework P1 layer F, 2026-12-09; P1-plan §1.13–§1.15):
  * - Members come from the group admin controller shared with the chat page, so the panel, the mention picker and
  *   group creation read `conversations.get` once and keep one unsettled key per write.
- * - 「＋ 添加成员」 needs `canManageMembers === true` and a served `conversations.members.add`.
+ * - 「管理成员」 needs `canManageMembers === true` and a served member write; 「＋ 添加成员」 and 「移除」 inside it each
+ *   need their own method.
  * - Members are added one at a time in selection order. The first refusal or unknown result stops the run.
  *   An unknown result offers 重试 with the same key even when the candidate row is unavailable: the shared
  *   controller keeps the unsettled add per group with the selected member's display identity, so reopening the
  *   panel can still name the member and offer 重试 or 放弃 whatever the candidate list's state is. A member
  *   found in the group is reported as already joined; nothing is resent or counted as added on that basis.
  *   Every failure offers 放弃. Nothing is resent automatically.
- * - Removing members has no entry (owner decision #4); the controller keeps the adapter.
+ * - Checking candidates, continuing and cancelling send nothing. A confirmation keeps the ids it was opened with; when
+ *   one of them, the group, the organisation or the permission changes, it closes and the members are read again (#2433).
  * - DEV-UI-04 (2026-12-12): adds search and surviving selected summary in add-members view, explicit cancel
  *   without discarding unknown operations, factual owner/device/addedBy attribution, separate ordinary member
  *   agent application and manager approval actions (without granting permissions),
@@ -30,7 +32,7 @@ import { candidateAvatarKey, type GroupCandidateSeed } from '../new/new-view-mod
 import { personName } from '../new/use-conversation-people';
 import { useGroupCandidates } from '../new/use-new-controllers';
 import type { ConversationPorts } from '../ports';
-import type { GroupPanelActions, GroupPanelModel, PanelMember } from './group-panel-model';
+import type { GroupPanelActions, GroupPanelConfirm, GroupPanelModel, PanelMember } from './group-panel-model';
 import { useGroupTitle } from './use-group-title';
 
 type Reporter = Parameters<ReturnType<typeof useNotifyUnavailable>>;
@@ -83,7 +85,11 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const entry = snapshot.groups[id];
   const detail = entry?.status === 'ready' ? entry.detail : undefined;
   const canAdd = Boolean(controller) && detail?.canManageMembers === true && canCall('conversations.members.add');
-  const view = requestedView === 'add' && !canAdd ? 'members' : requestedView;
+  const canRemove = Boolean(controller) && detail?.canManageMembers === true && canCall('conversations.members.remove');
+  const canManage = canAdd || canRemove;
+  const allowedView = requestedView === 'add' && !canAdd ? 'manage' : requestedView;
+  const view = allowedView === 'manage' && !canManage ? 'members' : allowedView;
+  const [request, setRequest] = useState<{ readonly kind: 'add' | 'remove'; readonly ids: readonly string[] } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [addQuery, setAddQuery] = useState('');
   const [selected, setSelected] = useState<readonly string[]>([]);
@@ -97,6 +103,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     setSelected([]);
     setAddQuery('');
     setAttempted(null);
+    setRequest(null);
   }, [id, groupOrg]);
   const addView = useRef<symbol | null>(null);
   const addRun = useRef<symbol | null>(null);
@@ -207,6 +214,8 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return {
       id: row.memberId,
       label: row.displayName || row.memberId,
+      accountLabel: row.kind === 'user' ? `@${ownerIdFromMember(row.memberId)}` : undefined,
+      removable: canRemove && !row.manager,
       typeLabel: parts.join(' · '),
       ownerLabel,
       deviceLabel,
@@ -217,7 +226,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       avatar: avatarOf(row.kind, row.memberId, row.displayName || row.memberId, avatars.get(memberKey(row))),
       subject: memberSubject(row),
     };
-  }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError]);
+  }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
 
   const candidateRows = useMemo<readonly PanelMember[]>(() => displaySeeds.map((seed) => {
     const typeLabel = seed.kind === 'agent'
@@ -228,6 +237,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return {
       id: seed.id,
       label: seed.name,
+      accountLabel: seed.kind === 'user' ? `@${ownerIdFromMember(seed.id)}` : undefined,
       blocked: roster.reason(seed),
       typeLabel,
       ownerLabel: seed.ownerLabel ?? null,
@@ -275,7 +285,24 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return items;
   }, [candidateRows, remaining]);
 
-  const leaveAdd = (next: 'members' | 'edit') => {
+  const ownRemoval = snapshot.removeMembers[id];
+  const operationOpen = [ownAdd, ownRemoval].some(state => state?.status === 'pending' || state?.status === 'unknown');
+  const confirm = useMemo<GroupPanelConfirm | null>(() => {
+    if (!request || operationOpen) return null;
+    if (request.kind === 'remove') {
+      const target = panelMembers.find(row => row.id === request.ids[0]);
+      return view === 'manage' && target?.removable ? { kind: 'remove', target } : null;
+    }
+    const targets = request.ids.flatMap(member => eligible.has(member) ? candidateRows.filter(row => row.id === member) : []);
+    return view === 'add' && targets.length === request.ids.length ? { kind: 'add', targets } : null;
+  }, [request, operationOpen, panelMembers, candidateRows, eligible, view]);
+  useLayoutEffect(() => {
+    if (!request || confirm) return;
+    setRequest(null);
+    if (controller) void controller.loadMembers(id, { background: true });
+  }, [request, confirm, controller, id]);
+
+  const leaveAdd = (next: 'members' | 'edit' | 'manage') => {
     addView.current = null;
     setView(next);
   };
@@ -303,7 +330,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       }
       setAttempted(null);
       setAddQuery('');
-      leaveAdd('members');
+      leaveAdd('manage');
     } finally {
       addRun.current = null;
     }
@@ -315,6 +342,16 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const model: GroupPanelModel = {
     id,
     view,
+    confirm,
+    operationOpen,
+    unconfirmedAdd: unknownAdd ? unknownLabel : null,
+    removal: ownRemoval ? {
+      id: ownRemoval.memberId,
+      name: ownRemoval.name,
+      status: ownRemoval.status,
+      notice: ownRemoval.status === 'pending' ? '正在移除…'
+        : ownRemoval.status === 'absent' ? '已不在群里。' : ownRemoval.message,
+    } : null,
     title: shownTitle,
     titleDraft: draft ?? shownTitle,
     avatar: { kind: 'group', name: shownTitle, image: groupAvatar.image, members: [] },
@@ -340,7 +377,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const edit = title.edit;
   const actions: GroupPanelActions = {
     onClose: () => { addView.current = null; openPanel(null); },
-    onBack: () => { leaveAdd('members'); setDraft(null); edit?.clearError(); },
+    onBack: () => { leaveAdd(view === 'add' ? 'manage' : 'members'); setDraft(null); edit?.clearError(); },
     onRetryRead: controller ? () => { void controller.loadMembers(id); } : undefined,
     onOpenMember: subject => { addView.current = null; openPanel(subject); },
     onEdit: status === 'ready' ? () => leaveAdd('edit') : undefined,
@@ -360,6 +397,20 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onConfirmTitle: edit && title.state.phase === 'unknown' ? () => {
       void edit.save(draft ?? shownTitle, true, report, notify).then(ok => { if (ok) { setDraft(null); setView('members'); } });
     } : undefined,
+    onManage: canManage ? () => leaveAdd('manage') : undefined,
+    onRemove: canRemove && !operationOpen ? memberId => {
+      if (ownRemoval) controller?.dismissRemoveMemberState(id);
+      setRequest({ kind: 'remove', ids: [memberId] });
+    } : undefined,
+    onConfirm: () => {
+      if (!confirm || !controller) return;
+      setRequest(null);
+      if (confirm.kind === 'add') void runAdds(confirm.targets.map(row => row.id));
+      else void controller.removeMember(id, confirm.target.id, confirm.target.label);
+    },
+    onCancelConfirm: () => setRequest(null),
+    onRetryRemove: canRemove && ownRemoval?.status === 'unknown' ? () => { void controller?.retryRemoveMember(id); } : undefined,
+    onDismissRemove: ownRemoval && ownRemoval.status !== 'pending' ? () => controller?.dismissRemoveMemberState(id) : undefined,
     onAdd: canAdd ? () => { setAddQuery(''); setView('add'); } : undefined,
     onApplyAgent: status === 'ready' && membershipRole === 'member'
       ? () => report('申请带入 Agent', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-request' })
@@ -373,14 +424,18 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onSearchCandidates: setAddQuery,
     onToggle: (member, checked) => setSelected(current =>
       checked && eligible.has(member) ? [...new Set([...current, member])] : current.filter(row => row !== member)),
-    onAddSelected: () => { if (canAdd && remaining.length > 0 && !failed) void runAdds(remaining); },
+    onReviewSelected: () => {
+      if (!canAdd || remaining.length === 0 || failed || operationOpen) return;
+      if (ownRemoval) controller?.dismissRemoveMemberState(id);
+      setRequest({ kind: 'add', ids: remaining });
+    },
     onCancelAdd: () => {
       if (ownAdd?.status === 'pending' || ownAdd?.status === 'unknown') return;
       if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState(id);
       setSelected([]);
       setAddQuery('');
       setAttempted(null);
-      leaveAdd('members');
+      leaveAdd('manage');
     },
     onRetryCandidates: candidates.retry,
     onRefreshRoster: roster.reload ? () => { setSelected([]); roster.reload?.(); } : undefined,
