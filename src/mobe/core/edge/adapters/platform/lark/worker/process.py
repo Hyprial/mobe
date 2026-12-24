@@ -9,6 +9,7 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Sequence
 
@@ -616,6 +617,16 @@ class _StdoutDrain:
                 pass
 
 
+def _end_unattended(process: subprocess.Popen[str]) -> None:
+    """End a child that no handle will supervise, keeping the caller's error."""
+
+    with suppress(OSError, subprocess.TimeoutExpired):
+        process.kill()
+        process.wait(timeout=2)
+    if process.stdout is not None:
+        process.stdout.close()
+
+
 class LarkWorkerLauncher:
     def __init__(
         self,
@@ -697,6 +708,7 @@ class LarkWorkerLauncher:
         # be confused with SDK logging on stdout/stderr.
         ready_read, ready_write = os.pipe()
         control_parent, control_child = socket.socketpair()
+        process = None
         try:
             with ChildChannels.inherit(ready_write, control_child) as (
                 names, descriptors, startupinfo,
@@ -715,6 +727,8 @@ class LarkWorkerLauncher:
                     startupinfo=startupinfo,
                 )
         except BaseException:
+            if process is not None:
+                _end_unattended(process)
             os.close(ready_read)
             os.close(ready_write)
             control_parent.close()

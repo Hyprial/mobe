@@ -46,6 +46,10 @@ Private channels to one child (#2724), in ``ChildChannels``.  Windows has no
   ``Popen(close_fds=True)`` reach that child only.  On POSIX they are its
   ``pass_fds``; on Windows their handles are the child's ``handle_list``, so a
   concurrent spawn with its own list does not receive them;
+* on Windows no process may be started with ``close_fds=False`` while such
+  channels are open (nor through ``os.system`` or ``os.spawn*``): the handles are
+  briefly inheritable, so a spawn that inherits without a ``handle_list`` also
+  receives them, keeping the channel open after the child has gone;
 * the child calls ``adopt_pipe()`` or ``adopt_socket()`` once, before it starts
   anything, so its own children inherit neither;
 * ``pipe_selector()`` watches the reading end of such a pipe; on Windows it
