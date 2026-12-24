@@ -7,7 +7,10 @@ here and put back by the fixture: a pause is one second of the five-second limit
 no bound here is real time. In each pause the test notes whether the leaving thread
 owns the runtime lock, and a second thread takes that lock without waiting and asks
 ``rt.lookup``. Every test asserts the exact number of pauses, so a leave that slept
-for real instead of calling the replaced function fails its count.
+for real instead of calling the replaced function fails its count. A held registry
+lock is closed before the test itself makes a waiting call to the registry, which
+would otherwise sit until the helper's own release timeout; the assertions that the
+leave returned without either lock stay where they are.
 """
 
 import json
@@ -204,10 +207,10 @@ def test_before_the_first_pass_a_record_is_kept_and_counted(world, waits, busy):
     ]
     assert wait.owned == [False] * (LIMIT if busy else 0)
     assert w.fs.read_text(w.sid, path(w.a))[0] == before
+    wait.held.close()
     assert reg.cell_cleanups() == records and not rt._cache.withdrawals()
     assert not rt._pass_lock.locked() and not rt._lock._is_owned()
 
-    wait.held.close()
     rt.leave_agent_space(w.sid, finished=True)
     rt.run_once()
     rt.leave_agent_space(w.sid)
