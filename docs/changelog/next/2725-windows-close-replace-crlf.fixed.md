@@ -1,0 +1,1 @@
+- 在 Windows 上，jev Agent 能正常启动，Agent 目录迁移能完成，关闭 mobe 时不再因终端事件管道报错（#2725）。
