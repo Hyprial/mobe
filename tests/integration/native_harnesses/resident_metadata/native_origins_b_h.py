@@ -790,4 +790,5 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/agent_terminal/__init__.py": ("resident", ("new-module: the port to the terminal an Agent runs in (#2464)",)),
     "core/app/terminals/agents.py": ("resident", ("new-module: the Agent terminal port over the private hc core (#2464)",)),
     "core/app/terminals/notices.py": ("resident", ("new-module: one line for a member when a message arrives (#2464)",)),
+    "core/app/composition/cells/member_rows/start_text.py": ("resident", ("new-module: what a cell member is told at its start about its colleagues (#2467)",)),
 }
