@@ -37,6 +37,7 @@
 #   again, so a nested call answers from what is known.  Removals are read
 #   through their own cache: a read for them must not decide how old the roster
 #   is that the member check sees, or a device that just joined is refused.
+#   Once a read for them failed, the pause of the member check holds for them.
 #   The organization found for a space is kept with the roster it was found
 #   under, so an answer that arrives late never counts for a newer roster.  It
 #   is looked up again after the lifetime of a roster, also while no roster can
@@ -141,7 +142,8 @@ class TailnetDeviceOwners:
 
         if self._tailnet_of is None or self._removals is None:
             return frozenset()
-        self._removals._current()
+        if self._clock() >= self._retry_at or not self._removals._failures:
+            self._removals._current()
         with self._removals._lock:
             removed = self._removals._removed
         if not any(removed.values()):

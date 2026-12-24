@@ -444,6 +444,62 @@ def test_an_early_removal_check_does_not_refuse_a_device_that_joins_next() -> No
     assert hint.removed_devices("space") == frozenset()
 
 
+def test_a_roster_that_does_not_answer_is_read_once_for_each_check() -> None:
+    now, reads, rows = [0.0], [], [_marked("org")]
+
+    def status():
+        reads.append(now[0])
+        if rows[0] is None:
+            now[0] += 2.0
+            raise TimeoutError("roster read timed out")
+        return rows[0]
+
+    hint = TailnetDeviceOwners(status, clock=lambda: now[0], tailnet_of=lambda _space: "org")
+    assert hint.removed_devices("org") == {B2}
+    now[0], rows[0] = 10.0, None
+    reads.clear()
+
+    for _ in range(3):
+        assert hint.removed_devices("org") == {B2}
+        assert hint.lookup_with_status(A1) == (None, True)
+
+    assert reads == [10.0, 12.0]
+    now[0], rows[0] = 20.0, {"tailnets": [_tailnet("org", B2)]}
+    assert hint.removed_devices("org") == frozenset()
+
+
+def test_a_failed_member_check_does_not_hold_back_the_first_read_for_removals() -> None:
+    answers: list[object] = [TimeoutError("starting"), _marked("org")]
+
+    def status() -> dict:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    hint = TailnetDeviceOwners(status, clock=lambda: 0.0, tailnet_of=lambda _space: "org")
+    assert hint.lookup_with_status(A1) == (None, True)
+    assert hint.removed_devices("org") == {B2}
+
+
+def test_a_removal_counts_from_the_first_roster_that_is_read(rig: Rig) -> None:
+    rig.mark("tombstone", A1, B1)
+    known, rig.rosters[B1] = rig.rosters[B1], None
+    rig.reopen(rig.b1)
+
+    with pytest.raises(SyncError) as unread:
+        rig.b1.sync(rig.space).sync_from(B2)
+    assert (unread.value.code, unread.value.details["reason"]) == ("not-a-member", "roster-unavailable")
+    rig.b2.sync(rig.space).sync_from(B1)
+
+    rig.rosters[B1] = known
+    rig.bind(rig.b1)
+    for puller, supplier in ((rig.b1, B2), (rig.b2, B1)):
+        with pytest.raises(SyncError) as refused:
+            puller.sync(rig.space).sync_from(supplier)
+        assert refused.value.code == "not-a-member"
+
+
 def test_an_unreadable_roster_for_removals_leaves_the_member_check_its_own_read() -> None:
     answers: list[object] = [RuntimeError("starting"), {"tailnets": [{**_tailnet("org", A1), "members": [_row(A1)]}]}]
 
