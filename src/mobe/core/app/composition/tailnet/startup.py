@@ -19,6 +19,7 @@
 #   retried here, on the same pass and interval. It asks the registry and may wait
 #   for an approval, so it runs on a thread, one at a time. That thread takes the
 #   place of the finished restore thread, so a stop gives it the same bounded join.
+#   A worker settles the debt before it ends, so the debt is read after its end.
 """Prepare the existing directory import before launching the local sidecar."""
 
 from __future__ import annotations
@@ -174,9 +175,11 @@ def retry_owed_discovery(app: Any) -> None:
 
     owed = getattr(app, "_owed_discovery", None)
     supervisor = getattr(app, "_forwarding_supervisor", None)
-    if owed is None or supervisor is None or app.stop_event.is_set() or time.monotonic() < owed.due_at:
+    if owed is None or supervisor is None or (owed.worker is not None and owed.worker.is_alive()):
         return
-    if (owed.worker is not None and owed.worker.is_alive()) or supervisor.endpoints() is None:
+    if app._owed_discovery is None or app.stop_event.is_set() or time.monotonic() < owed.due_at:
+        return
+    if supervisor.endpoints() is None:
         return
 
     def search() -> None:

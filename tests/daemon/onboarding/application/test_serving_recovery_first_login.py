@@ -372,3 +372,24 @@ def test_a_search_that_is_still_running_is_not_started_again(tmp_path, monkeypat
         finish.set()
     retry.tick()
     assert (len(searches), retry.count("discovered")) == (1, 1)
+
+
+@pytest.mark.parametrize("settled", ["found", "failed"])
+def test_a_search_that_ends_during_the_check_is_not_started_again(tmp_path, monkeypatch, settled):
+    from types import SimpleNamespace
+
+    retry = _Retry(Home(tmp_path, device=_device()), monkeypatch)
+    retry.app._organization_discovery_after_restore()
+    retry.sidecar = True
+    owed = retry.app._owed_discovery
+
+    def ends() -> bool:
+        if settled == "found":
+            retry.app._owed_discovery = None
+        else:
+            owed.due_at = retry.now + 30.0
+        return False
+
+    owed.worker = SimpleNamespace(is_alive=ends)
+    retry.tick()
+    assert retry.asked == 1
