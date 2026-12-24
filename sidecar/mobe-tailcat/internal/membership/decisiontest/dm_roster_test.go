@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -578,11 +579,21 @@ func TestRosterFetchIsTriedAgainSoonAfterAFailure(t *testing.T) {
 			return dmProof(f, true), nil
 		})
 		var away atomic.Bool
+		var mu sync.Mutex
 		var dials []time.Duration
+		taken := func() []time.Duration {
+			mu.Lock()
+			defer mu.Unlock()
+			out := dials
+			dials = nil
+			return out
+		}
 		start := time.Now()
 		client := f.client(t, func(context.Context, membership.Authority) (net.Conn, error) {
 			if away.Load() {
+				mu.Lock()
 				dials = append(dials, time.Since(start))
+				mu.Unlock()
 				return nil, net.ErrClosed
 			}
 			a, b := net.Pipe()
@@ -617,8 +628,8 @@ func TestRosterFetchIsTriedAgainSoonAfterAFailure(t *testing.T) {
 
 		away.Store(true)
 		until(61 * time.Second)
-		if len(dials) != 1 {
-			t.Fatalf("expected the regular fetch to fail once, got %v", dials)
+		if failed := taken(); len(failed) != 1 {
+			t.Fatalf("expected the regular fetch to fail once, got %v", failed)
 		}
 		if err := local(); err != nil {
 			t.Errorf("a roster within its lease was refused before the next try: %v", err)
@@ -634,20 +645,19 @@ func TestRosterFetchIsTriedAgainSoonAfterAFailure(t *testing.T) {
 		if err := local(); err != nil {
 			t.Fatalf("the next try did not clear the failure: %v", err)
 		}
-		dials = nil
+		taken()
 		until(179 * time.Second)
 		seconds := []int{}
-		for _, at := range dials {
+		for _, at := range taken() {
 			seconds = append(seconds, int(at.Seconds()))
 		}
 		if want := []int{120, 122, 126, 134}; !slices.Equal(seconds, want) {
 			t.Errorf("fetches at %v seconds, want %v", seconds, want)
 		}
 		requireCode(t, local(), "AUTHORITY_UNREACHABLE")
-		dials = nil
 		until(239 * time.Second)
-		if len(dials) != 1 {
-			t.Errorf("after the tries only the regular fetch runs, got %v", dials)
+		if failed := taken(); len(failed) != 1 {
+			t.Errorf("after the tries only the regular fetch runs, got %v", failed)
 		}
 		requireCode(t, local(), "AUTHORITY_UNREACHABLE")
 		away.Store(false)
