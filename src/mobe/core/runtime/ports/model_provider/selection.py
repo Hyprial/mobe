@@ -12,6 +12,13 @@
 #   refuses those.  Codex and Claude have no DeepSeek sign-in of their own; Pi
 #   has one, so only its text names it.  "API key" stays in the text: the
 #   end-to-end runners read it as a missing prerequisite, not as a failure.
+# - Claude in a terminal (2026-12-24): mobe starts it with its own sign-in or a
+#   Magpie model.  Any other provider was dropped without a word, and the start
+#   used the user's own Claude quota.  ``require_terminal_provider`` refuses it.
+#   No provider, ``anthropic`` and ``claude`` mean Claude itself.  A model is
+#   refused only when it is a DeepSeek one.  A launch with a Magpie model is
+#   judged by its admission, so its model name says nothing here.  The error code
+#   is named only in ``TerminalProviderUnsupported``.
 """Harness-local model-provider selection without persisting credentials."""
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ __all__ = [
     "RETIRED_MODEL_NAMES",
     "AgentProviderCredentialMissing",
     "ModelProviderError",
+    "TerminalProviderUnsupported",
     "agy_provider_environment",
     "anthropic_base_url",
     "claude_context_defaults",
@@ -55,6 +63,7 @@ __all__ = [
     "pi_model_definitions",
     "pi_provider_environment",
     "require_deepseek_key",
+    "require_terminal_provider",
     "split_effort_args",
     "validate_model_selection",
     "with_reasoning_effort",
@@ -276,6 +285,31 @@ _DEEPSEEK_WITHOUT_KEY = (
     "Agent in a terminal. Choose a Magpie model for this Agent, then start it "
     "again without --provider and --model."
 )
+
+
+class TerminalProviderUnsupported(ModelProviderError):
+    """A terminal program would ignore the chosen provider; a retry cannot change that."""
+
+    code = "INTERACTIVE_PROVIDER_UNSUPPORTED"
+    permanent_start_failure = True
+
+
+def require_terminal_provider(
+    spec: HarnessLaunchSpec, *, stored_provider: str | None = None, stored_model: str | None = None
+) -> None:
+    """Refuse a terminal Claude whose provider it cannot use; what *spec* names wins over what is stored."""
+
+    if spec.harness != "claude" or spec.headless or spec.model_binding is not None:
+        return
+    provider = spec.model_provider or _extract_option_value(spec.args, "--provider") or stored_provider
+    model = spec.model or _extract_option_value(spec.args, "--model") or stored_model
+    if provider == DEEPSEEK_PROVIDER or (model or "").startswith("deepseek-"):
+        raise TerminalProviderUnsupported(_DEEPSEEK_WITHOUT_KEY)
+    if provider not in {None, "anthropic", "claude"}:
+        raise TerminalProviderUnsupported(
+            f"Claude in a terminal cannot use provider {provider!r}. Choose a Magpie model for this Agent, "
+            "then start it again without --provider and --model."
+        )
 
 
 def _pi_auth_key(root: Path, provider: str = DEEPSEEK_PROVIDER) -> str | None:

@@ -32,6 +32,10 @@
 #   the launch but still passes service secrets, so those have to be revoked in
 #   every case.  The program's own sign-in needs all of them gone: a revoked
 #   grant leaves the value in the Agent's store, and that value is refused too.
+# - A terminal Claude with a provider it cannot use is refused here, before
+#   anything is written (2026-12-24).  The provider and model saved with the
+#   Agent count when they were saved for Claude and the start names none: the
+#   launch never passes them on, so the start would quietly be Claude's own.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
@@ -265,7 +269,20 @@ def _pipe_terminals(socket, *, without_interactive_row):
         raise DaemonRequestError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, message) from error
 
 
+def check_provider(spec, agent=None):
+    """Refuse a provider the terminal program would ignore; the saved choice of *agent* counts too."""
+    from mobe.core.runtime.ports.interface import TerminalProviderUnsupported, require_terminal_provider
+
+    saved = agent is not None and spec.model_provider is None and agent.preferred_harness in (None, spec.harness)
+    try:
+        require_terminal_provider(spec, stored_provider=agent.provider if saved else None,
+                                  stored_model=agent.model if saved else None)
+    except TerminalProviderUnsupported as error:
+        raise DaemonRequestError(error.code, str(error)) from error
+
+
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
+    check_provider(spec, agent)
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,

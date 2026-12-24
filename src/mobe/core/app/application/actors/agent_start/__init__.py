@@ -197,7 +197,7 @@ class _AgentStartMixin:
 
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
         check_member(
-            self, agent, selected, members, logical=logical,
+            self, agent, replace(selected, args=tuple(params.get("args", ()))), members, logical=logical,
             confirm_deadline=confirm_deadline,
         )
         prior = next((item for item in members if item.harness == harness), None)
