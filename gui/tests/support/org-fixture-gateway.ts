@@ -175,6 +175,7 @@ export function createFixtureGateway(
         kind: 'ok',
         value: {
           link,
+          expiresAtMs: expires.getTime(),
           joinCommand: `mobe org join '${link}'`,
           expiresAt: `${pad(expires.getHours())}:${pad(expires.getMinutes())}`,
         },

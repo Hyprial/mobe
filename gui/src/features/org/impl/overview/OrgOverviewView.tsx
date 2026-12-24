@@ -13,7 +13,6 @@ import { Avatar } from '../../../../components/avatar';
 import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarPorts } from '../../../avatar';
-import { InviteDialog } from '../dialogs/InviteDialog';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
 import { MemberChatRecovery } from './MemberChatRecovery';
 import { FilesTab, InvitesTab } from './FilesInvitesTabs';
@@ -58,8 +57,9 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
     case 'files':
       return <FilesTab spaces={model.spaces} failed={model.filesFailed} onRefresh={controller.onRetry} />;
     case 'invites':
-      return model.invite ? (
-        <InvitesTab invite={model.invite} onGenerate={controller.onGenerateInvite} onManageRequests={controller.onManageRequests} />
+      return model.invite && model.org ? (
+        <InvitesTab key={controller.currentOrgId} invite={model.invite} orgId={model.org.id} orgName={model.org.name}
+          onManageRequests={controller.onManageRequests} />
       ) : null;
     default:
       return (
@@ -151,9 +151,6 @@ export function OrgOverviewView({ controller }: OrgOverviewViewProps) {
       <div className="org-overview__body" data-page="org">
         <Body controller={controller} />
       </div>
-      {controller.inviteOpen && org ? (
-        <InviteDialog orgId={org.id} orgName={org.name} onClose={controller.onCloseInvite} />
-      ) : null}
     </ShellPage>
   );
 }

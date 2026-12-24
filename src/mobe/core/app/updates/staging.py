@@ -30,6 +30,7 @@ import logging
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -58,6 +59,7 @@ _PRESERVE = ".preserve"
 _INSTALLING = ".mobe-stage-installing"
 _KEEP_UNTIL_EMPTY = frozenset({_OWNER, _LOCK})
 _STALE_EMPTY_AGE_SECONDS = 600.0
+_NATIVE_MODULES = ("mobe._core.actors", "cryptography.hazmat.bindings._rust", "zenoh")
 _KNOWN_PREVIOUS_CHILDREN = frozenset({
     "scripts",
     "lib",
@@ -539,11 +541,29 @@ def install_guard(stage: Path) -> Iterator[dict[str, tuple[int, ...]]]:
 
 
 def _check(prefix: Path, version: str) -> None:
+    """Require the version answer, then load the native libraries the daemon needs.
+
+    ``mobe version`` does not promise to load them.  macOS can refuse every
+    library of an update, and then the daemon could not start (#2502).  The error
+    names the library, so that a person can see why the old version stays.
+    """
+
     from ..autoupdate.alert import run_self_check
 
     cli = prefix / ("bin/mobe" if file_modes_are_significant() else "Scripts/mobe.exe")
     if not run_self_check(executable=cli, expected_version=version).ok:
         raise OSError("mobe version self-check failed")
+    python = prefix / ("bin/python" if file_modes_are_significant() else "Scripts/python.exe")
+    try:
+        loaded = subprocess.run(
+            [str(python), "-I", "-c", f"import {', '.join(_NATIVE_MODULES)}"],
+            capture_output=True, text=True, errors="replace", check=False, timeout=60,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise OSError("native library check timed out") from error
+    if loaded.returncode:
+        reason = (loaded.stderr.strip().splitlines() or ["no output"])[-1][:300]
+        raise OSError(f"native library check failed: {reason}")
 
 
 def _entrypoint(receipt: str) -> str:

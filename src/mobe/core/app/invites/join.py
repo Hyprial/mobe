@@ -14,6 +14,11 @@ def request_join(
     params: Any,
     *,
     announce: Callable[[float], None],
+    timeout: float | None = None,
+    restore_wait: float | None = None,
 ) -> Any:
     announce(MEMBERSHIP_BUDGETS["join"].seconds)
-    return runtime.request(method, params, timeout=MEMBERSHIP_BUDGETS["join-cli"].seconds)
+    limit = MEMBERSHIP_BUDGETS["join-cli"].seconds if timeout is None else timeout
+    if restore_wait is None:
+        return runtime.request(method, params, timeout=limit)
+    return runtime.request(method, params, timeout=limit, restore_wait=restore_wait)

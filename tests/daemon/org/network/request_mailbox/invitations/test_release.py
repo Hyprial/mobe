@@ -118,8 +118,9 @@ class Authority:
             _home=home, _fs=None, _request_mailbox_ports=self.ports, _log=log, _invite_ttl_seconds=3600,
             _now=lambda: datetime.fromtimestamp(self.issuer.now / 1000, UTC),
             _require_acl_space=lambda org: SimpleNamespace(space_id="acl-" + org),
+            _require_space=lambda org: SimpleNamespace(owner="user:alice"),
         )
-        self.app = SimpleNamespace(mobe_home=home, _log=log, _request_mailbox_ports=self.ports)
+        self.app = SimpleNamespace(owner="alice", mobe_home=home, _log=log, _request_mailbox_ports=self.ports)
         outer = self
 
         class Actors:
