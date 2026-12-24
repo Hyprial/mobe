@@ -250,7 +250,7 @@ def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
         return None
     with _answers():
         try:
-            update = files.pending_update(reader, message_id)
+            update = next(iter(files.updates(reader, id=message_id)), None)
         except (NotAllowed, NotFound):
             return None
         if update is None:
@@ -261,7 +261,7 @@ def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
 
 def _pending(files: Conversations, reader: str, id: str) -> Update | None:
     try:
-        return files.pending_update(reader, id)
+        return next(iter(files.updates(reader, id=id)), None)
     except (NotAllowed, NotFound):
         return None
 

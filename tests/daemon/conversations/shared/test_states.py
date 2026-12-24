@@ -550,12 +550,12 @@ def test_what_was_started_does_not_use_up_the_limit(devices) -> None:
     mac.pull(pc, name)
     waiting = mac.talk.updates(HELPER, limit=1, started=False)
     assert [bool(each.interrupted) for each in waiting] == [True]
-    assert mac.talk.pending_update(HELPER, waiting[0].id) == waiting[0]
+    assert mac.talk.updates(HELPER, id=waiting[0].id) == waiting
     for operation in ("noted", "noted again"):
         mac.talk.done(HELPER, waiting[0].position, operation=operation)
-        assert mac.talk.pending_update(HELPER, waiting[0].id) is None
+        assert mac.talk.updates(HELPER, id=waiting[0].id) == ()
     with pytest.raises(NotFound):
-        mac.talk.pending_update(BOB, waiting[0].id)
+        mac.talk.updates(BOB, id=waiting[0].id)
 
 
 def test_being_done_with_one_restored_message_leaves_the_next(devices) -> None:

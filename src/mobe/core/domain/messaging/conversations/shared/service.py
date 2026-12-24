@@ -295,7 +295,8 @@ class Conversations:
             )
 
     def updates(
-        self, reader: str, conversation: str | None = None, *, limit: int = 50, started: bool = True
+        self, reader: str, conversation: str | None = None, *, limit: int = 50, started: bool = True,
+        id: str | None = None,
     ) -> tuple[Update, ...]:
         """What this person or Agent has not processed, in the order it arrived here.
 
@@ -309,9 +310,15 @@ class Conversations:
         leaves these out before counting to ``limit``.  One it was interrupted
         in is not returned.  An Agent also gets each interruption of a message
         it sent, until it starts on that notice or is done with it.
+        ``id`` asks for the one with this ID, in any conversation, and no other
+        argument then counts: nothing is returned once the reader is done with
+        it.  NotFound: no message or notice for this reader, or one recalled
+        before the reader started it.
         """
 
         with storage_failures():
+            if id is not None:
+                return self._update_of(reader, _nonempty(id, "message"))
             name = None if conversation is None else self._name(reader, conversation)
             for each in self._files.names() if name is None else (name,):
                 self._compare(each)
@@ -331,25 +338,18 @@ class Conversations:
                     break
             return tuple(found[:wanted])
 
-    def pending_update(self, reader: str, id: str) -> Update | None:
-        """The update with this ID, or None once the reader is done with it.
-
-        NotFound: no message or notice for this reader, or one recalled before
-        the reader started it.
-        """
-
-        with storage_failures():
-            for each in self._files.names():
-                self._compare(each)
-            name = self._index.locate(_nonempty(id, "message"))
-            item = None if name is None else self._index.arrival(name, id)
-            if item is None or not self._concerns(reader, item):
-                raise NotFound("no such message for this reader")
-            if item not in self._waiting(reader, item.file):
-                return None
-            if (update := self._offers(reader, item.file, [item]).get(item.position)) is None:
-                raise NotFound("no such message for this reader")
-            return update
+    def _update_of(self, reader: str, id: str) -> tuple[Update, ...]:
+        for each in self._files.names():
+            self._compare(each)
+        name = self._index.locate(id)
+        item = None if name is None else self._index.arrival(name, id)
+        if item is None or not self._concerns(reader, item):
+            raise NotFound("no such message for this reader")
+        if item not in self._waiting(reader, item.file):
+            return ()
+        if (update := self._offers(reader, item.file, [item]).get(item.position)) is None:
+            raise NotFound("no such message for this reader")
+        return (update,)
 
     def done(
         self, reader: str, positions: str | Iterable[str], *, operation: str, state: str = progress.HANDLED,
