@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.runtime.ports import ModelExecution
-from mobe.core.runtime.ports.interface import binding_directory, execution_directory
+from mobe.core.runtime.ports.interface import adopted_directory, binding_directory, execution_directory
 from mobe.kernel import HarnessLaunchSpec
 
 SPEC = HarnessLaunchSpec(
@@ -34,12 +34,15 @@ def keep(folder, text="talk"):
     return folder
 
 
-def start(spec, home):
-    launch = SimpleNamespace(
-        model_execution=ModelExecution(spec.model, "http://127.0.0.1:9876"),
+def launching(spec, home, **options):
+    return SimpleNamespace(
+        model_execution=ModelExecution(spec.model, "http://127.0.0.1:9876", **options),
         environment=SimpleNamespace(for_exec=lambda: {"MOBE_AGENT_DIR": str(home)}),
     )
-    return execution_directory(spec, launch)
+
+
+def start(spec, home, **options):
+    return execution_directory(spec, launching(spec, home, **options))
 
 
 @pytest.fixture
@@ -62,13 +65,35 @@ def test_members_of_one_agent_stay_apart(home):
     assert len({start(spec, home) for spec in specs}) == len(specs)
 
 
-def test_the_folder_does_not_depend_on_the_machine_or_the_agent_name(home):
+def test_the_folder_does_not_depend_on_the_agent_name_and_no_two_addresses_share_one(home):
     assert binding_directory(SPEC, home) == binding_directory(replace(SPEC, name="moved", member="moved"), home)
-    here, there, another = (
-        binding_directory(replace(SPEC, member=f"agent:owner:{node}:{agent}"), home)
-        for node, agent in (("here", "a.one"), ("there", "a.one"), ("here", "a.two"))
-    )
-    assert here == there != another
+    members = ("agent:owner:here:worker", "agent:owner:there:worker", "agent:other:here:worker", "worker", "a.two")
+    assert len({binding_directory(replace(SPEC, member=member), home) for member in members}) == len(members)
+
+
+def test_an_empty_new_folder_does_not_hide_the_old_conversation(home):
+    current = start(SPEC, home)
+    old = keep(old_folder(SPEC, home))
+    assert binding_directory(SPEC, home) == old
+    assert start(SPEC, home) == current
+    assert (current / "talk.jsonl").read_text() == "talk" and not old.exists()
+
+
+def test_a_start_that_must_not_move_the_folder_uses_the_old_one(home):
+    old = keep(old_folder(SPEC, home))
+    assert start(SPEC, home, keep_folder=True) == old == binding_directory(SPEC, home)
+    assert (old / "talk.jsonl").read_text() == "talk" and not (home / "harness").exists()
+
+
+def test_a_running_program_is_adopted_in_the_folder_it_started_in(home):
+    old, launch = keep(old_folder(SPEC, home)), launching(SPEC, home)
+    current = start(SPEC, home)
+    keep(old, "written by an older version")
+    assert adopted_directory(SPEC, launch, None) == old
+    assert adopted_directory(SPEC, launch, str(old)) == old
+    assert adopted_directory(SPEC, launch, str(current)) == current
+    with pytest.raises(RuntimeError, match="another harness folder"):
+        adopted_directory(SPEC, launch, str(home))
 
 
 def test_a_start_moves_the_folder_of_the_saved_launch_once_and_no_other(home):

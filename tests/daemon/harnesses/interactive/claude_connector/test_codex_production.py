@@ -9,6 +9,7 @@ import pytest
 from mobe.core.edge.adapters.harness.codex import interface
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
 from mobe.core.runtime.ports import TerminalEvidence
+from mobe.core.runtime.ports.interface import binding_directory
 from tests.daemon.application.actors.harness_home.test_directory import old_folder
 from tests.daemon.application.actors.model_configuration.test_coordinator import setup as setup
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
@@ -39,7 +40,7 @@ def codex_host(monkeypatch, tmp_path):
     def prepare(spec, **kwargs):
         assert kwargs['context'] == ctx and kwargs['session_ref'] is None
         return SimpleNamespace(server_argv=('codex', 'app-server'), tui_argv=('codex', '--remote'),
-                               environment={}, client=client())
+                               environment={'CODEX_HOME': str(tmp_path / 'harness-data')}, client=client())
 
     def create_carrier(server, *, binding, state_path, **kwargs):
         assert binding.session_ref == session and Path(state_path).parent.is_dir()
@@ -288,6 +289,11 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, monkeypatch, ch
         roles = {'server-digest': {'app-server'}, 'tui-digest': {'tui'}, 'both-digests': {'app-server', 'tui'}}
         rig.host.rows = tuple(replace(row, spec_digest='mismatched') if row.key.role in roles[change] else row
                               for row in rig.host.rows)
+    generation, = (app.state_dir / 'hc/codex').glob('*/*/*/harness-folder')
+    assert generation.read_text() == str(tmp_path / 'harness-data')
+    generation.unlink()
+    moved = binding_directory(durable, tmp_path)
+    (moved / 'moved-before-the-return').mkdir(mode=0o700, parents=True)
     old = old_folder(durable, tmp_path)
     old.mkdir(mode=0o700, parents=True)
     roots = []
@@ -296,7 +302,7 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, monkeypatch, ch
                         lambda *args, native_root, **kw: roots.append(native_root) or connect(*args, **kw))
     if refusal is None:
         adopted = owner(current, channel, launch, {})
-        assert roots == [old] and old.is_dir() and not (tmp_path / 'harness').exists()
+        assert roots == [old] and old.is_dir() and (moved / 'moved-before-the-return').is_dir()
         assert adopted.binding == process.binding and clients[-1].expectations == [session]
         assert carriers[-1].started
     else:

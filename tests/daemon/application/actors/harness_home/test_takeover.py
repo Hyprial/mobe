@@ -1,6 +1,10 @@
 """Real launches and resume checks of a member whose harness data an older version stored (#2673)."""
 
 import os
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
+from mobe.core.app.application.model_binding import admission
 from mobe.core.app.application.model_binding.admission import pin
 from mobe.core.edge.adapters.harness.agent_sdk.missing_session import transcript_is_absent
 from mobe.core.edge.adapters.harness.codex.launch.gateway import gateway_home
@@ -49,6 +54,9 @@ def test_a_start_continues_the_saved_conversation_from_the_new_folder(case, save
     app, *_, launch = case
     row, home, old = saved
     write(old, "config.toml", 'model = "stale"\n')
+    with closing(sqlite3.connect(old / "state_5.sqlite")) as database, database:
+        database.execute("CREATE TABLE threads (id TEXT, rollout_path TEXT)")
+        database.execute("INSERT INTO threads VALUES ('talk', ?)", (str(old / CODEX.format("talk")),))
     check(app, row)
     prepared = launch(row)
     assert old.is_dir() and not (home / "harness").exists()
@@ -57,25 +65,32 @@ def test_a_start_continues_the_saved_conversation_from_the_new_folder(case, save
     assert not old.exists()
     assert (root / CODEX.format("talk")).read_text() == "{}\n"
     assert "stale" not in (root / "config.toml").read_text()
+    with closing(sqlite3.connect(root / "state_5.sqlite")) as database:
+        assert database.execute("SELECT rollout_path FROM threads").fetchall() == [(str(root / CODEX.format("talk")),)]
     check(app, row)
 
 
-def test_a_worker_left_by_an_earlier_daemon_blocks_the_move(case, saved):
+def test_the_folder_stays_while_a_worker_of_an_earlier_daemon_may_still_run(case, saved, monkeypatch):
     app, *_, launch = case
     row, home, old = saved
     left = {"harnessId": f"codex:{row.member}", "pid": os.getpid(), "marker": process_birth_identity(os.getpid())}
-    rows = [left]
+    rows = []
     app._harnesses = SimpleNamespace(orphan_status=lambda: tuple(rows))
-    with pytest.raises(DaemonRequestError) as refused:
-        launch(row)
-    assert refused.value.code == "TERMINAL_STILL_FINISHING"
-    assert old.is_dir() and not (home / "harness").exists()
-    for gone in ({**left, "harnessId": "codex:another"}, {**left, "marker": None}, {**left, "pid": None}):
+    ended = subprocess.Popen([sys.executable, "-c", ""], start_new_session=True)
+    ended.wait()
+    for unsure in (left, {**left, "marker": None}, {**left, "marker": "opaque"}, {**left, "pid": None}):
+        rows[:] = [unsure]
+        assert gateway_home(row, launch(row)) == old, unsure
+        assert (old / CODEX.format("talk")).is_file() and not (home / "harness").exists()
+    with monkeypatch.context() as patch:
+        patch.setattr(admission, "process_birth_identity", lambda _pid: None)
+        rows[:] = [left]
+        assert launch(row).model_execution.keep_folder
+    replaced = f"{left['marker'].partition(':')[0]}:1"
+    for gone in ({**left, "harnessId": "codex:another"}, {**left, "marker": replaced}, {**left, "pid": ended.pid}):
         rows[:] = [gone]
-        launch(row)
-    rows[:] = [left]
-    old.rename(old.with_name("moved-away"))
-    launch(row)
+        assert not launch(row).model_execution.keep_folder, gone
+    assert gateway_home(row, launch(row)).is_relative_to(home / "harness") and not old.exists()
 
 
 def test_a_model_change_is_still_refused_and_moves_nothing(case, saved):

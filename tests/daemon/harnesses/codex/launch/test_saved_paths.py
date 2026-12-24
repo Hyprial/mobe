@@ -51,14 +51,23 @@ def test_a_path_without_a_file_here_and_a_correct_path_stay(homes):
     assert {key: value[0] for key, value in saved(new).items()} == dict(rows)
 
 
-def test_an_unknown_layout_is_left_alone_and_a_broken_database_is_named(homes):
+def test_an_unknown_layout_is_left_alone(homes):
     old, new = homes
     database(new, [("talk", str(old / FILE.format("talk")))], "id TEXT, file TEXT, title TEXT")
     correct_saved_paths(new)
     assert saved(new) == {"talk": (str(old / FILE.format("talk")), "kept")}
-    (new / "state_6.sqlite").write_bytes(b"not a database" * 100)
-    with pytest.raises(RuntimeError, match="state_6.sqlite"):
+
+
+def test_a_damaged_or_locked_database_does_not_stop_the_others(homes, caplog):
+    old, new = homes
+    database(new, [("talk", str(old / FILE.format("talk")))])
+    (new / "state_4.sqlite").write_bytes(b"not a database" * 100)
+    (new / "state_3.sqlite").write_bytes((new / "state_5.sqlite").read_bytes())
+    with closing(sqlite3.connect(new / "state_3.sqlite")) as other:
+        other.execute("BEGIN EXCLUSIVE")
         correct_saved_paths(new)
+    assert saved(new) == {"talk": (str(new / FILE.format("talk")), "kept")}
+    assert "state_3.sqlite" in caplog.text and "state_4.sqlite" in caplog.text
 
 
 def test_a_home_without_a_database_needs_nothing(tmp_path):
