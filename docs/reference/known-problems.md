@@ -5645,6 +5645,6 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象。新建并启动、但还没说过话的 Claude Agent，在 daemon 重启或更新后恢复不了。因为 KP-500，daemon 也会约一分钟不应答。
 - 影响范围。一句话都没说过的 Claude Agent 不会自动回来。说过话的 Agent 会自动回来，但这一分钟里它们的请求也得不到应答。
 - 依据。由 agent t39r@hq 在 Linux 上实测，0.5.6.2、dev `bc667ba894` 和 #2531 各两轮，结果一致：重启后 62.6–63.4 秒才应答，其中恢复 Agent 这一步 60 秒；说过话的 Agent 会回来，历史还在。见 #2542。
-- 规避。等一两分钟后手动启动：`mobe agent start claude --name <名字> --headless`。需要手动启动这一点在 macOS 上实测过；Linux 上要等多久、命令是否一次成功：UNKNOWN，正在测。
+- 规避。更新或重启前，先和每个 Claude Agent 说一句话；说过话的在实测的六轮里都自动回来。已经回不来的，手动启动也不行：0.5.6.2 和 dev 各测一次，都在 81 秒后失败，之后 90 秒仍没起来。怎样救回来：UNKNOWN，正在测。
 - 决定。修复中；若赶上 0.5.7，本条更新为已修复。
 - 负责人。由 agent t39r@hq 跟踪。
