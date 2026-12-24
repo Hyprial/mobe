@@ -17,6 +17,8 @@
  *   `done` / `ask` go to another harness member. The daemon still decides validity on publish.
  * - A saved harness member shows the CLI command that opens its terminal. Jev runs inside the daemon and has none;
  *   the create page has no Agent name to put in it.
+ * - A member whose terminal reports `blocked` says what it waits for, from the reported kind only; a kind that is
+ *   missing or unknown says that the reason was not reported.
  */
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
@@ -85,6 +87,7 @@ export interface HarnessMemberRow {
   readonly isEntry: boolean;
   readonly runtime: HarnessRuntime;
   readonly lastError: string | null;
+  readonly waiting?: string;
 }
 
 export interface AdapterMemberRow {
@@ -122,6 +125,7 @@ export type AgentEditEditor =
       readonly harness: string | null;
       readonly model: string | null;
       readonly attachCommand: string | null;
+      readonly waiting?: string;
       readonly modelSaveBlocked: string | null;
       readonly activeModel: AgentModelConfiguration | null;
       readonly allow: number;
@@ -339,6 +343,14 @@ function snapshotMember(snapshot: CellSnapshot | null, ref: string) {
   return snapshot?.members.find((member) => member.name === ref) ?? null;
 }
 
+const WAITING_TEXT = { permission: '等你确认权限', question: '等你回答问题', auth: '等你登录' } as const;
+
+function waitingOf(snapshot: CellSnapshot | null, ref: string): string | undefined {
+  const terminal = snapshotMember(snapshot, ref)?.terminal;
+  if (terminal?.status !== 'blocked') return undefined;
+  return WAITING_TEXT[terminal.statusKind as keyof typeof WAITING_TEXT] ?? '在等你处理（原因没有报告）';
+}
+
 function adapterName(adapters: readonly AdapterInfo[] | null, adapterId: string | null): string {
   if (adapterId === null) return '未选择接入';
   return adapters?.find((adapter) => adapter.adapterId === adapterId)?.name ?? adapterId;
@@ -443,6 +455,7 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
     harness: kind,
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
     attachCommand: attachCommand(source, member.ref, kind),
+    waiting: waitingOf(source.snapshot, member.ref),
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
@@ -502,6 +515,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isEntry: member.ref === entry,
         runtime,
         lastError: runtime === 'failed' ? live?.lastError ?? null : null,
+        waiting: waitingOf(snapshot, member.ref),
       };
     });
   const adapters = draft.members

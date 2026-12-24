@@ -181,6 +181,19 @@ describe('agent edit view model', () => {
     expect(open('lead', { mode: { kind: 'create' }, agentId: null, agentDirectory: null })).toMatchObject({ attachCommand: null });
   });
 
+  it.each([
+    ['permission', '等你确认权限'], ['question', '等你回答问题'], ['auth', '等你登录'],
+    [null, '在等你处理（原因没有报告）'], ['later-kind', '在等你处理（原因没有报告）'],
+  ])('says what a blocked terminal of kind %s waits for', (statusKind, text) => {
+    const live = snapshot([{ name: 'lead', phase: 'ready' }, { name: 'helper', phase: 'ready' }])!;
+    const members = live.members.map((member) => member.name === 'lead'
+      ? { ...member, terminal: { status: 'blocked' as const, statusKind: statusKind as 'auth' | null, statusSinceMs: null, waitingForTurnEnd: false } }
+      : member);
+    const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members } }));
+    expect(model.editor).toMatchObject({ waiting: text });
+    expect(model.members.harness.map((row) => row.waiting)).toEqual([text, undefined]);
+  });
+
   it('gives no deny count unless the Agent is known to be an ordinary one', () => {
     const editor = { kind: 'member', ref: 'lead' } as const;
     const deny = (agentDirectory: AgentEditSource['agentDirectory']) =>

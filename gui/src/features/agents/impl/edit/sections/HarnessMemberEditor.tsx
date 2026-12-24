@@ -82,6 +82,13 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
           <p className="agent-edit__note">{`当前绑定 · ${harnessKindLabel(editor.activeModel.harness)} · ${editor.activeModel.model}`}</p>
         ) : null}
         {editor.modelSaveBlocked ? <Notice tone="warning" role="status">{editor.modelSaveBlocked}</Notice> : null}
+        {editor.waiting ? (
+          <Notice tone="warning" role="status">
+            {editor.attachCommand
+              ? <>{editor.waiting}。请在运行它的电脑上执行 <code>{editor.attachCommand}</code></>
+              : `${editor.waiting}。`}
+          </Notice>
+        ) : null}
         <dl className="agent-edit__facts">
           <div>
             <dt>状态</dt>

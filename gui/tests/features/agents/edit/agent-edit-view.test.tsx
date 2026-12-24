@@ -600,6 +600,22 @@ describe('AgentEditView', () => {
     expect(dialog.queryByRole('combobox', { name: '运行方式' })).toBeNull();
   });
 
+  it('tells the user what a blocked member waits for and which command opens it', () => {
+    const terminal = { status: 'blocked', statusKind: 'permission', statusSinceMs: null, waitingForTurnEnd: false };
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      snapshot: { members: [{ name: 'lead', role: 'harness', phase: 'ready', running: true, lastError: null, terminal }] } as never,
+      agentDirectory: [{
+        actor: 'research', uri: 'agent:team:node:research', agentId: 'a.research', displayName: 'Research', owner: 'team',
+        host: 'node', provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+        runState: { runtime: 'online' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+        hasLastSessionId: null, lastActiveAtMs: null, main: false,
+      }],
+    })} actions={actions({ onSetModel: vi.fn() })} />);
+    const notice = within(screen.getByRole('dialog')).getByRole('status');
+    expect(notice.textContent).toBe('等你确认权限。请在运行它的电脑上执行 mobe agent tui attach research --member lead');
+  });
+
   it('lists the draft model selection before publish without altering the current binding', () => {
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
