@@ -191,6 +191,7 @@ function mountShell(accountActions: AccountActions, initialPage: GuiPageWithoutR
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -340,7 +341,7 @@ describe('组织页 · 登录已失效提示与跳转设置页', () => {
     'uses the same LoginExpiredNotice on OrgOverviewRoute (compact=%s), opens popup in click, navigates to settings for progress, and clears after success',
     async (compact) => {
       if (compact) {
-        vi.spyOn(window, 'matchMedia').mockImplementation((media) => ({
+        vi.stubGlobal('matchMedia', (media: string) => ({
           matches: media === '(max-width: 820px)',
           media,
           onchange: null,
