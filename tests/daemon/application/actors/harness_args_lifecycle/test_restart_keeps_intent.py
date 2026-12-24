@@ -31,6 +31,7 @@ from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownload
 from mobe.kernel import StateDatabase
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
+    _digest,
     _Launcher,
     _member,
     _rows,
@@ -175,7 +176,12 @@ def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
         assert len(launcher.launches) == 1
     else:
         wait_until(lambda: _member(app, cell.cell_id).last_error == failure, timeout=30.0)
+        allow, deny = _template_rules()
+        _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
         assert len(asked) == 1
+        _start(app)
+        wait_until(lambda: (member := _member(app, cell.cell_id)).admitting_work
+                   and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]), timeout=30.0)
     _manager_healthy(app)
 
 

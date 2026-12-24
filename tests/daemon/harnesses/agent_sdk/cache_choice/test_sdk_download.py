@@ -98,9 +98,10 @@ def _reconciled(runtime: ManagedHarnessRuntime, *names: str, key: str, value: ob
     return reached
 
 
-def _copies(rig: Rig) -> list[Path]:
-    root = rig.shared.with_name("uv-sdk")
-    return sorted(root.iterdir()) if root.exists() else []
+def _left(rig: Rig) -> list[Path]:
+    """What an interrupted download leaves at the top of the shared cache."""
+
+    return sorted(rig.shared.glob(".tmp*"))
 
 
 def _check(rig: Rig, uv: str | None = None) -> tuple[str, ...]:
@@ -143,7 +144,6 @@ def test_two_agents_wait_for_one_download_that_outlasts_the_limit(
     _until(_reconciled(daemon, "a1", "a2", key="running", value=True))
     assert rig.index.downloads == 1
     assert all(row.get("error") is None for row in daemon.status())
-    assert len(_copies(rig)) == 1
 
 
 def test_a_failed_download_is_said_once_and_only_a_manual_start_tries_again(
@@ -161,7 +161,6 @@ def test_a_failed_download_is_said_once_and_only_a_manual_start_tries_again(
     for row in _rows(daemon).values():
         assert row["error"] == "组件没有下载成功：连不上下载源，或下载中断。请检查网络后手动启动"
     assert rig.index.downloads == asked
-    assert _copies(rig) == []
 
     rig.index.gone.clear()
     assert daemon.start(_spec(rig, "a1"))
@@ -195,7 +194,7 @@ def test_a_downloaded_sdk_starts_the_next_agent_without_the_network(
     assert daemon.start(_spec(rig, "a2"))
 
     assert _rows(daemon)["a2"]["running"]
-    assert rig.log.sources == ["downloaded"]
+    assert rig.log.sources == ["shared"]
     assert rig.index.requests == []
 
 
@@ -217,7 +216,6 @@ def test_a_daemon_stop_ends_the_download_and_begins_no_other(rig: Rig, download:
 
     assert time.monotonic() - began < 5
     _until(lambda: not run.running, 5)
-    assert _copies(rig) == []
     with pytest.raises(ProcessLookupError):
         os.killpg(group, 0)
     assert isinstance(_refusal(download, rig), ConnectionError)
@@ -231,38 +229,61 @@ def test_the_time_limit_ends_the_download(
     rig.index.hold.set()
     run = _ended(_refusal(download, rig))
     assert run.failure == "组件没有下载成功：下载超时。请检查网络后手动启动"
-    assert _copies(rig) == []
 
 
-def test_cleaning_up_leaves_another_uv_and_finished_copies_alone(
+@posix
+def test_the_next_daemon_deletes_what_an_interrupted_download_left(
     rig: Rig, download: SdkDownload, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = rig.shared.with_name("uv-sdk")
-    finished, left = root / "finished", root / "left-by-a-killed-daemon"
-    for path in (finished, left):
-        path.mkdir(parents=True)
-    (finished / ".mobe-complete").touch()
     monkeypatch.setattr(sdk_download, "DOWNLOAD_LIMIT_SECONDS", 3.0)
     rig.index.hold.set()
+    assert _ended(_refusal(download, rig)).failure is not None
+    left = _left(rig)
+    assert left
     other = subprocess.Popen(
         _check(rig), env=rig.environment("other"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     try:
-        _until(lambda: rig.index.downloads == 1)
-        run = _ended(_refusal(download, rig))
-        assert rig.index.downloads == 2
-        assert run.failure is not None
-        assert other.poll() is None
-        assert _copies(rig) == [finished, left]
-        download.sweep(_check(rig))
-        assert _copies(rig) == [finished]
-        assert other.poll() is None
+        _until(lambda: rig.index.downloads == 2)
+        SdkDownload().sweep(_check(rig))
+        assert set(left) <= set(_left(rig))
 
         rig.index.released.set()
         assert other.wait(30) == 0
     finally:
         other.kill()
         other.wait()
+
+    SdkDownload().sweep(_check(rig))
+    assert _left(rig) == []
+
+
+@posix
+def test_a_sweep_leaves_running_agents_and_finished_packages_alone(
+    rig: Rig, daemon: ManagedHarnessRuntime
+) -> None:
+    assert daemon.start(_spec(rig, "a1"))
+    _until(_reconciled(daemon, "a1", key="running", value=True))
+    kept = {path for name in ("archive-v0", "builds-v0") for path in (rig.shared / name).rglob("*")}
+    assert any(path.parent.name == "builds-v0" and path.name.startswith(".tmp") for path in kept)
+    lock, seen = sdk_download.ProcessFileLock, []
+
+    class Free(lock):
+        def acquire(self, timeout: float, **options: float) -> None:
+            seen.append(self.path)
+
+        def release(self) -> None:
+            pass
+
+    (rig.shared / ".tmpleft").mkdir()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sdk_download, "ProcessFileLock", Free)
+        SdkDownload().sweep(_check(rig))
+
+    assert seen == [rig.shared / ".lock"]
+    assert _left(rig) == []
+    assert all(path.exists() or path.is_symlink() for path in kept)
+    assert _rows(daemon)["a1"]["running"]
 
 
 def test_a_slower_start_shares_the_outcome_of_the_download_it_missed(rig: Rig, download: SdkDownload) -> None:
@@ -290,13 +311,12 @@ def test_a_reconnecting_agent_never_repeats_a_failed_download(rig: Rig, download
     assert rig.index.downloads == asked
 
 
-def _broken_for_offline_runs(rig: Rig) -> str:
-    """A uv that says why it cannot run offline, which has nothing to do with the SDK."""
+def _broken(rig: Rig) -> str:
+    """A uv that says why it cannot start the Agent, which has nothing to do with the SDK."""
 
     uv = rig.root / "uv"
     uv.write_text(
-        f'#!/bin/sh\ncase " $* " in *" --offline "*) echo "this Agent is broken" >&2; exit 3;; esac\n'
-        f'exec "{rig.uv}" "$@"\n', encoding="utf-8",
+        '#!/bin/sh\ncase " $* " in *" --offline "*) exit 3;; esac\necho "this Agent is broken" >&2; exit 3\n', encoding="utf-8",
     )
     uv.chmod(0o755)
     return str(uv)
@@ -308,32 +328,19 @@ def test_an_agent_with_another_fault_shows_it_and_harms_no_running_agent(
 ) -> None:
     assert daemon.start(_spec(rig, "a1"))
     _until(_reconciled(daemon, "a1", key="running", value=True))
-    copy, = _copies(rig)
-    files = {path for path in copy.rglob("*") if "claude_agent_sdk" in path.parts}
-    assert files
-    rig.uv_of["a2"] = _broken_for_offline_runs(rig)
+    rig.uv_of["a2"] = _broken(rig)
 
     with pytest.raises(RuntimeError, match="this Agent is broken"):
         daemon.start(_spec(rig, "a2"))
 
-    assert _copies(rig) == [copy]
-    assert files <= set(copy.rglob("*"))
     assert _rows(daemon)["a1"]["running"]
     assert rig.index.downloads == 1
 
 
-def test_a_replaced_copy_is_deleted_only_by_the_next_daemon(rig: Rig, download: SdkDownload) -> None:
+def test_a_download_that_does_not_help_is_not_repeated(rig: Rig, download: SdkDownload) -> None:
     assert _ended(_refusal(download, rig)).failure is None
-    old, = _copies(rig)
-    second, third = SdkDownload(), SdkDownload()
-
-    second.sweep(_check(rig))
-    assert _ended(_refusal(second, rig)).failure is None
-    second.sweep(_check(rig))
-    assert old in _copies(rig) and len(_copies(rig)) == 2
-
-    third.sweep(_check(rig))
-    assert old not in _copies(rig) and len(_copies(rig)) == 1
+    assert _refusal(download, rig) is None
+    assert rig.index.downloads == 1
 
 
 @posix
@@ -348,7 +355,6 @@ def test_a_full_disk_is_named(rig: Rig, download: SdkDownload) -> None:
 def test_a_uv_that_cannot_run_ends_the_download(rig: Rig, download: SdkDownload, tmp_path: Path) -> None:
     run = _ended(_refusal(download, rig, str(tmp_path / "absent")))
     assert run.failure == "组件没有下载成功：无法运行下载程序。请查看日志后手动启动"
-    assert _copies(rig) == []
 
 
 @posix
@@ -369,7 +375,7 @@ async def test_checks_that_ran_out_of_time_begin_no_download(
     async with client:
         assert client.last_ready is not None
 
-    assert rig.log.sources == ["unchecked"]
+    assert rig.log.sources == ["network"]
     assert download._run is None
 
 

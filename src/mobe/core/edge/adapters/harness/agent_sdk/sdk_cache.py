@@ -4,8 +4,8 @@
 0.5.6.2 kept one SDK copy per Agent. #1919 moved to one cache shared by a
 MOBE_HOME, which is empty after an update, so the first start had to download
 the whole SDK inside the start limit. A start now uses the Agent's own old
-cache if it is complete, else the shared one, else the one that the daemon
-downloaded. Without any of them the daemon downloads it before the next start.
+cache if it is complete, else the shared one. Without either the daemon
+downloads it into the shared one before the next start.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from contextlib import suppress
 
 from mobe.kernel import Logger, OwnedProcessGroup
 
-from .sdk_download import SdkDownload, downloaded_copies
+from .sdk_download import SdkDownload
 
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
@@ -59,7 +59,7 @@ def _check_command(command: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """The starts without network: from the Agent's own cache, the shared one, then the downloaded one.
+    """The starts without network: from the Agent's own cache, then from the shared one.
 
     uv locks a package in a cache while it downloads it, and an offline start
     waits for that lock. The Agent's own cache comes first, because a download
@@ -76,11 +76,7 @@ def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ..
         return ()
     at = command.index("--cache-dir")
     shared = (*command[:2], "--offline", *command[2:])
-    return (
-        ("agent", (*shared[: at + 1], *shared[at + 3 :])),
-        ("shared", shared),
-        *(("downloaded", (*shared[: at + 2], str(copy), *shared[at + 3 :])) for copy in downloaded_copies(command)),
-    )
+    return ("agent", (*shared[: at + 1], *shared[at + 3 :])), ("shared", shared)
 
 
 async def choose_sdk_cache(
@@ -129,14 +125,10 @@ async def choose_sdk_cache(
             source, command = name, candidate
             break
     refusal = None
-    if source == "network":
-        ran_out = loop.time() >= checks_end
-        if download is not None and not ran_out:
-            refusal = download.refusal(
-                _check_command(command), env=env, logger=logger, began=began, reconnects=reconnects
-            )
-        if ran_out or (download is not None and refusal is None):
-            source, command = "unchecked", dict(offline_commands(command)).get("downloaded", command)
+    if source == "network" and download is not None and loop.time() < checks_end:
+        refusal = download.refusal(
+            _check_command(command), env=env, logger=logger, began=began, reconnects=reconnects
+        )
     await settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)

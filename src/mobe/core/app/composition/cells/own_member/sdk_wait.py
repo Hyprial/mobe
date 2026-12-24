@@ -47,16 +47,21 @@ class SdkWaits:
         self._closed.set()
 
     def _follow(self, harnesses: Any, harness_id: str, cell_id: str, member: str) -> None:
-        while not self._closed.wait(_LOOK_SECONDS):
-            row = harnesses.actor.read_harness(harness_id)
-            waits = row is not None and not row.running and (
-                row.starting or row.state == "retrying" or str(row.error).startswith(SdkDownloadPending.MARK)
-            )
-            if waits:
-                continue
+        row = None
+        try:
+            while not self._closed.wait(_LOOK_SECONDS):
+                row = harnesses.actor.read_harness(harness_id)
+                if row is None or row.running or not (
+                    row.starting or row.state == "retrying" or str(row.error).startswith(SdkDownloadPending.MARK)
+                ):
+                    break
+        finally:
             with self._lock:
                 self._followed.discard(harness_id)
-            cell = None if row is None else self._app._cell_runtime.lookup(cell_id)
-            if cell is not None:
-                self._app._cell_reconcile_coordinator.on_index((cell,), recheck=(member,))
+        runtime = getattr(self._app, "_cell_runtime", None)
+        coordinator = getattr(self._app, "_cell_reconcile_coordinator", None)
+        if self._closed.is_set() or row is None or runtime is None or coordinator is None:
             return
+        cell = runtime.lookup(cell_id)
+        if cell is not None:
+            coordinator.on_index((cell,), recheck=(member,))

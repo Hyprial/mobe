@@ -5,13 +5,12 @@ the one ``SdkDownload`` of the daemon and ends at once with
 ``SdkDownloadPending``; the actor starts the Agent again when the download has
 ended. uv cannot resume a download, so nothing but this module may end one.
 
-Each download has a cache directory of its own next to the shared cache and
-marks it when uv has verified the SDK in it; starts read it offline. The Python
-environment of a running Agent lies in that directory, so a finished copy is
-never deleted while the daemon runs: a newer one only takes its mark away. The
-next daemon deletes what has no mark before its first Agent starts. A download
-that fails deletes its own directory at once. The shared cache, where other uv
-processes may be writing, is never cleaned.
+The download goes into the shared uv cache, which several uv processes may use
+at once. An interrupted one leaves half unpacked packages in ``.tmp*`` at the
+top of that cache, about 245 MB each time. The next daemon deletes them before
+its first Agent starts, unless another uv holds the lock of the cache. The
+``.tmp*`` in ``builds-v0`` are the environments of running Agents: never touch
+them.
 """
 
 from __future__ import annotations
@@ -21,39 +20,23 @@ import re
 import shutil
 import threading
 import time
-import uuid
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
 from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownloadedError
-from mobe.kernel import Logger, create_owned_process_group, is_windows_owned_process_group, spawn_kwargs
+from mobe.kernel import Logger, ProcessFileLock, create_owned_process_group, is_windows_owned_process_group, spawn_kwargs
 
 from ..readiness import startup_stderr_tail
 
 DOWNLOAD_LIMIT_SECONDS = 30 * 60.0
 _END_SECONDS = 2.0
-_COMPLETE = ".mobe-complete"
 _DISK_FULL = re.compile(r"No space left on device|os error (?:28|112)\b")
 _NETWORK = re.compile(r"Failed to (?:fetch|download)|error sending request|Could not connect|response body|timed out")
 
 
-def _copies(command: tuple[str, ...]) -> tuple[Path, ...]:
-    root = Path(command[command.index("--cache-dir") + 1]).with_name("uv-sdk")
-    try:
-        return tuple(sorted(path for path in root.iterdir() if path.is_dir()))
-    except OSError:
-        return ()
-
-
-def downloaded_copies(command: tuple[str, ...]) -> tuple[Path, ...]:
-    """The finished downloads next to the shared cache of ``command``; normally one."""
-
-    return tuple(path for path in _copies(command) if (path / _COMPLETE).is_file())
-
-
 class _Run:
-    """One download, from its thread's start to the removal of what it leaves."""
+    """One download, from its thread's start to its outcome."""
 
     def __init__(self, command: tuple[str, ...], env: Mapping[str, str], logger: Logger | None) -> None:
         self.failure: str | None = None
@@ -74,27 +57,17 @@ class _Run:
 
     def _work(self, command: tuple[str, ...], env: dict[str, str], logger: Logger | None) -> None:
         began, detail, reason, advice = time.monotonic(), "", None, "请查看日志后手动启动"
-        at = command.index("--cache-dir") + 1
-        target = Path(command[at]).with_name("uv-sdk") / uuid.uuid4().hex
         try:
-            finished = downloaded_copies(command)
-            target.mkdir(parents=True)
-            code, detail = asyncio.run(self._uv((*command[:at], str(target), *command[at + 1 :]), env))
-            if code == 0:
-                (target / _COMPLETE).touch()
-                for old in finished:
-                    with suppress(OSError):
-                        (old / _COMPLETE).unlink()
-            elif _NETWORK.search(detail):
-                reason, advice = "连不上下载源，或下载中断", "请检查网络后手动启动"
-            else:
+            code, detail = asyncio.run(self._uv(command, env))
+            if code != 0:
                 reason = "下载程序出错"
+                if _NETWORK.search(detail):
+                    reason, advice = "连不上下载源，或下载中断", "请检查网络后手动启动"
         except TimeoutError:
             reason, advice = "下载超时", "请检查网络后手动启动"
         except Exception as error:  # noqa: BLE001 - waiting starts need an outcome whatever ended the download
             reason, detail = "无法运行下载程序", f"{type(error).__name__}: {error}"
         if reason is not None:
-            shutil.rmtree(target, ignore_errors=True)
             if _DISK_FULL.search(detail):
                 reason, advice = "磁盘空间不足", "请清理磁盘后手动启动"
             self.failure = f"{SdkNotDownloadedError.MARK}：{reason}。{advice}"
@@ -133,13 +106,25 @@ class SdkDownload:
         self._closed = self._swept = False
 
     def sweep(self, command: tuple[str, ...]) -> None:
-        """Delete what earlier daemons left without a mark, once and before the first Agent starts."""
+        """Delete what interrupted downloads left, once and before the first Agent starts."""
 
+        cache = Path(command[command.index("--cache-dir") + 1])
         with self._lock:
-            if not self._swept:
-                self._swept = True
-                for left in set(_copies(command)) - set(downloaded_copies(command)):
-                    shutil.rmtree(left, ignore_errors=True)
+            if self._swept:
+                return
+            self._swept = True
+            left, lock = tuple(cache.glob(".tmp*")), ProcessFileLock(cache / ".lock")
+            if not left or not lock.path.exists():
+                return
+            try:
+                lock.acquire(0.0)
+            except OSError:
+                return
+            try:
+                for path in left:
+                    shutil.rmtree(path, ignore_errors=True)
+            finally:
+                lock.release()
 
     def refusal(
         self, command: tuple[str, ...], *, env: Mapping[str, str], logger: Logger | None, began: float,
