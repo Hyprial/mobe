@@ -36,7 +36,8 @@
 # - While the list trusts another key, this device signs nothing: the earlier
 #   private key is gone when a new one is made. R2 always needs a new pinning then.
 # - AUTHORITY_REQUIRED means that this network does not use the list. It is asked
-#   again only after its device table changes.
+#   again only after its device table or its managing devices change; the latter does
+#   not raise the revision of the table.
 # - No login credential is read here (rule T11); the private key stays with ``sign``.
 """Keep the signed device list of each organization network up to date (#2699)."""
 
@@ -174,7 +175,7 @@ class SignedRosters:
             self._report("failed", "", type(error).__name__, code=getattr(error, "code", None))
             return
         for table in tables:
-            version = (table.revision, table.role)
+            version = (table.revision, table.role, table.authority_device_ids)
             if table.closed or not table.member_ready or self._refused.get(table.tailnet_id) == version:
                 continue
             try:
