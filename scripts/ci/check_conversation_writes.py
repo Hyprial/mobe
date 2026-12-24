@@ -34,7 +34,8 @@
 # - QUEUE: outside QUEUE_HOMES nobody takes messages from the delivery queue (QUEUE_READS). Counts and delivery states
 #   are not listed: after the switch the queue only says who has something new. The recorder, which copies the queue
 #   into the conversation file, is counted too, because it goes away with the switch.
-# - SQL (blocks, no ledger): only QUEUE_HOMES name the queue's tables in a statement.
+# - SQL (blocks, no ledger): only QUEUE_HOMES name the queue's tables in a statement. Upper-case keywords count in any
+#   string; other cases only when the string starts as a statement, because "into inbox" is also ordinary English.
 # - COPY (reminder): a table with a message text column, or a class named like a delivery queue, that is new against
 #   the base. Adapters and workflows have good reasons for both, so it never fails the run.
 #
@@ -102,7 +103,10 @@ QUEUE_READS = frozenset({
     "direct_origin", "owner_returns", "correlated_request", "correlated_reply", "lookup_send", "key_lookup_send",
     "outbox_items", "outbox_item", "outbox_item_for_message",
 })
-QUEUE_TABLES = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(inbox|outbox|sender_copies)\b")
+_QUEUE_TABLE = r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:\w+\.)?[\"`\[]?(?i:(inbox|outbox|sender_copies))\b"
+QUEUE_TABLES = re.compile(_QUEUE_TABLE)
+QUEUE_TABLES_ANY_CASE = re.compile(_QUEUE_TABLE, re.IGNORECASE)
+STATEMENT = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH)\b", re.IGNORECASE)
 TEXT_WRITERS = frozenset({"write_text", "write_text_stored"})
 PATH_NAMES = frozenset({"block_path", "GROUPS_ROOT"})
 OLD_NAMES = frozenset({
@@ -256,8 +260,9 @@ def _read_argument(call: ast.Call) -> list[ast.AST]:
     named = [keyword.value for keyword in call.keywords if keyword.arg in ("node", "path")]
     if named:
         return named
-    if call.args and not _is_encoding(call.args[-1]):
-        return [call.args[min(len(call.args), 2) - 1]]
+    given = [item for item in call.args if not _is_encoding(item)]
+    if given:
+        return [given[min(len(given), 2) - 1]]
     return [call.func.value] if isinstance(call.func, ast.Attribute) else []
 
 
@@ -354,6 +359,10 @@ class _Scanner(ast.NodeVisitor):
             if alias.asname not in (None, alias.name):
                 self._use(node, alias.name, module == PEER)
 
+    def _opener(self, node: ast.AST) -> None:
+        if not self.owner and not self.path.startswith(COMPOSITION):
+            self._hit(node, "OPEN", f"uses {OPENER}")
+
     def _conversation_import(self, node: ast.ImportFrom, module: str, name: str) -> None:
         if name == OPENER and _inside(module):
             if not self.path.startswith(COMPOSITION):
@@ -374,9 +383,21 @@ class _Scanner(ast.NodeVisitor):
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if isinstance(node.ctx, ast.Load):
-            if node.attr == OPENER and not self.owner and not self.path.startswith(COMPOSITION):
-                self._hit(node, "OPEN", f"uses {OPENER}")
+            if node.attr == OPENER:
+                self._opener(node)
             self._use(node, node.attr, _last_name(node.value) in self.peers)
+        self.generic_visit(node)
+
+    def _statement(self, node: ast.expr, text: str) -> None:
+        pattern = QUEUE_TABLES_ANY_CASE if STATEMENT.match(text) else QUEUE_TABLES
+        queue = None if self.queue_home else pattern.search(text)
+        if queue and not any(item.rule == "SQL" and item.line == node.lineno for item in self.found):
+            self._hit(node, "SQL", f"queries the table {queue.group(1)}")
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        self._statement(node, "".join(
+            part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else "x" for part in node.values
+        ))
         self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
@@ -384,9 +405,7 @@ class _Scanner(ast.NodeVisitor):
             return
         if node.value in CHANNEL_METHODS:
             self._channel(node, node.value)
-        queue = None if self.queue_home else QUEUE_TABLES.search(node.value)
-        if queue:
-            self._hit(node, "SQL", f"queries the table {queue.group(1)}")
+        self._statement(node, node.value)
         table = TABLE.search(node.value)
         if table and TEXT_COLUMN.search(table.group(2)):
             self._hit(node, "COPY", f"table {table.group(1)} holds message text")
@@ -408,6 +427,8 @@ class _Scanner(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         name = _last_name(node.func)
         if name == "getattr" and len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+            if node.args[1].value == OPENER:
+                self._opener(node)
             self._use(node, str(node.args[1].value), _last_name(node.args[0]) in self.peers)
         if name in TEXT_WRITERS and not self.owner and any(map(_is_conversation_path, _file_argument(node))):
             self._hit(node, "BODY", f"{name} to a conversation path")
@@ -518,7 +539,7 @@ CONTROLS: dict[str, tuple[str, str, list[str]]] = {
     "pass a new name on": (f"{FACADE}.py", "from .conversations.interface import Message\nfrom .alarm import Alarm\n", ["IMPORT"]),
     "create the module elsewhere": (
         OUTSIDE, f"from {IN}.interface import open_conversations\nfrom {IN} import interface\n"
-        "def f():\n    return interface.open_conversations()\n", ["OPEN", "OPEN"]),
+        "def f():\n    return interface.open_conversations(), getattr(interface, 'open_conversations')\n", ["OPEN"] * 3),
     "create the module": (CREATOR, f"from {IN}.interface import open_conversations\nopen_conversations()\n", []),
     "a method outside the table": (
         OWNER_FILE, "class Conversations:\n    def send(self):\n        pass\n    def _lock(self):\n        pass\n"
@@ -560,7 +581,7 @@ CONTROLS: dict[str, tuple[str, str, list[str]]] = {
     "read the file": (OUTSIDE, "def f(fs, c):\n    return fs.read_text(s, block_path(c))\n", ["READ"]),
     "read the file in other forms": (
         OUTSIDE, "def f(fs, c):\n    fs.read_text(s, node=block_path(c))\n    owner.read_text(block_path(c))\n"
-        "    (root / block_path(c)).read_text('utf-8')\n", ["READ"] * 3),
+        "    (root / block_path(c)).read_text('utf-8')\n    fs.read_text(s, block_path(c), 'utf-8')\n", ["READ"] * 4),
     "read another document": (OUTSIDE, "def f(fs):\n    return fs.read_text(s, 'members.json')\n", []),
     "read a message from the queue": (
         OUTSIDE, "def f(self, a):\n    return self._inbox.pending_messages(a)\n", ["QUEUE"]),
@@ -573,6 +594,12 @@ CONTROLS: dict[str, tuple[str, str, list[str]]] = {
     "query the queue": (OUTSIDE, "def f(db):\n    db.execute('SELECT body FROM outbox WHERE id=?')\n", ["SQL"]),
     "query the queue in a format string": (
         OUTSIDE, "def f(db, c):\n    db.execute(f'SELECT {c} FROM sender_copies')\n", ["SQL"]),
+    "query the queue in other forms": (
+        OUTSIDE, "def f(db, c):\n    db.execute('select body from inbox where id=1')\n"
+        "    db.execute('SELECT body FROM INBOX')\n    db.execute('insert or ignore into main.outbox values (1)')\n"
+        "    db.execute(f'select {c} from sender_copies')\n    db.execute('SELECT 1 FROM \"inbox\"')\n", ["SQL"] * 5),
+    "write English about the queue": (
+        OUTSIDE, "def f(log, n):\n    log('put the row into inbox')\n    log(f'{n} rows from outbox')\n", []),
     "query another table": (OUTSIDE, "def f(db):\n    db.execute('SELECT * FROM outbox_state')\n", []),
     "new public function in the old code": (OLD_FILE, "def send_again(app):\n    pass\n", ["ENTRY"]),
     "new public method in the old code": (OLD_FILE, "class A:\n    def push(self):\n        pass\n", ["ENTRY", "ENTRY"]),
