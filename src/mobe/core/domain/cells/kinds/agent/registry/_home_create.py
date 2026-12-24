@@ -553,8 +553,10 @@ class _RegistryHomeCreateMixin:
                 "SELECT active, payload FROM lifecycle_resources WHERE resource_key = ?",
                 (f"agent-record:{agent.actor}",),
             ).fetchone()
+            prior = json.loads(reservation.claim_payload).get("priorHome")
             if (
-                row is not None
+                (prior is None or prior.get("status") != "ready")
+                and row is not None
                 and not bool(row["active"])
                 and json.loads(str(row["payload"])) == agent.to_json()
             ):
@@ -608,7 +610,7 @@ class _RegistryHomeCreateMixin:
                     # Admission succeeded before a crash/timeout. Replays
                     # converge that exact incarnation instead of allocating a
                     # new token or deleting the already-created filesystem.
-                    agent = pending_agent
+                    agent = self._as_requested(pending_agent, agent)
                     resume_claim = pending_home
         # A daemon may have crashed after committing destroy's durable revoke
         # but before finishing filesystem retirement.  The revoked receipt,

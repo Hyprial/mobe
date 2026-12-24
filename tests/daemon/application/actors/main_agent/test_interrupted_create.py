@@ -26,6 +26,7 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.actors.agents_admin.main_agent import CLAIM_FILE
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.runtime.agent.home.config import AgentConfig
 from mobe.core.runtime.agent.home.provisioner import AgentHomeError, HomeReceipt
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import boot_like_services
@@ -679,3 +680,54 @@ def test_a_renamed_machine_keeps_the_reserved_address_consistent(app, tmp_path, 
     public_create(app, params)
     stored = app.agents.require("worker")
     assert (stored.uri, stored.owner, stored.machine) == (reserved["uri"], reserved["owner"], reserved["machine"])
+
+
+def unreserved(app, payload):
+    """Leave what an interrupted create without a claim row leaves: a ready home and the record."""
+    registry = app._agent_registry
+    with registry._lock, registry._db:
+        registry._record_home_resource_locked(HomeReceipt.from_json(payload["replacement"]), False)
+        registry._db.execute(
+            "DELETE FROM lifecycle_resources WHERE resource_key = ?", ("agent-home-effect:create:worker",)
+        )
+
+
+@pytest.mark.parametrize("path", ["actor", "registry"])
+def test_both_create_paths_take_the_new_config_and_harness_args(app, tmp_path, monkeypatch, path):
+    reserved = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    unreserved(app, reserved)
+    source = tmp_path / "config"
+    source.mkdir()
+    create = app.agents.create if path == "actor" else app._agent_registry.create
+    second = asked(tmp_path, "second")
+    create(
+        "worker", cwd=second["cwd"], provider=second["provider"], model=second["model"],
+        config=AgentConfig(source=str(source)).to_json(), harness_args={"pi": ("--second",)},
+        preferred_harness="pi",
+    )
+    agent = assert_settings(app, second, reserved["agent"])
+    assert agent.config.source == str(source) and agent.harness_args == {"pi": ("--second",)}
+
+
+@pytest.mark.parametrize("claimed", [False, True], ids=["no-claim-row", "claim-row"])
+def test_a_cancelled_retry_leaves_the_name_usable_and_the_files(app, tmp_path, monkeypatch, claimed):
+    reserved = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    unreserved(app, reserved)
+    kept = app._agent_registry.home_provisioner.agents_root / "worker" / "workspace" / "kept"
+    kept.parent.mkdir(exist_ok=True)
+    kept.write_text("user file")
+    if claimed:
+        interrupted_create(app, monkeypatch, asked(tmp_path, "second"))
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            app._agent_registry.home_provisioner,
+            "provision_claimed",
+            lambda receipt: (_ for _ in ()).throw(AgentHomeError("operation-pending", "worker", "test")),
+        )
+        with pytest.raises(Exception):
+            public_create(app, asked(tmp_path, "failed"))
+    assert app.agents.current("worker") is None
+    third = asked(tmp_path, "third")
+    public_create(app, third)
+    assert_settings(app, third, reserved["agent"])
+    assert kept.read_text() == "user file"
