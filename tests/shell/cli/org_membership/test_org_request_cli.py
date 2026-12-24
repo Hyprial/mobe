@@ -330,11 +330,32 @@ def test_org_join_ctrl_c_during_the_wait_posts_nothing_more(monkeypatch, tmp_pat
     {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': None},
     {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': 'yes'},
 ])
-def test_org_join_does_not_wait_for_a_pending_that_is_not_earlier(monkeypatch, tmp_path, data):
+def test_org_join_does_not_treat_non_earlier_pending_as_earlier_request(monkeypatch, tmp_path, data):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', data), JOINED])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {'ok': True, **JOINED}
+    assert seen.joins == [{'link': LINK}] * 2 and seen.sleeps == [5.0]
+    assert WAITING not in result.stderr
+    assert '正在等组织所有者确认' in result.stderr
+
+
+@pytest.mark.parametrize('data', [
+    None,
+    {},
+    {'earlierRequest': False},
+    {'requestId': 'own-request'},
+    {'requestId': 'own-request', 'retryAfterMs': 0},
+    {'retryAfterMs': 5000},
+])
+def test_org_join_does_not_wait_for_malformed_pending_data(monkeypatch, tmp_path, data):
     seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', data)])
     result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
     assert result.exit_code == 1
-    assert json.loads(result.stdout) == {'ok': False, 'code': 'REQUEST_PENDING', 'error': 'pending', 'data': data}
+    expected = {'ok': False, 'code': 'REQUEST_PENDING', 'error': 'pending'}
+    if data is not None:
+        expected['data'] = data
+    assert json.loads(result.stdout) == expected
     assert seen.joins == [{'link': LINK}] and seen.sleeps == []
     assert WAITING not in result.stderr
 
