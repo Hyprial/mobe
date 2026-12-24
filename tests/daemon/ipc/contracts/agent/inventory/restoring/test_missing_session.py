@@ -61,9 +61,22 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
             generated={**worker.identity_environment(), 'MOBE_AGENT_DIR': str(roots.tool_home)},
         ), actor=worker.actor, **({'withheld_services': tuple(withheld)} if withheld else {}))
 
-    launcher = HarnessLauncher(
-        interactive_connectors=dict.fromkeys(('claude', 'codex', 'pi', 'agy'), connector), worker_channel_factory=channel,
-        child_environment_factory=complete, python_delivery_gate=python_worker_delivery_gate)
+    def launch_with(connector):
+        return HarnessLauncher(
+            interactive_connectors=dict.fromkeys(('claude', 'codex', 'pi', 'agy'), connector),
+            worker_channel_factory=channel, child_environment_factory=complete,
+            python_delivery_gate=python_worker_delivery_gate)
+
+    launcher = launch_with(connector)
+    others = []
+
+    def reconnect():
+        """The launcher of a daemon that was started again and remembers nothing."""
+        others.append(MemberTerminalConnector(
+            app, inbox=SimpleNamespace(has_pending_work=lambda _: False), drain_member_turns=lambda: None,
+            supervisor_for=members.member_supervisor))
+        return launch_with(others[-1]).start
+
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
 
     def member(harness, saved=None):
@@ -79,8 +92,10 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
             saved(harness, ref, roots)
         return ref
 
-    yield SimpleNamespace(create=member, host=supervisor, logged=logged, roots=roots, withheld=withheld)
-    connector.close()
+    yield SimpleNamespace(create=member, host=supervisor, logged=logged, roots=roots, withheld=withheld,
+                          launch=lambda spec: launcher.start(spec), reconnect=reconnect)
+    for opened in (connector, *others):
+        opened.close()
 
 
 def _write(path, text):

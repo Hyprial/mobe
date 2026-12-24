@@ -295,6 +295,13 @@ describe('Agent panel on fake ports', () => {
     await screen.findByText('运行中 · 本机 · 保存的 forgejo、grant.abc 密钥没有给到 Agent');
   });
 
+  it('names the member that has the conversation of a member that was not started', async () => {
+    mount({ list: async () => [row('online', { sessionInUse: [{ member: 'second', usedBy: 'first' }] })],
+      cellGet: async () => cellResult() });
+
+    await screen.findByText('运行中 · 本机 · 成员 second 没有启动：会话正被成员 first 使用');
+  });
+
   it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
     const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
     const onOpenMembers = vi.fn();
