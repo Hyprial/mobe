@@ -42,10 +42,20 @@ it again answers 200. The daemon therefore:
   hourly. The account that registered the organization is the only writer.
 - drops the local record of an invitation mailbox found closed. Its
   outstanding invitations stop working.
-- finishes a replacement that was saved but not yet committed to the directory,
-  for instance after a restart. The daemon commits the saved mailbox and creates
-  no other one, only while the directory still publishes the mailbox it replaces.
-  A mailbox that another device published since is left alone.
+- checks one rule whenever it looks for missing mailboxes, also after a restart:
+  this device needs a usable credential and a matching local record for the
+  mailbox the directory publishes. If not, it opens the mailbox again, reusing
+  one it still holds and that the issuer reports open. It leaves the mailbox
+  alone when another management device may be receiving, which is excluded only
+  if the mailbox was this device's own or this device is the only authority.
+  A damaged credential counts as unusable. A directory, credential or authority
+  document that cannot be read now is unknown, and the check waits.
+- replaces in this order: publish the new mailbox in the directory, save the
+  local record, then close the other public mailboxes it holds for the
+  organization and forget their credentials. Until then the old credential stays.
+- compares the published mailbox before it writes a new one. If another device
+  published one in the meantime, that one stays; switching requests on then
+  changes only the switch.
 - opens missing mailboxes one organization at a time. An organization refused
   because the account has no free mailbox is tried again after six to seven
   hours, without delaying the others for that long.
@@ -63,6 +73,10 @@ it again answers 200. The daemon therefore:
   an existing member, from either kind of mailbox, is sent only while the same
   seat is still proven; otherwise the request is refused, or deferred when the
   authority cannot answer.
+- An approval whose credential has expired, or is about to, is not sent. The
+  daemon checks the request again from the start and issues a new credential
+  under a new operation id. The request uses one approval of the daily quota,
+  however often this happens. An expired invitation is refused.
 - A device that is waiting for its organization to sync answers `org.address`
   only from a readable directory that accepts requests. It answers
   `ORG_REQUESTS_CLOSED` when requests are closed and `AUTHORITY_UNREACHABLE`
