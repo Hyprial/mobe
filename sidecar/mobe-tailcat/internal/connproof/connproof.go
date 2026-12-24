@@ -8,12 +8,11 @@
 // Exchange names that key, so a device answers only for itself. It answers for any
 // Org, device and accepting key it is given, so the caller takes these from itself
 // and from the current row it has checked, and only the Nonce from the other side.
-// Verify runs on the
-// accepting device with its server private key. The accepting device fills the
-// Exchange from its own values: the connecting side from that device's row, its own
-// side from itself and ConnectionPublic from the connection. Keys are nodekey: texts
-// as in a row. The accepting device can compute the same answer, so an answer
-// proves nothing to a third party.
+// Verify runs on the accepting device with its server private key. The accepting
+// device fills the Exchange from its own values: the connecting side from that
+// device's row, its own side from itself and ConnectionPublic from the connection.
+// Keys are nodekey: texts as in a row. The accepting device can compute the same
+// answer, so an answer proves nothing to a third party.
 //
 // The caller owns the random number: it picks a fresh Nonce for one connection and
 // accepts one answer for it. These functions keep no state and cannot tell that a
