@@ -110,7 +110,7 @@ def _sweep(cache: Path) -> list[Path]:
     if not left or not lock.path.exists():
         return []
     try:
-        lock.acquire(0.0)
+        lock.acquire(timeout=0.0)
     except (OSError, NotImplementedError):
         return []
     try:
