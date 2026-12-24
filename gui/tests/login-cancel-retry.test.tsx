@@ -139,9 +139,16 @@ it('keeps the answer of the one join when the shell renders again while it runs'
   await screen.findByText(/正在用此账号加入组织。/);
   await attempt.rerender();
   expect(screen.getByRole('dialog').textContent).toMatch(/正在用此账号加入组织。/);
+  const workspace = document.querySelector('[data-shell-page]');
+  const page = workspace?.getAttribute('data-shell-page');
   await act(async () => { releaseJoin(); });
   await waitFor(() => expect(attempt.joins()).toEqual([JOIN]));
-  expect(await screen.findByText('已加入名称同步中')).toBeVisible();
+  expect(await screen.findByText('已加入组织，名称同步中')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(workspace).toBeInTheDocument();
+  expect(workspace).toHaveAttribute('data-shell-page', page);
+  expect(attempt.joins()).toEqual([JOIN]);
 });
 
 it('closes the joining dialog when the account changes while the join runs', async () => {
@@ -188,7 +195,7 @@ it('keeps the reason and next step for an expired invitation after changing tabs
 });
 
 it.each([
-  ['unknown', '结果未知：加入请求可能已生效，未自动重试；请先刷新组织列表确认。'],
+  ['unknown', '加入结果未知，请在组织列表中打开目标组织的名册，核对自己的账号和设备。刷新不会再次提交。'],
   ['stopped', '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。'],
 ] as const)('keeps the %s held join result when switching tabs without submitting again', async (outcome, reason) => {
   const attempt = await askOnce(OWNER, () => {
