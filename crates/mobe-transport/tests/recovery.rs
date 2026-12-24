@@ -16,6 +16,9 @@ mod put_deadline;
 #[path = "recovery/real/support.rs"]
 mod real_support;
 
+#[path = "recovery/real/factory.rs"]
+mod real_factory;
+
 #[path = "recovery/real/closed.rs"]
 mod real_closed;
 
