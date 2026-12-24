@@ -17,7 +17,8 @@ _supervisor_lock = Lock()
 
 _NOT_STOPPED = "Not stopped: the terminal service cannot be checked. Make sure it works, then stop it again."
 _UNLISTED = "Not stopped: process {0} is still running, but the terminal service no longer lists it. End process {0}, then stop it again."
-_UNCONFIRMED = "Not stopped: the terminal service no longer lists the program, and it cannot be confirmed that it has stopped. If you still see that program, close it, then stop it again. If that is still refused, restart the computer."
+STOP_WAY_OUT = "If you still see that program, close it, then stop it again. If that is still refused, restart the computer."
+_UNCONFIRMED = f"Not stopped: the terminal service no longer lists the program, and it cannot be confirmed that it has stopped. {STOP_WAY_OUT}"
 
 
 def _active_members(app):
