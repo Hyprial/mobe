@@ -13,14 +13,15 @@ child, never of the test process. All must exit 0 promptly:
   delivery ends before the process does.
 - second_event_after_gate_closed: the same with events queued behind the
   parked one, which must not be delivered any more.
-- hook_after_gate_closed: background recovery reaches a rebuild hook after the
-  gate has closed, and the hook must not run. An exit callback registered
-  before the native module is loaded runs after the gate's own. It lets the
-  recovery open its session, sees it installed, which is the step before the
-  hook, and gives the hook one second. The first ``hook`` entry comes from an
-  ordinary reconfigure and proves that the hook is registered. To make both
-  opens of the second reconfigure fail, a subscriber callback holds the old
-  session's close until it has taken the released listener port.
+- hook_after_gate_closed: background recovery reaches a before-install rebuild
+  hook after the gate has closed, and the hook must not run. An exit callback
+  registered before the native module is loaded runs after the gate's own. It
+  lets recovery open its session, then waits for installation to prove that
+  skipping the hook released the rebuild guard. The first ``hook`` entry comes
+  from an ordinary reconfigure and proves that the raw binding hook is
+  registered. To make both opens of the second reconfigure fail, a subscriber
+  callback holds the old session's close until it has taken the released
+  listener port.
 - parked_hook: like the released sink, for a rebuild hook on the recovery thread.
   It takes the set-up of hook_after_gate_closed, frees the port before the exit
   and parks a second hook. That scenario's exit callback still runs last, so
@@ -151,7 +152,7 @@ def take_the_port(sample):
 with closing(build_native_transport(None, implementation="python")) as probe:
     config = replace(probe.config, listen=(f"tcp/127.0.0.1:{address[1]}",))
 transport = build_native_transport(config, implementation="rust")
-hook = transport.on_rebuild(lambda: entries.write("hook\\n"))
+hook = transport._native.on_rebuild(lambda: entries.write("hook\\n"))
 transport.reconfigure_connect([])
 subscriber = transport.subscribe("mobe/v1/inbox/actor/message", take_the_port, generation=1)
 transport.put("mobe/v1/inbox/actor/message", b"data")

@@ -62,7 +62,7 @@ fn gate_transport_thread() {
 fn rebuild_hook(hook: Py<PyAny>) -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(move || {
         gate_transport_thread();
-        crate::gate::attach(|py| {
+        crate::gate::try_attach(|py| {
             let _ = hook.bind(py).call0();
         });
     })
