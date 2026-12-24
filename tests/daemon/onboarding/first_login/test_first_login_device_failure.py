@@ -247,7 +247,7 @@ def test_first_login_returns_serving_while_ordinary_join_is_blocked(open_driven,
         org_request_admission=SimpleNamespace(registry_lifecycle=Discovery()),
         _log=lambda *args: logs.append(args),
     )
-    host = SimpleNamespace(dispatcher=running.host.dispatcher)
+    host = SimpleNamespace(dispatcher=running.host.dispatcher, page_sessions=running.host.page_sessions)
 
     def install(_runtime, _application, *, context, completed):
         completed()
@@ -261,6 +261,7 @@ def test_first_login_returns_serving_while_ordinary_join_is_blocked(open_driven,
         None,
         SimpleNamespace(requested=False),
     )
+    assert application._page_sessions is running.host.page_sessions
     discover = application._organization_discovery_after_restore
     worker = threading.Thread(target=discover, name="controlled-login-join")
     worker.start()
