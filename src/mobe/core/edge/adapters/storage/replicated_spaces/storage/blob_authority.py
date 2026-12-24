@@ -3,6 +3,13 @@
 The blob-authority actor child owns command admission. A single bounded effect worker
 owns the underlying BlobStore connection and filesystem operations, keeping SQL
 and fsync away from transport callbacks and facade transactions.
+
+The actor and lane callbacks hold the authority weakly. Python clears those
+references before it finalizes a collected authority, so no callback can settle
+an outstanding call after that. Close then fails those calls itself, and a
+completion that finds no owner is acknowledged at once, so the worker can exit
+(#2872). A failed registration is not on record; the next start registers the
+space from its directory.
 """
 
 from __future__ import annotations
@@ -224,7 +231,7 @@ class BlobAuthority:
         self._closing = False
         self._closed = False
         self._generation = 1
-        owner_ref = weakref.ref(self)
+        self._owner_ref = owner_ref = weakref.ref(self)
 
         def actor_event(event: ActorEvent) -> None:
             owner = owner_ref()
@@ -250,11 +257,10 @@ class BlobAuthority:
             completion: EffectCompleted[_BlobExecution],
         ) -> AdmissionResult:
             owner = owner_ref()
-            return (
-                owner._complete_effect(completion)
-                if owner is not None
-                else AdmissionResult.CLOSED
-            )
+            if owner is not None:
+                return owner._complete_effect(completion)
+            effects.acknowledge(completion.operation_id, completion.generation)
+            return AdmissionResult.CLOSED
 
         self._cell = host.spawn(
             ActorSpec(
@@ -265,13 +271,14 @@ class BlobAuthority:
                 event_sink=actor_event,
             )
         )
-        self._effects: EffectLane[_BlobCommand, _BlobExecution] = host.effect_lane(
+        effects: EffectLane[_BlobCommand, _BlobExecution] = host.effect_lane(
             name="orgfs-blob-effects",
             execute=execute_call,
             complete=complete_call,
             capacity=_BLOB_QUEUE_CAPACITY,
             workers=1,
         )
+        self._effects = effects
 
     def _on_command(self, command: object) -> None:
         if isinstance(command, _BlobCommand):
@@ -663,6 +670,8 @@ class BlobAuthority:
             if self._closed:
                 return True
             self._closing = True
+            if self._owner_ref() is None:
+                self._fail_unreachable_calls()
         with self._drained:
             while self._waiters:
                 remaining = deadline - time.monotonic()
@@ -682,6 +691,15 @@ class BlobAuthority:
             self._generation += 1
             self._closed = True
         return True
+
+    def _fail_unreachable_calls(self) -> None:
+        """Settle, under the lock, the calls of a collected authority; no callback can reach them."""
+        for waiter in self._waiters.values():
+            waiter.error = _BlobFailure("BlobError", "blob authority was collected")
+            waiter.done.set()
+        self._waiters.clear()
+        self._calls.clear()
+        self._submitted.clear()
 
     def __enter__(self) -> "BlobAuthority":
         return self
