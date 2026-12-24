@@ -213,8 +213,8 @@ func TestNewKeyArrivesThroughAnotherDevice(t *testing.T) {
 			want bool
 		}{"the old key": {owner.sign(b, "active", 1, 9), false}, "the new key": {second.sign(b, "active", 1, 9), true}} {
 			talk, line := n.prove(b, c, nil)
-			if !strings.Contains(line, "roster-digest") {
-				t.Fatal(line)
+			if !strings.Contains(line, "roster-digest") || !strings.Contains(line, `"signer":null`) {
+				t.Fatalf("a device that is not the managing one names no key: %s", line)
 			}
 			talk.send("roster-push", map[string]any{"rows": []row{test.row}, "addresses": map[string]string{}, "next": "", "changes": []row{}})
 			talk.read()
