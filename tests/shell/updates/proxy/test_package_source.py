@@ -80,10 +80,11 @@ def test_the_chosen_mirror_is_used_for_this_uv_child_only(update: _Update, monke
     assert "UV_DEFAULT_INDEX" not in pending_restart.os.environ
 
 
-def test_the_record_of_uv_does_not_keep_the_mirror(tmp_path: Path) -> None:
+def test_the_record_of_uv_does_not_keep_the_mirror(update: _Update, tmp_path: Path) -> None:
     """The text is what uv 0.11.7 writes for an install with ``UV_DEFAULT_INDEX``."""
 
-    receipt = tmp_path / "uv-receipt.toml"
+    receipt = tmp_path / "stage/mobe/uv-receipt.toml"
+    receipt.parent.mkdir(parents=True)
     receipt.write_text(
         '[tool]\nrequirements = [{ name = "mobe", path = "/w/mobe.whl" }]\nentrypoints = [\n'
         '    { name = "mobe", install-path = "/b/mobe", from = "mobe" },\n]\n\n[tool.options]\n'
@@ -91,7 +92,9 @@ def test_the_record_of_uv_does_not_keep_the_mirror(tmp_path: Path) -> None:
         'format = "simple", authenticate = "auto" }]\nresolution = "highest"\n',
         encoding="utf-8",
     )
-    pending_restart._forget_index(receipt, MIRROR.index_url)
+    pending_restart._run_from_source(
+        ["uv"], update.first, {"UV_TOOL_DIR": str(tmp_path / "stage")}, 1.0, {}, update.resolved
+    )
     tool = tomllib.loads(receipt.read_text(encoding="utf-8"))["tool"]
     assert tool["options"] == {"resolution": "highest"}
     assert tool["entrypoints"][0]["install-path"] == "/b/mobe"
