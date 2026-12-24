@@ -17,7 +17,7 @@ Decision record (file header; no inline comments by repository rule):
   adapter has no seam that closes its real session while the transport object
   stays in use; the Rust half of the real close is proven with the real
   session and the real error text in
-  crates/mobe-transport/tests/recovery/real_closed.rs.
+  crates/mobe-transport/tests/recovery/real/closed.rs.
 - The Rust case in this file calls ``reconfigure_connect`` on the authority's
   native object, not on the authority. That is a real reopening of the real
   session underneath a live authority, but it is NOT one caused by a closed

@@ -15,7 +15,7 @@
 //! is up by exactly one, there was one reopening, each rebuild hook ran
 //! once, and every declaration made before the close works again, with a
 //! new message in each direction. The pair and its proofs are in
-//! `real_support.rs`.
+//! `support.rs`.
 //!
 //! Three ways of meeting the closed session: one operation, a declaration,
 //! and eight operations at once. All three reopen once.
