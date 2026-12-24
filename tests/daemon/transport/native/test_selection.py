@@ -87,6 +87,35 @@ def test_rust_selection_refuses_binding_without_zenoh_version(monkeypatch):
         loader.load_rust_transport()
 
 
+def _compiled_module(*methods):
+    exports = dict.fromkeys(loader._REQUIRED_EXPORTS)
+    exports["TRANSPORT_ABI_VERSION"] = loader.TRANSPORT_ABI_VERSION
+    exports["ZENOH_VERSION"] = "compiled-version"
+    exports["Transport"] = type("Transport", (), dict.fromkeys(methods, lambda self: None))
+    return SimpleNamespace(**exports)
+
+
+QUERY_CONTROL = ("validate_endpoints", "drain_queries", "resume_queries")
+
+
+def test_rust_loader_accepts_a_binding_with_query_control(monkeypatch):
+    module = _compiled_module(*QUERY_CONTROL)
+    actors = SimpleNamespace(transport=module)
+    monkeypatch.setattr(loader, "importlib", SimpleNamespace(import_module=lambda _name: actors))
+
+    assert loader.load_rust_transport() is module
+
+
+@pytest.mark.parametrize("missing", QUERY_CONTROL)
+def test_rust_loader_refuses_an_outdated_binding_and_names_the_method(monkeypatch, missing):
+    module = _compiled_module(*(name for name in QUERY_CONTROL if name != missing))
+    actors = SimpleNamespace(transport=module)
+    monkeypatch.setattr(loader, "importlib", SimpleNamespace(import_module=lambda _name: actors))
+
+    with pytest.raises(loader.RustBindingUnavailable, match=f"no {missing};.*must be rebuilt"):
+        loader.load_rust_transport()
+
+
 @pytest.mark.parametrize(
     "error", [OSError(EADDRINUSE, "Address already in use"), KeyboardInterrupt()],
     ids=["bind-error", "interrupt"],
