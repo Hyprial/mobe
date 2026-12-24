@@ -28,7 +28,7 @@ def test_owner_generation_changed_during_read_is_conflict_not_idle():
         projection.lifecycle_observations.close()
 
 
-def test_terminal_observation_does_not_grant_headless_process_custody():
+def test_a_terminal_member_has_a_run_identity_only_under_its_own_binding():
     projection = HarnessProjection()
     process = Process()
     process.read_run_facts = lambda: RunFacts(terminal_observed=True, terminal_status="blocked")
@@ -38,8 +38,13 @@ def test_terminal_observation_does_not_grant_headless_process_custody():
     try:
         key = ("claude:a", "token", 1)
         assert projection.read_run_facts()[key].terminal_status == "blocked"
-        assert projection.read_observation_source(*key) is None
-        assert projection.read_run_instance(*key) is None
+        source = projection.read_observation_source(*key)
+        assert source == record.incarnation
+        epoch, instance = projection.read_run_instance(*key)
+        assert epoch == source and instance
+        for other in (("claude:b", "token", 1), ("claude:a", "other", 1), ("claude:a", "token", 2)):
+            assert projection.read_observation_source(*other) is None
+            assert projection.read_run_instance(*other) is None
     finally:
         projection.lifecycle_observations.close()
 
