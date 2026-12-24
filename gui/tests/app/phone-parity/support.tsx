@@ -7,6 +7,7 @@
  * - `mountPhone` renders the real `MobileShellRoot` with a recording bridge, `mountComputer` renders the app over the
  *   in-browser mock. The full phone table is the table that mock advertises, so both sides see the same methods.
  * - `oldComputer` reads the method list a computer without #2429 sends from the daemon's `admission.py`.
+ * - Parameters cross the bridge as JSON, as they do in the native shell, so a key holding `undefined` is not sent.
  * - A refused answer reaches the phone as a dispatched error, as the native bridge reports it. Any other shape would
  *   count as a lost connection and drop the page under test.
  */
@@ -152,7 +153,8 @@ export async function mountPhone({ cases, answers = {}, route, ownerName = 'alic
   const bridge: MobileShellBridge = {
     shellState: same, importIntro: same, startPairing: same, pollPairing: same, connectHost: same, switchHost: same,
     disconnectHost: same,
-    async invoke<TResult>(_host: string, _generation: string, method: string, params: object): Promise<TResult> {
+    async invoke<TResult>(_host: string, _generation: string, method: string, input: object): Promise<TResult> {
+      const params = JSON.parse(JSON.stringify(input)) as object;
       calls.push({ method, params });
       const answer = own[method]?.(params as never);
       if (answer !== undefined) return answer as TResult;
