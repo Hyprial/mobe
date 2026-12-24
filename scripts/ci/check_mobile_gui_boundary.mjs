@@ -28,8 +28,10 @@
  *   admission.py and no longer decides which method families a phone may have.
  *   admission.py and its own tests own that.
  * - What stays here is that the page follows the catalog: a capability must not
- *   exist when no method is served (`holdsWithoutMethods`), and the account is
+ *   exist when no method is served (`possibleWithoutMethods`), and the account is
  *   accepted only in its reviewed assembly (ACCOUNT_ASSEMBLY).
+ * - What the check does not know, it reports. A spread has one condition and two
+ *   object literals of plainly named capabilities; a guard variable is a const.
  * - The ledger is empty: account has that check and agentAdapterBindings is
  *   gated on adapter.list.
  */
@@ -242,7 +244,8 @@ function possibleWithoutMethods(ts, expr, wanted, localGuards) {
         const refused = right.kind === ts.SyntaxKind.NullKeyword && Boolean(stringLiteralText(ts, left.arguments[1]));
         return !refused || wanted !== same;
       }
-      if (ts.isIdentifier(left) && localGuards.has(left.text)) return possible(left, same ? !wanted : wanted);
+      const guard = ts.isIdentifier(left) && right.kind !== ts.SyntaxKind.NullKeyword ? localGuards.get(left.text) : undefined;
+      if (guard?.defined) return guard.defined(same ? !wanted : wanted);
     }
     return true;
   }
@@ -381,7 +384,7 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
   const clientFromConnection = matchesExpression(ts, constInitializer(ts, fnDecl.body.statements, 'client'), 'connection.client');
   const accountAssembled = matchesExpression(ts, constInitializer(ts, fnDecl.body.statements, ACCOUNT_CAPABILITY), ACCOUNT_ASSEMBLY);
   for (const stmt of fnDecl.body.statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
+    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
     for (const decl of stmt.declarationList.declarations) {
       if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
       const name = decl.name.text;
@@ -391,10 +394,12 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
         const whenFalseUndef = ts.isIdentifier(decl.initializer.whenFalse) && decl.initializer.whenFalse.text === 'undefined';
         if (whenFalseUndef || whenTrueUndef) {
           const info = extractGatedMethods(ts, cond, localGuards);
+          const defined = value => possibleWithoutMethods(ts, cond, whenFalseUndef ? value : !value, localGuards);
           localGuards.set(name, {
             usesGuard: info.usesGuard,
             methods: info.methods,
-            possible: value => possibleWithoutMethods(ts, cond, whenFalseUndef ? value : !value, localGuards),
+            defined,
+            possible: value => !value || defined(true),
           });
           continue;
         }
@@ -423,11 +428,16 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
     return;
   }
 
+  const reportOpaque = message => addViolation(violations, rel, 'opaque-capability-spread', `createConnectedGuiCapabilities: ${message}`);
   const matchedBaseline = new Set();
   for (const prop of returnedObj.properties) {
     if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
       const key = propertyNameText(ts, prop.name);
-      if (!key || SAFE_UNCONDITIONAL_CAPABILITIES.has(key)) continue;
+      if (!key) {
+        reportOpaque('a capability needs a fixed name');
+        continue;
+      }
+      if (SAFE_UNCONDITIONAL_CAPABILITIES.has(key)) continue;
       if (key === ACCOUNT_CAPABILITY && accountAssembled && ts.isShorthandPropertyAssignment(prop)) continue;
       const isClient = key === CATALOG_BOUNDED_CAPABILITY;
       if (isClient) {
@@ -451,22 +461,16 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
     if (ts.isSpreadAssignment(prop)) {
       const expr = unwrapParensAndFreeze(ts, prop.expression);
       if (!expr || !ts.isConditionalExpression(expr)) {
-        addViolation(
-          violations,
-          rel,
-          'opaque-capability-spread',
-          'spread inside createConnectedGuiCapabilities must be a conditional expression gated by method availability',
-        );
+        reportOpaque('a spread must be a conditional expression gated by method availability');
         continue;
       }
-      const trueObj = unwrapParensAndFreeze(ts, expr.whenTrue);
-      const falseObj = unwrapParensAndFreeze(ts, expr.whenFalse);
-      const branches = [];
-      if (trueObj && ts.isObjectLiteralExpression(trueObj) && trueObj.properties.length > 0) {
-        branches.push({ obj: trueObj, activeWhenCondTrue: true });
-      }
-      if (falseObj && ts.isObjectLiteralExpression(falseObj) && falseObj.properties.length > 0) {
-        branches.push({ obj: falseObj, activeWhenCondTrue: false });
+      const branches = [
+        { obj: unwrapParensAndFreeze(ts, expr.whenTrue), activeWhenCondTrue: true },
+        { obj: unwrapParensAndFreeze(ts, expr.whenFalse), activeWhenCondTrue: false },
+      ];
+      if (branches.some(({ obj }) => !obj || !ts.isObjectLiteralExpression(obj))) {
+        reportOpaque('each branch of a spread must be an object literal; write the capabilities there, not in a call, a variable or another condition');
+        continue;
       }
       const guardInfo = extractGatedMethods(ts, expr.condition, localGuards);
       for (const branch of branches) {
@@ -475,7 +479,11 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
           const key = (ts.isPropertyAssignment(innerProp) || ts.isShorthandPropertyAssignment(innerProp))
             ? propertyNameText(ts, innerProp.name)
             : null;
-          if (!key || SAFE_UNCONDITIONAL_CAPABILITIES.has(key) || !unguarded) continue;
+          if (!key) {
+            reportOpaque('a branch may hold only capabilities with a fixed name; give a nested spread its own condition at the top level');
+            continue;
+          }
+          if (SAFE_UNCONDITIONAL_CAPABILITIES.has(key) || !unguarded) continue;
           addViolation(
             violations,
             rel,
@@ -485,7 +493,9 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
           );
         }
       }
+      continue;
     }
+    reportOpaque('write a capability as a property, not as a method or accessor');
   }
 
   if (baseline) {
