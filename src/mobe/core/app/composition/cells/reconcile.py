@@ -705,7 +705,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                            rollbackCode=rollback_code)
         if rollback_code is not None:
             return self._completion(
-                intent, None, code, f"{detail}; rollback failed: {rollback_detail}"
+                intent, None, code, f"{detail}\nrollback failed: {rollback_detail}"
             )
         return MemberEffectCompletion(
             fence=intent.fence,

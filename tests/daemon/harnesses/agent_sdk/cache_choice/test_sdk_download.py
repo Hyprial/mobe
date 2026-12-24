@@ -22,7 +22,7 @@ from mobe.core.edge.adapters.harness.agent_sdk.sdk_download import SdkDownload
 from mobe.core.runtime.harness.runtime import launcher as launcher_module
 from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownloadedError
 from mobe.kernel import HarnessLaunchSpec
-from tests.daemon.harnesses.agent_sdk.cache_choice.support import Index, Rig, write_wheel
+from tests.daemon.harnesses.agent_sdk.cache_choice.support import ExitedCheck, Index, Log, Rig, SlowToStop, write_wheel
 from tests.support.actor_hosts import module_actor_host_registry
 
 _LIMIT = 6.0
@@ -106,6 +106,10 @@ def _left(rig: Rig) -> list[Path]:
 
 def _check(rig: Rig, uv: str | None = None) -> tuple[str, ...]:
     return sdk_cache._check_command(rig.client(uv=uv).command)
+
+
+def _caches(rig: Rig) -> list[Path]:
+    return sdk_cache._shared_caches(rig.client().command)
 
 
 def _refusal(download: SdkDownload, rig: Rig, uv: str | None = None) -> Exception:
@@ -245,7 +249,7 @@ def test_the_next_daemon_deletes_what_an_interrupted_download_left(
     )
     try:
         _until(lambda: rig.index.downloads == 2)
-        SdkDownload().sweep(_check(rig), None)
+        SdkDownload().sweep(_caches(rig), None)
         assert set(left) <= set(_left(rig))
 
         rig.index.released.set()
@@ -254,7 +258,7 @@ def test_the_next_daemon_deletes_what_an_interrupted_download_left(
         other.kill()
         other.wait()
 
-    SdkDownload().sweep(_check(rig), None)
+    SdkDownload().sweep(_caches(rig), None)
     assert _left(rig) == []
 
 
@@ -278,7 +282,7 @@ def test_a_sweep_leaves_running_agents_and_finished_packages_alone(
     (rig.shared / ".tmpleft").mkdir()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(sdk_download, "ProcessFileLock", Free)
-        SdkDownload().sweep(_check(rig), None)
+        SdkDownload().sweep(_caches(rig), None)
 
     assert seen == [rig.shared / ".lock"]
     assert _left(rig) == []
@@ -310,7 +314,7 @@ async def test_a_file_that_cannot_be_deleted_is_logged_and_does_not_stop_the_sta
         assert client.last_ready is not None
 
     assert refused
-    assert ("worker.sdk_sweep", {"notDeleted": [".tmpleft"]}) in rig.log.events
+    assert ("worker.sdk_sweep", {"notDeleted": ["uv/.tmpleft"]}) in rig.log.events
     assert rig.log.sources == ["shared"]
 
 
@@ -396,7 +400,7 @@ async def test_checks_that_ran_out_of_time_begin_no_download(
         f'#!/bin/sh\ncase " $* " in *" --offline "*) sleep 60 & wait;; esac\nexec "{rig.uv}" "$@"\n', encoding="utf-8"
     )
     uv.chmod(0o755)
-    monkeypatch.setattr(sdk_cache, "OFFLINE_CHECK_SECONDS", 4.0)
+    monkeypatch.setattr(sdk_cache, "CHECK_SECONDS", {"agent": 1.5, "shared": 2.5})
     client = rig.client(uv=str(uv))
     client.sdk_download = download
 
@@ -405,6 +409,102 @@ async def test_checks_that_ran_out_of_time_begin_no_download(
 
     assert rig.log.sources == ["network"]
     assert download._run is None
+
+
+class _Asked:
+    """Stands in for the download of the daemon and keeps the commands that it was asked to run."""
+
+    def __init__(self) -> None:
+        self.commands: list[tuple[str, ...]] = []
+
+    def sweep(self, caches: object, logger: object) -> None:
+        pass
+
+    def refusal(self, command: tuple[str, ...], **options: object) -> Exception:
+        self.commands.append(command)
+        return ConnectionError("asked for the download")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("codes", "skipped", "target"),
+    [
+        ({"agent": 1, "shared": 1}, (), "uv"),
+        ({"agent": 1, "shared": 97}, (), "uv-2"),
+        ({"shared": 1}, ("agent",), "uv"),
+        ({"agent": None, "shared": 1}, (), "uv"),
+        ({"agent": 1, "shared": None}, (), None),
+        ({"agent": 1}, ("shared",), None),
+        ({}, ("agent", "shared"), None),
+    ],
+    ids=["missing", "damaged", "own-failed", "own-unchecked", "unchecked", "shared-failed", "both-failed"],
+)
+async def test_only_a_shared_cache_that_is_known_to_lack_the_sdk_is_filled(
+    tmp_path: Path, codes: dict[str, int | None], skipped: tuple[str, ...], target: str | None
+) -> None:
+    command = ("uv", "run", "--cache-dir", str(tmp_path / "uv"), "worker")
+    offline = dict(sdk_cache.offline_commands(command))
+    failed = {offline[name] for name in skipped}
+    download, checked = _Asked(), []
+
+    async def spawn(argv: tuple[str, ...], **options: object) -> ExitedCheck:
+        name = "shared" if "--cache-dir" in argv else "agent"
+        checked.append(name)
+        code = codes[name]
+        if code is None:
+            raise OSError("cannot start the check")
+        return ExitedCheck(code)
+
+    async def choose() -> tuple[str, ...]:
+        return await sdk_cache.choose_sdk_cache(
+            command, spawn=spawn, started=lambda process: None, group=SlowToStop(seconds=0.0),
+            env={}, logger=Log(), failed=failed, download=download,
+        )
+
+    if target is None:
+        assert await choose() == command
+        assert download.commands == []
+        assert failed == set()
+    else:
+        with pytest.raises(ConnectionError, match="asked for the download"):
+            await choose()
+        assert download.commands == [("uv", "run", "--cache-dir", str(tmp_path / target), "--version")]
+        assert failed == {offline[name] for name in skipped}
+    assert checked == list(codes)
+
+
+def test_a_damaged_shared_cache_is_replaced_by_the_download(rig: Rig, daemon: ManagedHarnessRuntime) -> None:
+    rig.fill(shared=True)
+    damaged = list(rig.shared.glob("archive-v*/*/claude_agent_sdk/_bundled/claude"))
+    assert damaged
+    for path in damaged:
+        path.write_bytes(b"")
+
+    assert daemon.start(_spec(rig, "a1"))
+    _until(_reconciled(daemon, "a1", key="running", value=True))
+
+    assert rig.log.sources == ["shared"]
+    assert rig.index.downloads == 1
+    assert list(rig.shared.with_name("uv-2").glob("archive-v*/*/claude_agent_sdk/_bundled/claude"))
+    assert all(path.exists() for path in damaged)
+
+
+@pytest.mark.anyio
+async def test_the_newest_shared_cache_is_filled_and_every_one_is_swept(rig: Rig, download: SdkDownload) -> None:
+    newest = rig.shared.with_name("uv-2")
+    for cache in (rig.shared, newest):
+        (cache / ".tmpleft").mkdir(parents=True)
+        (cache / ".lock").touch()
+    client = rig.client()
+    client.sdk_download = download
+
+    with pytest.raises(SdkDownloadPending) as pending:
+        await client.__aenter__()
+
+    assert not (rig.shared / ".tmpleft").exists() and not (newest / ".tmpleft").exists()
+    assert _ended(pending.value).failure is None
+    assert list(newest.glob("archive-v*/*/claude_agent_sdk/__init__.py"))
+    assert not list(rig.shared.glob("archive-v*/*/claude_agent_sdk/__init__.py"))
 
 
 @pytest.mark.anyio

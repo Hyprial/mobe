@@ -408,6 +408,7 @@ class IsolatedAgentSdkClient:
         self._startup_timeout_seconds = startup_timeout_seconds
         self.sdk_download: SdkDownload | None = None
         self.reconnects = False
+        self.failed_caches: set[tuple[str, ...]] = set()
         self._logger = logger
         self.last_ready: dict[str, object] | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -463,12 +464,20 @@ class IsolatedAgentSdkClient:
                 group=self._process_group,
                 env=self._env,
                 logger=self._logger,
+                failed=self.failed_caches,
                 download=self.sdk_download,
                 reconnects=self.reconnects,
             )
         except SdkDownloadPending as pending:
             pending.permanent_start_failure = not self.reconnects
             raise
+        try:
+            return await self._start_session()
+        except Exception:
+            self.failed_caches.add(self.command)
+            raise
+
+    async def _start_session(self) -> Self:
         try:
             return await self._start_worker()
         except ConnectionError as refusal:
@@ -777,7 +786,7 @@ def create_claude_sdk_client(
     runtime_launch_custody: (
         Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
     ) = None,
-) -> AgentSdkClient:
+) -> IsolatedAgentSdkClient:
     logger = (
         Logger.worker(worker_channel.state_dir, runtime="claude", name=spec.name)
         if worker_channel is not None
@@ -843,6 +852,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._on_created = on_created
         self.sdk_client: IsolatedAgentSdkClient | None = None
         self._sdk_download = sdk_download
+        self._failed_caches: set[tuple[str, ...]] = set()
         _validated_claude_launch_environment(
             spec,
             env=env,
@@ -966,4 +976,5 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         )
         self.sdk_client.sdk_download = self._sdk_download
         self.sdk_client.reconnects = self._ready.is_set()
+        self.sdk_client.failed_caches = self._failed_caches
         return self.sdk_client
