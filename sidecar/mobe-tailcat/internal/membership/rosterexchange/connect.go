@@ -18,6 +18,11 @@
 //
 // Rows are sent to a peer only when its row in the local list is active with the keys that
 // were dialed. A removed peer gets its own row when it connects itself.
+//
+// Host is the membership store as this package sees it. Org reports an open organization
+// in which this device is active; Members are the other active devices and Keys names the
+// active device behind every key of all organizations. No method is called while a lock
+// of this package is held.
 package rosterexchange
 
 import (
@@ -67,10 +72,6 @@ func (o Org) addresses() map[string]string {
 	return out
 }
 
-// Host is the membership store as this package sees it. Org reports an open
-// organization in which this device is active; Members are the other active devices and
-// Keys names the active device behind every key of all organizations. No method is
-// called while a lock of this package is held.
 type Host interface {
 	Org(id string) (Org, bool)
 	Dial(ctx context.Context, org Org, peer Member) (net.Conn, error)

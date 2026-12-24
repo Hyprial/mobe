@@ -5,7 +5,8 @@
 // admitted was recognized by its proof. An old device answers like the version before
 // this exchange. A device in taps is replaced by a function of the test. talk speaks to
 // a real store as a hostile or broken peer would; peer is the key that the transport
-// would have authenticated.
+// would have authenticated. careless answers like a device that does not check that the
+// connection is its own.
 package rostertest
 
 import (
@@ -426,7 +427,6 @@ func (n *mesh) prove(from, to *device, own *row) (*talk, string) {
 	return c, line
 }
 
-// careless answers like a device that does not check that the connection is its own.
 func careless(t *testing.T, from, to *device, nonce [32]byte, connection string) []byte {
 	t.Helper()
 	var message []byte

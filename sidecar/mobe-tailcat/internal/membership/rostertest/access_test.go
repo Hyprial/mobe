@@ -26,8 +26,7 @@ func trio(t *testing.T) (*mesh, *device, *device, *device) {
 func TestActiveDeviceGetsTheWholeListAndAddresses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
-		gone := owner.sign(newDevice("gone"), "device-removed", 1, 2)
-		n.put(a, active(a), active(b), active(c), gone)
+		n.put(a, active(a), active(b), owner.sign(c, "device-removed", 1, 2))
 		talk, line := n.prove(b, a, nil)
 		if !strings.Contains(line, `"roster-digest"`) || !strings.Contains(line, n.list(a).Digest) {
 			t.Fatalf("active device: %s", line)
@@ -38,10 +37,10 @@ func TestActiveDeviceGetsTheWholeListAndAddresses(t *testing.T) {
 			Addresses map[string]string
 			Next      string
 		}
-		if err := json.Unmarshal(talk.read().Data, &page); err != nil || len(page.Rows) != 4 || page.Next != "" {
+		if err := json.Unmarshal(talk.read().Data, &page); err != nil || len(page.Rows) != 3 || page.Next != "" {
 			t.Fatalf("page: %v %d %q", err, len(page.Rows), page.Next)
 		}
-		if want := map[string]string{"a": a.address, "b": b.address, "c": c.address}; !maps.Equal(page.Addresses, want) {
+		if want := map[string]string{"a": a.address, "b": b.address}; !maps.Equal(page.Addresses, want) {
 			t.Errorf("addresses %v", page.Addresses)
 		}
 		if !a.admits(b) || a.admits(c) {
