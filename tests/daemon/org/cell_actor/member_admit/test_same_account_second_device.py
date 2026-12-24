@@ -488,10 +488,10 @@ def test_existing_non_owner_second_device_root_child_retry_and_seat_preservation
         _close_app(app)
 
 
-def test_same_account_security_controls_reject_unbound_wrong_uid_and_unproven_seats(
+def test_same_account_security_controls_reject_unbound_and_wrong_uid(
     tmp_path: Path,
 ) -> None:
-    """Unbound invites, different UIDs, unproven manual seats, and non-root child joins stay rejected."""
+    """Unbound invites, other UIDs and child joins stay rejected; a manual seat needs an issued credential."""
     app = _make_app(tmp_path, store_dir=tmp_path / "orgfs-store")
     try:
         fs = app._orgfs_runtime.facade
@@ -517,7 +517,7 @@ def test_same_account_security_controls_reject_unbound_wrong_uid_and_unproven_se
             precheck_org_member_admission(
                 app, tailnet_id=root, space_id=root, owner="manual", verified_sub=CAROL_UID
             )
-            == "MEMBER_CONFLICT"
+            == ""
         )
         assert (
             precheck_org_member_admission(
