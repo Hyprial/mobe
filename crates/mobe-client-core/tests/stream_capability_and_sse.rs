@@ -5,7 +5,7 @@ mod support;
 use mobe_client_core::{
     build_stream_request, compute_catalog_digest, compute_method_revision, open_event_stream,
     ClientError, HelloOk, MethodDescriptor, MobileSession, SessionTimeouts, ValidatedDescriptor,
-    CAPABILITY_OWNER_NAME, CAPABILITY_SERVER_STREAM, WIRE_VERSION,
+    CAPABILITY_METHOD_METADATA, CAPABILITY_OWNER_NAME, CAPABILITY_SERVER_STREAM, WIRE_VERSION,
 };
 use serde_json::{json, Value};
 use support::{
@@ -122,7 +122,11 @@ fn connect_falls_back_to_legacy_hello_and_forbids_unary_stream_calls() {
         assert_eq!(req["type"], "hello");
         assert_eq!(
             req["capabilities"],
-            json!([CAPABILITY_SERVER_STREAM, CAPABILITY_OWNER_NAME])
+            json!([
+                CAPABILITY_SERVER_STREAM,
+                CAPABILITY_METHOD_METADATA,
+                CAPABILITY_OWNER_NAME
+            ])
         );
         json_frame(json!({
             "wire": WIRE_VERSION,
@@ -164,7 +168,11 @@ fn connect_falls_back_to_legacy_hello_and_forbids_unary_stream_calls() {
     let (s_stream, tx_stream) = FakeStream::from_responders(vec![Box::new(|req| {
         assert_eq!(
             req["capabilities"],
-            json!([CAPABILITY_SERVER_STREAM, CAPABILITY_OWNER_NAME])
+            json!([
+                CAPABILITY_SERVER_STREAM,
+                CAPABILITY_METHOD_METADATA,
+                CAPABILITY_OWNER_NAME
+            ])
         );
         json_frame(stream_hello_ok_json(
             req["requestId"].as_str().unwrap(),

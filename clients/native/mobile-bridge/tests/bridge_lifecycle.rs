@@ -233,7 +233,7 @@ fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, Str
                 preview_of: None,
                 timeout_ms: None,
             };
-            if name == "message.send" {
+            if matches!(name, "message.send" | "conversations.post") {
                 desc.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
             }
             let (rev, _) = compute_method_revision(&desc).unwrap();

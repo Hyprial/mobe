@@ -305,6 +305,9 @@ pub fn whitelist_methods() -> Vec<MethodDescriptor> {
                 preview_of: None,
                 timeout_ms: None,
             };
+            if matches!(m.name.as_str(), "message.send" | "conversations.post") {
+                m.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
+            }
             m.revision = compute_method_revision(&m).unwrap().0;
             m
         })
