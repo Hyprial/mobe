@@ -235,6 +235,27 @@ def reclaim_until(
         runtime.logger = logger
 
 
+def create_listed_space(runtime: Any, name: str, *, timeout: float = 5.0) -> str:
+    """Create a space and wait until its ID is written to the list of local spaces.
+
+    The write waits for the disk, and until it has finished no content is deleted. A test that then makes
+    one single reclaim attempt, or closes the runtime at once, would depend on the speed of the disk.
+    """
+
+    space_id = runtime.facade.create_space(name).space_id
+    known = runtime._known_spaces  # noqa: SLF001
+    deadline = time.monotonic() + timeout
+    while True:
+        runtime._register_spaces()  # noqa: SLF001
+        if not known.pending and known._write is None:  # noqa: SLF001
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"the list of local spaces was not written in {timeout} s; waiting: {sorted(known.pending)}")
+        time.sleep(0.005)
+    assert space_id in (runtime.blobs.known_space_ids(timeout=1.0) or ())
+    return space_id
+
+
 def pending_reclaims(blobs: Any, *, timeout: float = 5.0) -> tuple[str, ...]:
     """The first real answer of ``blobs.reclaim_candidates()``; None only means busy."""
 

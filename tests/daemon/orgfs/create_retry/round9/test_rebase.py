@@ -16,7 +16,7 @@ from mobe.core.domain.cells.kinds.org.interface import has_deleted_org_document
 from mobe.identity import ORG_META_DOC
 from mobe.error.codes import ORG_ALREADY_DELETED, SUBMIT_OUTCOME_UNKNOWN
 from tests.daemon.orgfs.batch_commit.conftest import runtime as runtime
-from tests.daemon.orgfs.runtime_state.support import snapshot
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims, reclaim_until, snapshot
 
 
 def test_create_saved_reply_failure_keeps_durable_creation(tmp_path, runtime, monkeypatch):
@@ -163,7 +163,7 @@ def test_orphan_marker_cannot_clear_refusal_for_lost_metadata(tmp_path, runtime)
     assert any((moved / "docs").iterdir())
 
 
-def test_valid_retirement_and_kept_marker_allow_reclamation(tmp_path, runtime):
+def test_reclaim_waits_for_discard_but_can_proceed_with_kept_marker(tmp_path, runtime):
     node = runtime(tmp_path / "home")
     target = node.facade.create_space("target").space_id
     retained = node.facade.create_space("survivor").space_id
@@ -174,9 +174,14 @@ def test_valid_retirement_and_kept_marker_allow_reclamation(tmp_path, runtime):
     (retired / "old").write_bytes(b"retired copy")
     node._kept_join_marker(retained).write_text("{}")
     assert node.purge_space(target)["purged"]
-    node._retry_blob_reclaims()
-    assert not node.blobs.contains(digest)
-    assert node.blobs.reclaim_candidates() == ()
+    reasons = []
+    reclaim_until(node, lambda: "discard-in-progress" in reasons, reasons=reasons)
+    assert node.blobs.contains(digest)
+    assert pending_reclaims(node.blobs) == (digest,)
+    shutil.rmtree(retired)
+    reclaim_until(node, lambda: not node.blobs.contains(digest))
+    assert node._kept_join_marker(retained).is_file()
+    assert pending_reclaims(node.blobs) == ()
 
 
 def test_recovery_validation_does_not_repair_tail_before_refusing_bad_redo(tmp_path, runtime):
@@ -262,12 +267,11 @@ def test_purge_preserves_shared_bytes_until_other_replica_settles(tmp_path, runt
         node = runtime(home)
     assert not node.facade.has_refused_space(other)
     assert node.facade.read_bytes(other, "shared.bin") == payload
-    assert not node.blobs.contains(unused)
-    assert node.blobs.reclaim_candidates() == ()
+    reclaim_until(node, lambda: node.blobs.pending_reclaim_count() == 0)
+    assert not node.blobs.contains(unused) and node.blobs.contains(shared)
     node.facade.remove(other, "shared.bin", permanent=True)
     node.blobs.queue_reclaims(None, (shared,))
-    node._retry_blob_reclaims()
-    assert not node.blobs.contains(shared)
+    reclaim_until(node, lambda: not node.blobs.contains(shared))
 
 
 def test_known_damage_blocks_discard_of_an_ownerless_repair(tmp_path, runtime):

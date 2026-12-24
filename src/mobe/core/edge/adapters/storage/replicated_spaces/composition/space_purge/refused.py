@@ -27,6 +27,7 @@ _REFUSED_CATALOG_FILES = frozenset({
 })
 _JOIN_TEMP_NAME = re.compile(rf"\.{re.escape(JOIN_MARKER)}\.[a-z0-9_]{{8}}\.tmp")
 _PURGE_REFUSAL_MESSAGES = {
+    "space-busy": "Another action is using this space or a space beside it. Try again in a moment.",
     "local-tree-author": "This device holds changes you made in this space, so it cannot be purged.",
     "unknown-tree-author": "This device cannot tell who made some of the changes in this space, so it cannot be purged.",
     "unreadable-purge-tree": "The file list of this space cannot be read on this device, so it cannot be purged.",
@@ -48,6 +49,16 @@ class RefusedSpacePurge:
         return OrgFsError("space-purge-refused", {
             "spaceId": space_id, "reason": reason, "message": _PURGE_REFUSAL_MESSAGES[reason],
         })
+
+    def _name_missing_space_file(self, space_id: str, error: OrgFsError) -> OrgFsError:
+        path = self._spaces_root / space_id
+        if (
+            error.message == error.code or error.details.get("reason") in ("unreadable-acl-binding", "space-busy")
+            or not path.is_dir() or (path / SPACE_FILE).exists(follow_symlinks=False)
+        ):
+            return error
+        message = f"{error.message} The file space.json is missing. Put it back and restart the daemon."
+        return OrgFsError(error.code, {**error.details, "message": message})
 
     def _validate_refused_tree(self, space_id: str, path: Path, reason: str) -> bool:
         """Validate every row and return whether the tree has any rows."""
