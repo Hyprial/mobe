@@ -71,7 +71,7 @@ func TestWithoutAListNothingChanges(t *testing.T) {
 		if a.admits(b) || b.admits(c) {
 			t.Error("a key was recognized without a report")
 		}
-		if got := n.list(a); len(got.Rows)+len(got.Trusted) != 0 {
+		if got := n.list(a); len(got.Rows) != 0 || got.Signer != nil {
 			t.Error("an empty list has content")
 		}
 		if _, err := os.Lstat(a.path + ".signed-roster"); !os.IsNotExist(err) {
@@ -83,9 +83,9 @@ func TestWithoutAListNothingChanges(t *testing.T) {
 func TestOwnerAwayRightAfterTheNewDeviceHasTheList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
-		n.put(b, active(a), active(b))
+		n.give(b, active(a), active(b))
 		n.run(b)
-		n.put(c, active(a), active(b), active(c))
+		n.give(c, active(a), active(b), active(c))
 		n.set(func() { n.down[[2]string{"a", "b"}], n.down[[2]string{"a", "c"}] = true, true })
 		n.run(c)
 		n.reaches("b and c", 10*time.Second, everyPair([]*device{a, b, c}, a))
@@ -98,11 +98,11 @@ func TestOwnerAwayRightAfterTheNewDeviceHasTheList(t *testing.T) {
 func TestNewRowFetchesTheMemberListAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, _ := trio(t)
-		n.put(b, active(a), active(b))
+		n.give(b, active(a), active(b))
 		n.run(b)
 		time.Sleep(5 * time.Second)
 		before := len(n.seen("b", "a", "roster-fetch"))
-		n.put(b, active(newDevice("d")))
+		n.give(b, active(newDevice("d")))
 		time.Sleep(time.Second)
 		if got := len(n.seen("b", "a", "roster-fetch")); got != before+1 {
 			t.Errorf("%d member list reads after a new row, want 1", got-before)
@@ -170,18 +170,20 @@ func TestListsConvergeInAnyOrder(t *testing.T) {
 			for _, d := range devices {
 				rows = append(rows, active(d), owner.sign(d, "active", 1, 2))
 			}
+			for _, d := range devices {
+				n.give(d, active(d), active(devices[0]))
+			}
 			for _, r := range rows {
-				n.put(devices[random.IntN(len(devices))], r)
+				n.give(devices[random.IntN(len(devices))], r)
 			}
 			for _, d := range devices {
-				n.put(d, active(d), active(devices[0]))
 				n.run(d)
 			}
 			for range 30 {
 				pair := [2]string{devices[random.IntN(5)].id, devices[random.IntN(5)].id}
 				n.set(func() { n.down[pair] = !n.down[pair] })
 				time.Sleep(time.Duration(random.IntN(1500)) * time.Millisecond)
-				n.put(devices[random.IntN(5)], rows[random.IntN(len(rows))])
+				n.give(devices[random.IntN(5)], rows[random.IntN(len(rows))])
 			}
 			n.set(func() { clear(n.down) })
 			n.reaches("one list", 30*time.Second, func() bool {
@@ -214,6 +216,38 @@ func TestOldPeerIsServedByTodaysReport(t *testing.T) {
 	})
 }
 
+func TestListChangesDoNotAskAnOldPeerEarlier(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := trio(t)
+		n.set(func() { n.old["c"] = true })
+		n.put(a, active(a), active(b), active(c))
+		n.put(b)
+		n.run(a)
+		n.run(b)
+		n.run(c)
+		time.Sleep(10 * time.Second)
+		before := len(n.seen("a", "b", "roster-exchange"))
+		for i := range 28 {
+			n.put(a, active(newDevice(fmt.Sprintf("m%d", i))))
+			time.Sleep(10 * time.Second)
+		}
+		for _, from := range []*device{a, b} {
+			asked := n.seen(from.id, "c", "roster-exchange")
+			for i := 1; i < len(asked); i++ {
+				if asked[i]-asked[i-1] < time.Minute {
+					t.Errorf("%s asked an old peer again after %v", from.id, asked[i]-asked[i-1])
+				}
+			}
+			if len(asked) < 4 {
+				t.Errorf("control: %s asked the old peer %d times", from.id, len(asked))
+			}
+		}
+		if got := len(n.seen("a", "b", "roster-exchange")) - before; got < 28 {
+			t.Errorf("control: %d exchanges with a new peer after 28 changes", got)
+		}
+	})
+}
+
 func TestOnlyTheVersionMakesAPeerOld(t *testing.T) {
 	for name, test := range map[string]struct {
 		version int
@@ -240,7 +274,7 @@ func TestOnlyTheVersionMakesAPeerOld(t *testing.T) {
 					_ = json.NewEncoder(conn).Encode(map[string]any{"v": test.version, "event": "error", "requestId": r.RequestID, "op": r.Op, "code": test.code})
 				}
 			})
-			n.put(b, active(a), active(b), active(c))
+			n.give(b, active(a), active(b), active(c))
 			n.run(b)
 			time.Sleep(32 * time.Second)
 			if got := int(asked.Load()); got != test.asked {
@@ -256,8 +290,8 @@ func TestOnlyTheVersionMakesAPeerOld(t *testing.T) {
 func TestFailedAttemptsAreRepeatedAndRecover(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
-		n.put(b, active(a), active(b), active(c))
-		n.put(c)
+		n.give(b, active(a), active(b), active(c))
+		n.give(c)
 		n.run(c)
 		n.set(func() { n.down[[2]string{"b", "c"}] = true })
 		time.Sleep(300 * time.Millisecond)
@@ -279,8 +313,8 @@ func TestFailedAttemptsAreRepeatedAndRecover(t *testing.T) {
 func TestConnectionLostDuringTheProof(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
-		n.put(b, active(a), active(b), active(c))
-		n.put(c)
+		n.give(b, active(a), active(b), active(c))
+		n.give(c)
 		n.set(func() {
 			n.taps["c"] = func(conn net.Conn, _ *device) {
 				victim := newTalk(t, conn)
@@ -311,8 +345,8 @@ func TestSilentPeerDelaysNobody(t *testing.T) {
 		}
 		n.network(devices...)
 		n.set(func() { n.hang["b"], n.hang["c"], n.hang["d"] = true, true, true })
-		n.put(devices[4], active(devices[0]), active(devices[4]), active(devices[5]))
-		n.put(devices[5])
+		n.give(devices[4], active(devices[0]), active(devices[4]), active(devices[5]))
+		n.give(devices[5])
 		n.run(devices[4])
 		n.reaches("the peer that answers", time.Second, func() bool { return devices[5].admits(devices[4]) })
 	})
@@ -322,15 +356,15 @@ func TestRowsGoOnlyToAnActivePeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		removal := owner.sign(c, "device-removed", 1, 2)
-		n.put(b, active(a), active(b))
-		n.put(c, active(b))
+		n.give(b, active(a), active(b))
+		n.give(c, active(b))
 		n.set(func() { n.down[[2]string{"a", "c"}], n.down[[2]string{"a", "b"}] = true, true })
 		n.run(b)
 		time.Sleep(5 * time.Second)
 		if n.has(c, active(a)) {
 			t.Fatal("a peer that is not in the list was given rows")
 		}
-		n.put(b, removal)
+		n.give(b, removal)
 		n.run(c)
 		time.Sleep(10 * time.Second)
 		if !n.has(c, removal) || n.has(c, active(a)) || b.admits(c) {
@@ -344,14 +378,14 @@ func TestStateSurvivesARestart(t *testing.T) {
 		n, a, b, _ := trio(t)
 		n.put(a, active(a), active(b))
 		n.prove(b, a, nil)
-		before := n.must(a, rosterexchange.GetOp, rosterexchange.GetParams{TailnetID: org})
+		before := n.must(a, "signed-roster-get", rosterexchange.GetParams{TailnetID: org})
 		a.stop()
 		info, err := os.Lstat(a.path + ".signed-roster")
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatalf("file: %v %v", info, err)
 		}
 		n.open(a)
-		if after := n.must(a, rosterexchange.GetOp, rosterexchange.GetParams{TailnetID: org}); string(after) != string(before) {
+		if after := n.must(a, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}); string(after) != string(before) {
 			t.Errorf("list after a restart:\n%s\n%s", before, after)
 		}
 		if !a.admits(b) {
@@ -383,8 +417,8 @@ func TestDamagedFileIsAnErrorAndStays(t *testing.T) {
 	}
 	for name, data := range map[string][]byte{
 		"empty": {}, "cut": good[:len(good)/2], "another version": []byte(`{"schemaVersion":2,"tailnets":{}}`),
-		"untrusted row":        edit(func(l map[string]any) { l["trusted"] = []string{newSigner("x").public()} }),
-		"no trusted key":       edit(func(l map[string]any) { l["trusted"], l["rows"], l["proven"] = []string{}, []any{}, []any{} }),
+		"untrusted row":        edit(func(l map[string]any) { l["signer"] = newSigner("x").public() }),
+		"no signing key":       edit(func(l map[string]any) { l["signer"] = nil }),
 		"proof without a row":  edit(func(l map[string]any) { l["rows"] = l["rows"].([]any)[:1] }),
 		"proof of another key": edit(func(l map[string]any) { l["proven"].([]any)[0].(map[string]any)["join"] = 2 }),
 	} {
@@ -392,8 +426,8 @@ func TestDamagedFileIsAnErrorAndStays(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.open(a)
-		_, read := n.call(a, rosterexchange.GetOp, rosterexchange.GetParams{TailnetID: org})
-		_, write := n.call(a, rosterexchange.PutOp, rosterexchange.PutParams{TailnetID: org, Trusted: []string{owner.public()}, Rows: []row{active(a)}})
+		_, read := n.call(a, "signed-roster-get", rosterexchange.GetParams{TailnetID: org})
+		_, write := n.call(a, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: owner.public(), Rows: []row{active(a)}})
 		after, _ := os.ReadFile(path)
 		if membership.Code(read) != "MEMBERSHIP_STORE_INVALID" || membership.Code(write) != "MEMBERSHIP_STORE_INVALID" || !a.m.SignedRosterDamaged() || string(after) != string(data) {
 			t.Errorf("%s: read %v, write %v", name, read, write)
@@ -437,10 +471,10 @@ func TestLocalSubmission(t *testing.T) {
 		params rosterexchange.PutParams
 		code   string
 	}{
-		"unknown organization": {rosterexchange.PutParams{TailnetID: "nowhere", Trusted: []string{owner.public()}, Rows: []row{}}, "MEMBERSHIP_NOT_INITIALIZED"},
-		"bad trusted key":      {rosterexchange.PutParams{TailnetID: org, Trusted: []string{"x"}, Rows: []row{}}, "BAD_REQUEST"},
+		"unknown organization": {rosterexchange.PutParams{TailnetID: "nowhere", Signer: owner.public(), Rows: []row{}}, "MEMBERSHIP_NOT_INITIALIZED"},
+		"bad signing key":      {rosterexchange.PutParams{TailnetID: org, Signer: "x", Rows: []row{}}, "BAD_REQUEST"},
 	} {
-		if _, err := n.call(a, rosterexchange.PutOp, test.params); membership.Code(err) != test.code {
+		if _, err := n.call(a, "signed-roster-put", test.params); membership.Code(err) != test.code {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -450,7 +484,7 @@ func TestLongListIsExchangedInPages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, _ := trio(t)
 		n.put(a, active(a), active(b))
-		n.put(b, active(a), active(b))
+		n.give(b, active(a), active(b))
 		rows := map[*device][]row{}
 		for i := range 1200 {
 			d := []*device{a, b}[i%2]
@@ -458,7 +492,7 @@ func TestLongListIsExchangedInPages(t *testing.T) {
 		}
 		for d, all := range rows {
 			for part := range slices.Chunk(all, 300) {
-				n.put(d, part...)
+				n.give(d, part...)
 			}
 		}
 		n.run(b)
@@ -472,10 +506,10 @@ func TestLongListIsExchangedInPages(t *testing.T) {
 func TestForgottenOrganizationLeavesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, _ := trio(t)
-		n.put(b, active(a), active(b))
+		n.give(b, active(a), active(b))
 		n.prove(a, b, nil)
 		n.must(b, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true})
-		if _, err := n.call(b, rosterexchange.GetOp, rosterexchange.GetParams{TailnetID: org}); membership.Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		if _, err := n.call(b, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}); membership.Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
 			t.Errorf("read after leaving: %v", err)
 		}
 		data, err := os.ReadFile(b.path + ".signed-roster")

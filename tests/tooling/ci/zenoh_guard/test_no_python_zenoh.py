@@ -112,6 +112,28 @@ def test_adding_a_violation_and_its_ledger_row_fails_against_the_base(repo: Path
     assert report["violations"][0]["subject"] == "zenoh"
 
 
+def test_a_base_older_than_the_ledger_is_compared_with_the_first_parent(repo: Path) -> None:
+    write(repo, "src/keep.py", "import zenoh\n")
+    old_base = commit(repo)
+    git(repo, "checkout", "-q", "-b", "change")
+    write(repo, "src/other.py", "import json\n")
+    commit(repo)
+    git(repo, "checkout", "-q", "-")
+    ledger(repo, gate.scan(repo))
+    commit(repo)
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "change")
+    path = repo / gate.LEDGER_PATH
+    assert gate.check(repo, path, old_base)["status"] == "PASS"
+
+    write(repo, "src/other.py", "import zenoh\n")
+    ledger(repo, gate.scan(repo))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--amend", "--no-edit")
+    kinds = [row["kind"] for row in gate.check(repo, path, old_base)["violations"]]
+    assert kinds == ["ledger-growth"]
+    assert gate.write_pruned(repo, path, old_base) == 1
+
+
 @pytest.mark.parametrize("ref", ["HEAD", "origin/dev", "abc123", "0" * 39])
 def test_base_ref_must_be_a_full_sha(repo: Path, ref: str) -> None:
     with pytest.raises(ValueError):

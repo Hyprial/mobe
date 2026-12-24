@@ -249,6 +249,20 @@ jobs:
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
+      - name: Zenoh transport guards
+        env:
+          ZENOH_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ZENOH_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${ZENOH_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid Zenoh ledger base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${ZENOH_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gen_transport_families.py --check
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_no_python_zenoh.py \
+            --base-ref "${ZENOH_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_rust_zenoh_deps.py
       - name: Remind about new inline comments (warning only)
         env:
           INLINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -5,9 +5,13 @@
 // with its own version 2 and PEER_UPGRADE_REQUIRED. That version decides that a peer
 // cannot answer; no other reply does.
 //
+// The names of the operations are literals where they are sent and compared, so that
+// scripts/ci/check_orgfs_layering.py sees which network actions this package has.
+//
 // Lists go in pages that fit one frame. next is the device of the last row when more
-// rows follow, as in invite-decisions. A page always holds at least one row, and the
-// largest row fits. A row larger than that is invalid and never in a list.
+// rows follow, as in invite-decisions. A page leaves room for a full chain of changes. It
+// always holds at least one row, and the largest row fits. A row larger than that is
+// invalid and never in a list.
 package rosterexchange
 
 import (
@@ -22,16 +26,8 @@ import (
 )
 
 const (
-	PutOp = "signed-roster-put"
-	GetOp = "signed-roster-get"
-
 	Version       = 3
 	legacyVersion = 2
-
-	helloOp = "roster-exchange"
-	proofOp = "roster-proof"
-	pullOp  = "roster-pull"
-	pushOp  = "roster-push"
 
 	challengeEvent = "roster-challenge"
 	digestEvent    = "roster-digest"
@@ -41,13 +37,14 @@ const (
 	errorEvent     = "error"
 
 	frameLimit = 1 << 20
-	pageLimit  = frameLimit - 16<<10
+	pageLimit  = frameLimit - 128<<10
 )
 
 type PutParams struct {
-	TailnetID string   `json:"tailnetId"`
-	Trusted   []string `json:"trusted"`
-	Rows      []Row    `json:"rows"`
+	TailnetID string `json:"tailnetId"`
+	Rows      []Row  `json:"rows"`
+	Signer    string `json:"signer,omitempty"`
+	Changes   []Row  `json:"changes,omitempty"`
 }
 
 type Refusal struct {
@@ -67,15 +64,16 @@ type GetParams struct {
 }
 
 type GetResult struct {
-	TailnetID string   `json:"tailnetId"`
-	Trusted   []string `json:"trusted"`
-	Digest    string   `json:"digest"`
-	Rows      []Row    `json:"rows"`
-	Next      string   `json:"next"`
+	TailnetID string  `json:"tailnetId"`
+	Signer    *string `json:"signer"`
+	Offered   *string `json:"offered"`
+	Digest    string  `json:"digest"`
+	Rows      []Row   `json:"rows"`
+	Next      string  `json:"next"`
 }
 
 func ValidResult(op string, data []byte) bool {
-	if op == PutOp {
+	if op == "signed-roster-put" {
 		return strictjson.Exact(data, &PutResult{}) == nil
 	}
 	return strictjson.Exact(data, &GetResult{}) == nil
@@ -87,24 +85,18 @@ var reasons = map[error]string{
 }
 
 func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
-	if op == GetOp {
+	if op == "signed-roster-get" {
 		return x.read(params)
 	}
 	var p PutParams
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
-	if _, open := x.host.Org(p.TailnetID); !open {
+	org, open := x.host.Org(p.TailnetID)
+	if !open {
 		return nil, errOrg
 	}
-	var refused []error
-	err := x.apply(p.TailnetID, func(l *list) error {
-		if err := l.trust(p.Trusted); err != nil {
-			return err
-		}
-		refused = l.merge(p.Rows)
-		return nil
-	})
+	refused, err := x.submit(p, org)
 	if err != nil {
 		return nil, err
 	}
@@ -131,17 +123,20 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	}
 	l, _ := x.store.get(p.TailnetID)
 	rows := fill(l.entries(), p.After, nil)
-	trusted := l.trusted
-	if trusted == nil {
-		trusted = []string{}
-	}
-	return json.Marshal(GetResult{p.TailnetID, trusted, l.digest(), rows.Rows, rows.Next})
+	return json.Marshal(GetResult{p.TailnetID, optional(l.signer), optional(l.offered), l.digest(), rows.Rows, rows.Next})
 }
 
 type page struct {
 	Rows      []Row             `json:"rows"`
 	Addresses map[string]string `json:"addresses"`
 	Next      string            `json:"next"`
+}
+
+type pushed struct {
+	Rows      []Row             `json:"rows"`
+	Addresses map[string]string `json:"addresses"`
+	Next      string            `json:"next"`
+	Changes   []Row             `json:"changes"`
 }
 
 type entry struct {
@@ -220,7 +215,9 @@ type pull struct {
 }
 
 type digest struct {
-	Digest string `json:"digest"`
+	Digest  string  `json:"digest"`
+	Signer  *string `json:"signer"`
+	Changes []Row   `json:"changes"`
 }
 
 type removed struct {
@@ -254,31 +251,21 @@ func (l *link) read(v any) error {
 	}
 }
 
-func (l *link) ask(op string, params any) error {
+func (l *link) ask(r request, params any) error {
 	data, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(l.conn).Encode(request{Version, op, l.id, data})
+	r.V, r.RequestID, r.Params = Version, l.id, data
+	return json.NewEncoder(l.conn).Encode(r)
 }
 
-func (l *link) request(op string, params any) error {
-	var r request
-	if err := l.read(&r); err != nil {
-		return err
-	}
-	return r.is(op, l.id, params)
-}
-
-func (r request) is(op, id string, params any) error {
-	if r.V != Version || r.Op != op || r.RequestID != id || strictjson.Exact(r.Params, params) != nil {
-		return errRequest
-	}
-	return nil
+func (r request) holds(id string, params any) bool {
+	return r.V == Version && r.RequestID == id && strictjson.Exact(r.Params, params) == nil
 }
 
 func (l *link) tell(event string, data any) error {
-	out := reply{V: Version, Event: event, RequestID: l.id, Op: helloOp}
+	out := reply{V: Version, Event: event, RequestID: l.id, Op: "roster-exchange"}
 	if data != nil {
 		encoded, err := json.Marshal(data)
 		if err != nil {
@@ -290,7 +277,7 @@ func (l *link) tell(event string, data any) error {
 }
 
 func (l *link) refuse() {
-	_ = json.NewEncoder(l.conn).Encode(reply{V: Version, Event: errorEvent, RequestID: l.id, Op: helloOp, Code: string(errRefused)})
+	_ = json.NewEncoder(l.conn).Encode(reply{V: Version, Event: errorEvent, RequestID: l.id, Op: "roster-exchange", Code: string(errRefused)})
 }
 
 func (l *link) answer() (reply, error) {
@@ -298,7 +285,7 @@ func (l *link) answer() (reply, error) {
 	if err := l.read(&r); err != nil {
 		return r, err
 	}
-	if r.RequestID != l.id || r.Op != helloOp {
+	if r.RequestID != l.id || r.Op != "roster-exchange" {
 		return r, errRequest
 	}
 	return r, nil

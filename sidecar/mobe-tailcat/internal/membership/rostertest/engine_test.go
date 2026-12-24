@@ -103,7 +103,11 @@ func (n *node) call(t *testing.T, op string, params any) json.RawMessage {
 
 func (n *node) put(t *testing.T, rows ...row) {
 	t.Helper()
-	n.call(t, rosterexchange.PutOp, rosterexchange.PutParams{TailnetID: org, Trusted: []string{owner.public()}, Rows: append([]row{}, rows...)})
+	p := rosterexchange.PutParams{TailnetID: org, Rows: append([]row{}, rows...)}
+	if len(rows) > 0 {
+		p.Signer = owner.public()
+	}
+	n.call(t, "signed-roster-put", p)
 }
 
 func found(t *testing.T, a *node, others ...*node) {
@@ -219,13 +223,13 @@ func TestPeerThatComesBackIsReachedOverTailcat(t *testing.T) {
 	derp := relay(t)
 	a, b := start(t, "a", derp), start(t, "b", derp)
 	found(t, a, b)
-	b.put(t, active(a.device), active(b.device))
+	b.put(t)
 	a.put(t, active(a.device), active(b.device))
 	b.reach(t, a, time.Now().Add(10*time.Second))
 	a.e.Down()
 	time.Sleep(3 * time.Second)
-	b.put(t, owner.sign(b.device, "active", 2, 2))
 	a.up(t)
+	a.put(t, owner.sign(b.device, "active", 2, 2))
 	back := time.Now()
 	b.reach(t, a, back.Add(30*time.Second))
 	t.Logf("reached after %v", time.Since(back).Round(time.Millisecond))

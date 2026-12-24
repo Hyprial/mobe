@@ -20,6 +20,7 @@ package rosterexchange
 import (
 	"crypto/rand"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/connproof"
@@ -42,7 +43,7 @@ func (x *Exchange) Serve(conn net.Conn, frame []byte, peer string, deadline time
 		return
 	}
 	l := newLink(conn, r.RequestID)
-	if r.is(helloOp, r.RequestID, &h) != nil {
+	if r.Op != "roster-exchange" || !r.holds(r.RequestID, &h) {
 		l.refuse()
 		return
 	}
@@ -57,9 +58,10 @@ func (x *Exchange) Serve(conn net.Conn, frame []byte, peer string, deadline time
 		return
 	}
 	var p proof
-	err := l.request(proofOp, &p)
+	r = request{}
+	err := l.read(&r)
 	org, open := x.host.Org(h.TailnetID)
-	if err != nil || !open || !known || len(p.Answer) != len(nonce) || !time.Now().Before(expires) ||
+	if err != nil || r.Op != "roster-proof" || !r.holds(l.id, &p) || !open || !known || len(p.Answer) != len(nonce) || !time.Now().Before(expires) ||
 		!connproof.Verify(org.Server, connectionFrom(org, row, nonce, peer), [32]byte(p.Answer)) {
 		l.refuse()
 		return
@@ -122,13 +124,9 @@ func (l *list) prove(h hello, checked signedroster.Row, peer string) error {
 }
 
 func (x *Exchange) share(l *link, h hello, peer string) {
-	current, _ := x.store.get(h.TailnetID)
-	if !current.recognizes(h.DeviceID, peer) || l.tell(digestEvent, digest{current.digest()}) != nil {
-		return
-	}
-	for {
+	for first := true; ; first = false {
 		var r request
-		if l.read(&r) != nil {
+		if !first && l.read(&r) != nil {
 			return
 		}
 		current, _ := x.store.get(h.TailnetID)
@@ -137,22 +135,36 @@ func (x *Exchange) share(l *link, h hello, peer string) {
 			l.refuse()
 			return
 		}
-		var from pull
-		var given page
-		var err error
-		switch {
-		case r.is(pullOp, l.id, &from) == nil:
-			err = l.tell(pageEvent, fill(current.entries(), from.After, org.addresses()))
-		case r.is(pushOp, l.id, &given) == nil:
-			if err = x.learn(org.ID, given.Rows); err == nil {
-				err = l.tell(acceptedEvent, struct{}{})
+		if first {
+			if l.tell(digestEvent, digest{current.digest(), org.word(current), slices.Concat([]Row{}, current.changes)}) != nil {
+				return
 			}
-		default:
-			err = errRequest
+			continue
 		}
-		if err != nil {
+		if x.serve(l, r, org, current) != nil {
 			l.refuse()
 			return
 		}
 	}
+}
+
+func (x *Exchange) serve(l *link, r request, org Org, current list) error {
+	switch r.Op {
+	case "roster-pull":
+		var from pull
+		if !r.holds(l.id, &from) {
+			return errRequest
+		}
+		return l.tell(pageEvent, fill(current.entries(), from.After, org.addresses()))
+	case "roster-push":
+		var given pushed
+		if !r.holds(l.id, &given) {
+			return errRequest
+		}
+		if err := x.learn(org.ID, given.Changes, given.Rows); err != nil {
+			return err
+		}
+		return l.tell(acceptedEvent, struct{}{})
+	}
+	return errRequest
 }

@@ -62,14 +62,14 @@ func TestBadRowsFromAPeerAreLeftOut(t *testing.T) {
 		talk, _ := n.prove(b, a, nil)
 		forged, foreign := active(newDevice("f")), newSigner("stranger").sign(newDevice("g"), "active", 1, 1)
 		forged.Signature = make([]byte, 64)
-		talk.send("roster-push", map[string]any{"rows": []row{forged, foreign, active(c)}, "addresses": map[string]string{}, "next": ""})
+		talk.send("roster-push", map[string]any{"rows": []row{forged, foreign, active(c)}, "addresses": map[string]string{}, "next": "", "changes": []row{}})
 		if got := talk.read(); got.Event != "roster-accepted" || !n.has(a, active(c)) || len(n.list(a).Rows) != 3 {
 			t.Errorf("%s, %d rows", got.Event, len(n.list(a).Rows))
 		}
 		late := active(newDevice("late"))
 		go func() {
 			_ = json.NewEncoder(talk.conn).Encode(map[string]any{"v": 3, "op": "roster-push", "requestId": "q",
-				"params": map[string]any{"rows": []row{late}, "addresses": map[string]string{}, "next": strings.Repeat("x", 1<<20)}})
+				"params": map[string]any{"rows": []row{late}, "addresses": map[string]string{}, "next": strings.Repeat("x", 1<<20), "changes": []row{}}})
 		}()
 		if line, _ := talk.line(); strings.Contains(line, "roster-accepted") || n.has(a, late) {
 			t.Errorf("a frame over the limit was accepted: %.100s", line)
@@ -160,7 +160,7 @@ func TestAnswerCountsOnceForOneConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		n.put(a, active(a), active(b), active(c))
-		n.put(b, active(a), active(b), active(c))
+		n.give(b, active(a), active(b), active(c))
 		try := func(name string, to *device, peer, claimed string, respond func([32]byte) []byte) {
 			t.Helper()
 			talk := n.talk(to, peer)
@@ -204,6 +204,7 @@ func TestThirdDeviceCannotPassTheQuestionOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		n.put(a, active(a), active(b), active(c))
+		n.give(b, active(a), active(b), active(c))
 		results := make(chan string, 16)
 		n.set(func() {
 			n.down[[2]string{"b", "a"}] = true
@@ -232,7 +233,6 @@ func TestThirdDeviceCannotPassTheQuestionOn(t *testing.T) {
 				results <- line
 			}
 		})
-		n.put(b, active(a), active(b), active(c))
 		n.run(b)
 		if line := <-results; line != refusal {
 			t.Errorf("a passed-on answer: %s", line)
@@ -269,7 +269,7 @@ func TestDeviceAnswersNothingThatNamesAConnection(t *testing.T) {
 					answered <- err == nil
 				}
 			})
-			n.put(b, active(a), active(b), active(c))
+			n.give(b, active(a), active(b), active(c))
 			n.run(b)
 			if got := <-answered; got != (len(extra) == 0) {
 				t.Errorf("%s: answered %v", name, got)
@@ -302,7 +302,7 @@ func TestTodaysChecksStay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		stranger := newDevice("d")
-		n.put(b, active(a), active(b), active(c), active(stranger))
+		n.give(b, active(a), active(b), active(c), active(stranger))
 		n.prove(c, b, nil)
 		n.prove(stranger, b, nil)
 		if !b.admits(c) {
