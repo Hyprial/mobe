@@ -28,13 +28,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: from-0562-to-bef9607
-            args: --baseline-track stable --baseline-version 0.5.6.2 --baseline-sha256 e7859e228488bd7cc3bc3daa6d27163d267e37aedf4ec5f9fc4b917d8e8031ad
-          - name: from-ce98c1e-to-bef9607
-            args: --baseline-version 0.5.6.3+gce98c1e --baseline-sha256 a72a9015cb96bb6ce08699c979ce3afb9b6a0aef4a6c40916eb0b05826635eea
-          - name: from-bef9607-to-8a1e483
-            args: --baseline-version 0.5.6.3+gbef9607 --baseline-sha256 cdaf4fc100df6f9e79d8352f608e90a7951ff3615e75027ff7eb66ce58c52ff8
-            wheel_run: '51474481856'
+          - name: mismatched-home-manual-restart
+            args: --mismatched-home --baseline-version 0.5.6.3+gce98c1e --baseline-sha256 a72a9015cb96bb6ce08699c979ce3afb9b6a0aef4a6c40916eb0b05826635eea
+            wheel_run: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

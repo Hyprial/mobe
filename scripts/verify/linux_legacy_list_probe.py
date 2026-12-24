@@ -341,7 +341,7 @@ def _build_isolated_case_env(uv_bin: Path, case_root: Path) -> tuple[dict[str, s
     for key in _STRIP_ENV_KEYS:
         env.pop(key, None)
     env.update({
-        "HOME": pwd.getpwuid(os.getuid()).pw_dir, "XDG_CONFIG_HOME": str(xdg_config),
+        "HOME": str(isolated_home) if "--mismatched-home" in sys.argv else pwd.getpwuid(os.getuid()).pw_dir, "XDG_CONFIG_HOME": str(xdg_config),
         "XDG_DATA_HOME": str(xdg_data), "XDG_BIN_HOME": str(xdg_bin), "XDG_CACHE_HOME": str(xdg_cache),
         "MOBE_HOME": str(mobe_home), "MOBE_NETWORK_ISOLATED": "1",
         "MOBE_SERVICE_AUTOINSTALL": "0", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe",
@@ -748,6 +748,9 @@ def _run_scheduled_case(
                     return _stop("VOID", f"target changed during run: {target.version} -> {end_target.version}", step="target_recheck")
         return result
     finally:
+        if "--mismatched-home" in sys.argv and init_attempted and mobe_bin is not None:
+            account_env = {**cli_env, "HOME": pwd.getpwuid(os.getuid()).pw_dir}
+            result["manualRestart"] = [_try_manual_restart(mobe_bin, label, env) for label, env in (("same HOME", cli_env), ("account HOME", account_env))]
         if init_attempted and mobe_bin is not None:
             ap._run_mobe_json(mobe_bin, ["daemon", "stop", "--json"], env=cli_env, timeout=30.0)
         if result["status"] != "PASS" and init_attempted:
@@ -815,6 +818,14 @@ def _run_bad_digest_control(
     }
 
 
+def _try_manual_restart(mobe_bin: Path, label: str, env: dict[str, str]) -> dict[str, Any]:
+    completed, payload = ap._run_mobe_json(mobe_bin, ["daemon", "restart", "--yes", "--json"], env=env)
+    _, status = ap._run_mobe_json(mobe_bin, ["daemon", "status", "--json"], env=env)
+    fields = payload if isinstance(payload, dict) else {}
+    return {"label": label, "returncode": completed.returncode, "ok": fields.get("ok"), "code": fields.get("code"),
+            "error": ap._sanitize_free_text(fields.get("error")), "daemonAfter": ap._extract_daemon_info(status)}
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Hosted Linux probe proving scheduled auto-update uses legacy SHA256SUMS.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for results.jsonl.")
@@ -823,6 +834,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--baseline-track", default=TARGET_TRACK, choices=("internal", "stable"))
     parser.add_argument("--target-wheel", type=Path, default=None)
     parser.add_argument("--skip-control", action="store_true")
+    parser.add_argument("--mismatched-home", action="store_true")
     return parser.parse_args(argv)
 
 
