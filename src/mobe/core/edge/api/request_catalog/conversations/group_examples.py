@@ -14,9 +14,10 @@ Decision notes (group chat design draft §3 "Examples", brief GC2 item 3):
 - The group "release" is created by alice with worker and reviewer.
   Entries of one call are stamped one millisecond apart, so the members
   joined at successive milliseconds.
-- Over HTTP the caller is always the owner, so ``CONVERSATION_NOT_MEMBER``
-  and ``CALLER_NOT_AUTHORIZED`` (an agent caller) cannot be shown here; the
-  domain-error cases show the refusals an owner can meet.
+- Over HTTP the caller is always the owner. On a member device that account
+  can still lose membership in another account's group; the removed-member
+  example shows the optional reason returned in that case. Agent-only
+  ``CALLER_NOT_AUTHORIZED`` is outside these HTTP examples.
 - Slice GC3: ``GROUP_HISTORY_CASES`` show the same group's history, joined to
   the ``conversations.history`` cases in ``examples``.  There is no group
   ``message.send`` case: the send's HTTP profile still requires ``to``, so
@@ -330,6 +331,15 @@ GROUP_EXAMPLES = (
                 error=MethodExampleError(
                     ipc_errors.CONVERSATION_NOT_FOUND, "no such group conversation",
                     {"conversationId": _UNKNOWN_GROUP},
+                ),
+            ),
+            MethodExample(
+                name="removed-member", kind="domain-error",
+                description="the group authority removed this member account from the group",
+                params={"from": OPERATOR, "conversationId": GROUP_ID},
+                error=MethodExampleError(
+                    ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a member of this group",
+                    {"conversationId": GROUP_ID, "reason": "removed"},
                 ),
             ),
         ),

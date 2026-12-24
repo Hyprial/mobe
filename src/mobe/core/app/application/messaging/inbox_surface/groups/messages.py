@@ -86,7 +86,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
 from .history import interaction_content
 from .members import member_id_of
-from .requests import _existing_read, _not_member, _stamp, _write_read, _writer, group_log
+from .requests import _member_read, _not_member, _stamp, _write_read, _writer, group_log
 
 EXCERPT_CHARS = 120
 _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
@@ -253,8 +253,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         raise _invalid("message is required")
     author = member_id_of(app, sender)
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
-    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     operation_id = str(params.get("idempotencyKey") or uuid4())
     entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
@@ -334,10 +333,9 @@ def reply_in_group(
 
     group_id = str(row.conversation_id)
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)
-    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
