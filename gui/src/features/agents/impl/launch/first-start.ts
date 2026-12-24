@@ -119,7 +119,7 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
         try {
           const outcome = await start(id, launch.options);
           accepted = outcome.accepted;
-          if (active()) notifyStartWarnings(outcome.warnings, shell.notify);
+          notifyStartWarnings(outcome.warnings, before.displayName, shell.notify, input.sessionIdentity);
         } catch (error) {
           const failure = toAgentRequestError(error);
           if (failure.dispatch !== 'unknown' && !UNSETTLED.has(failure.code)) return failed(startFailureMessage(failure).text);

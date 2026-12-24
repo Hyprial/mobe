@@ -58,7 +58,7 @@ export async function startCreatedAgent(
       return '';
     }
     const outcome = await ports.start(agent.agentId, launch.options);
-    if (active()) notifyStartWarnings(outcome.warnings, input.shell.notify);
+    notifyStartWarnings(outcome.warnings, agent.displayName || agent.actor, input.shell.notify, input.sessionIdentity);
     if (outcome.accepted) return outcome.running ? '启动成功，运行中。' : '正在启动，尚未确认运行。';
     problems.push('启动未受理。');
   } catch (error) {
