@@ -14,6 +14,9 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 - Pairing by QR uses the WebView camera (#1478, 2026-12-20): the iOS plist carries
   NSCameraUsageDescription (checked by the script with plutil) and the Android
   manifest asks for CAMERA without requiring camera hardware.
+- The iOS camera reason is also written in Simplified Chinese (#2527, 2026-12-24).
+- The name shown on the phone equals the Tauri productName, lowercase mobe
+  (owner decision 2026-12-24).
 - Android versionName is VERSION and versionCode is MOBE_ANDROID_VERSION_CODE
   (#1373 follow-up, 2026-12-20): a copy of the script under a temporary root
   with its own VERSION file shows both are read and validated before any
@@ -23,8 +26,10 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -412,6 +417,31 @@ def test_mobile_packages_declare_camera_use_for_pairing_qr() -> None:
     manifest = text[start : text.index("\nEOF\n", start)]
     assert '<uses-permission android:name="android.permission.CAMERA" />' in manifest
     assert '<uses-feature android:name="android.hardware.camera" android:required="false" />' in manifest
+
+
+def test_mobile_packages_show_the_lowercase_product_name() -> None:
+    """The home screen name equals the Tauri productName on both platforms."""
+
+    tauri = ROOT / "clients" / "native" / "src-tauri"
+    for platform in ("ios", "android"):
+        assert json.loads((tauri / f"tauri.{platform}.conf.json").read_text(encoding="utf-8"))["productName"] == "mobe"
+    for mode in ("simulator", "device"):
+        info = _ios_info_plist(mode)
+        assert (info["CFBundleDisplayName"], info["CFBundleName"]) == ("mobe", "mobe"), mode
+    labels = re.findall(r'android:label="([^"]*)"', ANDROID_SCRIPT.read_text(encoding="utf-8"))
+    assert labels == ["mobe"]
+
+
+def test_ios_camera_reason_is_written_in_english_and_simplified_chinese() -> None:
+    """The system camera prompt follows the phone's language; the script refuses a bundle without either text (#2527)."""
+
+    script = IOS_SCRIPT.read_text(encoding="utf-8")
+    assert re.search(r'^write_camera_reason en "\$\(plutil -extract NSCameraUsageDescription ', script, re.MULTILINE)
+    chinese = re.search(r'^write_camera_reason zh-Hans "([^"]+)"$', script, re.MULTILINE)
+    assert chinese is not None and "相机" in chinese[1] and "二维码" in chinese[1]
+    check = script.index("for locale in en zh-Hans; do")
+    assert script.index("write_camera_reason zh-Hans") < check < script.index('codesign --force --sign - --deep "$APP_BUNDLE"')
+    assert '"$APP_BUNDLE/$locale.lproj/InfoPlist.strings"' in script[check:]
 
 
 def test_ios_simulator_bundle_carries_keychain_entitlements() -> None:
