@@ -104,7 +104,11 @@ do local reads and reads without the parameter.
    stored issuance, exact generation, peer, device and completed v2
    redemption must match both current membership rows. An additional device
    needs an exact existing-seat grant and current proof of that seat, or the
-   founder's own proven seat. A pending or withdrawn grant cannot establish
+   founder's own proven seat. The completed redemption on record at the
+   authority proves the seat also after the device that redeemed it was
+   removed. A record that cannot be read proves nothing and refuses only the
+   devices that need it; one that names a seat but is damaged refuses that
+   seat even beside a sound record. A pending or withdrawn grant cannot establish
    membership. Active directory access requires write permission and the
    bound ACL requires read or write permission. Both rows must have been
    added by the authority.
