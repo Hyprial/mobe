@@ -1394,8 +1394,43 @@ On an existing root, a manager may pass `org/<encoded-org>/<address>` to
 The address is a canonical user address or a complete, device-qualified Agent URI.
 An unscoped reference retains local resolution. Remote names alone are insufficient.
 Unverified identities and changed seats return `UNSUPPORTED_TARGET`.
-Reusing an add key for another target returns
-`INVALID_ARGUMENT`. Retrying the same add never undoes removal.
+
+For manual `conversations.members.add` and `conversations.members.remove`,
+each attempt checks current authority on the root, including on replay.
+The owner may remove a member who has gone offline or left the organization.
+The owner cannot be removed. An Agent that left can still replay its own
+leave with the original target and key. Bound admissions use the separate
+flow below.
+
+Within the same root, operation and caller, `idempotencyKey` binds the
+target even if no change was needed. Reusing a key for a different target
+returns `INVALID_ARGUMENT`. Concurrent requests for the same change commit
+one membership entry and notify once. A different key that finds the
+desired state already reached returns a null `entryId`. A retry returns
+the original `entryId` (including null) with the current member list.
+
+The first daemon read identifies the membership being changed. If satisfying
+the request would undo a later join or departure, the request and its
+replays return `INVALID_ARGUMENT`. Read again and confirm a new operation.
+The root keeps private retry results for unchanged and superseded operations.
+They never appear in history or in a peer's view. A client cannot identify
+a rejoin that completed before the first read using `memberId` alone.
+
+After `SUBMIT_OUTCOME_UNKNOWN`, read `conversations.get` before deciding
+whether to retry with the original key. A matching list proves the current
+state only. A definite failure before storage leaves no durable result.
+Recheck the intended member before resubmitting.
+
+For a group message or reply, the daemon checks the sender's and each
+mentioned member's original join again at commit. A sender who has left
+receives `CONVERSATION_NOT_MEMBER` if the root is visible. If the sender
+has rejoined or a mention no longer matches, the local check returns
+`INVALID_ARGUMENT`. Check the current members before sending a new message.
+An in-flight post cannot use a later join. A rejected post adds no message
+and wakes no Agent. A remote caller without a receipt still sees
+`SUBMIT_OUTCOME_UNKNOWN` if the request was sent. After withdrawal, an
+unavailable group view returns `CONVERSATION_NOT_FOUND`. Group removal
+leaves organization membership and ordinary direct messages unchanged.
 
 Group requests use a separate query key and versioned encrypted payload
 over the authenticated device transport. Replies bind the request digest,

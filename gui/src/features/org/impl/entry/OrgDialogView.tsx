@@ -143,7 +143,14 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </div>
         ) : joined ? (
           <>
-            {!request ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
+            {!request ? (
+              <Notice tone="positive" role="status">
+                {joined.namePending ? '已加入组织，名称同步中' : ORG_COPY.joined(joined.name)}
+              </Notice>
+            ) : null}
+            {!request && joined.namePending ? (
+              <Button type="button" variant="secondary" disabled={checking} onClick={onRecheck}>重新读取组织名称</Button>
+            ) : null}
             <Button type="button" variant="primary" onClick={onClose}>完成</Button>
           </>
         ) : inviteWaiting ? (
@@ -182,6 +189,11 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
                 <span className="org-dialog__next">请等待 {Math.ceil(cooldown / 1000)} 秒后再试。</span>
               ) : outcome.next ? <span className="org-dialog__next">{outcome.next}</span> : null}
             </Notice>
+          ) : null}
+          {outcome?.reviewMembership ? (
+            <Button type="button" variant="secondary" disabled={busy || checking} onClick={onRecheck}>
+              核对组织列表
+            </Button>
           ) : null}
           {pending || requestUnknown ? (
             <Button type="button" variant="secondary" disabled={waiting || busy || cooldown > 0} onClick={onRecheck}>

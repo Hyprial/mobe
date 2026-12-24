@@ -372,6 +372,7 @@ class HarnessStatusProjection:
     in_flight: int | None = None
     queue_depth: int | None = None
     startup_warnings: tuple[str, ...] = ()
+    new_session: bool = False
 
     @property
     def quarantined(self) -> bool:
@@ -399,6 +400,7 @@ class HarnessStatusProjection:
             **({"inFlight": self.in_flight} if self.in_flight is not None else {}),
             **({"queueDepth": self.queue_depth} if self.queue_depth is not None else {}),
             **({"warnings": list(self.startup_warnings)} if self.startup_warnings else {}),
+            **({"restoreStatus": "new-session"} if self.new_session else {}),
         }
 
 

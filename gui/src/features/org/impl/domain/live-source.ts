@@ -101,7 +101,7 @@ import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { needsMembershipCheck } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
-import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
+import { LOGIN_BUSY_FAILURE, LOGIN_SERVICE_BUSY, ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
 import { peopleFromMembers, sameUser } from '../domain/selectors';
 import type {
   OrgDetail,
@@ -195,7 +195,13 @@ function identityFailure(error: unknown): string {
   return '无法解析成员列表。请重新读取或检查客户端版本。';
 }
 
+function loginBusy(error: unknown): boolean {
+  if (!(error instanceof DomainError) || error.code !== 'unavailable') return false;
+  return (error.data as { readonly leg?: unknown } | null | undefined)?.leg === 'login-busy';
+}
+
 function reasonFor(error: unknown): string {
+  if (loginBusy(error)) return LOGIN_BUSY_FAILURE;
   if (error instanceof DomainError) {
     const phase = (error.data as { readonly phase?: unknown } | null | undefined)?.phase;
     if (error.code === 'SERVICE_UNAVAILABLE' && typeof phase === 'string' && ORG_LOCAL_PHASES.has(phase)) {
@@ -223,6 +229,7 @@ function unknownOutcome(error: unknown): boolean {
 }
 
 function errorCode(error: unknown): string | undefined {
+  if (loginBusy(error)) return LOGIN_SERVICE_BUSY;
   if (error instanceof ClientError) return error.code;
   if (error instanceof OrgResultShapeError) return error.code;
   return undefined;
@@ -531,10 +538,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult> {
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean }): Promise<OrgResult> {
         if (!options?.checkEmpty) {
           membershipRead = undefined;
-          return readList(orgId, false);
+          return readList(orgId, false, options?.listOnly);
         }
         if (membershipRead) return membershipRead;
         const pending = readList(orgId, true).finally(() => {
@@ -544,7 +551,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return pending;
       }
 
-      async function readList(orgId: string | null, checkEmpty: boolean): Promise<OrgResult> {
+      async function readList(orgId: string | null, checkEmpty: boolean, listOnly = false): Promise<OrgResult> {
         const refusal = orgMethodRefusal(access, 'refresh');
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
@@ -612,14 +619,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
           const listed = new Set(orgs.map((org) => org.id));
           const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
-          const target = orgId !== null && listed.has(orgId) ? orgId : currentOrgId;
+          const target = listOnly ? null : orgId ?? currentOrgId;
           let accepted: DetailRead | null = null;
-          if (listReadGeneration === generation && target !== null) {
+          if (listReadGeneration === generation && target !== null && listed.has(target)) {
             const detailGeneration = beginDetailRead(target);
             const read = await loadDetail(
               target,
               nextAgentsByOrg.get(target) ?? null,
-              target === null ? null : nextSpaceByOrg.get(target) ?? null,
+              nextSpaceByOrg.get(target) ?? null,
             );
             if (detailLoadGeneration.get(target) === detailGeneration) accepted = read;
           }
@@ -871,12 +878,12 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             invalidateMembershipCheck();
             const outcome = await api.join(link);
             for (const step of outcome.steps) onStep(step);
-            await refresh(null);
+            await refresh(outcome.org.id);
             return { kind: 'ok', value: listedOrg(outcome.org) };
           } catch (error) {
             const code = errorCode(error);
             if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {
-              await refresh(null);
+              await refresh(null, { listOnly: true });
               return unknownFailure(error, ORG_COPY.joinUnknown);
             }
             return earlierRequest(code, error) ? { ...failed(error), earlierRequest: true } : failed(error);

@@ -639,6 +639,25 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             assert phases == [1]
             assert status.call_count == 2
         with monkeypatch.context() as patch:
+            patch.setattr("mobe.core.domain.cells.kinds.org.network.request.invitations.ledger._LIMIT", 2)
+            with pytest.raises(DaemonRequestError) as full:
+                METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True})
+            assert full.value.code == "RATE_LIMITED"
+            assert 1000 <= full.value.data["retryAfterMs"] <= 3_600_000
+        with monkeypatch.context() as patch:
+            patch.setattr(mailbox_port, "list_requests", Mock(side_effect=MailboxRateLimited(retry_after_ms=1)))
+            with pytest.raises(DaemonRequestError) as probed:
+                METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True})
+            assert (probed.value.code, probed.value.data) == ("RATE_LIMITED", {"retryAfterMs": 1000})
+        with monkeypatch.context() as patch:
+            patch.setattr(owner_app, "owner", "appointed-member")
+            before = invitation_box(owner_home, space_id)
+            with pytest.raises(DaemonRequestError) as appointed:
+                METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True})
+            assert appointed.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+            assert "Ask the owner" in str(appointed.value)
+            assert invitation_box(owner_home, space_id) == before
+        with monkeypatch.context() as patch:
             def change_authority():
                 patch.setitem(authority.tailnets[space_id]["authority"], "deviceId", "node-successor")
 

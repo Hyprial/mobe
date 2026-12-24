@@ -70,6 +70,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/forwarding/membership/hardening/spaces.py": ("resident", ("new-module: 0.5.5.1.1 membership migration hardening",)),
     "daemon/impl/forwarding/membership/hardening/store.py": ("resident", ("new-module: 0.5.5.1.1 membership migration hardening",)),
     "daemon/impl/harnesses/agent_sdk/readiness.py": ("resident", ("new-module: claude default credential readiness diagnostics",)),
+    "daemon/impl/harnesses/agent_sdk/missing_session.py": ("resident", ("new-module: replace a Claude session that no longer exists (#2542)",)),
     "daemon/impl/bootstrap/__init__.py": ("binding", ("new explicit namespace/public binding",)),
     "daemon/impl/bootstrap/adapter_registration.py": ("other-original", ("src/mobe/adapter_registration.py",)),
     "daemon/impl/bootstrap/names.py": ("resident", ("new-module: shared agent/adapter name admission (harness-kind collision fix)",)),
@@ -759,4 +760,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/state/reclaims.py": ("resident", ("new-module: reclaim OrgFS blobs against all local projections (#2103)",)),
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
+    "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
 }

@@ -732,7 +732,7 @@
       "kind": "backend-import",
       "path": "src/mobe/cli/commands/upgrade/autoupdate.py",
       "subject": "mobe.daemon:updates",
-      "count": 3
+      "count": 2
     },
     {
       "kind": "backend-import",
