@@ -7,6 +7,7 @@ __all__ = [
     "invoke_member_report",
     "mobile_ingress_socket_path",
     "open_mobile_access_store",
+    "recorded_process_status",
 ]
 
 
@@ -58,3 +59,10 @@ def invoke_registered_request(app, method, params):
     from .request_catalog import METHOD_REGISTRY
 
     return METHOD_REGISTRY.invoke(app, method, params)
+
+
+def recorded_process_status(pid, identity):
+    """Whether a recorded process still runs: alive, pid-missing, identity-mismatch or unknown."""
+    from .mcp.channel.ownership import _owner_process_status
+
+    return _owner_process_status(pid, identity).value

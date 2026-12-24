@@ -52,13 +52,12 @@ def member_supervisor(app):
 
 def unended_program(identities) -> tuple[int, bool] | None:
     """(pid, identity confirmed) of a recorded program not surely ended; an unreadable one has not."""
-    from mobe.core.edge.api.mcp.channel.ownership import _OwnerProcessStatus, _owner_process_status
+    from mobe.core.edge.api import recorded_process_status
 
-    gone = (_OwnerProcessStatus.PID_MISSING, _OwnerProcessStatus.IDENTITY_MISMATCH)
     for pid, marker in identities:
         if pid and not process_exited_unreaped(pid, marker or ""):
-            if (status := _owner_process_status(pid, marker or "")) not in gone:
-                return pid, status is _OwnerProcessStatus.ALIVE
+            if (status := recorded_process_status(pid, marker or "")) not in ("pid-missing", "identity-mismatch"):
+                return pid, status == "alive"
     return None
 
 
