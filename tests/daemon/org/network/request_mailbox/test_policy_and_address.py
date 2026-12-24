@@ -579,7 +579,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
                 assert blocked.value.data == details
                 assert refuse.call_count == 2
                 assert not read_accept_requests(owner_rt.facade, space_id)
-                assert read_private_mailbox(owner_home, space_id) == closed_priv
+                assert read_private_mailbox(owner_home, space_id) == kept_priv
 
         original = owner_rt.facade.read_text(space_id, ORG_META_DOC)[0]
         owner_rt.facade.write_text(space_id, ORG_META_DOC, "broken")
@@ -668,14 +668,14 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             assert moved.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         left, right = [open_invitation(row["link"]) for row in private_invites]
         assert left != right and left.address == right.address
-        assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]
+        assert left.address.org_id == space_id and left.address.mailbox_id != kept_priv["mailboxId"]
         assert len(mailbox_port.created_calls) == 2
         assert mailbox_port.created_calls[-1]["org_id"] != space_id
         assert private_invites[0]["invite"] == left.code
         assert private_invites[0]["spaceId"] == space_id
         assert private_invites[0]["command"] == f"mobe org join '{left.link}'"
         assert private_invites[0]["aclSpaceId"] == created["aclSpaceId"]
-        assert read_private_mailbox(owner_home, space_id) == closed_priv
+        assert read_private_mailbox(owner_home, space_id) == kept_priv
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
         with pytest.raises(OrgNetworkError) as closed_address:
             owner_svc.address(ORG)
