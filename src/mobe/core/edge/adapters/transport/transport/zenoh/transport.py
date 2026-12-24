@@ -131,7 +131,7 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         event_sink: Callable[[str, dict[str, object]], None] | None = None,
         actor_host: ActorHost | None = None,
     ) -> None:
-        self._config = config or ZenohConfig()
+        self._config = ZenohConfig() if config is None else ZenohConfig.of(config)
         self._event_sink = event_sink
         self._actor_host = actor_host
         tuning = self._config.runtime_tuning()

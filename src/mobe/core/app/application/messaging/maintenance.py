@@ -16,9 +16,7 @@ from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyFacade,
     InboxMessage,
 )
-from mobe.core.edge.adapters.transport.transport import (
-    LivelinessDirectory,
-)
+from mobe.core.runtime.ports import PresenceDirectory
 from mobe.core.domain.messaging.inbox.contracts.api import InboxPruneItem
 from mobe.kernel import (
     parse_agent_uri,
@@ -256,7 +254,7 @@ class _MaintenanceMixin:
 
     def _bind_outbox_recipient_wake(
         self,
-        directory: LivelinessDirectory,
+        directory: PresenceDirectory,
         inbox: DeliveryCustodyFacade,
     ) -> None:
         """Keep the transport callback lane independent of inbox authority."""

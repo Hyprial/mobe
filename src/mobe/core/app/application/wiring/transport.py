@@ -31,10 +31,9 @@ from mobe.core.domain.messaging.inbox.tracking.fetch_receipts import FetchReceip
 from mobe.core.domain.cells.kinds.org import OrgContextMesh, OrgContextStore
 from mobe.core.app.correlation.deprecations  import deprecation_notices
 from mobe.core.app.bootstrap.discovery import merge_endpoints
+from mobe.core.runtime.ports import TransportSettings
 from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
-    LivelinessDirectory,
-    ZenohConfig,
     zenoh_environment_flag,
 )
 from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
@@ -83,6 +82,7 @@ from mobe.core.app.application.messaging.status.views import (
 from mobe.core.app.application.netendpoints.endpoints import (
     _open_transport,
     _zenoh_endpoints,
+    build_presence_directory,
     compose_daemon_worker_launch,
     validate_startup_zenoh_endpoints,
 )
@@ -408,7 +408,7 @@ class _WiringTransportMixin:
             effective=len(connect),
         )
         self.zenoh_connect = connect
-        config = ZenohConfig.from_environment(
+        config = TransportSettings.from_environment(
             listen=listen,
             connect=connect,
             mode="peer",
@@ -492,7 +492,7 @@ class _WiringTransportMixin:
 
     def _startup_compose_delivery_plane(self, transport: Any, forwarding_listen: tuple[str, ...]) -> _StartupGraph:
         """Compose presence, adapters, durable inbox, turn hooks, harness actor."""
-        directory = LivelinessDirectory(
+        directory = build_presence_directory(
             transport, observation_sink=self._trace_presence_observation,
             actor_host=self._actor_hosts.host_for("zenoh-presence"),
         )

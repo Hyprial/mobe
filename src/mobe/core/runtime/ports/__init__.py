@@ -332,6 +332,12 @@ from .transport import (
     TransportNativeError,
     TransportOverloaded,
     TransportTimeout,
+    PresenceDirectory,
+    DEFAULT_CALLBACK_QUEUE_CAPACITY,
+    DEFAULT_QUERY_QUEUE_CAPACITY,
+    TransportSettings,
+    TransportTuning,
+    environment_flag,
 )
 
 __all__ = [
@@ -629,6 +635,12 @@ __all__ = [
     "TransportSample",
     "TransportSession",
     "TransportTimeout",
+    "PresenceDirectory",
+    "DEFAULT_CALLBACK_QUEUE_CAPACITY",
+    "DEFAULT_QUERY_QUEUE_CAPACITY",
+    "TransportSettings",
+    "TransportTuning",
+    "environment_flag",
     "BASE_CHILD_ENVIRONMENT_NAMES", "GENERATED_CHILD_ENVIRONMENT_NAMES", "GIT_ONE_SHOT_TRIPLE",
     "NATIVE_CONFIG_MAPPING_VERSION", "NO_PROXY_ENVIRONMENT_NAMES", "P2_CONTROLLED_ENVIRONMENT_NAMES",
     "PROXY_ENVIRONMENT_NAMES", "SHARED_CREDENTIAL_CONFLICT", "SHARED_CREDENTIAL_DIVERGED",

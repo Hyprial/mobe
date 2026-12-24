@@ -388,7 +388,7 @@ def test_application_composition_wires_progress_only_on_the_node_endpoint(
         "TransportSessionAuthority",
         lambda session, *, actor_host=None, **_kwargs: session,
     )
-    monkeypatch.setattr(daemon_application, "LivelinessDirectory", _CompositionDirectory)
+    monkeypatch.setattr(daemon_application, "build_presence_directory", _CompositionDirectory)
     # The composition builds its network transport through the inbox factory
     # (wire-B payload envelope); patch the link class where that factory reads it.
     monkeypatch.setattr(

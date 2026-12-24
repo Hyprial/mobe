@@ -35,8 +35,8 @@ from mobe.core.app.bootstrap.discovery  import (
     CommandEndpoints,
     merge_endpoints,
 )
+from mobe.core.runtime.ports import TransportSettings
 from mobe.core.edge.adapters.transport.transport import (
-    ZenohConfig,
     zenoh_environment_flag,
 )
 from mobe.core.app.actor_custody import standalone_actor_host_registry
@@ -75,6 +75,14 @@ NETWORK_ISOLATED_ENV = "MOBE_NETWORK_ISOLATED"
 ISOLATED_DEFAULT_LISTEN = "tcp/127.0.0.1:0"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def build_presence_directory(session, **options):
+    from mobe.core.edge.adapters.transport.transport.interface import (
+        build_presence_directory as build,
+    )
+
+    return build(session, **options)
 
 
 def _endpoint_without_options(endpoint: str) -> str:
@@ -456,7 +464,7 @@ def _reserve_loopback_endpoint() -> str:
     return reserve_loopback_listener()
 
 def _open_transport(
-    config: ZenohConfig,
+    config: TransportSettings,
     forwarding_listen: tuple[str, ...],
     *,
     derived_listen: str | None = None,
