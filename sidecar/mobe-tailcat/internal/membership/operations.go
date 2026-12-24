@@ -345,7 +345,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if row.State != "active" {
 				return nil, fail("MEMBER_REVOKED")
 			}
-			if !sameIdentity(row, s) {
+			if !sameIdentity(row, s) || !m.fromOwnDevice(tn, row, peer) {
 				return nil, fail("MEMBER_CONFLICT")
 			}
 			if r.Op == dmRosterOp || r.Op == memberSigningKeyOp {

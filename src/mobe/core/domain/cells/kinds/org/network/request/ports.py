@@ -69,6 +69,7 @@ class MailboxReplyTerminal(Exception):
         self.status = status
 
 
+LOGIN_BUSY = "login-busy"
 _ISSUER_STEPS = frozenset({"discovery", "token", "mailbox"})
 _LOCAL_DETAILS = frozenset({"credential-io", "identity-busy"})
 _ISSUER_REASONS = {
@@ -82,6 +83,12 @@ _ISSUER_REASONS = {
         "invalid-response",
     ),
 }
+
+
+def login_busy_text(error: object) -> str | None:
+    """What to tell the user when the sign-in service was busy: the login is intact, a later call works."""
+
+    return "登录服务繁忙，请稍后再试" if getattr(error, "detail", None) == LOGIN_BUSY else None
 
 
 def mailbox_failure_cause(error: Exception) -> tuple[str, str]:

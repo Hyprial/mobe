@@ -37,11 +37,9 @@ export interface OrgPageAccess {
 export interface OrgOverviewController {
   readonly model: OrgOverviewModel;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
-  readonly inviteOpen: boolean;
+  readonly currentOrgId: string | null;
   readonly onTab: (tab: OrgTab) => void;
   readonly onInvite?: () => void;
-  readonly onGenerateInvite?: () => void;
-  readonly onCloseInvite: () => void;
   readonly onManage?: () => void;
   readonly onManageRequests?: () => void;
   readonly onMessage?: (targetUri: string | undefined) => void;
@@ -188,9 +186,6 @@ export function useOrgOverview(
     filesRefused: domain.tabRefusal('files') !== null,
   });
   const openMemberChat = useMemberChat(shell, viewed, access.chat && (model.tab === 'overview' || model.tab === 'members'));
-  const inviteScope = useMemo(() => ({ gateway: domain.gateway, viewedId, invite: model.invite }),
-    [domain.gateway, viewedId, model.invite]);
-  const [inviteFor, setInviteFor] = useState<typeof inviteScope | null>(null);
   const keys = [
     ...(model.people ?? []).map((person) => personAvatarKey(person.owner)),
     ...(model.agents ?? []).map((agent) => agentAvatarKey(agent.id)),
@@ -207,13 +202,11 @@ export function useOrgOverview(
   return {
     model,
     avatars,
-    inviteOpen: inviteFor === inviteScope && model.invite === 'owner',
+    currentOrgId: shell.currentOrgId,
     onTab: (tab) => shell.navigate({ page: 'org', ...pinned, tab }),
     onInvite: owner && model.invite === 'owner' && !invitedFromToolbar
       ? () => shell.navigate({ page: 'org', ...pinned, tab: 'invites' })
       : undefined,
-    onGenerateInvite: model.invite === 'owner' ? () => setInviteFor(inviteScope) : undefined,
-    onCloseInvite: () => setInviteFor(null),
     onManage,
     onManageRequests: domain.gateway.getOrgAddress && domain.gateway.setRequestPolicy
       && !domain.refusal('getOrgAddress') && !domain.refusal('setRequestPolicy') ? onManage : undefined,

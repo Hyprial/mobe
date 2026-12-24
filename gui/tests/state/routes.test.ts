@@ -55,6 +55,7 @@ describe('routes', () => {
   it('separates modal hosts from anchored popovers', () => {
     expect(isShellModal('logout-confirm')).toBe(true);
     expect(isShellModal('org-dialog')).toBe(true);
+    expect(isShellModal('mobile-pairing')).toBe(true);
     expect(isShellModal('plus')).toBe(false);
   });
 

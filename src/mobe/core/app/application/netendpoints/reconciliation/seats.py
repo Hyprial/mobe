@@ -22,36 +22,54 @@ from ..org_admission import (
 )
 
 
-def pinned_seat_subject(home, version, owner) -> str | None:
-    """Return one verified subject for this exact directory and ACL seat generation."""
+UNREADABLE = (_AdmitFailure, RuntimeError, OSError, ValueError, KeyError, TypeError)
+
+
+def pinned_seat_subject(home, version, owner, *, unreadable=None) -> str | None:
+    """Return one verified subject for this exact directory and ACL seat generation.
+
+    A record that cannot be read ends the search with its error.  With
+    ``unreadable`` it is reported there by file name and the search goes on,
+    unless the record names this very seat: then nothing proves the seat.
+    """
     expected = version.get("sub")
     proven = None
     for path in (home / "state" / "org" / "member-admit" / "invites").glob("*.json"):
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        if (
-            raw.get("version") != 2 or raw.get("state") != "completed"
-            or raw.get("uid") != version["principal"]
-            or any(raw.get(key) != version[key] for key in ("spaceId", "aclSpaceId", "dirAddedAt", "aclAddedAt"))
-        ):
+        same_seat = False
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+            if (
+                raw.get("version") != 2 or raw.get("state") != "completed"
+                or raw.get("uid") != version["principal"]
+                or any(raw.get(key) != version[key] for key in ("spaceId", "aclSpaceId", "dirAddedAt", "aclAddedAt"))
+            ):
+                continue
+            same_seat = True
+            invite = raw["inviteId"]
+            if path.stem != redemption_key(version["spaceId"], invite):
+                raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+            record = read_redemption_record(path, space_id=version["spaceId"], invite_id=invite, decision=True)
+            subject = record["boundSubject"]
+            if not subject:
+                continue
+            if expected is not None and subject != expected:
+                return None
+            expected = subject
+            saved = read_issuance_state(home, version["spaceId"], record["generation"])
+        except UNREADABLE as error:
+            if unreadable is None:
+                raise
+            unreadable(path.stem, error)
+            if same_seat:
+                return None
             continue
-        invite = raw["inviteId"]
-        if path.stem != redemption_key(version["spaceId"], invite):
-            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        record = read_redemption_record(path, space_id=version["spaceId"], invite_id=invite, decision=True)
-        subject = record["boundSubject"]
-        if not subject:
-            continue
-        if expected is not None and subject != expected:
-            return None
-        expected = subject
-        saved = read_issuance_state(home, version["spaceId"], record["generation"])
         if (
             saved and saved.get("inviteStored") is True and saved.get("storedInviteId") == invite
             and saved.get("sub") == subject and saved.get("preferredUsername") == owner
             and saved.get("devicePublicKey") == record["peer"] and saved.get("tailnetId") == record["tailnetId"]
-            and saved.get("seatVersion") is None
+            and saved.get("seatVersion") is None and not saved.get("seatWithdrawal")
         ):
             proven = subject
     return proven

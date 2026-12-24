@@ -60,21 +60,27 @@ def test_remote_group_refreshes_after_projection_and_closes_after_withdrawal(gol
         fs.close_effects(timeout=5)
 
 
-def test_local_group_append_compares_the_actual_commit_order(golden_daemon, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_local_group_append_compares_the_actual_commit_order(golden_daemon, monkeypatch, legacy):
     boot, document = _setup(golden_daemon, monkeypatch)
     sent = send(boot, document, "existing entry", "alpha", key="existing")
     log = group_log(boot.app)
     entry = next(row for row in log.read(document) if row.entry_id == sent["messageId"])
+    assert entry.sender_join
+    if legacy:
+        entry = replace(entry, sender_join=None)
     late = replace(entry, entry_id="backfilled-entry", created_at_ms=entry.created_at_ms + 1)
     newer = replace(entry, entry_id="racing-entry", created_at_ms=entry.created_at_ms + 2)
+    hook = "append_blocks" if legacy else "update_blocks"
+    write = getattr(group_log_module, hook)
     append = group_log_module.append_blocks
 
-    def racing_append(fs, space, group, values):
+    def racing_append(fs, space, group, change):
         append(fs, space, group, {newer.entry_id: newer.to_line().rstrip()})
         assert log.read(group)[-1].entry_id == newer.entry_id
-        return append(fs, space, group, values)
+        return write(fs, space, group, change)
 
-    monkeypatch.setattr(group_log_module, "append_blocks", racing_append)
+    monkeypatch.setattr(group_log_module, hook, racing_append)
     params = {"from": f"user:{boot.app.owner}", "conversationId": document}
     with boot.app.open_subscription(params, authorize=lambda: True) as stream:
         assert stream.next_frame(lambda: False)["result"]["reason"] == "open"

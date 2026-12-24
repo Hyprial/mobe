@@ -48,6 +48,7 @@ from mobe.core.domain.cells.kinds.user.interface import (
     MailboxCapabilityMissing,
     MailboxNotLoggedIn,
     MailboxPrincipalMismatch,
+    MailboxRateLimited,
 )
 from mobe.kernel import FileLockBusy, ProcessFileLock, ipc_errors
 
@@ -62,7 +63,8 @@ from .address import (
 )
 from .invitations.upkeep import INVITE_PREFIX, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing
 from .ports import (
-    MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, mailbox_failure_cause,
+    MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, login_busy_text,
+    mailbox_failure_cause,
 )
 from .store import (
     MailboxStoreError,
@@ -355,7 +357,7 @@ def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> 
     ):
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
-            f"org {org!r} join requests require the pinned tailnet authority device",
+            f"Invitations and join requests of org {org!r} are handled on its management device. Use that device.",
         )
     return table
 
@@ -419,11 +421,22 @@ def mailbox_failure(log: Callable[..., None], operation: str, error: Exception) 
     phase, reason = mailbox_failure_cause(error)
     unexpected = {"errorClass": type(error).__name__} if phase == "daemon" else {}
     log("warn", "org", "org.mailbox.failed", operation=operation, phase=phase, reason=reason, **unexpected)
-    if phase in ("local-state", "daemon"):
+    if busy := login_busy_text(error):
+        text = busy
+    elif phase in ("local-state", "daemon"):
         text = f"This device could not process the request mailbox ({phase}: {reason}). Retry or run 'mobe doctor'."
     else:
         text = f"The invitation and request service is unavailable ({phase}: {reason}). Try again later."
     return OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, text, {"phase": phase, "reason": reason})
+
+
+def _creation_throttled(retry_after_ms: int) -> OrgNetworkError:
+    from ..service import OrgNetworkError
+
+    return OrgNetworkError(
+        ipc_errors.RATE_LIMITED, "Mailbox creation rate limited. Try again later.",
+        {"retryAfterMs": max(1000, retry_after_ms)},
+    )
 
 
 def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
@@ -446,8 +459,11 @@ def obtain_mailbox(service: Any, ports: RequestMailboxPorts, local_id: str, issu
     """The saved mailbox if the issuer still has it open; a closed one is left for ``replace_mailbox``."""
 
     found = _lookup_recovered(ports, local_id, issuer)
-    if found is None or releasing(service._home, found) or not _mailbox_is_open(ports, found):
-        return None
+    try:
+        if found is None or releasing(service._home, found) or not _mailbox_is_open(ports, found):
+            return None
+    except MailboxRateLimited as error:
+        raise _creation_throttled(error.retry_after_ms or 5000) from None
     return found
 
 
@@ -485,10 +501,7 @@ def create_request_mailbox(service: Any, ports: RequestMailboxPorts, local_id: s
             "'mobe org request-policy set <org> --closed'. This stops applications without revoking invite links.",
         ) from None
     except MailboxCreationThrottled as error:
-        raise OrgNetworkError(
-            ipc_errors.RATE_LIMITED, "Mailbox creation rate limited. Try again later.",
-            {"retryAfterMs": error.retry_after_ms},
-        ) from None
+        raise _creation_throttled(error.retry_after_ms) from None
 
 
 def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, str]:

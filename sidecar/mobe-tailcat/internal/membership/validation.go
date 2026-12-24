@@ -1,3 +1,5 @@
+// 成员请求须来自该成员登记的连接密钥。
+
 package membership
 
 import (
@@ -271,6 +273,29 @@ func validPeerBinding(keys map[string]string, serverPublic, peer string, s Sende
 func sameIdentity(m Member, s Sender) bool {
 	return m.DeviceID == s.DeviceID && m.Owner == s.Owner && m.MasterPublic == s.MasterPublic && m.ServerPublic == s.ServerPublic
 }
+
+type requestLog struct {
+	logf  func(string, ...any)
+	noted map[string]bool
+}
+
+func (m *Manager) SetLog(logf func(string, ...any)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.requests = requestLog{logf, map[string]bool{}}
+}
+
+func (m *Manager) fromOwnDevice(tn *Tailnet, row Member, peer string) bool {
+	if recorded := row.ClientPublicByServer[m.self.ServerPublic]; recorded != "" {
+		return peer == recorded
+	}
+	if id := tn.TailnetID + "/" + row.DeviceID; m.requests.logf != nil && !m.requests.noted[id] {
+		m.requests.noted[id] = true
+		m.requests.logf("organization request from a device without a recorded key")
+	}
+	return true
+}
+
 func isAuthority(a Authority, s Sender) bool {
 	return a.DeviceID == s.DeviceID && a.Owner == s.Owner && a.MasterPublic == s.MasterPublic && a.ServerPublic == s.ServerPublic
 }

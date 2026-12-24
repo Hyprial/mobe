@@ -15,6 +15,7 @@
 | 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。`org` 保留稳定 group-UUID，`name` 只来自回执或 `org.list`，未到显示“名称同步中”。创建经 `org.create {name,spaceId,parent?}`，每个对话框意图持有 UUID；所有者经 `org.rename {spaceId,name}` 改名并按同一 ID 重读，未确认回执名称不显示成功。原始 org 路径不直出，空间 ID 只经显式复制入口提供。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
 | 机器、拓扑 | 组织工作区内的对应页签 | 使用现有数据源及兼容展示能力；组织未加入时不泄露预置机器数据 |
 | 设备 | `features/settings/impl/device-page/DevicePageView.tsx`（由 `app/routes/device.tsx` 组合） | 侧栏底部的设备入口（GUI 重构 F，2026-12-09 起由新外壳 `app/shell/` 承载，不再有主导航 tab）；组合当前设备、`LocalManagementSection`、升级、主机、在线诊断与日志；初始化经一次 `onboarding.initialize`（daemon 内准备设备），其余读取继续共用既有 capabilities |
+| 连接手机 | `features/settings/impl/mobile-pairing/MobilePairingDialog.tsx`（由 `app/routes/device.tsx` 组合） | 两个入口打开同一弹窗：侧栏底部设备浮层里的「连接手机」（经外壳的 `mobile-pairing` 弹窗位，#1478）和当前设备页的「连接手机」一行。只在电脑端且目录准许 `mobile.pair.status`、`mobile.pair.create` 时显示；手机端有 `hostLink`，浮层不显示 |
 | 设置 | `features/account/impl/settings/UserSettingsView.tsx`（由 `app/routes/device.tsx` 组合） | 仅组合账号及设备/组织导航；不内嵌 provider、设备卡、daemon 状态卡或组织表单 |
 
 控制器可以有多个，页面不能按预览/正式分叉；规则见 [单套 GUI §1.3.1](ui-development-standard.zh-CN.md#single-gui)。
@@ -31,7 +32,7 @@ mock 组合集中在 `src/dev/parity-composition.tsx`；`src/main.tsx` 只按编
 
 2026-12-16 负责人审定 #996，对话采用 B 方案，服务采用 A 方案。开发、正式网页和原生壳共用下列入口。
 
-- `app/shell/Shell.tsx` 在「新建」按能力显示「创建 Agent」「新建群聊」。按 #1305 的 12 月 21 日裁定，当前组织可邀请时还显示「邀请成员」及组织名。选择后打开当前组织的「邀请」页签，确认前不生成链接。桌面端当前组织页头和成员页不再重复提供相同入口。指定组织的页面、窄屏或工具栏快捷项不可用时沿用原按钮。初次引导、管理页、生成链接及多人申请的入口保留。最近对话中的「新建」仍打开对话选择器，读屏名称为「新建对话」。通讯录从「我的账号」进入。mobe 下方的组织列表由 `features/org/impl/entry/OrgSwitcherView.tsx` 在每行提供齿轮，按该行的组织 ID 打开成员页，不更改当前组织，不授予管理权限。
+- `app/shell/Shell.tsx` 在「新建」按能力显示「创建 Agent」「新建群聊」。按 #1305 的 12 月 21 日裁定，当前组织可邀请时还显示「邀请成员」及组织名。选择后打开当前组织的「邀请」页签。单人邀请卡片显示组织名，点击「生成邀请链接」才签发一次，随后在卡片上复制。离开页签、切换组织或账号会清除链接。桌面端当前组织页头和成员页不再重复提供相同入口。指定组织的页面、窄屏或工具栏快捷项不可用时沿用原按钮。初次引导、管理页、生成链接及多人申请的入口保留。最近对话中的「新建」仍打开对话选择器，读屏名称为「新建对话」。通讯录从「我的账号」进入。mobe 下方的组织列表由 `features/org/impl/entry/OrgSwitcherView.tsx` 在每行提供齿轮，按该行的组织 ID 打开成员页，不更改当前组织，不授予管理权限。
 - `features/chat/impl/ChatView.tsx` 在对象下显示下划线标签。已有直聊以同一对象的文档 ID 读历史，发送沿用对应的发送 ID。Agent 的「＋」打开本连接内独立草稿，首发显式指定新 ID。未指定 ID 的第一次对话保持默认对话语义。切换时保留消息与小结草稿，页面不建立第二份消息记录。群内新建不重复建群，`controller/group-tabs.ts` 提供接线点。成员私聊走 KP-463 的目标核验。
 - `app/routes/device.tsx` 将侧栏底部「服务」按钮和「模型服务商 → 管理服务共享」交给同一 `features/settings/impl/services/ServicesView.tsx`。本机服务先列模型网关，再列未指定种类的普通服务。「共享给我」区分收到的授权与其他本机映射。授权一次选择某个成员的一台设备或整个组织的所有设备，界面在选择前写明换设备需要重新授权，有效期为 3、7、30 天或永久。默认某个成员的一台设备、7 天。模型网关共享整个网关，密钥留在提供方。
 - `features/settings/impl/services/controller.ts` 为服务接口接线点。当前基础版可读取组织、成员设备及本机模型服务商。授权、撤销、连接、断开与说明按回调开放。服务列表缺失与已确认空列表分开。授权或撤销结果未确认时不自动重试。按[局部决定](../../docs/reference/decisions.md#d-gui-scoped)保留待接线入口。当前缺口跟踪 #1023–#1033。
@@ -48,7 +49,7 @@ mock 组合集中在 `src/dev/parity-composition.tsx`；`src/main.tsx` 只按编
 
 - 对话读取不可用时显示提示。只有读取能力时可以查看历史。在可发送的对话中，失败保留草稿供修改后重发，结果未知时按会话支持的方式确认或放弃。
 - 飞书统一为选择 Agent → 授权 → 切换渠道 → 查看结果。授权成功、绑定成功、在线是不同状态。
-- 组织统一为工作区和页签；旧预览中直接铺开的成员、机器、拓扑改从页签访问。邀请码提交后清空敏感输入，失败可重新输入；不显示虚构加入成功。
+- 组织统一为工作区和页签；旧预览中直接铺开的成员、机器、拓扑改从页签访问。左上角「加入或创建组织」可用邀请时默认打开「用邀请链接加入」。提交后清空敏感输入，账号核验邀请加入成功后点「完成」保留原工作页。失败可重新输入；不显示虚构加入成功。
 - 正式 Agent 页面保留与预览相同的列表框架，未知时禁用创建；后端不可用不再替换成一段不同页面的提示。
 - 模型服务未接通时显示“状态尚未确认”，不声称“没有模型服务”。普通入口不再有首启流程：首次设置向导与开始页已随 GUI 重构 F 删除（2026-12-08），不把 grant 元数据或保存回执扩写为模型已连接。
 
