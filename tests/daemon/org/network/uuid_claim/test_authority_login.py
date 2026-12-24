@@ -220,7 +220,11 @@ def test_replica_activation_with_the_switch_off_survives_a_refused_mailbox(tmp_p
         assert state.published() is None
         assert state.addresses == []
         assert not any(level == "error" for level, _event, _fields in state.app.events)
-        assert ("info", "org.authority.mailbox_later") in {(level, event) for level, event, _ in state.app.events}
+        assert ("info", "org.org.authority.mailbox_later") in {
+            (level, event) for level, event, _ in state.app.events
+        }
+        if not isinstance(failure, RuntimeError):
+            assert not any(level == "warn" for level, _event, _fields in state.app.events)
 
 
 def test_replica_activation_with_the_switch_on_still_raises(tmp_path):
@@ -235,3 +239,33 @@ def test_replica_activation_still_raises_when_the_identity_changed(tmp_path):
         with pytest.raises(DaemonRequestError) as raised:
             state.activate()
         assert raised.value.code == ipc_errors.IDENTITY_CONFLICT
+
+
+def test_activation_without_a_replica_still_raises_a_refused_mailbox(tmp_path):
+    app = IsolatedOrgApp(tmp_path, node_id="new", user_issuer=ISSUER)
+    app.stop_event = Event()
+    app._orgfs_runtime = app._runtime
+    org_id = canonical_uuid4()
+
+    def create_mailbox(local_id):
+        raise MailboxCapacityReached()
+
+    mailbox = SimpleNamespace(
+        lookup_mailbox_for_org=lambda local_id: None,
+        local_mailboxes=lambda: (),
+        create_mailbox=create_mailbox,
+    )
+    admission = OrgRequestAdmission(app, lambda *_: mailbox, None)
+    app._request_mailbox_ports = admission.authority_ports
+    app.org_request_admission = admission
+    principal = MailboxPrincipal(ISSUER, UID, app.owner, 1)
+    admission.principal = lambda: principal
+    try:
+        with pytest.raises(DaemonRequestError) as raised:
+            activate_authority(
+                admission, SimpleNamespace(), OrgRegistryRecord(org_id, "personal", UID, 100, None),
+                principal, None,
+            )
+        assert raised.value.code == ipc_errors.ORG_MAILBOX_LIMIT_REACHED
+    finally:
+        app.close()
