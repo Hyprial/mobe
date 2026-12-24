@@ -422,17 +422,8 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
     assert app.agents.find_destroy_plan("worker") is None
 
 
-@pytest.mark.parametrize(("action", "core"), [
-    ("destroy", "absent"), ("destroy", "holder"), ("destroy", "unreachable"),
-    ("destroy", "denied"), ("destroy", "timeout"), ("destroy", "subscribed"),
-    ("destroy", "stopped-core-retry"), ("reset", "absent"),
-])
-def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_path_factory, action, core):
-    from uuid import uuid4
-
-    from mobe.core.app.terminals.client import rpc
+def _detached_launch(real_rig, monkeypatch, home, **options):
     from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
     from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
 
     app, launcher = real_rig
@@ -449,14 +440,37 @@ def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_
     def never_acquire():
         pytest.fail("Terminal verification must not acquire or start a core")
 
-    home = tmp_path_factory.mktemp("hc")
-    endpoint = home / "state" / "hc" / "core" / "hc.sock"
     supervisor = PrivateCoreSupervisor(
-        home, lock=_lock(), acquirer=never_acquire, cleanup=lambda _: (),
+        home, lock=_lock(), cleanup=lambda _: (),
         active_launch_rows=[{"agent_id": agent.agent_id, "member": spec.member}],
+        **{"acquirer": never_acquire, **options},
     )
     monkeypatch.setattr(app, "_member_terminal_supervisor", supervisor, raising=False)
-    server = FakeHcServer(endpoint) if core in {"subscribed", "stopped-core-retry"} else None
+    return app, launcher, agent, spec, sentinel, supervisor
+
+
+def _confirm(app, action, agent):
+    preview = call(app, f"agent.{action}.preview", {"name": agent.actor})
+    return call(app, f"agent.{action}", {"operationId": preview["operationId"]})
+
+
+def _assert_paused(app, agent, spec, sentinel):
+    assert sentinel.is_file() and app.desired_state.load().harnesses == (spec,)
+    assert app.agents.find_destroy_plan(agent.agent_id)[0].step == "1"
+
+
+@pytest.mark.parametrize(("action", "core"), [
+    ("destroy", "absent"), ("destroy", "subscribed"), ("destroy", "stopped-core-retry"), ("reset", "absent"),
+])
+def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_path_factory, action, core):
+    from uuid import uuid4
+
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+    home = tmp_path_factory.mktemp("hc")
+    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    app, launcher, agent, spec, sentinel, supervisor = _detached_launch(real_rig, monkeypatch, home)
+    server = FakeHcServer(endpoint) if core != "absent" else None
     try:
         if server is not None:
             generation = uuid4()
@@ -469,34 +483,7 @@ def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_
             assert len(supervisor.snapshot().tracked_terminals) == 2
             monkeypatch.setattr(server, "emit_event", lambda *args, **kwargs: 0)
 
-        def execute():
-            preview = call(app, f"agent.{action}.preview", {"name": agent.actor})
-            return call(app, f"agent.{action}", {"operationId": preview["operationId"]})
-
-        def assert_paused():
-            assert sentinel.is_file() and app.desired_state.load().harnesses == (spec,)
-            assert app.agents.find_destroy_plan(agent.agent_id)[0].step == "1"
-
-        connection_errors = {
-            "unreachable": ConnectionRefusedError, "denied": PermissionError, "timeout": TimeoutError,
-        }
-        if core == "holder" or core in connection_errors:
-            obstacle = endpoint.with_name("hc.holder.deadbeef.sock") if core == "holder" else endpoint
-            obstacle.parent.mkdir(parents=True, exist_ok=True)
-            obstacle.touch()
-
-            def reject_connect(path, timeout):
-                assert path == endpoint
-                raise connection_errors[core]("injected private endpoint connection failure")
-
-            with monkeypatch.context() as fault:
-                if core in connection_errors:
-                    fault.setattr(rpc, "connect_local_ipc", reject_connect)
-                with pytest.raises(DaemonRequestError, match="deletion did not complete"):
-                    execute()
-            assert_paused()
-            obstacle.unlink()
-        elif core == "stopped-core-retry":
+        if core == "stopped-core-retry":
             def interrupt_deactivation(operation):
                 assert server.stopped and not supervisor.snapshot().running
                 raise OSError("injected failure after the private core stopped")
@@ -504,11 +491,11 @@ def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_
             with monkeypatch.context() as fault:
                 fault.setattr(app, "_run_lifecycle_operation", interrupt_deactivation)
                 with pytest.raises(DaemonRequestError, match="deletion did not complete"):
-                    execute()
-            assert_paused()
+                    _confirm(app, action, agent)
+            _assert_paused(app, agent, spec, sentinel)
             endpoint.unlink(missing_ok=True)
 
-        result = execute()
+        result = _confirm(app, action, agent)
         if server is not None:
             methods = [frame["method"] for frame in server.frames]
             assert methods.count("terminal.kill") == methods.count("terminal.rm") == 2
@@ -523,6 +510,134 @@ def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_
     finally:
         supervisor.close_for_daemon_shutdown()
         if server is not None:
+            server.close()
+
+
+def _leave_dead_socket(path):
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+    server = FakeHcServer(path)
+    kept = path.with_name("kept")
+    kept.hardlink_to(path)
+    server.close()
+    kept.replace(path)
+    assert path.is_socket()
+
+
+def _run_member_pair(endpoint, agent, spec):
+    from uuid import uuid4
+
+    from mobe.core.app.terminals.client.rpc import HcClient
+    from mobe.core.app.terminals.supervisor.naming import member_terminal_labels, member_terminal_name
+
+    generation = uuid4().hex
+    for role in ("app-server", "tui"):
+        labels = member_terminal_labels(agent.agent_id, spec.member, role, "digest")
+        HcClient(endpoint).terminal_run(
+            ["codex"], name=member_terminal_name(agent.agent_id, spec.member, role),
+            labels={**labels, "mobe.launch_id": generation},
+        )
+
+
+@pytest.mark.parametrize("left", ["core", "holder", "live-holder"])
+def test_deletion_asks_a_restarted_service_about_leftover_sockets(real_rig, monkeypatch, tmp_path_factory, left):
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+    home = tmp_path_factory.mktemp("hc")
+    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    servers = []
+
+    def start(argv, env):
+        assert argv[1:] == ("server", "start")
+        endpoint.unlink(missing_ok=True)
+        servers.append(FakeHcServer(endpoint))
+        if left == "live-holder":
+            _run_member_pair(endpoint, agent, spec)
+
+    app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
+        real_rig, monkeypatch, home, acquirer=lambda: home / "hc", launcher=start,
+    )
+    _leave_dead_socket(endpoint if left == "core" else endpoint.with_name("hc.holder.deadbeef.sock"))
+    try:
+        assert _confirm(app, "destroy", agent)["destroyed"] is True
+        assert not sentinel.exists() and app.agents.find_destroy_plan(agent.agent_id) is None
+        (server,) = servers
+        methods = [frame["method"] for frame in server.frames]
+        ended = 2 if left == "live-holder" else 0
+        assert methods.count("terminal.kill") == methods.count("terminal.rm") == ended
+        assert not launcher.launches and not app.desired_state.load().harnesses
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        for server in servers:
+            server.close()
+
+
+@pytest.mark.parametrize("service", [
+    "denied", "timeout", "silent", "wrong-generation", "no-binary", "not-started", "unreadable-terminal",
+])
+def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_path_factory, service):
+    from mobe.core.app.terminals.client import rpc
+    from mobe.kernel import listen_local_ipc
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+    home = tmp_path_factory.mktemp("hc")
+    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    connect = rpc.connect_local_ipc
+    starts, servers = [], []
+
+    def acquire():
+        if service == "no-binary":
+            raise OSError("injected acquisition failure")
+        return home / "hc"
+
+    def start(argv, env):
+        starts.append(argv)
+        if service == "unreadable-terminal":
+            endpoint.unlink()
+            servers.append(FakeHcServer(endpoint))
+            _run_member_pair(endpoint, agent, spec)
+            for terminal in servers[0]._terminals.values():
+                terminal.labels["mobe.launch_id"] = ""
+
+    app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
+        real_rig, monkeypatch, home, acquirer=acquire, launcher=start, startup_timeout=0.2,
+        client_factory=lambda path: rpc.HcClient(path, timeout=0.3),
+    )
+    if service in {"denied", "timeout"}:
+        servers.append(FakeHcServer(endpoint))
+        _run_member_pair(endpoint, agent, spec)
+    elif service == "silent":
+        servers.append(listen_local_ipc(endpoint))
+    elif service == "wrong-generation":
+        servers.append(FakeHcServer(endpoint, generation=2))
+    else:
+        _leave_dead_socket(endpoint)
+
+    def reject(path, timeout):
+        if service == "denied":
+            raise PermissionError("injected private endpoint refusal")
+        if service == "timeout":
+            raise TimeoutError("injected private endpoint timeout")
+        return connect(path, timeout)
+
+    try:
+        with monkeypatch.context() as fault:
+            fault.setattr(rpc, "connect_local_ipc", reject)
+            with pytest.raises(DaemonRequestError, match="deletion did not complete"):
+                _confirm(app, "destroy", agent)
+        _assert_paused(app, agent, spec, sentinel)
+        assert len(starts) == (service not in {"wrong-generation", "no-binary"})
+        for server in servers:
+            assert not {"terminal.kill", "terminal.rm", "server.stop"} & {
+                frame["method"] for frame in getattr(server, "frames", ())
+            }
+            server.close()
+        endpoint.unlink(missing_ok=True)
+        assert _confirm(app, "destroy", agent)["destroyed"] is True
+        assert not sentinel.exists() and not launcher.launches
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        for server in servers:
             server.close()
 
 
