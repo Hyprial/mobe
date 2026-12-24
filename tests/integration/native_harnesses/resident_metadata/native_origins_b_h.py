@@ -770,4 +770,5 @@ NATIVE_ORIGINS_PART = {
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
+    "core/edge/adapters/harness/codex/launch/saved_paths.py": ("resident", ("new-module: correct the conversation paths Codex remembers (#2718)",)),
 }
