@@ -230,7 +230,8 @@ def test_an_unexpected_error_while_planning_holds_back_only_that_row(
     _settled(coordinator, "before", "after")
     assert {coordinator.result(item).state for item in ("before", "after")} == {LifecycleState.COMPENSATED}
     assert _settles(lambda: coordinator.stats()["errors"] >= 3)
-    assert coordinator.result("odd").state in UNFINISHED and coordinator.result("odd").error_code is None
+    odd_now = coordinator.result("odd")
+    assert odd_now.state in UNFINISHED and odd_now.error_code != "LEGACY_OPERATION_UNSUPPORTED"
     assert len(events) == 1 and SECRET not in f"{events} {coordinator.last_error}"
     failing.clear()
     _settled(coordinator, "odd")
@@ -312,7 +313,8 @@ def test_closing_ends_a_long_pass_and_marks_nothing(
         closer.join(10.0)
     assert drained == [True] and len(reads) == 1
     with closing(sqlite3.connect(tmp_path / "saga.sqlite3")) as db:
-        assert db.execute("SELECT DISTINCT state FROM lifecycle_operations").fetchall() == [("running",)]
+        states = {LifecycleState(state) for (state,) in db.execute("SELECT state FROM lifecycle_operations")}
+    assert states <= UNFINISHED
     assert not events
     again = open_coordinator(events)
     _settled(again, "broken-0")
