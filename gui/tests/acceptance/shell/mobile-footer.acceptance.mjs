@@ -3,6 +3,8 @@
  * (GUI refresh batch 2, 2026-12-20): it rises 8px and fades in, so its box and opacity settle then.
  * The connected phone has no connection bar (#1487, 2026-12-20): the toolbar sits under the top inset, and the
  * device entry holds 「电脑」 with 添加电脑 and 断开连接 inside the safe area.
+ * At 820px and below a shared button answers a press anywhere in the 44px square around its centre (#2615,
+ *   2026-12-24), whatever size it is drawn at.
  */
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
@@ -41,6 +43,15 @@ async function tap(page, name) {
   assert.ok(rect && rect.y >= insets.top && rect.y + rect.height <= height - insets.bottom
     && rect.x >= insets.left && rect.x + rect.width <= width - insets.right,
   `${name} outside safe area at ${width}×${height}: ${JSON.stringify(rect)}`);
+  if (width <= 820) {
+    const missed = await button.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      return [[-21, 0], [21, 0], [0, -21], [0, 21]].filter(([dx, dy]) => !el.contains(document.elementFromPoint(x + dx, y + dy)));
+    });
+    assert.deepEqual(missed, [], `${name} must answer a press across 44×44 at ${width}×${height}`);
+  }
   await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
 }
 
