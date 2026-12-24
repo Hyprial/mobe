@@ -123,7 +123,7 @@ struct Inner {
     foreground_rebuild: Option<Arc<ForegroundRebuild>>,
     draining_for_reconfigure: bool,
     queries_held: bool,
-    unfinished_sessions: Vec<Arc<dyn Session>>,
+    replaced_queries: Vec<Arc<crate::query::QueryAdmission>>,
     reopen_error: Option<TransportError>,
     active_queries: usize,
     declarations: Vec<Declaration>,
@@ -186,7 +186,7 @@ impl SessionOwner {
                     foreground_rebuild: None,
                     draining_for_reconfigure: false,
                     queries_held: false,
-                    unfinished_sessions: Vec::new(),
+                    replaced_queries: Vec::new(),
                     reopen_error: None,
                     active_queries: 0,
                     declarations: Vec::new(),
@@ -491,7 +491,7 @@ impl SessionOwner {
 
         if let Some(session) = old_session {
             let _ = factory.close(session, Some(Duration::from_secs(5)));
-            self.forget_finished_sessions();
+            self.forget_finished_queries();
         }
 
         let candidate_error = match factory.open(&config) {
@@ -561,7 +561,7 @@ impl SessionOwner {
 
         if let Some(session) = old_session {
             let _ = factory.close(session, Some(Duration::from_secs(5)));
-            self.forget_finished_sessions();
+            self.forget_finished_queries();
         }
         let session = match factory.open(&config) {
             Ok(session) => session,

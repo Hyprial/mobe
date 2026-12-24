@@ -19,6 +19,10 @@ pub trait Session: Send + Sync {
 
     fn stop_query_admission(&self) {}
 
+    fn query_admission(&self) -> Option<Arc<crate::query::QueryAdmission>> {
+        None
+    }
+
     fn wait_for_rebuild_queries(&self, _deadline: Instant) -> TransportResult<()> {
         Ok(())
     }

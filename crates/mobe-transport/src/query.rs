@@ -43,7 +43,7 @@ impl Drop for HandlerPlace {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Admission {
+pub(crate) enum Admission {
     #[default]
     Open,
     Paused,
@@ -51,7 +51,7 @@ enum Admission {
 }
 
 #[derive(Default)]
-struct QueryAdmission {
+pub struct QueryAdmission {
     state: Mutex<AdmissionState>,
     changed: Condvar,
 }
@@ -63,7 +63,7 @@ struct AdmissionState {
 }
 
 impl QueryAdmission {
-    fn set_mode(&self, mode: Admission) {
+    pub(crate) fn set_mode(&self, mode: Admission) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.mode != Admission::Closed {
             state.mode = mode;
@@ -83,7 +83,7 @@ impl QueryAdmission {
         }
     }
 
-    fn drain(&self, deadline: Instant) -> TransportResult<()> {
+    pub(crate) fn drain(&self, deadline: Instant) -> TransportResult<()> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let (state, _) = self
             .changed
@@ -411,6 +411,10 @@ impl Session for ZenohSession {
 
     fn stop_query_admission(&self) {
         self.query_pool.admission.set_mode(Admission::Closed);
+    }
+
+    fn query_admission(&self) -> Option<Arc<QueryAdmission>> {
+        Some(self.query_pool.admission.clone())
     }
 
     fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {

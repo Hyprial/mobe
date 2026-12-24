@@ -22,8 +22,9 @@ Decision record (file header; no inline comments by repository rule):
   reopen of a closed session, are tested on the owner in
   crates/mobe-transport/src/query/tests/control.rs, where the rebuild can be
   held at will.
-- What a drain cut short by ``close`` reports is not asserted: Python lets it end
-  with the last handler or its own budget, Rust ends it at once with the timeout.
+- A drain that ``close`` interrupts is not timed here: Python lets it end with the
+  last handler or its own budget, Rust ends it at once with the timeout. The Rust
+  rule is tested on the owner, in the same file as above.
 """
 
 from __future__ import annotations
@@ -39,11 +40,13 @@ from mobe.core.runtime.ports import KeySpace
 
 from ..concurrency._blocked import Result, handler_key
 from ..conftest import _default_config
-from ..support import Collector, free_endpoint, unique_actor, wait_until
+from ..support import WAIT_SECONDS, Collector, free_endpoint, unique_actor, wait_until
 
 WITH_QUERY_CONTROL = ("rust",)
 DRAIN_ERROR = "native query effects did not drain before rebuild"
-DRAIN_SECONDS = 5.0
+CUT_SHORT = 4.0
+"""Clearly less than the 5 seconds a drain may take."""
+
 OVERFLOW = "zenoh.queryable.overflow"
 
 
@@ -86,9 +89,19 @@ class Controlled:
         self.on_release()
         return [(self.parked_key, b"late")]
 
-    def answered(self) -> bool:
-        samples = self.native.query(self.ready_key, b"", timeout=3.0)
+    def answered(self, timeout: float = WAIT_SECONDS) -> bool:
+        samples = self.native.query(self.ready_key, b"", timeout=timeout)
         return [sample.payload for sample in samples] == [b"ready"]
+
+    def wait_refused(self) -> None:
+        """Wait until a query is refused; one that ran out of time proves nothing."""
+
+        limit = time.monotonic() + WAIT_SECONDS
+        while (left := limit - time.monotonic()) > 0:
+            if not self.answered(left) and time.monotonic() < limit:
+                return
+            time.sleep(0.01)
+        raise AssertionError("queries were still accepted")
 
     def park(self) -> Result:
         """Send one query in a thread and wait until it is inside its handler."""
@@ -104,7 +117,7 @@ class Controlled:
 
         draining = Result(self.native.drain_queries)
         draining.start()
-        assert wait_until(lambda: not self.answered(), timeout=DRAIN_SECONDS / 2)
+        self.wait_refused()
         return draining
 
     def overflow_reports(self) -> int:
@@ -225,7 +238,7 @@ def test_a_resume_during_a_reconfiguration_does_not_lift_its_pause(controlled) -
     parked = controlled.park()
     rebuilding = Result(lambda: native.reconfigure_connect(()))
     rebuilding.start()
-    assert wait_until(lambda: not controlled.answered(), timeout=DRAIN_SECONDS / 2)
+    controlled.wait_refused()
 
     native.resume_queries()
     assert not controlled.answered(), "resume_queries lifted the pause of the reconfiguration"
@@ -287,20 +300,20 @@ def test_a_closed_transport_cannot_drain_and_ignores_a_resume(controlled) -> Non
     began = time.monotonic()
     with pytest.raises(TimeoutError, match=DRAIN_ERROR):
         native.drain_queries()
-    assert time.monotonic() - began < DRAIN_SECONDS / 2
+    assert time.monotonic() - began < CUT_SHORT
     assert native.resume_queries() is None
 
 
-def test_close_during_a_drain_wins_and_does_not_wait_out_its_budget(controlled) -> None:
+def test_a_drain_does_not_keep_close_from_finishing(controlled) -> None:
+    native = controlled.native
     parked = controlled.park()
     draining = controlled.drain_in_background()
-    closing = Result(controlled.native.close)
-    began = time.monotonic()
+    closing = Result(native.close)
     closing.start()
     controlled.release.set()
 
     closing.wait()
-    assert time.monotonic() - began < DRAIN_SECONDS / 2
-    assert controlled.native.session_health()["state"] == "closed"
-    assert draining.settle()
-    assert parked.settle()
+    assert draining.settle() and parked.settle()
+    assert native.session_health()["state"] == "closed"
+    with pytest.raises(TimeoutError, match=DRAIN_ERROR):
+        native.drain_queries()

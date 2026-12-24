@@ -169,7 +169,7 @@ impl SessionOwner {
             generation,
         } = reopen;
         let _ = factory.close(old_session, Some(REOPEN_CLOSE_BUDGET));
-        self.forget_finished_sessions();
+        self.forget_finished_queries();
         if validate_rebuild(&lock_poison(&self.shared.inner), generation).is_err() {
             return;
         }

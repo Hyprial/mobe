@@ -6,32 +6,35 @@
 // lifts it, and its end never lifts the pause of drain_queries. The session a
 // rebuild takes out is paused and stays so; the new one accepts queries when its
 // declarations are replayed, unless drain_queries still holds them.
-// A session that was replaced while a handler was still running stays listed
-// until that handler ends, because a drain promises that every accepted query is
+// The query admission of a replaced session stays listed until its last handler
+// ends, because a drain promises that every accepted query is
 // finished, also one of an earlier session. A native reconfigure pauses the
 // current session for itself; a resume in that window takes effect when the
 // reconfigure ends. Waiting happens without the owner lock. Close stops the
-// admission of every listed session, which ends the wait at once; the caller of
+// admission of every session, which ends the wait at once; the caller of
 // drain_queries then gets the timeout error the Python transport raises.
-use std::mem;
 use std::sync::Arc;
 use std::time::Instant;
 
 use super::close::REBUILD_QUERY_DRAIN_BUDGET;
 use super::{lock_poison, Inner, SessionOwner};
+use crate::query::{Admission, QueryAdmission};
 use crate::{Session, SessionState, TransportError, TransportResult};
 
 impl Inner {
     pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
         let session = self.session.take()?;
         session.pause_query_admission();
-        self.unfinished_sessions.push(Arc::clone(&session));
+        self.replaced_queries.extend(session.query_admission());
         Some(session)
     }
 
     pub(super) fn stop_query_admission(&self) {
-        for session in self.sessions_with_queries() {
+        if let Some(session) = &self.session {
             session.stop_query_admission();
+        }
+        for queries in &self.replaced_queries {
+            queries.set_mode(Admission::Closed);
         }
     }
 
@@ -44,29 +47,30 @@ impl Inner {
         }
     }
 
-    fn sessions_with_queries(&self) -> impl Iterator<Item = &Arc<dyn Session>> {
-        self.session.iter().chain(&self.unfinished_sessions)
+    fn hold_queries(&mut self) -> Vec<Arc<QueryAdmission>> {
+        self.queries_held = true;
+        let mut accepted = self.replaced_queries.clone();
+        if let Some(session) = &self.session {
+            session.pause_query_admission();
+            accepted.extend(session.query_admission());
+        }
+        accepted
     }
 }
 
 impl SessionOwner {
     pub fn drain_queries(&self) -> TransportResult<()> {
         let end = Instant::now() + REBUILD_QUERY_DRAIN_BUDGET;
-        let sessions: Vec<_> = {
+        let accepted = {
             let mut inner = lock_poison(&self.shared.inner);
             if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
                 return Err(TransportError::RebuildQueryDrainTimeout);
             }
-            inner.queries_held = true;
-            let sessions: Vec<_> = inner.sessions_with_queries().cloned().collect();
-            for session in &sessions {
-                session.pause_query_admission();
-            }
-            sessions
+            inner.hold_queries()
         };
-        for session in &sessions {
-            session
-                .wait_for_rebuild_queries(end)
+        for queries in &accepted {
+            queries
+                .drain(end)
                 .map_err(|_| TransportError::RebuildQueryDrainTimeout)?;
         }
         Ok(())
@@ -78,14 +82,9 @@ impl SessionOwner {
         inner.resume_query_admission();
     }
 
-    pub(super) fn forget_finished_sessions(&self) {
-        let _finished: Vec<_> = {
-            let mut inner = lock_poison(&self.shared.inner);
-            let (finished, unfinished) = mem::take(&mut inner.unfinished_sessions)
-                .into_iter()
-                .partition(|session| session.wait_for_rebuild_queries(Instant::now()).is_ok());
-            inner.unfinished_sessions = unfinished;
-            finished
-        };
+    pub(super) fn forget_finished_queries(&self) {
+        lock_poison(&self.shared.inner)
+            .replaced_queries
+            .retain(|queries| queries.drain(Instant::now()).is_err());
     }
 }
