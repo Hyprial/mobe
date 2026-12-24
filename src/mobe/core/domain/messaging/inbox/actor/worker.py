@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
 _RETRY_SECONDS = 0.05
+COMPLETION_DEADLINE_REASON = "completion-admission-deadline"
 
 
 @dataclass(slots=True)
@@ -124,14 +125,19 @@ class DeliveryIoWorker:
         accepted yet.  The caller is the actor, so this only reads.
         """
 
+        return any(request.correlation_id == correlation_id for request in self.held_submits())
+
+    def held_submits(self) -> tuple[DispatchIoRequested, ...]:
+        """Every submit request still owned here, whichever generation made it."""
+
         with self._condition:
-            return any(
-                request.completion_kind == "submit"
+            return tuple(
+                request
                 for request in (
                     *self._waiting,
                     *(released.request for released in self._released.values()),
                 )
-                if request.correlation_id == correlation_id
+                if request.completion_kind == "submit"
             )
 
     def drain(self, timeout: float) -> bool:
@@ -438,7 +444,7 @@ class DeliveryIoWorker:
                 return self._handoff_sink(
                     request,
                     completion,
-                    "completion-admission-deadline",
+                    COMPLETION_DEADLINE_REASON,
                 )
             delay = self._completion_backoff[
                 min(attempt, len(self._completion_backoff) - 1)

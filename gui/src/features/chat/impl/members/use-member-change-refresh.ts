@@ -45,7 +45,7 @@ interface PendingRefresh {
 export interface MemberChangeRefreshInput {
   readonly groupId: string | null;
   readonly historyStatus: 'loading' | 'ready' | 'error' | 'unread' | undefined;
-  readonly membershipStatus: 'not-member' | 'not-found' | undefined;
+  readonly membershipStatus: 'not-member' | 'not-found' | 'removed' | undefined;
   readonly messages: readonly ConversationMessage[] | undefined;
   readonly groupAdmin: GroupAdminController | null;
   readonly watchGroupList?: (notify: () => void) => () => void;
