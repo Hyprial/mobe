@@ -21,6 +21,12 @@
 #   publishes. Otherwise it is rebuilt, unless another management device may be
 #   receiving; that is excluded when the mailbox was ours or this device is the
 #   only authority. Whatever cannot be read is unknown and waits for a later scan.
+# - The scan hands over the mailbox it saw published. When the directory names
+#   another one by then, nothing is opened and the next scan decides again.
+# - Only the issuer's exact answer that a credential is invalid makes it
+#   unusable. A public mailbox is then replaced like a closed one, and its
+#   credential is dropped here, since this device can never close it. Invitation
+#   mailboxes keep their retries.
 # - Backfill retries an organization refused for a full account every six to
 #   seven hours.
 # - The policy lock is taken here only by a backfill scan, without waiting, so
@@ -42,7 +48,7 @@ from mobe.core.domain.cells.kinds.user.interface import (
 )
 from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, org_from_space_name
 from mobe.kernel import FileLockBusy, ipc_errors
-from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
+from ..ports import LocalMailbox, RequestMailboxPorts, ScannedMailbox, mailbox_failure_cause
 from ..store import (
     MailboxStoreError, _digest, _read_json, _root, _write_json, mailbox_space_lock, read_private_mailbox,
     write_private_mailbox,
@@ -69,6 +75,8 @@ _BACKFILL_JITTER_MIN = 5.0
 _BACKFILL_JITTER_MAX = 30.0
 _BACKFILL_CAPPED_MIN = 6 * 3600.0
 _BACKFILL_CAPPED_MAX = 7 * 3600.0
+_CLOSED = "org.mailbox.released"
+_DROPPED = "org.mailbox.credential_dropped"
 _unmatched_warning_due = 0.0
 _unmatched_warning_lock = Lock()
 
@@ -157,6 +165,15 @@ def mailbox_is_gone(error: Exception) -> bool:
     )
 
 
+def credential_is_refused(error: Exception) -> bool:
+    """The issuer said definitely that the credential of this mailbox is not valid."""
+
+    return (
+        isinstance(error, MailboxUnauthorized) and error.detail == "authority-unauthenticated"
+        and error.remote_error == "invalid_capability"
+    )
+
+
 def mark_deleted_org(home: Path, space_id: str) -> None:
     """Mark both mailboxes of a deleted organization. Call under its space lock."""
 
@@ -225,24 +242,41 @@ def forget_closed_mailbox(home: Path, ports: RequestMailboxPorts, space_id: str,
     _settle(home, space_id, mailbox_id, 0)
 
 
-def _release(home: Path, ports: RequestMailboxPorts, space_id: str, row: Any, idle_ms: int, now_ms: int) -> bool:
+def _release(
+    home: Path, ports: RequestMailboxPorts, space_id: str, row: Any, idle_ms: int, now_ms: int,
+) -> str | None:
+    """Release one mailbox and return the event to log, None when it is in use again."""
+
     with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
         if not releasing(home, row.mailbox_id):
             if now_ms - _idle_since(home, space_id, row) < idle_ms:
-                return False
+                return None
             _mark(home, space_id, row.mailbox_id)
-    _close_remote(ports, row.mailbox_id)
+    event = _close_remote(ports, row.mailbox_id)
     _settle(home, space_id, row.mailbox_id, now_ms)
-    return True
+    return event
 
 
-def _close_remote(ports: RequestMailboxPorts, mailbox_id: str) -> None:
+def _close_remote(ports: RequestMailboxPorts, mailbox_id: str) -> str:
+    """Close at the issuer, or drop a public mailbox whose credential it refuses; return the event to log."""
+
+    event = _CLOSED
     try:
         ports.mailbox.close_mailbox(mailbox_id, timeout=_REMOTE_SECONDS)
     except MailboxError as error:
         if not mailbox_is_gone(error):
-            raise
+            if not credential_is_refused(error) or not _is_public(ports, mailbox_id):
+                raise
+            event = _DROPPED
         ports.mailbox.forget_mailbox_capability(mailbox_id)
+    return event
+
+
+def _is_public(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
+    return any(
+        row.mailbox_id == mailbox_id and not row.org_id.startswith(INVITE_PREFIX)
+        for row in ports.mailbox.local_mailboxes()
+    )
 
 
 def _release_failed(log: Callable[..., None], error: Exception) -> None:
@@ -290,12 +324,13 @@ def reclaim_one(home: Path, ports: RequestMailboxPorts, log: Callable[..., None]
         waiting.sort(key=lambda item: item[:2])
         for _marked, _since, space_id, row in waiting[:_RECLAIM_LIMIT]:
             try:
-                closed = _release(home, ports, space_id, row, HOUR_MS, now_ms)
+                event = _release(home, ports, space_id, row, HOUR_MS, now_ms)
             except (MailboxStoreError, MailboxUnauthorized, MailboxNotFound) as error:
                 _release_failed(log, error)
                 continue
-            if closed:
-                log("info", "org", "org.mailbox.released", count=1)
+            if event is not None:
+                log("info", "org", event, count=1)
+            if event == _CLOSED:
                 return True
     except Exception as error:  # noqa: BLE001
         _release_failed(log, error)
@@ -323,24 +358,25 @@ def _upkeep_space_lock(home: Path, space_id: str) -> Iterator[None]:
 def _background_release(
     home: Path, ports: RequestMailboxPorts, space_id: str, mailbox_id: str, idle: LocalMailbox | None,
     now_ms: int, running: Callable[[], bool],
-) -> bool:
+) -> str | None:
     with _upkeep_space_lock(home, space_id):
         if not releasing(home, mailbox_id):
             if idle is None or now_ms - _idle_since(home, space_id, idle) < DAY_MS:
-                return False
+                return None
             _mark(home, space_id, mailbox_id)
     if not running():
-        return False
+        return None
+    event = _CLOSED
     try:
-        _close_remote(ports, mailbox_id)
+        event = _close_remote(ports, mailbox_id)
     except MailboxCapabilityMissing as error:
         if error.detail != "capability-missing":
             raise
     if not running():
-        return False
+        return None
     with _upkeep_space_lock(home, space_id):
         _settle_records(home, space_id, mailbox_id, now_ms)
-    return True
+    return event
 
 
 def _idle_releases(
@@ -433,8 +469,9 @@ def mailbox_upkeep(
             space_id = marks[mailbox_id] if row is None else row.org_id.removeprefix(INVITE_PREFIX)
             _, previous = retry.pop(mailbox_id, (0.0, 0.0))
             try:
-                if _background_release(home, ports, space_id, mailbox_id, row, now_ms(), running):
-                    log("info", "org", "org.mailbox.released", count=1)
+                event = _background_release(home, ports, space_id, mailbox_id, row, now_ms(), running)
+                if event is not None:
+                    log("info", "org", event, count=1)
             except _ReleaseLockBusy:
                 if row is not None:
                     idle[mailbox_id] = row
@@ -458,7 +495,7 @@ def mailbox_upkeep(
 def maintain_public_address(
     app: Any, org: str, closed_mailbox: str | None, *, clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Replace a public mailbox the issuer closed, and keep the registry on the current address.
+    """Replace a public mailbox that is closed or refuses our credential, and keep the registry on the current address.
 
     The address is published once per daemon run and after every replacement.
     A failure is retried at most hourly.
@@ -527,35 +564,54 @@ def _retire_on_scan(app: Any, home: Path, fs: Any, org: str, space_id: str, publ
             retire_leftovers(home, ports, space_id, published_id)
 
 
-def _needs_mailbox(app: Any, home: Path, fs: Any, org: str, space_id: str, root: str) -> bool:
-    """Apply the rebuild rule to one organization; raise when anything it depends on cannot be read."""
+def may_rebuild(app: Any, home: Path, fs: Any, space_id: str, root: str, published_id: str) -> bool:
+    """Whether an unusable published mailbox may be replaced: it was ours, or nobody else can receive.
+
+    Raise when anything this depends on cannot be read.
+    """
+
+    try:
+        private = read_private_mailbox(home, space_id)
+    except MailboxStoreError:
+        private = None
+    return (
+        private is not None and private["mailboxId"] == published_id
+        or app._request_mailbox_ports.mailbox.holds_mailbox(published_id)
+        or _is_sole_authority(app, fs, root)
+    )
+
+
+def _needs_mailbox(app: Any, home: Path, fs: Any, org: str, space_id: str, root: str) -> ScannedMailbox | None:
+    """Apply the rebuild rule to one organization and return what the scan saw, None to leave it alone.
+
+    Raise when anything the rule depends on cannot be read.
+    """
 
     from ..policy import published_mailbox
 
     ref = published_mailbox(fs, space_id)
     if ref is None:
-        return True
+        return ScannedMailbox(None)
     try:
         private = read_private_mailbox(home, space_id)
     except MailboxStoreError:
         private = None
-    recorded = private is not None and private["mailboxId"] == ref[1]
     held = app._request_mailbox_ports.mailbox.holds_mailbox(ref[1])
     if (
-        held and recorded and private["issuer"] == ref[0] and private["state"] == "active"
-        and not releasing(home, ref[1])
+        held and private is not None and (private["issuer"], private["mailboxId"]) == ref
+        and private["state"] == "active" and not releasing(home, ref[1])
     ):
         with suppress(Exception):
             _retire_on_scan(app, home, fs, org, space_id, ref[1])
-        return False
-    return held or recorded or _is_sole_authority(app, fs, root)
+        return None
+    return ScannedMailbox(ref[1]) if may_rebuild(app, home, fs, space_id, root, ref[1]) else None
 
 
 def _backfill_candidates(
     app: Any,
     capped: set[str],
     is_live_authority: Callable[[str], bool] | None,
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str, ScannedMailbox]]:
     from ...authorities.login import waiting
     from ...create.sub_org import effective_tailnet_id
     from .polling import accepts_invitations
@@ -567,7 +623,7 @@ def _backfill_candidates(
         return []
     home_path = Path(home)
     waiting_ids = set(waiting(app))
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, ScannedMailbox]] = []
     try:
         spaces = sorted(fs.spaces(), key=lambda item: item.space_id)
     except Exception:  # noqa: BLE001
@@ -583,13 +639,12 @@ def _backfill_candidates(
             continue
         try:
             root = effective_tailnet_id(fs, home_path, org, space_id=space_id)
-            if not _needs_mailbox(app, home_path, fs, org, space_id, root):
-                continue
+            scanned = _needs_mailbox(app, home_path, fs, org, space_id, root)
         except Exception:  # noqa: BLE001
             continue
-        if is_live_authority is not None and not is_live_authority(root):
+        if scanned is None or is_live_authority is not None and not is_live_authority(root):
             continue
-        found.append((space_id, org))
+        found.append((space_id, org, scanned))
     return found
 
 
@@ -618,27 +673,28 @@ def mailbox_backfill(
         if now < account_due:
             return max(0.0, account_due - now)
         candidates = _backfill_candidates(app, {sid for sid, due in capped.items() if due > now}, is_live_authority)
-        candidate_ids = {space_id for space_id, _ in candidates}
+        candidate_ids = {space_id for space_id, *_ in candidates}
         for space_id in per_org_retry.keys() - candidate_ids:
             del per_org_retry[space_id]
         ready = next(
-            ((space_id, org) for space_id, org in candidates if per_org_retry.get(space_id, (0.0, 0.0))[0] <= now),
+            (candidate for candidate in candidates if per_org_retry.get(candidate[0], (0.0, 0.0))[0] <= now),
             None,
         )
         if ready is None:
             rescan_due = now + rng.uniform(_BACKFILL_RESCAN_MIN, _BACKFILL_RESCAN_MAX)
             if candidates:
-                next_org = min(per_org_retry[sid][0] for sid, _ in candidates)
+                next_org = min(per_org_retry[sid][0] for sid, *_ in candidates)
                 account_due = min(next_org, rescan_due)
             else:
                 account_due = rescan_due
             return max(0.0, account_due - now)
-        space_id, org = ready
+        space_id, org, scanned = ready
         capped.pop(space_id, None)
         try:
-            admission.open_mailbox(org)
+            opened = admission.open_mailbox(org, scanned=scanned)
             per_org_retry.pop(space_id, None)
-            account_due = clock() + rng.uniform(_BACKFILL_GAP_MIN, _BACKFILL_GAP_MAX)
+            gap = (_BACKFILL_GAP_MIN, _BACKFILL_GAP_MAX) if opened else (_BACKFILL_RESCAN_MIN, _BACKFILL_RESCAN_MAX)
+            account_due = clock() + rng.uniform(*gap)
         except Exception as error:  # noqa: BLE001
             code = getattr(error, "code", None)
             if code == ipc_errors.ORG_MAILBOX_LIMIT_REACHED:

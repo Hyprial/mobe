@@ -1,3 +1,13 @@
+# Decision record (finishing the sync, 2026-12-24):
+# - The address registered while waiting is published only if the directory
+#   that arrived names no mailbox, or one backfill would rebuild as well.
+#   Another authority may be receiving in any other mailbox, so that one stays.
+# - Then the registry gets back the address this device had replaced, if it
+#   names the kept mailbox, and none otherwise; an address registered by another
+#   device since is not touched. Only after that is our own mailbox released, so
+#   nobody is sent to a mailbox that is no longer polled.
+# - Anything unreadable or changed meanwhile leaves the entry waiting; the next
+#   poll finishes it.
 """Introduce an existing replica to an account authority without an OrgFS copy."""
 
 import base64
@@ -14,7 +24,11 @@ from . import AUTO, read_policy, update_policy
 from .login import waiting
 from ..binding import await_org_join_bodies
 from ..create.metadata import org_key_for_space_id
-from ..request.policy import commit_request_policy_set, policy_operation_lock, settle_published_mailbox
+from ..request.address import decode_address_v2, encode_address_v2
+from ..request.invitations.upkeep import may_rebuild, retire_leftovers
+from ..request.policy import (
+    RequestPolicyPlan, commit_request_policy_set, planned_mailbox, policy_operation_lock, settle_published_mailbox,
+)
 from ..request.ports import MailboxRequestInvalid, MailboxRequestItem
 
 PREFIX = "mobe-replica:v1:"
@@ -73,8 +87,44 @@ def supply(app, address, payload):
     ]}
 
 
+def _publish_pending(app, service, pending) -> str | None:
+    """Publish the pending mailbox, or return the id of the one that stays. Hold the policy lock."""
+
+    from ..service import OrgNetworkError
+
+    root, org = pending.address.org_id, pending.org
+    ours = pending.address.issuer, pending.address.mailbox_id
+    published, readable = planned_mailbox(service._fs, root)
+    if not readable:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", f"the directory of org {org!r} cannot be read now")
+    if published not in (None, ours) and not may_rebuild(
+        app, Path(service._home), service._fs, root, root, published[1],
+    ):
+        return published[1]
+    plan = RequestPolicyPlan(org, root, root, "active", None, *(published or (None, None)), "ensure")
+    if commit_request_policy_set(service, org, None, issuer=ours[0], mailbox_id=ours[1], plan=plan) is None:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", f"the mailbox of org {org!r} changed; trying again")
+    settle_published_mailbox(service, org, root, *ours)
+    return None
+
+
+def _withdraw_pending(app, service, pending, kept: str) -> None:
+    """Stop advertising the pending mailbox, then release it."""
+
+    root, previous = pending.address.org_id, pending.previous_address
+    registry = app.org_request_admission.org_registry_claim()
+    if registry is not None and registry.get_join_address(root, timeout=5) == encode_address_v2(pending.address):
+        try:
+            names_kept = previous is not None and decode_address_v2(previous).mailbox_id == kept
+        except ValueError:
+            names_kept = False
+        registry.set_join_address(root, previous if names_kept else None)
+    with policy_operation_lock(Path(service._home), pending.org):
+        retire_leftovers(service._home, app._request_mailbox_ports, root, kept)
+
+
 def _finish(app, service, pending, target):
-    """Publish the address this device already registered while it had no directory to compare with."""
+    """Join the arrived replica as an authority and settle which mailbox it publishes."""
 
     root = pending.address.org_id
     org = pending.org
@@ -96,10 +146,10 @@ def _finish(app, service, pending, target):
     updated = update_policy(service._fs, acl_id, add=service._node_id)
     service._tailnet_port().set_authorities(target, updated.authorities)
     service._publish_into(org)
-    issuer, mailbox_id = pending.address.issuer, pending.address.mailbox_id
     with policy_operation_lock(Path(service._home), org):
-        commit_request_policy_set(service, org, None, issuer=issuer, mailbox_id=mailbox_id)
-        settle_published_mailbox(service, org, root, issuer, mailbox_id)
+        kept = _publish_pending(app, service, pending)
+    if kept is not None:
+        _withdraw_pending(app, service, pending, kept)
     waiting(app).pop(root, None)
     app._request_forwarding_reconcile("org-replica")
     app._log("info", "org", "org.authority.synced", orgId=root)
@@ -171,8 +221,6 @@ def poll_waiting(app, pending, cancel, *, polls=None):
 def offer_to_new_device(app, root: str, fs, *, polls=None) -> None:
     """Offer an existing replica when a new owner device publishes its address."""
     from ..binding import resolve_org_acl_space
-    from ..request.address import decode_address_v2
-
     admission = getattr(app, "org_request_admission", None)
     if admission is None or not getattr(admission, "registry_lifecycle", None):
         return

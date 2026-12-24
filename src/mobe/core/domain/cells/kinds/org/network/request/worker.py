@@ -55,13 +55,14 @@ from .address import validate_issuer, validate_mailbox_id
 from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
 from .invitations.upkeep import (
+    credential_is_refused,
     forget_closed_mailbox,
     mailbox_backfill,
     mailbox_is_gone,
     mailbox_upkeep,
     maintain_public_address,
 )
-from .invitations.delivery import DEFER, delivery_refusal, renewed_attempt
+from .invitations.delivery import DEFER, delivery_refusal, expires_too_soon, renewed_attempt
 from .policy import read_accept_requests
 from .scheduling import DEFAULT_GAP_SECONDS, MailboxKey, MailboxWork
 from .scheduling.loop import run_worker, same_account_relogin
@@ -140,6 +141,7 @@ def _send_and_mark_replied(
     target: PollTarget,
     record: dict[str, Any],
     now_ms: int,
+    clock: Callable[[], int],
     expected_generation: object | None = None,
     generation_reader: Callable[[], object | None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -151,6 +153,8 @@ def _send_and_mark_replied(
             return False
     decision = "approve" if record["decision"] in {"approve", "approved"} else "refuse"
     reason = _normalize_refuse_reason(record["errorCode"]) if record.get("errorCode") else None
+    if decision == "approve" and expires_too_soon(record.get("grantExpiresAtMs"), clock()):
+        return False
     try:
         ports.mailbox.reply_request(
             target.mailbox_id,
@@ -199,7 +203,7 @@ def _request_record(
 
 def _process_one_item(
     *, home: Path, fs: Any, org: str, space_id: str, tailnet_id: str, target: PollTarget,
-    item: MailboxRequestItem, ports: RequestMailboxPorts, now_ms: int,
+    item: MailboxRequestItem, ports: RequestMailboxPorts, now_ms: int, clock: Callable[[], int],
     expected_generation: object | None, generation_reader: Callable[[], object | None] | None,
     cancel_event: threading.Event | None, log: Callable[..., None],
 ) -> str:
@@ -211,7 +215,7 @@ def _process_one_item(
     def send_reply(record: dict[str, Any]) -> bool:
         return _send_and_mark_replied(
             home, ports, space_id=space_id, target=target, record=record,
-            now_ms=now_ms, expected_generation=expected_generation,
+            now_ms=now_ms, clock=clock, expected_generation=expected_generation,
             generation_reader=generation_reader, cancel_event=cancel_event,
         )
 
@@ -342,6 +346,8 @@ def _process_one_item(
             proof = resolve_proof(home, space_id, tailnet_id, verified, now_ms=now_ms, reserve=False)
         if isinstance(proof, str):
             return reject(proof)
+        if expires_too_soon(proof, clock()):
+            return reject("INVITE_EXPIRED")
         invitation = InvitationProof(item.nonce, proof)
 
     with mailbox_space_lock(home, space_id):
@@ -521,7 +527,7 @@ def _process_one_item(
                 existing_member=existing_member or is_seat_issuance, attempt=attempt,
             ),
         )
-        if not still_active or issued.expires_at_ms <= now_ms:
+        if not still_active:
             return "deferred"
         if not (is_seat_issuance or existing_member):
             record_24h_approval(home, space_id, request_id=item.request_id, now_ms=now_ms)
@@ -547,7 +553,11 @@ def process_org_mailbox_once(
     polls: PollHistory | None = None,
     mailbox: MailboxKey | None = None,
 ) -> dict[str, Any]:
-    """Run one non-actor poll pass; ``closed_mailbox`` names a public mailbox the issuer closed."""
+    """Run one non-actor poll pass.
+
+    ``closed_mailbox`` names a public mailbox to replace: the issuer closed it or
+    refuses its credential. ``now_ms`` fixes the clock for the whole pass.
+    """
 
     log = logger or (lambda *_a, **_k: None)
     counts: dict[str, Any] = {"approved": 0, "rejected": 0, "deferred": 0, "skipped": 0}
@@ -579,7 +589,7 @@ def process_org_mailbox_once(
                     continue
                 except Exception:  # noqa: BLE001
                     pass
-            elif mailbox_is_gone(error):
+            elif not target.invitation_only and (mailbox_is_gone(error) or credential_is_refused(error)):
                 counts["closed_mailbox"] = target.mailbox_id
             if polls is None:
                 log("warn", "org", "org.request.list_failed")
@@ -593,7 +603,7 @@ def process_org_mailbox_once(
                 break
             outcome = _process_one_item(
                 home=home, fs=fs, org=org, space_id=space_id, tailnet_id=tailnet_id, target=target, item=item,
-                ports=ports, now_ms=_now_ms(now_ms), expected_generation=expected_gen, generation_reader=gen_reader,
+                ports=ports, now_ms=_now_ms(now_ms), clock=lambda: _now_ms(now_ms), expected_generation=expected_gen, generation_reader=gen_reader,
                 cancel_event=cancel_event, log=log,
             )
             counts[outcome] += 1

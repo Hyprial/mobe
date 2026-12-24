@@ -18,10 +18,11 @@ from ...lifecycle.registry import (
 from ...rename import ipc_org_rename
 from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
+from ..ports import ScannedMailbox
 from ..store import matches_invitation_issuance
 from ..policy import (
-    _require_authority_device, execute_mailbox_create, org_address, org_mailbox_locator, policy_operation_lock,
-    require_waiting_address, settle_commit,
+    _require_authority_device, answers_elsewhere, execute_mailbox_create, org_address, org_mailbox_locator,
+    policy_operation_lock, require_waiting_address, settle_commit,
 )
 
 
@@ -102,23 +103,32 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
 
 
 def ipc_org_mailbox_locator(app: Any, org: str) -> dict[str, Any] | None:
-    """Build the ungated mailbox locator for ``org``, or None when no mailbox exists."""
+    """The ungated mailbox locator to register for ``org``.
+
+    None when no mailbox exists, or when another authority answers it: a locator
+    names the key of the answering device, which only that device knows.
+    """
     from ... import ipc
 
     try:
         for pending in waiting(app).values():
             if pending.org == org:
                 return _waiting_payload(org, pending.address)
-        return org_mailbox_locator(ipc._request_service(app), org)
+        service = ipc._request_service(app)
+        payload = org_mailbox_locator(service, org)
+        return None if payload is None or answers_elsewhere(service, payload) else payload
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error
 
 
-def ipc_org_mailbox_ensure(app: Any, org: str, *, replacing: str | None = None) -> dict[str, Any] | None:
+def ipc_org_mailbox_ensure(
+    app: Any, org: str, *, replacing: str | None = None, scanned: ScannedMailbox | None = None,
+) -> dict[str, Any] | None:
     """Ensure ``org`` has an open request mailbox without changing ``acceptRequests``.
 
     None means that nothing was written: the published mailbox is no longer the
-    one named by ``replacing``, or another device published one meanwhile.
+    one named by ``replacing`` or found by the backfill scan (``scanned``), or
+    another device published one meanwhile.
     """
     from ... import ipc
 
@@ -131,6 +141,8 @@ def ipc_org_mailbox_ensure(app: Any, org: str, *, replacing: str | None = None) 
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(None)
             if replacing is not None and plan.directory_readable and plan.mailbox_id != replacing:
+                return None
+            if scanned is not None and plan.directory_readable and plan.mailbox_id != scanned.mailbox_id:
                 return None
             issuer, mailbox_id = execute_mailbox_create(service, plan)
             with actors.use_org(org) as actor:

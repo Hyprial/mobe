@@ -48,17 +48,35 @@ it again answers 200. The daemon therefore:
   one it still holds and that the issuer reports open. It leaves the mailbox
   alone when another management device may be receiving, which is excluded only
   if the mailbox was this device's own or this device is the only authority.
-  A damaged credential counts as unusable. A directory, credential or authority
+  A damaged credential counts as unusable, and so does one the issuer refuses
+  with 401 `invalid_capability`. Any other refusal, a sign-in problem, a timeout
+  or a network error says nothing about the credential. A directory, credential or authority
   document that cannot be read now is unknown, and the check waits.
 - replaces in this order: publish the new mailbox in the directory, save the
   local record, then close the other public mailboxes it holds for the
   organization and forget their credentials. Until then the old credential stays.
+  A public mailbox whose credential the issuer refuses as invalid cannot be
+  closed by this device; its credential is dropped and the mailbox stays open at
+  the issuer. Invitation mailboxes are not treated this way.
 - compares the published mailbox before it writes a new one. If another device
   published one in the meantime, that one stays; switching requests on then
-  changes only the switch.
+  changes only the switch. The check for missing mailboxes compares with what it
+  read when it chose the organization, and decides again if that changed.
+- applies the same rule when a device that registered an address before it had a
+  directory receives one. If the mailbox published there stays, the device puts
+  back the registry address it had replaced when that names this mailbox, clears
+  its own address otherwise, and then closes its own mailbox. An address
+  registered by another device since then is not changed.
+- registers an address only for a mailbox it answers itself, because the address
+  carries the key of the answering device.
 - opens missing mailboxes one organization at a time. An organization refused
   because the account has no free mailbox is tried again after six to seven
   hours, without delaying the others for that long.
+
+Known limits: comparing the published mailbox and writing a new one are not
+atomic across devices. A mailbox created just before a crash, whose credential
+was not saved yet, stays open at the issuer and no device can close it; opening
+another one needs room on the account.
 
 ## Closing by the daemon
 
@@ -73,10 +91,12 @@ it again answers 200. The daemon therefore:
   an existing member, from either kind of mailbox, is sent only while the same
   seat is still proven; otherwise the request is refused, or deferred when the
   authority cannot answer.
-- An approval whose credential has expired, or is about to, is not sent. The
+- An approval whose credential has expired, or has less than 30 seconds left
+  when it is about to be sent, is not sent. The
   daemon checks the request again from the start and issues a new credential
   under a new operation id. The request uses one approval of the daily quota,
-  however often this happens. An expired invitation is refused.
+  however often this happens. An invitation that is expired
+  or has less than 30 seconds left is refused.
 - A device that is waiting for its organization to sync answers `org.address`
   only from a readable directory that accepts requests. It answers
   `ORG_REQUESTS_CLOSED` when requests are closed and `AUTHORITY_UNREACHABLE`

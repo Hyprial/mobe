@@ -110,6 +110,13 @@ def mailbox_failure_cause(error: Exception) -> tuple[str, str]:
 
 
 @dataclass(frozen=True, slots=True)
+class ScannedMailbox:
+    """What a backfill scan found published, None when nothing was."""
+
+    mailbox_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class MailboxCreated:
     """Public metadata returned by ``create_mailbox`` / ``lookup_mailbox_for_org`` (no capability)."""
 

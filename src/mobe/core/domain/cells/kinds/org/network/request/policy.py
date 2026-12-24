@@ -25,6 +25,10 @@
 #   compares it inside the actor turn and keeps a mailbox another device
 #   published since; that device receives the requests (2026-12-24).
 # - An unreadable directory is unknown, never "no mailbox published".
+# - Comparing and writing are not atomic across devices: two that publish at the
+#   same moment leave the one the directory settles on. A crash between creating
+#   a mailbox and saving its credential leaves one open that no device can
+#   close; it needs room for another one on the account (2026-12-24).
 # - While an authority waits for its organization to sync, ``org.address``
 #   answers only from a readable directory that accepts requests (2026-12-24).
 # - A saved mailbox is reused only after the issuer confirms it is open
@@ -63,6 +67,7 @@ from mobe.kernel import FileLockBusy, ProcessFileLock, ipc_errors
 
 from .address import (
     OrgAddressV2,
+    decode_address_v2,
     encode_address_v2,
     validate_issuer,
     validate_mailbox_id,
@@ -71,13 +76,14 @@ from .address import (
     validate_org_name,
 )
 from .invitations.upkeep import (
-    INVITE_PREFIX, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing, retire_leftovers,
+    INVITE_PREFIX, credential_is_refused, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing,
+    retire_leftovers,
 )
 from .ports import (
     MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, login_busy_text,
     mailbox_failure_cause,
 )
-from .store import mailbox_space_lock, write_private_mailbox
+from .store import MailboxStoreError, mailbox_space_lock, read_private_mailbox, write_private_mailbox
 
 if TYPE_CHECKING:
     from ..service import OrgNetworkError
@@ -352,6 +358,18 @@ def org_mailbox_locator(service: Any, org: str) -> dict[str, Any] | None:
     return _org_address_payload(service, org, require_accept=False)
 
 
+def answers_elsewhere(service: Any, payload: dict[str, Any]) -> bool:
+    """Whether the locator names this device's key for a mailbox this device does not poll."""
+
+    if payload["authorityServerPublic"] != service._require_device_record().server_public:
+        return False
+    try:
+        saved = read_private_mailbox(service._home, decode_address_v2(payload["address"]).org_id)
+    except MailboxStoreError:
+        return True
+    return saved is None or saved["mailboxId"] != payload["mailboxId"]
+
+
 def org_address(service: Any, org: str) -> dict[str, Any]:
     """Read-only public address of ``org`` (member/admin/owner allowed)."""
 
@@ -524,8 +542,12 @@ def _creation_throttled(retry_after_ms: int) -> OrgNetworkError:
     )
 
 
-def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
-    """Ask the issuer before reusing a saved mailbox; an unanswered question raises."""
+def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str, *, invitation: bool = False) -> bool:
+    """Ask the issuer before reusing a saved mailbox; an unanswered question raises.
+
+    A public mailbox whose credential the issuer definitely refuses is of no use
+    here either. For an invitation mailbox that refusal raises.
+    """
 
     try:
         ports.mailbox.list_requests(mailbox_id, limit=1, timeout=_PROBE_SECONDS)
@@ -534,7 +556,7 @@ def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
             raise
         return False
     except MailboxError as error:
-        if not mailbox_is_gone(error):
+        if not mailbox_is_gone(error) and (invitation or not credential_is_refused(error)):
             raise
         return False
     return True
@@ -551,7 +573,7 @@ def obtain_mailbox(
         found = _lookup_recovered(ports, local_id, issuer)
         if (
             found is None or found == published or releasing(service._home, found)
-            or not _mailbox_is_open(ports, found)
+            or not _mailbox_is_open(ports, found, invitation=local_id.startswith(INVITE_PREFIX))
         ):
             return None
     except MailboxRateLimited as error:
@@ -761,6 +783,7 @@ def set_request_policy(service: Any, org: str, accept: bool) -> dict[str, Any]:
 
 __all__ = [
     "RequestPolicyPlan",
+    "answers_elsewhere",
     "authority_server_public",
     "commit_request_policy_set",
     "execute_mailbox_create",

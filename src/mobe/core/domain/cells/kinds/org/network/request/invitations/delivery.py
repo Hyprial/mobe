@@ -8,6 +8,9 @@
 # - A credential about to expire is not sent. It is issued again under the next
 #   attempt number, through every check of a first issuance. That also covers a
 #   record left in ``issuing`` whose saved issuance expired.
+# - The time is taken again right before sending, so waiting for the seat answer
+#   counts. An invitation with less time left than the margin is refused as
+#   expired, because a new credential could not live longer.
 # - An unanswered seat question defers the delivery. The seat is asked without
 #   the mailbox space lock, since the answer may wait on the network.
 """Decide whether an issued approval may still be delivered."""
@@ -26,6 +29,10 @@ DEFER = "deferred"
 _EXPIRY_MARGIN_MS = 30_000
 
 
+def expires_too_soon(expires_at_ms: object, now_ms: int) -> bool:
+    return type(expires_at_ms) is int and expires_at_ms < now_ms + _EXPIRY_MARGIN_MS
+
+
 def renewed_attempt(home: Path, space_id: str, record: Mapping[str, Any], now_ms: int) -> int | None:
     """The next attempt number when the credential of this record ran out, else None. Hold the space lock."""
 
@@ -38,9 +45,7 @@ def renewed_attempt(home: Path, space_id: str, record: Mapping[str, Any], now_ms
         expiry = None if issuance is None else issuance["expiresAtMs"]
     else:
         return None
-    if type(expiry) is not int or expiry >= now_ms + _EXPIRY_MARGIN_MS:
-        return None
-    return int(record.get("attempt", 0)) + 1
+    return int(record.get("attempt", 0)) + 1 if expires_too_soon(expiry, now_ms) else None
 
 
 def delivery_refusal(

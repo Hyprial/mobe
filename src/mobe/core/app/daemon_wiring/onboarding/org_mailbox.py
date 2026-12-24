@@ -156,7 +156,9 @@ class OrgRequestAdmission:
     def accepts_requests(self, org):
         return org_accept_requests(self.app._require_orgfs_runtime().facade, org)
 
-    def open_mailbox(self, org, *, bound_principal=None, registry_claim=None, replacing=None):
+    def open_mailbox(self, org, *, bound_principal=None, registry_claim=None, replacing=None, scanned=None):
+        """Ensure a public mailbox; ``scanned`` stops it when the directory changed since the scan."""
+
         if self.app.network_isolated:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
         from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
@@ -166,7 +168,8 @@ class OrgRequestAdmission:
             space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
             if lifecycle is not None and bound_principal is not None:
                 lifecycle.require_current(bound_principal)
-            result = ipc_org_mailbox_ensure(self.app, org, replacing=replacing)
+            options = {} if scanned is None else {"scanned": scanned}
+            result = ipc_org_mailbox_ensure(self.app, org, replacing=replacing, **options)
             if lifecycle is not None and result is not None:
                 lifecycle.policy_committed(
                     org, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
