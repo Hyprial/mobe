@@ -129,11 +129,13 @@ def test_the_shared_cache_is_replaced_a_limited_number_of_times(tmp_path: Path) 
 
 
 async def test_a_copy_that_does_not_get_ready_is_not_tried_again(rig: Rig, actor_host) -> None:
+    """The broken file also gets another time, or Python may take the bytecode of the sound one."""
+
     rig.fill()
     rig.fill(shared=True)
     broken = _cached_file(rig, "claude_agent_sdk/__init__.py")
     broken.write_bytes(b"!" * broken.stat().st_size)
-    os.utime(broken, (0, 0))  # else Python may still take the bytecode of the sound file
+    os.utime(broken, (0, 0))
     sources: list[object] = []
 
     class Process(ClaudeAgentSdkProcess):
