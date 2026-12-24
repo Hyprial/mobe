@@ -456,6 +456,8 @@ def test_close_skips_the_warning_while_the_worker_is_inside_the_logger(caplog) -
 
     The warning itself would hang on that same logger, so close succeeds in
     silence instead. Rust only: the Python transport has no sink phases.
+    The default configuration is read before the handler is installed, because
+    reading it can open a Python transport, which logs through the same logger.
     """
 
     class ParkingHandler(logging.Handler):
@@ -472,11 +474,10 @@ def test_close_skips_the_warning_while_the_worker_is_inside_the_logger(caplog) -
         "mobe.core.edge.adapters.transport.transport.zenoh.transport"
     )
     handler = ParkingHandler()
+    config = replace(_default_config(), listen=())
     logger.addHandler(handler)
     caplog.set_level("INFO")
-    native = build_native_transport(
-        replace(_default_config(), listen=()), implementation="rust", event_sink=None
-    )
+    native = build_native_transport(config, implementation="rust", event_sink=None)
     try:
         assert handler.entered.wait(WAIT), "the event worker never reached the logger"
         started = time.monotonic()
