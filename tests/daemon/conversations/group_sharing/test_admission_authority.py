@@ -260,3 +260,27 @@ async def test_managed_tool_consumes_only_this_fetched_application(service):
         assert bridge.calls == [(ADD, None)]
         assert s.review()[0]["state"] == "consumed"
         assert (await client.call_tool(tool, params)).is_error
+
+
+@pytest.mark.parametrize("action", ["application", "snapshot", "withdraw", "post"])
+def test_a_cut_group_query_is_unconfirmed_and_a_post_is_unknown(action):
+    from unittest.mock import Mock
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote.channel import GroupChannel
+    from mobe.core.domain.messaging.interface import RecordOutcomeUnknown
+
+    session = Mock()
+    session.query.side_effect = TimeoutError("transport session was replaced")
+    direct = SimpleNamespace(
+        app=SimpleNamespace(node_id="node-a"), session=session,
+        keys=SimpleNamespace(prefix="mobe/v1", encode_identity=lambda value: value),
+        _seal=lambda *_args: b"sealed",
+    )
+    route = SimpleNamespace(local={"uid": "one", "deviceId": "node-a"}, peer={"uid": "two", "deviceId": "node-b"})
+    channel = GroupChannel(direct, lambda *_args: True)
+    if action == "post":
+        with pytest.raises(RecordOutcomeUnknown):
+            channel.send(route, "group", action, {}, unknown_on_missing=True)
+    else:
+        assert channel.send(route, "group", action, {}) is False
+    session.query.assert_called_once()
