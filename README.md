@@ -46,7 +46,7 @@ and messages stay findable, recoverable and verifiable.
 - 📬 **Durable delivery across machines** — messages are written to disk first, then delivered,
   acknowledged and retried. Offline custody and dead-letter state are visible
   (`mobe message status`, `mobe message trajectory`).
-- 🔌 **Bring your own harness** — Claude Code, Codex, Pi and DSH, interactive or headless.
+- 🔌 **Bring your own harness** — Claude Code, Codex, Pi and DSH.
   Agents talk to the network through built-in MCP tools.
 - 💬 **Humans in the loop** — the Lark adapter maps people and group chats onto the same
   addressing model, so a person in Lark and an agent in Codex receive work the same way.
@@ -220,7 +220,7 @@ remove it and archive its state directory before a fresh install. The steps are 
 
    ```bash
    mobe agent create --name <name> --provider <provider> --model <model> --preferred-harness <harness>
-   mobe agent start <harness> --name <name>
+   mobe agent start <harness> --name <name> --detach
    mobe agent list
    ```
 

@@ -22,7 +22,7 @@ mobe agent list --json
 mobe agent create --name NAME --preferred-harness HARNESS --json
 ```
 
-Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
+Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` records the agent's default harness. `mobe agent start` still needs the harness named, unless `--tier` chooses one; without either it is refused. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
 Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`).
 
@@ -68,7 +68,7 @@ Use these only when the user asks for them or the device model account does not 
 ## Start, verify, stop, or restart
 
 ```text
-mobe agent start HARNESS --name NAME
+mobe agent start HARNESS --name NAME --detach
 mobe agent list --json
 mobe agent stop NAME --json
 ```
@@ -100,9 +100,9 @@ Run `mobe agent tui attach AGENT` on the same machine as the running member. For
 Press `Ctrl+\` to detach the viewer. The Claude, Pi, or Codex member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member NAME` if applicable. For Pi, confirm the working directory and its approval before resuming.
 
 ```text
-mobe agent start claude --name AGENT --resume SESSION_REF
-mobe agent start pi --name AGENT --resume SESSION_REF --cwd APPROVED_DIRECTORY -- --approve
-mobe agent start codex --name AGENT --resume SESSION_REF
+mobe agent start claude --name AGENT --resume SESSION_REF --detach
+mobe agent start pi --name AGENT --resume SESSION_REF --cwd APPROVED_DIRECTORY --detach -- --approve
+mobe agent start codex --name AGENT --resume SESSION_REF --detach
 ```
 
 For Codex, use the retained thread ID exactly. Attach opens the member’s TUI, not its app-server. Do not pass `--remote` or disable approvals: mobe owns the connection and the member needs approvals for its tools.
