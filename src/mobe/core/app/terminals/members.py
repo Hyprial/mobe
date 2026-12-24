@@ -218,6 +218,10 @@ def _start_host(app, supervisor, wanted):
     return problem
 
 
+def _launch_name(row):
+    return row.harness, row.name, row.member or row.name
+
+
 def _host_answered_in_round(app, supervisor):
     """The round's shared result: does the host answer before the time is over, and if not, why."""
     deadline = getattr(app, "_restore_deadline", 0.0) - _RELAUNCH_RESERVE_SECONDS
@@ -225,8 +229,8 @@ def _host_answered_in_round(app, supervisor):
     def wanted():
         if app.stop_event.is_set() or monotonic() >= deadline:
             return False
-        state = app.desired_state.load()
-        return any(not spec.headless and app._running_row(state, spec) for spec in app._restore_targets)
+        running = {_launch_name(row) for row in app.desired_state.interactive_member_specs()}
+        return any(not spec.headless and _launch_name(spec) in running for spec in app._restore_targets)
 
     with _host_round_lock:
         current = getattr(app, "_host_round", None)
