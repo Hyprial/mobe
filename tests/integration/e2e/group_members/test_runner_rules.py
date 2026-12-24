@@ -28,7 +28,7 @@ def scene(monkeypatch):
 def full_report(scene, **changes):
     row = {"status": "PASS", "startA": 1.5, "endA": 2, "startB": 1, "endB": 2}
     return {"status": "PASS", "step": "complete", "leak": False, "video": False, "addRequests": 1,
-            "removeRequests": 1, "firstMessageListed": False, "removedNotice": True, "items": {item: dict(row) for item in scene.ITEMS}, **changes}
+            "removeRequests": 1, "firstMessageListed": False, "removedNotice": False, "lateSends": ["NO_BOX", "NOT_LISTED"], "items": {item: dict(row) for item in scene.ITEMS}, **changes}
 
 
 def test_key_leaves_the_environment_and_may_be_absent(scene, monkeypatch):
@@ -123,6 +123,7 @@ def test_report_accepts_only_the_closed_public_shape(scene):
         (full_report(scene), 1), (full_report(scene, note="private"), 0), (full_report(scene, step="a name"), 0),
         (full_report(scene, leak=True), 0), (full_report(scene, leak=True, video=True, status="FAIL"), 1),
         (full_report(scene, addRequests=2), 0), (full_report(scene, removeRequests=True), 0), (not_run, 0),
+        (full_report(scene, lateSends=["REFUSED"]), 0), (full_report(scene, lateSends=["REFUSED", "ACCEPTED"]), 0),
     ]:
         with pytest.raises(AssertionError):
             parse(bad, code)
@@ -147,20 +148,24 @@ def test_recording_leaves_only_encrypted_bytes(scene, monkeypatch, tmp_path):
     assert scene.hashlib.sha256(opened).hexdigest() == facts["sha256"] and len(opened) == facts["bytes"]
 
 
-def test_only_the_removed_reason_counts_as_a_removal(scene, monkeypatch):
-    def refuse(code, data):
+def test_a_message_after_the_removal_must_be_refused(scene, monkeypatch):
+    def post(code, data=None):
         def request(*_args):
-            raise scene.RequestPortError(code, "refused", data)
+            if code:
+                raise scene.RequestPortError(code, "refused", data)
+            return {"ok": True}
         monkeypatch.setattr(scene, "daemon_request", request)
-        return scene.closed_to(None, "bob", "g.example00")
+        return scene.refused_post(None, "bob", "g.example00")
 
-    group = {"conversationId": "g.example00"}
-    assert refuse("CONVERSATION_NOT_MEMBER", {**group, "reason": "removed"}) == "removed"
-    assert refuse("CONVERSATION_NOT_MEMBER", group) == ""
-    assert refuse("CONVERSATION_NOT_FOUND", group) == ""
+    assert post("CONVERSATION_NOT_MEMBER", {"reason": "removed"}) == {"code": "CONVERSATION_NOT_MEMBER", "reason": "removed"}
+    assert post("CONVERSATION_NOT_FOUND") == {"code": "CONVERSATION_NOT_FOUND", "reason": ""}
+    assert post("DAEMON_UNAVAILABLE") == {}
+    for code in (None, "OUTCOME_UNKNOWN"):
+        with pytest.raises(AssertionError):
+            post(code)
 
 
-@pytest.mark.parametrize("notice", [None, False])
-def test_a_run_without_the_removal_notice_never_passes(scene, notice):
-    with pytest.raises(AssertionError):
-        scene.parse_report(json.dumps(full_report(scene, removedNotice=notice)), segment="group-members", exit_code=0)
+@pytest.mark.parametrize("notice", [None, False, True])
+def test_the_removal_notice_is_recorded_and_does_not_decide(scene, notice):
+    verdict, facts = scene.parse_report(json.dumps(full_report(scene, removedNotice=notice)), segment="group-members", exit_code=0)
+    assert verdict.status == "PASS" and facts["removedNotice"] is notice

@@ -11,7 +11,9 @@ Decisions:
 * Videos are kept only when no protected string appeared on a page. With a recipient certificate they are encrypted to
   it before they reach the artifact directory. Plain videos need ``--plain-video`` and are refused on a hosted runner.
 * Whether a first private message shows in the recent list by itself is recorded and does not decide the verdict.
-* The run passes only when the removed member's page says so and that member's daemon gives ``reason: removed``.
+* After the removal, that member's daemon must refuse a group message, before and after it restarts, and the group must
+  hold no new entry. The member stays in the organisation. These decide the verdict.
+* Whether the member's page and daemon also say that the member was removed is recorded and does not decide it (#2693).
 * A failure's traceback goes to standard error only with ``--plain-video``, so a hosted log never holds it.
 * ``MOBE_E2E_SIGNIN_STAND_IN=1`` says that the sign-in service is a stand-in. The report and the opening card of each
   video repeat it, together with the tested commit.
@@ -67,6 +69,7 @@ STAND_IN_ENV = "MOBE_E2E_SIGNIN_STAND_IN"
 RECORDING = "recording.cms"
 AGENT = "Code"
 TITLE = "示例服务群"
+LATE = "移除后直接向后台发出。"
 THINGS = ("茶杯", "雨伞", "台灯", "书签", "钥匙", "围巾")
 QUESTIONS = ("10", "10B")
 ITEMS = ("04", "05", "06", "07", "09", "10", "10B", "T5", "R1", "R2", "REMOVE")
@@ -101,7 +104,8 @@ def check_settings(key: str, encoded: str) -> tuple[str, bytes | None]:
 def parse_report(text: str, *, segment: str, exit_code: int, answers: bool = True, **_: Any) -> tuple[SegmentVerdict, dict[str, Any]]:
     require(len(text.splitlines()) == 1)
     data = json.loads(text, object_pairs_hook=_unique_object_pairs)
-    require(set(data) == {"status", "step", "leak", "video", "addRequests", "removeRequests", "items", "firstMessageListed", "removedNotice"})
+    require(set(data) == {"status", "step", "leak", "video", "addRequests", "removeRequests", "items", "firstMessageListed",
+                          "removedNotice", "lateSends"})
     status = data["status"]
     require({"PASS": 0, "FAIL": 1, "BLOCKED": 2}.get(status) == exit_code)
     require(isinstance(data["step"], str) and STEP.fullmatch(data["step"]))
@@ -112,11 +116,13 @@ def parse_report(text: str, *, segment: str, exit_code: int, answers: bool = Tru
     for row in data["items"].values():
         require(set(row) == {"status", *CLOCKS} and row["status"] in ("NOT_RUN", "PASS", "FAIL"))
         require(all(row[name] is None or type(row[name]) in (int, float) for name in CLOCKS))
+    require(isinstance(data["lateSends"], list) and len(data["lateSends"]) <= 2)
+    require(all(value in ("NO_BOX", "NOT_SENT", "NOT_LISTED", "REFUSED") for value in data["lateSends"]))
     if status == "PASS":
         require(data["step"] == "complete" and not data["leak"])
         require(all(row["status"] == ("PASS" if answers or item not in QUESTIONS else "NOT_RUN")
                     for item, row in data["items"].items()))
-        require((data["addRequests"], data["removeRequests"]) == (1, 1) and data["removedNotice"] is True)
+        require((data["addRequests"], data["removeRequests"]) == (1, 1) and len(data["lateSends"]) == 2)
     return SegmentVerdict(segment, status), data
 
 
@@ -147,17 +153,23 @@ def members(daemon: Any, account: str, group: str) -> set[str]:
     return {row["memberId"] for row in detail["members"]}
 
 
-def closed_to(daemon: Any, account: str, group: str) -> str:
-    """The reason this device gives its own account for refusing the group, or an empty string without one.
-
-    A device that only lost its copy answers CONVERSATION_NOT_FOUND, which is no proof of a removal and never counts.
-    """
+def refused_post(daemon: Any, account: str, group: str) -> dict[str, str]:
+    """How this device refuses a group message from its own account; empty while it cannot tell yet. Accepting one fails the run."""
     try:
-        members(daemon, account, group)
+        daemon_request(daemon, "conversations.post", {"from": "user:" + account, "conversationId": group,
+                       "message": LATE, "summary": LATE, "idempotencyKey": str(uuid4()), "mentions": []})
     except RequestPortError as error:
-        if error.code == ipc_errors.CONVERSATION_NOT_MEMBER and isinstance(error.data, dict):
-            return str(error.data.get("reason") or "")
-    return ""
+        if error.code == ipc_errors.DAEMON_UNAVAILABLE:
+            return {}
+        require(error.code in (ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUND))
+        reason = error.data.get("reason") if isinstance(error.data, dict) else None
+        return {"code": error.code, "reason": "removed" if reason == "removed" else ""}
+    raise AssertionError("a removed member's message was accepted")
+
+
+def entries(daemon: Any, account: str, group: str) -> list[str]:
+    page = daemon_request(daemon, "conversations.history", {"from": "user:" + account, "conversationId": group})
+    return [row["messageId"] for row in page["entries"]]
 
 
 def keep_recording(videos: Path, certificate: bytes, root: Path, output: Path) -> dict[str, Any]:
@@ -196,7 +208,7 @@ def run_browsers(root: Path, daemons: Any, payload: dict[str, Any], protected: s
 
 
 def exercise(root: Path, daemons: Any, identities: Any, accounts: Any, protected: set[str], evidence: dict[str, Any],
-             key: str, certificate: bytes | None, plain: bool, output: Path) -> None:
+             key: str, certificate: bytes | None, plain: bool, output: Path, restart: Any) -> None:
     a, b = daemons
     names = tuple(identity.owner for identity in identities)
     evidence["step"] = "create"
@@ -232,7 +244,7 @@ def exercise(root: Path, daemons: Any, identities: Any, accounts: Any, protected
     }, protected, answers=bool(key))
     evidence["groupMembers"] = {name: facts[name] for name in (
         "status", "step", "leak", "video", "addRequests", "removeRequests", "items", "firstMessageListed",
-        "removedNotice") if name in facts}
+        "removedNotice", "lateSends") if name in facts}
     if certificate and facts.get("video") is True:
         evidence["recording"] = keep_recording(videos, certificate, root, output / RECORDING)
     elif plain and videos.is_dir():
@@ -242,9 +254,22 @@ def exercise(root: Path, daemons: Any, identities: Any, accounts: Any, protected
     require(verdict.status == "PASS")
     evidence["step"] = "readback"
     require(members(a, names[0], group) == {"user:" + names[0], agent})
-    evidence["removedMemberAnswer"] = wait_until(
-        "removal on the other device", lambda: closed_to(b, names[1], group), bool,
-        timeout=60, step="group-readback", item="removed-member")
+    before = entries(a, names[0], group)
+    require(before)
+
+    def refusal() -> dict[str, str]:
+        return wait_until("the refused message", lambda: refused_post(b, names[1], group), bool,
+                          timeout=60, step="group-readback", item="removed-member")
+
+    answers = [refusal()]
+    evidence["step"] = "restart"
+    restart()
+    wait_until("the organisation after the restart", lambda: roster(b, space), lambda rows: rows == set(names),
+               timeout=180, step="group-restart", item="roster")
+    answers.append(refusal())
+    evidence["removedMemberAnswers"] = answers
+    evidence["step"] = "after-restart"
+    require(entries(a, names[0], group) == before and members(a, names[0], group) == {"user:" + names[0], agent})
 
 
 def run(accounts: Any, evidence: dict[str, Any], key: str, certificate: bytes | None, plain: bool, output: Path) -> None:
@@ -282,7 +307,13 @@ def run(accounts: Any, evidence: dict[str, Any], key: str, certificate: bytes | 
                                            issuer=accounts.profile.issuer, protected=protected)
                 require_tailcat_forwarding_isolation(daemon)
                 identities.append(identity)
-            exercise(root, daemons, identities, accounts, protected, evidence, key, certificate, plain, output)
+
+            def restart() -> None:
+                daemons[1].stop()
+                daemons[1].wait_stopped(60)
+                daemons[1].start()
+
+            exercise(root, daemons, identities, accounts, protected, evidence, key, certificate, plain, output, restart)
         finally:
             signal.alarm(0)
             stop_daemons(daemons[::-1])

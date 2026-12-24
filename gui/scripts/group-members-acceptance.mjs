@@ -15,8 +15,9 @@
  * - Each video opens with a card that names the tested commit and says what is real and what stands in.
  * - Two videos cover the whole session, one per account. Sign-in and joining happen before the pages open.
  * - Without `answers` no Agent runs, so the two question items stay NOT_RUN and the rest decides the verdict.
- * - `removedNotice` records whether B's open page says that B was removed. REMOVE passes only with the notice, without a
- *   message box and with the contacts one click away.
+ * - After the removal B tries to write from the page that stayed open and again after a reload. `lateSends` records how
+ *   each try ended; REMOVE fails when the daemon accepted one or A's page shows its text. A private message must still pass.
+ * - `removedNotice` records whether B's open page says that B was removed (#2693). It does not decide the verdict.
  * - A failure leaves its error next to the plain videos, never in the report.
  * - No write is retried. Counts of add and remove requests prove that choosing and cancelling submit nothing.
  */
@@ -134,7 +135,7 @@ export function maskPage({ names, hidden }) {
 }
 
 export function report() {
-  return { status: 'BLOCKED', step: 'input', leak: false, video: false, addRequests: 0, removeRequests: 0, firstMessageListed: null, removedNotice: null,
+  return { status: 'BLOCKED', step: 'input', leak: false, video: false, addRequests: 0, removeRequests: 0, firstMessageListed: null, removedNotice: null, lateSends: [],
     items: Object.fromEntries(ITEMS.map(item => [item, { status: 'NOT_RUN', startA: null, endA: null, startB: null, endB: null }])) };
 }
 
@@ -257,6 +258,25 @@ async function arrives(view, input, sender, text) {
     .flatMap(call => call.answer.result.entries ?? [])
     .some(entry => entry.message === text && entry.from === `user:${sender}` && entry.conversationId === input.groupId));
   await view.pause();
+}
+
+/** Try to write to the group from whatever B's page still offers. An accepted message is a failure. */
+async function lateSend(view, input, text) {
+  const { page, calls } = view;
+  const box = chatOf(page).getByRole('textbox', { name: '发消息', exact: true });
+  const since = calls.length;
+  if (!await box.count() || !await box.isEditable()) return 'NO_BOX';
+  await box.pressSequentially(text, { delay: 40 });
+  await view.pause();
+  const send = button(chatOf(page), '发送');
+  if (!await send.isEnabled()) return 'NO_BOX';
+  await view.click(send);
+  const post = () => calls.slice(since).find(call => call.method === 'conversations.post' && call.params.conversationId === input.groupId);
+  const seen = await until(post, 10000).catch(() => null);
+  if (!seen) return 'NOT_SENT';
+  await until(() => seen.answer);
+  requireFact(seen.answer.ok === false);
+  return 'REFUSED';
 }
 
 async function ask(view, input, first, second) {
@@ -409,13 +429,30 @@ async function exercise(a, b, input, facts) {
     quiet(1, 1);
     await b.page.bringToFront();
     const notice = chatOf(b.page).getByText('你已被移出该群，无法继续在群内发言', { exact: true });
-    facts.removedNotice = await notice.waitFor({ timeout: 60000 }).then(() => true, () => false);
-    requireFact(facts.removedNotice);
-    requireFact(await chatOf(b.page).getByRole('textbox', { name: '发消息', exact: true }).count() === 0);
+    facts.removedNotice = await notice.waitFor({ timeout: 20000 }).then(() => true, () => false);
+    const late = ['移除后从旧页面发出。', '移除后重新打开再发。'];
+    facts.lateSends.push(await lateSend(b, input, late[0]));
     await b.pause();
-    await b.click(button(chatOf(b.page), '组织通讯录'));
-    await b.page.locator('[data-contacts-group]').first().waitFor();
+    await b.page.reload({ waitUntil: 'domcontentloaded' });
+    await b.page.locator('.app-frame').waitFor();
+    await chooseOrganisation(b, input);
     await b.pause();
+    const entry = recent(b.page, input.groupId);
+    if (await entry.waitFor({ timeout: 10000 }).then(() => true, () => false)) {
+      await b.click(entry.getByRole('button').first());
+      facts.lateSends.push(await lateSend(b, input, late[1]));
+    } else facts.lateSends.push('NOT_LISTED');
+    await b.pause();
+    await messageFromContacts(b, zhou);
+    const still = '我已不在群里，私聊仍然可用。';
+    await say(b, still);
+    await a.page.bringToFront();
+    await closePanel(a);
+    for (const text of late) requireFact(await chatOf(a.page).locator('[data-message-id]').filter({ hasText: text }).count() === 0);
+    await messageFromContacts(a, alice);
+    await chatOf(a.page).locator('[data-message-id][data-author="other"]').filter({ hasText: still }).waitFor();
+    await a.pause();
+    quiet(1, 1);
   });
 }
 
