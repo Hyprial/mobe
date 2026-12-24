@@ -7,7 +7,8 @@
 #   approval quota ledger under ``<MOBE_HOME>/state/org/request-mailbox/``
 #   (0o700 dirs, 0o600 atomic JSON).
 # - A mailbox record is written after the directory publishes its mailbox, so
-#   it never names one that was not published by this device (2026-12-24).
+#   it names one this device published. Only an authority still waiting for its
+#   organization to sync writes it earlier (2026-12-24).
 # - All locks are bounded and release in-process refcounts on timeout.
 """Private authority-side durable state for BetterAuth org-join mailboxes."""
 
