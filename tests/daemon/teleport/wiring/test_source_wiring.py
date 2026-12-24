@@ -306,6 +306,7 @@ def test_export_agent_stream_leaves_credentials_at_source(tmp_path):
         "state/credential-backups/codex/auth.json.1": b"backup-marker",
         "secrets/transfer/envelope.json": b"old-envelope-marker",
         "model-launch/older/agent/models.json": b"old-local-projection",
+        "harness/member/pi/agent/models.json": b"local-projection",
     }
     state = {
         "state/sessions/claude/project/sess-1.jsonl": b'{"session":"sess-1"}\n',

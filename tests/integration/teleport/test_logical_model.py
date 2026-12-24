@@ -107,7 +107,7 @@ def test_logical_session_moves_before_offline_start(pair, tmp_path):
     row = desired_harness(pair.target, name)
     assert (row["status"], row["session_ref"]) == ("stopped", session)
     (restored,) = (
-        agent_home(pair.target, name).joinpath("model-launch").rglob(f"{session}.jsonl")
+        agent_home(pair.target, name).joinpath("harness").rglob(f"{session}.jsonl")
     )
     assert restored.read_bytes() == content
     assert not running(pair.target, name)

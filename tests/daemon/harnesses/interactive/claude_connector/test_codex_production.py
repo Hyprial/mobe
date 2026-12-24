@@ -9,6 +9,7 @@ import pytest
 from mobe.core.edge.adapters.harness.codex import interface
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
 from mobe.core.runtime.ports import TerminalEvidence
+from tests.daemon.application.actors.harness_home.test_directory import old_folder
 from tests.daemon.application.actors.model_configuration.test_coordinator import setup as setup
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.lifecycle.lifecycle.ports.support import _request
@@ -232,7 +233,7 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
     ('stale', 'revision-mismatch'), ('saved-row', 'configuration differs'), ('member', 'lifecycle resource'),
     ('both-digests', 'binding differs'), ('server-digest', 'Cannot verify'), ('tui-digest', 'Cannot verify'),
 ])
-def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal):
+def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, monkeypatch, change, refusal):
     from contextlib import nullcontext
     from mobe.core.app.application.model_binding.admission import pin
     from mobe.core.app.application.model_binding.configure.service import gateway_binding
@@ -287,8 +288,15 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal
         roles = {'server-digest': {'app-server'}, 'tui-digest': {'tui'}, 'both-digests': {'app-server', 'tui'}}
         rig.host.rows = tuple(replace(row, spec_digest='mismatched') if row.key.role in roles[change] else row
                               for row in rig.host.rows)
+    old = old_folder(durable, tmp_path)
+    old.mkdir(mode=0o700, parents=True)
+    roots = []
+    connect = interface.connect_codex_member
+    monkeypatch.setattr(interface, 'connect_codex_member',
+                        lambda *args, native_root, **kw: roots.append(native_root) or connect(*args, **kw))
     if refusal is None:
         adopted = owner(current, channel, launch, {})
+        assert roots == [old] and old.is_dir() and not (tmp_path / 'harness').exists()
         assert adopted.binding == process.binding and clients[-1].expectations == [session]
         assert carriers[-1].started
     else:

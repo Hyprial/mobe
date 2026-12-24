@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -53,3 +54,18 @@ def test_a_landed_native_credential_has_private_parents(tmp_path: Path) -> None:
     for relative in ("secrets", "secrets/native", "secrets/native/claude"):
         assert _mode(home / relative) == 0o700, relative
     assert _mode(home / "secrets/native/claude/.credentials.json") == 0o600
+
+
+def test_destroy_removes_the_harness_data_of_bound_members(tmp_path: Path) -> None:
+    provisioner = AgentHomeProvisioner(tmp_path / "mobe-home")
+    receipt = provisioner.provision(actor="worker", entity_token=uuid4().hex, incumbent=None).receipt
+    home = Path(receipt.path)
+    for top in ("harness", "model-launch"):
+        folder = home / top / "member" / "codex"
+        folder.mkdir(parents=True)
+        (home / top).chmod(0o700)
+        (folder / "config.toml").write_text("model = 'group/work'\n")
+
+    cleaned = provisioner.cleanup(replace(receipt, status="revoked"), expected_token=receipt.resource_token)
+
+    assert cleaned.status == "cleaned" and not home.exists()
