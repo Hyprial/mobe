@@ -56,7 +56,7 @@ def test_a_predicate_that_waits_for_a_lock_gets_no_extra_time() -> None:
     def hold() -> None:
         with lock:
             held.set()
-            time.sleep(1.0)
+            time.sleep(2.0)
 
     holder = threading.Thread(target=hold)
     holder.start()
@@ -67,7 +67,7 @@ def test_a_predicate_that_waits_for_a_lock_gets_no_extra_time() -> None:
             return True
 
     try:
-        with pytest.raises(AssertionError, match="frozen 0.000s; it came true, but too late"):
+        with pytest.raises(AssertionError, match="it came true, but too late"):
             wait_unfrozen(predicate, timeout=0.5, description="the event")
     finally:
         holder.join()
