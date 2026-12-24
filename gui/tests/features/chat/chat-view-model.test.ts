@@ -163,6 +163,21 @@ describe('message rows', () => {
     } as Partial<ConversationMessage>)], { kind: 'direct', now: NOW, peerName: 'worker', selfId, resolveName }).at(-1);
     expect(row).toMatchObject({ recap: { publishedByLabel: label } });
   });
+
+  it.each([
+    ['a real name', 'user:bob', 'Bob', 'Bob'],
+    ['the member id', 'a.researchaaaaaaaaaaaaaaaaaa', 'a.researchaaaaaaaaaaaaaaaaaa', null],
+    ['an agent address', 'a.researchaaaaaaaaaaaaaaaaaa', 'agent:owner:node:research', null],
+    ['a bare account id', 'user:u.00000000-0000-4000-8000-000000000001', 'u.00000000-0000-4000-8000-000000000001', null],
+  ])('filters the name a publish answer carries: %s', (_case, publishedBy, publishedByLabel, label) => {
+    const row = chatItems([msg('b.recap1', 'assistant', at(9, 20, 30), {
+      blockKind: 'recap',
+    } as Partial<ConversationMessage>)], {
+      kind: 'group', now: NOW, peerName: '项目群', selfId: 'user:alice',
+      recapOverlays: new Map([['b.recap1', { published: true, publishedBy, publishedByLabel }]]),
+    }).at(-1);
+    expect(row).toMatchObject({ recap: { published: true, publishedByLabel: label } });
+  });
 });
 
 describe('replyLabel', () => {
