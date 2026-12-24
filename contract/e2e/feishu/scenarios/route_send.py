@@ -6,6 +6,7 @@ import hashlib
 import json
 import struct
 import subprocess
+import time
 import zlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -132,48 +133,115 @@ def _download_and_verify(
     }
 
 
-def _snapshot_bot_messages(
-    lark_cli: Callable[..., Any], chat_id: str
-) -> frozenset[str]:
-    """Snapshot bot message ids in the target group as the test user.
+def _list_group_messages_until_anchor(
+    lark_cli: Callable[..., Any],
+    chat_id: str,
+    *,
+    anchor_marker: str,
+    max_pages: int = 5,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Read newest group messages as the test user until *anchor_marker* is seen.
 
-    Raises ``ContractBlocked`` if the test user cannot read the group history
-    so zero-outbound assertions are never silently skipped. Never mentions the
-    chat id in error text.
+    Does not depend on ``sender_type`` and never mentions *chat_id* in errors.
     """
 
-    try:
-        value = lark_cli(
+    collected: list[dict[str, Any]] = []
+    page_token: str | None = None
+    for _ in range(max_pages):
+        args = [
             "im", "+chat-messages-list", "--as", "user",
             "--chat-id", chat_id, "--page-size", "50",
             "--order", "desc", "--no-reactions", "--json",
+        ]
+        if page_token:
+            args.extend(["--page-token", page_token])
+        try:
+            value = lark_cli(*args)
+        except Exception as error:  # noqa: BLE001
+            raise ContractBlocked(
+                "cannot list group messages as test user to verify zero outbound"
+            ) from error
+        data = value.get("data") if isinstance(value, Mapping) else None
+        items = (
+            (data.get("items") if isinstance(data.get("items"), list) else data.get("messages"))
+            if isinstance(data, Mapping)
+            else None
         )
-    except Exception as error:  # noqa: BLE001
-        raise ContractBlocked(
-            "cannot list group messages as test user to verify zero outbound"
-        ) from error
-    data = value.get("data") if isinstance(value, Mapping) else None
-    items = (
-        (data.get("items") if isinstance(data.get("items"), list) else data.get("messages"))
-        if isinstance(data, Mapping)
-        else None
-    )
-    if not isinstance(items, list):
-        raise ContractBlocked(
-            "group message listing returned no list; cannot verify zero outbound"
+        if not isinstance(items, list):
+            raise ContractBlocked(
+                "group message listing returned no list; cannot verify zero outbound"
+            )
+        for item in items:
+            if isinstance(item, Mapping):
+                collected.append(dict(item))
+        if any(anchor_marker in json.dumps(item, ensure_ascii=False) for item in collected):
+            return collected, True
+        has_more = bool(data.get("has_more")) if isinstance(data, Mapping) else False
+        next_token = data.get("page_token") if isinstance(data, Mapping) else None
+        if not has_more or not isinstance(next_token, str) or not next_token:
+            break
+        page_token = next_token
+    return collected, False
+
+
+def _wait_for_anchor(
+    lark_cli: Callable[..., Any],
+    chat_id: str,
+    *,
+    anchor_marker: str,
+    timeout_seconds: float,
+    poll_seconds: float,
+    sleep: Callable[[float], None],
+    monotonic: Callable[[], float],
+) -> None:
+    deadline = monotonic() + timeout_seconds
+    while True:
+        _messages, found = _list_group_messages_until_anchor(
+            lark_cli, chat_id, anchor_marker=anchor_marker
         )
-    bot_ids: set[str] = set()
-    for idx, item in enumerate(items):
-        if not isinstance(item, Mapping):
-            continue
-        sender = item.get("sender")
-        sender_type = (
-            sender.get("sender_type") if isinstance(sender, Mapping) else None
-        ) or item.get("sender_type")
-        if sender_type == "app":
-            mid = item.get("message_id")
-            bot_ids.add(mid if isinstance(mid, str) and mid else f"idx:{idx}")
-    return frozenset(bot_ids)
+        if found:
+            return
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise ContractBlocked(
+                "step 7 positive-control message did not appear in group listing before timeout"
+            )
+        sleep(min(poll_seconds, remaining))
+
+
+def _assert_markers_absent_over_window(
+    lark_cli: Callable[..., Any],
+    chat_id: str,
+    *,
+    anchor_marker: str,
+    forbidden_markers: tuple[str, ...],
+    window_seconds: float,
+    poll_seconds: float,
+    sleep: Callable[[float], None],
+    monotonic: Callable[[], float],
+) -> int:
+    deadline = monotonic() + window_seconds
+    polls = 0
+    while True:
+        polls += 1
+        messages, anchor_seen = _list_group_messages_until_anchor(
+            lark_cli, chat_id, anchor_marker=anchor_marker
+        )
+        for msg in messages:
+            blob = json.dumps(msg, ensure_ascii=False)
+            for marker in forbidden_markers:
+                if marker in blob:
+                    raise ContractFailure(
+                        f"refused send leaked forbidden marker {marker!r} into group messages"
+                    )
+        if not anchor_seen:
+            raise ContractBlocked(
+                "group message listing window did not cover the step 7 anchor; cannot verify zero outbound"
+            )
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return polls
+        sleep(min(poll_seconds, remaining))
 
 
 def _collect_ids(payload: Mapping[str, Any], bucket: list[str]) -> None:
@@ -200,15 +268,13 @@ def run_route_send_steps(
     get_message: Callable[[str], Mapping[str, Any]],
     lark_cli: Callable[..., Any],
     cleanup_message_ids: list[str],
-    count_chat_messages: Callable[[], Any] | None = None,
+    zero_outbound_window_seconds: float = 20.0,
+    zero_outbound_poll_seconds: float = 4.0,
+    positive_control_timeout_seconds: float = 20.0,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> list[dict[str, Any]]:
     """Execute steps 1-8 of real-feishu.md using the real CLI and read-back verification."""
-
-    snapshot_messages = (
-        count_chat_messages
-        if count_chat_messages is not None
-        else (lambda: _snapshot_bot_messages(lark_cli, group_chat_id))
-    )
 
     workspace = root / "outbound-workspace"
     cn_file = workspace / f"季度报告-{nonce}.txt"
@@ -307,14 +373,26 @@ def run_route_send_steps(
     ]
     steps.append({"step": 6, "status": "PASS", "count": 4, "messages": v6})
 
-    before_s7 = snapshot_messages()
-    step7_ok = mobe_cli(executable, environment, "message", "send", "--route", group_route, "--json", f"ROUTE_STEP7_{nonce}")
+    step7_ok_marker = f"ROUTE_STEP7_OK_{nonce}"
+    spoof_marker = f"ROUTE_STEP7_SPOOF_{nonce}"
+    unauth_marker = f"ROUTE_STEP7_UNAUTH_{nonce}"
+    step8_marker = f"ROUTE_STEP8_DENIED_{nonce}"
+
+    step7_ok = mobe_cli(executable, environment, "message", "send", "--route", group_route, "--json", step7_ok_marker)
     _collect_ids(step7_ok, cleanup_message_ids)
-    v7_ok = _verify_text_message(get_message, step7_ok["posts"][0]["nativeMessageId"], expected_chat=group_chat_id, prefix=f"转述自 {actor}", contains=f"ROUTE_STEP7_{nonce}")
-    after_s7_ok = snapshot_messages()
+    v7_ok = _verify_text_message(get_message, step7_ok["posts"][0]["nativeMessageId"], expected_chat=group_chat_id, prefix=f"转述自 {actor}", contains=step7_ok_marker)
+    _wait_for_anchor(
+        lark_cli,
+        group_chat_id,
+        anchor_marker=step7_ok_marker,
+        timeout_seconds=positive_control_timeout_seconds,
+        poll_seconds=zero_outbound_poll_seconds,
+        sleep=sleep,
+        monotonic=monotonic,
+    )
     spoof = _run_expect_failure(
         executable, environment, "message", "send", "--route", group_route,
-        "--from", "agent:e2e:e2e004-outbound-file:other-agent", "--json", f"ROUTE_STEP7_SPOOF_{nonce}",
+        "--from", "agent:e2e:e2e004-outbound-file:other-agent", "--json", spoof_marker,
     )
     if spoof.get("code") != "PAC_PRINCIPAL_UNVERIFIED":
         raise ContractFailure(f"step 7 bound-session spoof expected PAC_PRINCIPAL_UNVERIFIED, got {spoof}")
@@ -324,30 +402,35 @@ def run_route_send_steps(
     }
     daemon_spoof = _run_expect_failure(
         executable, unauth_env, "message", "send", "--route", group_route,
-        "--from", "agent:e2e:e2e004-outbound-file:other-agent", "--json", f"ROUTE_STEP7_UNAUTH_{nonce}",
+        "--from", actor, "--json", unauth_marker,
     )
     if daemon_spoof.get("code") != "SENDER_NOT_AUTHENTICATED":
         raise ContractFailure(f"step 7 daemon spoof expected SENDER_NOT_AUTHENTICATED, got {daemon_spoof}")
-    if snapshot_messages() != after_s7_ok:
-        raise ContractFailure("step 7 spoofed send posted a message to the group")
-    steps.append({
-        "step": 7, "status": "PASS", "count": 1, "messages": [v7_ok],
-        "spoofRefused": spoof["code"], "daemonSpoofRefused": daemon_spoof["code"],
-        "beforeCount": len(before_s7) if isinstance(before_s7, frozenset) else before_s7,
-        "afterCount": len(after_s7_ok) if isinstance(after_s7_ok, frozenset) else after_s7_ok,
-    })
 
     outside = root / f"outside-unauth-{nonce}.txt"
     outside.write_text("unauthorized-file-body", encoding="utf-8")
-    before_s8 = snapshot_messages()
     denied = _run_expect_failure(
         executable, environment, "message", "send", "--route", group_route,
-        "--file", str(outside), "--json", f"ROUTE_STEP8_DENIED_{nonce}",
+        "--file", str(outside), "--json", step8_marker,
     )
     if denied.get("code") != "ATTACHMENT_PATH_REFUSED":
         raise ContractFailure(f"step 8 expected ATTACHMENT_PATH_REFUSED, got {denied}")
-    if snapshot_messages() != before_s8:
-        raise ContractFailure("step 8 unauthorized file send posted a message to the group")
-    steps.append({"step": 8, "status": "PASS", "count": 0, "deniedCode": denied["code"]})
+
+    polls = _assert_markers_absent_over_window(
+        lark_cli,
+        group_chat_id,
+        anchor_marker=step7_ok_marker,
+        forbidden_markers=(spoof_marker, unauth_marker, step8_marker, outside.name),
+        window_seconds=zero_outbound_window_seconds,
+        poll_seconds=zero_outbound_poll_seconds,
+        sleep=sleep,
+        monotonic=monotonic,
+    )
+    steps.append({
+        "step": 7, "status": "PASS", "count": 1, "messages": [v7_ok],
+        "spoofRefused": spoof["code"], "daemonSpoofRefused": daemon_spoof["code"],
+        "zeroOutboundPolls": polls,
+    })
+    steps.append({"step": 8, "status": "PASS", "count": 0, "deniedCode": denied["code"], "zeroOutboundPolls": polls})
 
     return steps

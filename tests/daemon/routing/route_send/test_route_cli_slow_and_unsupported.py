@@ -18,7 +18,13 @@ from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.core.runtime.ports.platform_messaging import OperationFailure, SendReceipt, SendRequest
+from mobe.core.runtime.ports.platform_messaging import (
+    OperationFailure,
+    SendItemReceipt,
+    SendReceipt,
+    SendRequest,
+    items_with_state,
+)
 from mobe.kernel import ipc_errors, listen_local_ipc
 from tests.daemon.conversations.bypass.bypass_support import boot
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
@@ -419,12 +425,21 @@ def test_route_unsupported_stub_platform_penetrates_to_cli_with_zero_outbound(
                 return OperationFailure(
                     "not-sent",
                     ValueError("files not supported"),
+                    items=items_with_state(
+                        request.attachments,
+                        "not-sent",
+                        include_text=request.has_text,
+                        reason="platform does not support file attachments",
+                    ),
                     kind="unsupported",
                     operation="send",
                     reason="platform does not support file attachments",
                     retryable=False,
                 )
-            return SendReceipt("om-text-only")
+            return SendReceipt(
+                "om-text-only",
+                items=(SendItemReceipt("text", None, "confirmed", native_message_id="om-text-only"),),
+            )
 
     monkeypatch.setattr(app, "_platform_messaging", lambda _gateway: _NoFilePlatform())
 
@@ -460,6 +475,26 @@ def test_route_unsupported_stub_platform_penetrates_to_cli_with_zero_outbound(
         "kind": "unsupported",
         "reason": "platform does not support file attachments",
         "retryable": False,
+        "adapter": ADAPTER,
+        "route": "group",
+        "partial": False,
+        "posts": [],
+        "items": [
+            {
+                "chatId": "oc_group_chat",
+                "kind": "text",
+                "state": "not-sent",
+                "reason": "platform does not support file attachments",
+            },
+            {
+                "chatId": "oc_group_chat",
+                "kind": "file",
+                "index": 0,
+                "state": "not-sent",
+                "fileName": "report.txt",
+                "reason": "platform does not support file attachments",
+            },
+        ],
     }
     assert gateway.calls == [] and gateway.files == [] and gateway.images == []
 
@@ -467,7 +502,6 @@ def test_route_unsupported_stub_platform_penetrates_to_cli_with_zero_outbound(
 def test_route_fanout_first_chat_confirmed_second_unsupported_preserves_partial_and_warns_cli(
     golden_daemon: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mobe.core.runtime.ports.platform_messaging import SendItemReceipt
     from tests.support.identity.cell_push import edit_gateway
 
     booted = boot(golden_daemon, monkeypatch)
@@ -491,6 +525,11 @@ def test_route_fanout_first_chat_confirmed_second_unsupported_preserves_partial_
             return OperationFailure(
                 "not-sent",
                 ValueError("second chat unsupported"),
+                items=(
+                    SendItemReceipt(
+                        "text", None, "not-sent", reason="second chat does not support this operation"
+                    ),
+                ),
                 kind="unsupported",
                 operation="send",
                 reason="second chat does not support this operation",
@@ -544,3 +583,60 @@ def test_route_fanout_first_chat_confirmed_second_unsupported_preserves_partial_
     assert "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted." in human.output
     assert "confirmed  group  oc_dm_chat  text  om_dm_ok" in human.output
     assert "not-sent  group  oc_group_chat  text  second chat does not support this operation" in human.output
+
+
+def test_route_unsupported_with_confirmed_item_and_no_native_id_still_warns_partial(
+    golden_daemon: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.daemon.app
+
+    class _ConfirmedWithoutTopIdPlatform:
+        def send(self, request: SendRequest) -> SendReceipt | OperationFailure:
+            del request
+            return OperationFailure(
+                "not-sent",
+                ValueError("file unsupported"),
+                items=(
+                    SendItemReceipt("text", None, "confirmed", native_message_id="om_txt_only"),
+                    SendItemReceipt("file", 0, "not-sent", reason="file unsupported"),
+                ),
+                kind="unsupported",
+                operation="send",
+                reason="file unsupported",
+                retryable=False,
+                native_message_id=None,
+            )
+
+    monkeypatch.setattr(app, "_platform_messaging", lambda _gw: _ConfirmedWithoutTopIdPlatform())
+
+    def dispatch_to_app(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:
+        try:
+            return app.handle(method, params, _trusted_message_origin="ipc")
+        except Exception as error:
+            code = getattr(error, "code", None)
+            if isinstance(code, str):
+                raise _cli_support.CliError(code, str(error), getattr(error, "data", None)) from error
+            raise
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", dispatch_to_app)
+
+    as_json = CliRunner().invoke(
+        _cli_root_app,
+        ["message", "send", "--from", OWNER_USER, "--route", "group", "--json", "hello"],
+    )
+    assert as_json.exit_code == 1
+    body = json.loads(as_json.stdout)
+    assert body["code"] == ipc_errors.ADAPTER_OPERATION_FAILED
+    assert body["data"]["partial"] is True
+    assert body["data"]["posts"] == []
+    assert [row["state"] for row in body["data"]["items"]] == ["confirmed", "not-sent"]
+
+    human = CliRunner().invoke(
+        _cli_root_app,
+        ["message", "send", "--from", OWNER_USER, "--route", "group", "hello"],
+    )
+    assert human.exit_code == 1
+    assert "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted." in human.output
+    assert "confirmed  group  oc_group_chat  text  om_txt_only" in human.output
+    assert "not-sent  group  oc_group_chat  file[0]  file unsupported" in human.output

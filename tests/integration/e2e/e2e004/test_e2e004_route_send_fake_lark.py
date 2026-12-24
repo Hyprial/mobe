@@ -51,11 +51,23 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
         def fake_lark_cli(*args: str, cwd: Path | None = None) -> dict[str, Any]:
             if args[:2] == ("im", "+chat-messages-list"):
                 target_chat = args[args.index("--chat-id") + 1]
+                page_size = int(args[args.index("--page-size") + 1]) if "--page-size" in args else 50
+                offset = int(args[args.index("--page-token") + 1]) if "--page-token" in args else 0
                 chat_items = [
                     msg for msg in reversed(list(fake.state.messages.values()))
                     if msg.get("chat_id") == target_chat
                 ]
-                return {"ok": True, "data": {"items": chat_items}}
+                page = chat_items[offset : offset + page_size]
+                next_offset = offset + len(page)
+                has_more = next_offset < len(chat_items)
+                return {
+                    "ok": True,
+                    "data": {
+                        "items": page,
+                        "has_more": has_more,
+                        "page_token": str(next_offset) if has_more else "",
+                    },
+                }
             assert args[:2] == ("im", "+messages-resources-download")
             key = args[args.index("--file-key") + 1]
             kind = args[args.index("--type") + 1]
@@ -88,6 +100,9 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
                     get_message=fake_get_message,
                     lark_cli=fake_lark_cli,
                     cleanup_message_ids=cleanup_ids,
+                    zero_outbound_window_seconds=0.04,
+                    zero_outbound_poll_seconds=0.01,
+                    positive_control_timeout_seconds=0.1,
                 )
 
         assert [s["step"] for s in steps] == [1, 2, 3, 4, 5, 6, 7, 8]
@@ -95,6 +110,7 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
         step7 = steps[6]
         assert step7["spoofRefused"] == "PAC_PRINCIPAL_UNVERIFIED"
         assert step7["daemonSpoofRefused"] == "SENDER_NOT_AUTHENTICATED"
+        assert step7["zeroOutboundPolls"] >= 2
         fake.assert_routes_were_used(
             "POST /open-apis/auth/v3/tenant_access_token/internal",
             "POST /open-apis/im/v1/messages",
@@ -105,24 +121,117 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
         fake.assert_every_emitted_url_is_loopback()
 
 
-def test_e2e004_route_send_blocks_when_chat_listing_unavailable_and_hides_chat_id() -> None:
+def _load_route_send_helpers() -> tuple[Any, Any, Any, Any]:
     e2e_dir = str(ROOT / "contract" / "e2e")
     sys.path.insert(0, e2e_dir)
     try:
-        from feishu.evidence import ContractBlocked
-        from feishu.scenarios.route_send import _snapshot_bot_messages
+        from feishu.evidence import ContractBlocked, ContractFailure
+        from feishu.scenarios.route_send import (
+            _assert_markers_absent_over_window,
+            _wait_for_anchor,
+        )
+        return ContractBlocked, ContractFailure, _wait_for_anchor, _assert_markers_absent_over_window
     finally:
         sys.path.remove(e2e_dir)
 
+
+def test_e2e004_zero_outbound_handles_60_other_messages_delayed_leak_and_missing_sender_type() -> None:
+    ContractBlocked, ContractFailure, wait_for_anchor, assert_absent = _load_route_send_helpers()
     secret_chat = "oc_secret_group_id_never_log"
+    anchor = "ROUTE_STEP7_OK_n1"
+    forbidden = (
+        "ROUTE_STEP7_SPOOF_n1",
+        "ROUTE_STEP7_UNAUTH_n1",
+        "ROUTE_STEP8_DENIED_n1",
+        "outside-unauth-n1.txt",
+    )
 
-    def broken_cli(*_args: str, **_kwargs: Any) -> dict[str, Any]:
-        raise RuntimeError(f"permission denied for {secret_chat}")
+    def paginated_cli(messages_desc: list[dict[str, Any]]) -> Any:
+        def _cli(*args: str, **_kwargs: Any) -> dict[str, Any]:
+            assert args[:2] == ("im", "+chat-messages-list")
+            page_size = int(args[args.index("--page-size") + 1])
+            offset = int(args[args.index("--page-token") + 1]) if "--page-token" in args else 0
+            page = messages_desc[offset : offset + page_size]
+            next_offset = offset + len(page)
+            has_more = next_offset < len(messages_desc)
+            return {
+                "ok": True,
+                "data": {
+                    "items": page,
+                    "has_more": has_more,
+                    "page_token": str(next_offset) if has_more else "",
+                },
+            }
+        return _cli
 
-    with pytest.raises(ContractBlocked) as raised:
-        _snapshot_bot_messages(broken_cli, secret_chat)
-    assert secret_chat not in str(raised.value)
+    chatter = [
+        {"message_id": f"om_other_{i}", "body": {"content": f"someone else {i}"}}
+        for i in range(60)
+    ]
+    chatter.append({"message_id": "om_anchor", "body": {"content": anchor}})
+    clock = [0.0]
 
-    with pytest.raises(ContractBlocked) as bad_shape:
-        _snapshot_bot_messages(lambda *_a, **_k: {"ok": True, "data": {}}, secret_chat)
-    assert secret_chat not in str(bad_shape.value)
+    def v_sleep(dt: float) -> None:
+        clock[0] += dt
+
+    wait_for_anchor(
+        paginated_cli(chatter), secret_chat, anchor_marker=anchor,
+        timeout_seconds=20.0, poll_seconds=4.0, sleep=v_sleep, monotonic=lambda: clock[0],
+    )
+    polls = assert_absent(
+        paginated_cli(chatter), secret_chat, anchor_marker=anchor,
+        forbidden_markers=forbidden, window_seconds=20.0, poll_seconds=4.0,
+        sleep=v_sleep, monotonic=lambda: clock[0],
+    )
+    assert polls == 6
+
+    clock_delay = [0.0]
+
+    def delayed_leak_cli(*args: str, **_kwargs: Any) -> dict[str, Any]:
+        del args
+        items: list[dict[str, Any]] = [{"message_id": "om_anchor", "body": {"content": anchor}}]
+        if clock_delay[0] >= 8.0:
+            items.insert(0, {"message_id": "om_leak", "body": {"content": "ROUTE_STEP8_DENIED_n1"}})
+        return {"ok": True, "data": {"items": items, "has_more": False, "page_token": ""}}
+
+    with pytest.raises(ContractFailure, match="ROUTE_STEP8_DENIED_n1"):
+        assert_absent(
+            delayed_leak_cli, secret_chat, anchor_marker=anchor,
+            forbidden_markers=forbidden, window_seconds=20.0, poll_seconds=4.0,
+            sleep=lambda dt: clock_delay.__setitem__(0, clock_delay[0] + dt),
+            monotonic=lambda: clock_delay[0],
+        )
+    assert clock_delay[0] == 8.0
+
+    no_sender_type_items = [
+        {"message_id": "om_leak_2", "body": {"content": "outside-unauth-n1.txt"}},
+        {"message_id": "om_anchor", "body": {"content": anchor}},
+    ]
+    clock_nosender = [0.0]
+    with pytest.raises(ContractFailure, match="outside-unauth-n1.txt"):
+        assert_absent(
+            paginated_cli(no_sender_type_items), secret_chat, anchor_marker=anchor,
+            forbidden_markers=forbidden, window_seconds=20.0, poll_seconds=4.0,
+            sleep=lambda dt: clock_nosender.__setitem__(0, clock_nosender[0] + dt),
+            monotonic=lambda: clock_nosender[0],
+        )
+
+    clock_err = [0.0]
+    with pytest.raises(ContractBlocked) as raised_err:
+        wait_for_anchor(
+            lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError(f"denied {secret_chat}")),
+            secret_chat, anchor_marker=anchor, timeout_seconds=20.0, poll_seconds=4.0,
+            sleep=lambda dt: clock_err.__setitem__(0, clock_err[0] + dt),
+            monotonic=lambda: clock_err[0],
+        )
+    assert secret_chat not in str(raised_err.value)
+
+    clock_miss = [0.0]
+    with pytest.raises(ContractBlocked) as raised_miss:
+        wait_for_anchor(
+            paginated_cli([{"message_id": "om_other", "body": {"content": "unrelated"}}]),
+            secret_chat, anchor_marker=anchor, timeout_seconds=8.0, poll_seconds=4.0,
+            sleep=lambda dt: clock_miss.__setitem__(0, clock_miss[0] + dt),
+            monotonic=lambda: clock_miss[0],
+        )
+    assert secret_chat not in str(raised_miss.value)

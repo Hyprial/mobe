@@ -324,7 +324,6 @@ class _AdapterAdminMixin:
                     ipc_errors.ADAPTER_OPERATION_FAILED,
                 )
                 and failure.chat_items
-                and (code != ipc_errors.ADAPTER_OPERATION_FAILED or failure.posts)
             ):
                 items_payload = [
                     row.to_payload(chat_id)

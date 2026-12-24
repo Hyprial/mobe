@@ -268,19 +268,11 @@ def push_to_adapter_route(
                 items_with_state(attachments, "unknown", include_text=request.has_text, reason="outcome-unknown"),
             ))
         else:
-            outcome_items = (
-                outcome.items
-                if outcome.items or not isinstance(outcome, OperationFailure)
-                else items_with_state(
-                    attachments, outcome.state, include_text=request.has_text,
-                    reason=outcome.reason or outcome.kind,
-                )
-            )
-            chat_items.append((item.chat_id, outcome_items))
+            chat_items.append((item.chat_id, outcome.items))
             if outcome.native_message_id is not None or outcome.resource_deliveries:
                 posts.append(RoutePost(
                     item.route, item.chat_id, key, outcome.native_message_id or "",
-                    outcome.resource_deliveries, outcome_items,
+                    outcome.resource_deliveries, outcome.items,
                 ))
             if not isinstance(outcome, OperationFailure):
                 continue

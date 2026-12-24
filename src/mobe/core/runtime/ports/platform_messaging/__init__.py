@@ -116,7 +116,7 @@ def items_with_state(
 @dataclass(frozen=True, slots=True)
 class SendReceipt:
     native_message_id: str
-    items: tuple[SendItemReceipt, ...] = ()
+    items: tuple[SendItemReceipt, ...]
     resource_deliveries: tuple[dict[str, Any], ...] = ()
 
 
@@ -124,12 +124,12 @@ class SendReceipt:
 class OperationFailure:
     state: FailureState
     cause: BaseException
+    items: tuple[SendItemReceipt, ...]
     kind: FailureKind | None = None
     operation: str = "send"
     reason: str | None = None
     retryable: bool = False
     native_message_id: str | None = None
-    items: tuple[SendItemReceipt, ...] = ()
     resource_deliveries: tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
@@ -137,6 +137,10 @@ class OperationFailure:
             raise ValueError(f"unsupported failure state: {self.state!r}")
         if self.kind is not None and self.kind not in FAILURE_KINDS:
             raise ValueError(f"unsupported failure kind: {self.kind!r}")
+        if self.native_message_id is not None and not any(
+            item.state == "confirmed" for item in self.items
+        ):
+            raise ValueError("OperationFailure with native_message_id requires a confirmed item")
 
 
 class PlatformMessaging(Protocol):

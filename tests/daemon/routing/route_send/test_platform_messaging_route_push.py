@@ -65,9 +65,9 @@ FANOUT_ROUTES = [
 def test_platform_messaging_value_types_are_frozen_with_slots() -> None:
     target = ChatTarget("oc_1")
     req = SendRequest(operation_id="op-1", instance="lark", target=target, text="hi")
-    receipt = SendReceipt("om-1")
+    receipt = SendReceipt("om-1", items=(SendItemReceipt("text", None, "confirmed", "om-1"),))
     err = RuntimeError("boom")
-    failure = OperationFailure("unknown", err)
+    failure = OperationFailure("unknown", err, items=(SendItemReceipt("text", None, "unknown"),))
 
     assert (req.operation_id, req.instance, req.target.native_id, req.text) == (
         "op-1",
@@ -86,8 +86,21 @@ def test_platform_messaging_value_types_are_frozen_with_slots() -> None:
         with pytest.raises(FrozenInstanceError):
             setattr(obj, attr, val)
         assert not hasattr(obj, "__dict__")
+    with pytest.raises(TypeError):
+        SendReceipt("om-missing-items")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        OperationFailure("unknown", err)  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="unsupported failure state"):
-        OperationFailure("sent", err)  # type: ignore[arg-type]
+        OperationFailure("sent", err, items=())  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="confirmed"):
+        OperationFailure("not-sent", err, items=(), native_message_id="om-1")
+    with pytest.raises(ValueError, match="confirmed"):
+        OperationFailure(
+            "not-sent",
+            err,
+            items=(SendItemReceipt("text", None, "not-sent", reason="refused"),),
+            native_message_id="om-1",
+        )
 
 
 def test_lark_messaging_resolves_send_chat_dynamically_and_propagates_code_errors() -> None:
@@ -223,7 +236,10 @@ def test_blocking_lark_messaging_send_stops_user_copy(
 
     def block(self: LarkMessaging, request: SendRequest) -> SendReceipt:
         intercepted.append(request)
-        return SendReceipt("om-stub-copy")
+        return SendReceipt(
+            "om-stub-copy",
+            items=(SendItemReceipt("text", None, "confirmed", "om-stub-copy"),),
+        )
 
     monkeypatch.setattr(LarkMessaging, "send", block)
 
@@ -316,7 +332,11 @@ def test_a_push_with_files_uses_one_gateway_and_posts_nothing_around_the_port(
         return resolved[-1]
 
     def block(self: LarkMessaging, request: SendRequest) -> OperationFailure:
-        return OperationFailure("not-sent", RuntimeError("blocked"))
+        return OperationFailure(
+            "not-sent",
+            RuntimeError("blocked"),
+            items=(SendItemReceipt("text", None, "not-sent", reason="blocked"),),
+        )
 
     monkeypatch.setattr(app, "_route_lark_gateway", record)
     monkeypatch.setattr(LarkMessaging, "send", block)
@@ -467,3 +487,32 @@ def test_attribute_false_empty_string_and_none_matrix_matches_baseline(
         )
         assert outcome.native_message_ids == ("om_file_1",)
         assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1"]
+
+
+@pytest.mark.parametrize("attribute", [True, False], ids=["attributed", "unattributed"])
+def test_empty_string_attributed_and_fanout_match_baseline(
+    golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, attribute: bool
+) -> None:
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.daemon.app
+    gateway = booted.daemon.gateway
+    edit_gateway(app, routes=FANOUT_ROUTES)
+    target = CopyTarget(member="im", is_adapter_member=True, adapter=ADAPTER, route="both")
+    [outcome] = push_user_copy(
+        app,
+        cell_id="cell-fanout",
+        targets=(target,),
+        text="",
+        sender=ALPHA,
+        target_key="tk-empty",
+        attribute=attribute,
+    )
+    expected_text = f"转述自 {ALPHA}：\n\n" if attribute else ""
+    base_key = "tk-empty:push:cell-fanout:im:both"
+    assert outcome.state == SENT
+    assert outcome.code is None and outcome.reason is None
+    assert len(outcome.native_message_ids) == 2
+    assert gateway.calls == [
+        (DM, expected_text, f"{base_key}:dm"),
+        (GROUP, expected_text, f"{base_key}:group"),
+    ]

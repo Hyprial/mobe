@@ -61,7 +61,7 @@ class LarkMessaging:
             )
 
         if rendered is None and not request.attachments:
-            return OperationFailure("not-sent", ValueError("empty send request"), reason="empty-request")
+            return OperationFailure("not-sent", ValueError("empty send request"), items=(), reason="empty-request")
 
         if rendered is not None:
             try:

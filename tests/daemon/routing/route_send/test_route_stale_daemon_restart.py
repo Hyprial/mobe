@@ -341,18 +341,18 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
 
 
 @pytest.mark.parametrize(
-    "cli_args",
+    ("cli_args", "expect_zero_requests"),
     [
-        ["message", "send", "--from", "user:op", "--route", "", "hello"],
-        ["message", "send", "--from", "user:op", "--route", "   ", "hello"],
-        ["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "", "hello"],
-        ["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "   ", "hello"],
-        ["message", "send", "--from", "", "--route", "dm", "hello"],
-        ["message", "send", "--from", "   ", "--route", "dm", "hello"],
-        ["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"],
-        ["message", "send", "--from", "user:op", "--on-behalf-of", "   ", "--route", "dm", "hello"],
-        ["message", "send", "--from", "user:op", "--route", "dm", "--file", ""],
-        ["message", "send", "--from", "user:op", "--route", "dm", "--image", ""],
+        (["message", "send", "--from", "user:op", "--route", "", "hello"], True),
+        (["message", "send", "--from", "user:op", "--route", "   ", "hello"], True),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "", "hello"], True),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "   ", "hello"], True),
+        (["message", "send", "--from", "", "--route", "dm", "hello"], True),
+        (["message", "send", "--from", "   ", "--route", "dm", "hello"], True),
+        (["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"], True),
+        (["message", "send", "--from", "user:op", "--on-behalf-of", "   ", "--route", "dm", "hello"], True),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--file", ""], False),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--image", ""], False),
     ],
     ids=[
         "empty-route", "space-route", "empty-adapter", "space-adapter",
@@ -361,13 +361,15 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
     ],
 )
 def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
-    tmp_path: Path, cli_args: list[str]
+    tmp_path: Path, cli_args: list[str], expect_zero_requests: bool
 ) -> None:
     mobe_bin = str(Path(sys.executable).with_name("mobe"))
     state_dir = tmp_path / "state"
     state_dir.mkdir()
+    server_calls: list[dict[str, Any]] = []
 
     def current_handler(params: dict[str, Any]) -> dict[str, Any]:
+        server_calls.append(dict(params))
         raise DaemonRequestError(ipc_errors.ATTACHMENT_PATH_REFUSED, f"refused: {params.get('route')}")
 
     server = _RegistrySocketServer(state_dir / "daemon.sock", _make_registry(CURRENT_SEND, current_handler))
@@ -378,6 +380,8 @@ def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
             capture_output=True, text=True, timeout=20.0, check=False,
         )
         assert res.returncode == 1
+        if expect_zero_requests:
+            assert server_calls == []
         combined = res.stdout + res.stderr
         assert "mobe daemon restart" not in combined
         assert "older than this command" not in combined
