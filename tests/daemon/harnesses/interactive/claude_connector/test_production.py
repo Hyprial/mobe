@@ -8,6 +8,7 @@ from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIo
 import json
 import os
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +39,13 @@ class Supervisor:
 
     def ensure_running(self):
         return self
+
+    @contextmanager
+    def launching(self):
+        yield
+
+    def hold(self):
+        return lambda: None
 
     def member_snapshot(self, key):
         return self.member_roles_snapshot((key,))

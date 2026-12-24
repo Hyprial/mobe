@@ -75,10 +75,15 @@ class MemberTerminalConnector:
             raise RuntimeError('Member launch no longer owns its lifecycle resource')
         row = _row(state, spec)
         supervisor = self.supervisor_for(app)
-        if spec.harness == 'codex':
-            from .codex import start_codex_member
+        with supervisor.launching():
+            if spec.harness == 'codex':
+                from .codex import start_codex_member
 
-            return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
+                return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
+            return self._start_member(supervisor, key, spec, state, row, token, channel, launch, gateway, agent)
+
+    def _start_member(self, supervisor, key, spec, state, row, token, channel, launch, gateway, agent):
+        app = self.app
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
             supervisor.ensure_running()

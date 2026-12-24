@@ -26,18 +26,30 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
   retry loop; the idle stop waits at most one second for the socket to
   close, reusing the same value.  It is the one symbol of this module
   registered in ``tests/supervision_exemptions.json``.
+
+Unused core (#2459)
+- A core without a terminal is stopped.  ``hold`` counts a launch as under
+  way from before it starts the core until it is over, then asks
+  ``stop_if_unused``.  That lists the terminals again and stops only when
+  none is listed and no launch is counted; any doubt keeps the core.
+- It holds ``_lifecycle_lock``, which starting the core and running a
+  terminal take too, so a launch that begins meanwhile waits and then
+  starts a new core.
+- Before a stop or a restart the socket must be the one of this home and
+  really lie below it.  On Windows the pipe name comes from that path.
 """
 
 from __future__ import annotations
 
 from concurrent.futures import Future, InvalidStateError
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -63,6 +75,9 @@ from .naming import member_terminal_labels
 from .naming import member_terminal_name
 from .naming import reconcile_orphan_terminals
 from .observations import member_observations
+
+
+_UNUSED_LOCK_SECONDS = 1.0
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -108,7 +123,9 @@ class PrivateCoreSupervisor:
         subscription_timeout: float = 0.2,
         startup_timeout: float = 5.0,
         acquire_timeout: float = 30.0,
+        log: Callable[..., None] | None = None,
     ) -> None:
+        self._log = log
         self.home = Path(home).resolve()
         self.lock = lock
         self._source_env = dict(os.environ if source_env is None else source_env)
@@ -242,6 +259,10 @@ class PrivateCoreSupervisor:
 
     def ensure_running(self, *, wanted: Callable[[], bool] = lambda: True) -> HcClient:
         """The running core; it is started only while *wanted* still says so once the copy is there."""
+        with self._lifecycle_lock:
+            return self._ensure_running(wanted)
+
+    def _ensure_running(self, wanted: Callable[[], bool]) -> HcClient:
         with self._state_lock:
             if self._closed:
                 raise RuntimeError("private hc supervisor is closed")
@@ -298,9 +319,7 @@ class PrivateCoreSupervisor:
         keep: bool = False,
         size: Mapping[str, int] | None = None,
     ) -> TerminalRecord:
-        with self._state_lock:
-            self._pending_launches += 1
-        try:
+        with self.launching():
             with self._lifecycle_lock:
                 client = self.ensure_running()
                 with self._state_lock:
@@ -326,11 +345,83 @@ class PrivateCoreSupervisor:
                 with self._state_lock:
                     if terminal.state != "removed":
                         self._tracked[terminal.address] = terminal
-                self._maybe_stop_when_idle()
                 return terminal
-        finally:
+
+    def hold(self) -> Callable[[], None]:
+        """Count one launch as under way until the returned function is called; it then stops an unused core."""
+        with self._state_lock:
+            self._pending_launches += 1
+        held = True
+
+        def release() -> None:
+            nonlocal held
             with self._state_lock:
+                if not held:
+                    return
+                held = False
                 self._pending_launches -= 1
+            self.stop_if_unused()
+
+        return release
+
+    @contextmanager
+    def launching(self) -> Iterator[None]:
+        release = self.hold()
+        try:
+            yield
+        finally:
+            release()
+
+    def stop_if_unused(self) -> bool:
+        """Stop a core that surely holds no terminal; says if it did.  Never raises."""
+        if not self._lifecycle_lock.acquire(timeout=_UNUSED_LOCK_SECONDS):
+            return False
+        try:
+            with self._state_lock:
+                if self._closed or self._pending_launches or self._tracked:
+                    return False
+            if not probe_socket_alive(self._socket):
+                return False
+            client = self._client_factory(self._socket)
+            if client.hello().generation != self.lock.generation or client.terminal_list(all=True):
+                return False
+            return self._stop_core(client)
+        except Exception as error:  # noqa: BLE001 - a caller's own error must stay the one it sees
+            self._warn("member.terminal.host_stop_failed", errorType=type(error).__name__, error=str(error)[:300])
+            return False
+        finally:
+            self._lifecycle_lock.release()
+
+    def _warn(self, event: str, **fields: Any) -> None:
+        if self._log is None:
+            return
+        try:
+            self._log(event, **fields)
+        except Exception:  # noqa: BLE001 - logging never changes the outcome
+            return
+
+    def _own_core(self, client: Any) -> bool:
+        """Whether a stop through *client* reaches this home's own core; a refusal is logged."""
+        endpoint = Path(getattr(client, "socket_path", self._socket))
+        if endpoint == hc_core_socket_path(self.home) and endpoint.resolve().is_relative_to(self.home):
+            return True
+        self._warn("member.terminal.host_stop_refused", socket=str(endpoint), home=str(self.home))
+        return False
+
+    def _stop_core(self, client: HcClient) -> bool:
+        if not self._own_core(client):
+            return False
+        client.server_stop()
+        deadline = time.monotonic() + min(self._startup_timeout, 1.0)
+        while time.monotonic() < deadline and probe_socket_alive(self._socket):
+            time.sleep(0.01)
+        failures = tuple(self._cleanup(hc_session_name(self.home)))
+        with self._state_lock:
+            self._running = False
+            self._subscription = None
+            self._tracked = {}
+            self._runtime_cleanup_warnings = tuple(str(item) for item in failures)
+        return True
 
     def viewer_executable(self) -> Path:
         return self._acquire().result(timeout=self._acquire_timeout)
@@ -443,6 +534,8 @@ class PrivateCoreSupervisor:
                 self._start_subscription(client)
                 return
         self._require_wanted(wanted)
+        if not self._own_core(client):
+            raise HcStartFailedError("private hc core socket is not below this home; it is not restarted")
         self._restart_runner(
             (str(executable), "server", "restart"),
             self._environment,
@@ -628,17 +721,8 @@ class PrivateCoreSupervisor:
                 ):
                     return
                 client = self._client
-            if client is None:
-                return
-            client.server_stop()
-            deadline = time.monotonic() + min(self._startup_timeout, 1.0)
-            while time.monotonic() < deadline and probe_socket_alive(self._socket):
-                time.sleep(0.01)
-            failures = tuple(self._cleanup(hc_session_name(self.home)))
-            with self._state_lock:
-                self._running = False
-                self._subscription = None
-                self._runtime_cleanup_warnings = tuple(str(item) for item in failures)
+            if client is not None:
+                self._stop_core(client)
 
     def _acquire(self) -> Future[Path]:
         with self._state_lock:

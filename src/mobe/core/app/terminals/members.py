@@ -89,9 +89,23 @@ def member_supervisor(app):
             supervisor = PrivateCoreSupervisor(
                 app.mobe_home, lock=load_bundled_hc_lock(),
                 active_launch_rows_source=lambda: _active_members(app),
+                log=lambda event, **fields: app._log("warn", "daemon", event, **fields),
             )
             app._member_terminal_supervisor = supervisor
         return supervisor
+
+
+def hold_host_for_round(app):
+    """Keep the host while the restore round runs; the returned function ends that and stops an unused one."""
+    if not terminal_agents_supported() or not any(
+            not spec.headless and spec.harness in {"claude", "pi", "codex"} for spec in app._restore_targets):
+        return None
+    try:
+        return member_supervisor(app).hold()
+    except Exception as error:  # noqa: BLE001 - the restore itself reports what is wrong with the host
+        app._log("warn", "daemon", "member.terminal.host_hold_failed", errorType=type(error).__name__,
+                 error=str(error)[:300])
+        return None
 
 
 def launch_resource_token(state, row):
@@ -388,6 +402,11 @@ def _restore_once_more(app, address, begun):
     if row is None or _runs(app, row):
         app._not_restored.pop(address, None)
         return
+    with member_supervisor(app).launching():
+        _start_and_restore(app, address, begun, entry, row)
+
+
+def _start_and_restore(app, address, begun, entry, row):
     until = monotonic() + _MESSAGE_TRY_SECONDS
     problem = _start_host(app, member_supervisor(app),
                           lambda: not app.stop_event.is_set() and monotonic() < until)

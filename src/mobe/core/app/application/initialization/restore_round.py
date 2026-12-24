@@ -38,6 +38,7 @@ class _RestoreRoundMixin:
     _restore_settlement_id = ""
     _restore_deadline = 0.0
     _restore_workers: tuple[threading.Thread, ...] = ()
+    _release_host: Callable[[], None] | None = None
 
     def _restore_worker(self, name: str, operation: Callable[[], Any]) -> threading.Thread:
         worker = threading.Thread(target=operation, name=f"mobe-restore-{name}", daemon=True)
@@ -57,6 +58,9 @@ class _RestoreRoundMixin:
     def _restore_harnesses(self) -> None:
         """Decide each registered Agent: start it or leave it down."""
 
+        from mobe.core.app.terminals.members import hold_host_for_round
+
+        self._release_host = hold_host_for_round(self)
         headless = tuple(spec for spec in self._restore_targets if spec.headless)
         groups = ((headless,) if headless else ()) + tuple(
             (spec,) for spec in self._restore_targets if not spec.headless
@@ -223,12 +227,17 @@ class _RestoreRoundMixin:
             if not self._restore_settlement_id:
                 self._log_restore_summary(0, 0, 0, 0)
             return
-        summary = None
-        while not self.stop_event.is_set():
-            summary = self._harnesses.restore_result(self._restore_settlement_id)
-            if summary is not None or time.monotonic() >= self._restore_deadline:
-                break
-            self.stop_event.wait(_RESTORE_POLL_SECONDS)
+        try:
+            summary = None
+            while not self.stop_event.is_set():
+                summary = self._harnesses.restore_result(self._restore_settlement_id)
+                if summary is not None or time.monotonic() >= self._restore_deadline:
+                    break
+                self.stop_event.wait(_RESTORE_POLL_SECONDS)
+        finally:
+            release, self._release_host = self._release_host, None
+            if release is not None and not self.stop_event.is_set():
+                release()
         if self.stop_event.is_set():
             return
         self._retire_failed_member_routes()
