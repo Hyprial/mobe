@@ -10,12 +10,14 @@ from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_shelve_rele
 
 
 @pytest.mark.parametrize('ending', ['by-itself', 'by-user'])
-def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_member, ending):
+def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_member, monkeypatch, ending):
     from mobe.core.app.terminals.members import start_ended_member
     from mobe.core.runtime.ports import TerminalEvidence
     from tests.daemon.harnesses.actors.authority.support import _wait_for
 
     supervisor, row, native = interactive_member
+    resumed = []
+    monkeypatch.setattr(app, '_require_resumable_session', lambda spec, session_ref: resumed.append(session_ref))
     address = app.agents.require('worker').uri
     start_ended_member(app, address)
     assert len(supervisor.launches) == 1
@@ -36,4 +38,4 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
     else:
         assert len(supervisor.launches) == 2
         argv, _ = supervisor.launches[1]
-        assert argv[argv.index('--resume') + 1] == native
+        assert argv[argv.index('--resume') + 1] == native and resumed == [native]

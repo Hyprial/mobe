@@ -14,10 +14,10 @@ SOURCE = Path(__file__).resolve().parents[5] / "src" / "mobe"
 BUILDERS = {"prepare_claude_terminal", "prepare_codex_terminals", "prepare_pi_terminal"}
 BRIDGE = ("mcp__mobe__harness_read",)
 PROMPT = (
-    "Harness Network is connected through the mobe MCP server. When a Harness channel "
-    "notification arrives, call harness_read and handle pending messages in FIFO order. "
-    "Use harness_reply for requests and harness_ack when no reply is required. "
-    "Read the message body from harness_read."
+    "Harness Network is connected through the mobe MCP server. A line that says a Harness "
+    "Network message has arrived is only a notice: call harness_read and handle all pending "
+    "messages in FIFO order. Use harness_reply for requests and harness_ack for every message "
+    "that needs no reply. A message stays unread until you do one of the two."
 )
 
 
