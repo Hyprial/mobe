@@ -5614,6 +5614,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象。`tests/daemon/outbox/ack/test_outbox_ack_or_ttl.py` 的 `test_explicit_twelve_hour_deadline_outlives_the_retry_counter_overflow[actor]` 和 `test_online_refusal_is_bounded_over_the_default_hold_window[actor]` 报 `InboxAuthorityTimeout: inbox command timed out`，等待刚过 2.000 秒，`in_flight=1`。
 - 条件。macOS，负载约 8，同时运行 6 个 pytest 进程。单独运行都通过，两个用例各需 4 到 7 秒。
 - 对照。2026-12-23，同样负载、交替运行：dev `5710e61055` 9 次中失败 3 次，#1807 的分支也是 9 次中失败 3 次，所以与 #1807 无关。
+- 又见一次。2026-12-24，Linux，运行整个 `tests/daemon/transport` 时 1 个用例报同样的错误，`inbox:submit` 等了 2.000 秒。之后 85 次重跑没有再出现，原因 UNKNOWN。
 - 影响。目前只见于测试。产品在同样繁忙时，命令是否会超过这个时限：UNKNOWN。
 - 规避。单独重跑这两个用例。
 - 决定。观察，不修。CI 上出现时补充记录，再决定是否调整用例。
