@@ -409,6 +409,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/supervisor/observations.py": ("resident", ("new-module: member terminal supervisor observations (ae3c6851ac)",)),
     "core/edge/adapters/harness/claude/interface.py": ("binding", ("new-module: Claude terminal preparation interface (ae3c6851ac)",)),
     "core/edge/adapters/harness/claude/terminal.py": ("resident", ("new-module: Claude terminal launch preparation (ae3c6851ac)",)),
+    "core/edge/adapters/harness/agy/terminal.py": ("resident", ("new-module: agy terminal launch preparation and conversation discovery (#2466)",)),
     "core/runtime/harness/terminal/__init__.py": ("resident", ("new-module: member terminal lifecycle package (ae3c6851ac)",)),
     "core/runtime/harness/terminal/recovery.py": ("resident", ("new-module: member terminal recovery decisions (ae3c6851ac)",)),
     "core/runtime/ports/member_terminal.py": ("resident", ("new-module: member terminal observation types (ae3c6851ac)",)),

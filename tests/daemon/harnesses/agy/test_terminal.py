@@ -22,6 +22,22 @@ OTHER = "9d1c2b3a-0000-4000-8000-000000000001"
 THIRD = "9d1c2b3a-0000-4000-8000-000000000002"
 
 
+@pytest.fixture(autouse=True)
+def _user_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    user = tmp_path / "user"
+    user.mkdir()
+    monkeypatch.setenv("HOME", str(user))
+    monkeypatch.setenv("USERPROFILE", str(user))
+    return user
+
+
+def _user_token(user: Path) -> Path:
+    token = user / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    token.parent.mkdir(parents=True)
+    token.write_bytes(b"synthetic-user-token")
+    return token
+
+
 def _spec(**options: object) -> HarnessLaunchSpec:
     return HarnessLaunchSpec(**({"harness": "agy", "name": "reviewer", "headless": False} | options))
 
@@ -104,6 +120,52 @@ def test_login_token_goes_to_the_private_home_only(tmp_path: Path) -> None:
     copy = tmp_path / "home" / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
     assert copy.read_bytes() == b"synthetic-token"
     assert "synthetic-token" not in repr(prepared.argv) + repr(prepared.environment) + _config(tmp_path).read_text()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_user_home_is_never_used_as_a_member_home(tmp_path: Path, _user_home: Path, linked: bool) -> None:
+    token = _user_token(_user_home)
+    home = _user_home
+    if linked:
+        home = tmp_path / "alias"
+        home.symlink_to(_user_home)
+
+    with pytest.raises(ValueError, match="user's own"):
+        _prepare(tmp_path, home=home)
+
+    assert token.read_bytes() == b"synthetic-user-token"
+    assert not (_user_home / ".gemini" / "config").exists()
+
+
+def test_a_member_home_linked_to_the_user_agy_directory_is_refused(tmp_path: Path, _user_home: Path) -> None:
+    token = _user_token(_user_home)
+    _inputs(tmp_path)
+    (tmp_path / "home" / ".gemini").symlink_to(_user_home / ".gemini")
+
+    with pytest.raises(ValueError, match="user's own"):
+        _prepare(tmp_path)
+
+    assert token.read_bytes() == b"synthetic-user-token"
+    assert not (_user_home / ".gemini" / "config").exists()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_token_is_never_copied_onto_its_own_source(tmp_path: Path, linked: bool) -> None:
+    _inputs(tmp_path)
+    target = tmp_path / "home" / ".gemini" / "antigravity-cli"
+    target.mkdir(parents=True)
+    token = target / "antigravity-oauth-token"
+    token.write_bytes(b"synthetic-source-token")
+    source = target
+    if linked:
+        source = tmp_path / "source-alias"
+        source.symlink_to(target)
+
+    with pytest.raises(ValueError, match="sign-in source"):
+        _prepare(tmp_path, native_root=source)
+
+    assert token.read_bytes() == b"synthetic-source-token"
+    assert not _config(tmp_path).exists()
 
 
 @pytest.mark.parametrize(

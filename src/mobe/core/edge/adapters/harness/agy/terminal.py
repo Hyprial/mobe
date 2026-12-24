@@ -18,6 +18,10 @@
 #   are refused. They are never silently dropped.
 # - Provider keys are refused: a terminal member uses agy's own sign-in. The
 #   token is copied into the private HOME; it is not an argument or variable.
+# - The token copy deletes its target when the source has no token, so before
+#   any write this module refuses a member home that is the user's own home (or
+#   whose agy directory is the user's) and a target that is the source. "User
+#   home" is the one the daemon process sees (Path.home()).
 # - agy chooses the conversation id after it starts. Discovery compares against
 #   the ids present before the launch, not against file times. Where agy records
 #   a conversation's workspace is UNKNOWN, so no reader for it exists here; a
@@ -33,6 +37,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +92,22 @@ def _absolute(path: Path) -> Path:
     if not path.is_absolute() or "\x00" in str(path):
         raise ValueError("agy launch paths must be absolute")
     return path
+
+
+def _same_directory(first: Path, second: Path) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return first.resolve() == second.resolve()
+
+
+def _protect_tokens(home: Path, native_root: Path) -> None:
+    target = home / _GEMINI_DIRNAME / AGY_CLI_STATE_DIRNAME
+    user = Path.home()
+    if _same_directory(home, user) or _same_directory(target, user / _GEMINI_DIRNAME / AGY_CLI_STATE_DIRNAME):
+        raise ValueError("agy member home must not be the user's own home or agy directory")
+    if _same_directory(target, native_root):
+        raise ValueError("agy token target must not be the sign-in source directory")
 
 
 def _is_conversation_id(value: str) -> bool:
@@ -199,6 +220,7 @@ def prepare_agy_terminal(
     resume = _resume_arguments(spec, mode, session_ref, session_origin)
     options = _options(spec)
     executable, cwd, home, native_root = map(_absolute, (executable, cwd, home, native_root))
+    _protect_tokens(home, native_root)
     state_env = child_state_environment(_absolute(mobe_home), _absolute(state_dir))
     gemini = home / _GEMINI_DIRNAME
     secure_private_directory(gemini, create=True)
