@@ -640,17 +640,11 @@ class AgentCopies:
         self.observe(space, found, intent=cell)
         return self.written.get(key) == cell.revision
 
-
-def leave_agent_space(
-    runtime: CellRuntime, space_id: str, *, finished: bool = False
-) -> None:
-    """Withdraw before a leave, or with *finished* end it so that passes publish again."""
-    copies = runtime._agents
-    if copies is None:
-        return
-    if not finished:
-        copies.departure.run(space_id)
-        return
-    with runtime._lock:
-        copies.leaving.discard(space_id)
-    runtime.kick()
+    def leave(self, space_id: str, *, finished: bool = False) -> None:
+        """Withdraw before a leave, or with *finished* end it so that passes publish again."""
+        if not finished:
+            self.departure.run(space_id)
+            return
+        with self.rt._lock:
+            self.leaving.discard(space_id)
+        self.rt.kick()

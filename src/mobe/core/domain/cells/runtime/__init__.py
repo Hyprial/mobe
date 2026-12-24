@@ -13,7 +13,6 @@ from mobe.core.domain.cells.persistence.cache_identity import (
     read_cell_cache_identity,
 )
 from mobe.core.domain.cells.runtime.service import CellRuntime
-from mobe.core.domain.cells.runtime.holder.copies import leave_agent_space
 
 __all__ = [
     "CACHE_FILENAME",
@@ -23,7 +22,6 @@ __all__ = [
     "CellRuntime",
     "cell_cache_identity_conflict",
     "create_cell_cache",
-    "leave_agent_space",
     "read_cached_cell",
     "read_cell_cache_identity",
 ]

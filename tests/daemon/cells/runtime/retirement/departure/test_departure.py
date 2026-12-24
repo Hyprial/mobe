@@ -1,7 +1,7 @@
 """Before a leave, this device takes its own Agent documents out of that one space.
 
 Storage is the replicated store of the other retirement tests, so a member and a
-second device of the owner see what is left. ``leave_agent_space`` is the function
+second device of the owner see what is left. ``CellRuntime.leave_agent_space`` is what
 the organization module gets injected; the tests call it the way a leave does: once
 before the leave request, and with ``finished`` when the leave ends or is given up.
 """
@@ -15,7 +15,6 @@ from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.documents import CellDocuments
 from mobe.core.domain.cells.model import CellBinding
 from mobe.core.domain.cells.ports import CellSpec
-from mobe.core.domain.cells.runtime import leave_agent_space
 from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.runtime.ports import StorageError
 from mobe.identity import org_space_name
@@ -135,7 +134,7 @@ def test_every_document_of_this_device_goes_and_no_other(world, others):
     guest = w.fs.read_text(w.sid, others.guest)[0]
     noise = warnings(w.log)
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
 
     for fs in stores:
@@ -167,7 +166,7 @@ def test_every_document_of_this_device_goes_and_no_other(world, others):
 def test_the_second_device_leaves_with_its_own_documents_only(world, others):
     w = world
     ours = read(w.fs, w.sid, w.a)
-    leave_agent_space(others.peer, w.sid)
+    others.peer.leave_agent_space(w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
         missing(fs, w.sid, path(others.helper))
@@ -183,7 +182,7 @@ def test_another_organization_keeps_its_documents_and_is_still_written(world):
     extra = w.fs.create_space(org_space_name("group-extra")).space_id
     passes(w.rt, 2)
     there = read(w.fs, extra, w.a)
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     missing(w.fs, w.sid, path(w.a))
     assert read(w.fs, extra, w.a) == there
     w.rt.update(w.a.cell_id, name="renamed")
@@ -198,12 +197,12 @@ def test_a_leave_that_is_given_up_publishes_again(world):
     w = world
     mine = crew(w, "second-worker")
     before = {agent.cell_id: read(w.fs, w.sid, agent) for agent in mine}
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     passes(w.rt)
     for agent in mine:
         missing(w.fs, w.sid, path(agent))
 
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     assert w.sid not in w.rt._agents.leaving
     passes(w.rt)
     w.sync()
@@ -235,7 +234,7 @@ def test_one_failing_document_keeps_one_agent(world, monkeypatch, fault, ending)
             return call(sid, ref, *args, **kwargs)
 
         m.setattr(w.fs, method, offline)
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
     w.sync()
 
     for agent in rest:
@@ -255,13 +254,13 @@ def test_one_failing_document_keeps_one_agent(world, monkeypatch, fault, ending)
     assert warnings(w.log) == [INCOMPLETE]
 
     if ending == "entered-again":
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
         w.sync()
         for fs in (w.fs, w.peer, w.member):
             missing(fs, w.sid, path(target))
         assert w.sid not in w.rt._cache.copies(target.cell_id)
     else:
-        leave_agent_space(w.rt, w.sid, finished=True)
+        w.rt.leave_agent_space(w.sid, finished=True)
         passes(w.rt)
         w.sync()
         for agent in mine:
@@ -280,11 +279,11 @@ def test_a_listing_that_fails_ends_the_step_for_the_caller(world, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(w.fs, "listdir", offline)
         with pytest.raises(StorageError):
-            leave_agent_space(w.rt, w.sid)
+            w.rt.leave_agent_space(w.sid)
     assert not w.rt._pass_lock.locked() and w.sid in w.rt._agents.leaving
     assert read(w.fs, w.sid, w.a) == before and not w.rt._cache.withdrawals()
     assert warnings(w.log) == []
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     passes(w.rt)
     assert read(w.fs, w.sid, w.a) == before and warnings(w.log) == []
 
@@ -302,7 +301,7 @@ def test_one_time_limit_for_all_documents(world, step, withdrawn, kept):
         return now[0]
 
     w.rt._agents.departure._now = clock
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     left = [agent for agent in mine if present(w.fs, w.sid, path(agent))]
     assert len(left) == kept
     assert incomplete(w.log) == (
@@ -328,7 +327,7 @@ def test_a_destroyed_agent_loses_its_document_and_keeps_its_record(world, writte
     assert read(w.member, w.sid, w.a).retired is written
     local = w.rt.lookup(cid)
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
         missing(fs, w.sid, path(w.a))
@@ -347,8 +346,8 @@ def test_a_withdrawn_retirement_document_is_not_written_again(world):
     assert w.reg.destroy("worker", cleanup_reason="destroyed")
     (record,) = w.reg.cell_cleanups()
     w.rt.run_once()
-    leave_agent_space(w.rt, w.sid)
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid)
+    w.rt.leave_agent_space(w.sid, finished=True)
     passes(w.rt)
     w.sync()
     missing(w.member, w.sid, path(w.a))
@@ -362,7 +361,7 @@ def test_both_layouts_go(world):
     write_as_older_release(w.fs, w.sid, old, encode(read(w.fs, w.sid, w.a)), OWNER)
     w.sync()
     assert present(w.member, w.sid, old) and present(w.member, w.sid, path(w.a))
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
         missing(fs, w.sid, old)
@@ -376,7 +375,7 @@ def test_only_the_old_layout_goes_too(world):
     old = cell_path("agent", w.a.cell_id)
     write_as_older_release(w.fs, w.sid, old, encode(read(w.fs, w.sid, w.a)), OWNER)
     w.fs.remove(w.sid, path(w.a), expect_version=w.fs.stat(w.sid, path(w.a)).version)
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     missing(w.member, w.sid, old)
     missing(w.member, w.sid, path(w.a))
@@ -393,7 +392,7 @@ def test_an_unverified_document_and_a_bare_blank_stay(world):
     )
     bare = path(other)
     w.fs.write_text(w.sid, bare, "{}", expect_version=w.fs.stat(w.sid, bare).version)
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     missing(w.member, w.sid, path(w.a))
     assert decode(w.member.read_text(w.sid, forged)[0]).cell_id == w.a.cell_id
@@ -423,13 +422,13 @@ def test_an_excluded_agent_is_finished_and_not_published_by_a_given_up_leave(
     ]
     noise = warnings(w.log)
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     for agent in (w.a, other):
         missing(w.member, w.sid, path(agent))
     assert not w.rt._cache.withdrawals() and incomplete(w.log) == []
 
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     passes(w.rt)
     w.sync()
     published(w, other)
@@ -451,8 +450,8 @@ def test_a_runtime_without_a_holder_withdraws_nothing(world, tmp_path):
         rt.run_once()
         target = cell_path("agent", cell.cell_id, MEMBER)
         assert present(w.member, w.sid, target)
-        leave_agent_space(rt, w.sid)
-        leave_agent_space(rt, w.sid, finished=True)
+        rt.leave_agent_space(w.sid)
+        rt.leave_agent_space(w.sid, finished=True)
         rt.run_once()
         assert present(w.member, w.sid, target) and INCOMPLETE not in log.names()
     finally:
@@ -476,10 +475,10 @@ def test_only_a_document_that_stayed_keeps_the_record_until_the_space_is_back(
             return call(sid, ref, *args, **kwargs)
 
         m.setattr(w.fs, "read_text_snapshot", offline)
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
     assert present(w.fs, w.sid, path(w.a)) is stayed
     assert (w.sid in w.rt._cache.copies(cid)) is stayed
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     clock[0] = T0 + 30 * DAY
     spaces = w.fs.spaces
     with monkeypatch.context() as m:
@@ -505,7 +504,7 @@ def test_joining_again_publishes_the_living_agents_only(world, monkeypatch):
     w.publish(other)
     assert w.reg.destroy("worker", cleanup_reason="destroyed")
     (record,) = w.reg.cell_cleanups()
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     for agent in (w.a, other):
         missing(w.member, w.sid, path(agent))
@@ -514,7 +513,7 @@ def test_joining_again_publishes_the_living_agents_only(world, monkeypatch):
         m.setattr(
             w.fs, "spaces", lambda: tuple(s for s in spaces() if s.space_id != w.sid)
         )
-        leave_agent_space(w.rt, w.sid, finished=True)
+        w.rt.leave_agent_space(w.sid, finished=True)
         passes(w.rt)
         assert other.cell_id not in w.rt.dirty()
     passes(w.rt)
@@ -539,7 +538,7 @@ def test_a_withdrawal_stopped_between_its_two_steps_counts_as_kept(world, monkey
 
     with monkeypatch.context() as m:
         m.setattr(w.fs, "write_text", destroyed_meanwhile)
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
     w.sync()
 
     (record,) = w.reg.cell_cleanups()
@@ -552,7 +551,7 @@ def test_a_withdrawal_stopped_between_its_two_steps_counts_as_kept(world, monkey
         {"space": w.sid, "reason": "storage", "withdrawn": 1, "kept": 1}
     ]
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
         missing(fs, w.sid, path(target))

@@ -6,7 +6,6 @@ before the leave is resumed. Both orders end with no document of this device.
 
 import pytest
 
-from mobe.core.domain.cells.runtime import leave_agent_space
 from tests.daemon.cells.runtime.retirement.departure.test_departure import (
     crew,
     incomplete,
@@ -47,7 +46,7 @@ def crash_and_reopen(w, monkeypatch, where, method, side):
     with monkeypatch.context() as m:
         m.setattr(target, method, interrupt)
         with pytest.raises(Crash):
-            leave_agent_space(w.rt, w.sid)
+            w.rt.leave_agent_space(w.sid)
     assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
     w.sync()
     w.rt.close()
@@ -75,7 +74,7 @@ def test_the_leave_entered_again_at_once_finishes(
     w = world
     mine = crew(w, "second-worker")
     reg, rt, log = crash_and_reopen(w, monkeypatch, where, method, side)
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
     nothing_left(w, rt, log, mine)
     assert {agent.actor for agent in reg.list()} == {"worker", "second-worker"}
     assert rt._agents.leaving == {w.sid}
@@ -93,7 +92,7 @@ def test_passes_before_the_resume_publish_and_the_leave_withdraws_again(
     for agent in mine:
         published(w, agent, rt=rt)
     assert not rt._cache.withdrawals() and "cell.pass_failed" not in log.names()
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
     nothing_left(w, rt, log, mine)
     passes(rt)
     nothing_left(w, rt, log, mine)
@@ -110,7 +109,7 @@ def test_a_destroyed_agent_keeps_its_record_through_the_crash(
     assert reg.cell_cleanups() == (record,)
     passes(rt)
     assert not rt._cache.withdrawals() and "cell.pass_failed" not in log.names()
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
     nothing_left(w, rt, log, [w.a])
     assert reg.cell_cleanups() == (record,)
     passes(rt)
@@ -127,7 +126,7 @@ def test_before_the_first_pass_a_record_is_kept_and_the_event_says_so(world):
     w.reg.close()
     reg = w.registry()
     rt, log = w.start(reg)
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
     unknown = {
         "space": w.sid,
         "reason": "membership-unknown",
@@ -136,9 +135,9 @@ def test_before_the_first_pass_a_record_is_kept_and_the_event_says_so(world):
     }
     assert present(w.fs, w.sid, path(w.a)) and not rt._cache.withdrawals()
     assert reg.cell_cleanups() == (record,) and incomplete(log) == [unknown]
-    leave_agent_space(rt, w.sid, finished=True)
+    rt.leave_agent_space(w.sid, finished=True)
     passes(rt)
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
         missing(fs, w.sid, path(w.a))
@@ -159,12 +158,12 @@ def test_a_stop_inside_the_last_step_keeps_the_journal_row(world, monkeypatch, m
     with monkeypatch.context() as m:
         m.setattr(w.rt._cache, method, interrupt)
         with pytest.raises(Crash):
-            leave_agent_space(w.rt, w.sid)
+            w.rt.leave_agent_space(w.sid)
     assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
     w.sync()
     missing(w.fs, w.sid, path(w.a))
     assert [(c, s) for c, s, *_ in w.rt._cache.withdrawals()] == [(cid, w.sid)]
     assert (w.sid in w.rt._cache.copies(cid)) is (method == "drop_copy")
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     nothing_left(w, w.rt, w.log, [w.a])

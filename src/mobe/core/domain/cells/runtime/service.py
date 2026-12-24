@@ -352,6 +352,11 @@ class CellRuntime:
     def kick(self) -> None:
         self._wake.set()
 
+    def leave_agent_space(self, space_id: str, *, finished: bool = False) -> None:
+        """Withdraw before a leave, or with *finished* end it so that passes publish again."""
+        if self._agents is not None:
+            self._agents.leave(space_id, finished=finished)
+
     def request_index_retry(self) -> None:
         with self._lock:
             if self._thread is None or self._stop.is_set():

@@ -16,7 +16,6 @@ from dataclasses import replace
 import pytest
 
 from mobe.core.domain.cells.codec import encode
-from mobe.core.domain.cells.runtime import leave_agent_space
 from mobe.core.domain.cells.runtime.agents import register_agents
 from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.identity import org_space_name
@@ -74,7 +73,7 @@ def test_a_document_of_our_other_device_with_the_same_agent_id_stays(world, dest
     assert ours.param("agent.device") == "node"
     assert w.rt.lookup(w.a.cell_id).param("agent.device") == "node"
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
 
     for fs in (w.fs, w.peer, w.member):
@@ -92,7 +91,7 @@ def test_nothing_at_the_organization_and_user_cell_places_goes(world):
         write_as_older_release(w.fs, w.sid, place, text, OWNER)
     w.sync()
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
 
     for fs in (w.fs, w.peer, w.member):
@@ -114,12 +113,12 @@ def test_a_mark_that_goes_between_the_two_steps_stops_the_withdrawal(
         written = write(sid, ref, text, **options)
         texts.append(text)
         if text == "{}":
-            leave_agent_space(w.rt, w.sid, finished=True)
+            w.rt.leave_agent_space(w.sid, finished=True)
         return written
 
     with monkeypatch.context() as m:
         m.setattr(w.fs, "write_text", given_up_once_the_blank_landed)
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
     w.sync()
 
     assert texts == ["{}"]
@@ -150,7 +149,7 @@ def test_a_retired_local_cell_is_no_living_agent(world):
     assert again.agent_id == w.a.agent_id and w.reg.cell_cleanups() == ()
     assert retired.retired and w.rt.lookup(cid).retired
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
 
     for fs in (w.fs, w.peer, w.member):
@@ -158,7 +157,7 @@ def test_a_retired_local_cell_is_no_living_agent(world):
     assert not w.rt._cache.withdrawals()
     assert incomplete(w.log) == [] and warnings(w.log) == []
 
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     register_agents(w.rt, [again])
     passes(w.rt)
     w.sync()
@@ -176,13 +175,13 @@ def test_a_pass_reads_no_agent_document_in_a_space_being_left(world, monkeypatch
         return scan(space, kind, *args, **kwargs)
 
     monkeypatch.setattr(w.rt._mirror, "scan", recorded)
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     passes(w.rt)
     assert any(sid == w.sid and kind != "agent" for sid, kind in scanned)
     assert (w.sid, "agent") not in scanned
     assert warnings(w.log) == []
 
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     passes(w.rt)
     assert (w.sid, "agent") in scanned
     w.sync()
@@ -214,7 +213,7 @@ def test_a_correction_the_mark_stopped_is_not_delayed(world, monkeypatch):
     assert not copies.wait.active((cid, w.sid))
     assert (w.sid, cid) not in w.rt._blocked and (cid, w.sid) not in copies.deferred
 
-    leave_agent_space(w.rt, w.sid, finished=True)
+    w.rt.leave_agent_space(w.sid, finished=True)
     w.rt.run_once()
     w.sync()
     corrected = read(w.member, w.sid, w.a)
@@ -237,7 +236,7 @@ def test_no_cleanup_record_is_finished_while_a_space_is_being_left(
             w.rt._agents.leaving.add(sid)
     else:
         sid = w.fs.create_space(org_space_name("group-later")).space_id
-        leave_agent_space(w.rt, sid)
+        w.rt.leave_agent_space(sid)
     clock[0] = T0 + 30 * DAY
 
     passes(w.rt)
@@ -246,7 +245,7 @@ def test_no_cleanup_record_is_finished_while_a_space_is_being_left(
     assert w.reg.cell_cleanups() == (record,) and w.rt.lookup(cid) == retired
     assert present(w.fs, w.sid, path(w.a)) is (marked == "its-space")
 
-    leave_agent_space(w.rt, sid, finished=True)
+    w.rt.leave_agent_space(sid, finished=True)
     passes(w.rt)
     w.sync()
     for fs in (w.fs, w.peer, w.member):

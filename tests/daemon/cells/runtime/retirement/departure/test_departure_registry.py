@@ -13,7 +13,6 @@ from contextlib import ExitStack
 
 import pytest
 
-from mobe.core.domain.cells.runtime import leave_agent_space
 from tests.daemon.cells.runtime.retirement.departure.test_departure import (
     INCOMPLETE,
     crew,
@@ -152,7 +151,7 @@ def test_a_busy_registry_is_asked_again_outside_the_runtime_lock(
         wait.hold()
     else:
         monkeypatch.setattr(rt._mirror, "agent_documents", busy_after_the_read)
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
 
     assert not rt._pass_lock.locked() and not rt._lock._is_owned()
     assert wait.owned == [False] * len(wait.owned)
@@ -170,7 +169,7 @@ def test_a_busy_registry_is_asked_again_outside_the_runtime_lock(
         assert w.fs.read_text(w.sid, path(w.a))[0] == before
         assert not rt._cache.withdrawals()
         wait.held.close()
-        leave_agent_space(rt, w.sid)
+        rt.leave_agent_space(w.sid)
         assert len(wait.owned) == LIMIT and len(incomplete(log)) == 1
     all_withdrawn(w, reg, rt, records)
 
@@ -184,7 +183,7 @@ def test_before_the_first_pass_a_record_is_kept_and_counted(world, waits, busy):
     before = w.fs.read_text(w.sid, path(w.a))[0]
     if busy:
         wait.hold()
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
 
     reason = "registry-busy" if busy else "membership-unknown"
     assert incomplete(log) == [
@@ -196,9 +195,9 @@ def test_before_the_first_pass_a_record_is_kept_and_counted(world, waits, busy):
     assert not rt._pass_lock.locked() and not rt._lock._is_owned()
 
     wait.held.close()
-    leave_agent_space(rt, w.sid, finished=True)
+    rt.leave_agent_space(w.sid, finished=True)
     rt.run_once()
-    leave_agent_space(rt, w.sid)
+    rt.leave_agent_space(w.sid)
     assert len(wait.owned) == (LIMIT if busy else 0) and len(incomplete(log)) == 1
     all_withdrawn(w, reg, rt, records)
 
@@ -223,7 +222,7 @@ def test_inside_a_withdrawal_that_has_begun_a_busy_registry_is_not_asked_again(
 
     with monkeypatch.context() as m:
         m.setattr(w.fs, "write_text", busy_once_a_blank_landed)
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
     w.sync()
 
     assert len(blanked) == 2 and wait.owned == [False]
@@ -237,7 +236,7 @@ def test_inside_a_withdrawal_that_has_begun_a_busy_registry_is_not_asked_again(
     ]
     assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
 
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
         missing(fs, w.sid, path(first))

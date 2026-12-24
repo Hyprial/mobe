@@ -16,7 +16,6 @@ import pytest
 
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import CellScope
-from mobe.core.domain.cells.runtime import leave_agent_space
 from mobe.core.domain.cells.runtime import retirement as retirement_module
 from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.runtime.ports import StorageError
@@ -49,7 +48,7 @@ class Leave:
 
     def _run(self):
         try:
-            leave_agent_space(self.w.rt, self.w.sid)
+            self.w.rt.leave_agent_space(self.w.sid)
         except BaseException as error:
             self.errors.append(error)
 
@@ -196,7 +195,7 @@ def test_an_old_document_kept_because_of_the_leave_is_no_warning(world, monkeypa
     assert seen == [False] and present(w.fs, w.sid, old)
     assert "cell.old_document_kept" not in w.log.names() and warnings(w.log) == []
     monkeypatch.undo()
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     missing(w.fs, w.sid, old)
     missing(w.fs, w.sid, path(w.a))
 
@@ -220,7 +219,7 @@ def test_a_hook_that_waits_for_the_leave_costs_the_limit_and_no_more(
     assert entered.wait(WAIT_S) and w.rt._pass_lock.locked()
 
     started = time.monotonic()
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     waited = time.monotonic() - started
     still_in_its_hook = running.is_alive() and w.rt._pass_lock.locked()
     left.set()
@@ -237,7 +236,7 @@ def test_a_hook_that_waits_for_the_leave_costs_the_limit_and_no_more(
 
     passes(w.rt)
     assert read(w.fs, w.sid, w.a).name == "renamed"
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     w.sync()
     missing(w.member, w.sid, path(w.a))
     assert len(incomplete(w.log)) == 1
@@ -265,7 +264,7 @@ def test_the_pass_lock_is_free_before_the_leave_goes_on(world, monkeypatch):
     monkeypatch.setattr(w.rt._agents.retirement, "_erase", during)
     monkeypatch.setattr(w.fs, "write_text", unlocked_write)
     monkeypatch.setattr(w.fs, "remove", unlocked_remove)
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     assert held == [(True, False)]
     assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
     missing(w.fs, w.sid, path(w.a))
@@ -284,7 +283,7 @@ def test_a_runtime_closed_under_the_leave_reaches_the_caller(world, monkeypatch)
 
     monkeypatch.setattr(w.rt._mirror, "agent_listing", close_first)
     with pytest.raises(sqlite3.Error):
-        leave_agent_space(w.rt, w.sid)
+        w.rt.leave_agent_space(w.sid)
     assert closed == [True] and not w.rt._pass_lock.locked()
     for agent in mine:
         assert not read(w.fs, w.sid, agent).retired
@@ -293,7 +292,7 @@ def test_a_runtime_closed_under_the_leave_reaches_the_caller(world, monkeypatch)
 
 def test_a_pass_forgets_the_space_once_it_is_no_longer_listed(world, monkeypatch):
     w = world
-    leave_agent_space(w.rt, w.sid)
+    w.rt.leave_agent_space(w.sid)
     missing(w.fs, w.sid, path(w.a))
     leaving = w.rt._agents.leaving
     spaces = w.fs.spaces
@@ -321,7 +320,7 @@ def test_a_pass_forgets_the_space_once_it_is_no_longer_listed(world, monkeypatch
 
 def test_the_mark_of_one_space_does_not_reach_another_leave(world):
     w = world
-    leave_agent_space(w.rt, "space-that-is-not-there")
+    w.rt.leave_agent_space("space-that-is-not-there")
     assert incomplete(w.log) == [] and present(w.fs, w.sid, path(w.a))
     w.rt.run_once()
     assert w.rt._agents.leaving == set()
