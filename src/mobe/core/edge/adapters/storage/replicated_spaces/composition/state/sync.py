@@ -173,6 +173,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     join_error_code,
     join_error_details,
     join_error_rank,
+    join_incomplete,
     join_interrupted,
     supplier_refused,
     transport_holder_candidates,
@@ -182,7 +183,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary im
 from mobe.core.edge.adapters.storage.replicated_spaces.state import has_document_payload, is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncInterrupted, SyncStopped, covers
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate, joining_gate, removed_devices
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.runtime.ports.interface import KeySpace
 from mobe.identity import directory_owner_principal, is_org_directory_space
@@ -211,12 +212,6 @@ def _failure_detail(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 
 
-def _join_incomplete(space_id: str, message: str, **extra: bool) -> OrgFsError:
-    return OrgFsError(
-        "unavailable", {"spaceId": space_id, "reason": "join-incomplete", "message": message, **extra}
-    )
-
-
 def _catalog_vectors(vectors: Any, catalog: tuple[str, ...]) -> tuple[bytes, ...]:
     return tuple(vectors.get(doc_id) or b"\x00" for doc_id in catalog)
 
@@ -240,7 +235,7 @@ class StateLifecycle:
     def _node_gate(self, space_id: str) -> Callable[[str], bool]:
         """Design §3.5: the device of ``node`` belongs to a current member."""
 
-        return SupplierGate(self._node_gate_refusal(space_id))
+        return SupplierGate(self._node_gate_refusal(space_id), lambda: removed_devices(self._device_owner_hint, space_id))
 
     def _node_gate_refusal(self, space_id: str) -> Callable[[str], str | None]:
         """Return the refusal reason, or None for a current member."""
@@ -248,6 +243,8 @@ class StateLifecycle:
         resolver = self._device_owner_resolver(space_id)
 
         def refusal(node: str) -> str | None:
+            if node in removed_devices(self._device_owner_hint, space_id):
+                return "supplier-not-member"
             try:
                 principal, unavailable = resolver(node)
                 if unavailable:
@@ -699,7 +696,7 @@ class StateLifecycle:
             if begun and space_id in {listed.space_id for listed in self.facade.spaces()}:
                 if not isinstance(exc, Exception):
                     raise
-                raise _join_incomplete(space_id, f"the space is joined but a later step failed ({_failure_detail(exc)}); "
+                raise join_incomplete(space_id, f"the space is joined but a later step failed ({_failure_detail(exc)}); "
                                                  "join again to finish") from exc
             self.release_space_room(space_id)
             refused = isinstance(exc, OrgFsError) or not isinstance(exc, Exception)
@@ -711,7 +708,7 @@ class StateLifecycle:
                 raise
             if transport_full(exc):
                 raise spaces_full(space_id) from exc
-            raise _join_incomplete(
+            raise join_incomplete(
                 space_id, f"the join could not finish and nothing was joined: {_failure_detail(exc)}"
             ) from exc
         return self._finish_join(space_id, info, holder)
@@ -745,7 +742,7 @@ class StateLifecycle:
             return
         self.facade._nudge_pending_abandon(space_id)
         if not self._is_off_turn_lifecycle():
-            raise _join_incomplete(
+            raise join_incomplete(
                 space_id,
                 "an earlier join left cleanup that is still in progress; nothing was joined", cleanupRunning=True,
             )
@@ -753,7 +750,7 @@ class StateLifecycle:
             if not self.facade._await_abandon_join(space_id, timeout=JOIN_DISCARD_WAIT_SECONDS):
                 raise TimeoutError("previous join cleanup did not finish")
         except Exception as exc:
-            raise _join_incomplete(
+            raise join_incomplete(
                 space_id,
                 "an earlier join left cleanup that could not finish "
                 f"({_failure_detail(exc)}); nothing was joined", cleanupRunning=isinstance(exc, TimeoutError),
@@ -776,13 +773,13 @@ class StateLifecycle:
                 self._log("warn", "orgfs.join.leftover-discarded", spaceId=space_id)
             left = self._leftover_space(space_id) or self._leftover_directory(space_id)
         except Exception as exc:
-            raise _join_incomplete(
+            raise join_incomplete(
                 space_id,
                 "an earlier join left files that could not be removed "
                 f"({_failure_detail(exc)}); nothing was joined",
             ) from exc
         if left:
-            raise _join_incomplete(
+            raise join_incomplete(
                 space_id, "an earlier join left a space that could not be removed; nothing was joined"
             )
 
@@ -912,7 +909,8 @@ class StateLifecycle:
             self._log("warn", "orgfs.join.temporary-close-failed", spaceId=space_id, detail=str(exc))
 
     def _fill_joined_space(self, space_id: str, holders: list[str]) -> tuple[SpaceInfo, str]:
-        temporary = self._new_sync(space_id, lambda _node: True, node_level=False)
+        gate = joining_gate(self._device_owner_hint, space_id)
+        temporary = self._new_sync(space_id, gate, node_level=False)
         result: tuple[SpaceInfo, str] | None = None
         best: OrgFsError = OrgFsError(
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
@@ -932,6 +930,8 @@ class StateLifecycle:
         try:
             refusal = self._node_gate_refusal(space_id)
             for holder, until in asking:
+                if holder in gate.removed():
+                    continue
                 try:
                     temporary.sync_from(holder, timeout=max(0.0, until - time.monotonic()), deadline_monotonic=until)
                 except SyncStopped:

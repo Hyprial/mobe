@@ -28,6 +28,19 @@
 #   naming ``org.invite`` / ``org.remove`` in ``use``.  Only the daemon
 #   method is guarded: the org layer's own facade calls are unaffected.
 #   ACL spaces keep their earlier external-mutation refusal.
+# - Roster device check (coordinator ruling t1rd, 2026-12-24): a space of an
+#   organization checks devices against the roster of that organization.  Only
+#   a row that says ``tombstone`` removes a device; a missing row, a failed
+#   read or an expired lease does not, and the last removal seen is kept
+#   while the roster cannot be read.  Finding the organization can read a file
+#   whose content is missing here; the search for a holder then asks this check
+#   again, so a nested call answers from what is known.  Removals are read
+#   through their own cache: a read for them must not decide how old the roster
+#   is that the member check sees, or a device that just joined is refused.
+#   The organization found for a space is kept with the roster it was found
+#   under, so an answer that arrives late never counts for a newer roster.  It
+#   is looked up again after the lifetime of a roster, also while no roster can
+#   be read; a failed search is repeated after a short wait.
 """OrgFs runtime bridge: the orgfs.* IPC family, owner notices and the org-context bridge.
 
 R2 (owner ruling 2026-11-19): an OrgFS owner notice to this node's owner is
@@ -37,7 +50,7 @@ nowhere; a notice to another space owner keeps the user-delivery transport.
 
 from __future__ import annotations
 import json
-from threading import Event, Lock
+from threading import Event, Lock, local
 import time
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
@@ -82,6 +95,7 @@ from mobe.core.edge.api.ipc.params import (
 _ORGFS_NOTICE_NAMESPACE = "orgfs"
 _TAILNET_OWNERS_TTL_S = 5.0
 _TAILNET_STATUS_TIMEOUT_S = 2.0
+_SPACE_TAILNET_RETRY_S = 1.0
 
 
 class TailnetDeviceOwners:
@@ -94,8 +108,15 @@ class TailnetDeviceOwners:
         ttl: float = _TAILNET_OWNERS_TTL_S,
         clock: Callable[[], float] = time.monotonic,
         log: Callable[..., None] | None = None,
+        tailnet_of: Callable[[str], str | None] | None = None,
     ) -> None:
         self._status = status
+        self._tailnet_of = tailnet_of
+        self._tailnets: dict[str, tuple[object, str | None, float]] = {}
+        self._unresolved: set[str] = set()
+        self._resolving = local()
+        self._removals = None if tailnet_of is None else TailnetDeviceOwners(status, ttl=ttl, clock=clock, log=log)
+        self._removed: dict[str, frozenset[str]] = {}
         self._ttl = ttl
         self._clock = clock
         self._log = log
@@ -114,6 +135,38 @@ class TailnetDeviceOwners:
 
         owners = self._current()
         return (None, True) if owners is None else (owners.get(node), False)
+
+    def removed_devices(self, space_id: str) -> frozenset[str]:
+        """The devices marked removed in the roster of the organization ``space_id`` belongs to."""
+
+        if self._tailnet_of is None or self._removals is None:
+            return frozenset()
+        self._removals._current()
+        with self._removals._lock:
+            removed = self._removals._removed
+        if not any(removed.values()):
+            return frozenset()
+        roster, tailnet, until = self._tailnets.get(space_id, (None, space_id, 0.0))
+        due = roster is not removed or self._clock() >= until
+        if due and not getattr(self._resolving, "active", False):
+            self._resolving.active = True
+            until, found, directory = self._clock() + self._ttl, False, space_id
+            try:
+                tailnet, found = self._tailnet_of(space_id), True
+                self._unresolved.discard(space_id)
+            except Exception as exc:  # noqa: BLE001 - the last known organization of the space stands
+                until, directory = self._clock() + _SPACE_TAILNET_RETRY_S, getattr(exc, "directory", space_id)
+                if space_id not in self._unresolved:
+                    self._unresolved.add(space_id)
+                    self._emit("orgfs.gate.space-tailnet-unresolved", spaceId=space_id, detail=str(exc))
+            finally:
+                self._resolving.active = False
+            with self._lock:
+                if not found:
+                    tailnet = self._tailnets.get(space_id, (None, space_id))[1]
+                    tailnet = directory if tailnet == space_id else tailnet
+                self._tailnets[space_id] = (removed, tailnet, until)
+        return removed.get(tailnet or "", frozenset())
 
     def _current(self) -> dict[str, str | None] | None:
         with self._lock:
@@ -154,8 +207,16 @@ class TailnetDeviceOwners:
         if owners is None:
             self._record_failure(code="unavailable")
             return None
+        rows = status.to_dict() if isinstance(status, MembershipSnapshot) else status
+        removed = {
+            str(row.get("tailnetId")): frozenset(
+                member["deviceId"] for member in row.get("members") or ()
+                if member.get("state") == "tombstone" and member.get("deviceId")
+            ) for row in rows.get("tailnets") or ()
+        }
         with self._lock:
             self._owners = owners
+            self._removed = removed
             self._expires = self._clock() + self._ttl
             self._failures = 0
             self._retry_at = float("-inf")
@@ -381,9 +442,12 @@ class _OrgFsBridgeMixin:
                 scheduler=getattr(self, "_maintenance_scheduler", None),
                 path_rules=CELL_PATH_RULES,
             )
+            from mobe.core.app.application.messaging.orgfs_binding import space_tailnet
+
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
                 log=self._orgfs_runtime.logger,
+                tailnet_of=lambda space_id: space_tailnet(self._orgfs_runtime.facade, space_id),
             ))
         return self._orgfs_runtime
 

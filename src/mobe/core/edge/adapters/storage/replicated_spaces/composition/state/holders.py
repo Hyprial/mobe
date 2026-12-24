@@ -128,6 +128,12 @@ class JoinNotAwaited(OrgFsError):
                                          "message": "no caller waits for the join any more"})
 
 
+def join_incomplete(space_id: str, message: str, **extra: bool) -> OrgFsError:
+    return OrgFsError(
+        "unavailable", {"spaceId": space_id, "reason": "join-incomplete", "message": message, **extra}
+    )
+
+
 def join_error_rank(error: OrgFsError) -> int:
     """V defect 4: how informative a failed holder's error is for the caller."""
 

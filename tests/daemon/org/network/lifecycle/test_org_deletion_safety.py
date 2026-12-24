@@ -237,6 +237,33 @@ def test_closed_roster_stays_fetchable_by_members_after_deletion(
     assert {row["state"] for row in roster["members"]} == {"tombstone"}
 
 
+@pytest.mark.parametrize("ended", ["organization-closed", "device-removed"])
+def test_a_member_without_the_marker_learns_only_of_a_closed_organization(
+    runtime: OrgFsRuntime, home: Path, ended: str
+) -> None:
+    service = _service(runtime, home)
+    service.create("group-acme")
+    _seed_member(runtime, "group-acme")
+    space_id = _space_id(runtime, "group-acme")
+    if ended == "organization-closed":
+        preview = service.delete("group-acme")
+        service.delete("group-acme", confirmed=True, operation_id=preview["operationId"])
+        service._store.put_org_meta("group-acme", {"state": "active"})
+    else:
+        for row in runtime.membership_sidecar.tailnets[space_id]["members"].values():
+            if row["deviceId"] == "node-b":
+                row["state"] = "tombstone"
+    runtime.facade.author = f"user:{BOB}"
+    bob = _service(runtime, home, owner=BOB, node_id="node-b")
+
+    deleted = [row for row in bob.network()["dataProblems"] if row["reason"] == "org-deleted"]
+
+    assert _org_meta(runtime, "group-acme")["state"] == "active"
+    assert deleted == ([] if ended == "device-removed" else [{
+        "org": "group-acme", "path": "tailnet", "reason": "org-deleted", "value": "mobe org leave group-acme",
+    }])
+
+
 def test_member_leave_on_a_closed_tailnet_is_local_cleanup_without_the_marker(
     runtime: OrgFsRuntime, home: Path
 ) -> None:

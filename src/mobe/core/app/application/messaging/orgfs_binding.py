@@ -9,7 +9,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from mobe.core.app.application.netendpoints.org_admission import _admission_scope
 from mobe.core.app.composition.cells import CellSpaces
+from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import is_org_acl_space, is_org_directory_space
 
 TRANSPORT_DECLARATIONS = 1024
@@ -40,6 +42,35 @@ def registration_room(
     return room
 
 
+class OrganizationUnread(Exception):
+    """The organization cannot be read now; ``directory`` is the directory known for the space, or the space."""
+
+    def __init__(self, directory: str, error: Exception) -> None:
+        super().__init__(str(error))
+        self.directory = directory
+
+
+def _directory_of(fs: Any, spaces: Any, space_id: str) -> str:
+    directories = [space.space_id for space in spaces if fs.space_meta(space.space_id).get("aclSpaceId") == space_id]
+    return directories[0] if len(directories) == 1 else space_id
+
+
+def space_tailnet(fs: Any, space_id: str) -> str | None:
+    """The tailnet of the organization a directory or ACL space belongs to; None for any other space."""
+
+    spaces, known = fs.spaces(), space_id
+    if space_id not in {space.space_id for space in spaces}:
+        known = _directory_of(fs, spaces, space_id)
+        if known == space_id:
+            return space_id
+    try:
+        return _admission_scope(fs, known)[1]
+    except OrgFsError as error:
+        if error.code == "unknown-space":
+            return None
+        raise OrganizationUnread(_directory_of(fs, spaces, space_id), error) from error
+
+
 def spaces_bound_first(fs: Any) -> tuple[str, ...]:
     """Personal spaces, then org directories and their ACL spaces.
 
@@ -55,4 +86,7 @@ def spaces_bound_first(fs: Any) -> tuple[str, ...]:
     return homes + orgs
 
 
-__all__ = ["TRANSPORT_CALLBACK_REGISTRATIONS", "TRANSPORT_DECLARATIONS", "registration_room", "spaces_bound_first"]
+__all__ = [
+    "OrganizationUnread", "TRANSPORT_CALLBACK_REGISTRATIONS", "TRANSPORT_DECLARATIONS",
+    "registration_room", "space_tailnet", "spaces_bound_first",
+]

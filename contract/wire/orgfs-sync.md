@@ -82,6 +82,19 @@ Who is served:
 | Removed member (its member row remains, marked removed) | `meta` only, so it learns of its removal |
 | Never a member | Nothing; `not-a-member` |
 
+For a space of an organization, a node first checks the device against the
+roster of that organization. A device that the roster marks removed is served
+nothing (`not-a-member`) and is not a supplier: its updates are not applied and
+a member does not pull from it. Only a row marked removed counts. A device that
+the roster does not list, an expired lease or a roster that cannot be read
+changes nothing.
+
+A closed organization marks every device removed, so this protocol serves its
+former members nothing, including the `deleted` marker. A member that missed the
+marker learns of the deletion from the closed roster, which stays readable to
+former members. A device removed from an organization that is still open is not
+told that the organization was deleted.
+
 `requester.node` and `requester.author` are self-reported. These rules bind
 unmodified nodes; they are not cryptographic isolation.
 
@@ -96,8 +109,10 @@ document:
 ```
 
 A frame that would exceed 2 MiB is sent without `update`; the other fields
-stay. A receiver that gets such a frame, or whose admission answers that a
-predecessor is missing, pulls from `node`.
+stay. The same form is used while a device that the roster of the space's
+organization marks removed is connected to the sending node. A receiver that
+gets such a frame, or whose admission answers that a predecessor is missing,
+pulls from `node`.
 
 A receiver applies a broadcast only when the sending node belongs to a current
 member. A receiver that is itself a removed member applies `meta` broadcasts
@@ -169,6 +184,7 @@ decides:
 | The request is malformed, or a pull names another space in its body than in its key | `invalid-argument` | `invalid-argument` |
 | It does not hold the space, or has purged it | `no-holder-online` | `unknown-space` |
 | It holds the space but cannot serve it now: not bound, joining, closing or being purged | `unavailable` | `unavailable` |
+| The roster of the space's organization marks the requesting device as removed | `not-a-member` | `not-a-member` |
 | The author was never a member | `not-a-member` | `not-a-member` |
 | The author is a removed member | served, `meta` only | `not-a-member` |
 | Two requests of this space are being answered, or one has taken more than 0.5 s | `busy` | `busy` |
