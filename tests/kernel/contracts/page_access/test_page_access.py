@@ -58,6 +58,30 @@ def test_a_host_only_field_is_refused_from_the_caller_and_added_after_the_schema
     assert _refused(method, {"onBehalfOf": AGENT, "actor": USER}) == ("host-only", ("actor", "onBehalfOf"))
 
 
+@pytest.mark.parametrize("owner", [None, ""])
+def test_a_call_that_needs_the_user_is_refused_without_one(owner: str | None) -> None:
+    with pytest.raises(PageAccessError) as caught:
+        _method().bind_params({"text": "hi"}, owner=owner, actor=AGENT)
+    assert (caught.value.kind, caught.value.fields) == ("identity", ("actor",))
+
+
+@pytest.mark.parametrize("actor", [None, ""])
+def test_a_call_that_records_the_acting_agent_is_refused_without_one(actor: str | None) -> None:
+    with pytest.raises(PageAccessError) as caught:
+        _method(onBehalfOf="onBehalfOf").bind_params({"text": "hi"}, owner=OWNER, actor=actor)
+    assert (caught.value.kind, caught.value.fields) == ("identity", ("onBehalfOf",))
+
+
+def test_a_stream_without_a_user_takes_no_parameter() -> None:
+    entry = next(item for item in daemon_request_declarations() if item["name"] == "daemon.subscribe")
+    stream = PageMethod.from_catalog([{**entry, "state": "available", "callable": True, "reason": None}])[0]["daemon.subscribe"]
+    assert stream.bind_params({}, owner=None, actor=None) == {}
+    with pytest.raises(PageAccessError) as caught:
+        stream.bind_params({"agents": True}, owner=None, actor=None)
+    assert (caught.value.kind, caught.value.fields) == ("identity", ("agents",))
+    assert stream.bind_params({"agents": True}, owner=OWNER, actor=AGENT)["agents"] is True
+
+
 def test_a_declared_deadline_replaces_the_default() -> None:
     assert _method().deadline(15) == 15
     assert replace(_method(), timeout_seconds=60).deadline(15) == 60

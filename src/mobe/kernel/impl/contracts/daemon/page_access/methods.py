@@ -3,6 +3,8 @@
 An identity binding is read only from the declaration, never inferred from a parameter
 name.  The caller never names the user: a selector field is filled in here from the user
 the entry verified, and a caller that sends one is refused, even with the right value.
+Without a verified user only a stream without parameters may be opened; the rule is here,
+so an entry cannot forget it.
 """
 
 from __future__ import annotations
@@ -29,15 +31,16 @@ class PageAccessError(ValueError):
     """A declaration that cannot be served, or a call that must not go on.
 
     ``kind`` says which rule refused it.  ``params`` and ``result`` name the part of a
-    declaration that cannot be projected.  ``host-only``, ``schema`` and ``selector``
-    refuse a call before the daemon sees it, and ``fields`` names the parameters or the
-    path of the first one that breaks the schema.  ``reply`` is a daemon result outside
+    declaration that cannot be projected.  ``host-only``, ``identity``, ``schema`` and
+    ``selector`` refuse a call before the daemon sees it.  ``identity`` means that the call
+    needs a verified user or acting agent and the entry has none.  ``fields`` names the
+    parameters or the path of the first one that breaks the schema.  ``reply`` is a daemon result outside
     its declared schema.
     """
 
     def __init__(
         self,
-        kind: Literal["params", "result", "host-only", "schema", "selector", "reply"],
+        kind: Literal["params", "result", "host-only", "identity", "schema", "selector", "reply"],
         fields: tuple[str, ...] = (),
         message: str = "",
     ) -> None:
@@ -147,7 +150,7 @@ class PageMethod:
         """Check what the caller sent and add what only the entry knows.
 
         ``owner`` is the verified user.  A stream may be opened before an account exists;
-        it is then bound to nobody.  A host-only selector is added after the schema check,
+        it then takes no parameter and is bound to nobody.  A host-only selector is added after the schema check,
         because the published schema omits it.
         """
 
@@ -156,11 +159,19 @@ class PageMethod:
         if host_only:
             raise PageAccessError("host-only", host_only)
         identity = self.binding["identity"]
+        on_behalf_of = self.binding.get("onBehalfOf")
         selector: str | None = None
         user: str | None = None
-        if identity["mode"] in OWNER_SELECTORS and not (self.mode == "server-stream" and owner is None):
+        if self.mode == "server-stream" and owner is None:
+            if sent:
+                raise PageAccessError("identity", tuple(sorted(sent)))
+        elif identity["mode"] in OWNER_SELECTORS:
             selector = str(identity["param"])
+            if not owner:
+                raise PageAccessError("identity", (selector,))
             user = canonical_user_uri(owner)
+        if on_behalf_of and not actor:
+            raise PageAccessError("identity", (str(on_behalf_of),))
         named_by_caller = selector is not None and selector in sent
         if selector is not None and not named_by_caller and selector not in self.host_only:
             sent[selector] = user
@@ -169,7 +180,6 @@ class PageMethod:
             raise PageAccessError("schema", tuple(str(part) for part in error.absolute_path))
         if selector is not None and selector in self.host_only:
             sent[selector] = user
-        on_behalf_of = self.binding.get("onBehalfOf")
         if isinstance(on_behalf_of, str) and on_behalf_of:
             sent[on_behalf_of] = actor
         if selector is not None and (named_by_caller or sent.get(selector) != user):
