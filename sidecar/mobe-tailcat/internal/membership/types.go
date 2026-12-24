@@ -596,7 +596,7 @@ func (m *Manager) answerCheck(conn net.Conn, r Request, pin Authority, self Send
 	if DecodeFields(data, &challenge) != nil || json.Unmarshal(r.Params, &p) != nil || p.Invite.Authority != pin {
 		return fail("BAD_REQUEST")
 	}
-	nonce, ok := decodeProofBytes(challenge.Nonce)
+	nonce, ok := redeemproof.DecodeBytes(challenge.Nonce)
 	if !ok {
 		return fail("BAD_REQUEST")
 	}
@@ -666,7 +666,7 @@ func (m *DecisionStore) checkInvite(conn net.Conn, r Request, peer string, serve
 	if DecodeFields(frame, &proof) != nil || proof.Op != "invite-proof" || proof.RequestID != r.RequestID || proof.V != PeerVersion {
 		return nil, fail("INVITE_INVALID")
 	}
-	mac, ok := decodeProofBytes(proof.MAC)
+	mac, ok := redeemproof.DecodeBytes(proof.MAC)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row, err := m.checkLocked(p, s, peer)

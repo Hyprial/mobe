@@ -414,7 +414,7 @@ func verifyRedemption(frame []byte, requestID string, server key.NodePrivate, de
 	if proof.V != PeerVersion {
 		return fail("PEER_UPGRADE_REQUIRED")
 	}
-	mac, ok := decodeProofBytes(proof.MAC)
+	mac, ok := redeemproof.DecodeBytes(proof.MAC)
 	if !ok {
 		return fail("INVITE_INVALID")
 	}

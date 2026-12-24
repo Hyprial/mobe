@@ -733,12 +733,12 @@ func TestLegacyStoreRejectedWithoutChangingDiskOrAcceptingV2Wire(t *testing.T) {
 func TestRedemptionProofHelpers(t *testing.T) {
 	nonce := [32]byte{1, 2, 3}
 	enc := base64.RawURLEncoding.EncodeToString(nonce[:])
-	if got, ok := decodeProofBytes(enc); !ok || got != nonce || proofKey(Invite{}) != masterProof || proofKey(Invite{BoundClientPublic: "p"}) != deviceProof {
-		t.Fatalf("proofKey or decodeProofBytes valid failed (ok=%v)", ok)
+	if got, ok := redeemproof.DecodeBytes(enc); !ok || got != nonce || proofKey(Invite{}) != masterProof || proofKey(Invite{BoundClientPublic: "p"}) != deviceProof {
+		t.Fatalf("proofKey or DecodeBytes valid failed (ok=%v)", ok)
 	}
 	for i, bad := range []string{"", enc + "=", enc[:42], enc[:42] + "B", "!" + enc[1:]} {
-		if _, ok := decodeProofBytes(bad); ok {
-			t.Fatalf("decodeProofBytes accepted invalid case %d", i)
+		if _, ok := redeemproof.DecodeBytes(bad); ok {
+			t.Fatalf("DecodeBytes accepted invalid case %d", i)
 		}
 	}
 	masterPriv, serverPriv := key.NewNode(), key.NewNode()
@@ -790,7 +790,7 @@ func TestRedemptionProofHelpers(t *testing.T) {
 		if writeErr != nil || readErr != nil || DecodeFields(frame, &pf) != nil || pf.V != PeerVersion || pf.Op != "invite-proof" || pf.RequestID != req.RequestID {
 			t.Fatalf("answerChallenge(%s): writeErr=%v readErr=%v v=%d op=%q reqId=%q", kind, writeErr, readErr, pf.V, pf.Op, pf.RequestID)
 		}
-		mac, ok := decodeProofBytes(pf.MAC)
+		mac, ok := redeemproof.DecodeBytes(pf.MAC)
 		ctx, devCtx := proofContext(p, peer, b.MasterPublic, "sp-1", "gen-1", nonce), proofContext(p, peer, "", "sp-1", "gen-1", nonce)
 		if !ok || (kind == masterProof && !redeemproof.Verify(serverPriv, ctx, mac)) || (kind == deviceProof && !redeemproof.VerifyDevice(serverPriv, devCtx, mac)) {
 			t.Fatalf("%s proof verify failed (ok=%v)", kind, ok)

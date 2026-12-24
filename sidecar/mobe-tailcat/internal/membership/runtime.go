@@ -886,15 +886,6 @@ type proofFrame struct {
 	MAC       string `json:"mac"`
 }
 
-func decodeProofBytes(s string) ([32]byte, bool) {
-	var value [32]byte
-	if len(s) != base64.RawURLEncoding.EncodedLen(len(value)) {
-		return value, false
-	}
-	n, err := base64.RawURLEncoding.Strict().Decode(value[:], []byte(s))
-	return value, err == nil && n == len(value)
-}
-
 func proofContext(p RedeemParams, peer, master, scope, generation string, nonce [32]byte) redeemproof.Context {
 	return redeemproof.Context{
 		Peer: peer, AuthorityID: p.Invite.Authority.DeviceID,
@@ -910,7 +901,7 @@ func (m *Manager) answerChallenge(conn net.Conn, r Request, pin Authority, self 
 	if DecodeFields(data, &challenge) != nil || !ID(challenge.SpaceID, 1024) || !ID(challenge.Generation, 128) || json.Unmarshal(r.Params, &p) != nil || p.Invite.Authority != pin {
 		return fail("BAD_REQUEST")
 	}
-	nonce, ok := decodeProofBytes(challenge.Nonce)
+	nonce, ok := redeemproof.DecodeBytes(challenge.Nonce)
 	if !ok {
 		return fail("BAD_REQUEST")
 	}
