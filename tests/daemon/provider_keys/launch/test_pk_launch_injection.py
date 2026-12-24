@@ -190,3 +190,11 @@ def test_the_receipt_writing_call_runs_once_per_launch_and_never_for_foreign_own
     assert launch_resolver(harness.app, registry=harness.registry)(foreign.actor) is None
     assert [call[0] for call in harness.service.calls] == ["launch_secrets"]
     assert harness.resolved == [("worker", None)]
+
+
+def test_a_held_service_key_is_named_and_not_given(harness, gate):
+    gate("owner-keys")
+    harness.service.answer = (frozenset({"forgejo"}), (harness.held("forgejo", "FORGEJO_TOKEN"),))
+    launch = _compose(harness, app=harness.app)
+    assert launch.withheld_services == ("forgejo",) and launch.grants == ()
+    assert OWNER_VALUE not in repr(launch) and "FORGEJO_TOKEN" not in launch.environment.for_exec()

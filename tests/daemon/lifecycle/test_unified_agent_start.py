@@ -198,7 +198,7 @@ def test_running_member_projection_is_scoped_to_member(app, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "source", ["binding", "route", "private", "store", "gateway", "native"]
+    "source", ["binding", "route", "private", "store", "gateway", "native", "service", "unknown"]
 )
 def test_interactive_credentials_checked_before_mutation(app, monkeypatch, source):
     from tests.daemon.desired_state.bindings.test_transactions import prepare
@@ -235,21 +235,22 @@ def test_interactive_credentials_checked_before_mutation(app, monkeypatch, sourc
                 agent.actor,
                 grant_id="g",
                 source=SecretSource.USER_PROVIDER
-                if source == "route"
+                if source in {"route", "unknown"}
                 else SecretSource.AGENT_PRIVATE,
                 entry_id="test",
                 field_name="key",
-                environment_names=("DEEPSEEK_API_KEY",),
+                environment_names=("CUSTOM_TOKEN" if source in {"service", "unknown"} else "DEEPSEEK_API_KEY",),
                 revision=1,
                 prevalidated_route_required=source == "route",
             )
     monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda *args: {})
-    if source in {"native", "gateway"}:
+    if source in {"native", "gateway", "store", "service", "unknown"}:
         assert start(app)["running"]
     else:
         with pytest.raises(DaemonRequestError) as refusal:
             start(app, model="changed")
         assert refusal.value.code == ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
+        assert "Magpie model" in str(refusal.value) and "signed in" in str(refusal.value)
         assert app.agents.current("worker") == agent
         assert app.desired_state.load().harnesses == ()
 

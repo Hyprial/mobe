@@ -289,6 +289,12 @@ describe('Agent panel on fake ports', () => {
     await screen.findByText('运行中 · 本机 · 没有接上之前的对话，已新开');
   });
 
+  it('names the services whose stored keys were not given to the agent', async () => {
+    mount({ list: async () => [row('online', { withheldServices: ['forgejo', 'grant.abc'] })], cellGet: async () => cellResult() });
+
+    await screen.findByText('运行中 · 本机 · 保存的 forgejo、grant.abc 密钥没有给到 Agent');
+  });
+
   it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
     const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
     const onOpenMembers = vi.fn();

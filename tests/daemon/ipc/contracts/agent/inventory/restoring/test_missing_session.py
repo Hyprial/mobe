@@ -42,7 +42,7 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
     monkeypatch.setenv('USERPROFILE', str(home / 'user'))
     monkeypatch.setattr('mobe.core.app.application.actors.agent_start.preflight.check_codex_launch', lambda *_args: None)
     monkeypatch.setattr(app, '_agent_runtime_launch_custody', lambda _context: nullcontext())
-    supervisor, logged = Supervisor(), []
+    supervisor, logged, withheld = Supervisor(), [], []
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
     monkeypatch.setattr(app, '_log', lambda level, component, event, **fields: logged.append((event, fields)))
     connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
@@ -59,7 +59,7 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
         return ChildEnvironmentLaunch(environment=build_complete_child_environment(
             base={'PATH': '/usr/bin:/bin', 'HOME': str(roots.tool_home), 'CODEX_HOME': str(roots.native_root)},
             generated={**worker.identity_environment(), 'MOBE_AGENT_DIR': str(roots.tool_home)},
-        ), actor=worker.actor)
+        ), actor=worker.actor, **({'withheld_services': tuple(withheld)} if withheld else {}))
 
     launcher = HarnessLauncher(
         interactive_connectors=dict.fromkeys(('claude', 'codex', 'pi', 'agy'), connector), worker_channel_factory=channel,
@@ -79,7 +79,7 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
             saved(harness, ref, roots)
         return ref
 
-    yield SimpleNamespace(create=member, host=supervisor, logged=logged, roots=roots)
+    yield SimpleNamespace(create=member, host=supervisor, logged=logged, roots=roots, withheld=withheld)
     connector.close()
 
 

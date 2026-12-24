@@ -219,7 +219,7 @@ def test_interactive_key_material_is_refused_before_connector(source, channel):
     assert exc.value.code == codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
     assert exc.value.code in ipc_errors.ALL_CODES
     assert credential not in str(exc.value)
-    assert "use Magpie" in str(exc.value)
+    assert "Magpie model" in str(exc.value) and "default" not in str(exc.value)
     connector.assert_not_called()
 
 

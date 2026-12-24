@@ -50,7 +50,7 @@ def case(tmp_path, setup):
 
 
 @pytest.mark.parametrize('routed', [False, True])
-def test_only_explicit_service_grants_reach_logical_worker(case, routed, caplog):
+def test_no_granted_key_reaches_a_terminal_and_service_keys_are_named(case, routed, caplog):
     _, agent, home, registry, _, _, _, launch = case
     resolver = SecretResolver(home, registry)
     if routed:
@@ -68,13 +68,32 @@ def test_only_explicit_service_grants_reach_logical_worker(case, routed, caplog)
     environment = result.environment.for_exec()
     assert 'DEEPSEEK_API_KEY' not in environment
     assert 'CUSTOM_TOKEN' not in environment
-    assert environment['FORGEJO_TOKEN'] == 'synthetic-service'
-    assert result.grants == (('forgejo', 1),)
-    assert any(record.levelname == 'WARNING' and 'unclassified' in record.getMessage() for record in caplog.records)
-    assert 'synthetic-' not in caplog.text
-    for entry in ('old', 'unclassified'):
+    assert 'FORGEJO_TOKEN' not in environment
+    assert result.grants == ()
+    assert result.withheld_services == ('forgejo', 'unclassified')
+    assert 'synthetic-' not in caplog.text + repr(result) + repr(environment)
+    for entry in ('old', 'unclassified', 'forgejo'):
         (home / 'secrets/providers' / f'{entry}.json').unlink()
-    assert launch().grants == result.grants
+    assert launch().withheld_services == result.withheld_services
+
+
+@pytest.mark.parametrize('model_key', [False, True])
+def test_a_member_with_its_own_sign_in_gets_no_service_key_either(case, model_key):
+    _, agent, home, registry, _, _, spec, _ = case
+    resolver = SecretResolver(home, registry)
+    resolver.create_user_provider('old', {'KEY': 'synthetic-model'})
+    entries = [('grant.abc', 'KEY', 'CUSTOM_TOKEN'), ('forgejo', 'FORGEJO_TOKEN', 'FORGEJO_TOKEN')]
+    for entry, field, env in entries + [('old', 'KEY', 'DEEPSEEK_API_KEY')] * model_key:
+        registry.grant_secret(agent.actor, grant_id=entry, source=SecretSource.USER_PROVIDER, entry_id=entry,
+                              field_name=field, environment_names=(env,), revision=1)
+
+    result = compose_daemon_worker_launch(
+        registry=registry, mobe_home=home, spec=replace(spec, model_binding=None, model=None, headless=False),
+        channel=SimpleNamespace(actor=agent.actor, identity_environment=dict), environ={})
+
+    assert result.withheld_services == ('forgejo', 'grant.abc')
+    assert not {'CUSTOM_TOKEN', 'FORGEJO_TOKEN'} & set(result.environment.for_exec())
+    assert result.grants == (('old', 1),) * model_key
 
 
 @pytest.mark.parametrize(('entry', 'field', 'env'), [
@@ -133,13 +152,13 @@ def test_route_management_token_and_model_key_on_the_same_entry(case, entry):
         registry.grant_secret(agent.actor, grant_id=grant_id, source=SecretSource.AGENT_PRIVATE, entry_id=entry,
                               field_name=field, environment_names=(field,), revision=1)
     result = launch()
-    assert result.grants == (('routes', 1),)
-    assert result.environment.for_exec()[token] == 'synthetic-route'
-    assert key not in result.environment.for_exec()
-    assert requires_secret(app, agent, 'codex', logical=True)
+    assert result.grants == () and result.withheld_services == (entry,)
+    assert not {token, key} & set(result.environment.for_exec())
+    assert not requires_secret(app, agent, 'codex', logical=True)
+    assert requires_secret(app, agent, 'codex')
 
 
-def test_private_service_grant_reaches_logical_worker_and_requires_interactive_secret(case):
+def test_a_private_service_grant_stops_no_start(case):
     app, agent, _, registry, _, _, _, launch = case
     AgentSecretStore(registry.home_receipt(agent.actor).path).set(
         service='typesafe', field='KEY', value='synthetic-service', actor=agent.actor, via='daemon', at_ms=1,
@@ -147,9 +166,10 @@ def test_private_service_grant_reaches_logical_worker_and_requires_interactive_s
     registry.grant_secret(agent.actor, grant_id='service', source=SecretSource.AGENT_PRIVATE, entry_id='typesafe',
                           field_name='KEY', environment_names=('TYPESAFE_API_KEY',), revision=1)
     result = launch()
-    assert result.grants == (('service', 1),)
-    assert result.environment.for_exec()['TYPESAFE_API_KEY'] == 'synthetic-service'
-    assert requires_secret(app, agent, 'codex', logical=True)
+    assert result.grants == () and result.withheld_services == ('typesafe',)
+    assert 'TYPESAFE_API_KEY' not in result.environment.for_exec()
+    assert not requires_secret(app, agent, 'codex', logical=True)
+    assert not requires_secret(app, agent, 'codex')
 
 
 @pytest.mark.parametrize('section', [{'url': 'http://legacy.example:3128'}, 'invalid'])
