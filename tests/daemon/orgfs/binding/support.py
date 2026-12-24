@@ -45,6 +45,15 @@ class Native:
             spaces = json.loads(payload)["spaces"]
             self.announces.append(sorted(space["spaceId"] for space in spaces))
 
+    def validate_endpoints(self, _endpoints: object) -> None:
+        return None
+
+    def drain_queries(self) -> None:
+        return None
+
+    def resume_queries(self) -> None:
+        return None
+
     def session_health(self) -> Fields:
         return {"state": "open"}
 
