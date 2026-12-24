@@ -115,7 +115,10 @@ class _Site:
         name = f"mobe-{version}-py3-none-{self._tag}.whl"
         body = _pack(
             self._directory / name, "mobe", version,
-            "import mobedep\n\n\ndef main():\n    print('mobe', mobedep.VERSION)\n",
+            "import os\nimport sys\n\nimport mobedep\n\n\ndef main():\n"
+            "    if sys.argv[1:] == ['daemon', 'status', '--json']:\n"
+            "        sys.stdin.read()\n        print(os.environ.get('TEST_DAEMON_STATUS', ''))\n"
+            "    else:\n        print('mobe', mobedep.VERSION)\n",
             f"Requires-Dist: mobedep=={version}\n", "[console_scripts]\nmobe = mobe:main\n",
         )
         self.files[f"/wheel/stable/{name}"] = body
