@@ -359,7 +359,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 - Codex `skills/list` 的技能加载错误只产生提醒，不阻止 agent 启动；有错误的技能不会加载。
   查看启动结果的 `warnings` 或 daemon 日志的 `codex.skills.load_warning`，按脱敏后的错误原因修复。
   Squire 缺少 YAML frontmatter 时，没有自动修复命令。由用户手工补齐 frontmatter；自定义技能也须手工修复。
-- `mobe agent start codex|claude --name <name> --effort <level>` 在 `--` 前设置推理强度；支持交互、headless 与 resume。Codex 接受 `none|minimal|low|medium|high|xhigh|max|ultra`，Claude 接受 `low|medium|high|xhigh|max`；模型支持集由原生 harness 决定。不传时，DeepSeek/mobe 模型厂商显式注入 Codex `high`、Claude `max`；原生 OpenAI/Anthropic 不注入值。不与尾随原生 effort 参数混用。详见 `docs/reference/harness-model-providers.md`。
+- `mobe agent start codex|claude --name <name> --effort <level>` 在 `--` 前设置推理强度；新开与 resume 都支持。Codex 接受 `none|minimal|low|medium|high|xhigh|max|ultra`，Claude 接受 `low|medium|high|xhigh|max`；模型支持集由原生 harness 决定。不传时，DeepSeek/mobe 模型厂商显式注入 Codex `high`、Claude `max`；原生 OpenAI/Anthropic 不注入值。不与尾随原生 effort 参数混用。详见 `docs/reference/harness-model-providers.md`。
 - P2 DeepSeek 的启动环境缺少有效 agent key 时立即拒绝启动；补齐授权 grant 后显式重启，不靠重连修复，也不回退宿主 key。此处是启动授权检查，不新增运行中撤权保证。
 - `mobe agent attach <name> --json` / `mobe agent detach <name> --json`
   — 把一个不由 daemon 托管的外部 harness（如云端 Claude Code 会话）接成 agent：登记身份，
@@ -459,13 +459,13 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     `mobe agent provider default [--clear]` 查/清默认。
     ⛔ 不回溯已有 agent;`--preferred-harness` 与默认不同 ⇒ skipped;只有本机调用方（含 agent 会话）能改默认;
     不给非本机 owner 的 agent 种入。
-- `mobe agent start claude|codex|pi|jev --name ... [--headless] --cwd ... -- <harness args>`
-  Jev 使用打包的 headless worker。先 `mobe agent create --name NAME`，再运行
+- `mobe agent start claude|codex|pi|jev --name ... [--detach] --cwd ... -- <harness args>`
+  成员在后台终端里运行；真实终端里执行会直接进入画面，`--detach` 或 `--json` 不进入。
+  Jev 不是终端程序，使用打包的 worker 在 daemon 里运行，没有画面。先 `mobe agent create --name NAME`，再运行
   `mobe agent model status NAME --json` 读取 cell revision 和 binding revision（首次为 0）。
   使用 `mobe agent model configure NAME --harness jev --model typesafe/jev-latest --binding-revision B --cell-revision C --operation-id ID`
   保存选择。绑定时经本机 Magpie 做一次最小推理，网关拒绝时返回脱敏的 `gatewayStatus`。
   `mobe agent start jev --name NAME` 使用已保存模型和普通网关凭据。请求可覆盖同一实例下的模型。
-  (headless claude 必带 --dangerously-skip-permissions)
 - 测试 daemon 的网络隔离（`MOBE_NETWORK_ISOLATED=1`）规则只写在 `docs/guides/network-isolation.md`。
   操作员确认是否生效看 `mobe doctor --json` 的 `zenoh` 检查项。
   隔离 daemon 不能 `org invite`/`org join`；需要真实 membership 时改用 `tailcat_forwarding=True` 的本机 labrelay 拓扑。
@@ -479,17 +479,17 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   不带 `--json` 时输出给人看的摘要。手动 `mobe daemon upgrade` 安装到新版时会直接重启；没有装新东西（含 `--force`
   重装同一 wheel、拒绝降级）时不会擅自重启，按同一规则返回 `restartRequired`，提示 `mobe daemon restart`；待重启记录
   就是已装版本时提示 `mobe daemon upgrade apply`。连不上不等于确认已停止。
-- `mobe agent start --tier fast|strong|super --name ... --headless` —— 由 tier 选定 harness、模型厂商与模型
+- `mobe agent start --tier fast|strong|super --name ...` —— 由 tier 选定 harness、模型厂商与模型
   (daemon 解析并审计)。⛔ 不要再同时写 harness 名或厂商/模型参数:`agent start pi --tier super` 以前会
   **静默丢掉 --tier**,起一个没有模型的 pi(落到全局默认);现在直接 `INVALID_ARGUMENT`,什么都不创建。
   要指定模型就用显式写法:`mobe agent start pi` 加厂商与模型两个选项(见 `mobe agent start --help`)。
 - Pi 的 agent-home P2 启动前置：每次启动都必须在 `--` 后显式传
   `--approve`，且 `--cwd` 必须是 Git working tree 内的目录。未显式 `--cwd` 时，agent 自有的默认
   `workspace/` 会初始化为独立 Git 仓库；绝不自动修改用户指定的 cwd。完整示例：
-  `mobe agent start pi --name worker --headless --cwd /absolute/path/to/git-working-tree -- --approve`。
-- `mobe agent start claude|pi|codex --headless --resume <session-id> --name ... --cwd ...` —— 恢复一个既有会话。
+  `mobe agent start pi --name worker --cwd /absolute/path/to/git-working-tree -- --approve`。
+- `mobe agent start claude|pi|codex --resume <session-id> --name ... --cwd ...` —— 恢复一个既有会话。
   不加 `--resume` 时，若同一 harness/name 已有 desired-state 行，会接续其已学 sessionRef（708）；
-  Claude headless 例外（#2542）：接续时 Claude 回答没有这个会话，且该 Agent 配置目录的 `projects/` 能读、里面确实
+  Claude 例外（#2542）：接续时 Claude 回答没有这个会话，且该 Agent 配置目录的 `projects/` 能读、里面确实
   没有这个会话文件，才用新会话号新开；`agent list` 显示「没有找到之前的会话，已新开」（`restoreStatus: new-session`，
   后台再重启后不再显示）。旧编号记在 `agents/<name>/state/replaced-claude-sessions.jsonl`；把会话文件放回后可先
   `mobe agent stop <name>`，再 `--resume <旧编号>` 续上。
@@ -498,13 +498,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   要显式新会话请先 stop 掉旧规格再 start。id 取自 start/transfer 返回的 `sessionRef`,或 transcript 文件名
   (claude `~/.claude/projects/<编码cwd>/<id>.jsonl`)。要么续上那个会话,要么拒绝,⛔ 不会悄悄换新会话:
   找不到 transcript ⇒ `RESUME_SESSION_NOT_FOUND`(什么都不起);起了却没续上 ⇒ `STRICT_RESUME_FAILED`(worker 已停)。
-  交互与 headless 之间换模式:先 `mobe agent stop <name>`,再以新模式 `mobe agent start ... --resume <sid>`(同一 `--cwd`);没有就地切换,`--replace-interactive` 已删除,CLI 以 `INVALID_ARGUMENT` 拒绝。
+  `--replace-interactive` 已删除,CLI 以 `INVALID_ARGUMENT` 拒绝。
   `--cwd` 要与原会话一致(pi 只在当前 cwd 的会话目录里找)。
-  (headless codex 带 `-- -a on-request -s workspace-write`;mobe 客户端只批准 worker 自己的 mobe MCP 工具调用,其它 elicitation 与命令/文件审批一律拒;reviewer 在 worker 线程级为 user,任何提供方下一致。批准≠授权,授权仍在 daemon 侧)
-- interactive codex(`mobe agent start codex`,不带 `--headless`)的 harness 工具(`harness_reply/ack/read_body/send`)是 MCP 工具,
+- codex(`mobe agent start codex`)的 harness 工具(`harness_reply/ack/read_body/send`)是 MCP 工具,
   需要 `on-request` 审批才能被调用:启动与 `--resume` 都自动带 `-a on-request`,审批弹窗在 TUI 里由人批准;
   `-a never` 与 `--dangerously-bypass-approvals-and-sandbox` 会被 `INVALID_ARGUMENT` 拒绝(`never` 下 codex 拒绝所有 MCP 调用)。
-  `-a never` 只用于 headless。
 - daemon 重启时只恢复近期活跃的 agent:空闲超过全局阈值(默认 12h)的会被标成 `idle-suppressed`,
   不再自动拉起;有待处理消息/托管、有当前 PAC 请求、设为 `always`、或显式 start 时会被唤醒。
   `mobe agent restore --threshold <如 12h>` 改全局阈值;`mobe agent restore <name> active|always|never`
@@ -567,7 +565,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
      [受管会话指南](../mobe-agent/SKILL.md) 中的 inline 和 spill 说明。
   4. 回复规则:只有带 reply-to 的消息才是回复(`mobe message reply`、`harness_reply`)。对请求方再 `message send`
      一条新消息不是回复:原请求仍未闭合;`message send` 返回 `openRequestsFrom`
-     时 CLI 会在 stderr 提示。载体(pi、codex、claude、headless)不会在轮末替你回复(不承诺自动回复)
+     时 CLI 会在 stderr 提示。载体(pi、codex、claude)不会在轮末替你回复(不承诺自动回复)
      ;轮末未回复的请求会收到一条 system notice「N 条请求未回复」。
   5. 拒绝码(`ok: false`,退出 1):`SUMMARY_REQUIRED`;`MESSAGE_BODY_UNAVAILABLE`
      (不可读或不存在);`MESSAGE_REPLY_UNAVAILABLE`(reply 的原请求已闭合或不存在:用 message ack 结算你这侧的行,
@@ -581,8 +579,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
        `mobe message reply <messageId> --from <自身> [--mention <成员名或a.id>] [--no-mention] --summary "<≤512 字节>" "<正文>"`
        `mobe message send --from <自身> --conversation <g.…> --mention <成员名或a.id> [--reply-to <messageId>] --summary "<≤512 字节>" "<正文>"`（`--mention` 可重复；群发送不传 `--to`）。
      - 想不被 `@` 也定时跟进并回复一个群，不要指望默认唤醒——给自己加一个定时查看该群历史（`mobe message history --conversation <g.…>`）的 `routine`，作为运行时数据配置。
-  8. 载体审批(裁定 77):interactive codex 以 `on-request` 审批策略启动(有人在场,工具审批交给 TUI
-     用户);`-a never` 只用于 headless,该策略下 codex 拒绝全部 MCP 调用。agent 在 interactive
+  8. 载体审批(裁定 77):codex 以 `on-request` 审批策略启动(工具审批交给 TUI
+     用户);`-a never` 会被拒绝,该策略下 codex 拒绝全部 MCP 调用。agent 在
      codex 里调用 `harness_reply`/`harness_read_body` 时出现审批提示是正常流程,由 TUI 前的人批准。
 - **向本机用户发送文件或图片**　`mobe message send --from <URI> --to user:u.<sub> --summary "<≤512 字节>" --file <路径> "说明文字"`
   将收件地址换成上面查到的绑定 UID。图片用 `--image`，可重复。附件不能用于 `replyTo`。

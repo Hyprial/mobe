@@ -125,7 +125,6 @@ def test_start_claude_headless_remains_daemon_managed(
             "batch",
             "--cwd",
             str(tmp_path),
-            "--headless",
             "--json",
             "--",
             "--model",
@@ -134,5 +133,5 @@ def test_start_claude_headless_remains_daemon_managed(
     )
 
     assert result.exit_code == 0, result.output
-    assert calls == [("agent.start", {"name": "batch", "harness": "claude", "mode": "headless",
+    assert calls == [("agent.start", {"name": "batch", "harness": "claude",
                                      "args": ["--model", "haiku"], "cwd": str(tmp_path.resolve())})]

@@ -283,6 +283,12 @@ describe('Agent panel on fake ports', () => {
     expect((await readTrialEntry(ports, 'a.worker'))?.matches(agent.uri)).toBe(true);
   });
 
+  it('says when the earlier conversation was not resumed', async () => {
+    mount({ list: async () => [row('online', { newSession: true })], cellGet: async () => cellResult() });
+
+    await screen.findByText('运行中 · 本机 · 没有接上之前的对话，已新开');
+  });
+
   it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
     const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
     const onOpenMembers = vi.fn();
@@ -353,13 +359,13 @@ describe('Agent panel on fake ports', () => {
       agentId: 'a.worker', member: 'review', cleanupPending: false, operation: null,
       cell: { revision: 3, intentMatches: true },
       binding: { bindingRevision: 1, bindingRef: 'b', configuration: {
-        harness: 'codex' as const, model: 'test/m1', mode: 'interactive' as const, schemaVersion: 2 as const, intentDigest: 'd',
+        harness: 'codex' as const, model: 'test/m1', schemaVersion: 2 as const, intentDigest: 'd',
       } },
     }));
     mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', mode: 'interactive' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex' });
   });
 
   it.each([
@@ -438,7 +444,7 @@ describe('Agent panel on fake ports', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', mode: 'headless' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });

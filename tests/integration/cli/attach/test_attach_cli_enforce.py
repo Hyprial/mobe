@@ -45,7 +45,7 @@ def _stub_harnesses(root: Path) -> tuple[Path, Path]:
 
 
 def _start_refused(env: dict[str, str], harness: str) -> None:
-    done = _cli(env, "agent", "start", harness, "--name", "ext", "--headless", "--json")
+    done = _cli(env, "agent", "start", harness, "--name", "ext", "--json")
     assert done.returncode == 1, (done.stdout, done.stderr)
     payload = json.loads(done.stdout)
     assert payload["code"] == "INVALID_ARGUMENT", payload
