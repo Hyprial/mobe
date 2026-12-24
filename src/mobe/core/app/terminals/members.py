@@ -1,8 +1,5 @@
 """Compose the private terminal host with the daemon's durable member launch rows.
 
-Where terminal Agents are not supported (Windows, #2772), ``restore_member``
-does not ask the terminal host; the launch itself then refuses with its reason.
-
 A restore needs the terminal host, which is gone after a restart of the computer
 (#2853).  The first Agent of a restore round that gets no answer starts the host,
 once, and asks again until the host answers or the round's time is over; every
@@ -46,9 +43,7 @@ from uuid import uuid4
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
 from mobe.identity import AgentAlreadyRunning
-from mobe.kernel import (
-    DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri, terminal_agents_supported,
-)
+from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri
 
 from . import (
     HcGenerationIncompatibleError, HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors,
@@ -452,7 +447,7 @@ def _read_member(app, row, token, read, unknown):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex", "agy"} or not terminal_agents_supported():
+    if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
