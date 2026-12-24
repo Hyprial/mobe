@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Any
 
 from mobe.core.edge.api.interface import (
-    OPEN_METHOD, PAGE_VERSION, PageSessions, hold_window, open_window, page_params, page_reply, run_page_call,
+    PAGE_VERSION, PageSessions, hold_window, open_window, opens_window, page_params, page_reply, run_page_call,
 )
 from mobe.kernel import DaemonRequestError, LocalIpcPeer, LocalIpcStream, PageMethod
 
@@ -32,7 +32,7 @@ class PageBootstrapMixin:
     def _serve_page(self, connection: LocalIpcStream, request: dict[str, Any], peer: LocalIpcPeer) -> Any:
         """Serve a window until it ends and return ``None``, or return the reply of one call."""
 
-        if request.get("method") == OPEN_METHOD:
+        if opens_window(request):
             self._serve_page_window(connection, request, peer)
             return None
         replies: list[Any] = []

@@ -2,7 +2,7 @@
 
 from mobe.core.edge.api.ipc.subscription import METHOD as _STREAM_METHOD
 from .ipc.page import (
-    OPEN_METHOD, PAGE_VERSION, PageSessions, hold_window, open_window, page_params,
+    PAGE_VERSION, PageSessions, hold_window, open_window, opens_window, page_params,
     page_reply, page_request, run_page_call,
 )
 from .ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
@@ -41,7 +41,6 @@ __all__ = [
     "ModelConfigurationPort",
     "NetworkPort",
     "NotificationsPort",
-    "OPEN_METHOD",
     "OnboardingApplicationPort",
     "OrgPort",
     "PAGE_VERSION",
@@ -64,6 +63,7 @@ __all__ = [
     "hold_window",
     "ipc_request_metadata",
     "open_window",
+    "opens_window",
     "page_params",
     "page_reply",
     "page_request",

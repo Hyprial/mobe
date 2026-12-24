@@ -29,12 +29,16 @@ class _Stream(Protocol):
     def recv(self, size: int) -> bytes: ...
 
 
+def opens_window(request: Mapping[str, Any]) -> bool:
+    return request.get("method") == OPEN_METHOD
+
+
 def page_request(request: dict[str, Any] | None) -> dict[str, Any] | None:
     """The decoded request when it belongs to the page entry, else ``None``."""
 
     if request is None:
         return None
-    return request if request.get("method") == OPEN_METHOD or "page" in request else None
+    return request if opens_window(request) or "page" in request else None
 
 
 def page_params(
@@ -116,4 +120,4 @@ def hold_window(
         sessions.end(session)
 
 
-__all__ = ["OPEN_METHOD", "PAGE_VERSION", "hold_window", "open_window", "page_failure", "page_params", "page_reply", "page_request"]
+__all__ = ["PAGE_VERSION", "hold_window", "open_window", "opens_window", "page_failure", "page_params", "page_reply", "page_request"]

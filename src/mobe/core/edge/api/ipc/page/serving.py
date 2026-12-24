@@ -14,7 +14,7 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, DirectSendKey, PageMethod
 
 from .call import run_page_call
-from .serve import OPEN_METHOD, PAGE_VERSION, hold_window, open_window, page_failure, page_params, page_reply
+from .serve import PAGE_VERSION, hold_window, open_window, opens_window, page_failure, page_params, page_reply
 from .sessions import PageSessions
 
 RESTORE_STALL_SECONDS = 120.0
@@ -46,7 +46,7 @@ class PageServingMixin:
     def _serve_page(self, connection, line: bytes, request: dict[str, Any], state, send: Callable[[Any], bool]) -> None:
         sessions = self._page_table()
         peer = state.subscription_peer if state is not None else None
-        if request.get("method") == OPEN_METHOD:
+        if opens_window(request):
             session, reply = open_window(request, sessions, peer, phase="serving", owner=self.owner or None)
             if session is None:
                 send(reply)
