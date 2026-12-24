@@ -313,4 +313,5 @@ def test_sender_without_a_receipt_reports_its_own_timeout_code():
     transport = ZenohUserDeliveryTransport(session, keys=KeySpace(), receipt_timeout=0.1)
     result = transport.deliver(REQUEST)
     assert (result.accepted, result.code) == (False, ipc_errors.USER_DELIVERY_TIMEOUT)
+    assert result.definitely_not_sent is False
     session.put.assert_called_once()

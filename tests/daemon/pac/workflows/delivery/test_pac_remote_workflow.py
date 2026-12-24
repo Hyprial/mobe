@@ -677,6 +677,49 @@ def test_a_cut_request_without_an_answer_is_unavailable_within_its_time(wires, m
     assert left.pending == {}
 
 
+def test_the_time_of_a_cut_request_counts_against_its_answer(wires, monkeypatch):
+    from mobe.core.domain.messaging.dispatch.remote import wire
+
+    mesh, left, _right = wires
+    clock, waits = [100.0], []
+
+    class Recorded(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(0)
+
+    def put(_key, _payload):
+        clock[0] += 3.0
+        raise TimeoutError("transport session was replaced")
+
+    monkeypatch.setattr(mesh, "put", put)
+    monkeypatch.setattr(wire, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(wire, "threading", SimpleNamespace(Event=Recorded))
+    with pytest.raises(PacError) as caught:
+        left.call("agent:test:right:daemon", "probe", {}, timeout=4.0)
+    assert caught.value.code == "WORKFLOW_REMOTE_UNAVAILABLE"
+    assert waits == [1.0]
+
+
+def test_an_answer_that_came_before_the_time_was_gone_is_returned(wires, monkeypatch):
+    from mobe.core.domain.messaging.dispatch.remote import wire
+
+    mesh, left, _right = wires
+    clock, original = [100.0], mesh.put
+
+    def put(key, payload):
+        original(key, payload)
+        if "/request" in key:
+            [(answered, _box)] = left.pending.values()
+            assert answered.wait(10)
+            clock[0] += 60.0
+            raise TimeoutError("transport session was replaced")
+
+    monkeypatch.setattr(mesh, "put", put)
+    monkeypatch.setattr(wire, "monotonic", lambda: clock[0])
+    assert left.call("agent:test:right:daemon", "probe", {}, timeout=4.0) == {"ok": True}
+
+
 def test_a_cut_answer_is_logged_and_frees_its_place(wires, monkeypatch, caplog):
     mesh, left, right = wires
     cut = _cut_put(mesh, monkeypatch, "/reply/", arrives=False)
