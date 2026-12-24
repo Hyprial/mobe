@@ -11,7 +11,8 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 生效中 | dev PR、议题自动化、看板汇总契约 | [交付声明与豁免](../../CONTRIBUTING.md#设计先行)；#1320 合入后创建的 PR 才强制新规则，旧 PR 违规只警告并保留原校验；同步端独立接入 |
-| <a id="d-intg"></a>分层改动走 `intg/<line>`：层在本地门通过后直接合入，只在里程碑、依赖或发版切点开节点 PR 进 dev | 2026-12-09 | [intg-workflow 来源](../../.agents/skills/intg-workflow/SKILL.md#provenance)（负责人） | 生效中 | AGENTS.md「提交与 PR」、intg-workflow | 公开 CI 只对 base 为 dev/main 的 PR 触发 |
+| <a id="d-intg"></a>分层改动走 `intg/<line>`：层在本地门通过后直接合入，在有一段可用的成果或别的线依赖时开节点 PR 进 dev | 2026-12-09 | [intg-workflow 来源](../../.agents/skills/intg-workflow/SKILL.md#provenance)（负责人） | 生效中 | AGENTS.md「提交与 PR」、intg-workflow | 公开 CI 只对 base 为 dev/main 的 PR 触发 |
+| <a id="d-merge-when-done"></a>做完、评审通过、检查全绿就合 `dev`；研发不按版本排期，也不为发版停止合入或冻结 `dev`；版本由产品负责人从 `dev` 历史切分 | 2026-12-24 | 负责人 2026-12-24 原话：「我们完成后直接合进 dev，产品决定怎么切分版本不就可以了吗？」；同日：「这个应该写入 contributing」 | 生效中 | CONTRIBUTING.md「做完就合 dev，版本由产品切分」、AGENTS.md「提交与 PR」 | 没做完的部分放在默认关闭的开关后面；签名、凭据和发布的批准不变 |
 | <a id="d-dev-first"></a>完成的改动先进 dev，发布从 dev 历史选已测提交 | 2026-11-08 | [dev-first 规则](../guides/dev-source-branch-rule.md)（Allen） | 生效中 | .github/git-flow.json、CONTRIBUTING.md「分支模型」 | 取代 2026-10-31 的发布优先规则 |
 | <a id="d-submitted-by"></a>PR 正文首行写 `Submitted-by: agent:<URI>` | 2026-10-09 | scripts/ci/pr-identity.json（hq） | 生效中 | contributing-rules、CONTRIBUTING.md「PR 正文怎么写」 | 截止时间前创建的 PR 只警告 |
 | <a id="d-ready-merge"></a>进 dev 的 PR 在 gate 对最新 head 为 success 后，经 ready 评论由合并值守合入；节点 PR 同样处理；独立 verifier 账号协议删除 | 2026-12-20 | 协调者裁定（#1514） | 生效中 | CONTRIBUTING.md「提交与 Pull Request」、intg-workflow、mobe-workflow | 所有 gh 操作用同一账号；删除 mobe-e2e 的 verifier-protocol.md |
