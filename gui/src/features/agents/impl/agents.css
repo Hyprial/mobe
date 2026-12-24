@@ -792,7 +792,7 @@
 
 .agent-dialog-layer {
   position: fixed;
-  inset: 0;
+  inset: 0 0 var(--ui-notice-dock);
   z-index: var(--ui-z-overlay);
   display: grid;
   place-items: center;

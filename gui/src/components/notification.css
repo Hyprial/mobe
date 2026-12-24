@@ -3,15 +3,40 @@
  * rules and, later, the local notification history (`.notif-*`) are deleted: the bell shows daemon
  * notifications once P5 supplies them (F-interfaces.md §7.2), and until then no bell is drawn. The toast host
  * follows the shell's 820px phone breakpoint.
- * - On a phone the toast host keeps the base offset from the bottom edge. The 64px it was lifted by there made
+ * - A toast that leaves on its own floats over the corner (`.toast-float`). One that stays until it is closed is
+ *   docked: it takes a row of the shell's grid instead of covering the page, and scrolls when several do not fit
+ *   (#2881).
+ * - On a phone the floating group keeps the base offset from the bottom edge. The 64px it was lifted by there made
  *   room for the previous shell's fixed tab bar; this shell has none, so the lift only left an empty band.
  */
 
 .toast-host {
+  position: relative;
+  z-index: var(--ui-z-toast);
+  min-width: 0;
+}
+
+.toast-dock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  box-sizing: border-box;
+  width: min(100%, var(--ui-measure-content) + var(--ui-space-8));
+  max-height: 40dvh;
+  margin: 0 auto;
+  padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-4);
+  overflow: auto;
+}
+
+.toast-dock > .toast {
+  flex: none;
+  box-shadow: none;
+}
+
+.toast-float {
   position: fixed;
   right: var(--ui-space-4);
-  bottom: var(--ui-space-4);
-  z-index: var(--ui-z-toast);
+  bottom: calc(var(--ui-space-4) + var(--ui-notice-dock));
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -106,7 +131,7 @@
 }
 
 @media (max-width: 820px) {
-  .toast-host {
+  .toast-float {
     left: var(--ui-space-4);
     right: var(--ui-space-4);
     width: auto;

@@ -838,13 +838,13 @@ textarea.ui-native-control {
 /* Dialog */
 .ui-dialog-layer {
   position: fixed;
-  inset: 0;
+  inset: 0 0 var(--ui-notice-dock);
   z-index: var(--ui-z-dialog);
 }
 
 .ui-dialog-backdrop {
   position: fixed;
-  inset: 0;
+  inset: 0 0 var(--ui-notice-dock);
   z-index: var(--ui-z-dialog);
   display: grid;
   place-items: center;
@@ -854,8 +854,8 @@ textarea.ui-native-control {
 
 .ui-dialog {
   width: min(100%, var(--ui-width-dialog));
-  max-height: calc(100vh - var(--ui-space-8));
-  max-height: calc(100dvh - var(--ui-space-8));
+  max-height: calc(100vh - var(--ui-space-8) - var(--ui-notice-dock));
+  max-height: calc(100dvh - var(--ui-space-8) - var(--ui-notice-dock));
   overflow: auto;
   padding: var(--ui-space-6);
   border: 0;
