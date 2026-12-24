@@ -62,6 +62,7 @@ def test_a_saved_connection_is_dropped_and_the_agent_stays(tmp_path, wrapped):
     assert state.model_bindings == state.model_binding_operations == ()
     row, = state.harnesses
     assert (row.name, row.model, row.model_provider, row.model_binding) == ("worker", None, None, None)
+    assert DesiredStateStore(path).load() == state
     first = store.model_binding_store.prepare("a.fixture", "member", "again", 0, _record())
     assert first.phase == "prepared"
 

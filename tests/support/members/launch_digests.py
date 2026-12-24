@@ -6,7 +6,9 @@ answers ``live_terminal_digest`` from the ``launch_digests`` of the app.
 
 A restart of a terminal member waits until its turns are known to be over.
 A rig without a terminal connector has nobody to say so, so the fixture
-answers that no turn is open.
+answers that no turn is open.  That a restart does wait for an open turn is
+checked with the real connector, which this fixture leaves alone, by
+``tests/daemon/cells/reconcile/startup/test_interactive_turn_drain.py``.
 """
 
 from __future__ import annotations

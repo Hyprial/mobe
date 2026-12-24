@@ -22,13 +22,14 @@ from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     OrgAgentExclusionStore,
 )
 from mobe.core.engine.teleport import TeleportError
+from mobe.core.engine.teleport.errors import TELEPORT_REBUILDING_MESSAGE
 from mobe.core.engine.teleport.source import SourceAgent, TeleportRunError
 from mobe.core.engine.teleport.wiring import source as wiring
 from mobe.core.engine.teleport.wiring.source_export import export_agent_stream
 from mobe.core.engine.transfer.archive.bundle import export_bundle
 from mobe.core.engine.transfer.landing.registry import land_bundle_into_registry
 from mobe.identity import AgentHomeError, AgentRegistry
-from mobe.kernel import HarnessLaunchSpec, canonical_user_uri
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, canonical_user_uri, ipc_errors
 
 from ..stream.samples import unpack_stream
 
@@ -183,22 +184,17 @@ def source_agent(home: Path) -> SourceAgent:
     )
 
 
-def test_quiesce_and_restart_run_lifecycle_operations_on_the_synced_spec(
+def test_quiesce_refuses_a_terminal_agent_before_anything_stops(
     tmp_path: Path,
 ) -> None:
     app = app_for(tmp_path, home=tmp_path)
-    app._lifecycle_spec = lambda spec: ("lifecycle", spec.harness, spec.name, spec.session_ref)
-    app._run_lifecycle_operation = lambda operation, **kwargs: app.calls.append(operation)
     host = wiring.AppSourceHost(app)
     agent = source_agent(tmp_path)
-    assert host.quiesce(agent) is True
-    assert app._harnesses.reconciled == 1
-    host.restart(agent)
-    stop, start = app.calls
-    assert stop.kind is LifecycleKind.DEACTIVATE
-    assert stop.target == ("lifecycle", "claude", NAME, "sess-1")
-    assert start.kind is LifecycleKind.CREATE
-    assert start.target == ("lifecycle", "claude", NAME, "sess-1")
+    with pytest.raises(DaemonRequestError) as refused:
+        host.quiesce(agent)
+    assert (refused.value.code, str(refused.value)) == (
+        ipc_errors.INVALID_ARGUMENT, TELEPORT_REBUILDING_MESSAGE)
+    assert app.calls == [] and app._harnesses.reconciled == 0
     with pytest.raises(RuntimeError):
         host.restart(agent)
 
