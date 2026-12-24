@@ -11,8 +11,6 @@ import json
 import os
 import shutil
 import subprocess
-import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,8 +34,6 @@ from mobe.core.edge.adapters.harness.pi.loader import (
 )
 from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION, PiRpcClient
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.core.edge.adapters.provider.provider_auth import HelperOutcome, ProviderAuthCoordinator
-from mobe.identity import RuntimeCapabilityStore
 from mobe.core.engine.transfer.archive.session_files import (
     locate_session_file,
     session_target_path,
@@ -825,98 +821,6 @@ def test_t13_transfer_locator_consumes_p22_session_root(tmp_path: Path) -> None:
         assert target == session_file
     finally:
         registry.close()
-
-
-class _RouteRunner:
-    def __init__(self, environment: dict[str, str]) -> None:
-        self.environment = environment
-        self.calls: list[str] = []
-
-    def __call__(self, provider: str, _on_device_code, *, stop=None):
-        self.calls.append(provider)
-        return HelperOutcome.FAILED
-
-
-def test_t14_provider_auth_routes_two_agents_to_their_own_native_roots(
-    tmp_path: Path,
-) -> None:
-    registry_a, *_rest_a, context_a, _channel_a, _launch_a = _real_p22_context(
-        tmp_path / "a"
-    )
-    registry_b, *_rest_b, context_b, _channel_b, _launch_b = _real_p22_context(
-        tmp_path / "b"
-    )
-    store = RuntimeCapabilityStore(tmp_path / "runtime-capabilities.json")
-    legacy = _RouteRunner({})
-    routes: dict[str, _RouteRunner] = {}
-    log_events: list[str] = []
-
-    def factory(context):
-        environment = context.environment()
-        runner = _RouteRunner(environment)
-        routes[context.entity_token] = runner
-        return runner
-
-    valid_tokens = {context_a.entity_token, context_b.entity_token}
-    coordinator = ProviderAuthCoordinator(
-        capability_store=store,
-        owner_key="owner-key",
-        notifier=lambda _text, *, idempotency_key: idempotency_key,
-        helper_runner=legacy,
-        auth_path=tmp_path / "legacy-auth.json",
-        host="test-host",
-        stop=threading.Event(),
-        runtime_helper_factory=factory,
-        runtime_context_validator=lambda context: context.entity_token
-        in valid_tokens,
-        logger=lambda event, **_fields: log_events.append(event),
-    )
-    failure = (
-        "OAuth refresh failed for openai-codex: OpenAI Codex token refresh "
-        "unauthorized (status 400): The provided authorization grant is invalid"
-    )
-    try:
-        for worker, context in (("worker-a", context_a), ("worker-b", context_b)):
-            coordinator.handle_turn_failure(
-                failure,
-                harness="pi",
-                provider="openai-codex",
-                model="gpt-5.1-codex",
-                worker=worker,
-                runtime_context=context,
-            )
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and any(
-            not routes.get(context.entity_token)
-            or not routes[context.entity_token].calls
-            for context in (context_a, context_b)
-        ):
-            time.sleep(0.01)
-        assert legacy.calls == []
-        assert routes[context_a.entity_token].calls == ["openai-codex"]
-        assert routes[context_b.entity_token].calls == ["openai-codex"]
-        assert routes[context_a.entity_token].environment[
-            "PI_CODING_AGENT_DIR"
-        ] == str(context_a.roots.native_root)
-        assert routes[context_b.entity_token].environment[
-            "PI_CODING_AGENT_DIR"
-        ] == str(context_b.roots.native_root)
-        assert store.list("owner-key") == ()
-
-        stale = replace(context_a, entity_token="stale-incarnation")
-        coordinator.handle_turn_failure(
-            failure,
-            harness="pi",
-            provider="openai-codex",
-            model="gpt-5.1-codex",
-            worker="stale",
-            runtime_context=stale,
-        )
-        assert "stale-incarnation" not in routes
-        assert "provider.auth.runtime-context.rejected" in log_events
-    finally:
-        registry_a.close()
-        registry_b.close()
 
 
 def test_shipped_controlled_loader_is_package_data() -> None:

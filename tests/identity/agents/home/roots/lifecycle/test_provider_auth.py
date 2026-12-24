@@ -1,14 +1,11 @@
 """agent_home_dirs: provider auth scenarios."""
 
 from __future__ import annotations
-import contextlib
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-import mobe.identity as provider_auth_module
-import mobe.identity as provider_auth_actor_module
 from mobe.core.domain.cells.kinds.agent.actor._core import AgentActor
 from mobe.core.domain.cells.kinds.agent.actor.ports import (
     AcquireAgentRuntimeLaunchCommand,
@@ -16,19 +13,15 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import (
     AgentMutationCompleted,
     CleanupRevokedAgentHomeCommand,
     CreateAgentCommand,
-    DestroyAgentCommand,
     ReleaseAgentRuntimeLaunchCommand,
 )
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
 from mobe.core.app.application import DaemonApplication
-from mobe.core.app.application.startup import _ContextBoundProviderAuthRunner
 from mobe.core.app.composition import (
     AgentSessionDomains,
     CorrelatedDomainEvents,
-    DomainCommandError,
 )
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.core.edge.adapters.provider.provider_auth import HelperOutcome
 
 from .support import (
     _AgentEvents,
@@ -145,150 +138,6 @@ def test_delayed_acquire_settles_before_body_failure_and_releases() -> None:
         AcquireAgentRuntimeLaunchCommand,
         ReleaseAgentRuntimeLaunchCommand,
     ]
-
-
-def test_stale_context_bound_provider_auth_runner_never_calls_helper(
-    tmp_path: Path,
-) -> None:
-    _registry_value, actor, events, context = _configured_launch_actor(tmp_path)
-
-    class Domains:
-        agent = actor
-
-        @staticmethod
-        def call_agent_settled(command, expected):
-            assert actor.submit(command) is PortAdmission.ACCEPTED
-            return events.wait_domain(command.correlation_id, expected)
-
-    application = object.__new__(DaemonApplication)
-    application._agent_session_domains = Domains()
-    application._log = lambda *_args, **_kwargs: None
-    helper_calls = []
-
-    def helper(*_args, **_kwargs):
-        helper_calls.append(True)
-        return HelperOutcome.OK
-
-    runner = _ContextBoundProviderAuthRunner(
-        context, helper, application._agent_runtime_launch_custody
-    )
-    try:
-        assert actor.submit(DestroyAgentCommand(
-            "destroy-before-auth-helper", "worker"
-        )) is PortAdmission.ACCEPTED
-        events.wait("destroy-before-auth-helper", AgentMutationCompleted)
-
-        with pytest.raises(DomainCommandError) as caught:
-            runner("anthropic", lambda _announcement: None)
-        assert caught.value.code == "AGENT_RUNTIME_CONTEXT_STALE"
-        assert helper_calls == []
-        assert not context.roots.native_root.exists()
-    finally:
-        assert actor.drain(3.0).complete
-
-
-def test_provider_auth_factory_wraps_only_agent_context_runner(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured = {}
-
-    class Runner:
-        def __init__(self, **options):
-            self.options = options
-
-    class Coordinator:
-        def __init__(self, **options):
-            captured.update(options)
-
-    application = object.__new__(DaemonApplication)
-    application.owner = "owner"
-    application.mobe_home = tmp_path / "home"
-    application.state_dir = tmp_path / "state"
-    application.stop_event = threading.Event()
-    application._log = lambda *_args, **_kwargs: None
-    application._agent_runtime_launch_custody = lambda _context: contextlib.nullcontext()
-    actor_host = object()
-    application._agent_session_domains = SimpleNamespace(
-        actor_hosts=SimpleNamespace(host_for=lambda _name: actor_host)
-    )
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi-agent"))
-    monkeypatch.setattr(provider_auth_module, "DeviceLoginRunner", Runner)
-    monkeypatch.setattr(provider_auth_actor_module, "ProviderAuthAuthority", Coordinator)
-
-    coordinator = application._build_provider_auth_coordinator()
-    assert isinstance(coordinator, Coordinator)
-    assert captured["actor_host"] is actor_host
-    assert isinstance(captured["helper_runner"], Runner)
-    assert not isinstance(
-        captured["helper_runner"], _ContextBoundProviderAuthRunner
-    )
-
-    context = SimpleNamespace(environment=lambda: {"PI_CODING_AGENT_DIR": "/agent"})
-    runtime = captured["runtime_helper_factory"](context)
-    assert isinstance(runtime, _ContextBoundProviderAuthRunner)
-
-
-def test_context_bound_provider_auth_runner_holds_home_until_helper_finishes(
-    tmp_path: Path,
-) -> None:
-    registry, actor, events, context = _configured_launch_actor(tmp_path)
-
-    class Domains:
-        agent = actor
-
-        @staticmethod
-        def call_agent_settled(command, expected):
-            assert actor.submit(command) is PortAdmission.ACCEPTED
-            return events.wait_domain(command.correlation_id, expected)
-
-    application = object.__new__(DaemonApplication)
-    application._agent_session_domains = Domains()
-    application._log = lambda *_args, **_kwargs: None
-    helper_entered = threading.Event()
-    helper_release = threading.Event()
-    outcomes = []
-
-    def helper(*_args, **_kwargs):
-        helper_entered.set()
-        assert helper_release.wait(2.0)
-        return HelperOutcome.OK
-
-    runner = _ContextBoundProviderAuthRunner(
-        context, helper, application._agent_runtime_launch_custody
-    )
-    caller = threading.Thread(
-        target=lambda: outcomes.append(
-            runner("anthropic", lambda _announcement: None)
-        )
-    )
-    caller.start()
-    try:
-        assert helper_entered.wait(1.0)
-        assert actor.submit(DestroyAgentCommand(
-            "destroy-during-auth-helper", "worker"
-        )) is PortAdmission.ACCEPTED
-        rejected = events.wait(
-            "destroy-during-auth-helper", PortCommandRejected
-        )
-        assert rejected.code == "AGENT_LAUNCH_IN_PROGRESS"
-        assert registry.require("worker").entity_token == context.entity_token
-        assert context.roots.native_root.is_dir()
-
-        helper_release.set()
-        caller.join(2.0)
-        assert not caller.is_alive()
-        assert outcomes == [HelperOutcome.OK]
-
-        assert actor.submit(DestroyAgentCommand(
-            "destroy-after-auth-helper", "worker"
-        )) is PortAdmission.ACCEPTED
-        events.wait("destroy-after-auth-helper", AgentMutationCompleted)
-        assert registry.get("worker") is None
-    finally:
-        helper_release.set()
-        caller.join(2.0)
-        assert actor.drain(3.0).complete
 
 
 def test_agent_session_domains_close_preserves_lease_release_then_retries(

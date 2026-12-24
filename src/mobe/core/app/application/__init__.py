@@ -744,7 +744,6 @@ class DaemonApplication(
         self._restore_done = threading.Event()
         self._restore_done.set()
         self._cell_reconcile_barrier = CellReconcileStartBarrier()
-        self._provider_auth: Any = None
         self._restore_thread: threading.Thread | None = None
         self._restore_error: BaseException | None = None
         self._member_terminal_bindings = {}

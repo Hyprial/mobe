@@ -300,11 +300,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "the org-context mesh announcement failed; startup continues and the "
         "next announce retries"
     ),
-    "provider.auth.init.failed": (
-        "provider-auth alerting could not be wired (e.g. unreadable users.json); "
-        "startup continues without auth-failure alerts, and the first real "
-        "auth failure still surfaces in worker logs"
-    ),
     "zenoh.discovery.failed": (
         "peer discovery is additive by design; failure falls back to the "
         "configured endpoints and startup continues"

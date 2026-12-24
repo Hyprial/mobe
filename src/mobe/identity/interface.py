@@ -60,8 +60,6 @@ if TYPE_CHECKING:
         OrgRegistryError, OrgRegistryInvalidRequest, OrgRegistryNotLoggedIn, OrgRegistryPrincipalMismatch, OrgRegistryRateLimited, OrgRegistryRecord, OrgRegistryType,
         OrgRegistryUnauthorized, OrgRegistryUnavailable, OrgRegistryWireContract, OrgRequestMailboxPort, bind_default_claim, bind_group_claim, is_canonical_uuid4,
     )
-    from mobe.core.edge.adapters.provider.provider_auth.actor._authority import ProviderAuthAuthority
-    from mobe.core.edge.adapters.provider.provider_auth.helper import DeviceLoginRunner
 _FACADE_EXPORTS = {
     'ProviderKeys': ('mobe.core.edge.adapters.provider.provider_keys', 'ProviderKeys'),
     'UserKey': ('mobe.core.domain.cells.kinds.user.user_key', 'UserKey'),
@@ -134,7 +132,6 @@ _FACADE_EXPORTS = {
     'DIRECTORY_DIR': ('mobe.core.domain.cells.kinds.org.org_directory', 'DIRECTORY_DIR'),
     'PEOPLE_DIR': ('mobe.core.domain.cells.kinds.org.org_directory', 'PEOPLE_DIR'),
     'DestroyAgentCommand': ('mobe.core.domain.cells.kinds.agent.actor.ports', 'DestroyAgentCommand'),
-    'DeviceLoginRunner': ('mobe.core.edge.adapters.provider.provider_auth.helper', 'DeviceLoginRunner'),
     'DeviceRecord': ('mobe.core.domain.cells.kinds.user.device', 'DeviceRecord'),
     'MachineBinding': ('mobe.core.domain.cells.kinds.user.device', 'MachineBinding'),
     'consume_rotation_event': ('mobe.core.domain.cells.kinds.user.device', 'consume_rotation_event'),
@@ -265,7 +262,6 @@ _FACADE_EXPORTS = {
     'PAC_PRINCIPAL_UNVERIFIED': ('mobe.error.pac', 'PAC_PRINCIPAL_UNVERIFIED'),
     'PacError': ('mobe.error.pac', 'PacError'),
     'Principal': ('mobe.core.domain.cells.kinds.agent.runtime.enforcement', 'Principal'),
-    'ProviderAuthAuthority': ('mobe.core.edge.adapters.provider.provider_auth.actor._authority', 'ProviderAuthAuthority'),
     'RESOURCE_DIRECTORY_ALL': ('mobe.core.domain.cells.kinds.org.org_directory', 'RESOURCE_DIRECTORY_ALL'),
     'RESOURCE_ORG_MEMBERS': ('mobe.core.domain.cells.kinds.org.org_directory', 'RESOURCE_ORG_MEMBERS'),
     'RESOURCE_ORG_SELF': ('mobe.core.domain.cells.kinds.org.org_directory', 'RESOURCE_ORG_SELF'),
@@ -523,7 +519,6 @@ __all__ = [
     'DefaultClaudeCredentialCommand',
     'DefaultClaudeCredentialCompleted',
     'DestroyAgentCommand',
-    'DeviceLoginRunner',
     'DeviceRecord',
     'DirectoryDevice',
     'DirectoryStore',
@@ -598,7 +593,6 @@ __all__ = [
     'PacError',
     'Principal',
     'ProtectedDocIdTooLongError',
-    'ProviderAuthAuthority',
     'RESOURCE_DIRECTORY_ALL',
     'RESOURCE_ORG_MEMBERS',
     'RESOURCE_ORG_SELF',

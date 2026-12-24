@@ -1,49 +1,28 @@
-"""Provider-auth observer fires through the real pump's FAILED result path.
+"""Turn-failure observer on the real pump's FAILED result path.
 
-Review round 2 B1: the observer was only wired on the pump's exception / 断连
-branch, but pi ``stopReason=error`` and claude-sdk ``isError`` are normal
-FAILED results that never raise -- so in the exact incident the spec exists to
-handle, the feature never triggered.  These tests run the REAL
-``StreamingTurnProcess`` (via ``PiRpcProcess`` for the pi case) with a real
-``ProviderAuthCoordinator`` as the observer, and assert the full effect:
-marking + exactly one helper round / one notice.
-
-The mutation that moves the hook back to the exception-only branch makes
-``test_pi_stop_reason_error_triggers_observer`` and
-``test_claude_is_error_triggers_observer`` both red.
+A ``stopReason=error`` or ``isError`` result is a normal FAILED result that
+never raises.  These tests run the real ``StreamingTurnProcess`` and check what
+the observer receives, and that it never decides the turn's latency.
 """
 
 from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
-import sys
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from mobe.core.engine import AdmissionResult
-from mobe.core.app.application import DaemonApplication
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.edge.adapters.harness import agent_sdk as agent_sdk_module
-from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
-from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
 from mobe.core.runtime.harness.worker_channel import WorkerChannel
-from mobe.core.edge.adapters.provider.provider_auth.actor._authority import ProviderAuthAuthority
-from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome
-from tests.identity.providers.authentication.episodes.support import _await_event
-from mobe.identity import RuntimeCapabilityStore
 
-from tests.daemon.harnesses.pi.rpc.process.support import FAKE_PI, delivery
-from tests.identity.providers.authentication.test_provider_auth_coordinator import ANNOUNCEMENT, FakeRunner, _capabilities, make_coordinator, wait_until
-from tests.support.actor_hosts import new_actor_host
+from tests.daemon.harnesses.pi.rpc.process.support import delivery
 
 CLAUDE_AUTH_ERROR = "Failed to authenticate. API Error: 403 Request not allowed"
 
@@ -60,17 +39,6 @@ def _worker_channel(tmp_path: Path, name: str, runtime_context: object) -> Worke
     )
 
 
-def _pi_launch() -> HarnessLaunchSpec:
-    return HarnessLaunchSpec(
-        harness="pi",
-        name="pi-worker",
-        headless=True,
-        session_ref="stable-session",
-        model_provider="kimi-coding",
-        model="k3",
-    )
-
-
 def _drain_until(process: StreamingTurnProcess) -> list[Any]:
     deadline = time.monotonic() + 5.0
     results: list[Any] = []
@@ -80,48 +48,6 @@ def _drain_until(process: StreamingTurnProcess) -> list[Any]:
             return results
         time.sleep(0.01)
     raise AssertionError("pump produced no result")
-
-
-def test_pi_stop_reason_error_triggers_observer(tmp_path: Path) -> None:
-    """kimi 事故原文 as stopReason=error ⇒ observer called, marked, one flow."""
-
-    runner = FakeRunner([(ANNOUNCEMENT, None)])  # stays inflight until release
-    coordinator, store, notifier = make_coordinator(tmp_path, runner)
-    launch = _pi_launch()
-    process = PiRpcProcess(
-        launch,
-        client_factory=lambda: PiRpcClient(
-            launch,
-            "stable-session",
-            command=(sys.executable, str(FAKE_PI)),
-            env={"FAKE_PI_MODE": "provider-auth-error"},
-            startup_timeout_seconds=10.0,
-        ),
-        on_turn_failure_for_spec=coordinator.handle_turn_failure,
-        reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
-    try:
-        assert process.enqueue(delivery("delivery-1", "do the work"))
-        wait_until(lambda: len(runner.calls) == 1, what="one helper round")
-        marks = _capabilities(store, "kimi-coding")
-        assert marks, "no kimi-coding marks written"
-        assert all(m.status == "unavailable" for m in marks)
-        assert all(m.reason == "provider-auth-invalid" for m in marks)
-
-        runner.release()  # code issued, then login completes
-        wait_until(
-            lambda: len(notifier.texts()) == 2,
-            what="device-code alert + recovery notice",
-        )
-        text = notifier.texts()[0]
-        assert "kimi-coding" in text
-        assert "ABCD-EFGH" in text
-        assert "https://auth.example.com/device" in text
-        assert "pi-worker" in text
-        assert len(runner.calls) == 1  # dedup: no second flow
-        assert "已恢复" in notifier.texts()[1]
-    finally:
-        process.stop()
 
 
 class _ClaudeAuthErrorClient:
@@ -146,49 +72,6 @@ class _ClaudeAuthErrorClient:
             # no provider_error attribute at all
 
         yield _Outcome()
-
-
-def test_claude_is_error_triggers_observer(tmp_path: Path) -> None:
-    """claude-sdk isError ⇒ observer called, B path alerts, no login flow."""
-
-    runner = FakeRunner([])
-    coordinator, store, notifier = make_coordinator(tmp_path, runner)
-
-    def adapt(failure: str) -> None:
-        coordinator.handle_turn_failure(
-            harness="claude",
-            provider=None,
-            model="sonnet",
-            worker="claude-worker-1",
-            failure=failure,
-        )
-
-    process = StreamingTurnProcess(
-        harness="claude",
-        label="claude auth test",
-        client_factory=_ClaudeAuthErrorClient,
-        thread_name="test-claude-auth",
-        on_turn_failure=adapt,
-        reconnect_delay_seconds=0.01,
-        reconnect_delay_max_seconds=0.05,
-    actor_host_fallback=standalone_actor_host_registry)
-    try:
-        assert process.enqueue(delivery("delivery-claude", "busy work"))
-        wait_until(lambda: len(notifier.texts()) == 1, what="one claude alert")
-        text = notifier.texts()[0]
-        assert "Failed to authenticate" in text  # cause text, not just a code
-        assert "claude-worker-1" in text
-        assert runner.calls == []  # B never starts a login flow
-        marks = [
-            c
-            for c in store.list("owner-key")
-            if c.harness == "claude"
-        ]
-        assert len(marks) == 1
-        assert marks[0].model == "sonnet"
-        assert marks[0].reason == "provider-auth-account"
-    finally:
-        process.stop()
 
 
 def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
@@ -222,7 +105,7 @@ def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
     try:
         assert process.enqueue(delivery("codex-auth", "synthetic"))
         assert _drain_until(process)
-        _await_event(process, completed, "the turn failure observer was called")
+        assert completed.wait(30.0), "the turn failure observer was not called"
         assert observed == [
             (
                 CLAUDE_AUTH_ERROR,
@@ -237,62 +120,6 @@ def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
         ]
     finally:
         process.stop()
-
-
-def test_managed_claude_contexts_stay_route_scoped_without_global_marks(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        agent_sdk_module,
-        "_validated_claude_launch_environment",
-        lambda *_args, **_kwargs: None,
-    )
-    runner = FakeRunner([])
-    coordinator, store, notifier = make_coordinator(
-        tmp_path,
-        runner,
-        runtime_helper_factory=lambda _context: runner,
-        runtime_context_validator=lambda _context: True,
-    )
-    contexts = [
-        SimpleNamespace(
-            actor=f"agent:owner:node:claude-{index}",
-            entity_token=f"entity-{index}",
-            roots=SimpleNamespace(native_root=tmp_path / f"native-{index}"),
-        )
-        for index in (1, 2)
-    ]
-    processes = [
-        ClaudeAgentSdkProcess(
-            HarnessLaunchSpec(
-                harness="claude",
-                name=f"claude-{index}",
-                headless=True,
-                model_provider="anthropic",
-                model="sonnet",
-            ),
-            client_factory=_ClaudeAuthErrorClient,
-            worker_channel=_worker_channel(
-                tmp_path, f"claude-{index}", contexts[index - 1]
-            ),
-            on_turn_failure_for_spec=coordinator.handle_turn_failure,
-            reconnect_delay_seconds=0.01,
-        actor_host_fallback=standalone_actor_host_registry)
-        for index in (1, 2)
-    ]
-    try:
-        for index, process in enumerate(processes, 1):
-            assert process.enqueue(delivery(f"claude-auth-{index}", "synthetic"))
-            assert _drain_until(process)
-        wait_until(lambda: len(notifier.texts()) == 2, what="two route notices")
-        assert _capabilities(store, "anthropic") == []
-        episode_keys = frozenset(coordinator._episodes)
-        assert any("agent:owner:node:claude-1:entity-1" in key for key in episode_keys)
-        assert any("agent:owner:node:claude-2:entity-2" in key for key in episode_keys)
-    finally:
-        for process in processes:
-            process.stop()
 
 
 class _SuccessEchoClient:
@@ -321,15 +148,13 @@ class _SuccessEchoClient:
         yield _Outcome()
 
 
-def test_model_output_does_not_trigger_observer(tmp_path: Path) -> None:
+def test_model_output_does_not_trigger_observer() -> None:
     """A COMPLETED result whose text holds the marker must not feed the hook.
 
     Only FAILED results carry provider/transport error text; a successful
     assistant reply is never classified (review round 2 B1 follow-up).
     """
 
-    runner = FakeRunner([])
-    coordinator, _, notifier = make_coordinator(tmp_path, runner)
     calls: list[str] = []
 
     def adapt(failure: str) -> None:
@@ -349,8 +174,6 @@ def test_model_output_does_not_trigger_observer(tmp_path: Path) -> None:
         _drain_until(process)  # the COMPLETED result arrived
         time.sleep(0.1)  # any (wrong) observer call would have happened by now
         assert calls == []
-        assert notifier.texts() == []
-        assert runner.calls == []
     finally:
         process.stop()
 
@@ -413,7 +236,7 @@ def test_auth_overload_retains_observation_without_blocking_turn_result():
     actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("retry-observation", "synthetic"))
-        _await_event(process, overloaded, "the observer reported the overloaded admission")
+        assert overloaded.wait(30.0), "the observer did not report the overloaded admission"
         results = _drain_until(process)
         assert results and not admitted.is_set()
         release.set()
@@ -423,125 +246,6 @@ def test_auth_overload_retains_observation_without_blocking_turn_result():
     finally:
         release.set()
         process.stop()
-
-
-def test_production_auth_overload_settles_before_shutdown_closes_owner(
-    tmp_path: Path,
-) -> None:
-    store = RuntimeCapabilityStore(tmp_path / "state" / "runtime-capabilities.json")
-    authority = ProviderAuthAuthority(
-        capability_store=store,
-        owner_key="owner-key",
-        notifier=lambda *_args, **_kwargs: SimpleNamespace(delivered=True),
-        helper_runner=lambda *_args, **_kwargs: HelperOutcome.STOPPED,
-        auth_path=tmp_path / "auth.json",
-        host="node",
-        stop=threading.Event(),
-        observation_capacity=1,
-        notification_retry_seconds=0.01, actor_host=new_actor_host(),
-    )
-    decision_entered = threading.Event()
-    release_decision = threading.Event()
-    original_handle = authority._core.handle_turn_failure
-    decision_calls = 0
-
-    def blocked_handle(*args, **kwargs):
-        nonlocal decision_calls
-        decision_calls += 1
-        if decision_calls == 1:
-            decision_entered.set()
-            assert release_decision.wait(2.0)
-        return original_handle(*args, **kwargs)
-
-    authority._core.handle_turn_failure = blocked_handle
-    first_failure = "transient network failure outside provider-auth policy"
-    second_failure = "OAuth refresh failed for openai-codex: invalid_grant"
-    assert authority.handle_turn_failure(
-        first_failure,
-        harness="pi",
-        provider="kimi-coding",
-        model="k3",
-        worker="first",
-    ) is AdmissionResult.ACCEPTED
-    _await_event(authority, decision_entered, "the first decision was entered")
-
-    admissions = []
-    accepted = threading.Event()
-
-    def observe(failure):
-        result = authority.handle_turn_failure(
-            failure,
-            harness="pi",
-            provider="openai-codex",
-            model="gpt",
-            worker="second",
-        )
-        admissions.append(result)
-        if result is AdmissionResult.ACCEPTED:
-            accepted.set()
-        return result
-
-    process = StreamingTurnProcess(
-        harness="pi",
-        label="production auth shutdown",
-        client_factory=_ClaudeAuthErrorClient,
-        thread_name="test-production-auth-shutdown",
-        on_turn_failure=observe,
-        stop_timeout_seconds=1.0,
-    actor_host_fallback=standalone_actor_host_registry)
-    process._dispatch_turn_failure(second_failure)
-    wait_until(
-        lambda: AdmissionResult.OVERLOADED in admissions,
-        what="typed observer overload",
-    )
-    order = []
-
-    class Harnesses:
-        drain_complete = True
-
-        @staticmethod
-        def stop():
-            order.append("harness.stop")
-            process.stop()
-
-    class AgentDomains:
-        @staticmethod
-        def close(shutdown_hosts=True):
-            order.append("agent.close")
-            return True
-
-    class Finalizer:
-        @staticmethod
-        def detach():
-            order.append("finalizer.detach")
-
-    application = object.__new__(DaemonApplication)
-    application._harnesses = Harnesses()
-    application._provider_auth = authority
-    application._agent_session_domains = AgentDomains()
-    application._agent_domains_finalizer = Finalizer()
-    failures = []
-
-    def close_application() -> None:
-        try:
-            application._close_harnesses_before_agent_domains()
-        except BaseException as error:
-            failures.append(error)
-
-    closing = threading.Thread(target=close_application, daemon=True)
-    closing.start()
-    time.sleep(0.05)
-    assert closing.is_alive()
-    release_decision.set()
-    closing.join(3.0)
-
-    assert not closing.is_alive()
-    assert failures == []
-    assert accepted.is_set()
-    assert admissions.count(AdmissionResult.ACCEPTED) == 1
-    assert AdmissionResult.CLOSED not in admissions
-    assert application._provider_auth is None
-    assert order == ["harness.stop", "agent.close", "finalizer.detach"]
 
 
 def test_full_observer_queue_drains_and_exits_after_process_stop(monkeypatch):
@@ -565,7 +269,7 @@ def test_full_observer_queue_drains_and_exits_after_process_stop(monkeypatch):
     actor_host_fallback=standalone_actor_host_registry)
     try:
         process._dispatch_turn_failure("first")
-        _await_event(process, entered, "the first observer call was entered")
+        assert entered.wait(30.0), "the first observer call was not entered"
         process._dispatch_turn_failure("second")
         assert process._observer_queue.full()
         with pytest.raises(RuntimeError, match="failure observer did not drain"):

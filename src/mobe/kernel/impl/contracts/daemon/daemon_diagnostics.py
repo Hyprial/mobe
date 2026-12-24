@@ -27,7 +27,6 @@ class DaemonStartupPhase(StrEnum):
     AUTOUPDATE = "autoupdate"
     RESTORE_ADAPTERS = "restore-adapters"
     RESTORE_HARNESSES = "restore-harnesses"
-    RESTORE_PROVIDER_AUTH = "restore-provider-auth"
 
 
 DAEMON_STARTUP_PHASES = frozenset(phase.value for phase in DaemonStartupPhase)

@@ -694,7 +694,7 @@ class LazyFacadeBudgetTests(unittest.TestCase):
             "ModelProviderError",
             "validate_model_selection",
         },
-        "identity": {"DeviceLoginRunner", "OIDC_IDENTITY_MODE", "ProviderAuthAuthority"},
+        "identity": {"OIDC_IDENTITY_MODE"},
     }
 
     def _facade(self, domain: str) -> tuple[Path, ast.Module, str]:

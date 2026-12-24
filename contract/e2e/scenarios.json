@@ -207,7 +207,6 @@
       "covers": [
         "src/mobe/core/runtime/harness/**",
         "src/mobe/core/domain/cells/kinds/agent/**",
-        "src/mobe/core/edge/adapters/provider/provider_auth/**",
         "src/mobe/cli/commands/agent/**",
         "contract/workers/**",
         "contract/e2e/_resident_evidence.py",

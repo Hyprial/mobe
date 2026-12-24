@@ -349,7 +349,6 @@ def test_a_begun_deletion_goes_on_after_the_restore_round(monkeypatch, root) -> 
         patch.setattr(app, "_announce_ready", lambda: order.append(app._restore_done.is_set()))
         patch.setattr(app, "_restore_adapters", lambda: None)
         patch.setattr(app, "_restore_harnesses", lambda: order.append("restored"))
-        patch.setattr(app, "_restore_provider_auth", lambda: None)
         patch.setattr(app, "_start_held_reminder", lambda: None)
         patch.setattr(app, "_resume_agent_destroy_plans", order.append)
 
