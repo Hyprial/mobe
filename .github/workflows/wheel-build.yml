@@ -1,4 +1,4 @@
-# Temporary on test/relay-wheel: Linux x86_64 wheel of 3f42d918d7 for a relay test. No secrets, nothing is published.
+# Temporary on test/relay-wheel: Linux x86_64 wheel of f66e1c0e29 for a test. No secrets, nothing is published.
 name: wheel-build
 
 on:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE_SHA: 3f42d918d707e1e29f1a55b37138cf8a72b9ed4d
+  SOURCE_SHA: f66e1c0e297deecf3cc57da483b97bcfb0d405fc
   MOBE_RELEASE_TRACK: ${{ inputs.track || 'internal' }}
   UV_VERSION: "0.11.7"
   RUSTUP_TOOLCHAIN: "1.93.1"
