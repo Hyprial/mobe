@@ -8,7 +8,7 @@ the network are stand-ins.
 - START is a restart that was under way, UNDOING_START one that was being taken back. Both had a saved row.
 - STOP_EARLY died before the step that ends the program, so the saved row is still there. STOP_LATE died after that
   step had removed the row. UNDOING_STOP is a stop that an old restart was taking back.
-- KEPT_STOP is a stop by the daemon itself, which keeps the row; the user did not ask for it.
+- KEPT_STOP is a stop before a new start, which keeps the row; it was not meant to last.
 """
 
 from __future__ import annotations
@@ -217,7 +217,7 @@ def test_a_new_message_starts_it_with_a_new_conversation(update: Any, old: Old) 
 
 
 @pytest.mark.parametrize("old", STOPS)
-def test_an_agent_the_user_was_stopping_stays_stopped(update: Any, old: Old) -> None:
+def test_an_agent_that_was_being_stopped_for_good_stays_stopped(update: Any, old: Old) -> None:
     home = update({"worker": old})
     home.settle("worker")
     home.app._restore_harnesses()

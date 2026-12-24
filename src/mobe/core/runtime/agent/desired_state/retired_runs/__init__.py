@@ -10,7 +10,8 @@ stays stopped.
 - The old stop dropped the row only when it ended the program.  When the old
   daemon died before that, the lifecycle journal still has the unfinished stop,
   and ``members_being_stopped`` drops the row now.  Only the newest operation
-  of that member counts, and only a stop the user asked for.  The first
+  of that member counts, and only a stop that was meant to last:
+  ``lifecycle-down:`` without ``keepIntent``, mostly the user's.  The first
   operation that does not say whom it is about ends the search, because it
   could be a newer start: a row is kept rather than dropped on a guess.
 - The conversation is not continued.  ``replaced_sessions`` keeps the old id,
@@ -49,7 +50,7 @@ _RETIRED_RESOURCE = (
     "domain='harness' AND CASE WHEN json_valid(payload_json) THEN "
     f"json_extract(payload_json,'$.headless')=1 AND json_extract(payload_json,'$.{_STORED_HARNESS}') IN ({_NAMES}) END"
 )
-_USER_STOP = "lifecycle-down:"
+_LASTING_STOP = "lifecycle-down:"
 _CELL_EFFECT = "cell-reconcile:"
 _CODEX_BYPASS = frozenset({"--yolo", "--dangerously-bypass-approvals-and-sandbox"})
 _CODEX_APPROVAL = frozenset({"-a", "--ask-for-approval"})
@@ -79,7 +80,7 @@ def remember_replaced_sessions(state_db: StateDatabase) -> bool:
 
 
 def members_being_stopped(state_db: StateDatabase) -> frozenset[tuple[str, str, str]]:
-    """The old runs, as (harness, name, member), whose stop by the user the old daemon did not finish."""
+    """The old runs, as (harness, name, member), whose lasting stop the old daemon did not finish."""
 
     stopped = set()
     with state_db.read() as db:
@@ -93,8 +94,8 @@ def members_being_stopped(state_db: StateDatabase) -> frozenset[tuple[str, str, 
             "SELECT substr(operation_id, 1, ?) = ? AND state IN ('running', 'compensating'), "
             "CAST(request_json AS BLOB) FROM lifecycle_operations "
             "WHERE substr(operation_id, 1, ?) != ? ORDER BY rowid DESC",
-            (len(_USER_STOP), _USER_STOP, len(_CELL_EFFECT), _CELL_EFFECT))
-        for unfinished_user_stop, request in journal:
+            (len(_LASTING_STOP), _LASTING_STOP, len(_CELL_EFFECT), _CELL_EFFECT))
+        for unfinished_stop, request in journal:
             if not waiting:
                 break
             operation = _operation_facts(request)
@@ -102,7 +103,7 @@ def members_being_stopped(state_db: StateDatabase) -> frozenset[tuple[str, str, 
                 break
             kind, keeps_intent, members = operation
             harness, *member = members[0]
-            if unfinished_user_stop and kind == "deactivate" and not keeps_intent and tuple(member) in waiting:
+            if unfinished_stop and kind == "deactivate" and not keeps_intent and tuple(member) in waiting:
                 stopped.add((_OLD_NAMES.get(harness, harness), *member))
             waiting.difference_update((name, member) for _, name, member in members)
     return frozenset(stopped)

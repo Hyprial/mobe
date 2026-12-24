@@ -1,9 +1,10 @@
-"""An Agent the user was stopping when the old daemon died counts as stopped after the update.
+"""An Agent that was being stopped for good when the old daemon died counts as stopped after the update.
 
 The old stop removed the saved row only when it ended the program. A daemon that died earlier left the row, which would
-otherwise become a terminal that ended by itself, and a message would start it again. The journal row says who asked:
-only ``lifecycle-down:`` without ``keepIntent`` is the user's stop. When the journal does not say it clearly, the row
-stays. Rows are written with SQL in the shape the old releases wrote.
+otherwise become a terminal that ended by itself, and a message would start it again. The journal row says
+what was meant: only ``lifecycle-down:`` without ``keepIntent`` ends in a stopped Agent. Most of these come from the
+user; the daemon sends some too, for example for a member taken out of its document. When the journal is not clear, the
+row stays. Rows are written with SQL in the shape the old releases wrote.
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ ONE = (("claude", "a", "a"),)
 @pytest.mark.parametrize("old", [
     pytest.param({}, id="plain"), pytest.param({"executionRuntime": {"version": 1}}, id="cannot-be-read-any-more"),
 ])
-def test_an_unfinished_stop_of_the_user_removes_the_row(tmp_path: Path, state: str, old: dict) -> None:
+def test_an_unfinished_lasting_stop_removes_the_row(tmp_path: Path, state: str, old: dict) -> None:
     started = ("lifecycle-start:0", _request("create"), "completed")
     assert _left(_saved(tmp_path, ONE, started, (STOP, _request(old=old), state))) == set()
 
@@ -82,7 +83,7 @@ def test_an_unfinished_stop_of_the_user_removes_the_row(tmp_path: Path, state: s
     pytest.param("lifecycle-start-resume-undo:1", _request(), id="undone-start"),
     pytest.param("workflow-1", _request(interruptionReason="done"), id="workflow"),
 ])
-def test_a_stop_the_user_did_not_ask_for_keeps_the_row(tmp_path: Path, operation_id: str, request_json: bytes) -> None:
+def test_a_stop_that_was_not_meant_to_last_keeps_the_row(tmp_path: Path, operation_id: str, request_json: bytes) -> None:
     assert _left(_saved(tmp_path, ONE, (operation_id, request_json, "running"))) == {("claude", "a")}
 
 
