@@ -61,9 +61,19 @@ class JoinBudget:
         """
         return unready or (seat if _not_invited(seat) else None)
 
-    def refusal_to_report(self, kept: RefusalT | None, error: RefusalT) -> RefusalT:
-        """``kept`` while it is ``not-invited`` and its attempt is still cleaning up."""
-        if kept is not None and _not_invited(kept) and error.details.get("cleanupRunning"):
+    @staticmethod
+    def refusal_to_report(kept: RefusalT | None, error: RefusalT) -> RefusalT:
+        """``kept`` while it says more than ``error``.
+
+        That is ``not-invited`` while its attempt is still cleaning up, and
+        ``not-invited`` or an unreadable roster over a holder that is not ready.
+        """
+        if kept is None:
+            return error
+        if _not_invited(kept) and error.details.get("cleanupRunning"):
+            return kept
+        unready = error.details.get("reason") == "holder-not-ready"
+        if unready and (_not_invited(kept) or kept.details.get("reason") == "roster-unavailable"):
             return kept
         return error
 

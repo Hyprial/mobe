@@ -6,19 +6,28 @@
 #   opens the sync of a new space after create has returned.  The join reports
 #   ``unavailable`` with reason ``holder-not-ready`` and asks it again like a
 #   busy one.  The answer does not say that the device is the owner or has the
-#   space: a device that is itself joining answers the same.
+#   space: a device that is itself joining answers the same.  So a not-ready
+#   answer never costs another device its question: every holder of the first
+#   round is asked as if nobody had been not-ready.
 # - Only busy and not-ready holders are asked again, and only while no holder
 #   refused for good.  The waits are random between zero and a limit that
 #   doubles, so that devices which were refused together do not come back
 #   together.
-# - Asking ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first such answer,
+# - Asking ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first busy answer,
 #   for every holder after it, in the first round as well, so a slow holder
-#   asked before does not use up the time.  No holder is asked once no caller
-#   (the first or one that joined it) waits any more, or once the runtime
-#   closes; each question gets the time that is left as its deadline, the
-#   callers' own deadlines included.  A holder that refuses for good in a
-#   later round ends the join at once.  The join runs on one of the four
-#   workers of the directory lifecycle, as before.
+#   asked before does not use up the time.  With no busy answer the limit
+#   starts when asking again starts.  No holder is asked once no caller (the
+#   first or one that joined it) waits any more, or once the runtime closes;
+#   each question gets the time that is left as its deadline, the callers' own
+#   deadlines included.  A holder that refuses for good in a later round ends
+#   the join at once.  The join runs on one of the four workers of the
+#   directory lifecycle, as before.
+# - While a holder of the last round was not ready, the next round reads the
+#   candidates again: the busy and not-ready ones first, then devices never
+#   asked, then the rest, each of the rest for at most
+#   ``OTHER_HOLDER_TIMEOUT_SECONDS``.  Devices that are no longer candidates
+#   are not asked.  When the list is empty or cannot be read, the previous one
+#   is used.  With only busy holders left, only those are asked again.
 # - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
 #   have been taken in, the join is kept only if a caller still waits at that
 #   moment.  A caller that left before it gets its timeout and the space is
@@ -33,14 +42,14 @@
 #   no answer of the holder.  When a caller with a later deadline waits by
 #   then, the same holder is asked again before the next one; when nobody
 #   waits, the join gives up as above.  Each repeat needs a strictly later
-#   deadline, so it ends; the limit that starts with the first busy or
-#   not-ready answer is never reset.
+#   deadline, so it ends; the limit, once started, is never reset.
 # - Lead ruling r4 item 2: each decision reads the callers' deadline once and
 #   the clock once; an empty or passed deadline always records the flag, and
 #   the end of the round limit is a separate case.
 # - A device that does not hold the space answers since O2a; it was silent
-#   before.  For a join both mean "no holder": it is not asked again here, and
-#   the org join repeats it until its own limit, as it does a not-ready holder.
+#   before.  For a join both mean "no holder": such a device is asked again
+#   here only among the rest, while a holder is not ready, and the org join
+#   repeats it until its own limit, as it does a not-ready holder.
 # - Of a busy and a not-ready holder the join reports the busy one, whichever
 #   answered first: only a device that has the space answers busy.
 # - An unreadable device roster (#1940) says nothing about the holder, so it is
@@ -65,6 +74,7 @@ from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 BUSY_WAIT_SECONDS = 0.2
 BUSY_WAIT_LIMIT_SECONDS = 1.0
+OTHER_HOLDER_TIMEOUT_SECONDS = 1.0
 
 CANDIDATE_QUERY_SECONDS = 1.0
 SYNC_INTERRUPTED = "sync-interrupted"
@@ -177,7 +187,8 @@ class HolderRounds:
     """Iterate over ``(holder, deadline)``; a busy or not-ready holder comes again.
 
     ``pause`` waits and answers whether to stop; ``callers`` answers until when
-    a caller waits, or None when none waits any more.
+    a caller waits, or None when none waits any more; ``candidates`` lists the
+    devices that may be asked now.
     """
 
     def __init__(
@@ -185,8 +196,11 @@ class HolderRounds:
         holders: Iterable[str],
         pause: Callable[[float], bool],
         callers: Callable[[], float | None] = lambda: float("inf"),
+        candidates: Callable[[], Iterable[str]] = lambda: (),
     ) -> None:
         self._holders = list(holders)
+        self._candidates = candidates
+        self._unready = False
         self._pause = pause
         self._callers = callers
         self._deadline: float | None = None
@@ -206,7 +220,8 @@ class HolderRounds:
             self._cut = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
         if _NOT_READY_RANK <= rank <= _BUSY_RANK:
             self._again.append(holder)
-            if self._deadline is None:
+            self._unready = self._unready or rank == _NOT_READY_RANK
+            if rank == _BUSY_RANK and self._deadline is None:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
         self._final = self._final or _BUSY_RANK < rank < _ROSTER_RANK
 
@@ -223,7 +238,7 @@ class HolderRounds:
             self.unwaited = True
         return self.unwaited
 
-    def _until(self) -> float | None:
+    def _until(self, most: float | None) -> float | None:
         callers = self._callers()
         now = time.monotonic()
         if callers is None or callers <= now:
@@ -233,14 +248,16 @@ class HolderRounds:
         limit = now + JOIN_ROUND_TIMEOUT_SECONDS if self._deadline is None else self._deadline
         if limit <= now:
             return None
+        if most is not None:
+            limit = min(limit, now + most)
         self._asked = (min(callers, limit), callers <= limit)
         return self._asked[0]
 
-    def _ask(self, holder: str) -> Iterator[tuple[str, float]]:
+    def _ask(self, holder: str, most: float | None = None) -> Iterator[tuple[str, float]]:
         """Ask ``holder``, again while a later caller outlasts a question its predecessor cut short."""
 
         while True:
-            until = self._until()
+            until = self._until(most)
             if until is None:
                 self._stopped = True
                 return
@@ -249,23 +266,43 @@ class HolderRounds:
             if not self._cut:
                 return
 
+    def _listed(self, previous: list[str]) -> list[str]:
+        try:
+            found = list(self._candidates())
+        except Exception:  # noqa: BLE001 - a failed read keeps the previous list
+            return previous
+        return found or previous
+
     def __iter__(self) -> Iterator[tuple[str, float]]:
         for holder in self._holders:
             yield from self._ask(holder)
             if self._stopped:
                 return
         limit = BUSY_WAIT_SECONDS
-        while self._again and self._deadline is not None and not self._final:
+        known, asked = self._holders, set(self._holders)
+        while self._again and not self._final:
+            if self._deadline is None:
+                self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
             wait = random.uniform(0.0, limit)
             limit = min(2 * limit, BUSY_WAIT_LIMIT_SECONDS)
             if time.monotonic() + wait >= self._deadline or self._pause(wait):
                 self._left()
                 return
             again, self._again = self._again, []
-            for holder in again:
+            unready, self._unready = self._unready, False
+            others: list[str] = []
+            if unready:
+                known = self._listed(known)
+                others = [holder for holder in known if holder in asked and holder not in again]
+                again = [holder for holder in again if holder in known]
+                again += [holder for holder in known if holder not in asked]
+                asked.update(again)
+            turns = [(holder, None) for holder in again]
+            turns += [(holder, OTHER_HOLDER_TIMEOUT_SECONDS) for holder in others]
+            for holder, most in turns:
                 if self._final:
                     return
-                yield from self._ask(holder)
+                yield from self._ask(holder, most)
                 if self._stopped:
                     return
 
@@ -278,6 +315,7 @@ __all__ = [
     "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",
     "NOT_READY_REASON",
+    "OTHER_HOLDER_TIMEOUT_SECONDS",
     "SYNC_INTERRUPTED",
     "join_error_code",
     "join_error_details",

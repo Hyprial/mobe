@@ -359,6 +359,15 @@ class StateLifecycle:
 
         return discover
 
+    def _join_candidates(self, space_id: str, later: bool = False) -> list[str]:
+        """The devices a join may ask now, in a fixed order; a cut search fails a later list and an empty first one."""
+
+        transport, cut = self._query_holder_candidates()
+        found = {*self._holder_snapshot(space_id), *self._holder_candidates(), *transport} - {self.node_id}
+        if cut and (later or not found):
+            raise join_interrupted(space_id, "the search for holders was interrupted; join again")
+        return sorted(found)
+
     def _new_sync(self, space_id: str, gate: Callable[[str], bool], *, node_level: bool) -> StateSpaceSync:
         with self._resource_lock:
             session = self._session
@@ -666,16 +675,7 @@ class StateLifecycle:
             listed = space_id in {info.space_id for info in self.facade.spaces()}
             if listed and existing.info.owner:
                 return self._finish_join(space_id, existing.info, None)
-        found, interrupted = self._query_holder_candidates()
-        holders = sorted(
-            {
-                *(node for node in self._holder_snapshot(space_id) if node != self.node_id),
-                *(node for node in self._holder_candidates() if node != self.node_id),
-                *(node for node in found if node != self.node_id),
-            }
-        )
-        if not holders and interrupted:
-            raise join_interrupted(space_id, "the search for holders was interrupted; join again")
+        holders = self._join_candidates(space_id)
         if not holders:
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
         created = begun = False
@@ -920,7 +920,7 @@ class StateLifecycle:
         def awaited() -> float | None:
             return None if self._closed_event.is_set() else self._join_deadline(space_id)
 
-        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds), awaited)
+        asking = HolderRounds(holders, self._closed_event.wait, awaited, lambda: self._join_candidates(space_id, later=True))
 
         def keep(error: OrgFsError) -> None:
             nonlocal best

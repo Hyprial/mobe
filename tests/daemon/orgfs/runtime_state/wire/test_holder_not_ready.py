@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network import service as org_network
+from mobe.core.domain.cells.kinds.org.network.tailnet import budget as budgets
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
@@ -177,3 +178,48 @@ def test_an_org_join_names_a_holder_that_never_got_ready(
     assert time.monotonic() - started < WAIT_SECONDS / 2
     assert not _joined(opening)
     assert budget is None or budget.seat_deadline is None
+
+
+@pytest.mark.parametrize(("reason", "budgeted"), [
+    ("not-invited", True), ("roster-unavailable", True), ("roster-unavailable", False),
+])
+def test_a_later_not_ready_answer_does_not_replace_a_more_exact_reason(
+    monkeypatch: pytest.MonkeyPatch, reason: str, budgeted: bool,
+) -> None:
+    monkeypatch.setattr(budgets, "SEAT_WAIT_SECONDS", 1.2)
+    attempts: list[str] = []
+
+    def join(_space: str, *, timeout: float | None = None) -> Any:
+        attempts.append(reason if not attempts else "holder-not-ready")
+        code = "not-a-member" if len(attempts) == 1 else "unavailable"
+        raise OrgFsError(code, {"reason": attempts[-1]})
+
+    service = object.__new__(org_network.OrgNetworkService)
+    service._fs = SimpleNamespace(join=join)
+    service._sleep = time.sleep
+    service._join_budget = JoinBudget() if budgeted else None
+    service._join_timeout_seconds = 1.2
+
+    with pytest.raises(OrgFsError) as refused:
+        service._join_with_retry("space", await_reconciliation=True)
+
+    assert (refused.value.code, refused.value.details["reason"]) == ("not-a-member", reason)
+    assert len(attempts) >= 2
+
+
+def test_a_device_removed_from_the_roster_while_the_join_waits_is_not_accepted(
+    opening: SimpleNamespace, peers: Peers, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def seen(_key: str, replies: list[Any]) -> None:
+        if _not_ready(replies):
+            peers.device_owners.pop(opening.owner.node_id, None)
+            opening.release.set()
+
+    _watch(opening.member, monkeypatch, seen)
+
+    with pytest.raises(OrgFsError) as refused:
+        opening.member.fs.join(opening.space_id)
+
+    assert (refused.value.code, refused.value.details["reason"]) == ("not-a-member", "supplier-not-member")
+    assert opening.release.is_set()
+    assert not _joined(opening)
