@@ -4,15 +4,15 @@
 #   supported install.sh + MOBE_DL_BASE SHA256SUMS wheel channel using the
 #   shared _runner_shared/wheel_channel.py helper.
 # - Preserve daemon-owned scheduling, idle-gated autoRestart, log-only notice
-#   (R2, no notification field), restricted-PATH absolute-command worker
-#   recovery (codex:path-probe), PATH digest inheritance across restart, and
+#   (R2, no notification field), PATH digest inheritance across restart, and
 #   isolated tool/home/env boundaries without bypassing live service isolation.
+#   No Agent runs here: Agents run in terminals, which a daemon restart leaves alone.
 # - Start the isolated daemon with --no-service so the runner never installs
 #   per-user launchd/systemd units. Under an isolated HOME that does not match
 #   the OS account home (KP-237), classify the exact service-account-home-mismatch
 #   refusal in autoupdate-apply.log as BLOCKED, restart the daemon cleanly under
-#   its epoch to verify reconcile_serving_restart settlement and worker/PATH
-#   recovery, and report RESULT BLOCKED (exit 2) rather than PASS.
+#   its epoch to verify reconcile_serving_restart settlement and the PATH,
+#   and report RESULT BLOCKED (exit 2) rather than PASS.
 # - Derive loopback addresses and mandatory NO_PROXY entries from shared
 #   repository helpers rather than literal hostnames or IPs.
 """Isolated acceptance for daemon-owned autoupdate scheduling."""
@@ -50,7 +50,6 @@ from mobe.core.app.configuration.daemon_proxy.policy import resolve as resolve_p
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SCRIPT = ROOT / "install.sh"
-FAKE_CODEX = ROOT / "tests" / "fixtures" / "harnesses" / "fake_codex_app_server.py"
 INITIAL_VERSION = "0.4.2.dev98"
 UPGRADED_VERSION = "0.4.2.dev99"
 DEFAULT_TRACK = "stable"
@@ -147,8 +146,6 @@ def check_install_prerequisites() -> dict[str, str]:
         raise AssertionError("required executable is missing: sha256sum or shasum")
     if not INSTALL_SCRIPT.is_file():
         raise AssertionError(f"install script is missing: {INSTALL_SCRIPT}")
-    if not FAKE_CODEX.is_file():
-        raise AssertionError(f"fake codex fixture is missing: {FAKE_CODEX}")
     return resolved
 
 
@@ -217,7 +214,7 @@ def build_isolated_environment(
 
 
 def build_restricted_path(*, bin_dir: Path, py_bin: Path, uv: str) -> str:
-    """Build a minimal PATH that excludes the fake Codex fixture directory."""
+    """Build a minimal PATH, so that a changed PATH shows after the restart."""
 
     return os.pathsep.join(
         dict.fromkeys(
@@ -232,84 +229,11 @@ def build_restricted_path(*, bin_dir: Path, py_bin: Path, uv: str) -> str:
     )
 
 
-def write_path_probe_desired_state(state_dir: Path, tool_python: Path) -> Path:
-    """Seed desired-state.json.v1 with an absolute-command headless Codex probe."""
-
-    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = state_dir / "desired-state.json.v1"
-    path.write_text(
-        json.dumps(
-            {
-                "schemaVersion": 1,
-                "asMailbox": False,
-                "providers": [
-                    {
-                        "provider": "codex",
-                        "name": "path-probe",
-                        "headless": True,
-                        "command": [str(tool_python), str(FAKE_CODEX)],
-                    }
-                ],
-                "interactiveSessions": [],
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
-
-
 def daemon_identity(payload: dict[str, Any]) -> dict[str, Any]:
     daemon = payload.get("daemon")
     if isinstance(daemon, dict) and daemon:
         return daemon
     return payload
-
-
-def connector(status: dict[str, Any]) -> dict[str, Any]:
-    rows = status.get("connectors")
-    if not isinstance(rows, list):
-        raise AssertionError(f"ps omitted connectors: {status}")
-    for row in rows:
-        if isinstance(row, dict) and row.get("id") == "codex:path-probe":
-            return row
-    raise AssertionError(f"ps omitted codex:path-probe: {rows}")
-
-
-def wait_for_connector(
-    env: Mapping[str, str],
-    *,
-    timeout: float = 60.0,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Wait until ps reports codex:path-probe running after daemon startup."""
-
-    deadline = time.monotonic() + timeout
-    last_status: dict[str, Any] | None = None
-    while time.monotonic() < deadline:
-        try:
-            status = ps_from_env(env)
-            last_status = status
-            row = connector(status)
-            if row.get("running") is True:
-                return status, row
-        except (AssertionError, OSError):
-            pass
-        time.sleep(0.2)
-    raise AssertionError(f"absolute Codex command was not ready: {last_status}")
-
-
-def assert_worker_recovered(
-    row: Mapping[str, Any],
-    *,
-    old_connector_pid: object,
-) -> None:
-    """Assert codex:path-probe restarted cleanly without PATH lookup ENOENT."""
-
-    if (
-        row.get("running") is not True
-        or row.get("pid") == old_connector_pid
-        or "ENOENT" in str(row.get("lastError") or "")
-    ):
-        raise AssertionError(f"restricted-PATH Codex did not recover cleanly: {row}")
 
 
 def assert_scheduler_inherited_path(
@@ -493,8 +417,7 @@ def main() -> int:
                 installed = True
                 if not executable.is_file() or not os.access(executable, os.X_OK):
                     raise AssertionError("install.sh did not create an executable mobe")
-                tool_python = tool_dir / "mobe" / "bin" / "python"
-                if not tool_python.exists():
+                if not (tool_dir / "mobe" / "bin" / "python").exists():
                     raise AssertionError("isolated uv tool Python is missing")
 
                 track_source = f"{channel.base_url}/wheel/{DEFAULT_TRACK}"
@@ -510,7 +433,6 @@ def main() -> int:
                 environment["PATH"] = build_restricted_path(
                     bin_dir=bin_dir, py_bin=py_bin, uv=uv
                 )
-                write_path_probe_desired_state(state, tool_python)
 
                 endpoint = environment["MOBE_ZENOH_LISTEN"]
                 started = mobe(
@@ -525,9 +447,6 @@ def main() -> int:
                 old_epoch = str(daemon.get("epoch") or "")
                 if not old_epoch:
                     raise AssertionError(f"old daemon omitted epoch: {started}")
-
-                _old_status, old_connector = wait_for_connector(environment)
-                old_connector_pid = old_connector.get("pid")
 
                 old_upgrade_status = mobe(
                     executable,
@@ -707,9 +626,6 @@ def main() -> int:
                 ):
                     raise AssertionError(f"daemon log omitted autoupdate.run.started: {logged}")
 
-                _settled_status, new_connector = wait_for_connector(environment)
-                assert_worker_recovered(new_connector, old_connector_pid=old_connector_pid)
-
                 new_upgrade_status = mobe(
                     executable,
                     ["daemon", "upgrade", "status", "--json"],
@@ -738,7 +654,7 @@ def main() -> int:
                         f"version={INITIAL_VERSION}->{UPGRADED_VERSION} "
                         "channel=script-wheel notice=log-only "
                         "restart=runner-restarted-reconciled "
-                        "path=inherited codex=absolute-command-ready"
+                        "path=inherited"
                     )
                     return 2
 
@@ -746,7 +662,7 @@ def main() -> int:
                     "RESULT PASS inprocess-autoupdate "
                     f"version={INITIAL_VERSION}->{UPGRADED_VERSION} "
                     "channel=script-wheel notice=log-only restart=fresh-pid "
-                    "path=inherited codex=absolute-command-ready"
+                    "path=inherited"
                 )
                 return 0
             finally:
