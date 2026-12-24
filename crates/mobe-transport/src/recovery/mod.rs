@@ -245,8 +245,8 @@ impl SessionOwner {
         self.shared.inner.lock_poison().config.clone()
     }
 
-    #[doc(hidden)]
-    pub fn set_rebuild_close_budget_for_test(&self, budget: Duration) {
+    #[cfg(test)]
+    pub(crate) fn set_rebuild_close_budget_for_test(&self, budget: Duration) {
         *lock_poison(&self.shared.rebuild_close_budget) = budget;
     }
 

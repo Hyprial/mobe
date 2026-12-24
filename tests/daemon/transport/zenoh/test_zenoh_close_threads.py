@@ -71,13 +71,14 @@ def _worker_threads() -> dict[int, str] | None:
     return workers
 
 
-def _settled_worker_threads(expected: dict[int, str]) -> dict[int, str] | None:
+def _new_worker_threads(before: dict[int, str]) -> dict[int, str]:
     deadline = time.monotonic() + 2.0
-    current = _worker_threads()
-    while current != expected and time.monotonic() < deadline:
+    while True:
+        current = _worker_threads() or {}
+        new = {task: name for task, name in current.items() if task not in before}
+        if not new or time.monotonic() >= deadline:
+            return new
         time.sleep(0.05)
-        current = _worker_threads()
-    return current
 
 
 @pytest.fixture
@@ -206,4 +207,4 @@ def test_the_production_opener_leaves_no_worker_thread_after_close(
     if impl == "python":
         assert {thread.name for thread in _python_threads() - before} == set()
     if before_workers is not None:
-        assert _settled_worker_threads(before_workers) == before_workers
+        assert _new_worker_threads(before_workers) == {}

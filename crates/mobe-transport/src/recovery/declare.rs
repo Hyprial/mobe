@@ -96,19 +96,16 @@ impl SessionOwner {
         handler: crate::QueryHandler,
         generation: u64,
     ) -> TransportResult<crate::Registration> {
-        let key = key.to_owned();
-        let handler: Arc<
-            dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync,
-        > = handler.into();
-        let replay_handler = Arc::clone(&handler);
-        self.declare_with_replay(Arc::new(move |session| {
-            let handler = Arc::clone(&replay_handler);
-            session.declare_query_handler(
-                &key,
-                Box::new(move |selector, payload| handler(selector, payload)),
-                generation,
-            )
-        }))
+        self.declare_streaming_query_handler(
+            key,
+            Box::new(move |selector, payload, reply| {
+                for (key, bytes) in handler(selector, payload)? {
+                    reply(key, bytes)?;
+                }
+                Ok(())
+            }),
+            generation,
+        )
     }
 
     pub fn declare_streaming_query_handler(

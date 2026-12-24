@@ -267,8 +267,10 @@ pub trait SessionFactory: Send + Sync {
         self.close(session, deadline)
     }
 
-    fn shutdown_workers(&self, _deadline: Duration) -> bool {
-        true
+    /// Stop the workers this factory's sessions share, for good: it opens no
+    /// session afterwards. Answers the callback workers that are still busy.
+    fn shutdown_workers(&self, _end: Instant) -> TransportResult<Vec<String>> {
+        Ok(Vec::new())
     }
 
     /// Hand every session this factory opens from now on the record of what
@@ -459,7 +461,7 @@ impl SessionFactory for ZenohSessionFactory {
         }
     }
 
-    fn shutdown_workers(&self, deadline: Duration) -> bool {
+    fn shutdown_workers(&self, end: Instant) -> TransportResult<Vec<String>> {
         let _lifecycle = self
             .lifecycle
             .lock()
@@ -470,17 +472,22 @@ impl SessionFactory for ZenohSessionFactory {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_none_or(|pool| pool.shutdown(deadline));
-        let callbacks_stopped = self
+            .is_none_or(|pool| pool.shutdown(end.saturating_duration_since(Instant::now())));
+        let still_running = self
             .callback_lanes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_none_or(|lanes| {
-                let _ = lanes.shutdown(deadline);
-                true
-            });
-        queries_stopped && callbacks_stopped
+            .map(|lanes| {
+                let _ = lanes.shutdown(end.saturating_duration_since(Instant::now()));
+                lanes.still_running()
+            })
+            .unwrap_or_default();
+        if queries_stopped {
+            Ok(still_running)
+        } else {
+            Err(TransportError::Timeout)
+        }
     }
 }
 
@@ -527,15 +534,6 @@ impl ZenohSession {
     }
 
     pub(crate) fn close_native(&self, end: Instant) -> TransportResult<()> {
-        {
-            let close = self
-                .native_close
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let NativeClose::Complete(result) = &*close {
-                return result.clone();
-            }
-        }
         self.start_native_close(end)?;
         let mut close = crate::deadline::lock_before(&self.native_close, end)?;
         let result = match &*close {
@@ -572,7 +570,7 @@ mod tests {
             session.close_native(Instant::now() - Duration::from_secs(1)),
             Ok(())
         );
-        assert!(session.query_pool.shutdown(Duration::ZERO));
+        assert!(session.query_pool.shutdown(Duration::from_secs(5)));
         let _ = session.callback_lanes.shutdown(Duration::ZERO);
     }
 

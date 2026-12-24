@@ -63,6 +63,7 @@ struct AdmissionState {
 }
 
 impl QueryAdmission {
+    #[cfg(test)]
     pub(crate) fn new(limit: usize) -> Self {
         Self::with_shared(limit, Arc::new(AtomicUsize::new(0)))
     }
@@ -137,6 +138,7 @@ struct QueryPlace {
 
 impl Drop for QueryPlace {
     fn drop(&mut self) {
+        self.shared_outstanding.fetch_sub(1, Ordering::Relaxed);
         let mut state = self
             .admission
             .state
@@ -146,7 +148,6 @@ impl Drop for QueryPlace {
         if state.outstanding == 0 {
             self.admission.changed.notify_all();
         }
-        self.shared_outstanding.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

@@ -44,11 +44,14 @@ impl RealFactory {
 impl SessionFactory for RealFactory {
     fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
         let index = self.calls.fetch_add(1, Ordering::Relaxed);
-        if let Some((paused, entered, held)) = self.pause_open.lock().unwrap().take() {
-            if paused == index {
-                entered.send(()).unwrap();
-                let _ = held.recv();
-            }
+        let pause = self
+            .pause_open
+            .lock()
+            .unwrap()
+            .take_if(|pause| pause.0 == index);
+        if let Some((_, entered, held)) = pause {
+            entered.send(()).unwrap();
+            let _ = held.recv();
         }
         if self
             .fail_opens
@@ -85,8 +88,8 @@ impl SessionFactory for RealFactory {
         self.real.close_candidate(session, deadline)
     }
 
-    fn shutdown_workers(&self, deadline: Duration) -> bool {
-        self.real.shutdown_workers(deadline)
+    fn shutdown_workers(&self, end: Instant) -> TransportResult<Vec<String>> {
+        self.real.shutdown_workers(end)
     }
 
     fn share_drops(&self, drops: Arc<CallbackDrops>) {
@@ -115,7 +118,7 @@ fn reconfigure_starts_its_close_budget_after_background_recovery() {
         Arc::new(ImmediateClock),
     )
     .unwrap();
-    owner.set_rebuild_close_budget_for_test(Duration::from_millis(200));
+    owner.set_rebuild_close_budget_for_test(Duration::from_secs(1));
     factory.fail_next(2);
     let (opening, release) = factory.hold_open(3);
     owner.reconfigure(TransportConfig::default()).unwrap_err();
@@ -128,7 +131,7 @@ fn reconfigure_starts_its_close_budget_after_background_recovery() {
     });
     started.recv_timeout(WAIT).unwrap();
 
-    thread::sleep(Duration::from_millis(250));
+    thread::sleep(Duration::from_millis(1200));
     release.send(()).unwrap();
 
     second.join().unwrap().unwrap();
@@ -294,8 +297,99 @@ fn close_during_candidate_open_leaves_no_workers() {
     release.send(()).unwrap();
 
     assert_eq!(worker.join().unwrap(), Err(TransportError::Closed));
+    assert_eq!(factory.opened.lock().unwrap().len(), 1);
     assert_eq!(factory.real(0).query_pool.status(), [(0, 512)]);
     assert!(factory.real(0).query_pool.is_shutdown());
     assert!(factory.real(0).callback_lanes.is_shutdown());
     assert_eq!(owner.health().state, SessionState::Closed);
+}
+
+struct BusySink {
+    entered: Sender<()>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl crate::Sink for BusySink {
+    fn send(&self, _: crate::TransportSample) {
+        let _ = self.entered.send(());
+        let _ = self.release.lock().unwrap().recv();
+    }
+}
+
+fn busy_callback(owner: &SessionOwner) -> (crate::Registration, Sender<()>) {
+    let (entered, started) = channel();
+    let (release, held) = channel();
+    let registration = owner
+        .subscribe_native(
+            "busy",
+            Arc::new(BusySink {
+                entered,
+                release: Mutex::new(held),
+            }),
+            1,
+        )
+        .unwrap();
+    owner.put("busy", b"start").unwrap();
+    started.recv_timeout(WAIT).unwrap();
+    (registration, release)
+}
+
+#[test]
+fn a_busy_callback_costs_close_one_second_once() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory).unwrap();
+    let (_registration, release) = busy_callback(&owner);
+
+    let began = Instant::now();
+    owner.close(Some(WAIT)).unwrap();
+    let took = began.elapsed();
+
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+    assert!(took < Duration::from_millis(1900), "{took:?}");
+    assert_eq!(
+        owner.take_callback_workers_still_running(),
+        ["mobe-zenoh-callback-0"]
+    );
+    release.send(()).unwrap();
+}
+
+#[test]
+fn close_without_a_session_names_a_busy_callback() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let (_registration, release) = busy_callback(&owner);
+    factory.fail_next(2);
+    owner.reconfigure(TransportConfig::default()).unwrap_err();
+
+    owner.close(Some(WAIT)).unwrap();
+
+    assert_eq!(
+        owner.take_callback_workers_still_running(),
+        ["mobe-zenoh-callback-0"]
+    );
+    release.send(()).unwrap();
+}
+
+#[test]
+fn a_plain_query_handler_keeps_its_limit_across_replay() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let first = factory.real(0);
+    let held = hold_workers(&first, 4);
+    let _capped = owner
+        .declare_query_handler_native("plain", Box::new(|_, _| Ok(Vec::new())), 0)
+        .unwrap();
+    let queued: Vec<_> = (0..256).map(|_| submit(&first.session, "plain")).collect();
+    first.session.close().wait().unwrap();
+    owner.put("query/reopen", b"reopens").unwrap();
+    let current = factory.real(1);
+
+    expect_drop(submit(&current.session, "plain"));
+    assert_eq!(current.query_overflow_count(), 1);
+
+    held.release_without_reply();
+    for reply in queued {
+        expect_drop(reply);
+    }
+    owner.close(Some(WAIT)).unwrap();
 }

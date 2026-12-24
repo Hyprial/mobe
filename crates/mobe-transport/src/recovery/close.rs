@@ -4,13 +4,13 @@
 // The owner lock reports its holder. ``close`` waits on the query condition
 // variable with the lock released, so a closer waiting there is not the holder
 // and becomes it again when it wakes up.
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{
-    ensure_accepting, ensure_not_closing, lock_poison, rebuild_close_deadline, Inner, SessionOwner,
-};
+use super::rebuild::rebuild_close_deadline;
+use super::{ensure_accepting, ensure_not_closing, lock_poison, Inner, SessionOwner};
 use crate::deadline::{lock_before, remaining, TrackedGuard};
-use crate::{SessionState, TransportError, TransportEvent, TransportResult};
+use crate::{SessionState, TransportEvent, TransportResult};
 
 pub(super) const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
@@ -39,18 +39,20 @@ impl SessionOwner {
         if let Some(rebuild) = rebuild {
             rebuild.wait_retired(end)?;
         }
-        let opened = {
+        let (opened, factory) = {
             let mut inner = self.shared.inner.lock_before(end)?;
             while inner.active_queries > 0 {
                 let (next, _) = inner.wait_timeout(&self.shared.query_changed, remaining(end)?);
                 inner = next;
             }
-            inner
+            let opened = inner
                 .session
                 .clone()
-                .or_else(|| inner.retiring_session.clone())
+                .or_else(|| inner.retiring_session.clone());
+            (opened, Arc::clone(&inner.factory))
         };
         let budget = remaining(end)?;
+        let no_session = opened.is_none();
         if let Some(opened) = opened {
             opened.session.mark_closing("transport-close");
             opened.session.close(Some(budget))?;
@@ -58,12 +60,9 @@ impl SessionOwner {
                 opened.session.callback_workers_still_running();
             opened.emit_closed(&self.shared.diagnostics, "transport-close");
         }
-        if !self
-            .shared
-            .factory
-            .shutdown_workers(end.saturating_duration_since(Instant::now()))
-        {
-            return Err(TransportError::Timeout);
+        let still_running = factory.shutdown_workers(end)?;
+        if no_session {
+            *lock_poison(&self.shared.callback_workers_still_running) = still_running;
         }
         let mut inner = self.shared.inner.lock_poison();
         inner.replaced_queries.clear();

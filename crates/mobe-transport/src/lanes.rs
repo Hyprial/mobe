@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,7 @@ pub(crate) struct CallbackLanes {
     senders: Mutex<Vec<CallbackSender>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
     next_lane: AtomicUsize,
+    wait_end: OnceLock<Instant>,
 }
 
 impl CallbackLanes {
@@ -75,6 +76,7 @@ impl CallbackLanes {
             senders: Mutex::new(senders),
             workers: Mutex::new(workers),
             next_lane: AtomicUsize::new(0),
+            wait_end: OnceLock::new(),
         })
     }
 
@@ -96,6 +98,7 @@ impl CallbackLanes {
             .map_or(true, |senders| senders.is_empty())
     }
 
+    /// Waits one second in all for busy callbacks, counted from the first call.
     pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
         if let Ok(mut senders) = self.senders.lock() {
             senders.clear();
@@ -103,7 +106,8 @@ impl CallbackLanes {
             return false;
         }
         let now = Instant::now();
-        let end = (now + deadline).min(now + Duration::from_secs(1));
+        let wait_end = *self.wait_end.get_or_init(|| now + Duration::from_secs(1));
+        let end = (now + deadline).min(wait_end);
         let current = thread::current().id();
         loop {
             let mut workers = match self.workers.lock() {
