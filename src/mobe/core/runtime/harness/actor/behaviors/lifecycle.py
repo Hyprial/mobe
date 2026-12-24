@@ -148,7 +148,7 @@ class _LifecycleBehavior:
             isinstance(payload, EnsureHarnessCommand)
             and record is not None
             and record.spec == _launch_spec(payload.spec)
-            and record.process is not None
+            and record.usable_process is not None
             and record.process.running
             and not record.starting
         )
@@ -633,7 +633,7 @@ class _LifecycleBehavior:
         if (
             record is not None
             and record.spec == spec
-            and record.process is not None
+            and record.usable_process is not None
             and record.process.running
             and not record.starting
         ):
@@ -680,6 +680,7 @@ class _LifecycleBehavior:
                 self._version,
                 lambda binding=old_binding: binding.close(),
             )
+        self._remember_run(record)
         record.spec = spec
         record.failures = 0
         record.early_exits = 0
