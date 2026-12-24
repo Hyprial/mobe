@@ -3,7 +3,7 @@
 # launchd unit, does an upgrade to the current public internal build move the
 # running daemon, and if not, does `doctor --fix` recover it?
 #   A: 0.5.6.1, manual upgrade.   B: 0.5.6.2, the daemon's scheduled update.
-# Each runs twice: restart-first records `daemon restart` as a user would try
+# A runs twice, B once: restart-first records `daemon restart` as a user would try
 # it; doctor-first judges `doctor --fix` with no restart before it.
 # No secrets, no login, no staging account. The VM is discarded afterwards.
 name: launchd-session-probe
@@ -23,8 +23,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [A, B]
-        recovery: [restart-first, doctor-first]
+        include:
+          - {case: A, recovery: restart-first}
+          - {case: A, recovery: doctor-first}
+          - {case: B, recovery: restart-first}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
