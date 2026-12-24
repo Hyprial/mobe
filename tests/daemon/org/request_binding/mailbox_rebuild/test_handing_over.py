@@ -522,3 +522,25 @@ def test_other_markers_outlive_a_failed_close_and_a_restart(
 
     assert box not in home.issuer.open
     assert not upkeep.releasing(home.path, box)
+
+
+def test_a_marker_does_not_close_the_mailbox_of_an_organization_that_cannot_be_loaded(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A damaged organization is missing from the loaded ones, but it was neither deleted nor left."""
+
+    _mark_for_release(home)
+    request = home.ask(MAILBOX_ID)
+    asked = []
+
+    def refused(space_id: str | None = None) -> bool:
+        asked.append(space_id)
+        return space_id == home.space
+
+    with monkeypatch.context() as patched:
+        patched.setattr(home.fs, "spaces", lambda: ())
+        patched.setattr(home.fs, "has_refused_space", refused, raising=False)
+        home._upkeep()
+    assert asked == [home.space]
+
+    _answered_then_released(home, request)
