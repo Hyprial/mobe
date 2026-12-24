@@ -329,6 +329,7 @@
 | KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 0.5.7 不修；停止已排期（#2528），删除归 #2455；核实 2026-12-24 |
 | KP-502 | 新建并启动、但还没说过话的 Claude Agent，在 daemon 重启或更新后不会自动回来 | 已修复（unreleased (dev)，#2585）；绑定了逻辑模型的 Agent 不在内（#2581） |
 | KP-503 | 更新已装好、后台还没重启时，旧后台第一次用到某些功能会报错 | 0.5.7 不修；重启后台即消失；核实 2026-12-24 |
+| KP-504 | 连接或 `cell.failOpen` 指向附加 harness 成员时，`agent.reset` 被拒绝，要先手动改 cell | 暂不改，维持拒绝（不丢数据）；读代码得出，未重现；核实 2026-12-24 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5691,3 +5692,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。0.5.7 不修，只登记。彻底解决要让更新和重启之间不再读取被替换的文件，改动较大。
 - 依据。#2537。
 - 负责人。由 agent t3bv@hq 跟踪。
+
+## KP-504 连接或 failOpen 涉及附加 harness 成员时，要先手动改 cell 才能重置
+
+- 现象。重置会移除附加的 harness 成员，但不改 `cell.connections` 和 `cell.failOpen`。其中有一项仍涉及附加 harness 成员时，重置后的 cell 不合法，重置在改动任何设置之前被拒绝，错误是 `INVALID_ARGUMENT`，写明 `connection-unknown-member` 或 `fail-open-unknown-member` 和位置。预览会列出要移除的成员，但不会提前说明重置会因此被拒。
+- 触发条件。有附加 harness 成员，并且有连接指向它或从它连出，或者 `cell.failOpen` 指向它。平台接入不受影响：平台成员和 Agent 自己到平台的连接都保留。
+- 规避。
+  1. `mobe agent cell show <名字> --json`，记下 `cell.revision` 和 `cell.params`。
+  2. 把整份 `params` 写进 JSON 文件，格式为 `{"params": {...}}`，只去掉有问题的连接，或改掉 `cell.failOpen`。`params` 是整体替换，漏写的其他参数会丢失。
+  3. `mobe agent cell apply <名字> --expected-revision <revision> --file <文件>`。
+  4. 重新执行 `mobe agent reset <名字>`。
+- 决定。暂不改，维持拒绝。自动删除会丢掉连接（来源、触发标签、目标和平台群）与 `cell.failOpen` 设置，而且找不回来；如果改成自动删除，预览要先逐条列出。
+- 依据。2026-12-24 读代码核对（`main_agent/reset.py`），没有重现。
+- 负责人。由主 Agent 工作线跟踪。
