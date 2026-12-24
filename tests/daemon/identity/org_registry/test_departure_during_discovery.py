@@ -114,6 +114,8 @@ def test_a_pending_request_is_not_repeated_after_leaving(monkeypatch):
     def request(address, **_kwargs):
         asked.append(address)
         run.leave()
+        if len(asked) > 1:
+            return {"spaceId": OTHER_ID}
         raise DaemonRequestError("REQUEST_PENDING", "pending", {"requestId": "request-1", "retryAfterMs": 1})
 
     run.lifecycle.admission.request = request
