@@ -10,6 +10,10 @@ that seeded a conflicting interactive-session record (the 2026-09-13
 production shape) and asserted ``agent.recovery.cleaned`` / ``failed`` and
 ``recoveryStatus`` are removed: no session row is persisted, normalized or
 recovered any more.
+
+Every Agent of this kind runs in a terminal now, and the isolated daemon has no
+terminal host.  That the restore took only the ``running`` row is read from the
+daemon's own record of the round, not from a running program.
 """
 
 from __future__ import annotations
@@ -139,7 +143,11 @@ def test_failed_row_stays_offline_after_the_reconcile_barrier_opens() -> None:
             time.sleep(0.25)
 
         agents = {item["actor"]: item for item in harness.ipc("ps", {})["agents"]}
-        assert connectors[CONFLICT]["running"] is True
+        restored, = (
+            item for item in _daemon_events(harness)
+            if item.get("event") == "harness.recovery.completed"
+        )
+        assert (restored["attempted"], restored["failed"]) == (1, 0)
         assert agents[CONFLICT]["status"] == "online"
         assert agents[HEALTHY]["status"] == "offline"
     finally:

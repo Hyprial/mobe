@@ -277,7 +277,7 @@ def test_each_declared_row_has_exactly_one_restart_owner(
 ) -> None:
     """The partition itself, asserted with both kinds of row in the mix.
 
-    "the pi row was restored" alone is equally explained by "everything is
+    "the worker row was restored" alone is equally explained by "everything is
     restored"; "nothing was submitted to the lifecycle manager" alone is
     equally explained by "the manager was never wired".  The declaration
     carries a running row, a failed row and a Lark row, and BOTH owners are
@@ -292,7 +292,7 @@ def test_each_declared_row_has_exactly_one_restart_owner(
     app = _application(
         tmp_path,
         [
-            _provider("pi", "squire"),
+            _provider("jev", "squire"),
             _provider("codex", "sickly", status="failed"),
             _provider("lark", "alicesmith-mobe-e2e"),
         ],
@@ -305,7 +305,7 @@ def test_each_declared_row_has_exactly_one_restart_owner(
 
     restore_harnesses(app)
 
-    assert harnesses.restored == [("pi", "squire")], (
+    assert harnesses.restored == [("jev", "squire")], (
         "the restore batch is the ONE owner of non-Lark running rows: "
         f"expected exactly the running row, saw {harnesses.restored}"
     )

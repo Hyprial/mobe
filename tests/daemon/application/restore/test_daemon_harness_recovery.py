@@ -113,15 +113,18 @@ def test_declared_harnesses_come_back_and_lark_is_left_to_its_owner(
 ) -> None:
     """Both directions in one declaration, because either alone is ambiguous.
 
-    "the pi worker was restored" alone is equally explained by "it restores
+    "the worker was restored" alone is equally explained by "it restores
     everything"; "lark was not restored" alone is equally explained by "it
     restores nothing". The declaration contains both kinds so the partition
     itself is what gets asserted.
+
+    A stored terminal Agent without the record of its start becomes "not
+    running" instead; ``test_unified_member_start.py`` covers its restore.
     """
 
     app = own_daemon_application(_application(
         tmp_path,
-        desired=[_provider("pi", "squire"), _provider("lark", "alicesmith-mobe-e2e")],
+        desired=[_provider("jev", "squire"), _provider("lark", "alicesmith-mobe-e2e")],
     ))
     harnesses = _RecordingHarnesses()
     app._harnesses = harnesses  # type: ignore[assignment]
@@ -129,7 +132,7 @@ def test_declared_harnesses_come_back_and_lark_is_left_to_its_owner(
     restore_harnesses(app)
 
     assert harnesses.calls == 1
-    assert harnesses.restored == [("pi", "squire")], (
+    assert harnesses.restored == [("jev", "squire")], (
         "expected exactly the non-Lark declaration to be restored here; Lark "
         "specs belong to _restore_adapters, and starting them in both places "
         f"gives adapter routes two owners: {harnesses.restored}"
