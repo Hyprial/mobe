@@ -18876,6 +18876,10 @@
            "minLength": 1,
            "type": "string"
           },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
           "state": {
            "enum": [
             "confirmed",
@@ -18886,6 +18890,7 @@
           }
          },
          "required": [
+          "route",
           "chatId",
           "kind",
           "state"
@@ -18982,6 +18987,10 @@
            "minLength": 1,
            "type": "string"
           },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
           "state": {
            "enum": [
             "confirmed",
@@ -18992,6 +19001,7 @@
           }
          },
          "required": [
+          "route",
           "chatId",
           "kind",
           "state"
@@ -19088,6 +19098,10 @@
            "minLength": 1,
            "type": "string"
           },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
           "state": {
            "enum": [
             "confirmed",
@@ -19098,6 +19112,7 @@
           }
          },
          "required": [
+          "route",
           "chatId",
           "kind",
           "state"
@@ -19781,6 +19796,10 @@
          "minLength": 1,
          "type": "string"
         },
+        "route": {
+         "minLength": 1,
+         "type": "string"
+        },
         "state": {
          "enum": [
           "confirmed",
@@ -19791,6 +19810,7 @@
         }
        },
        "required": [
+        "route",
         "chatId",
         "kind",
         "state"
