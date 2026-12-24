@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.operations.service import ServiceConfig, ServiceManager, ServiceOwnershipError
-from mobe.core.app.operations.service import identity
 from mobe.kernel import posix_metadata_enforced
+from mobe.kernel.impl.manysys.fs import account
 from tests.daemon.application.composition.service.test_daemon_service import FakeSystemd
 
 pytestmark = pytest.mark.skipif(not posix_metadata_enforced(), reason="needs Unix users and groups")
@@ -60,7 +60,7 @@ def accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, manager: ServiceMa
     known = Accounts(manager.unit_path.parent.stat().st_gid)
     switch = tmp_path / "nsswitch.conf"
     switch.write_text(LOCAL)
-    monkeypatch.setattr(identity, "ACCOUNT_SOURCES", switch, raising=False)
+    monkeypatch.setattr(account, "_ACCOUNT_SOURCES", switch, raising=False)
     monkeypatch.setattr(pwd, "getpwuid", lambda _uid: known.user)
     monkeypatch.setattr(pwd, "getpwall", lambda: known.users)
     monkeypatch.setattr(grp, "getgrgid", lambda _gid: known.group)

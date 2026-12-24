@@ -266,6 +266,7 @@ from mobe.kernel.interface import (
     RUNTIME_OVERFLOW_OWNER as RUNTIME_OVERFLOW_OWNER,
     RuntimeCpuCounters as RuntimeCpuCounters,
     runtime_cpu_counters as runtime_cpu_counters,
+    others_can_write as others_can_write,
     posix_metadata_enforced as posix_metadata_enforced,
     PRE_TRAJECTORY_ARCHIVE as PRE_TRAJECTORY_ARCHIVE,
     hidden_subprocess_kwargs as hidden_subprocess_kwargs,

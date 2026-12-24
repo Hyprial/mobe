@@ -31,8 +31,10 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import shlex
+import stat
 
-from mobe.kernel import current_uid
+from mobe.kernel import current_uid, posix_metadata_enforced
 
 from .types import (
     DEFAULT_SYSTEMD_UNIT,
@@ -120,3 +122,22 @@ def require_account_home(config: ServiceConfig, service_home: Path) -> None:
             "changing HOME does not isolate the per-user service manager",
             reason="service-account-home-mismatch",
         )
+
+
+def unsafe_permissions_error(unit_path: Path, reason: str) -> ServiceOwnershipError | None:
+    """The refusal that says what to change, when changing permissions is enough."""
+
+    unsafe = {
+        "unit-directory-permissions-unsafe": unit_path.parent,
+        "unit-permissions-unsafe": unit_path,
+    }.get(reason)
+    if unsafe is None or not posix_metadata_enforced():
+        return None
+    mode = stat.S_IMODE(unsafe.stat().st_mode)
+    return ServiceOwnershipError(
+        f"refusing to install the service: other users may be able to change {unsafe} "
+        f"(permissions {mode:o}). Run `chmod go-w {shlex.quote(str(unsafe))}`, "
+        "then `mobe init --service`",
+        reason=reason,
+        has_remedy=True,
+    )
