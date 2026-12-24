@@ -51,7 +51,10 @@ impl SessionOwner {
             .ok_or(TransportError::Timeout)
     }
 
-    pub(super) fn lock_open_session(&self, end: Instant) -> TransportResult<TrackedGuard<'_, Inner>> {
+    pub(super) fn lock_open_session(
+        &self,
+        end: Instant,
+    ) -> TransportResult<TrackedGuard<'_, Inner>> {
         loop {
             let inner = self.shared.inner.lock_before(end)?;
             ensure_not_closing(&inner)?;
@@ -245,6 +248,7 @@ fn is_session_closed(error: &TransportError) -> bool {
             let message = message.to_ascii_lowercase();
             message.contains("session closed") || message.contains("session is closed")
         }
+        TransportError::Noted { error, .. } => is_session_closed(error),
         _ => false,
     }
 }

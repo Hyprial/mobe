@@ -89,7 +89,10 @@ class RustTransport:
         }.get(name)
         if target is None:
             return error
-        return target(str(error))
+        mapped = target(str(error))
+        for note in getattr(error, "__notes__", ()):
+            mapped.add_note(note)
+        return mapped
 
     def _call(self, method, *args, **kwargs):
         try:

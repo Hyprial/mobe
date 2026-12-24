@@ -30,7 +30,7 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -580,6 +580,14 @@ impl SessionFactory for WitnessFactory {
         force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
         self.real.close_for_rebuild(session, deadline, force_native)
+    }
+
+    fn close_candidate(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<()> {
+        self.real.close_candidate(session, deadline)
     }
 
     fn share_drops(&self, drops: Arc<CallbackDrops>) {

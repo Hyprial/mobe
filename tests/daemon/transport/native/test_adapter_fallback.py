@@ -7,6 +7,7 @@ import pytest
 
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
 from mobe.core.edge.adapters.transport.transport.native import python_impl
+from mobe.core.edge.adapters.transport.transport.native.adapter import RustTransport
 from mobe.core.edge.adapters.transport.transport.native.selection import (
     build_native_transport,
 )
@@ -179,8 +180,6 @@ def test_declarations_preserve_authority_generation(native):
 
 
 def test_rust_callback_passes_binding_generation():
-    from mobe.core.edge.adapters.transport.transport.native.adapter import RustTransport
-
     seen = []
     callback = RustTransport._callback(seen.append, 17)
 
@@ -222,3 +221,13 @@ def test_rust_query_control_reaches_the_binding_and_maps_its_errors(native):
     native._native.handler_running = True
     with pytest.raises(TransportTimeout, match="did not drain before rebuild"):
         native.drain_queries()
+
+
+def test_rust_error_mapping_preserves_close_notes():
+    error = RustModule.TransportNativeError("new failed")
+    error.add_note("old close also failed: Native: old close failed")
+
+    mapped = RustTransport._map_error(error)
+
+    assert str(mapped) == "new failed"
+    assert mapped.__notes__ == ["old close also failed: Native: old close failed"]

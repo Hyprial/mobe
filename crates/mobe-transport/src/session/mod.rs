@@ -227,11 +227,24 @@ pub trait SessionFactory: Send + Sync {
         deadline: Option<Duration>,
         force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
-        match session.close_for_rebuild(deadline, force_native) {
+        let closed = if force_native {
+            session.close_for_rebuild(deadline, true)
+        } else {
+            self.close(Arc::clone(&session), deadline)
+        };
+        match closed {
             Ok(()) => Ok(None),
             Err(error) if session.retired() => Ok(Some(error)),
             Err(error) => Err(error),
         }
+    }
+
+    fn close_candidate(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<()> {
+        self.close(session, deadline)
     }
 
     /// Hand every session this factory opens from now on the record of what
@@ -376,6 +389,14 @@ impl SessionFactory for ZenohSessionFactory {
 
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
+    }
+
+    fn close_candidate(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<()> {
+        session.close_for_rebuild(deadline, false)
     }
 }
 

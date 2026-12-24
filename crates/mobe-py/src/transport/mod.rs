@@ -250,7 +250,7 @@ impl Transport {
             Arc::new(mobe_transport::session::ZenohSessionFactory::default()),
             Some(binding_event_sink(event_sink, Arc::clone(&sink_phase))),
         )
-        .map_err(to_py_err)?;
+        .map_err(|error| to_py_err(py, error))?;
         Ok(Self {
             inner: Arc::new(inner),
             sink_phase,
@@ -288,7 +288,7 @@ impl Transport {
             Some(end) => transport.put_before(&key, &payload, end),
             None => transport.put(&key, &payload),
         })
-        .map_err(to_py_err)
+        .map_err(|error| to_py_err(py, error))
     }
 
     #[pyo3(signature = (key_expr, payload, timeout, all_replies))]
@@ -320,7 +320,7 @@ impl Transport {
                 };
                 Ok::<_, TransportError>((samples, errors))
             })
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         let values = samples
             .into_iter()
             .map(|sample| {
@@ -343,7 +343,7 @@ impl Transport {
         let key_expr = key_expr.to_owned();
         let samples = py
             .detach(move || transport.get_liveliness(&key_expr, bounded_wait(timeout)))
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         Ok(samples
             .into_iter()
             .map(|sample| {
@@ -371,7 +371,7 @@ impl Transport {
         let key_expr = key_expr.to_owned();
         let registration = py
             .detach(move || transport.subscribe(&key_expr, sink, generation))
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
@@ -395,7 +395,7 @@ impl Transport {
         let key_expr = key_expr.to_owned();
         let registration = py
             .detach(move || transport.observe_liveliness(&key_expr, sink, history, generation))
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
@@ -429,7 +429,7 @@ impl Transport {
         let key_expr = key_expr.to_owned();
         let registration = py
             .detach(move || transport.declare_queryable(&key_expr, native_handler, generation))
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
@@ -454,7 +454,8 @@ impl Transport {
                         let result = handler.bind(py).call1((key, request))?;
                         for item in result.try_iter()? {
                             let (key, payload) = reply_parts(&item?)?;
-                            py.detach(|| reply(key, payload)).map_err(to_py_err)?;
+                            py.detach(|| reply(key, payload))
+                                .map_err(|error| to_py_err(py, error))?;
                         }
                         Ok(())
                     };
@@ -469,7 +470,7 @@ impl Transport {
             .detach(move || {
                 transport.declare_streaming_query_handler(&key_expr, native_handler, generation)
             })
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
@@ -486,7 +487,7 @@ impl Transport {
         let key = key.to_owned();
         let registration = py
             .detach(move || transport.declare_liveliness(&key, generation))
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
@@ -497,7 +498,7 @@ impl Transport {
         label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.close(deadline.map(bounded_wait)))
-            .map_err(to_py_err)?;
+            .map_err(|error| to_py_err(py, error))?;
         for name in self.inner.take_callback_workers_still_running() {
             let _ = transport_logger(py).and_then(|logger| {
                 logger.call_method1("warning", ("zenoh.thread.still_running name=%s", name))
@@ -520,14 +521,14 @@ impl Transport {
         label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.validate_endpoints(endpoints))
-            .map_err(to_py_err)
+            .map_err(|error| to_py_err(py, error))
     }
 
     fn drain_queries(&self, py: Python<'_>) -> PyResult<()> {
         label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.drain_queries())
-            .map_err(to_py_err)
+            .map_err(|error| to_py_err(py, error))
     }
 
     fn resume_queries(&self, py: Python<'_>) {
@@ -540,7 +541,7 @@ impl Transport {
         label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.reconfigure_connect(endpoints))
-            .map_err(to_py_err)
+            .map_err(|error| to_py_err(py, error))
     }
 
     fn on_rebuild(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
@@ -951,7 +952,7 @@ mod diagnostic_log_tests {
     }
 }
 
-fn to_py_err(error: TransportError) -> PyErr {
+fn to_py_err(py: Python<'_>, error: TransportError) -> PyErr {
     match error {
         TransportError::Closed => TransportClosed::new_err("session closed"),
         TransportError::Timeout
@@ -961,5 +962,10 @@ fn to_py_err(error: TransportError) -> PyErr {
         TransportError::KeyRejected => TransportKeyRejected::new_err("transport key rejected"),
         TransportError::ConfigInvalid(message) => TransportConfigInvalid::new_err(message),
         TransportError::Native(message) => TransportNativeError::new_err(message),
+        TransportError::Noted { error, note } => {
+            let result = to_py_err(py, *error);
+            let _ = result.add_note(py, note);
+            result
+        }
     }
 }

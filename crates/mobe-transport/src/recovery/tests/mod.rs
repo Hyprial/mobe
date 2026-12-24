@@ -504,6 +504,32 @@ fn close_times_out_while_retiring_answers_waiters_and_can_be_retried() {
 }
 
 #[test]
+fn close_during_the_first_retire_attempt_prevents_the_retry() {
+    let (gate, park) = gate();
+    let factory = Arc::new(Scripted {
+        retire: Box::new(move |index| {
+            assert_eq!(index, 0, "retire retried while close was in progress");
+            park();
+            Err(TransportError::Timeout)
+        }),
+        ..Scripted::default()
+    });
+    let (owner, _) = owner_with(&factory, Immediate);
+    let attempt = redial(&owner);
+    gate.entered.recv_timeout(WAIT).unwrap();
+
+    assert_eq!(
+        owner.close(Some(Duration::from_millis(50))),
+        Err(TransportError::Timeout)
+    );
+    gate.release.send(()).unwrap();
+
+    assert_eq!(attempt.join().unwrap(), Err(TransportError::Closed));
+    assert_eq!(factory.retires.load(Ordering::SeqCst), 1);
+    owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
 fn a_session_that_failed_to_retire_is_reported_closed_once_by_close() {
     let factory = Arc::new(Scripted {
         retire: Box::new(|_| Err(native("native close failed"))),

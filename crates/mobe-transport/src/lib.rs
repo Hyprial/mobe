@@ -171,6 +171,19 @@ pub enum TransportError {
     KeyRejected,
     ConfigInvalid(String),
     Native(String),
+    Noted {
+        error: Box<TransportError>,
+        note: String,
+    },
+}
+
+impl TransportError {
+    pub fn with_note(self, note: String) -> Self {
+        Self::Noted {
+            error: Box::new(self),
+            note,
+        }
+    }
 }
 
 impl fmt::Display for TransportError {
@@ -190,6 +203,7 @@ impl fmt::Display for TransportError {
                 write!(formatter, "invalid transport config: {message}")
             }
             Self::Native(message) => write!(formatter, "native transport error: {message}"),
+            Self::Noted { error, note } => write!(formatter, "{error}\n{note}"),
         }
     }
 }

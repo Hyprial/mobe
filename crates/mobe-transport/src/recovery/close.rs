@@ -78,14 +78,34 @@ impl SessionOwner {
         Ok(inner)
     }
 
+    fn lock_for_reconfigure(&self, end: Instant) -> TransportResult<TrackedGuard<'_, Inner>> {
+        loop {
+            let inner = self.shared.inner.lock_before(end)?;
+            ensure_not_closing(&inner)?;
+            if let Some(rebuild) = inner.rebuild.clone() {
+                let foreground = rebuild.foreground;
+                drop(inner);
+                let answer = rebuild.wait(end);
+                if foreground {
+                    answer?;
+                }
+                remaining(end)?;
+            } else {
+                return Ok(inner);
+            }
+        }
+    }
+
     pub(super) fn lock_drained_for_reconfigure(&self) -> TransportResult<TrackedGuard<'_, Inner>> {
         let end = self.lock_wait_deadline()?;
-        let mut inner = self.lock_open_session(end)?;
+        let mut inner = self.lock_for_reconfigure(end)?;
         while inner.draining_for_reconfigure {
             drop(self.wait_for_reconfigure_drain(inner, end)?);
-            inner = self.lock_open_session(end)?;
+            inner = self.lock_for_reconfigure(end)?;
         }
-        let opened = inner.session.clone().ok_or(TransportError::Closed)?;
+        let Some(opened) = inner.session.clone() else {
+            return Ok(inner);
+        };
         if opened.session.is_closed() {
             return Ok(inner);
         }

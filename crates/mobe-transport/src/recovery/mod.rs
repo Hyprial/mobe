@@ -20,7 +20,7 @@ mod replay;
 mod tests;
 
 pub(crate) use data::still_before;
-use rebuild::{RebuildGuard, Reservation};
+use rebuild::{with_close_note, RebuildGuard, Reservation};
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -338,7 +338,10 @@ impl SessionOwner {
             Ok(()) => {
                 let announce = Announce::Reconfigure("reconfigure-restored");
                 guard.install(previous, rebuilt, announce)?;
-                return Err(candidate_error);
+                return Err(match close_error {
+                    Some(close) => with_close_note(candidate_error, close),
+                    None => candidate_error,
+                });
             }
             Err(error) => error,
         };
@@ -573,6 +576,7 @@ pub(super) fn error_type(error: &TransportError) -> String {
         TransportError::KeyRejected => "KeyRejected",
         TransportError::ConfigInvalid(_) => "ConfigInvalid",
         TransportError::Native(_) => "Native",
+        TransportError::Noted { error, .. } => return error_type(error),
     }
     .to_owned()
 }

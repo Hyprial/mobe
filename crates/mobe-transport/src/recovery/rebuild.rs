@@ -36,7 +36,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::{
-    ensure_not_closing, lock_poison, short_error, unavailable, Announce, Inner, Opened, Shared,
+    ensure_not_closing, error_type, lock_poison, short_error, unavailable, Announce, Inner, Opened,
+    Shared,
 };
 use crate::deadline::{lock_before, remaining};
 use crate::{
@@ -160,8 +161,21 @@ impl RebuildGuard {
                 .close_for_rebuild(Arc::clone(&old.session), Some(budget), force_native)
         };
         let closed = match close(SESSION_CLOSE_BUDGET, false) {
-            Err(TransportError::Timeout | TransportError::CloseQueryDrainTimeout) => {
-                remaining(end).and_then(|budget| close(budget, true))
+            Err(first @ (TransportError::Timeout | TransportError::CloseQueryDrainTimeout)) => {
+                let retry = ensure_not_closing(&self.shared.inner.lock_poison())
+                    .and_then(|()| remaining(end));
+                match retry {
+                    Ok(budget) => match close(budget, true) {
+                        Err(TransportError::Timeout)
+                            if first == TransportError::CloseQueryDrainTimeout =>
+                        {
+                            Err(first)
+                        }
+                        result => result,
+                    },
+                    Err(TransportError::Timeout) => Err(first),
+                    Err(error) => Err(error),
+                }
             }
             result => result,
         };
@@ -187,9 +201,20 @@ impl RebuildGuard {
     /// Retire the old session, open its configuration again and install that.
     pub(super) fn reopen(mut self, reason: &str, announce: Announce) -> TransportResult<()> {
         let config = self.config.clone();
-        match self.retire(reason).and_then(|_| self.open(&config)) {
+        let close_error = match self.retire(reason) {
+            Ok(close_error) => close_error,
+            Err(error) => {
+                let foreground = self.reservation.foreground;
+                return self.fail(error, foreground);
+            }
+        };
+        match self.open(&config) {
             Ok(()) => self.install(config, TransportEvent::SessionReopened, announce),
             Err(error) => {
+                let error = match close_error {
+                    Some(close) => with_close_note(error, close),
+                    None => error,
+                };
                 let foreground = self.reservation.foreground;
                 self.fail(error, foreground)
             }
@@ -251,6 +276,16 @@ impl RebuildGuard {
     }
 }
 
+pub(super) fn with_close_note(
+    error: TransportError,
+    close_error: TransportError,
+) -> TransportError {
+    error.with_note(format!(
+        "old close also failed: {}: {close_error}",
+        error_type(&close_error)
+    ))
+}
+
 /// The step that rejects a candidate also records why.
 fn admit(inner: &mut Inner) -> TransportResult<()> {
     ensure_not_closing(inner).inspect_err(|_| {
@@ -294,9 +329,9 @@ impl Drop for RebuildGuard {
                     (true, false) => "recovery-race-close",
                     (false, _) => "rebuild-abandoned",
                 });
-            if let Err(error) =
-                self.factory
-                    .close_for_rebuild(candidate.session, Some(SESSION_CLOSE_BUDGET), false)
+            if let Err(error) = self
+                .factory
+                .close_candidate(candidate.session, Some(SESSION_CLOSE_BUDGET))
             {
                 self.shared
                     .diagnostics

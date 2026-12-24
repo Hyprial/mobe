@@ -20,6 +20,8 @@ enum CloseOutcome {
     Success,
     Failure(&'static str),
     RetiredWithError(&'static str),
+    DrainTimeout,
+    Timeout,
     Block(Duration),
 }
 
@@ -70,6 +72,8 @@ impl ScriptedSession {
             CloseOutcome::RetiredWithError(message) => {
                 Ok(Some(TransportError::Native(message.to_owned())))
             }
+            CloseOutcome::DrainTimeout => Err(TransportError::CloseQueryDrainTimeout),
+            CloseOutcome::Timeout => Err(TransportError::Timeout),
             CloseOutcome::Block(duration) => {
                 if deadline.is_some_and(|remaining| remaining < duration) {
                     return Err(TransportError::Timeout);
@@ -312,6 +316,67 @@ fn failed_new_config_falls_back_to_the_old_config_and_reports_the_candidate_erro
     assert_eq!(owner.health().state, SessionState::Open);
     assert_eq!(owner.config().connect, Vec::<String>::new());
     assert_eq!(owner.event_count(TransportEvent::SessionRebuilt), 1);
+}
+
+#[test]
+fn the_first_query_drain_error_survives_a_retry_timeout() {
+    let factory = ScriptedFactory::new([OpenOutcome::Success]);
+    factory
+        .close_outcomes
+        .lock()
+        .unwrap()
+        .extend([CloseOutcome::DrainTimeout, CloseOutcome::Timeout]);
+    let owner = factory.owner();
+
+    assert_eq!(owner.recover(), Err(TransportError::CloseQueryDrainTimeout));
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+}
+
+#[test]
+fn a_restored_fallback_keeps_the_old_close_error_as_a_note() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Failure("new failed"),
+        OpenOutcome::Success,
+    ]);
+    factory
+        .close_outcomes
+        .lock()
+        .unwrap()
+        .push_back(CloseOutcome::RetiredWithError("old close failed"));
+    let owner = factory.owner();
+
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(TransportError::Noted {
+            error: Box::new(TransportError::Native("new failed".to_owned())),
+            note: "old close also failed: Native: native transport error: old close failed"
+                .to_owned(),
+        })
+    );
+    assert_eq!(owner.health().state, SessionState::Open);
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+}
+
+#[test]
+fn a_failed_reopen_keeps_the_old_close_error_as_a_note() {
+    let factory = ScriptedFactory::new([OpenOutcome::Success, OpenOutcome::Failure("open failed")]);
+    factory
+        .close_outcomes
+        .lock()
+        .unwrap()
+        .push_back(CloseOutcome::RetiredWithError("old close failed"));
+    let owner = factory.owner();
+
+    assert_eq!(
+        owner.recover(),
+        Err(TransportError::Noted {
+            error: Box::new(TransportError::Native("open failed".to_owned())),
+            note: "old close also failed: Native: native transport error: old close failed"
+                .to_owned(),
+        })
+    );
+    owner.close(Some(Duration::from_secs(1))).unwrap();
 }
 
 #[test]

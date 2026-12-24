@@ -159,7 +159,12 @@ impl SessionFactory for Factory {
         if let Some(pause) = &self.pause {
             if pause.index == index {
                 pause.entered.send(()).unwrap();
-                pause.outcome.lock().unwrap().recv_timeout(4 * WAIT).unwrap()?;
+                pause
+                    .outcome
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(4 * WAIT)
+                    .unwrap()?;
             }
         }
         if self.fail_redial && (1..=2).contains(&index) {
@@ -521,12 +526,13 @@ impl RecoveryClock for ImmediateClock {
 }
 
 #[test]
-fn operations_remain_unavailable_during_degraded_background_open() {
+fn reconfigure_waits_while_data_stays_unavailable_during_background_open() {
     let (mut factory, opening, release) = Factory::paused(3);
     factory.fail_redial = true;
+    let factory = Arc::new(factory);
     let owner = SessionOwner::with_factory_and_clock(
         TransportConfig::default(),
-        Arc::new(factory),
+        factory.clone(),
         Arc::new(ImmediateClock),
     )
     .unwrap();
@@ -534,15 +540,27 @@ fn operations_remain_unavailable_during_degraded_background_open() {
     opening.recv_timeout(WAIT).unwrap();
     let rebuilding = owner.health();
     let querying = operation(&owner, Operation::Query);
-    let controls = controls(&owner);
-    let result = querying.recv_timeout(WAIT);
-    let control_results = controls.map(|call| call.recv_timeout(WAIT));
+    let declaring = owner.clone();
+    let declaration = start(move || declaring.declare(KEY, 47));
+    let redialing = owner.clone();
+    let redial = start(move || redialing.reconfigure(TransportConfig::default()));
+
+    assert_eq!(
+        querying.recv_timeout(WAIT).unwrap(),
+        Err(native("transport unavailable"))
+    );
+    assert_eq!(
+        declaration.recv_timeout(WAIT).unwrap(),
+        Err(native("transport unavailable"))
+    );
+    assert_eq!(redial.recv_timeout(PENDING), Err(RecvTimeoutError::Timeout));
     release.send(Ok(())).unwrap();
-    let unavailable = Ok(Err(native("transport unavailable")));
-    assert_eq!(result, unavailable);
-    assert_eq!(control_results, [unavailable.clone(), unavailable]);
+
+    assert_eq!(redial.recv_timeout(WAIT).unwrap(), Ok(()));
     assert_eq!(rebuilding.state, SessionState::Rebuilding);
     assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 5);
+    assert_eq!(owner.health().generation, 2);
     owner.close(Some(WAIT)).unwrap();
     assert_eq!(owner.health().rebuilding_since_ms, None);
 }
