@@ -338,12 +338,12 @@ MESSAGE_RULES = [f'mcp__mobe__{name}' for name in (
 
 
 @pytest.mark.parametrize('options,allow,deny', [
-    (None, [], []),
+    (None, ['mcp__mobe__harness_delegate', 'mcp__mobe__harness_admit_member'], []),
     ({'allowedTools': ['Read'], 'disallowedTools': ['mcp__mobe__harness_send', 'Bash(rm:*)']},
      ['Read'], ['mcp__mobe__harness_send', 'Bash(rm:*)']),
     ({'allowedTools': ['Bash(mobe:*)', 'mcp__mobe__harness_delegate']}, ['Bash(mobe:*)', 'mcp__mobe__harness_delegate'], []),
 ])
-def test_every_claude_start_adds_exactly_mobes_message_tools(rig, options, allow, deny):
+def test_every_claude_start_adds_exactly_mobes_message_tools_to_its_rules(rig, options, allow, deny):
     from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy
 
     connector, _ = rig.boot()

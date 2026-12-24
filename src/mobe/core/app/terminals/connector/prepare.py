@@ -1,7 +1,7 @@
 """Prepare a harness program and its private files for one member launch.
 
-Claude gets the member's own rules plus mobe's message tools by name. A deny rule goes to Claude unchanged, and Claude
-lets it win over an allow rule. Without rules of its own a member gets the message tools only.
+Claude gets the rules it had before plus mobe's message tools by name. A deny rule goes to Claude unchanged, and Claude
+lets it win over an allow rule.
 """
 
 import json
@@ -66,8 +66,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         from mobe.core.edge.adapters.harness.claude.interface import gateway_environment as project_gateway
         base, model_env = project_gateway(spec, gateway_launch, environment)
         gateway_environment = {**base, **model_env}
-    declared = () if channel.authority is None else channel.allowed_tools
-    allowed = tuple(dict.fromkeys((*declared, *(f'mcp__mobe__{name}' for name in MOBE_MESSAGE_TOOLS))))
+    allowed = tuple(dict.fromkeys((*channel.allowed_tools, *(f'mcp__mobe__{name}' for name in MOBE_MESSAGE_TOOLS))))
     config_dir = {**environment, **gateway_environment}.get('CLAUDE_CONFIG_DIR')
     agent_home = environment.get('MOBE_AGENT_DIR') if context is None else context.roots.agent_home
     prepared = prepare_claude_terminal(
