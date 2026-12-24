@@ -6,6 +6,7 @@ from mobe.core.app.application.model_binding.configure.service import gateway_bi
 from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
+from tests.support.members.launch_digests import launch_digests as launch_digests
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
 from .test_coordinator import setup as setup
 

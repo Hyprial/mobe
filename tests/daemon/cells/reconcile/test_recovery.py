@@ -501,7 +501,7 @@ def _kept(coordinator: CellReconcileCoordinator, intent: MemberEffectIntent) -> 
             action=intent.action,
             succeeded=False,
             reported_digest=intent.spec.config_digest,
-            error_code="POLICY_NOT_ACKNOWLEDGED",
+            error_code="MEMBER_NOT_READY",
             error_detail="harness acknowledged a different policy digest",
         )
     )

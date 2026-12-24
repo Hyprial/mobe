@@ -2,9 +2,9 @@
 
 Migrated from ``tests/daemon/authority_set/test_supervisor.py``,
 ``test_launch_handshake.py`` and ``tests/daemon/authority_service/
-test_restart_basis.py``: apply, ready acknowledgement, digest and rollback
-scenarios now run through the reconcile effect port and the real harness
-runtime actor, with only the process launcher faked as an isolated worker.
+test_restart_basis.py``: apply, digest and rollback scenarios
+now run through the reconcile effect port and the real harness runtime actor,
+with only the member program faked.
 """
 
 from __future__ import annotations
@@ -13,10 +13,6 @@ from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
-import importlib.util
-import os
-import subprocess
-import sys
 import threading
 import uuid
 from pathlib import Path
@@ -41,10 +37,7 @@ from mobe.core.domain.cells.reconcile import (
 from mobe.core.domain.cells.reconcile.policy import (
     POLICY_HARNESSES,
     MemberLaunchPolicies,
-    PolicyHandshakeError,
     policy_digest,
-    protocol_version,
-    require_policy_ack,
     resolve_member_policy,
     supports_policy,
 )
@@ -64,26 +57,17 @@ from mobe.core.domain.cells.kinds.agent import Agent
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
 from mobe.kernel import (
     DECLARED_HARNESSES,
+    WORKER_HARNESS,
     Capability,
     HarnessLaunchSpec,
     SupportLevel,
     subject_cell_id,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
 
-WORKER_MODEL = (
-    Path(__file__).resolve().parents[4]
-    / "src/mobe/core/edge/adapters/harness/agent_sdk/authority_model.py"
-)
-REFUSE_RULE = "Bash(refuse-ack:*)"
-
-
-def _worker_model() -> Any:
-    spec = importlib.util.spec_from_file_location("_test_worker_authority_model", WORKER_MODEL)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+REFUSE_RULE = "Bash(never-ready:*)"
+POLICY_DIGEST = "567a0b324aecff1daef7ccdd27e6c6ad3c6f353ddc2bf2ace14e64e07e1339f5"
 
 
 def _cell(
@@ -105,57 +89,46 @@ def _cell(
     )
 
 
-class _WorkerProcess:
-    """An isolated worker: it acknowledges the policy it actually received."""
+class _TerminalProcess:
+    """A member program that runs, and is ready unless its rules prevent it."""
 
     pid = None
 
-    def __init__(self, ready: dict[str, object]) -> None:
+    def __init__(self, *, ready: bool) -> None:
         self.running = True
-        self.last_ready = ready
+        self._ready = ready
 
     def wait_ready(self, *, timeout: float = 5.0) -> bool:
-        return self.running
+        return self.running and self._ready
 
     def stop(self) -> None:
         self.running = False
 
 
-class _WorkerLauncher:
-    """Stands in for the worker-channel factory plus the Agent SDK worker."""
+class _MemberLauncher:
+    """Stands in for the worker-channel factory plus the member program."""
 
     def __init__(self, policies: MemberLaunchPolicies) -> None:
         self._policies = policies
-        self._model = _worker_model()
         self._lock = threading.Lock()
+        self.digests = LaunchDigests()
         self.launches: list[tuple[HarnessLaunchSpec, dict[str, object] | None]] = []
-        self.processes: list[_WorkerProcess] = []
+        self.processes: list[_TerminalProcess] = []
 
-    def start(self, spec: HarnessLaunchSpec) -> _WorkerProcess:
+    def start(self, spec: HarnessLaunchSpec) -> _TerminalProcess:
         launch = self._policies.policy_for(spec)
         options = None if launch is None else dict(launch.launch_options)
-        ready: dict[str, object] = {"type": "ready"}
-        if launch is not None and options is not None:
-            allow = list(options.get("allowedTools", []))
-            deny = list(options.get("disallowedTools", []))
-            echoed = allow + ["tampered"] if REFUSE_RULE in allow else allow
-            ready["authority"] = {
-                "enabled": True,
-                "protocol": self._model.AUTHORITY_PROTOCOL_VERSION,
-                "policyDigest": self._model.policy_digest(
-                    harness="claude", headless=True, allow=echoed, deny=deny
-                ),
-                "version": launch.version,
-            }
-        process = _WorkerProcess(ready)
-        self._policies.record_launch_process(spec, process)
+        process = _TerminalProcess(
+            ready=REFUSE_RULE not in ((options or {}).get("allowedTools") or [])
+        )
+        self.digests.record(spec, launch)
         with self._lock:
             self.launches.append((spec, options))
             self.processes.append(process)
         return process
 
 
-def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _WorkerLauncher, str, Any]:
+def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _MemberLauncher, str, Any]:
     workdir = tmp_path / "work"
     workdir.mkdir()
     state_dir = tmp_path / "state"
@@ -163,7 +136,7 @@ def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _WorkerLauncher, str
     state_db = StateDatabase(state_dir / "state.sqlite3")
     desired = DesiredStateStore(state_dir / "desired-state.json", state_db=state_db)
     policies = MemberLaunchPolicies()
-    launcher = _WorkerLauncher(policies)
+    launcher = _MemberLauncher(policies)
     events = CorrelatedDomainEvents()
     actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=desired, actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(actor, events)
@@ -179,6 +152,7 @@ def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _WorkerLauncher, str
         state_db=None,
         _harnesses=harnesses,
         _cell_member_policies=policies,
+        launch_digests=launcher.digests,
         logged=[],
     )
     facts = DictLocalMemberFacts(
@@ -276,7 +250,7 @@ def test_allow_revision_restarts_verifies_and_reports_the_new_digest(tmp_path: P
         port.close()
 
 
-def test_failed_ready_ack_keeps_the_last_effective_policy_and_degrades(
+def test_a_member_that_is_not_ready_keeps_the_last_effective_policy_and_degrades(
     tmp_path: Path,
 ) -> None:
     coordinator, launcher, agent_id, port = _rig(tmp_path)
@@ -303,13 +277,13 @@ def test_failed_ready_ack_keeps_the_last_effective_policy_and_degrades(
         assert member.policy_digest == _digest(("Read",), ())
         assert member.running is True
         assert member.admitting_work is False
-        assert "different policy digest" in (member.last_error or "")
+        assert "did not report ready" in (member.last_error or "")
         assert rev2.param("cell.members") == {"w1": {"allow": ["Read", REFUSE_RULE]}}
         assert coordinator.can_admit_work(rev2.cell_id, "w1") is False
         failed = [fields for level, event, fields in _policy_events(port)
                   if event == "cell.member_policy_apply_failed"]
         assert len(failed) == 1
-        assert failed[0]["code"] == "POLICY_NOT_ACKNOWLEDGED"
+        assert failed[0]["code"] == "MEMBER_NOT_READY"
         assert failed[0]["rolledBack"] is True and failed[0]["rollbackCode"] is None
         assert failed[0]["policyDigest"] == _digest(("Read", REFUSE_RULE), ())
         assert failed[0]["previousPolicyDigest"] == _digest(("Read",), ())
@@ -323,28 +297,6 @@ def test_failed_ready_ack_keeps_the_last_effective_policy_and_degrades(
         assert len(launcher.launches) == 3
     finally:
         port.close()
-
-
-def test_isolated_worker_loads_the_policy_model_from_its_sibling_path() -> None:
-    worker = WORKER_MODEL.with_name("_agent_sdk_worker.py")
-    assert 'with_name("authority_model.py")' in worker.read_text(encoding="utf-8")
-    script = (
-        "import importlib.util, sys\n"
-        "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
-        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-        "assert not any(name.startswith('mobe') for name in sys.modules)\n"
-        "print(m.policy_digest(harness='claude', headless=True, allow=['Read'], deny=[]))\n"
-    )
-    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(WORKER_MODEL)],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env,
-        cwd=str(WORKER_MODEL.parent),
-    )
-    assert result.stdout.strip() == _digest(("Read",), ())
 
 
 def test_parser_reads_member_allow_and_deny_verbatim() -> None:
@@ -458,72 +410,31 @@ def test_policy_apply_intent_carries_the_effective_spec_for_rollback() -> None:
 
 
 def test_policy_digest_is_order_independent_and_field_sensitive() -> None:
-    first = policy_digest(
-        harness="claude", headless=True, allow=("Read", "Bash(mobe:*)"), deny=("Bash(rm:*)",)
+    first = policy_digest(harness="claude", allow=("Read", "Bash(mobe:*)"), deny=("Bash(rm:*)",))
+    assert first == policy_digest(
+        harness="claude", allow=("Bash(mobe:*)", "Read"), deny=("Bash(rm:*)",)
     )
-    reordered = policy_digest(
-        harness="claude", headless=True, allow=("Bash(mobe:*)", "Read"), deny=("Bash(rm:*)",)
-    )
-    assert first == reordered
+    assert first != policy_digest(harness="claude", allow=("Read",), deny=("Bash(rm:*)",))
     assert first != policy_digest(
-        harness="claude", headless=True, allow=("Read",), deny=("Bash(rm:*)",)
-    )
-    assert first != policy_digest(
-        harness="claude", headless=False, allow=("Read", "Bash(mobe:*)"), deny=("Bash(rm:*)",)
-    )
-    assert first != policy_digest(
-        harness="pi", headless=True, allow=("Read", "Bash(mobe:*)"), deny=("Bash(rm:*)",)
+        harness="pi", allow=("Read", "Bash(mobe:*)"), deny=("Bash(rm:*)",)
     )
 
 
-def _ready(**overrides: object) -> dict[str, object]:
-    authority: dict[str, object] = {
-        "enabled": True,
-        "protocol": protocol_version(),
-        "policyDigest": "d" * 64,
-        "version": 3,
-    }
-    authority.update(overrides)
-    return {"authority": authority}
+def test_policy_digest_is_the_one_running_terminals_carry() -> None:
+    assert policy_digest(harness="claude", allow=("Read",), deny=()) == POLICY_DIGEST
 
 
-def test_require_policy_ack_accepts_the_exact_policy() -> None:
-    require_policy_ack(_ready(), digest="d" * 64, version=3)
-
-
-@pytest.mark.parametrize(
-    "ready",
-    [
-        {},
-        {"authority": None},
-        {"authority": []},
-        _ready(enabled=False),
-        _ready(protocol=True),
-        _ready(protocol=1.0),
-        _ready(protocol="1"),
-        _ready(protocol=2),
-        _ready(policyDigest="e" * 64),
-        _ready(version=2),
-        _ready(version=True),
-        _ready(version="3"),
-    ],
-)
-def test_require_policy_ack_rejects_anything_else(ready: object) -> None:
-    with pytest.raises(PolicyHandshakeError):
-        require_policy_ack(ready, digest="d" * 64, version=3)  # type: ignore[arg-type]
-
-
-def test_policy_harnesses_are_the_native_permission_set_rows() -> None:
-    native = {
+def test_policy_harnesses_are_the_supported_permission_set_rows() -> None:
+    supported = {
         harness
         for harness in DECLARED_HARNESSES
-        for headless in (False, True)
-        if support(harness, headless=headless, capability=Capability.PERMISSION_SET).level
-        is SupportLevel.NATIVE
+        if support(
+            harness, headless=harness == WORKER_HARNESS, capability=Capability.PERMISSION_SET
+        ).level is not SupportLevel.UNSUPPORTED
     }
-    assert native == set(POLICY_HARNESSES) == {"claude"}
+    assert supported == set(POLICY_HARNESSES) == {"claude"}
     for harness in DECLARED_HARNESSES:
-        assert supports_policy(harness) is (harness in native)
+        assert supports_policy(harness) is (harness in supported)
 
 
 def test_replaying_a_revision_for_a_member_awaiting_facts_leaves_a_rolled_back_sibling_alone(

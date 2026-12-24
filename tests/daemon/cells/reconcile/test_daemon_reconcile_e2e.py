@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from mobe.core.domain.cells.model import CellMember
-from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies, protocol_version
+from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
 from mobe.core.domain.cells.reconcile import (
     CELL_MEMBER_ENSURE,
     CELL_MEMBER_STOP,
@@ -35,15 +35,15 @@ from mobe.kernel import HarnessLaunchSpec
 from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
 
 
 class _FakeManagedProcess:
-    def __init__(self, spec: HarnessLaunchSpec, ready: dict[str, object] | None = None) -> None:
+    def __init__(self, spec: HarnessLaunchSpec) -> None:
         self.spec = spec
         self.running = True
         self.pid = 4242
         self.stops = 0
-        self.last_ready = ready
 
     def wait_ready(self, *, timeout: float = 5.0) -> bool:
         return self.running
@@ -54,25 +54,17 @@ class _FakeManagedProcess:
 
 
 class _RecordingLauncher:
-    """Acknowledges the member policy it launched with, as the claude worker does."""
+    """Records each launch with the policy it got."""
 
     def __init__(self, policies: MemberLaunchPolicies) -> None:
         self._lock = threading.Lock()
         self._policies = policies
+        self.digests = LaunchDigests()
         self.started: list[tuple[HarnessLaunchSpec, _FakeManagedProcess]] = []
 
     def start(self, spec: HarnessLaunchSpec) -> _FakeManagedProcess:
-        launch = self._policies.policy_for(spec)
-        ready: dict[str, object] = {"type": "ready"}
-        if launch is not None:
-            ready["authority"] = {
-                "enabled": True,
-                "protocol": protocol_version(),
-                "policyDigest": launch.digest,
-                "version": launch.version,
-            }
-        process = _FakeManagedProcess(spec, ready)
-        self._policies.record_launch_process(spec, process)
+        self.digests.record(spec, self._policies.policy_for(spec))
+        process = _FakeManagedProcess(spec)
         with self._lock:
             self.started.append((spec, process))
         return process
@@ -131,7 +123,6 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
                     harness="claude",
                     name="worker",
                     member="w1",
-                    headless=True,
                     cwd=str(workdir),
                     command=("/usr/bin/claude",),
                     model="sonnet",
@@ -140,7 +131,6 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
                     harness="claude",
                     name="worker",
                     member="w2",
-                    headless=True,
                     cwd=str(workdir),
                     command=("/usr/bin/claude",),
                     model="haiku",
@@ -164,6 +154,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         _actor_hosts=actor_hosts,
         _harnesses=harnesses,
         _cell_member_policies=policies,
+        launch_digests=launcher.digests,
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
         _log=lambda _level, _component, event, **fields: logged.append((event, fields)),
     )
@@ -305,7 +296,6 @@ def test_app_local_member_facts_fails_closed_when_agent_missing_with_cross_agent
                     harness="claude",
                     name="other",
                     member="w1",
-                    headless=True,
                     cwd=str(workdir),
                     command=("/usr/bin/claude",),
                     model="opus",
