@@ -280,3 +280,22 @@ fn a_blocked_reply_does_not_delay_forced_close() {
     let _ = queryable.undeclare().wait();
     owner.close(Some(WAIT)).unwrap();
 }
+
+#[test]
+fn close_during_candidate_open_leaves_no_workers() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let (opening, release) = factory.hold_open(1);
+    let reconfiguring = owner.clone();
+    let worker = thread::spawn(move || reconfiguring.reconfigure(TransportConfig::default()));
+    opening.recv_timeout(WAIT).unwrap();
+
+    owner.close(Some(WAIT)).unwrap();
+    release.send(()).unwrap();
+
+    assert_eq!(worker.join().unwrap(), Err(TransportError::Closed));
+    assert_eq!(factory.real(0).query_pool.status(), [(0, 512)]);
+    assert!(factory.real(0).query_pool.is_shutdown());
+    assert!(factory.real(0).callback_lanes.is_shutdown());
+    assert_eq!(owner.health().state, SessionState::Closed);
+}

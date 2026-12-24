@@ -5,7 +5,7 @@
 // the retiring session no longer owns any listeners. Err keeps it quarantined.
 // `Session::retired` is that confirmation: the native close has succeeded, and
 // what is left, such as a handler still running, does not hold up a rebuild.
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -323,6 +323,8 @@ pub struct ZenohSessionFactory {
     diagnostics: Mutex<Option<Arc<crate::diagnostics::DiagnosticHub>>>,
     callback_lanes: Mutex<Option<Arc<crate::lanes::CallbackLanes>>>,
     query_pool: Mutex<Option<Arc<crate::query::QueryPool>>>,
+    lifecycle: Mutex<()>,
+    closed: AtomicBool,
 }
 
 impl ZenohSessionFactory {
@@ -332,11 +334,23 @@ impl ZenohSessionFactory {
     ) -> TransportResult<Arc<ZenohSession>> {
         use zenoh::Wait;
 
+        if self.closed.load(AtomicOrdering::Acquire) {
+            return Err(TransportError::Closed);
+        }
         let native_config = zenoh::config::Config::from_json5(&config.to_json5()?)
             .map_err(|error| TransportError::Native(error.to_string()))?;
         let session = zenoh::open(native_config)
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
+        let _lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.closed.load(AtomicOrdering::Acquire) {
+            drop(_lifecycle);
+            let _ = session.close().wait();
+            return Err(TransportError::Closed);
+        }
         let drops = self
             .drops
             .lock()
@@ -438,10 +452,19 @@ impl SessionFactory for ZenohSessionFactory {
         session: Arc<dyn Session>,
         deadline: Option<Duration>,
     ) -> TransportResult<()> {
-        session.close_for_rebuild(deadline, false)
+        if self.closed.load(AtomicOrdering::Acquire) {
+            session.close(deadline)
+        } else {
+            session.close_for_rebuild(deadline, false)
+        }
     }
 
     fn shutdown_workers(&self, deadline: Duration) -> bool {
+        let _lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.closed.store(true, AtomicOrdering::Release);
         let queries_stopped = self
             .query_pool
             .lock()
