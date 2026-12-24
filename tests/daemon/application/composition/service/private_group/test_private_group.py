@@ -61,6 +61,7 @@ def accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, manager: ServiceMa
     switch = tmp_path / "nsswitch.conf"
     switch.write_text(LOCAL)
     monkeypatch.setattr(account, "_ACCOUNT_SOURCES", switch, raising=False)
+    monkeypatch.setattr(account, "_SSSD_CONFIG", tmp_path / "sssd", raising=False)
     monkeypatch.setattr(pwd, "getpwuid", lambda _uid: known.user)
     monkeypatch.setattr(pwd, "getpwall", lambda: known.users)
     monkeypatch.setattr(grp, "getgrgid", lambda _gid: known.group)
@@ -132,9 +133,9 @@ def test_an_access_list_is_refused(manager: ServiceManager, accounts: Accounts, 
 
 
 @pytest.mark.parametrize("sources", [
-    "passwd: files systemd sss\ngroup: files\n",
     "passwd: files\ngroup: files ldap\n",
-    "passwd: files\ngroup: files\ninitgroups: files sss\n",
+    "passwd: files winbind\ngroup: files\n",
+    "passwd: files\ngroup: files\ninitgroups: files ldap\n",
     "passwd: compat\ngroup: compat\n",
     "passwd: files\n",
     None,
@@ -147,6 +148,50 @@ def test_accounts_that_cannot_all_be_listed_are_refused(
         switch.unlink()
     else:
         switch.write_text(sources)
+    assert _refusal(manager).reason == REFUSED
+
+
+UBUNTU_DESKTOP = "passwd: files systemd sss\ngroup: files systemd sss\nautomount:  sss\n"
+
+
+@pytest.mark.parametrize("folders", [[], ["sssd"], ["sssd", "sssd/conf.d"]])
+def test_sssd_that_is_installed_but_not_configured_is_accepted(
+    manager: ServiceManager, accounts: Accounts, tmp_path: Path, folders: list[str]
+) -> None:
+    (tmp_path / "nsswitch.conf").write_text(UBUNTU_DESKTOP)
+    for folder in folders:
+        (tmp_path / folder).mkdir()
+    manager.install()
+    assert manager.unit_path.is_file()
+
+
+@pytest.mark.parametrize("name", ["sssd.conf", "conf.d/company.conf"])
+@pytest.mark.parametrize("database", ["passwd", "group", "initgroups"])
+def test_sssd_with_a_configuration_is_refused(
+    manager: ServiceManager, accounts: Accounts, tmp_path: Path, name: str, database: str
+) -> None:
+    lines = {"passwd": "files", "group": "files", "initgroups": "files"} | {database: "files sss"}
+    (tmp_path / "nsswitch.conf").write_text("".join(f"{key}: {value}\n" for key, value in lines.items()))
+    found = tmp_path / "sssd" / name
+    found.parent.mkdir(parents=True)
+    found.touch()
+    assert _refusal(manager).reason == REFUSED
+
+
+@pytest.mark.parametrize("function", ["lstat", "listdir"])
+def test_an_sssd_configuration_that_cannot_be_read_is_refused(
+    monkeypatch: pytest.MonkeyPatch, manager: ServiceManager, accounts: Accounts, tmp_path: Path, function: str
+) -> None:
+    (tmp_path / "nsswitch.conf").write_text(UBUNTU_DESKTOP)
+    (tmp_path / "sssd/conf.d").mkdir(parents=True)
+    real = getattr(os, function)
+
+    def denied(path: object, *args: object, **more: object) -> object:
+        if str(path).startswith(str(tmp_path / "sssd")):
+            raise PermissionError(path)
+        return real(path, *args, **more)
+
+    monkeypatch.setattr(os, function, denied)
     assert _refusal(manager).reason == REFUSED
 
 
