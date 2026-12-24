@@ -164,6 +164,15 @@ def test_a_failed_hand_over_leaves_the_invitation_unused(network):
     assert network.pass_with(device("b", invite="i-2")) == {}
 
 
+def test_the_invitation_is_recorded_before_the_rows_go_over(network):
+    network.pass_with(device("b"))
+    network.pass_with(gone("b"))
+    put, seen = network.sidecar.put, []
+    network.sidecar.put = lambda params: seen.append(json.loads(network.record.read_text())) or put(params)
+    network.pass_with(device("b", invite="i-2"))
+    assert seen == [{ROOT: {"b": ["i-2", 2]}}]
+
+
 def test_without_an_invitation_record_a_removed_device_stays_removed(network):
     network.pass_with(device("a", invite=None), device("b"))
     network.pass_with(device("a", invite=None), gone("b"))
