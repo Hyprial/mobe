@@ -80,7 +80,7 @@ def launch_row(app, agent, member, row):
             return None
         if row.session_ref and (row.model_binding is None or row.model_binding['bindingRef'] != binding.binding_ref
                                 or row.harness != config.harness or row.model != config.model):
-            refuse_resume((row,), replace(_with_binding(row, binding), session_ref=row.session_ref))
+            refuse_resume((row,), replace(_with_binding(row, binding), headless=config.mode == 'headless'))
     elif (
         config.auth_kind != "connection"
         or config.harness != "pi"
