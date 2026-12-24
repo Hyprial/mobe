@@ -25,8 +25,8 @@ jobs:
         run: uv sync --locked --python 3.12 --extra test
       - name: Test against the pinned CLI in a disposable home
         env:
-          MAGPIE_RELEASE: '0.1.5692'
-          MAGPIE_SHA256: e3c7e2bb8a6e00c546d6d0bee533b3ddf5a85db0f1ba4c848a52484f086562b7
+          MAGPIE_RELEASE: '0.1.7042'
+          MAGPIE_SHA256: 28a9669f5f30f810537a4ed44d955d4249f63a786fba15d2af8b7a7668147cb5
         run: |
           set -euo pipefail
           dest=$(mktemp -d "${RUNNER_TEMP}/magpie-release.XXXXXXXX")

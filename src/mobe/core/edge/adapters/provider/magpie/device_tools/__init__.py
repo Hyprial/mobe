@@ -19,12 +19,12 @@ from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import current_uid, mark_executable
 
 TOOLS = ("magpie", "codex", "claude", "pi", "agy")
-VERSION = "0.1.5692"
+VERSION = "0.1.7042"
 RELEASES = {
-    "linux-amd64": (100241570, "e3c7e2bb8a6e00c546d6d0bee533b3ddf5a85db0f1ba4c848a52484f086562b7"),
-    "linux-arm64": (92143778, "9991820550d7144064c5fe0274ffb28449f0dc4d6a87fdc3c557b994735c59f7"),
-    "darwin-amd64": (101592592, "1e32d6d63b7b4c9e51d9a795c6fa1022003fd6051df2cbc5cd006747c7bcb6a0"),
-    "darwin-arm64": (94187810, "16953cb70de147bc2cd1efe085030fa049c536b8de0a20184dc64404660db5a5"),
+    "linux-amd64": (112337058, "28a9669f5f30f810537a4ed44d955d4249f63a786fba15d2af8b7a7668147cb5"),
+    "linux-arm64": (103219362, "5db26eccb4425484d88f9f909147e8493383f4bce11055919d8705733e8ed411"),
+    "darwin-amd64": (113876768, "edc04d793ba001e7559e1a18e44f8f3bdb22e9f795a2b17bc23cdd043d1afd8e"),
+    "darwin-arm64": (105395586, "521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd"),
 }
 APPROVED_DOWNLOADS: frozenset[tuple[str, str, str]] = frozenset()
 TERMINAL = ("installed", "failed", "canceled")
@@ -80,7 +80,7 @@ def compatibility(tool, version):
     if tool == "magpie":
         if tuple(map(int, version.split("."))) < (0, 1, 5692):
             return "unsupported"
-        if version in (VERSION, "0.1.6098"):
+        if version in ("0.1.5692", "0.1.6098", VERSION):
             return "supported"
     return "unknown"
 
