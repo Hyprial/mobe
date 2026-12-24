@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+from time import monotonic
 
 import pytest
 
@@ -41,7 +42,14 @@ def used(installed: dict[str, str]) -> dict[str, str]:
     return installed
 
 
-def test_a_first_install_says_how_to_set_mobe_up(installed: dict[str, str]) -> None:
+def test_a_first_install_says_how_to_set_mobe_up(env: dict[str, str], site: object) -> None:
+    site.offer(NEW)
+    result = _install(env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.rstrip().endswith(FIRST)
+
+
+def test_an_installed_mobe_that_was_never_set_up_gets_the_same_hint(installed: dict[str, str]) -> None:
     result = _install(_daemon(installed, running=True, version=OLD))
     assert result.returncode == 0, result.stderr
     assert result.stdout.rstrip().endswith(FIRST)
@@ -71,7 +79,25 @@ def test_a_daemon_on_the_old_version_is_reported(used: dict[str, str], daemon: d
     assert result.returncode == 0, result.stderr
     assert RESTART in result.stdout
     assert INTERRUPTS in result.stdout
-    assert (f"({OLD})" in result.stdout) is ("version" in daemon)
+    told = f"daemon is still running version {OLD}." if "version" in daemon else "daemon may still be running the previous version."
+    assert told in result.stdout
+
+
+@pytest.mark.skipif(WINDOWS, reason="install.ps1 stops the daemon before the update")
+def test_a_status_command_that_hangs_does_not_hold_the_update(used: dict[str, str]) -> None:
+    started = monotonic()
+    result = _install({**used, "TEST_DAEMON_STATUS": "hang"})
+    assert result.returncode == 0, result.stderr
+    assert monotonic() - started < 40
+    assert f"Installed mobe {NEW}" in result.stdout
+    assert RESTART not in result.stdout
+
+
+@pytest.mark.skipif(WINDOWS, reason="HOME is a Unix variable")
+def test_an_update_without_the_home_variable_succeeds(installed: dict[str, str]) -> None:
+    result = _install({name: value for name, value in installed.items() if name != "HOME"})
+    assert result.returncode == 0, result.stderr
+    assert f"Installed mobe {NEW}" in result.stdout
 
 
 @pytest.mark.skipif(WINDOWS, reason="install.ps1 stops the daemon before the update")

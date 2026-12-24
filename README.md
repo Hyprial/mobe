@@ -119,9 +119,10 @@ The installer downloads a prebuilt wheel, checks its SHA-256 against the publish
 `SHA256SUMS`, and installs it with [uv](https://docs.astral.sh/uv/). If uv is missing, it installs
 uv first into `~/.local/bin` without editing your shell profile. When you see
 `Installed mobe <version>`, open a new terminal so that `mobe` is on your `PATH`
-(run `uv tool update-shell` if it is not). On a first install it ends by printing
-`Next: run "mobe init", then "mobe login".`; it never runs either itself. After an update on macOS
-or Linux it tells you when the daemon still runs the old version and how to restart it; on Windows
+(run `uv tool update-shell` if it is not). When there is no mobe home (`~/.mobe`) yet, it
+ends by printing `Next: run "mobe init", then "mobe login".`; it never runs either itself. After an
+update on macOS or Linux it tells you when the daemon may still run the old version and how to
+restart it; on Windows
 it stops the daemon before the update and tells you how to start it again.
 
 ### Release tracks

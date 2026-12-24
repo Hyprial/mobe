@@ -115,9 +115,10 @@ class _Site:
         name = f"mobe-{version}-py3-none-{self._tag}.whl"
         body = _pack(
             self._directory / name, "mobe", version,
-            "import os\nimport sys\n\nimport mobedep\n\n\ndef main():\n"
+            "import os\nimport sys\nimport time\n\nimport mobedep\n\n\ndef main():\n"
             "    if sys.argv[1:] == ['daemon', 'status', '--json']:\n"
-            "        sys.stdin.read()\n        print(os.environ.get('TEST_DAEMON_STATUS', ''))\n"
+            "        sys.stdin.read()\n        answer = os.environ.get('TEST_DAEMON_STATUS', '')\n"
+            "        print(answer, flush=True)\n        time.sleep(60 if answer == 'hang' else 0)\n"
             "    else:\n        print('mobe', mobedep.VERSION)\n",
             f"Requires-Dist: mobedep=={version}\n", "[console_scripts]\nmobe = mobe:main\n",
         )

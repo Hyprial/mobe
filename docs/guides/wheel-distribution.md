@@ -45,8 +45,9 @@ If needed, run `uv tool update-shell` and open a new terminal to expose the CLI.
 When the mobe home (`MOBE_HOME`, or `~/.mobe`) does not exist yet, the last output line is
 `Next: run "mobe init", then "mobe login".`; the scripts only print it and never execute either
 command (`init` starts the daemon and may register a service; `login` opens a browser). When the
-home exists, `install.sh` asks `mobe daemon status` once and, if the daemon still runs another
-version than the one just installed, prints `mobe daemon restart` as the next step.
+home exists, `install.sh` asks `mobe daemon status` once, for at most 10 seconds. If the daemon runs
+another version than the one just installed, or does not say which one (nobody is signed in), the
+script prints `mobe daemon restart` as the next step.
 
 `MOBE_DL_BASE` is an isolated-test override, not a production mirror selector.
 Changing it changes the trusted source of both the manifest and wheels. SHA-256
