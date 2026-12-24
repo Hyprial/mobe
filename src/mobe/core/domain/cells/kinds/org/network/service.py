@@ -63,13 +63,13 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     leave_request_admitted,
 )
 from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt, execute_join
-from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy
+from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy, canonical_member_uri
 from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     update_org_create,
 )
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
-from mobe.kernel import canonical_user_uri, ipc_errors, parse_user_uri
+from mobe.kernel import canonical_user_uri, ipc_errors
 from mobe.identity import (
     BootstrapStep,
     DeviceRecord,
@@ -126,16 +126,6 @@ class OrgNetworkError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.details = details or {}
-
-
-def _canonical_member_uri(user: str) -> str:
-    """Validate IPC member input and return its canonical OrgFS key."""
-
-    if user.startswith("user:"):
-        if parse_user_uri(user) is None:
-            raise ValueError("user must be a canonical user:<owner> URI")
-        return user
-    return canonical_user_uri(user)
 
 
 class OrgNetworkService(TailnetLifecycle):
@@ -496,7 +486,7 @@ class OrgNetworkService(TailnetLifecycle):
                operation_id: str | None = None, device_ids: list[str] | None = None,
                project_devices: Callable[[str, dict], None] | None = None) -> dict[str, Any]:
         """Remove ``user``; their protected rows remain as inert history."""
-        _canonical_member_uri(user)
+        canonical_member_uri(user)
         self._require_allows(
             org=org, action=ACTION_REMOVE, resource=RESOURCE_ORG_MEMBERS
         )
