@@ -34,7 +34,6 @@ from mobe.identity import (
     AgentError,
     HandoverNotice,
 )
-from mobe.core.runtime.ports.interface import mark_user_named_session
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel import PortAdmission
@@ -730,7 +729,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
         if resume_ref is not None and not spec.headless:
             self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec), resume_ref)
-        mark_user_named_session(resume_ref)
+        self.__dict__.setdefault("_new_conversations", set()).discard(spec.name)
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
@@ -829,8 +828,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
     def _note_new_conversation(
         self, spec: HarnessLaunchSpec, retained: HarnessLaunchSpec | None
     ) -> tuple[str, ...]:
-        """Say once that a start did not continue the conversation from before the update.
+        """Say once that a start did not continue the conversation of the member.
 
+        The terminal connector notes a saved session that is missing (#2542); a
+        conversation from before the update is noted here.
         ``agent.list`` shows it as ``restoreStatus: new-session`` until the
         next start of the Agent or of the daemon.
         """
@@ -838,13 +839,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         from mobe.core.runtime.agent.interface import NEW_CONVERSATION_NOTE, take_replaced_session
 
         shown = self.__dict__.setdefault("_new_conversations", set())
-        shown.discard(spec.name)
-        if retained is None or take_replaced_session(
+        if retained is not None and take_replaced_session(
             self.state_db, spec.harness, spec.member or spec.name
-        ) is None or spec.session_ref is not None:
-            return ()
-        shown.add(spec.name)
-        return (NEW_CONVERSATION_NOTE,)
+        ) is not None and spec.session_ref is None:
+            shown.add(spec.name)
+        return (NEW_CONVERSATION_NOTE,) if spec.name in shown else ()
 
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.

@@ -7,6 +7,9 @@ Decision record (hc-only, #2465, 2026-12-25):
 - Codex's ID is looked for at each liveness check until it is found; the daemon's
   session-ref pass then stores it in the member's row. A program that ended keeps
   its row until that has happened. mobe never guesses between two sessions.
+- A saved session whose file is missing gives way to a new one (#2542). The member's
+  row keeps the old ID until the new one is known, so the launch file names the old
+  one as ``replaced``: a restarted daemon must not take it for the running session.
 - mobe follows no turns here. hc's state is all there is, and new messages are
   announced as for every other member.
 """
@@ -28,6 +31,7 @@ from mobe.kernel import read_private_file, secure_private_directory, write_priva
 
 from ..members import member_launch_binding, shelve_member_launch
 from ..supervisor import terminal_user_folders
+from .prepare import has_saved_session
 from .process import MemberProcess
 
 
@@ -39,9 +43,10 @@ class CodexMemberProcess(MemberProcess):
         super().__init__(owner, supervisor, observed, replace(spec, session_ref=signing.decode()), token, channel,
                          directory)
         self.spec, self.session_ref = spec, spec.session_ref
-        self.sessions = None
-        if self.session_ref is None:
-            self.sessions = json.loads((directory / 'sessions-before.json').read_text(encoding='utf-8'))
+        before = directory / 'sessions-before.json'
+        self.sessions = {} if self.session_ref and not before.exists() else json.loads(before.read_text(encoding='utf-8'))
+        if self.sessions.pop('replaced', None) == self.session_ref:
+            self.session_ref = None
 
     def liveness(self):
         with self._lock:
@@ -81,17 +86,22 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
     app = owner.app
     context = getattr(launch, 'runtime_context', None) or channel.runtime_context
     environment = dict(gateway if launch is None else launch.environment.for_exec())
+    model_launch = launch if getattr(launch, 'model_execution', None) is not None else None
+    cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
+    continues = session is not None and has_saved_session(
+        spec, session, context=context, environment=environment, cwd=cwd, bound=model_launch is not None)
+    resumed = session if continues else None
     plan = codex_plan(load_manifest(channel.mobe_home), operator_skill=selects_operator_skill(agent))
     digest = _launch_digest(app, agent, spec, channel)
     signing = directory / 'session-ref'
     write_private_file_atomic(signing, channel.session_ref.encode(), exclusive=True)
     with app._agent_runtime_launch_custody(context) if launch is not None else nullcontext():
         command = prepare_codex_terminal(
-            spec, context=context, command=spec.command or spec.resolved_command(('codex',)),
-            cwd=Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name)),
-            environment=environment, session_ref=session, config_args=plan.config_args, full_access=channel.full_access,
+            replace(spec, session_ref=resumed), context=context, cwd=cwd,
+            command=spec.command or spec.resolved_command(('codex',)),
+            environment=environment, session_ref=resumed, config_args=plan.config_args, full_access=channel.full_access,
             instructions=member_start_text(app, agent, launch_member_name(agent, spec)),
-            gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
+            gateway_launch=model_launch,
             interactive_channel=dict(actor=channel.actor, mobe_home=channel.mobe_home, state_dir=channel.state_dir,
                                      session_ref_file=signing),
         )
@@ -99,7 +109,8 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
             materialize_codex_skill_root(plan.skill_dirs, Path(command.env['HOME']) / '.agents' / 'skills')
         root = command.env['CODEX_HOME']
         write_private_file_atomic(directory / 'sessions-before.json', json.dumps({
-            'root': root, 'cwd': command.cwd, 'known': [path.name for path in codex_session_files(root)]}).encode())
+            'root': root, 'cwd': command.cwd, 'known': [path.name for path in codex_session_files(root)],
+            **({} if continues else {'replaced': session})}).encode())
         terminal = supervisor.ensure_running_and_run_terminal(
             command.argv, agent_id=key.agent_id, member=key.member, role=key.role, spec_digest=digest,
             launch_id=launch_id, cwd=command.cwd, keep=False,
@@ -108,6 +119,7 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
                      if row.ref == terminal.address and row.launch_id == launch_id.hex), None)
     if observed is None or observed.evidence is not TerminalEvidence.LIVE:
         raise RuntimeError('Codex did not reach a live terminal')
+    owner.note_conversation(spec, session, continues)
     return observed
 
 

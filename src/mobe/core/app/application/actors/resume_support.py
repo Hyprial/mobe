@@ -49,11 +49,12 @@ class _ResumeSupportMixin:
             root = binding_directory(spec, self._agent_registry.home_receipt(spec.name).path)
             if not root.is_dir():
                 raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
-            if spec.harness in {"claude", "codex"}:
+            if spec.harness in {"claude", "codex", "pi"}:
                 require_resumable_session(
                     harness=spec.harness, name=spec.name,
                     cwd=spec.cwd or "", session_ref=session_ref, home=root,
                     config_home=root / "claude" if spec.harness == "claude" else root,
+                    pi_sessions=root / "sessions",
                 )
             return
         require_resumable_harness(spec.harness)
@@ -108,7 +109,23 @@ class _ResumeSupportMixin:
             home=Path.home(),
             pi_agent_dir=os.environ.get("PI_CODING_AGENT_DIR"),
             runtime_context=runtime_context,
+            pi_sessions=None if runtime_context is None else runtime_context.roots.session_root,
         )
+
+    def _has_saved_session(self, spec: HarnessLaunchSpec, session_ref: str) -> bool:
+        """Whether a session the user did not name can be continued as far as is known before the start.
+
+        Without one the connector decides (#2542): a missing conversation gives way to
+        a new one, and one that cannot be read refuses the start.
+        """
+
+        try:
+            self._require_resumable_session(spec, session_ref)
+        except DaemonRequestError as error:
+            if error.code != ipc_errors.RESUME_SESSION_NOT_FOUND:
+                raise
+            return False
+        return True
 
     def _verify_started_resume(
         self, spec: HarnessLaunchSpec, session_ref: str, *, timeout: float,

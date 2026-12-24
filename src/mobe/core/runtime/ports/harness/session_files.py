@@ -16,26 +16,7 @@ __all__ = [
     "SessionFileNotFound",
     "SessionFileOutsideCwd",
     "claude_project_dir_name",
-    "is_user_named_session",
-    "mark_user_named_session",
 ]
-
-_USER_NAMED: set[str] = set()
-
-
-def mark_user_named_session(session_ref: str | None) -> None:
-    """An id the user named is never replaced for the rest of this daemon process.
-
-    The mark is never taken back: a start can return before its launch has had
-    Claude's answer, and two starts can name the same id.
-    """
-
-    if session_ref is not None:
-        _USER_NAMED.add(session_ref)
-
-
-def is_user_named_session(session_ref: str) -> bool:
-    return session_ref in _USER_NAMED
 
 _CLAUDE_NON_ALNUM = re.compile(r"[^A-Za-z0-9]")
 

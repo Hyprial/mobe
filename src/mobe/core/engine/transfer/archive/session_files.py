@@ -28,7 +28,9 @@ Verified facts the rules rest on:
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -66,6 +68,26 @@ def _real_cwd(cwd: str) -> str:
     return str(Path(cwd).expanduser().resolve())
 
 
+def _listed(directory: Path) -> list[Path]:
+    """The entries of *directory*; a missing one is empty, an unreadable one is an error."""
+
+    try:
+        return sorted(directory.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as error:
+        raise SessionFileError(f"cannot read the session folder {directory}: {error}") from error
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        raise SessionFileError(f"cannot read the session file {path}: {error}") from error
+
+
 def claude_session_file(config_home: Path, cwd: str, session_id: str) -> Path:
     """Locate a claude session transcript, encoded dir first, then global.
 
@@ -86,9 +108,9 @@ def claude_session_file_in_session_root(
 
     projects = Path(projects)
     direct = projects / claude_project_dir_name(cwd) / f"{session_id}.jsonl"
-    if direct.is_file():
+    if _is_file(direct):
         return direct
-    matches = sorted(projects.glob(f"*/{session_id}.jsonl")) if projects.is_dir() else []
+    matches = [path for path in (folder / f"{session_id}.jsonl" for folder in _listed(projects)) if _is_file(path)]
     if not matches:
         raise SessionFileNotFound(
             f"no claude session file for {session_id} under {projects}"
@@ -157,18 +179,28 @@ def pi_session_file(agent_dir: Path, cwd: str, session_ref: str) -> Path:
     return pi_session_file_in_dir(session_dir, session_ref)
 
 
-def pi_session_file_in_dir(session_dir: Path, session_ref: str) -> Path:
+def _pi_header_cwd(path: Path) -> object:
+    with path.open("rb") as stream:
+        return json.loads(stream.readline(_HEADER_SCAN_BYTES)).get("cwd")
+
+
+def pi_session_file_in_dir(session_dir: Path, session_ref: str, *, cwd: str | None = None) -> Path:
+    """Locate one session; with *cwd*, a session recorded for another folder does not count.
+
+    Pi itself opens a session only in the folder it was recorded for.
+    """
+
     # Deferred import: mobe.harnesses re-enters mobe.daemon at package load,
     # so this module (imported by daemon.application) must not touch the
     # harnesses package at top level.  pi_session itself is pure `re`.
     from mobe.core.edge.adapters.harness.pi.session import pi_session_id
 
     sanitized = pi_session_id(session_ref)
-    matches = (
-        sorted(session_dir.glob(f"*_{sanitized}.jsonl"))
-        if session_dir.is_dir()
-        else []
-    )
+    matches = [path for path in _listed(session_dir) if path.name.endswith(f"_{sanitized}.jsonl")]
+    if cwd is not None:
+        here = os.path.normcase(_real_cwd(cwd))
+        matches = [path for path in matches if _pi_header_id(path) == sanitized
+                   and os.path.normcase(str(_pi_header_cwd(path))) == here]
     if not matches:
         raise SessionFileNotFound(
             f"no pi session file for {session_ref!r} (pi id {sanitized!r}) "
@@ -274,8 +306,14 @@ def codex_rollout_file_in_session_root(
     """Locate a Codex rollout from P22's already-resolved session root."""
 
     sessions = Path(session_root)
-    matches = (
-        sorted(sessions.rglob(f"*{thread_id}.jsonl")) if sessions.is_dir() else []
+
+    def refuse(error: OSError) -> None:
+        if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            raise SessionFileError(f"cannot read the session folder {error.filename}: {error}") from error
+
+    matches = sorted(
+        Path(folder) / name for folder, _, names in os.walk(sessions, onerror=refuse)
+        for name in names if name.endswith(f"{thread_id}.jsonl")
     )
     if not matches:
         raise SessionFileNotFound(
@@ -359,10 +397,17 @@ def locate_session_file(
     home: Path,
     runtime_context: "AgentRuntimeContext | None" = None,
     config_home: Path | None = None,
+    pi_sessions: Path | None = None,
 ) -> Path:
-    """Locate the transcript in the configuration used for the worker launch."""
+    """Locate the transcript in the configuration used for the worker launch.
+
+    ``pi_sessions`` is the very folder a Pi launch uses; a session recorded
+    there for another folder than ``cwd`` is not found.
+    """
 
     session_root = _runtime_session_root(runtime_context, harness)
+    if harness == "pi" and pi_sessions is not None:
+        return pi_session_file_in_dir(pi_sessions, session_ref, cwd=cwd)
     if harness == "claude":
         if session_root is not None:
             return claude_session_file_in_session_root(

@@ -61,7 +61,7 @@ class MemberProcess:
         state = self.connector.desired.load()
         current_row = any(row.status == 'running' and not row.headless and
                           (row.harness, row.name, row.member, row.session_ref) ==
-                          (self.spec.harness, self.spec.name, self.spec.member, self.session_ref)
+                          (self.spec.harness, self.spec.name, self.spec.member, self.spec.session_ref)
                           for row in state.harnesses)
         return not self._closed and current_row and launch_resource_token(state, self.spec) == self.token
 

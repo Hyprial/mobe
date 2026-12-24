@@ -281,13 +281,18 @@ class _AgentStartMixin:
                   and not (exclude_stored_pi_approval and requested_cwd is None))
         if (params.get("approve") is True or chosen) and "--approve" not in args:
             args.append("--approve")
-        if session_ref is None and retained is not None:
+        named = session_ref is not None
+        if not named and retained is not None:
             session_ref = retained.session_ref
         if selected.model_binding is not None and session_ref is not None:
             from mobe.core.app.application.model_binding.admission import saved_session_model, refuse
             saved = saved_session_model(members, replace(selected, session_ref=session_ref))
             if saved != selected.model:
                 refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+        final = replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref)
+        if not named and session_ref is not None and not self._has_saved_session(final, session_ref):
+            final = replace(final, session_ref=None)
+            session_ref = None
         launch: JsonObject = {
             "provider": harness,
             "name": name,
@@ -319,8 +324,7 @@ class _AgentStartMixin:
         if session_ref is not None:
             launch["sessionRef"] = session_ref
         return start_member(self, agent, launch, create_params,
-                            replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref),
-                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+                            final, retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
 
 
 __all__ = ["_AgentStartMixin"]

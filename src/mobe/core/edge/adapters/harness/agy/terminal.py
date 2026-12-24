@@ -120,6 +120,7 @@ class PreparedAgyTerminal:
     cwd: Path = field(repr=False)
     environment: dict[str, str] = field(repr=False)
     warnings: tuple[str, ...] = ()
+    continues: bool = False
 
 
 def _absolute(path: Path) -> Path:
@@ -411,4 +412,4 @@ def prepare_agy_terminal(
         **state_env, "HOME": str(home), "USERPROFILE": str(home),
         "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor,
     }
-    return PreparedAgyTerminal((str(executable), *options, *resume), cwd, environment, warnings)
+    return PreparedAgyTerminal((str(executable), *options, *resume), cwd, environment, warnings, bool(resume))

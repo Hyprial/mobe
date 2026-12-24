@@ -32,6 +32,7 @@ class AgyMemberLaunch:
     directory: Path
     cwd: Path
     startup_warnings: tuple[str, ...]
+    continues: bool
 
     def cleanup(self):
         shutil.rmtree(self.directory)
@@ -73,4 +74,5 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
     own = {**launch.environment, **terminal_user_folders(launch.environment, channel.mobe_home)}
     return AgyMemberLaunch(
         launch.argv, {**own, 'MOBE_WORKER_SESSION_REF': session_ref}, directory, launch.cwd, launch.warnings,
+        launch.continues,
     )

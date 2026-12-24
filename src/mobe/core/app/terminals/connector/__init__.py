@@ -1,4 +1,9 @@
-"""Production member terminal launch, adoption, and daemon observation."""
+"""Production member terminal launch, adoption, and daemon observation.
+
+A saved conversation that is missing is replaced by a new one, never silently (#2542): the name goes into
+``app._new_conversations``, which ``agent.list`` shows as ``restoreStatus: new-session``, and the log names the old
+reference. Claude, Pi and agy keep the reference; Codex names its new session itself.
+"""
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -26,7 +31,7 @@ from ..members import (
 )
 from ..notices import AgentNotices
 from ..supervisor import terminal_user_folders
-from .prepare import prepare_launch
+from .prepare import has_saved_session, prepare_launch
 from .process import MemberProcess
 
 
@@ -137,11 +142,15 @@ class MemberTerminalConnector:
             cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
             digest = _launch_digest(app, agent, spec, channel)
             context = getattr(launch, 'runtime_context', None)
+            model_launch = launch if getattr(launch, 'model_execution', None) is not None else None
+            continues = session_ref is not None and (spec.harness == 'agy' or has_saved_session(
+                spec, session_ref, context=context or channel.runtime_context, environment=environment, cwd=cwd,
+                bound=model_launch is not None))
             prepared = prepare_launch(
                 spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
-                cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
+                cwd=cwd, session_ref=native_ref, mode='resume' if continues else 'fresh', digest=digest,
                 launch_id=launch_id, directory=directory,
-                gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
+                gateway_launch=model_launch,
                 operator_skill=selects_operator_skill(agent),
                 start_text=member_start_text(app, agent, launch_member_name(agent, spec)), log=app._log,
             )
@@ -173,6 +182,8 @@ class MemberTerminalConnector:
             process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory)
             process.launch_binding = binding
             process.startup_warnings = getattr(prepared, 'startup_warnings', ())
+            if prepared is not None:
+                self.note_conversation(spec, session_ref, continues and getattr(prepared, 'continues', True))
             return self._register(process)
         except BaseException:
             if process is not None:
@@ -181,6 +192,16 @@ class MemberTerminalConnector:
                 supervisor.stop_member_terminal(observed)
                 prepared.cleanup()
             raise
+
+    def note_conversation(self, spec, session_ref, continued):
+        """Remember whether this start had to leave the saved conversation behind."""
+        names = self.app.__dict__.setdefault('_new_conversations', set())
+        if session_ref is None or continued:
+            names.discard(spec.name)
+            return
+        names.add(spec.name)
+        self.app._log('warn', 'daemon', 'member.terminal.new_conversation', member=spec.member or spec.name,
+                      harness=spec.harness, previousSessionRef=session_ref)
 
     def _register(self, process):
         process.bind_if_confirmed()

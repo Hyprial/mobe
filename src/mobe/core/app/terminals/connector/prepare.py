@@ -2,6 +2,11 @@
 
 Claude gets the rules it had before plus mobe's message tools by name. A deny rule goes to Claude unchanged, and Claude
 lets it win over an allow rule.
+
+A saved session whose file is missing gives way to a new conversation, for a restore as for a start (#2542); the
+connector says so. "Missing" is judged in the very folder this launch uses. A folder that cannot be read, or two files
+for one session, refuse the start instead: nobody can tell then. Claude and Codex continue a session from any folder, Pi
+only in the folder it was recorded for. agy names its conversations itself, so its own launch code judges them.
 """
 
 import json
@@ -13,8 +18,39 @@ from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude
 from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal, require_supported_version
 from mobe.core.edge.adapters.provider.magpie.interface import read_tool_version
-from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
-from mobe.kernel import secure_private_directory, write_private_file_atomic
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS, binding_directory
+from mobe.kernel import DaemonRequestError, ipc_errors, secure_private_directory, write_private_file_atomic
+
+
+class SavedSessionUnusable(RuntimeError):
+    """Whether the conversation can be continued is unknown, so neither it nor a new one is started."""
+
+    code = ipc_errors.HARNESS_START_FAILED
+    permanent_start_failure = True
+    start_precondition_failure = True
+
+
+def has_saved_session(spec, session_ref, *, context, environment, cwd, bound):
+    """Whether the program will find the file of *session_ref*; *bound* is a launch with a Magpie model."""
+    from mobe.core.app.lifecycle.primitives import require_resumable_session
+
+    home = Path(environment.get('HOME') or Path.home())
+    root = binding_directory(spec, Path(environment['MOBE_AGENT_DIR'])) if bound else None
+    where = {}
+    if spec.harness == 'claude':
+        where['config_home'] = root / 'claude' if root else Path(environment.get('CLAUDE_CONFIG_DIR') or home / '.claude')
+    elif spec.harness == 'codex':
+        where['config_home'] = root or Path(context.roots.native_root)
+    else:
+        where['pi_sessions'] = root / 'sessions' if root else Path(context.roots.session_root)
+    try:
+        require_resumable_session(harness=spec.harness, name=spec.name, cwd=str(cwd), session_ref=session_ref, home=home, **where)
+    except DaemonRequestError as refused:
+        if refused.data['reason'] == 'not-found':
+            return False
+        raise SavedSessionUnusable(
+            f'The saved conversation cannot be continued, and no new one was started: {refused.__cause__}') from refused
+    return True
 
 
 @dataclass
