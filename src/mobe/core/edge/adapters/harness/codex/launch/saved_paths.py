@@ -14,37 +14,58 @@ that was interrupted after the rename is repaired by the next one. A database
 without the expected table is left alone, and one that is damaged or locked is
 logged and skipped: it may be a leftover Codex no longer reads. In the worst case
 Codex reports the conversation as missing, and nothing is lost.
+
+A move to another device is ``strict``: it passes ``new_path``, which knows where the
+old home went, and fails if a row misses a conversation that is in this folder.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+
+from mobe.core.runtime.ports.interface import MoveError, scan_session_files
 
 _LOGGER = logging.getLogger(__name__)
 _FOLDERS = ("sessions", "archived_sessions")
 
 
-def correct_saved_paths(home: Path) -> None:
+def correct_saved_paths(home: Path, new_path: Callable[[str], str | None] = lambda saved: None, *, strict: bool = False) -> None:
     for database in sorted(home.glob("state_*.sqlite")):
         try:
             with closing(sqlite3.connect(database, timeout=2)) as connection, connection:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(threads)")}
                 if not {"id", "rollout_path"} <= columns:
+                    if strict:
+                        raise sqlite3.DatabaseError("it has no list of conversations")
                     continue
                 rows = connection.execute("SELECT id, rollout_path FROM threads").fetchall()
-                moved = [(str(path), key) for key, saved in rows if (path := _moved_file(home, saved)) is not None]
+                moved = [(str(path), key) for key, saved in rows if (path := _moved_file(home, saved, new_path)) is not None]
                 if moved:
                     connection.executemany("UPDATE threads SET rollout_path = ? WHERE id = ?", moved)
+                rows = connection.execute("SELECT id, rollout_path FROM threads").fetchall() if strict else ()
+                for key, saved in rows:
+                    if not Path(saved or "").is_file() and _holds(home, key):
+                        raise sqlite3.DatabaseError(f"it looks for conversation {key} at {saved}")
         except sqlite3.Error as error:
+            if strict:
+                raise MoveError(f"Cannot correct the conversation paths in {database}: {error}") from error
             _LOGGER.warning("Codex conversation paths not corrected in %s: %s", database.name, error)
 
 
-def _moved_file(home: Path, saved: object) -> Path | None:
+def _holds(home: Path, key: object) -> bool:
+    return any(scan_session_files(home / folder, lambda name: name.endswith(f"{key}.jsonl"), depth=None) for folder in _FOLDERS)
+
+
+def _moved_file(home: Path, saved: object, new_path: Callable[[str], str | None]) -> Path | None:
     if not isinstance(saved, str) or not saved or Path(saved).is_relative_to(home):
         return None
+    known = new_path(saved)
+    if known is not None and Path(known).is_file():
+        return Path(known)
     parts = Path(saved).parts
     start = max((index for index, part in enumerate(parts) if part in _FOLDERS), default=None)
     if start is None or ".." in parts:

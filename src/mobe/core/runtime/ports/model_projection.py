@@ -5,7 +5,8 @@ It does not depend on the model or the binding, so changing either, or moving th
 agent to another machine, needs no rename. The member key is a fixed value for the
 agent's own member, whose launch name is the agent's name; any other member uses
 its full name or address. An address is not shortened: a Cell may list two that
-differ only in owner or machine, and they must not share a folder.
+differ only in owner or machine, and they must not share a folder. A move to
+another machine changes such an address, so it renames that folder.
 
 Older versions kept the data under ``model-launch``, in a folder named after the
 member, harness, model and binding. ``binding_directory`` only looks: it answers
@@ -74,7 +75,13 @@ def older_directory(spec, agent_home) -> Path | None:
 
 
 def takeover_pending(spec, agent_home) -> bool:
-    return _waits_for_move(*_directories(spec, agent_home))
+    return takeover(spec, agent_home) is not None
+
+
+def takeover(spec, agent_home) -> tuple[Path, Path] | None:
+    """The old folder and the present one, while the data is still in the old one."""
+    current, old = _directories(spec, agent_home)
+    return (old, current) if _waits_for_move(current, old) else None
 
 
 def _waits_for_move(current, old):
@@ -115,12 +122,17 @@ def _directories(spec, agent_home):
     if spec.model_binding is None:
         raise ValueError('Model execution requires a pinned binding')
     member = spec.member or spec.name
-    key = ['own'] if member == spec.name else ['member', member]
-    current = agent_home / 'harness' / _digest(key) / spec.harness
+    name = _digest(['own']) if member == spec.name else member_folder_name(member)
+    current = agent_home / 'harness' / name / spec.harness
     old = agent_home / 'model-launch' / _digest([member, spec.harness, spec.model, spec.model_binding['bindingRef']])
     if current.resolve() != current or old.resolve() != old:
         raise ValueError('Model execution directory must reside in the private agent home')
     return current, old
+
+
+def member_folder_name(member: str) -> str:
+    """The folder below ``harness`` of a member other than the agent's own."""
+    return _digest(['member', member])
 
 
 def _digest(identity):

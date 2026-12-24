@@ -3,6 +3,6 @@
 from .terminal import PreparedClaudeTerminal, prepare_claude_terminal
 
 from .gateway import gateway_environment
-from .home import conversations
+from .home import CLAUDE_HOME, conversations
 
-__all__ = ["gateway_environment","PreparedClaudeTerminal", "conversations", "prepare_claude_terminal"]
+__all__ = ["CLAUDE_HOME", "gateway_environment","PreparedClaudeTerminal", "conversations", "prepare_claude_terminal"]

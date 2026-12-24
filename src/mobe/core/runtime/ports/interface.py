@@ -112,7 +112,8 @@ from .inbox_watch import (
     backoff_ms,
 )
 from .model_projection import (
-    adopted_directory, binding_directory, execution_directory, older_directory, takeover_pending, write_settings,
+    adopted_directory, binding_directory, execution_directory, member_folder_name, older_directory, takeover,
+    takeover_pending, write_settings,
 )
 from .move import Fate, FileKind, HarnessHome, MoveError, MoveFile, MovePart, MovingCell, Owned, Problem
 from .move.files import entries, inner_folders, made_entry, read_entry, remove_entries, renamed, write_entries
@@ -544,6 +545,8 @@ __all__ = [
     "binding_directory",
     "execution_directory",
     "older_directory",
+    "member_folder_name",
+    "takeover",
     "takeover_pending",
     "Fate", "FileKind", "HarnessHome", "MoveError", "MoveFile", "MovePart", "MovingCell", "Owned", "Problem", "entries",
     "inner_folders", "made_entry", "read_entry", "remove_entries", "renamed", "write_entries",
