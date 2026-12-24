@@ -106,9 +106,7 @@ within its time limit.
 
 A join by the space id alone is checked against the rosters this device holds.
 It ends with `invalid-argument`, reason `org-join-required`, for an access
-control space whose directory is not joined here, and for a directory whose
-network is not known here when a device that answered is marked removed in one
-of those rosters.
+control space whose directory is not joined here.
 
 A closed organization marks every device removed, so this protocol serves its
 former members nothing, including the `deleted` marker. A member that missed the
