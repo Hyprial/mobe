@@ -320,7 +320,8 @@ def test_back_edge_resets_only_the_returned_step_and_asks_again(service):
 
     with pytest.raises(PacError) as late:
         _hand_in(svc, graph, "build", AGENT, old, reason_ref="late")
-    assert late.value.code == "WORKFLOW_REQUEST_STALE"
+    assert late.value.code == "WORKFLOW_OUTCOME_CONFLICT"
+    _hand_in(svc, graph, "build", AGENT, old, reason_ref="result:test")
     assert _node(svc, graph, "build") == build
 
 
