@@ -8,6 +8,9 @@ from functools import cached_property
 import json
 from typing import Any, Protocol
 
+from mobe.core.domain.messaging.conversations.groups.membership import (
+    RESULT_PREFIX, MemberConflict, MemberIdentityChanged, MemberResult, apply_member_change, member_result,
+)
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
@@ -49,6 +52,7 @@ class GroupRead:
     state: GroupState = GroupState()
     root_entries: tuple[GroupEntry, ...] = ()
     projected_joins: tuple[tuple[str, str], ...] | None = None
+    member_results: tuple[tuple[str, str], ...] = ()
 
     @cached_property
     def _by_id(self) -> dict[str, GroupEntry]:
@@ -93,6 +97,25 @@ class GroupRead:
             return None
         return created[0].writer
 
+    @cached_property
+    def member_scope(self) -> str | None:
+        """The first scoped admission pins the organization, including after departures."""
+        scopes = {row.system.scope for row in self.entries if row.system and row.system.scope}
+        if len(scopes) > 1:
+            raise RecordUnavailable("conflicting-group-organizations")
+        return next(iter(scopes), None)
+
+    def confirmed_change_id(self, entry: GroupEntry) -> str | None:
+        """A null entry id requires positive evidence of an unchanged membership."""
+        if self.pending or self.group_id or self.state.created_by != entry.sender:
+            raise RecordUnavailable("unresolved-group-root")
+        outcome = member_result(self, entry)
+        if outcome is MemberResult.REPLAY:
+            return entry.entry_id
+        if outcome is MemberResult.UNCHANGED:
+            return None
+        raise RecordUnavailable("missing-member-result")
+
     @property
     def timeline(self) -> tuple[GroupEntry, ...]:
         return self.entries + self.root_entries
@@ -102,12 +125,16 @@ class FeedReplyUnavailable(Exception):
     """The local group no longer admits this continuation of a published recap."""
 
 
-def _group_entries(group_id: str, values: dict[str, str]) -> list[GroupEntry]:
+def _group_entries(group_id: str, values: dict[str, str], results: dict[str, str]) -> list[GroupEntry]:
     entries = []
     for key, value in values.items():
         entry = GroupEntry.from_line(value)
         if entry and entry.entry_id == key and entry.conversation_id == group_id:
             entries.append(entry)
+        elif key.startswith(RESULT_PREFIX):
+            operation = key.removeprefix(RESULT_PREFIX)
+            if results.setdefault(operation, value) != value:
+                raise RecordUnavailable("conflicting-member-results")
     return entries
 
 
@@ -135,6 +162,12 @@ def _check_continuation(entry: GroupEntry, root: str, live: GroupRead) -> None:
 
 class GroupLog:
     """Appends to and reads group documents over a ``GroupPlacement``."""
+
+    MemberConflict = MemberConflict
+    MemberIdentityChanged = MemberIdentityChanged
+
+    class RetryMemberWrite(RecordUnavailable):
+        """A version conflict before saving requires fresh admission outside the lock."""
 
     class MembershipChanged(Exception):
         """The sender left the root before a child write committed."""
@@ -216,8 +249,9 @@ class GroupLog:
 
     def append(
         self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,
+        member_snapshot: GroupRead | None = None,
     ) -> dict[str, GroupEntry]:
-        """Append *entries*; every one of them as stored, by entry id."""
+        """Return stored entries, or only the newly inserted event for a manual member change."""
 
         _require_group(group_id)
         if any(entry.conversation_id != group_id for entry in entries):
@@ -225,11 +259,48 @@ class GroupLog:
         if any(GroupEntry.from_line(entry.to_line()) != entry for entry in entries):
             raise ValueError("an entry would not read back from its own line")
         try:
+            if member_snapshot is not None:
+                if feed_block_id is not None or len(entries) != 1:
+                    raise ValueError("expected one member change on a root group")
+                return self._append_member(group_id, entries[0], member_snapshot)
             return self._append(group_id, entries, feed_block_id)
-        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged, AssertionError):
+        except (RecordUnavailable, FeedReplyUnavailable, MemberConflict, self.MembershipChanged, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise record_failure(error) from error
+
+    def _append_member(
+        self, group_id: str, entry: GroupEntry, first: GroupRead,
+    ) -> dict[str, GroupEntry]:
+        fs = self._placement.fs()
+        space = self._placement.write_space()
+        if not space:
+            raise RecordUnavailable("no-owner-home-space")
+        spaces = tuple(dict.fromkeys((*self._placement.read_spaces(fs), space)))
+        result: MemberResult
+
+        def commit(values: dict[str, str]) -> None:
+            nonlocal result
+            live = self._read_files(fs, spaces, group_id, root_only=True, snapshot=(space, values))
+            result = apply_member_change(values, first, live, entry)
+
+        try:
+            stored = update_blocks(fs, space, group_id, commit, retry=False)
+        except StorageError as error:
+            if error.code == "stale-write":
+                raise self.RetryMemberWrite from error
+            raise
+        if result is MemberResult.SUPERSEDED:
+            raise MemberConflict("membership changed during the request; read and confirm again")
+        if result is not MemberResult.INSERTED:
+            return {}
+        with after_save():
+            saved = GroupEntry.from_line(stored[entry.entry_id])
+            if saved is None or saved.entry_id != entry.entry_id or saved.conversation_id != group_id:
+                raise RecordUnavailable("invalid-group-block")
+            if self._on_commit is not None:
+                self._on_commit(group_id, len(spaces) > 1, True)
+        return {entry.entry_id: saved}
 
     def _append(
         self, group_id: str, entries: Sequence[GroupEntry], feed_block_id: str | None,
@@ -317,6 +388,7 @@ class GroupLog:
     ) -> GroupRead:
         links = set()
         found: list[GroupEntry] = []
+        results: dict[str, str] = {}
         overlay_sets: list[BlockOverlays] = []
         pending = False
         for space in spaces:
@@ -330,11 +402,12 @@ class GroupLog:
             if "group" in values:
                 links.add(values["group"])
             overlay_sets.append(parse_block_overlays(values))
-            found.extend(_group_entries(group_id, values))
+            found.extend(_group_entries(group_id, values, results))
         overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
         entries = ordered(found)
         if not links:
-            return GroupRead(entries, pending, overlays, state=fold_group(entries))
+            return GroupRead(entries, pending, overlays, state=fold_group(entries),
+                             member_results=tuple(results.items()))
         if root_only or any(entry.system for entry in entries):
             raise RecordUnavailable("invalid-group-association")
         try:
