@@ -39,8 +39,9 @@ def codex_host(monkeypatch, tmp_path):
 
     def prepare(spec, **kwargs):
         assert kwargs['context'] == ctx and kwargs['session_ref'] is None
+        folder = binding_directory(spec, tmp_path) if 'gateway_launch' in kwargs else tmp_path
         return SimpleNamespace(server_argv=('codex', 'app-server'), tui_argv=('codex', '--remote'),
-                               environment={'CODEX_HOME': str(tmp_path / 'harness-data')}, client=client())
+                               environment={'CODEX_HOME': str(folder)}, client=client())
 
     def create_carrier(server, *, binding, state_path, **kwargs):
         assert binding.session_ref == session and Path(state_path).parent.is_dir()
@@ -230,7 +231,7 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
 
 
 @pytest.mark.parametrize(('change', 'refusal'), [
-    ('same', None), ('revision', None), ('policy', 'binding differs'), ('model', 'configuration differs'),
+    ('same', None), ('recorded', None), ('revision', None), ('policy', 'binding differs'), ('model', 'configuration differs'),
     ('stale', 'revision-mismatch'), ('saved-row', 'configuration differs'), ('member', 'lifecycle resource'),
     ('both-digests', 'binding differs'), ('server-digest', 'Cannot verify'), ('tui-digest', 'Cannot verify'),
 ])
@@ -274,7 +275,7 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, monkeypatch, ch
     assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
     connector.close()
     owner, _ = rig.boot('codex', context)
-    if change != 'same':
+    if change not in ('same', 'recorded'):
         desired = config | {'model': 'group/other'} if change == 'model' else config
         coordinator.configure_selection('second', 1, cell_app._cell_runtime.lookup(agent.cell_id).revision, desired)
     current = durable if change == 'stale' else pin(app, replace(durable, model=None, model_binding=None))
@@ -290,9 +291,10 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, monkeypatch, ch
         rig.host.rows = tuple(replace(row, spec_digest='mismatched') if row.key.role in roles[change] else row
                               for row in rig.host.rows)
     generation, = (app.state_dir / 'hc/codex').glob('*/*/*/harness-folder')
-    assert generation.read_text() == str(tmp_path / 'harness-data')
-    generation.unlink()
     moved = binding_directory(durable, tmp_path)
+    assert generation.read_text() == str(moved)
+    if change != 'recorded':
+        generation.unlink()
     (moved / 'moved-before-the-return').mkdir(mode=0o700, parents=True)
     old = old_folder(durable, tmp_path)
     old.mkdir(mode=0o700, parents=True)
@@ -302,7 +304,7 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, monkeypatch, ch
                         lambda *args, native_root, **kw: roots.append(native_root) or connect(*args, **kw))
     if refusal is None:
         adopted = owner(current, channel, launch, {})
-        assert roots == [old] and old.is_dir() and (moved / 'moved-before-the-return').is_dir()
+        assert roots == [moved if change == 'recorded' else old] and old.is_dir() and (moved / 'moved-before-the-return').is_dir()
         assert adopted.binding == process.binding and clients[-1].expectations == [session]
         assert carriers[-1].started
     else:

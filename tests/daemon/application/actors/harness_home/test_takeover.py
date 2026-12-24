@@ -46,6 +46,12 @@ def saved(case):
     return row, home, old
 
 
+def remember(path, rollout):
+    with closing(sqlite3.connect(path)) as database, database:
+        database.execute("CREATE TABLE threads (id TEXT, rollout_path TEXT)")
+        database.execute("INSERT INTO threads VALUES ('talk', ?)", (str(rollout),))
+
+
 def check(app, spec):
     _ResumeSupportMixin._require_resumable_session(app, spec, spec.session_ref)
 
@@ -54,9 +60,7 @@ def test_a_start_continues_the_saved_conversation_from_the_new_folder(case, save
     app, *_, launch = case
     row, home, old = saved
     write(old, "config.toml", 'model = "stale"\n')
-    with closing(sqlite3.connect(old / "state_5.sqlite")) as database, database:
-        database.execute("CREATE TABLE threads (id TEXT, rollout_path TEXT)")
-        database.execute("INSERT INTO threads VALUES ('talk', ?)", (str(old / CODEX.format("talk")),))
+    remember(old / "state_5.sqlite", old / CODEX.format("talk"))
     check(app, row)
     prepared = launch(row)
     assert old.is_dir() and not (home / "harness").exists()
@@ -76,21 +80,45 @@ def test_the_folder_stays_while_a_worker_of_an_earlier_daemon_may_still_run(case
     left = {"harnessId": f"codex:{row.member}", "pid": os.getpid(), "marker": process_birth_identity(os.getpid())}
     rows = []
     app._harnesses = SimpleNamespace(orphan_status=lambda: tuple(rows))
-    ended = subprocess.Popen([sys.executable, "-c", ""], start_new_session=True)
-    ended.wait()
+    ended = subprocess.Popen([sys.executable, "-c", "input()"], start_new_session=True, stdin=subprocess.PIPE)
+    another = process_birth_identity(ended.pid)
+    ended.communicate(b"\n")
+    database = old / "state_5.sqlite"
+    remember(database, home / "elsewhere" / CODEX.format("talk"))
+    before = database.read_bytes()
     for unsure in (left, {**left, "marker": None}, {**left, "marker": "opaque"}, {**left, "pid": None}):
         rows[:] = [unsure]
         assert gateway_home(row, launch(row)) == old, unsure
         assert (old / CODEX.format("talk")).is_file() and not (home / "harness").exists()
+        assert database.read_bytes() == before
     with monkeypatch.context() as patch:
         patch.setattr(admission, "process_birth_identity", lambda _pid: None)
         rows[:] = [left]
         assert launch(row).model_execution.keep_folder
-    replaced = f"{left['marker'].partition(':')[0]}:1"
-    for gone in ({**left, "harnessId": "codex:another"}, {**left, "marker": replaced}, {**left, "pid": ended.pid}):
+    for gone in ({**left, "harnessId": "codex:another"}, {**left, "marker": another}, {**left, "pid": ended.pid}):
         rows[:] = [gone]
         assert not launch(row).model_execution.keep_folder, gone
     assert gateway_home(row, launch(row)).is_relative_to(home / "harness") and not old.exists()
+
+
+def test_a_conversation_left_in_the_old_folder_continues_there_when_both_have_content(case, saved):
+    app, *_, launch = case
+    row, home, old = saved
+    old.rename(old.with_name("aside"))
+    new = gateway_home(row, launch(row))
+    write(new, CODEX.format("in-the-new-one"))
+    old.with_name("aside").rename(old)
+    check(app, row)
+    prepared = launch(row)
+    assert prepared.model_execution.keep_folder and gateway_home(row, prepared) == old
+    assert (new / CODEX.format("in-the-new-one")).is_file()
+    write(new, CODEX.format("talk"))
+    assert gateway_home(row, launch(row)) == new
+    for root in (new, old):
+        (root / CODEX.format("talk")).unlink()
+    with pytest.raises(DaemonRequestError) as missing:
+        check(app, row)
+    assert missing.value.code == "RESUME_SESSION_NOT_FOUND"
 
 
 def test_a_model_change_is_still_refused_and_moves_nothing(case, saved):
