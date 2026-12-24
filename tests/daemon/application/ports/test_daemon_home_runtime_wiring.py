@@ -54,6 +54,7 @@ def test_daemon_domains_publish_real_native_home(tmp_path, harness, filename, co
 
 
 def test_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
+    import os
     import shutil
 
     from mobe.core.app.terminals.connector import MemberTerminalConnector
@@ -65,6 +66,8 @@ def test_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
     from tests.daemon.harnesses.actors.authority.support import _Process
     from tests.daemon.ipc.contracts.agent.inventory.enumeration import _wire_af_unix
 
+    for name in [name for name in os.environ if name.upper().endswith(("API_KEY", "APIKEY", "_TOKEN", "SECRET_KEY", "_PASSWORD"))]:
+        monkeypatch.delenv(name)
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     app = _isolated_application(

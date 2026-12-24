@@ -19,9 +19,13 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
 from tests.support.agent_destroy import destroy_agent
+from tests.support.restore_round import empty_terminal_host
 from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
-KEY = "pi:helper"
+class _InjectedStartFailure(Exception):
+    """A launch failure the terminal path passes on; it reports a RuntimeError as a lost host."""
+
+
 
 
 class _Slow:
@@ -44,18 +48,23 @@ class _Slow:
         self.sentinel.touch()
         self.spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
 
+    def use_worker(self):
+        """The member is daemon-owned: only it restarts without a desired row."""
+
+        self.spec = HarnessLaunchSpec("jev", "worker", True, member="helper", cwd=self.app.test_workspace)
+
     def start(self, spec):
         self.starts += 1
         if self.release is not None:
             self.held.set()
             assert self.release.wait(20)
         if self.fails:
-            raise RuntimeError("injected start failure")
+            raise _InjectedStartFailure("injected start failure")
         return self.launch(spec)
 
     @property
     def record(self):
-        return self.harness._records.get(KEY)
+        return self.harness._records.get(f"{self.spec.harness}:helper")
 
     def managed_start(self, operation_id="managed-start"):
         self.app._run_lifecycle_operation(LifecycleOperation.create(operation_id, self.app._lifecycle_spec(self.spec)))
@@ -121,11 +130,14 @@ class _Slow:
 
 @pytest.fixture
 def slow(real_rig, monkeypatch):
-    return _Slow(*real_rig, monkeypatch)
+    with empty_terminal_host():
+        yield _Slow(*real_rig, monkeypatch)
 
 
 @pytest.mark.parametrize("origin", ["restart", "explicit"])
 def test_the_retry_of_a_failed_start_ends_with_the_deletion(slow, monkeypatch, origin):
+    if origin == "explicit":
+        slow.use_worker()
     slow.fail_start(origin)
 
     def interrupted(_agent):
@@ -189,6 +201,7 @@ def test_a_failed_start_kept_by_a_refused_deletion_is_not_retried(slow, exit_fir
         assert failure.value.code == "LIFECYCLE_OPERATION_UNSETTLED"
         slow.client.reconcile()
     else:
+        slow.use_worker()
         slow.fail_start("explicit")
         closes = []
 
@@ -198,7 +211,7 @@ def test_a_failed_start_kept_by_a_refused_deletion_is_not_retried(slow, exit_fir
                 if len(closes) < 4:
                     raise OSError("injected close failure")
 
-        assert slow.client.bind_liveness("pi", "helper", Binding())
+        assert slow.client.bind_liveness(slow.spec.harness, "helper", Binding())
         with pytest.raises(DaemonRequestError):
             destroy_agent(slow.app, "worker")
         assert closes
@@ -245,6 +258,8 @@ def _after_the_early_check(slow, action):
 ])
 @pytest.mark.parametrize("early", [True, False], ids=["before-check", "after-check"])
 def test_a_restart_admitted_before_the_plan_keeps_the_folder(slow, early, phase, desired):
+    if not desired:
+        slow.use_worker()
     slow.client.start(slow.spec)
     if desired:
         slow.app.desired_state.upsert_harness(slow.spec)
@@ -309,6 +324,8 @@ def test_a_restart_admitted_before_the_plan_keeps_the_folder(slow, early, phase,
 
 @pytest.mark.parametrize("desired", [False, True], ids=["first", "desired"])
 def test_a_late_process_whose_first_stop_fails_is_stopped_by_a_retry(slow, desired):
+    if not desired:
+        slow.use_worker()
     slow.client.start(slow.spec)
     if desired:
         slow.app.desired_state.upsert_harness(slow.spec)
