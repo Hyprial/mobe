@@ -1,7 +1,7 @@
 """Acceptance checks for separate transport lanes with a real actor mailbox."""
 
 from collections import Counter
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Event, Thread, Timer
 from types import SimpleNamespace
 from uuid import uuid4
@@ -633,7 +633,7 @@ def test_put_deadline_while_queued_behind_four_sends(rig, timeout):
     assert owner._pending_by_category["send"] == owner._send.snapshot().outstanding == 0
 
 
-@pytest.mark.parametrize("timeout", [0, -1])
+@pytest.mark.parametrize("timeout", [0, -1, float("nan")])
 def test_nonpositive_put_timeout_never_admits(rig, monkeypatch, timeout):
     owner = rig.open()
     admitted = []
@@ -699,9 +699,11 @@ def test_put_expires_while_control_barrier_is_active(rig, monkeypatch, control_k
     command = session.Reconfigure(()) if control_kind == "reconfigure" else session.RefreshCallbacks()
     barrier = rig.admit(command)
     gate.wait()
-    for index in range(8):
+    with ThreadPoolExecutor(8) as callers:
+        puts = [callers.submit(owner.put, f"expired/{index}", b"body", timeout=1) for index in range(8)]
+    for put in puts:
         with pytest.raises(TimeoutError, match="outcome unknown"):
-            owner.put(f"expired/{index}", b"body", timeout=0.025)
+            put.result()
     with pytest.raises(RuntimeError, match=FULL):
         owner.put("overloaded", b"body", timeout=WAIT)
     closing = rig.admit(session.CloseSession(), close_retry=True)

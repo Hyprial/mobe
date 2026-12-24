@@ -581,3 +581,27 @@ def test_query_with_a_longer_timeout_of_its_own_outlives_the_authority_budget():
         assert [sample.payload for sample in replies] == [b"late"]
     finally:
         owner.close(2)
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("refused by the session")])
+def test_answer_after_the_put_deadline(monkeypatch, failure):
+    from mobe.core.edge.adapters.transport.transport import session_actor
+
+    clock = SimpleNamespace(now=100.0)
+    native = Native()
+
+    def late_put(key, payload, *, deadline):
+        clock.now = deadline + 1
+        if failure is not None:
+            raise failure
+
+    native.put = late_put
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(session_actor, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            expected = (TimeoutError, "outcome unknown") if failure is None else (RuntimeError, "refused")
+            with pytest.raises(expected[0], match=expected[1]):
+                owner.put("key", b"body", timeout=5)
+    finally:
+        owner.close(2)

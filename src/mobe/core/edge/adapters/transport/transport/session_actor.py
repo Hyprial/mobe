@@ -593,16 +593,17 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         return reply
 
     def _wait(self, command, reply, timeout, *, deadline=None):
-        if not reply.ready.wait(timeout) or (deadline is not None and time.monotonic() >= deadline):
-            if deadline is not None:
-                raise TimeoutError(
-                    f"transport put {command.operation_id} timed out; outcome unknown, "
-                    "a put already in native execution may still be sent"
-                )
-            raise TimeoutError(f"transport operation {command.operation_id} remains accepted")
-        if reply.error is not None:
-            raise reply.error
-        return reply.result
+        if reply.ready.wait(timeout):
+            if reply.error is not None:
+                raise reply.error
+            if deadline is None or time.monotonic() < deadline:
+                return reply.result
+        if deadline is not None:
+            raise TimeoutError(
+                f"transport put {command.operation_id} timed out; outcome unknown, "
+                "a put already in native execution may still be sent"
+            )
+        raise TimeoutError(f"transport operation {command.operation_id} remains accepted")
 
     def _call(self, payload, wait=None):
         command = SessionCommand(uuid4().hex, payload)
