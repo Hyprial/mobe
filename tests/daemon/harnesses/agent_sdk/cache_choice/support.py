@@ -44,6 +44,7 @@ def write_wheel(directory: Path, *, padding: int = 0, source: str = _SDK) -> Pat
     info = f"claude_agent_sdk-{AGENT_SDK_VERSION}.dist-info"
     files = {
         "claude_agent_sdk/__init__.py": source.encode(),
+        "claude_agent_sdk/_bundled/claude": b"stand-in Claude executable",
         "claude_agent_sdk/padding.bin": b"\0" * padding,
         f"{info}/METADATA": _METADATA.encode(),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",

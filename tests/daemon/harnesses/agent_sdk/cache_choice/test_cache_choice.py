@@ -36,6 +36,65 @@ async def _start(client) -> None:
         assert client.last_ready is not None
 
 
+def _cached_file(rig: Rig, relative: str, *, shared: bool = False) -> Path:
+    cache = rig.shared if shared else rig.own("a1")
+    found = list(cache.glob(f"archive-v*/*/{relative}"))
+    assert len(found) == 1
+    return found[0]
+
+
+def _remove_cached_file(rig: Rig, relative: str) -> list[Path]:
+    found = list(rig.own("a1").glob(f"archive-v*/**/{relative}"))
+    assert len(found) >= 2
+    for path in found:
+        path.unlink()
+    return found
+
+
+async def test_a_damaged_old_cache_falls_back_to_the_shared_one(rig: Rig) -> None:
+    rig.fill()
+    await _start(rig.client())
+    rig.fill(shared=True)
+    _remove_cached_file(rig, "claude_agent_sdk/__init__.py")
+
+    client = rig.client()
+    await _start(client)
+
+    assert rig.log.sources == ["shared"]
+    assert rig.index.requests == []
+    assert client.command[client.command.index("--cache-dir") + 1] == str(rig.shared)
+    assert "--offline" in client.command
+
+
+async def test_a_damaged_old_cache_without_a_shared_one_is_downloaded_again(rig: Rig) -> None:
+    rig.fill()
+    await _start(rig.client())
+    damaged = _remove_cached_file(rig, "claude_agent_sdk/__init__.py")
+
+    client = rig.client()
+    await _start(client)
+
+    assert rig.log.sources == ["network"]
+    assert rig.index.downloads == 1
+    assert "--offline" not in client.command
+    assert client.command[client.command.index("--cache-dir") + 1] == str(rig.shared)
+    assert not any(path.exists() for path in damaged)
+    assert _cached_file(rig, "claude_agent_sdk/__init__.py", shared=True).is_file()
+
+
+async def test_a_truncated_claude_executable_makes_the_old_cache_unusable(rig: Rig) -> None:
+    rig.fill()
+    rig.fill(shared=True)
+    _cached_file(rig, "claude_agent_sdk/_bundled/claude").write_bytes(b"")
+
+    client = rig.client()
+    await _start(client)
+
+    assert rig.log.sources == ["shared"]
+    assert rig.index.requests == []
+    assert "--offline" in client.command
+
+
 async def _choose(spawn, group: SlowToStop, log: Log) -> tuple[str, ...]:
     return await sdk_cache.choose_sdk_cache(
         ("uv", "run", "--cache-dir", "shared", "worker"),

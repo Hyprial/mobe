@@ -43,7 +43,7 @@ def _client(rig: Rig, cached: str = "agent"):
     runs, script, worker = rig.root / "runs", rig.root / "uv", rig.root / "worker.py"
     worker.write_text(_WORKER, encoding="utf-8")
     script.write_text(
-        f'#!/bin/sh\ncase " $* " in *" --version "*) echo check >> "{runs}"; {own_check};; esac\n'
+        f'#!/bin/sh\ncase " $* " in *" -c "*) echo check >> "{runs}"; {own_check};; esac\n'
         f'case " $* " in *" --offline "*) echo offline-worker >> "{runs}";; *) echo worker >> "{runs}";; esac\n'
         f'exec "{sys.executable}" "{worker}"\n',
         encoding="utf-8",

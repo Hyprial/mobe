@@ -20,6 +20,40 @@ from mobe.kernel import Logger, OwnedProcessGroup
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
 _ENDED_FROM_OUTSIDE = frozenset({-15, -9, 128 + 15, 128 + 9})
+_VERIFY_SDK = """\
+import csv
+import importlib.metadata
+import pathlib
+import sys
+
+distribution = importlib.metadata.distribution("claude-agent-sdk")
+if distribution.version != sys.argv[1]:
+    raise SystemExit("the cached Claude SDK has the wrong version")
+files = list(distribution.files or [])
+raw = distribution.read_text("RECORD")
+if not files or raw is None:
+    raise SystemExit("the cached Claude SDK has no RECORD")
+present = {str(record) for record in files}
+for name, _, _ in csv.reader(raw.splitlines()):
+    if name not in present:
+        raise SystemExit("a file from the Claude SDK RECORD is missing")
+for record in files:
+    path = pathlib.Path(record.locate())
+    if not path.is_file():
+        raise SystemExit("a file from the Claude SDK RECORD is missing")
+    if record.size is not None and path.stat().st_size != record.size:
+        raise SystemExit("a file from the Claude SDK RECORD has the wrong size")
+"""
+
+
+def _check_command(command: tuple[str, ...]) -> tuple[str, ...]:
+    """Check the files of the isolated environment that the same uv command builds."""
+
+    package = next((value for value in command if value.startswith("claude-agent-sdk==")), None)
+    if package is None:
+        return (*command[:-1], "--version")
+    return (*command[:-1], "-c", _VERIFY_SDK, package.partition("==")[2])
+
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -116,11 +150,13 @@ async def _starts_offline(
 ) -> bool:
     """Whether uv can build the environment of ``command`` without network.
 
-    uv builds the environment of the real start and runs ``python --version``
-    in it instead of the worker. With an empty cache uv returns at once. Any
-    error of the check means "not available"; a real fault is reported by the
-    start that follows. ``checks_end`` (loop time) limits the start of the check and the
-    wait for it, not its cleanup. The check belongs to the worker's process
+    uv builds the environment of the real start and checks the SDK's RECORD in
+    it instead of running the worker. The same uv options give the check and the
+    worker the same hardlinked or copied files. Missing files, a wrong size, or
+    a wrong version mean "not available"; any other error of the check means
+    the same, and a real fault is reported by the start that follows. No SDK
+    module is imported and no hash is calculated. ``checks_end`` (loop time)
+    limits the start of the check and the wait for it, not its cleanup. The check belongs to the worker's process
     group, so a stop ends it as well. The group refuses a check that is over
     before it is registered; its exit code still counts.
 
@@ -138,7 +174,7 @@ async def _starts_offline(
         async with asyncio.timeout_at(checks_end):
             try:
                 process = await spawn(
-                    (*command[:-1], "--version"), stdin=quiet, stdout=quiet, stderr=quiet, env=env
+                    _check_command(command), stdin=quiet, stdout=quiet, stderr=quiet, env=env
                 )
             except Exception:  # noqa: BLE001 - every failed check falls back to today's start
                 return False
