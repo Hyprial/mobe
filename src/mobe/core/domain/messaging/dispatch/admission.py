@@ -42,11 +42,11 @@ def dispatch_gate(
     emit: Callable[..., None],
     source: str,
 ) -> tuple[str, ...]:
-    """Reject only an execute dispatch to a known interactive entity.
+    """Refuse a role aimed at a user agent; every model agent may take any role.
 
     ``role=None`` denotes ordinary messaging/receipt observation, not a PAC
-    target (whose schema defaults to execute). Unknown facts are observable,
-    never treated as headless or as interactive. Rhythm language warns only.
+    target (whose schema defaults to execute). Unknown facts are
+    observable. Rhythm language warns only.
     """
 
     if role is not None and (not isinstance(role, str) or role not in DISPATCH_ROLES):
@@ -70,21 +70,6 @@ def dispatch_gate(
             target=target,
             role=role,
             source=source,
-        )
-    if role == "execute" and capabilities.get("interactive") is True:
-        detail = "交互会话只做 plan/dispatch/review；role=execute 必须派给 headless 实体"
-        emit(
-            "warn",
-            "daemon",
-            "dispatch.role_mismatch",
-            target=target,
-            role=role,
-            source=source,
-        )
-        raise ipc_errors.DaemonRequestError(
-            ipc_errors.DISPATCH_ROLE_MISMATCH,
-            detail,
-            {"target": target, "role": role},
         )
     receipt = accepted_text if _ACCEPTED.search(accepted_text) else ""
     if human_gates_declared or (receipt and _HUMAN_GATES_FIELD.search(receipt)):
