@@ -21,8 +21,11 @@ from mobe.core.domain.cells.reconcile.policy import (
     REASON_TOOLS_SHIPPED_LIST,
     REASON_TOOLS_UNREADABLE,
     MemberTools,
+    member_tools,
 )
+from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
 from mobe.identity import AgentRegistry
+from tests.daemon.cells.member_tools.test_member_tools import cell
 
 
 @pytest.fixture
@@ -151,4 +154,35 @@ def test_confirming_a_wider_answer_replaces_the_old_one_and_is_logged(store):
     assert [(event, fields["ask"], fields["tools"]) for event, fields in store.lines] == [
         (("info", "agents", CHANGED_EVENT), False, tools)
         for tools in ("no-ask-listed", "no-ask-listed", "no-ask-any")]
+    assert len({fields["toolsDigest"] for _, fields in store.lines}) == 3
     assert "secret-rule" not in repr(store.lines)
+
+
+def test_an_unknown_reason_cannot_be_confirmed(store):
+    with pytest.raises(ValueError, match="can confirm"):
+        confirm(store, MemberTools("no-ask-any", (), (), "some-later-reason"))
+
+
+def test_an_edited_cell_cannot_widen_what_the_user_confirmed(store):
+    allow, deny = (list(rules) for rules in load_worker_channel_template("managed-worker").member_rules())
+
+    def now(rules, harness="claude"):
+        return member_tools(cell(rules), "w1", harness)
+
+    own = {"allow": ["Read"], "deny": deny}
+    confirm(store, now(own))
+    assert why(store, now(own)) is None
+    assert why(store, now({"allow": allow, "deny": deny})) == ALL_TOOLS_NOW
+    assert why(store, now({"deny": deny})) == ALL_TOOLS_NOW
+    assert why(store, now(None)) == ALL_TOOLS_NOW
+    assert why(store, now({"allow": ["Read"]})) == DENY_REMOVED
+    assert why(store, now({"allow": "Read"})) == UNCONFIRMABLE
+    assert why(store, now(own)) is None
+
+
+def test_rules_added_to_a_codex_member_make_it_ask(store):
+    empty = member_tools(cell(), "w1", "codex")
+    store.choices.set("alpha", "editor", "codex", ask=False, origin="ipc", confirmed=empty)
+    assert why(store, empty, harness="codex") is None
+    ruled = member_tools(cell({"allow": ["Read"]}), "w1", "codex")
+    assert why(store, ruled, harness="codex") == UNCONFIRMABLE

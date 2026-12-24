@@ -121,10 +121,12 @@ def test_every_change_is_logged_with_the_asking_terminal(store):
     choices.set("alpha", "editor", "claude", ask=True, origin="ipc")
     assert [event for event, _ in lines] == [("info", "agents", CHANGED_EVENT)] * 2
     on, off = (fields for _, fields in lines)
-    assert on == dict(agent="alpha", member="editor", ask=False, tools="no-ask-any", cause="requested", askedByPids=list(seen[0]),
+    assert on == dict(agent="alpha", member="editor", ask=False, tools="no-ask-any",
+                      toolsDigest=on["toolsDigest"], cause="requested", askedByPids=list(seen[0]),
                       askedInTerminal="alpha/tester")
     assert on["askedByPids"][:2] == [os.getpid(), os.getppid()]
-    assert off == dict(agent="alpha", member="editor", ask=True, tools=None, cause="requested", askedByPids=[], askedInTerminal=None)
+    assert off == dict(agent="alpha", member="editor", ask=True, tools=None, toolsDigest=None,
+                       cause="requested", askedByPids=[], askedInTerminal=None)
 
 
 def test_the_log_never_carries_the_command_line_of_the_asking_process(store):
@@ -171,7 +173,7 @@ def test_a_member_that_left_or_changed_harness_asks_even_when_it_comes_back(stor
     assert choices.members_changed("alpha", members) == ("editor",)
     assert asks(choices, "alpha", "editor", "claude") is True
     assert lines == [(("info", "agents", CHANGED_EVENT), dict(
-        agent="alpha", member="editor", ask=True, tools=None, cause=cause, askedByPids=[], askedInTerminal=None))]
+        agent="alpha", member="editor", ask=True, tools=None, toolsDigest=None, cause=cause, askedByPids=[], askedInTerminal=None))]
     assert choices.members_changed("alpha", members) == ()
     assert len(lines) == 1
 

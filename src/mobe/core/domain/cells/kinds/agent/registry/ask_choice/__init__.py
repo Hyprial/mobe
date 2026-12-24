@@ -23,7 +23,8 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
 - Every change is logged inside its transaction, so a change that cannot be
   logged does not happen.  The log names the asking process and its parents by
   id, and the member terminal when the caller can tell.  A command line may hold
-  secrets, so neither it nor any other text of the process is logged.
+  secrets, so neither it nor any other text of the process is logged.  The
+  confirmed rules appear as a digest only.
 - A row holds the harness it was given for.  Another harness under the same
   member name reads as "ask", even before ``members_changed`` deletes the row.
 - ``members_changed`` only ever makes a member ask again, so it takes no origin.
@@ -33,6 +34,7 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -50,7 +52,7 @@ UNCONFIRMABLE, ALL_TOOLS_NOW, TOOLS_ADDED, DENY_REMOVED = (
     "unconfirmable-tools", "all-tools-now", "tools-added", "deny-removed")
 _NO_ASK = "no-ask"
 _ANY, _LISTED = "no-ask-any", "no-ask-listed"
-_RULES_UNSUPPORTED = "rules-unsupported"
+_CONFIRMABLE_REASONS = ("no-list", "shipped-list", "changed-list")
 _MAX_PARENTS = 8
 _TABLE = (
     "CREATE TABLE IF NOT EXISTS agent_member_ask_choices ("
@@ -85,7 +87,7 @@ class Asking:
 
 
 def _confirmable(tools: Tools) -> bool:
-    return tools.permissions in (_ANY, _LISTED) and tools.reason != _RULES_UNSUPPORTED
+    return tools.permissions in (_ANY, _LISTED) and tools.reason in _CONFIRMABLE_REASONS
 
 
 def _encoded(tools: Tools) -> str:
@@ -201,7 +203,8 @@ class MemberAskChoices:
                 )
             if changed:
                 self._log("info", "agents", CHANGED_EVENT, agent=agent.actor, member=member,
-                          ask=ask, tools=None if ask else confirmed.permissions, cause=REQUESTED,
+                          ask=ask, tools=None if ask else confirmed.permissions,
+                          toolsDigest=None if ask else hashlib.sha256(tools.encode()).hexdigest(), cause=REQUESTED,
                           askedByPids=processes, askedInTerminal=terminal)
         return changed
 
@@ -233,7 +236,8 @@ class MemberAskChoices:
                     db.execute("DELETE FROM agent_member_ask_choices WHERE actor = ? AND member = ?",
                                (agent.actor, member))
                     self._log("info", "agents", CHANGED_EVENT, agent=agent.actor, member=member,
-                              ask=True, tools=None, cause=cause, askedByPids=[], askedInTerminal=None)
+                              ask=True, tools=None, toolsDigest=None, cause=cause,
+                              askedByPids=[], askedInTerminal=None)
         return tuple(member for member, _ in stale)
 
 
