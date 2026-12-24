@@ -26,10 +26,10 @@ from mobe.identity import (
     IdentityPublicState,
     IdentitySnapshot,
     IdentityWorkerError,
-    IdentityTransactionBusy,
     IdentityTransactionLock,
     read_identity_snapshot,
 )
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import DaemonOwnershipBusy, ipc_errors
 
 ISSUER = "https://issuer.example.test"

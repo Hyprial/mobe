@@ -5,8 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"go4.org/mem"
 	"tailscale.com/types/key"
@@ -30,6 +34,118 @@ func dmMessage(body []byte) DMMessage {
 	hash := sha256.Sum256(body)
 	return DMMessage{Binding: DMBinding{SenderUID: "u.a", RecipientUID: "u.b", SenderDeviceID: "a", RecipientDeviceID: "b",
 		MessageID: "m", ConversationID: "c", Digest: hex.EncodeToString(hash[:])}, Payload: base64.RawURLEncoding.EncodeToString(body)}
+}
+
+func TestRosterVectors(t *testing.T) {
+	data, err := os.ReadFile("../../../../contract/sidecar-tailcat/golden/org-roster-v1.json")
+	var vectors []struct {
+		Header                  RosterHeader
+		Purpose, Plaintext, Box string
+	}
+	if err != nil || json.Unmarshal(data, &vectors) != nil || len(vectors) != 2 || vectors[0].Purpose != "request" || vectors[1].Purpose != "reply" {
+		t.Fatal("missing roster vectors", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		devices := map[string]Material{"a": dmKeys(1), "b": dmKeys(3)}
+		for _, v := range vectors {
+			h := v.Header
+			a, b := devices[h.FromDeviceID], devices[h.ToDeviceID]
+			open := func(header RosterHeader, purpose, box string) (string, error) {
+				return b.OpenRoster(h.ToDeviceID, a.ClientPublic().String(), a.ServerPublic().String(), header, purpose, box)
+			}
+			got, err := open(h, v.Purpose, v.Box)
+			if err != nil || got != v.Plaintext {
+				t.Fatal("independent vector", v.Purpose, err)
+			}
+			reject := func(header RosterHeader, purpose, box string) {
+				t.Helper()
+				if data, err := open(header, purpose, box); err == nil || data != "" {
+					t.Fatal("altered frame accepted", purpose, header)
+				}
+			}
+			for _, edit := range []func(*RosterHeader){
+				func(h *RosterHeader) { h.V++ }, func(h *RosterHeader) { h.TailnetID += "!" },
+				func(h *RosterHeader) { h.SpaceID += "!" }, func(h *RosterHeader) { h.FromDeviceID += "!" },
+				func(h *RosterHeader) { h.ToDeviceID += "!" }, func(h *RosterHeader) { h.RequestID = strings.Repeat("1", 32) },
+				func(h *RosterHeader) { h.IssuedAtMs++ }, func(h *RosterHeader) { h.ExpiresAtMs-- },
+			} {
+				altered := h
+				edit(&altered)
+				reject(altered, v.Purpose, v.Box)
+			}
+			reject(h, map[string]string{"request": "reply", "reply": "request"}[v.Purpose], v.Box)
+			reject(h, v.Purpose, bodyVector)
+			reject(h, v.Purpose, v.Box+"\n")
+			if _, err := b.OpenRoster(h.ToDeviceID, a.ClientPublic().String(), dmKeys(5).ServerPublic().String(), h, v.Purpose, v.Box); err == nil {
+				t.Fatal("wrong device key accepted")
+			}
+			raw, _ := base64.RawURLEncoding.DecodeString(v.Box)
+			for _, i := range []int{0, 32, 44, len(raw) - 1} {
+				raw[i] ^= 1
+				reject(h, v.Purpose, base64.RawURLEncoding.EncodeToString(raw))
+				raw[i] ^= 1
+			}
+		}
+		time.Sleep(30 * time.Second)
+		v := vectors[0]
+		if _, err := devices["b"].OpenRoster("b", devices["a"].ClientPublic().String(), devices["a"].ServerPublic().String(), v.Header, v.Purpose, v.Box); err == nil {
+			t.Fatal("expired frame accepted")
+		}
+	})
+}
+
+func TestRosterLimits(t *testing.T) {
+	a, b := dmKeys(1), dmKeys(3)
+	now := time.Now().UnixMilli()
+	h := RosterHeader{1, "tn", "space", "a", "b", strings.Repeat("a", 32), now, now + 30000}
+	for purpose, n := range map[string]int{"request": 16 << 10, "reply": 512 << 10} {
+		seal := func(value string) (string, error) {
+			return a.SealRoster("a", b.ClientPublic().String(), b.ServerPublic().String(), h, purpose, value)
+		}
+		payload := base64.RawURLEncoding.EncodeToString(make([]byte, n))
+		box, err := seal(payload)
+		if err != nil || !ValidRosterPayload(purpose, box, true) || !ValidRosterPayload(purpose, payload, false) {
+			t.Fatal("maximum size", purpose, err)
+		}
+		if other, err := seal(payload); err != nil || other == box {
+			t.Fatal("salt/nonce reuse", err)
+		}
+		if got, err := b.OpenRoster("b", a.ClientPublic().String(), a.ServerPublic().String(), h, purpose, box); err != nil || got != payload {
+			t.Fatal("round trip", err)
+		}
+		if _, err := a.OpenRoster("a", b.ClientPublic().String(), b.ServerPublic().String(), h, purpose, box); err == nil {
+			t.Fatal("reflection")
+		}
+		if ValidRosterPayload(purpose, base64.RawURLEncoding.EncodeToString(make([]byte, n+61)), true) {
+			t.Fatal("oversize box")
+		}
+		for _, bad := range []string{"", "YQ=", "YR", "Y\nQ", base64.RawURLEncoding.EncodeToString(make([]byte, n+1))} {
+			if got, err := seal(bad); err == nil || got != "" || ValidRosterPayload(purpose, bad, false) {
+				t.Fatal("invalid payload")
+			}
+		}
+	}
+	for _, key := range []string{"", b.ClientPublic().String(), a.ServerPublic().String(), "nodekey:" + strings.Repeat("ff", 32), "nodekey:01" + strings.Repeat("00", 31)} {
+		if _, err := a.SealRoster("a", b.ClientPublic().String(), key, h, "request", "YQ"); err == nil {
+			t.Fatal("invalid peer key")
+		}
+	}
+	if h.Valid("other", now) || !h.Valid("request", now-5000) || h.Valid("request", now-5001) || h.Valid("request", h.ExpiresAtMs) {
+		t.Fatal("purpose or skew")
+	}
+	for _, delta := range []int64{0, -1, 30001} {
+		bad := h
+		bad.ExpiresAtMs = now + delta
+		if bad.Valid("reply", now-1) {
+			t.Fatal("bad lifetime")
+		}
+	}
+	for _, id := range []string{strings.Repeat("a", 31), strings.Repeat("A", 32), strings.Repeat("g", 32)} {
+		h.RequestID = id
+		if h.Valid("request", now) {
+			t.Fatal("invalid request id")
+		}
+	}
 }
 
 func TestDMVectors(t *testing.T) {

@@ -9,6 +9,9 @@
 # - Keep edge free of core.app imports and class-name matching. The app.daemon_proxy port
 #   supplies the DaemonProxyRequests adapter which maps typed domain errors to
 #   DaemonRequestError, while unexpected exceptions fold to DAEMON_ERROR.
+# - handle_get binds the service's get operation before calling it: the unbounded
+#   wait check reads a bare .get() as a queue read. The operation reads the saved
+#   settings file and the system proxy; it does not wait on a queue.
 """Daemon request catalog declarations and handlers for daemon.proxy.*."""
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from mobe.kernel import (
     MethodSpec,
     ipc_errors,
 )
+
+from ...ports import DaemonProxyPort, DaemonProxyService
 
 _REVISION = {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
 _MODE = {"type": "string", "enum": ["auto", "off", "custom"]}
@@ -343,27 +348,27 @@ def preauthorize(
     ipc_errors.require_local_operator(trusted_message_origin, "Daemon proxy methods require an admitted local operator.")
 
 
-def _port_method(app: Any, attr: str) -> Any:
-    fn = getattr(getattr(app, "daemon_proxy", None), attr, None)
-    if not callable(fn):
+def _require_proxy(app: DaemonProxyPort) -> DaemonProxyService:
+    proxy = app.daemon_proxy
+    if proxy is None:
         raise DaemonRequestError(
             ipc_errors.SERVICE_UNAVAILABLE,
             "Daemon proxy service is unavailable.",
         )
-    return fn
+    return proxy
 
 
 def handle_get(
-    app: Any,
+    app: DaemonProxyPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
     """Read this home's saved daemon proxy settings and resolved source."""
     del params, trusted_message_origin
-    get_fn = _port_method(app, "get")
+    read_settings = _require_proxy(app).get
     try:
-        return get_fn()
+        return read_settings()
     except DaemonRequestError:
         raise
     except Exception:
@@ -372,16 +377,16 @@ def handle_get(
 
 
 def handle_set(
-    app: Any,
+    app: DaemonProxyPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
     """Validate and atomically replace this home's daemon proxy settings."""
     del trusted_message_origin
-    set_fn = _port_method(app, "set")
+    proxy = _require_proxy(app)
     try:
-        return set_fn(
+        return proxy.set(
             expected_revision=params["expectedRevision"],
             mode=params["mode"],
             no_proxy=list(params["noProxy"]),
@@ -395,16 +400,16 @@ def handle_set(
 
 
 def handle_test(
-    app: Any,
+    app: DaemonProxyPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
     """Run a bounded link test against the saved daemon proxy revision."""
     del trusted_message_origin
-    test_fn = _port_method(app, "test")
+    proxy = _require_proxy(app)
     try:
-        return test_fn(expected_revision=params["expectedRevision"])
+        return proxy.test(expected_revision=params["expectedRevision"])
     except DaemonRequestError:
         raise
     except Exception:

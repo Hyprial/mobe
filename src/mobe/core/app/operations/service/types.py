@@ -22,10 +22,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
+from mobe.core.app.updates import find_uv
+
 
 LAUNCHD_LABEL = "com.hyprial.mobe.daemon"
 DEFAULT_SYSTEMD_UNIT = "mobe.service"
 PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+SUPERVISOR_COMMAND_TIMEOUT_SECONDS = 15.0
+SUPERVISOR_EXIT_TIMEOUT_SECONDS = 120.0
+SUPERVISOR_STOP_MARGIN_SECONDS = 30.0
 
 
 def default_proxy_environment(
@@ -135,3 +140,13 @@ class ServiceConfig:
     )
     daemon_args: tuple[str, ...] = ("daemon", "run")
     proxy_env: Mapping[str, str] = field(default_factory=default_proxy_environment)
+    uv_path: str | None = None
+
+    @staticmethod
+    def detect_uv_path(
+        environ: Mapping[str, str] | None = None,
+    ) -> str | None:
+        """Absolute path of ``uv`` visible at service install time, or None."""
+
+        found = find_uv(environ, include_service_record=False)
+        return os.path.abspath(found) if found else None

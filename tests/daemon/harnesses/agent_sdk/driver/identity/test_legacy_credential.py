@@ -139,7 +139,8 @@ def test_env_grant_uses_own_native_and_session_roots(launch, tmp_path, existing_
 
 
 def test_explicit_native_install_admits_a_launch_provisioned_root(launch, tmp_path):
-    from mobe.identity import NativeCredentialError, install_native_credential_set
+    from mobe.core.runtime.ports import NativeCredentialError
+    from mobe.identity import install_native_credential_set
 
     registry, channel, spec, compose = launch
     home = Path(registry.home_receipt("worker").path)

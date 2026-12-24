@@ -24,11 +24,10 @@ Decision record (owner Allen, 2026-12-03, docs/design/product-rename-mobe-2026-1
   list would skip an unlisted suffix silently and leave the old name behind.
 - The rules see every file under the path it has after the moves
   (``rule_path``), whichever side of the moves the caller is on.  The rules
-  list the download worker config and the default profile by their new
-  paths, because that is where ``apply`` rewrites them; a measurement before
-  the moves that went by the old path would count neither the two deployed
-  lines it keeps nor the runtime issuer it switches, and the count gate
-  would then compare a number that does not describe the rename.
+  list path-scoped entries (such as the default profile) by their new paths,
+  because that is where ``apply`` rewrites them; a measurement before the
+  moves that went by the old path would miss them, and the count gate would
+  then compare a number that does not describe the rename.
 - A directory the moves emptied is removed, and nothing else is. ``git mv``
   moves files and leaves the directory, so on a branch that runs the rename in
   place ``src/hyprial`` stayed on disk with nothing in it (measured

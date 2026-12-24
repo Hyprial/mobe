@@ -86,7 +86,7 @@ def issue_permit(
         expires_at=int(time.time()) + 600,
         bootstrap=bootstrap,
         home_binding=read_home_binding(home),
-        legacy_business_data=legacy_business_data_present(home),
+        legacy_business_data=legacy_business_data_present(home, home / "state"),
     )
 
 

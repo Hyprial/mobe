@@ -36,7 +36,7 @@ from .receipt import InstallReceipt, read_install_receipt
 Json = dict[str, Any]
 
 
-UV_INSTALL_TIMEOUT = 300.0
+UV_INSTALL_TIMEOUT = 900.0
 
 
 UV_TOOL_DIR_PROBE_TIMEOUT = 10.0
@@ -228,8 +228,15 @@ def write_auto_upgrade(enabled: bool, mobe_home: Path) -> Path:
     return path
 
 
-def locate_uv(environ: Mapping[str, str] | None = None) -> str:
-    """Find uv exactly where install.sh / install.ps1 do, or refuse."""
+SERVICE_UV_PATH_ENV = "MOBE_SERVICE_UV_PATH"
+
+
+def find_uv(
+    environ: Mapping[str, str] | None = None,
+    *,
+    include_service_record: bool = False,
+) -> str | None:
+    """Find uv on PATH, in the installer directory, and optionally via the service record."""
 
     env = os.environ if environ is None else environ
     found = shutil.which("uv", path=env.get("PATH"))
@@ -239,6 +246,30 @@ def locate_uv(environ: Mapping[str, str] | None = None) -> str:
     found = shutil.which("uv", path=install_dir)
     if found:
         return found
+    if include_service_record:
+        recorded = env.get(SERVICE_UV_PATH_ENV)
+        if recorded:
+            try:
+                candidate = Path(recorded)
+                if (
+                    candidate.is_absolute()
+                    and candidate.is_file()
+                    and os.access(candidate, os.X_OK)
+                ):
+                    return str(candidate)
+            except (OSError, ValueError):
+                pass
+    return None
+
+
+def locate_uv(environ: Mapping[str, str] | None = None) -> str:
+    """Find uv on PATH, in the installer directory, or via the service record."""
+
+    found = find_uv(environ, include_service_record=True)
+    if found:
+        return found
+    env = os.environ if environ is None else environ
+    install_dir = env.get("UV_INSTALL_DIR") or str(Path.home() / ".local" / "bin")
     raise UpdateProbeError(
         f"uv was not found on PATH or in {install_dir}; the installer uses these "
         "two places, so mobe cannot upgrade itself without one of them"

@@ -1,5 +1,6 @@
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
+import sys
 import threading
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -122,6 +123,39 @@ def test_rebuild_completion_hook_observes_callbacks_complete_once():
         owner.reconfigure_connect(("tcp/changed:2",))
         assert observed == [True]
     finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("timeout", [None, 1.0], ids=["default", "bounded"])
+def test_admission_interrupt_leaves_guard_unlocked(timeout):
+    native = Native()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+    admit_code = TransportSessionAuthority._admit.__code__
+
+    def interrupt_at_first_locked_line(frame, event, _arg):
+        if frame.f_code is admit_code and event == "line" and owner._guard.locked():
+            raise KeyboardInterrupt
+        return interrupt_at_first_locked_line
+
+    try:
+        previous_trace = sys.gettrace()
+        try:
+            sys.settrace(interrupt_at_first_locked_line)
+            with pytest.raises(KeyboardInterrupt):
+                owner.put("interrupted", b"body", timeout=timeout)
+        finally:
+            sys.settrace(previous_trace)
+        assert not owner._guard.locked()
+        owner.put("next", b"body")
+        assert native.events == ["next"]
+        assert owner.projection().pending == 0
+    finally:
+        if owner._guard.locked():
+            owner._guard.release()
         owner.close()
 
 
@@ -545,5 +579,29 @@ def test_query_with_a_longer_timeout_of_its_own_outlives_the_authority_budget():
     try:
         replies = owner.query("key", b"question", timeout=1.0)
         assert [sample.payload for sample in replies] == [b"late"]
+    finally:
+        owner.close(2)
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("refused by the session")])
+def test_answer_after_the_put_deadline(monkeypatch, failure):
+    from mobe.core.edge.adapters.transport.transport import session_actor
+
+    clock = SimpleNamespace(now=100.0)
+    native = Native()
+
+    def late_put(key, payload, *, deadline):
+        clock.now = deadline + 1
+        if failure is not None:
+            raise failure
+
+    native.put = late_put
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(session_actor, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            expected = (TimeoutError, "outcome unknown") if failure is None else (RuntimeError, "refused")
+            with pytest.raises(expected[0], match=expected[1]):
+                owner.put("key", b"body", timeout=5)
     finally:
         owner.close(2)

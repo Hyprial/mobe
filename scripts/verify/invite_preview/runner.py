@@ -82,7 +82,7 @@ def scenario(root, child):
             result = exchange(dict(side=side, op=op, params=params))
             if "failure" in result:
                 log("fail", op, result["failure"])
-                raise ForwardingSidecarError("refused", code=result["failure"])
+                raise ForwardingSidecarError("refused", code=result["failure"], cause="remote-error")
             if op == "member-announce" and side == "client":
                 reconcile_invitations(apps[0])
             return result

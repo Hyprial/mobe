@@ -1,10 +1,9 @@
 # Decision record (tailnet-module-unification slice 4, 2026-12-13):
 # - Fail-first internal and public-entry tests for TailnetDestroyPort,
-#   TailnetAdmissionPort (fetch_admission_description), refresh_org_admission
-#   cutover, org.delete / depart_deleted_org local-reference fence and
+#   org.delete / depart_deleted_org local-reference fence and
 #   best-effort cleanup, and retirement of raw org RPC helpers and deprecated
 #   create_bound_invite / validate_bound_invite_params wrappers.
-"""Focused tests for slice 4 destroy port, admission fetch, and RPC retirement."""
+"""Focused tests for slice 4 destroy port, admission fetch retirement, and RPC retirement."""
 
 from __future__ import annotations
 
@@ -12,17 +11,16 @@ from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 import inspect
-import json
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 
-from mobe.core.app.application.netendpoints.org_admission import refresh_org_admission
 from mobe.core.domain.cells.kinds.org.network.create import write_default_acl_policy
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.tailnet import TailnetLifecycle
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -58,8 +56,26 @@ from tests.support.tailnet_membership import (
 )
 
 
-def _nodekey(tag: str) -> str:
-    return "nodekey:" + (tag.encode().hex() * 64)[:64]
+def test_remote_admission_has_no_port_callback_or_budget() -> None:
+    from mobe.core.app.application.netendpoints import org_admission
+    from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
+    from mobe.core.edge.services.forwarding import ForwardingSidecarController
+    from mobe.core.edge.services.forwarding.membership.wire import OPERATIONS
+    from mobe.kernel import MEMBERSHIP_BUDGETS
+
+    for table in (OPERATIONS, MEMBERSHIP_BUDGETS):
+        assert "dm-roster" in table
+        assert "org-admission-fetch" not in table
+    for port in (TailnetAdmissionPort, TailnetPort, TailnetService):
+        assert hasattr(port, "fetch_dm_roster")
+        assert not hasattr(port, "fetch_admission_description")
+    assert not hasattr(org_admission, "serve_org_admission")
+    assert not hasattr(org_admission, "refresh_org_admission")
+    assert not hasattr(_ForwardingOpsMixin, "_serve_org_admission")
+    assert not hasattr(_ForwardingOpsMixin, "refresh_org_admission")
+    assert not hasattr(ForwardingSidecarController, "set_admission_description_source")
+    for factory in (ForwardingSidecarController, ForwardingSidecarSupervisor):
+        assert "admission_source" not in inspect.signature(factory).parameters
 
 
 def test_destroy_and_admission_ports_exported_and_frozen() -> None:
@@ -218,118 +234,6 @@ def test_inherited_scope_destroy_performs_zero_destructive_commands(tmp_path: Pa
     assert calls == []
 
 
-def test_fetch_admission_description_and_refresh_checks(tmp_path: Path) -> None:
-    calls: list[tuple[str, dict[str, Any], float | None]] = []
-    authority_key = _nodekey("auth")
-    member_key = _nodekey("mem")
-    status_row = {
-        "tailnetId": "space-root",
-        "role": "member",
-        "revision": 2,
-        "authorityDeviceId": "node-auth",
-        "memberReady": True,
-        "closed": False,
-        "members": [
-            {
-                "owner": "alice",
-                "deviceId": "node-auth",
-                "masterPublic": authority_key,
-                "serverPublic": authority_key,
-                "address": "tcp://127.0.0.1:7447#a",
-                "state": "active",
-            },
-            {
-                "owner": "bob",
-                "deviceId": "node-bob",
-                "masterPublic": member_key,
-                "serverPublic": member_key,
-                "address": "tcp://127.0.0.1:7448#b",
-                "state": "active",
-            },
-        ],
-    }
-    fetch_reply: dict[str, Any] = {
-        "tailnetId": "space-root",
-        "spaceId": "space-root",
-        "authorityDeviceId": "node-auth",
-        "description": {"version": 2, "spaceId": "space-root"},
-    }
-    fetch_error: Exception | None = None
-
-    def rpc(op: str, params: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        calls.append((op, dict(params), timeout))
-        if op == "org-admission-fetch":
-            if fetch_error is not None:
-                raise fetch_error
-            return dict(fetch_reply)
-        if op == "membership-status":
-            return {"readiness": {"sidecar": True, "control": True, "member": True}, "tailnets": [status_row]}
-        raise AssertionError(f"unexpected op {op}")
-
-    tailnet = TailnetService(home=tmp_path, rpc=rpc)
-    target = tailnet.bind(Scope(local_scope_id="space-root"))
-    direct = tailnet.fetch_admission_description(target, "space-root", deadline=3.0)
-    assert direct["authorityDeviceId"] == "node-auth"
-    assert calls[-1] == (
-        "org-admission-fetch",
-        {"tailnetId": "space-root", "spaceId": "space-root"},
-        3.0,
-    )
-
-    received: list[tuple[str, bytes, int | None]] = []
-    space = SimpleNamespace(space_id="space-root", name="group-acme", owner="user:alice")
-    fs = SimpleNamespace(
-        spaces=lambda: [space],
-        space_meta=lambda _sid: {"name": "group-acme", "owner": "user:alice"},
-        read_text=lambda _sid, _path: (json.dumps({"state": "active"}), 1),
-        read_admission_snapshot=lambda _sid: SimpleNamespace(version=1),
-    )
-
-    def receive(space_id: str, raw: bytes, *, expected_version: int | None):
-        received.append((space_id, raw, expected_version))
-        return SimpleNamespace(space_id=space_id, version=2)
-
-    runtime = SimpleNamespace(facade=fs, receive_admission_description=receive)
-
-    class _TrapSupervisor:
-        def membership_request(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
-            raise AssertionError("refresh_org_admission must not call supervisor.membership_request directly")
-
-    app = SimpleNamespace(
-        _require_orgfs_runtime=lambda: runtime,
-        _start_forwarding_supervisor=lambda: None,
-        _forwarding_supervisor=_TrapSupervisor(),
-        _tailnet_service=tailnet,
-    )
-    snapshot = refresh_org_admission(app, "space-root", "space-root")
-    assert snapshot.version == 2
-    assert received == [
-        ("space-root", b'{"version":2,"spaceId":"space-root"}', 1),
-    ]
-
-    fetch_reply["authorityDeviceId"] = "node-impostor"
-    with pytest.raises(OrgFsError) as mismatch:
-        refresh_org_admission(app, "space-root", "space-root")
-    assert mismatch.value.code == "not-owner"
-
-    fetch_reply["authorityDeviceId"] = "node-auth"
-    fetch_error = ForwardingSidecarError("denied by authority", code="UNAUTHORIZED")
-    with pytest.raises(TailnetError) as denied:
-        refresh_org_admission(app, "space-root", "space-root")
-    assert denied.value.code == "UNAUTHORIZED"
-
-    fetch_error = None
-    unavail_app = SimpleNamespace(
-        _require_orgfs_runtime=lambda: runtime,
-        _start_forwarding_supervisor=lambda: None,
-        _forwarding_supervisor=None,
-        _tailnet_service=TailnetService(home=tmp_path, get_supervisor=lambda: None),
-    )
-    with pytest.raises(OrgFsError) as unavail:
-        refresh_org_admission(unavail_app, "space-root", "space-root")
-    assert unavail.value.code == "unavailable"
-
-
 def test_depart_deleted_org_respects_local_references_and_best_effort_cleanup(
     tmp_path: Path,
 ) -> None:
@@ -348,7 +252,7 @@ def test_depart_deleted_org_respects_local_references_and_best_effort_cleanup(
             return sidecar.membership_request(op, params)
 
         logs: list[tuple[str, str, dict[str, Any]]] = []
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=runtime.facade,
             home=home,
             node_id="node-member",
@@ -439,7 +343,7 @@ def test_depart_deleted_org_unreadable_sibling_stays_best_effort_and_skips_forge
             return sidecar.membership_request(op, params)
 
         logs: list[tuple[str, str, dict[str, Any]]] = []
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=runtime.facade,
             home=home,
             node_id="node-member",

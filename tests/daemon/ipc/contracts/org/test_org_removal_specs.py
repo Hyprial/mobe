@@ -167,6 +167,15 @@ def test_delete_declares_the_lifecycle_and_sidecar_codes() -> None:
     assert "operationId" in spec.result_schema["required"]
 
 
+def test_delete_accepts_the_optional_mailbox_close_receipt() -> None:
+    spec = _removal_spec("org.delete")
+    result = {**_RESULTS["org.delete"], "phase": "complete", "confirmed": True, "orgfsMarked": True}
+    validator = Draft202012Validator(spec.result_schema)
+    assert validator.is_valid(result)
+    assert validator.is_valid({**result, "mailboxClosePending": True})
+    assert not validator.is_valid({**result, "mailboxClosePending": "true"})
+
+
 @pytest.mark.parametrize("method", list(_RESULTS))
 def test_each_removal_handler_forwards_to_its_ipc_entry(
     monkeypatch: pytest.MonkeyPatch, method: str
@@ -195,7 +204,9 @@ def test_batch_one_declarations_keep_the_real_error_codes() -> None:
         "REMOVAL_CONFIRMATION_STALE",
         "REVISION_CONFLICT",
         "MEMBERSHIP_SIDECAR_TIMEOUT",
+        "INVALID_STATUS",
     } <= {error.code for error in specs["org.remove"].errors}
+    assert "INVALID_STATUS" not in {error.code for error in specs["org.leave"].errors}
     for name in ("org.leave", "org.remove", "org.delete"):
         codes = {error.code for error in specs[name].errors}
         assert ipc_errors.INVALID_ARGUMENT in codes

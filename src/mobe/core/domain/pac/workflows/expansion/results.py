@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 from typing import Any, Iterable
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 
 
 def _canonical(value: Any) -> str:

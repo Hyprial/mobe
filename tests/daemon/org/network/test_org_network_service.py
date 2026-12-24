@@ -24,6 +24,7 @@ from mobe.kernel import ORGFS_CONTENT_PENDING
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.org.org_directory import (
     DIRECTORY_DIR,
@@ -101,6 +102,9 @@ class FakeFs:
 
     def spaces(self) -> tuple[Any, ...]:
         return tuple(self.spaces_listing())
+
+    def has_refused_space(self, space_id: str | None = None) -> bool:
+        return False
 
     def space_meta(self, space_id: str) -> dict[str, object]:
         return dict(self.metadata[space_id])
@@ -357,7 +361,7 @@ def _service(
             rpc=membership_rpc,
             own_address=defaults.get("read_own_address"),
         )
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=fs,
         home=home,
         node_id=NODE_ID,

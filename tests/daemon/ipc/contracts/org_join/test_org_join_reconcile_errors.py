@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
+from mobe.core.domain.cells.kinds.org.network.request.operations import join_approved_request
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC, ORG_REQUEST_SPEC
@@ -65,10 +66,12 @@ def test_the_redial_error_passes_the_declared_error_check(
 _METRICS = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 500}
 
 
+@pytest.mark.parametrize("approved", [False, True], ids=["public-join", "approved-request"])
 @pytest.mark.parametrize(
     ("code", "public"),
     [
         ("not-a-member", {"spaceId": "space-a", "reason": "supplier-not-member", "inviteId": "i"}),
+        ("not-a-member", {"spaceId": "space-a", "reason": "roster-unavailable"}),
         ("no-holder-online", {"spaceId": "space-a", "reason": "timeout", **_METRICS}),
         ("unknown-space", {"spaceId": "space-a"}),
         ("unavailable", {"spaceId": "space-a", "leg": "directory", "budgetSeconds": 2}),
@@ -77,7 +80,7 @@ _METRICS = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 5
         (ipc_errors.INVALID_ARGUMENT, None),
     ],
 )
-def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, code, public) -> None:
+def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, code, public, approved) -> None:
     from mobe.core.domain.cells.kinds.org.network import ipc
 
     details = {**(public or {}), **_METRICS, "supplier": "node-a", "message": "join refused"}
@@ -86,8 +89,12 @@ def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, c
         raise OrgFsError(code, details)
 
     monkeypatch.setattr(ipc, "_join_and_settle", refuse)
+    app, link = SimpleNamespace(), "mobe://join/example"
     with pytest.raises(DaemonRequestError) as caught:
-        METHOD_REGISTRY.invoke(SimpleNamespace(), "org.join", {"link": "mobe://join/example"})
+        if approved:
+            join_approved_request(app, link, declared_errors=ORG_REQUEST_SPEC.errors)
+        else:
+            METHOD_REGISTRY.invoke(app, "org.join", {"link": link})
 
     assert (caught.value.code, caught.value.data) == (code, public)
     assert "join refused" in str(caught.value)
@@ -103,9 +110,9 @@ def test_join_projection_keeps_registry_validation(code: str) -> None:
 
 
 def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> None:
-    records: list[tuple[str, str, str, dict[str, Any]]] = []
-    app = SimpleNamespace(_log=lambda level, domain, event, **fields: records.append(
-        (level, domain, event, fields)
+    records: list[tuple[str, str, dict[str, Any]]] = []
+    app = SimpleNamespace(record_request_failure=lambda level, event, **fields: records.append(
+        (level, event, fields)
     ))
 
     def handler(_app: Any, _params: Any, **_kwargs: Any) -> Any:
@@ -123,7 +130,7 @@ def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> Non
 
     assert caught.value.code == ipc_errors.DAEMON_ERROR
     assert records == [(
-        "warn", "daemon", "daemon.request.error_folded",
+        "warn", "daemon.request.error_folded",
         {
             "method": "org.join",
             "code": "NOT_A_DECLARED_JOIN_CODE",
@@ -131,3 +138,29 @@ def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> Non
             "causeType": "TimeoutError",
         },
     )]
+
+
+@pytest.mark.parametrize("sink", ["omitted-app", "missing-member", "failing-sink"])
+def test_folded_reply_survives_unavailable_logging(sink: str) -> None:
+    calls = []
+
+    def broken_log(*args, **fields):
+        calls.append((args, fields))
+        raise OSError("log sink unavailable")
+
+    binding = METHOD_REGISTRY.get("org.join")
+    assert binding is not None
+    error = DaemonRequestError("NOT_A_DECLARED_JOIN_CODE", "stalled")
+    with pytest.raises(DaemonRequestError) as caught:
+        if sink == "omitted-app":
+            METHOD_REGISTRY._check_declared_error(binding, error)
+        elif sink == "missing-member":
+            METHOD_REGISTRY._check_declared_error(binding, error, SimpleNamespace())
+        else:
+            METHOD_REGISTRY._check_declared_error(
+                binding, error, SimpleNamespace(record_request_failure=broken_log)
+            )
+
+    assert (caught.value.code, caught.value.data) == (ipc_errors.DAEMON_ERROR, None)
+    assert str(caught.value) == "org.join handler raised an undeclared error code"
+    assert len(calls) == (1 if sink == "failing-sink" else 0)

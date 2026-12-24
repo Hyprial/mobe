@@ -135,7 +135,7 @@ class _MessageHistoryMixin:
         )
         return partial(reader.conversation_messages, participant, conversation_id)
 
-    def _ipc_group_admission(self, params: JsonObject, trusted_origin: str | None) -> JsonObject:
+    def handle_group_admission(self, params: JsonObject, trusted_origin: str | None) -> JsonObject:
         from ..groups.remote.authority import handle
 
         return handle(self, params, trusted_origin)
@@ -160,7 +160,7 @@ class _MessageHistoryMixin:
             raise self._sender_not_authenticated(caller.subject)
         return caller
 
-    def _ipc_conversations_list(
+    def list_conversations(
         self,
         method: str,
         params: JsonObject,
@@ -217,7 +217,7 @@ class _MessageHistoryMixin:
             "recordAvailable": available,
         }
 
-    def _ipc_conversations_history(
+    def read_conversation_history(
         self,
         method: str,
         params: JsonObject,
@@ -342,7 +342,7 @@ class _MessageHistoryMixin:
             for key in self._consumer_read_keys(participant)
         )
 
-    def _ipc_group_request(
+    def dispatch_group_request(
         self, method: str, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
         from ..groups import group_read_state, within_group
@@ -351,21 +351,21 @@ class _MessageHistoryMixin:
             return within_group(self, params, method=method, trusted_origin=_trusted_message_origin)
         return group_read_state(self, method, params, _trusted_message_origin)
 
-    def _ipc_conversations_block_edit(
+    def edit_conversation_block(
         self, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
         from ..blocks import edit_block
 
         return edit_block(self, dict(params), trusted_origin=_trusted_message_origin)
 
-    def _ipc_conversations_members_publish_set(
+    def set_conversation_member_publish(
         self, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
         from ..blocks import set_member_publish
 
         return set_member_publish(self, dict(params), trusted_origin=_trusted_message_origin)
 
-    def _ipc_feed_blocks_publish(
+    def publish_feed_block(
         self, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
         from ..blocks import publish_block

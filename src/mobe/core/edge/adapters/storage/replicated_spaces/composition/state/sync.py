@@ -100,41 +100,9 @@
 #   sync pulls anything, removed and fsynced once the join completed), so a
 #   crash in between leaves a directory the startup scan discards instead of
 #   a space that skipped the member and node-gate checks.
-# - Package S: the journal-only runtime calls (``broadcast_pending``,
-#   ``broadcast_records``, retirement and replica reconciliation) are deleted
-#   together with the journal facade that made them.
-# - Package F8 (real-node finding R5-1): a join has two outcomes only.
-#   Joined: listed, ``join.pending`` removed, the resident sync running and
-#   pulling.  Not joined: not listed, no directory, and the next join is a
-#   first join.  The temporary sync's close (which discards its queued
-#   broadcasts, ``sync/space.py``) can still fail on an apply or handler
-#   that outlives its budget; that failure is logged
-#   (``orgfs.join.temporary-close-failed``) and never changes the outcome,
-#   since every broadcast it dropped is recovered by the resident sync's
-#   pull.
-# - Package F8b (review of F8, items 1, 2, 4, 5, 8, 11), revising F8's
-#   rollback: a listed space is writable, so nothing ever drops it.  The
-#   join removes ``join.pending`` (fsynced) inside ``complete_join`` after
-#   the owner and member checks and before the listing (``confirm``).  Every
-#   failure before the listing (marker write, pull, checks, marker removal)
-#   discards a space no caller could write to; one that is not an
-#   ``OrgFsError`` is ``unavailable`` / ``join-incomplete`` with a message.
-#   Every failure after the listing (resident sync, pull scheduling, daemon
-#   closing) keeps the space listed and is raised as ``unavailable``
-#   (``orgfs-closing`` only when the runtime is closing, else
-#   ``join-incomplete``); the next join, or any ``_mesh`` call, finishes it.
-#   So ruling 1 reads: failed and not listed, or listed and a repeated join
-#   reaches "syncing".  A crash after the listing finds no marker, so the
-#   startup scan keeps the space and its writes.
-#   The discard of an unlisted space never raises and never replaces the
-#   caller's error: it first writes the marker back (so any step that then
-#   fails leaves a directory the startup scan discards), waits for an
-#   in-flight resident sync creation, then forgets the space and closes any
-#   resident sync registered for it; each failed step is logged
-#   (``orgfs.join.discard-failed``).  A join that failed for a reason other
-#   than an ``OrgFsError`` logs ``orgfs.join.rolled-back``.  Messages carry
-#   an ``OSError``'s type and errno text, never its path.  The announce that
-#   ends a join is best effort (``_announce_all`` logs a failure).
+# - Confirmation removes the marker before listing. Failures before listing
+#   discard a fresh join and retain a kept replica. Failures starting resident
+#   sync after listing leave the space available for retry or maintenance.
 # - Joins of one space: the lifecycle runs one at a time and later ones wait
 #   for its outcome (``composition/lifecycle.py``), so they hold no worker.
 #   A per-space lock still serializes the join body for an inline join; it
@@ -192,22 +160,31 @@ import os
 from pathlib import Path
 from threading import Lock
 import threading
+import time
 from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _SpaceResourceHandle
-from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import (
+    JOIN_ROUND_TIMEOUT_SECONDS,
+    HolderRounds,
+    JoinNotAwaited,
+    join_error_code,
+    join_error_rank,
+    supplier_refused,
+)
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX, join_has_local_writes
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
+from mobe.core.edge.adapters.storage.replicated_spaces.state import has_document_payload, is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, covers
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
-from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.runtime.ports.interface import KeySpace
 from mobe.identity import directory_owner_principal, is_org_directory_space
-from mobe.kernel import atomic_json_write, fsync_directory
+from mobe.kernel import ORGFS_CONTENT_PENDING, atomic_json_write, fsync_directory
 
 VERIFY_BATCH = 256
-JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 JOIN_LOCK_TIMEOUT_SECONDS = JOIN_ROUND_TIMEOUT_SECONDS
 CATALOG_RETRY_BASE_SECONDS = 60.0
 CATALOG_RETRY_MAX_SECONDS = 960.0
@@ -245,19 +222,6 @@ def _observed_vectors(item: Any, catalog: tuple[str, ...]) -> tuple[bytes, ...]:
     return tuple(values[doc_id] for doc_id in catalog)
 
 
-def _join_error_rank(error: OrgFsError) -> int:
-    """V defect 4: how informative a failed holder's error is for the caller."""
-
-    reason = error.details.get("reason") if isinstance(error.details, dict) else None
-    if error.code == "no-holder-online":
-        return 0
-    if reason == "supplier-not-online":
-        return 1
-    if error.code == "not-a-member":
-        return 3
-    return 2
-
-
 class StateLifecycle:
     """Sync assembly and join of ``OrgFsRuntime``."""
 
@@ -272,11 +236,18 @@ class StateLifecycle:
     def _node_gate(self, space_id: str) -> Callable[[str], bool]:
         """Design §3.5: the device of ``node`` belongs to a current member."""
 
+        return SupplierGate(self._node_gate_refusal(space_id))
+
+    def _node_gate_refusal(self, space_id: str) -> Callable[[str], str | None]:
+        """Return the refusal reason, or None for a current member."""
+
         resolver = self._device_owner_resolver(space_id)
 
-        def gate(node: str) -> bool:
+        def refusal(node: str) -> str | None:
             try:
-                principal = resolver(node)
+                principal, unavailable = resolver(node)
+                if unavailable:
+                    return "roster-unavailable"
             except Exception as exc:
                 self._log(
                     "warn",
@@ -286,33 +257,39 @@ class StateLifecycle:
                     spaceId=space_id,
                     detail=str(exc),
                 )
-                return False
-            if principal is None:
-                return False
-            space = self.facade._existing_space(space_id)
-            return space is not None and principal in space.members
+                return "supplier-not-member"
+            if principal is not None:
+                space = self.facade._existing_space(space_id)
+                if space is not None and principal in space.members:
+                    return None
+            return "supplier-not-member"
 
-        return gate
+        return refusal
 
     def bind_device_owner_hint(self, hint: Callable[[str], str | None] | None) -> None:
         """Set the assembly's bootstrap ``node -> principal`` source."""
 
         self._device_owner_hint = hint
 
-    def _device_owner_resolver(self, space_id: str) -> Callable[[str], str | None]:
-        """``node -> principal`` from every org directory held here and the hint."""
+    def _device_owner_resolver(self, space_id: str) -> Callable[[str], tuple[str | None, bool]]:
+        """``node -> (principal, roster unreadable)`` from every org directory held here and the hint."""
 
-        def resolve(node: str) -> str | None:
+        def resolve(node: str) -> tuple[str | None, bool]:
             if not node:
-                return None
+                return None, False
             found: dict[str, str] = {}
             for directory in self._directory_spaces(space_id):
                 principal = self._device_owner_index(directory).get(node)
                 if principal:
                     found.setdefault(principal, f"directory:{directory}")
             hint = self._device_owner_hint
-            hinted = hint(node) if hint is not None else None
-            if hinted:
+            lookup = getattr(hint, "lookup_with_status", None)
+            if callable(lookup):
+                hinted, unavailable = lookup(node)
+            else:
+                hinted = hint(node) if hint is not None else None
+                unavailable = False
+            if hinted and not unavailable:
                 found.setdefault(directory_owner_principal(hinted), "hint")
             if len(found) > 1:
                 self._log(
@@ -324,8 +301,8 @@ class StateLifecycle:
                     principals=sorted(found),
                     sources=sorted(found.values()),
                 )
-                return None
-            return next(iter(found), None)
+                return None, False
+            return next(iter(found), None), unavailable and not found
 
         return resolve
 
@@ -347,11 +324,8 @@ class StateLifecycle:
         for sample in samples:
             if not sample.key.startswith(prefix):
                 continue
-            try:
-                node = KeySpace.decode_identity(sample.key[len(prefix):])
-            except ValueError:
-                continue
-            if node != self.node_id and self._is_host_peer(node):
+            node = KeySpace().announced_identity(sample.key[len(prefix):])
+            if node is not None and node != self.node_id and self._is_host_peer(node):
                 candidates.add(node)
         return tuple(sorted(candidates))
 
@@ -415,6 +389,10 @@ class StateLifecycle:
             self.logger,
             announcement_source=self._announcement_spaces if node_level else None,
             holder_discovery=self._holder_discovery(space_id),
+            retry_blob_reclaims=self._retry_blob_reclaims,
+            asks_by_itself=node_level,
+            stop=None if node_level else self._closed_event.is_set,
+            supplier_gate=gate if isinstance(gate, SupplierGate) else None,
         )
 
     def _create_mesh_sync(self, space_id: str) -> _SpaceResourceHandle | None:
@@ -427,17 +405,22 @@ class StateLifecycle:
             return _SpaceResourceHandle(space_id, self._directory_generation)
         if space_id not in {info.space_id for info in self.facade.spaces()}:
             return None
-        sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
-        with self._resource_lock:
-            if self._closing or self._session is not session:
-                current = None
-                discard = True
-            else:
-                current = self._meshes.get(space_id)
-                if current is None:
-                    current = sync
-                    self._meshes[space_id] = sync
-                discard = current is not sync
+        if not self._may_bind(space_id):
+            return None
+        try:
+            sync = self._new_sync(space_id, self._node_gate(space_id), node_level=True)
+            with self._resource_lock:
+                if self._closing or self._session is not session:
+                    current = None
+                    discard = True
+                else:
+                    current = self._meshes.get(space_id)
+                    if current is None:
+                        current = sync
+                        self._meshes[space_id] = sync
+                    discard = current is not sync
+        finally:
+            self._bind_ended(space_id)
         if discard:
             sync.close()
             return (
@@ -447,7 +430,8 @@ class StateLifecycle:
             )
         self.facade.attach_sync(space_id, sync)
         self.facade.request_broadcast_drain(space_id)
-        self._announce_all()
+        self._note_bound(space_id)
+        self._request_announce()
         return _SpaceResourceHandle(space_id, self._directory_generation)
 
     def anti_entropy_tick(self, now: float) -> int:
@@ -479,6 +463,7 @@ class StateLifecycle:
     def _start_missing_syncs(self) -> None:
         """Start the resident sync of a listed space that has none (F8c item 3)."""
 
+        self._open_node_queries()
         with self._resource_lock:
             if self._closing or self._session is None:
                 return
@@ -488,15 +473,13 @@ class StateLifecycle:
         for info in self.facade.spaces():
             if info.space_id in skipped:
                 continue
-            try:
-                self._mesh(info.space_id)
-            except Exception as exc:
-                self._log("warn", "orgfs.sync.maintain-failed", spaceId=info.space_id,
-                          detail=_failure_detail(exc))
+            self._bound_sync(info.space_id)
 
     def _maintain_spaces(self, now: float) -> None:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
 
+        self._retry_deferred_checkouts()
+        self._retry_blob_reclaims()
         self._start_missing_syncs()
         with self._resource_lock:
             syncs = tuple(self._meshes.items())
@@ -622,8 +605,18 @@ class StateLifecycle:
     def _join_marker(self, space_id: str) -> Path:
         return self._spaces_root / space_id / JOIN_MARKER
 
-    def _write_join_marker(self, space_id: str) -> None:
-        marker = self._join_marker(space_id)
+    def _kept_join_marker(self, space_id: str) -> Path:
+        return self._spaces_root / f"{KEPT_JOIN_PREFIX}{space_id}"
+
+    @staticmethod
+    def _kept_join_refusal(space_id: str) -> OrgFsError:
+        return OrgFsError(ORGFS_CONTENT_PENDING, {
+            "spaceId": space_id, "reason": "kept-join-incomplete",
+            "message": "local data was kept. Restore the space directory and metadata in place, then restart the daemon",
+        })
+
+    def _write_join_marker(self, space_id: str, *, preserve: bool = False) -> None:
+        marker = self._kept_join_marker(space_id) if preserve else self._join_marker(space_id)
         atomic_json_write(marker, {"spaceId": space_id})
         fsync_directory(marker.parent)
 
@@ -635,10 +628,10 @@ class StateLifecycle:
             self._write_join_marker(space_id)
 
     def _drop_join_marker(self, space_id: str) -> None:
-        marker = self._join_marker(space_id)
-        if marker.exists():
-            marker.unlink()
-            fsync_directory(marker.parent)
+        for marker in (self._join_marker(space_id), self._kept_join_marker(space_id)):
+            if marker.exists(follow_symlinks=False):
+                marker.unlink()
+                fsync_directory(marker.parent)
 
     def _joined_info(self, space_id: str) -> SpaceInfo | None:
         """A listed space whose join finished: no marker and a resident sync."""
@@ -651,7 +644,10 @@ class StateLifecycle:
         with self._resource_lock:
             resident = space_id in self._meshes or self._session is None
             purging = space_id in self._purging_spaces
-        if purging or not resident or self._join_marker(space_id).exists():
+        if (
+            purging or not resident or self.facade.has_refused_space(space_id)
+            or self._join_marker(space_id).exists(follow_symlinks=False)
+        ):
             return None
         return existing.info
 
@@ -676,12 +672,12 @@ class StateLifecycle:
             return self._join_locked(space_id)
 
     def _join_locked(self, space_id: str) -> SpaceInfo:
+        self._clear_leftover(space_id)
         existing = self.facade._existing_space(space_id)
         if existing is not None:
             listed = space_id in {info.space_id for info in self.facade.spaces()}
             if listed and existing.info.owner:
                 return self._finish_join(space_id, existing.info, None)
-        self._clear_leftover(space_id)
         holders = sorted(
             {
                 *(node for node in self._holder_snapshot(space_id) if node != self.node_id),
@@ -691,26 +687,38 @@ class StateLifecycle:
         )
         if not holders:
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
-        created = not (self._spaces_root / space_id).exists()
-        begun = False
+        created = begun = False
+        self.reserve_space_room(space_id)
         try:
-            if self._is_off_turn_lifecycle():
-                self.facade.begin_join(space_id, abandon_wait_timeout=JOIN_DISCARD_WAIT_SECONDS)
-            else:
-                self.facade.begin_join(space_id)
-            begun = True
-            self._write_join_marker(space_id)
+            with self.facade._space_lock(space_id):
+                self._guard_pending_discard(space_id)
+                created = not (self._spaces_root / space_id).exists(follow_symlinks=False)
+                wait = JOIN_DISCARD_WAIT_SECONDS if self._is_off_turn_lifecycle() else None
+                try:
+                    self.facade.begin_join(space_id, abandon_wait_timeout=wait, open_kept_store=None if created else self._open_kept_join_store)
+                except BaseException:
+                    if created:
+                        self._discard_unbegun(space_id)
+                    raise
+                begun = True
+                self._write_join_marker(space_id, preserve=not created)
             info, holder = self._fill_joined_space(space_id, holders)
         except BaseException as exc:
+            if begun and space_id in {listed.space_id for listed in self.facade.spaces()}:
+                if not isinstance(exc, Exception):
+                    raise
+                raise _join_incomplete(space_id, f"the space is joined but a later step failed ({_failure_detail(exc)}); "
+                                                 "join again to finish") from exc
+            self.release_space_room(space_id)
             refused = isinstance(exc, OrgFsError) or not isinstance(exc, Exception)
             if begun:
-                self._discard_temporary(space_id, None if refused else "orgfs.join.rolled-back")
+                self._discard_temporary(space_id, None if refused else "orgfs.join.rolled-back", preserve=not created)
             else:
                 refused = refused or isinstance(exc, StoreError)
-                if created:
-                    self._discard_unbegun(space_id)
             if refused:
                 raise
+            if transport_full(exc):
+                raise spaces_full(space_id) from exc
             raise _join_incomplete(
                 space_id, f"the join could not finish and nothing was joined: {_failure_detail(exc)}"
             ) from exc
@@ -727,9 +735,13 @@ class StateLifecycle:
             return False
         if self.facade._has_pending_abandon(space_id):
             return False
-        if space_id in self.facade._refused_spaces:
+        if space_id in self.facade._refused_spaces or self._kept_join_marker(space_id).exists(follow_symlinks=False):
             return False
-        return (directory / JOIN_MARKER).exists() or space_directory_kind(directory) == "uninitialized"
+        if (directory / JOIN_MARKER).exists(follow_symlinks=False):
+            return not join_has_local_writes(directory, self.author)
+        return (
+            space_directory_kind(directory) == "uninitialized" and not has_document_payload(directory)
+        )
 
     def _is_off_turn_lifecycle(self) -> bool:
         return bool(getattr(self._lifecycle_context, "running", False)) or (
@@ -759,8 +771,11 @@ class StateLifecycle:
         """Drop what an unfinished join left in memory or on disk (F8c item 1)."""
 
         self._ensure_abandon_settled(space_id)
+        self._prepare_join_retry(space_id)
         if self._leftover_space(space_id):
-            self._discard_temporary(space_id, "orgfs.join.leftover-discarded")
+            registry = self.facade._registry(space_id)
+            preserve = registry.kept_join_meta is not None or self._kept_join_marker(space_id).exists(follow_symlinks=False)
+            self._discard_temporary(space_id, "orgfs.join.leftover-discarded", preserve=preserve)
             self._ensure_abandon_settled(space_id)
         try:
             if self._leftover_directory(space_id):
@@ -818,6 +833,9 @@ class StateLifecycle:
         except OrgFsError:
             raise
         except Exception as exc:
+            if transport_full(exc):
+                self._note_unbound(space_id, REGISTRATIONS_FULL, exc)
+                raise spaces_full(space_id) from exc
             raise OrgFsError(
                 "unavailable",
                 {"spaceId": space_id, "reason": "join-incomplete",
@@ -833,6 +851,8 @@ class StateLifecycle:
                     {"spaceId": space_id, "reason": "orgfs-closing",
                      "message": "orgfs is closing; the space is joined and syncs after the next start"},
                 )
+            if bound and self._sync_blocked(space_id) == REGISTRATIONS_FULL:
+                raise spaces_full(space_id)
             if bound:
                 raise OrgFsError(
                     "unavailable",
@@ -840,11 +860,20 @@ class StateLifecycle:
                      "message": "the space is joined but its sync did not start; join again to finish"},
                 )
             return info
-        self._announce_all()
+        self._request_announce()
         return info
 
-    def _discard_temporary(self, space_id: str, event: str | None) -> None:
+    def _discard_temporary(self, space_id: str, event: str | None, *, preserve: bool = False) -> None:
         """Drop a join space that was never listed; never raises (F8b items 5, 8)."""
+
+        def restore_marker() -> None:
+            if preserve:
+                error = self._kept_join_refusal(space_id)
+                self.facade.refuse_space(space_id, error.code, error.details)
+                if not self._kept_join_marker(space_id).exists(follow_symlinks=False):
+                    self._write_join_marker(space_id, preserve=True)
+            else:
+                self._restore_join_marker(space_id)
 
         def await_creation() -> None:
             with self._resource_lock:
@@ -862,14 +891,14 @@ class StateLifecycle:
         def abandon_space() -> None:
             with self.facade._lock:
                 generation = self.facade._space_generations.get(space_id, 0)
-            self.facade.abandon_join(space_id)
+            self.facade.abandon_join(space_id, preserve_store=preserve)
             if self._is_off_turn_lifecycle() and not self.facade._await_abandon_join(
                 space_id, generation=generation, timeout=JOIN_DISCARD_WAIT_SECONDS
             ):
                 raise TimeoutError("abandoned join cleanup did not drain")
 
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
-            ("marker", lambda: self._restore_join_marker(space_id)),
+            ("marker", restore_marker),
             ("sync-creation", await_creation),
             ("device-index", lambda: self._forget_device_index(space_id)),
             ("space", abandon_space),
@@ -897,29 +926,36 @@ class StateLifecycle:
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
         )
 
+        def awaited() -> float | None:
+            return None if self._closed_event.is_set() else self._join_deadline(space_id)
+
+        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds), awaited)
+
         def keep(error: OrgFsError) -> None:
             nonlocal best
-            if _join_error_rank(error) > _join_error_rank(best):
+            asking.failed(holder, error)
+            if join_error_rank(error) > join_error_rank(best):
                 best = error
 
         try:
-            gate = self._node_gate(space_id)
-            for holder in holders:
+            refusal = self._node_gate_refusal(space_id)
+            for holder, until in asking:
                 try:
-                    temporary.sync_from(holder, timeout=JOIN_ROUND_TIMEOUT_SECONDS)
+                    temporary.sync_from(holder, timeout=max(0.0, until - time.monotonic()), deadline_monotonic=until)
+                except SyncStopped:
+                    raise OrgFsError("unavailable", {"spaceId": space_id, "message": LIFECYCLE_CLOSING}) from None
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue
                 if not self._supplier_online(holder):
                     keep(self._supplier_offline_error(space_id, holder, "supplier went offline"))
                     continue
-                if not gate(holder):
-                    keep(OrgFsError(
-                        "not-a-member",
-                        {"spaceId": space_id, "supplier": holder, "reason": "supplier-not-member",
-                         "message": "supplier's device owner is not a current member"},
-                    ))
+                reason = refusal(holder)
+                if reason is not None:
+                    keep(supplier_refused(space_id, holder, reason))
                     continue
+                if not asking.awaited():
+                    break
                 try:
                     info = self.facade.complete_join(
                         space_id, confirm=lambda: self._drop_join_marker(space_id)
@@ -932,7 +968,7 @@ class StateLifecycle:
         finally:
             self._close_temporary(space_id, temporary)
         if result is None:
-            raise best
+            raise JoinNotAwaited(space_id) if asking.unwaited else best
         return result
 
     def _join_error(
@@ -941,7 +977,7 @@ class StateLifecycle:
         if not self._supplier_online(holder):
             return self._supplier_offline_error(space_id, holder, message)
         values = {str(key): value for key, value in dict(details or {}).items()}
-        return OrgFsError(code, {**values, "spaceId": space_id, "supplier": holder, "message": message})
+        return OrgFsError(join_error_code(code), {**values, "spaceId": space_id, "supplier": holder, "message": message})
 
     @staticmethod
     def _supplier_offline_error(space_id: str, holder: str, message: str) -> OrgFsError:

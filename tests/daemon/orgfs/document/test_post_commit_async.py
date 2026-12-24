@@ -117,7 +117,7 @@ def _application(tmp_path, *, actor_host, monkeypatch=None) -> DaemonApplication
 
     app._ipc_request_owner = IpcRequestOwner(actor_host=actor_host)
     app.handle = (  # type: ignore[method-assign]
-        lambda method, params, **kwargs: app._handle_orgfs(
+        lambda method, params, **kwargs: app.dispatch_orgfs(
             method, params, trusted_origin=kwargs.get("_trusted_message_origin")
         )
     )
@@ -132,8 +132,8 @@ def test_write_ipc_releases_capacity_while_real_mesh_broadcast_is_black_holed(
     runtime = app._require_orgfs_runtime()
     runtime.bind_transport(session, supplier_online=lambda _node: True)
     try:
-        space = app._handle_orgfs("orgfs.create", {"name": "team"})
-        created = app._handle_orgfs(
+        space = app.dispatch_orgfs("orgfs.create", {"name": "team"})
+        created = app.dispatch_orgfs(
             "orgfs.write",
             {"spaceId": space["space_id"], "path": "note.md", "text": "before"},
         )
@@ -283,7 +283,7 @@ def test_forged_protected_alias_rejects_while_broadcast_is_black_holed(
     runtime = app._require_orgfs_runtime()
     runtime.bind_transport(session, supplier_online=lambda _node: True)
     try:
-        space = app._handle_orgfs("orgfs.create", {"name": "group-acme"})
+        space = app.dispatch_orgfs("orgfs.create", {"name": "group-acme"})
         space_id = space["space_id"]
         owner = app.owner
         runtime.facade.invite(space_id, "user:mallory@example.com", "rw")

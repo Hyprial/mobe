@@ -131,7 +131,7 @@ class _DaemonCarrier:
         self._verify()
         binding = self.process.binding
         worker = WorkerBinding(binding.actor, binding.session_ref, self.reports.daemon_epoch)
-        return self.process.connector.app._ipc_worker_channel_request(worker.envelope({
+        return self.process.connector.app.dispatch_worker_relay(worker.envelope({
             'version': 1, 'id': uuid4().hex, 'method': method, 'params': params,
         }))
 

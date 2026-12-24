@@ -1,10 +1,10 @@
-"""FastAPI/Uvicorn lifecycle, daemon dispatch and transport envelopes.
+"""Embedded FastAPI lifecycle, daemon dispatch and transport envelopes.
 
 Decision (2026-12-18, #1287): the refresh lock serializes a live identity,
 phase and readiness check before reuse. Only a verified handshake can install a
 new view. Responses keep their admitting backend even across a later rebind.
 
-Decision: daemon-first-z6c-one-step-rebind-20261117.  A ``local-gui`` listener
+Decision: daemon-first-z6c-one-step-rebind-20261117.  The ``local-gui`` application
 outlives the daemon's phase: the principal, the daemon handle and the bearer are
 one immutable ``_Binding``.  Every request reads ``self._binding`` once and uses
 only that object (principal, handle, authority to admit), so a request is wholly
@@ -15,8 +15,7 @@ object.  The new bearer is accepted only inside the object that already holds th
 new principal, and the old bearer is refused from the first assignment on.  The
 swap is two assignments of two objects: the new binding is first installed
 closed (``admit_after`` infinite), then replaced by an open copy with
-``admit_after = monotonic()`` taken after the first assignment, still before the
-capability file is written.  The closed object is load-bearing, though not
+``admit_after = monotonic()`` taken after the first assignment.  The closed object is load-bearing, though not
 through its value alone: a request that read it is refused at once, and any
 request that read it and then waited for ``_refresh_lock`` is refused by the
 identity re-check, because the open copy replaced it before the lock is released.
@@ -25,33 +24,16 @@ stamped in between authenticate with the old bearer and be admitted by the new
 object.  A request the transport stamped (``started``, before it checks the
 bearer) at or before the open stamp is refused ``DAEMON_UNAVAILABLE``, not
 dispatched, because it may have been authenticated with the previous bearer.
-Publish the bearer after the swap by atomic 0600 replacement of ``server.json``.
-Publication failure closes admission and stops the server. The caller retires
-the old handle before rebind. In-flight unary calls retain their principal,
+The caller retires the old handle before rebind. In-flight unary calls retain their principal,
 streams recheck the binding before forwarding each frame. Refusal before the
 swap leaves the previous binding installed. Never log the bearer.
 
-Decision: embedded-request-http-listen-false-20261119 (2822, B1).  A server built
-with ``listen=False`` is the same dispatch without a listener: ``start`` runs the
-identity and catalog steps only (no runtime directory, no lock, no uvicorn, no
-capability file, no ``server.json``), ``asgi_app`` hands the
-one ASGI application to an in-process caller after ``start`` (it raises before),
-and ``shutdown`` closes the binding so every admitted route of the cached
-application refuses from then on; the unauthenticated ``/healthz`` and the schema
-document still answer, so an embedder stops routing to it itself.  In listener
-mode a hook that raises after the file was written leaves ``server.json`` naming
-the closed bearer, which is refused.  ``rebind`` is the same in both modes:
-the two assignments, then the publication, which is the capability file write
-(a no-op without a listener) followed by ``on_rebound`` when one is given.  Both
-sit in the one ``try`` whose failure closes the binding (``admit_after`` is
-infinite), so a publication that fails, the hook raising included, leaves neither
-bearer accepted and no half-installed binding.  The hook runs once per successful
-rebind, with the open copy installed, never on a failed or refused rebind.  It
-gets a ``Rebound`` (the new bearer, owner and actor), not
-the private binding.  It runs on the rebinding thread while the refresh lock is
-held: it must not block and must not call back into the server; it only hands the
-value over (assign it, or ``call_soon_threadsafe``).  The default ``listen=True``
-without a hook is the behaviour described above.
+``start`` verifies the daemon identity and catalog before exposing the ASGI
+application. ``shutdown`` closes the binding so authenticated dispatch refuses
+from then on. The embedder controls routing and stops using the application.
+After a rebind, ``on_rebound`` receives the new bearer, owner and actor while
+the refresh lock is held. The hook must only hand over the new binding. If it
+raises, admission closes and neither bearer can dispatch.
 
 Decision: declared-call-deadline-20261210.  A route whose daemon catalog entry
 declares ``timeoutSeconds`` gets ``min(timeoutSeconds, 120)`` as its request
@@ -62,7 +44,6 @@ configured default.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 import json
 import math
 import os
@@ -97,17 +78,10 @@ from .catalog import (
     Route,
     build_view,
 )
-from .config import (
-    RequestHttpConfig,
-    RuntimeLock,
-    prepare_runtime_dir,
-    remove_server_json,
-    write_server_json,
-)
+from .config import RequestHttpConfig
 from .errors import HttpFailure, status_for
 
 if TYPE_CHECKING:
-    import uvicorn
     from .streams import StreamAdmission
 
 
@@ -169,18 +143,16 @@ def _check_binding(config: RequestHttpConfig, request_once: Any) -> None:
 
 
 class RequestHttpServer:
-    """Owns one listener, its capability file and the daemon catalog snapshot."""
+    """Owns the in-process ASGI app and the daemon catalog snapshot."""
 
     def __init__(
         self,
         config: RequestHttpConfig,
         *,
         request_once: Callable[..., Any] | None = None,
-        listen: bool = True,
         on_rebound: Callable[[Rebound], None] | None = None,
     ) -> None:
         _check_binding(config, request_once)
-        self._listen = listen
         self._on_rebound = on_rebound
         self._binding = _Binding(
             config,
@@ -188,7 +160,6 @@ class RequestHttpServer:
             secrets.token_urlsafe(32),
             -math.inf,
         )
-        self.lock = RuntimeLock(config.runtime_dir)
         self.semaphore = threading.BoundedSemaphore(config.budgets.max_concurrent)
         self._state_lock = threading.Lock()
         self._refresh_lock = threading.Lock()
@@ -201,8 +172,6 @@ class RequestHttpServer:
         self._host_stream = HostStream(self)
         self._startup_declaration = ""
         self._startup_http = ""
-        self._uvicorn: uvicorn.Server | None = None
-        self._thread: threading.Thread | None = None
         self._app: Any | None = None
         self._started = False
 
@@ -244,78 +213,9 @@ class RequestHttpServer:
             self._host_stream.restart(self._binding)
 
     def start(self) -> None:
-        if not self._listen:
-            self._handshake()
-            self._started = True
-            self._log("started", pid=os.getpid(), endpoint=None, methods=sorted(self._view.routes), digest=self._startup_http)
-            return
-        prepare_runtime_dir(self.config)
-        self.lock.acquire()
-        try:
-            self._handshake()
-            self._start_uvicorn()
-            self._write_capability_file()
-            self._started = True
-            self._log(
-                "started",
-                pid=os.getpid(),
-                endpoint=self.endpoint,
-                methods=sorted(self._view.routes),
-                digest=self._startup_http,
-            )
-        except BaseException:
-            with self._refresh_lock:
-                self._host_stream.restart(None)
-            self._stop_uvicorn()
-            self._close_runtime()
-            raise
-
-    def _start_uvicorn(self) -> None:
-        import uvicorn
-
-        from .app import http_protocol_class
-
-        config = uvicorn.Config(
-            self._app,
-            host=self.config.host,
-            port=self.config.port,
-            log_level="warning",
-            log_config=None,
-            access_log=False,
-            lifespan="on",
-            loop="asyncio",
-            http=http_protocol_class(self.config.budgets.header_timeout),
-            proxy_headers=False,
-            server_header=False,
-            timeout_graceful_shutdown=self.config.budgets.shutdown_drain,
-            timeout_keep_alive=int(self.config.budgets.idle_timeout),
-        )
-        server = uvicorn.Server(config)
-        self._uvicorn = server
-        self._thread = threading.Thread(
-            target=server.run, name="request-http-uvicorn", daemon=True
-        )
-        self._thread.start()
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            if server.started:
-                return
-            if not self._thread.is_alive():
-                break
-            time.sleep(0.01)
-        server.should_exit = True
-        if self._thread is not None:
-            self._thread.join(timeout=self.config.budgets.shutdown_drain + 5.0)
-            if self._thread.is_alive():
-                server.force_exit = True
-                self._thread.join(timeout=5.0)
-        self._uvicorn = None
-        self._thread = None
-        raise StartupRefusal(
-            "BIND_FAILED",
-            f"uvicorn failed to listen on {self.config.host}:{self.config.port}",
-            exit_code=4,
-        )
+        self._handshake()
+        self._started = True
+        self._log("started", pid=os.getpid(), endpoint=None, methods=sorted(self._view.routes), digest=self._startup_http)
 
     def _verify_identity(self, view: CatalogView, config: RequestHttpConfig) -> None:
         backend = view.backend
@@ -332,88 +232,15 @@ class RequestHttpServer:
         if config.actor != expected:
             raise StartupRefusal("PRINCIPAL_CONFIG_MISMATCH", "configured principal.actor is not the daemon owner's user identity")
 
-    def _write_capability_file(self) -> None:
-        if not self._listen:
-            return
-        assert self._view is not None
-        assert self._uvicorn is not None
-        binding = self._binding
-        config = binding.config
-        document = {
-            "schemaVersion": 1,
-            "pid": self._pid(),
-            "endpoint": self.endpoint,
-            "token": binding.token,
-            "httpContractVersion": HTTP_CONTRACT_VERSION,
-            "catalogDigest": self._startup_http,
-            "declarationDigest": self._startup_declaration,
-            "packageVersion": __version__,
-            "backend": self._view.backend.as_json(),
-            "principal": {
-                "kind": config.principal_kind,
-                "owner": config.owner,
-                "actor": config.actor,
-            },
-            "startedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        try:
-            write_server_json(config.runtime_dir, document)
-        except OSError as error:
-            raise StartupRefusal(
-                "RUNTIME_UNAVAILABLE", f"cannot write server.json: {error.strerror}", exit_code=4
-            ) from error
-
-    def _pid(self) -> int:
-        return os.getpid()
-
-    @property
-    def endpoint(self) -> str:
-        assert self._uvicorn is not None
-        servers = self._uvicorn.servers
-        if not servers or not servers[0].sockets:
-            raise RuntimeError("uvicorn has not published its listening socket")
-        host, port = servers[0].sockets[0].getsockname()[:2]
-        return f"http://{host}:{port}"
-
-    def _stop_uvicorn(self) -> None:
-        server = self._uvicorn
-        self._uvicorn = None
-        if server is None:
-            return
-        server.should_exit = True
-        thread = self._thread
-        self._thread = None
-        if thread is None:
-            return
-        thread.join(timeout=self.config.budgets.shutdown_drain + 5.0)
-        if thread.is_alive():
-            server.force_exit = True
-            thread.join(timeout=5.0)
-        if thread.is_alive():
-            self._uvicorn, self._thread = server, thread
-            raise StartupRefusal("GUI_HTTP_DRAIN_FAILED", "request listener did not drain")
-
-    def shutdown(self, *, remove_capability: bool = True) -> None:
+    def shutdown(self) -> None:
         if not self._started or self._stop.is_set():
             return
         self._stop.set()
         with self._refresh_lock:
             self._host_stream.restart(None)
-            if not self._listen:
-                self._binding = replace(self._binding, admit_after=math.inf)
-        self._stop_uvicorn()
-        self._close_runtime(remove_capability=remove_capability)
+            self._binding = replace(self._binding, admit_after=math.inf)
         self._started = False
         self._log("stopped")
-
-    def _close_runtime(self, *, remove_capability: bool = True) -> None:
-        if not self._listen:
-            return
-        try:
-            if remove_capability:
-                remove_server_json(self.config.runtime_dir)
-        finally:
-            self.lock.release()
 
     # -- catalog / handshake --------------------------------------------
 
@@ -479,17 +306,13 @@ class RequestHttpServer:
             self._view = view
             self._catalog_stale = False
             self._needs_rehandshake = False
-            if previous is not None and view.backend.epoch != previous.backend.epoch:
-                try:
-                    self._write_capability_file()
-                except StartupRefusal:
-                    self._catalog_stale = True
 
     def refresh(self, *, force: bool, binding: _Binding | None = None) -> tuple[CatalogView, str]:
         """Recheck the binding before reuse. A legacy serving ping requires a full lookup.
 
         A healthy host stream that proved the current view stands in for the probe (#1545).
         """
+        probe_seen = self._host_stream.probes.started
         with self._refresh_lock:
             if binding is not None:
                 self._still(binding)
@@ -503,10 +326,16 @@ class RequestHttpServer:
                     if stream.proves(current):
                         stream.local.skipped = True
                         return current, current.backend.phase
+                    if (probe := stream.probes.serves(probe_seen, self._binding, current, session)) is not None:
+                        stream.local.skipped = True
+                        return current, probe.phase
+                    stream.probes.begin()
                     probe = ping_backend(self._probe(self.request_once, 5), str(self.config.socket_path))
                     if probe == current.backend:
+                        stream.probes.keep(self._binding, current, session, probe)
                         stream.prove(session, current)
                         return current, probe.phase
+                stream.probes.discard()
                 view = self._fetch(self.request_once)
             except (RequestPortError, DaemonRequestError, OSError, TimeoutError) as error:
                 raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the daemon is not reachable", dispatch="not-dispatched") from error
@@ -514,16 +343,9 @@ class RequestHttpServer:
                 raise HttpFailure("CATALOG_STALE", problem.message, dispatch="not-dispatched") from problem
             except StartupRefusal as refusal:
                 if refusal.code == "BACKEND_UNAVAILABLE":
-                    raise HttpFailure(
-                        ipc_errors.DAEMON_UNAVAILABLE,
-                        "the daemon is not reachable",
-                        dispatch="not-dispatched",
-                    ) from refusal
+                    raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the daemon is not reachable", dispatch="not-dispatched") from refusal
                 raise HttpFailure(
-                    "CATALOG_STALE",
-                    refusal.message,
-                    dispatch="not-dispatched",
-                    data={"reason": refusal.reason},
+                    "CATALOG_STALE", refusal.message, dispatch="not-dispatched", data={"reason": refusal.reason}
                 ) from refusal
             self._apply_view(view)
             stream.prove(session, view)
@@ -538,7 +360,7 @@ class RequestHttpServer:
         return self._view
 
     def rebind(self, config: RequestHttpConfig, *, request_once: Callable[..., Any]) -> None:
-        """Install another principal behind the same listener, with a new bearer.
+        """Install another principal behind the same application, with a new bearer.
 
         The caller has already closed the previous daemon handle.  Everything
         that can refuse runs against the new handle before anything is
@@ -546,16 +368,16 @@ class RequestHttpServer:
         """
 
         with self._refresh_lock:
-            if not self._listen and self._stop.is_set():
+            if self._stop.is_set():
                 raise RuntimeError("the stopped server cannot be rebound")
             current = self._binding.config
             if current.principal_kind != "local-gui" or any(
                 getattr(config, field) != getattr(current, field)
-                for field in ("host", "runtime_dir", "socket_path", "principal_kind")
+                for field in ("socket_path", "principal_kind")
             ):
                 raise StartupRefusal(
                     "PRINCIPAL_CONFIG_MISMATCH",
-                    "a rebind keeps the listener, runtime directory, socket and principal kind",
+                    "a rebind keeps the socket and principal kind",
                 )
             _check_binding(config, request_once)
             view = self._fetch(request_once)
@@ -580,7 +402,6 @@ class RequestHttpServer:
             self._binding = replace(closed, admit_after=time.monotonic())
             self._host_stream.restart(self._binding)
             try:
-                self._write_capability_file()
                 if self._on_rebound is not None:
                     self._on_rebound(Rebound(self._binding.token, config.owner, config.actor))
             except BaseException:

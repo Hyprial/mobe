@@ -81,3 +81,7 @@ def test_fs_purge_yes_uses_space_purge_ipc_and_reports_local_only(monkeypatch, t
         "localOnly": True,
     }
     assert calls == [("orgfs.space_purge", {"spaceId": "space-1"})]
+
+    human = CliRunner().invoke(app, ["org", "fs", "purge", "run", "space-1", "--yes"])
+    assert human.exit_code == 0, human.output
+    assert "Joining again may require a new invitation." in human.stdout

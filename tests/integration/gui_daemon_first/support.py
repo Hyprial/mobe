@@ -6,7 +6,7 @@ by 2822 B4.  The daemon is the controlled identity entry of ``daemon_lifecycle``
 ``mobe gui --no-open --json --port 0 --stdin-stop`` command on the same
 isolated home, which serves the request-http dispatch in its own process.  A test
 reaches it as a browser does: the launch grant opens a session, and every call
-carries that session's cookies, CSRF and view proof.  The old child's ``server.json``
+carries that session's view credential, generation and CSRF.  The old child's ``server.json``
 bearer and its rotation are gone; the same facts are read from the session
 (``current`` turns false after a principal change, a refresh keeps the view and
 issues a new generation, and the headers of the retired generation are refused).
@@ -172,15 +172,16 @@ class HostGui:
 
 
 class HostSession:
-    """One browser view of the host: launch grant, cookies, CSRF and view proof."""
+    """One browser view of the host: launch grant, view credential, generation and CSRF."""
 
     def __init__(self, origin: str) -> None:
         self.origin = origin
         self.opened: dict[str, Any] = {}
-        self.cookies = ""
         self.grant = ""
 
     def _send(self, method: str, path: str, body: dict | None, headers: dict[str, str]) -> tuple[int, Any, Any]:
+        if path == "/daemon/session":
+            headers = {"X-Mobe-Session-Contract": "2", **headers}
         request = urllib.request.Request(
             self.origin + path,
             data=None if body is None else json.dumps(body).encode(),
@@ -198,11 +199,10 @@ class HostSession:
         status, payload, headers = self._send("POST", "/daemon/session", {"grant": grant}, {})
         assert status == 200, payload
         self.opened = payload
-        self.cookies = "; ".join(v.split(";", 1)[0] for v in headers.get_all("Set-Cookie") or [])
+        assert not headers.get_all("Set-Cookie")
 
     def headers(self) -> dict[str, str]:
         return {
-            "Cookie": self.cookies,
             "X-Mobe-View": str(self.opened["view"]),
             "X-Mobe-Generation": str(self.opened["generation"]),
             "X-Mobe-Csrf": str(self.opened["csrf"]),
@@ -227,10 +227,13 @@ class HostSession:
         assert status == 200, payload
         return str(payload["backend"]["epoch"])
 
-    def current(self) -> bool:
-        status, payload, _ = self._send("POST", "/daemon/session/status", {}, self.headers())
+    def status(self, *, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        status, payload, _ = self._send("POST", "/daemon/session/status", {}, headers or self.headers())
         assert status == 200, payload
-        return bool(payload["current"])
+        return payload
+
+    def current(self) -> bool:
+        return bool(self.status()["current"])
 
     def wait_changed(self, bound: float = FOLLOW_SECONDS) -> None:
         deadline = time.monotonic() + bound
@@ -242,8 +245,7 @@ class HostSession:
         status, payload, headers = self._send("POST", "/daemon/session", {}, self.headers())
         assert status == 200, payload
         self.opened = payload
-        fresh = "; ".join(v.split(";", 1)[0] for v in headers.get_all("Set-Cookie") or [])
-        self.cookies = fresh or self.cookies
+        assert not headers.get_all("Set-Cookie")
         return payload
 
 
@@ -298,13 +300,8 @@ def wheel_assets(root: Path) -> Path:
 
 
 def start_gui_command(lifecycle: LifecycleHome, assets: Path, stderr: Any) -> GuiCommand:
-    import socket
-
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = int(probe.getsockname()[1])
     process = subprocess.Popen(
-        [sys.executable, "-c", GUI_CHILD, str(assets), str(port)],
+        [sys.executable, "-c", GUI_CHILD, str(assets), "0"],
         cwd=lifecycle.root, env=lifecycle.env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=stderr, text=True, start_new_session=True,
     )

@@ -1,5 +1,7 @@
 """Catalog registration for the existing PAC GC preview."""
 
+import pytest
+
 from mobe.core.domain.pac.actors.gc import PacGc
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from tests.daemon.ipc.contracts.agent.test_relations_specs import app as app
@@ -40,13 +42,17 @@ def test_preview_with_database_advances_observation_without_destroying(app):
         service.close()
 
 
-def test_unavailable_preserves_code_message_and_no_data(app):
-    import pytest
+@pytest.mark.parametrize('collector_missing', [False, True], ids=['none', 'missing'])
+def test_unavailable_preserves_code_message_and_no_data(app, monkeypatch, collector_missing):
     from mobe.kernel import DaemonRequestError
 
-    app._pac_gc = None
-    with pytest.raises(DaemonRequestError) as caught:
-        app.handle('pac.gc.preview', {'ignored': True})
+    with monkeypatch.context() as patch:
+        if collector_missing:
+            patch.delattr(app, '_pac_gc')
+        else:
+            patch.setattr(app, '_pac_gc', None)
+        with pytest.raises(DaemonRequestError) as caught:
+            app.handle('pac.gc.preview', {'ignored': True})
     assert caught.value.code == 'PAC_GC_UNAVAILABLE'
     assert str(caught.value) == 'PAC GC service is unavailable'
     assert caught.value.data is None

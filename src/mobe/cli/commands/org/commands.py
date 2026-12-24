@@ -9,6 +9,8 @@ changes only the attributed module.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from getpass import getpass
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +20,7 @@ import typer
 
 from mobe.error import codes
 from mobe.identity import ORG_SPACE_PREFIX
-from mobe.kernel import ipc_errors
+from mobe.kernel import MOBEHomeNotInitialized, account_invitation_payload, ipc_errors
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
@@ -117,6 +119,44 @@ def _repair_org(value: str) -> str:
             "run mobe org repair without an ID to list incomplete creations",
         )
     return value
+
+
+_RESUME_HINT = (
+    "An interrupted deletion can be continued with the full organization UUID."
+)
+
+
+def _validated_org_for_resume(value: str) -> tuple[str, Exception | None]:
+    """Resolve an active org, or preserve an exact UUID for lifecycle resume."""
+    services = get_services()
+    try:
+        return _validated_org(value), None
+    except services.CliError as error:
+        if error.code != codes.INVALID_ARGUMENT:
+            raise
+        candidate = (
+            value if value.startswith(ORG_SPACE_PREFIX) else f"{ORG_SPACE_PREFIX}{value}"
+        )
+        try:
+            candidate = _repair_org(candidate)
+        except services.CliError:
+            raise services.CliError(error.code, f"{error}. {_RESUME_HINT}", error.data)
+        listing = services.runtime.request("org.list")
+        if isinstance(listing, dict):
+            rows = listing.get("orgs")
+            space_id = candidate.removeprefix(ORG_SPACE_PREFIX)
+            if isinstance(rows, list) and any(
+                isinstance(row, dict)
+                and row.get("org") in {candidate, value}
+                or isinstance(row, dict)
+                and row.get("spaceId") == space_id
+                for row in rows
+            ):
+                raise error
+            left = listing.get("leftOrgs")
+            if isinstance(left, list) and candidate in left:
+                raise error
+        return candidate, error
 
 
 @org_app.command("create")
@@ -262,14 +302,25 @@ def org_repair(
     """Preview incomplete org creations, or resume them with --apply."""
     services = get_services()
 
-    def operation() -> JsonObject:
+    def render(data: Mapping[str, Any]) -> str:
+        output = render_generic(data)
+        candidates = data.get("candidates")
+        if isinstance(candidates, list) and any(
+            isinstance(candidate, Mapping)
+            and candidate.get("reason") in ("refused-acl-space", "acl-recovery-unavailable")
+            for candidate in candidates
+        ):
+            return f"{output}\nRepair the storage and restart the daemon before retrying."
+        return output
+
+    def operation() -> CliResult:
         params: JsonObject = {"apply": apply}
         if org is not None:
             params["org"] = _repair_org(org)
         result = services.runtime.request("org.repair", params)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.repair must return an object")
-        return {"ok": True, **result}
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 
@@ -292,13 +343,25 @@ group_app.command("invite")(member_commands.org_invite)
 org_app.add_typer(group_app, name="group")
 
 
+def _is_account_invitation(invitation: str) -> bool:
+    return account_invitation_payload(invitation) is not None
+
+
+def _home_is_initialized() -> bool:
+    try:
+        get_services().require_initialized_mobe_home()
+    except MOBEHomeNotInitialized:
+        return False
+    return True
+
+
 def _read_link_argument(link: str) -> str:
     """The invite link from the argument, or one line from stdin for '-'."""
     services = get_services()
 
     text = link
     if text == "-":
-        text = sys.stdin.read().strip()
+        text = (getpass('邀请码或邀请链接（输入隐藏）：') if services._stdin_isatty() else sys.stdin.read()).strip()
     if not text:
         raise services.CliError(
             codes.INVALID_ARGUMENT, "empty invite link"
@@ -337,11 +400,17 @@ def org_delete(
     """
     services = get_services()
 
-    def operation() -> JsonObject:
+    def render(data: JsonObject) -> str:
+        summary = render_generic({key: value for key, value in data.items() if key != "mailboxClosePending"})
+        if data.get("mailboxClosePending") is True:
+            return f"{summary}\nMailboxes will be closed in the background."
+        return summary
+
+    def operation() -> CliResult:
         services = get_services()
         from .removal import ConfirmationPrompt, confirmed_removal
 
-        validated_org = _validated_org(org)
+        validated_org, resolver_error = _validated_org_for_resume(org)
 
         def describe(preview: JsonObject) -> str:
             if preview.get("tailnetPhase") == "inherited":
@@ -368,10 +437,15 @@ def org_delete(
             bind_devices=False,
             interactive=not json_output,
         )
-        result = confirmed_removal(
-            services, "org.delete", {"org": validated_org}, yes=yes, prompt=prompt
-        )
-        return {"ok": True, **result}
+        try:
+            result = confirmed_removal(
+                services, "org.delete", {"org": validated_org}, yes=yes, prompt=prompt
+            )
+        except services.CliError as error:
+            if resolver_error is not None and error.code == "ORG_ACTION_NOT_AUTHORIZED":
+                raise resolver_error
+            raise
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 

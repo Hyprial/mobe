@@ -1,6 +1,6 @@
 """Wire examples for the PAC workflow.node.context activation projection."""
 
-from mobe.identity import PAC_EVENTS_RESYNC, PAC_GRAPH_NOT_FOUND, PAC_NODE_NOT_FOUND
+from mobe.error.pac import PAC_EVENTS_RESYNC, PAC_GRAPH_NOT_FOUND, PAC_NODE_NOT_FOUND
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc_errors
 
 _BASE = {"ok": True, "schemaVersion": 1, "type": "context", "graphId": "g-11111111", "nodeId": "task",

@@ -7,10 +7,15 @@
  *   or a key it has to copy.
  * - A code that is not a mobe pairing link, or whose session has expired on this phone's clock, is refused before
  *   any bridge call, with copy that says what to do next.
- * - 扫码配对 is the primary action; the paste forms stay below it as 手动配对 for phones without a usable camera.
- *   The device name defaults to a model family read from the user agent (a WebView cannot read the exact model).
+ * - #2136: 扫码配对 opens the full-screen camera and photo picker. Rejections stay inside it; a valid code
+ *   closes it and starts the existing bridge flow. The editable device name below the button is optional.
+ * - Push one same-document history entry in the opening gesture, never during effect setup. System Back closes
+ *   the scanner through popstate. Close and success go back only while the scanner still owns the current entry.
+ * - #2401: going back finishes later. A tap before that opens the scanner at once on the entry being left, and
+ *   the return then pushes its own entry. Only one return is ever pending, so closing again never leaves the page,
+ *   and a return that never arrives leaves the button working.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/primitives';
 import { QrCameraScanner, type QrCamera } from '../../components/qr';
 
@@ -76,48 +81,98 @@ export interface MobileScanPairingProps {
   readonly camera: QrCamera;
   readonly busy: boolean;
   readonly installName: string;
+  readonly defaultName: string;
   readonly onInstallNameChange: (name: string) => void;
   readonly onScanned: (pairing: ScannedPairing) => void;
-  readonly onRejected: (message: string) => void;
   readonly now?: () => number;
+}
+
+let scanSequence = 0;
+
+function pushScanEntry(): string {
+  const marker = `${performance.timeOrigin}:${++scanSequence}`;
+  window.history.pushState({ ...window.history.state, mobePairingScan: marker }, '');
+  return marker;
 }
 
 export function MobileScanPairing({
   camera,
   busy,
   installName,
+  defaultName,
   onInstallNameChange,
   onScanned,
-  onRejected,
   now = Date.now,
 }: MobileScanPairingProps) {
   const [scanning, setScanning] = useState(false);
-  const handleResult = (text: string) => {
-    setScanning(false);
-    const result = parsePairingLink(text.trim(), now());
-    if (result.ok) onScanned(result.pairing);
-    else onRejected(PAIRING_SCAN_COPY[result.reason]);
+  const entry = useRef<string | null>(null);
+  const returning = useRef(false);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const returned = returning.current;
+      returning.current = false;
+      if (entry.current === null || window.history.state?.mobePairingScan === entry.current) return;
+      if (returned) {
+        entry.current = pushScanEntry();
+        return;
+      }
+      entry.current = null;
+      setScanning(false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (entry.current !== null && !returning.current && window.history.state?.mobePairingScan === entry.current) {
+        window.history.back();
+      }
+      entry.current = null;
+    };
+  }, []);
+
+  const openScanner = () => {
+    if (entry.current !== null) return;
+    entry.current = (returning.current ? window.history.state?.mobePairingScan : undefined) ?? pushScanEntry();
+    setScanning(true);
   };
+
+  const closeScanner = () => {
+    const marker = entry.current;
+    entry.current = null;
+    setScanning(false);
+    if (marker !== null && !returning.current && window.history.state?.mobePairingScan === marker) {
+      returning.current = true;
+      window.history.back();
+    }
+  };
+
+  const handleResult = (text: string) => {
+    if (entry.current === null || window.history.state?.mobePairingScan !== entry.current) return;
+    const result = parsePairingLink(text, now());
+    if (!result.ok) return PAIRING_SCAN_COPY[result.reason];
+    closeScanner();
+    onScanned(result.pairing);
+  };
+
   return (
     <div className="mobile-shell__scan" data-mobile-scan={scanning ? 'scanning' : 'idle'}>
+      <Button variant="primary" disabled={busy} onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        openScanner();
+      }}>
+        扫码配对
+      </Button>
       <label className="mobile-shell__field">
         <span>本机设备名称</span>
         <input
           type="text"
           value={installName}
           onChange={(event) => onInstallNameChange(event.target.value)}
-          placeholder="My Phone"
+          placeholder={defaultName}
           maxLength={64}
-          required
         />
       </label>
-      {scanning ? (
-        <QrCameraScanner camera={camera} onResult={handleResult} onClose={() => setScanning(false)} />
-      ) : (
-        <Button variant="primary" disabled={busy || !installName.trim()} onClick={() => setScanning(true)}>
-          扫码配对
-        </Button>
-      )}
+      {scanning && <QrCameraScanner camera={camera} onResult={handleResult} onClose={closeScanner} />}
     </div>
   );
 }

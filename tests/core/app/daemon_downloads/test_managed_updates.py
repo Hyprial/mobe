@@ -24,6 +24,7 @@ from mobe.core.app.autoupdate import (
 )
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy, ProxyUnavailableError
 from mobe.core.app.updates import channel, installation
+from mobe.core.app.updates.environment import AUTOUPDATE_RUN_ID_ENV
 from mobe.kernel import ipc_errors, manysys, secure_private_directory
 
 LOOPBACK_V4 = str(ipaddress.IPv4Address(0x7F000001))
@@ -44,6 +45,7 @@ _PROXY_KEYS = (
     "mobe_proxy",
     AUTOUPDATE_CHILD_ENV,
     AUTOUPDATE_TRIGGER_ENV,
+    AUTOUPDATE_RUN_ID_ENV,
 )
 
 
@@ -339,6 +341,7 @@ def test_restart_and_daemon_launch_strip_job_only_proxy_env(
         ("HARNESS_STATE_DIR", str(tmp_path / "state")),
         (AUTOUPDATE_CHILD_ENV, "1"),
         (AUTOUPDATE_TRIGGER_ENV, "schedule"),
+        (AUTOUPDATE_RUN_ID_ENV, "fixture-run"),
         ("MOBE_PROXY", "http://proxy.example:8080"),
         ("NO_PROXY", "job-only.example"),
         ("no_proxy", "job-only.example"),
@@ -362,6 +365,7 @@ def test_restart_and_daemon_launch_strip_job_only_proxy_env(
         for k in (
             AUTOUPDATE_CHILD_ENV,
             AUTOUPDATE_TRIGGER_ENV,
+            AUTOUPDATE_RUN_ID_ENV,
             "MOBE_PROXY",
             "NO_PROXY",
             "no_proxy",
@@ -384,6 +388,7 @@ def test_restart_and_daemon_launch_strip_job_only_proxy_env(
         for k in (
             AUTOUPDATE_CHILD_ENV,
             AUTOUPDATE_TRIGGER_ENV,
+            AUTOUPDATE_RUN_ID_ENV,
             "MOBE_PROXY",
             "NO_PROXY",
             "no_proxy",

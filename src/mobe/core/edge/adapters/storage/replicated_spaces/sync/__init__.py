@@ -20,6 +20,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     PeerObservation,
     SpaceSync,
     SyncError,
+    SyncStopped,
     SyncHost,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import (
@@ -35,6 +36,7 @@ __all__ = [
     "ReplyEntry",
     "SpaceSync",
     "SyncError",
+    "SyncStopped",
     "SyncFailure",
     "SyncHost",
     "SyncReply",

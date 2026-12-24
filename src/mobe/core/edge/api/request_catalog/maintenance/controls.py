@@ -45,6 +45,7 @@ _SCHEDULER_REQUIRED_KEYS = (
     "active",
     "pending",
     "nextRunAt",
+    "retryAt",
     "lastTriggeredAt",
     "lastTrigger",
     "lastExitCode",

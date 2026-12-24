@@ -1,21 +1,40 @@
 """Small recovery helpers shared by the transport session actor.
 
 Kept out of ``session_actor.py`` so that module stays under the structural
-line gate; these are pure functions over the native transport.
+line gate; holds pure helpers plus ``SessionRecoveryMixin`` for capped
+callback-refresh backoff (1, 2, 4, 5, 5 ... s), native reopen wake-up via
+``on_rebuild`` (delay-0 timer without taking ``_guard`` or calling native),
+single-notice mailbox coalescing via ``_recovery_queued`` (with timer re-arm
+when a full mailbox refuses ``tell``), and close-time cancellation.
+
+Retire or close can fence the callback pool after the first generation check.
+A late native invocation refused in that window never transferred custody and
+needs no replay.
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import zenoh
+
+from mobe.core.edge.adapters.transport.transport.api import TransportSample
+from mobe.kernel import AdmissionResult, capped_exponential
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 
+logger = logging.getLogger(__name__)
+
 _FALLBACK_REOPEN_LOCK = threading.Lock()
+_RECOVERY_TIMER_KEY = "callback-history"
+_REOPEN_TIMER_KEY = "callback-history-reopen"
 
 
 def session_closed(error: BaseException) -> bool:
@@ -58,7 +77,7 @@ def rebuild_failure(
     return error
 
 
-def reopen_native_once(native, *, failed=None) -> bool:
+def reopen_native_once(native, *, failed=None, deadline: float | None = None) -> bool:
     """Reopen the native session at its current connect set, once.
 
     ``failed`` is the session object that raised ``session closed``.  Under
@@ -76,6 +95,8 @@ def reopen_native_once(native, *, failed=None) -> bool:
             return True
         config = getattr(native, "config", None)
         connect = tuple(getattr(config, "connect", ()) or ())
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("transport put expired before native reopen; outcome unknown")
         try:
             native.reconfigure_connect(connect)
         except BaseException:  # noqa: BLE001 - the caller owns the retry policy
@@ -112,8 +133,185 @@ def installed_session_closed(session) -> bool:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class CallbackObserved:
+    generation: int
+    sample: TransportSample
+
+
 class SessionRecoveryMixin:
     """Small recovery operations mixed into the session authority."""
+
+    _REFRESH_BACKOFF_INITIAL_SECONDS = 1.0
+    _REFRESH_BACKOFF_MAX_SECONDS = 5.0
+
+    def _init_recovery_state(self) -> None:
+        self._recover_after = 0.0
+        self._refresh_failures = 0
+        self._recovery_queued = False
+        self._recovery_reset_pending = False
+        self._reopen_refresh_pending = False
+        self._native_rebuild_unhook = None
+
+    def _install_native_rebuild_hook(self) -> None:
+        register = getattr(self._native, "on_rebuild", None)
+        if callable(register):
+            self._native_rebuild_unhook = register(self._on_native_rebuilt)
+
+    def _unhook_native_rebuild(self) -> None:
+        unhook = self._native_rebuild_unhook
+        self._native_rebuild_unhook = None
+        if unhook is None:
+            return
+        if callable(unhook):
+            unhook()
+            return
+        close_hook = getattr(unhook, "close", None)
+        if callable(close_hook):
+            close_hook()
+
+    def _on_native_rebuilt(self) -> None:
+        self._schedule_recovery_timer(
+            _REOPEN_TIMER_KEY,
+            0,
+            0.0,
+            self._send_reopen_recovery_notice,
+        )
+
+    def _send_recovery_notice(self, _generation: int) -> None:
+        self._deliver_recovery_notice(reset_backoff=False)
+
+    def _send_reopen_recovery_notice(self, _generation: int) -> None:
+        self._deliver_recovery_notice(reset_backoff=True)
+
+    def _deliver_recovery_notice(self, *, reset_backoff: bool) -> None:
+        rearm_generation: int | None = None
+        with self._guard:
+            if self._closing or self._closed:
+                return
+            if reset_backoff:
+                self._recovery_reset_pending = True
+            if self._recovery_queued:
+                return
+            self._recovery_queued = True
+            result = self._cell.tell(self._recovery_notice())
+            if result is not AdmissionResult.ACCEPTED:
+                self._recovery_queued = False
+                if result is AdmissionResult.OVERLOADED:
+                    rearm_generation = self._generation
+        if rearm_generation is None:
+            return
+        if reset_backoff:
+            self._schedule_recovery_timer(
+                _REOPEN_TIMER_KEY,
+                rearm_generation,
+                self._REFRESH_BACKOFF_INITIAL_SECONDS,
+                self._send_reopen_recovery_notice,
+            )
+        else:
+            self._arm_callback_recovery(rearm_generation, self._REFRESH_BACKOFF_INITIAL_SECONDS)
+
+    def _handle_recovery_notice(self) -> None:
+        cancel_backoff = False
+        with self._guard:
+            self._recovery_queued = False
+            if self._recovery_reset_pending:
+                self._recovery_reset_pending = False
+                self._recover_after = 0.0
+                self._refresh_failures = 0
+                cancel_backoff = True
+                if any(
+                    isinstance(command.payload, self._refresh_payloads)
+                    for command in self._active.values()
+                ):
+                    self._reopen_refresh_pending = True
+        if cancel_backoff:
+            self._recovery_scheduler.cancel(_RECOVERY_TIMER_KEY)
+
+    def _refresh_due(self) -> bool:
+        return time.monotonic() >= self._recover_after
+
+    def _on_refresh_settled(self, error) -> tuple[str, ...]:
+        completion_hooks: tuple[str, ...] = ()
+        schedule_backoff = False
+        cancel_backoff = False
+        with self._guard:
+            self._callbacks_complete = (
+                error is None and not self._generation_rejected
+            )
+            if self._callbacks_complete:
+                self._refresh_failures = 0
+                self._recover_after = 0.0
+                self._reopen_refresh_pending = False
+                cancel_backoff = True
+                completion_hooks = tuple(self._completion_hooks)
+            elif self._reopen_refresh_pending:
+                self._reopen_refresh_pending = False
+                self._refresh_failures = 0
+                self._recover_after = 0.0
+                cancel_backoff = True
+            else:
+                schedule_backoff = True
+        if cancel_backoff:
+            self._recovery_scheduler.cancel(_RECOVERY_TIMER_KEY)
+        elif schedule_backoff:
+            self._schedule_refresh_backoff()
+        return completion_hooks
+
+    def _schedule_refresh_backoff(self) -> None:
+        with self._guard:
+            if self._closing or self._closed:
+                return
+            self._refresh_failures += 1
+            delay = capped_exponential(
+                self._REFRESH_BACKOFF_INITIAL_SECONDS,
+                self._REFRESH_BACKOFF_MAX_SECONDS,
+                self._refresh_failures - 1,
+            )
+            self._recover_after = time.monotonic() + delay
+            generation = self._generation
+        self._arm_callback_recovery(generation, delay)
+
+    def _schedule_recovery(self) -> None:
+        if not self._recovery_allowed():
+            return
+        with self._guard:
+            now = time.monotonic()
+            if self._closing or self._closed or self._recover_after > now:
+                return
+            self._refresh_failures = 1
+            delay = capped_exponential(
+                self._REFRESH_BACKOFF_INITIAL_SECONDS,
+                self._REFRESH_BACKOFF_MAX_SECONDS,
+                0,
+            )
+            self._recover_after = now + delay
+            generation = self._generation
+        self._arm_callback_recovery(generation, delay)
+
+    def _arm_callback_recovery(self, generation: int, delay: float) -> None:
+        with self._guard:
+            if self._closing or self._closed:
+                return
+            self._schedule_recovery_timer(
+                _RECOVERY_TIMER_KEY, generation, delay, self._send_recovery_notice,
+            )
+
+    def _schedule_recovery_timer(
+        self, key: str, generation: int, delay: float, callback: Callable[[int], None],
+    ) -> None:
+        try:
+            self._recovery_scheduler.schedule(key, generation, delay, callback)
+        except RuntimeError as error:
+            if error.args != ("can't start new thread",):
+                raise
+            self._recovery_scheduler.cancel(key)
+            logger.warning("Could not start callback recovery timer %s: %s", key, error)
+
+    def _cancel_recovery(self) -> None:
+        self._unhook_native_rebuild()
+        self._recovery_scheduler.cancel(_RECOVERY_TIMER_KEY)
+        self._recovery_scheduler.cancel(_REOPEN_TIMER_KEY)
 
     def session_health(self) -> dict[str, object]:
         return session_health(self._native)
@@ -136,6 +334,73 @@ class SessionRecoveryMixin:
         except Exception:  # noqa: BLE001 - status must not block recovery
             return True
         return not (isinstance(state, dict) and state.get("state") != "open")
+
+    def _declare_native(self, payload, generation):
+        token, key = payload.token, payload.key
+        if payload.kind in {"subscribe", "liveliness"}:
+
+            def observed(sample):
+                if self._current_callback(token, generation) is None:
+                    return
+                result = self._callback_pool.admit(
+                    token,
+                    CallbackObserved(
+                        generation,
+                        TransportSample(
+                            str(sample.key),
+                            bytes(sample.payload),
+                            str(sample.kind),
+                            generation,
+                        ),
+                    ),
+                )
+                if result is not AdmissionResult.ACCEPTED:
+                    with self._guard:
+                        if (
+                            self._closing
+                            or self._closed
+                            or generation != self._generation
+                            or token not in self._callbacks
+                        ):
+                            return
+                        self._rejected += 1
+                        self._callbacks_complete = False
+                        self._generation_rejected = True
+                    self._schedule_recovery()
+
+            if payload.kind == "subscribe":
+                return self._native.subscribe(key, observed)
+            return self._native.observe_liveliness(
+                key, observed, history=payload.history
+            )
+        if payload.kind == "queryable":
+
+            def answer(selector):
+                callback = self._current_callback(token, generation)
+                if callback is None:
+                    return None
+                result = callback(selector)
+                return (
+                    result
+                    if self._current_callback(token, generation) is not None
+                    else None
+                )
+
+            return self._native.declare_queryable(key, answer)
+        if payload.kind == "query_handler":
+
+            def answer_many(selector, value):
+                callback = self._current_callback(token, generation)
+                if callback is not None:
+                    for item in callback(selector, value):
+                        if self._current_callback(token, generation) is None:
+                            return
+                        yield item
+
+            return self._native.declare_query_handler(key, answer_many)
+        if payload.kind == "token":
+            return self._native.declare_liveliness(key)
+        raise TypeError("unsupported declaration kind")
 
     def _replay_declarations(self, effect, error):
         for declaration in effect.declarations:
@@ -173,6 +438,63 @@ class TransportRecoveryMixin:
 
     _DEGRADED_RECOVERY_INITIAL_SECONDS = 1.0
     _DEGRADED_RECOVERY_MAX_SECONDS = 30.0
+
+    @contextmanager
+    def _settled(self, what: str, key: str, deadline: float | None = None) -> Iterator[None]:
+        """Hold the lock with no rebuild in flight, or fail within the budget."""
+
+        started = time.monotonic()
+        budget = self._lock_wait if deadline is None else min(self._lock_wait, deadline - started)
+
+        def wait_failed():
+            if deadline is not None and time.monotonic() >= deadline:
+                return TimeoutError("transport put expired waiting for the native session")
+            return self._wait_failed(what, key, started)
+
+        if (deadline is not None and deadline <= started) or not self._lock.acquire(timeout=budget):
+            raise wait_failed()
+        try:
+            while self._rebuilding is not None:
+                remaining = budget - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise wait_failed()
+                self._rebuilt.wait(remaining)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise wait_failed()
+            if self._session is None:
+                raise RuntimeError(
+                    "transport session is degraded; a bounded recovery is running"
+                )
+            yield
+        finally:
+            self._lock.release()
+
+    def _current_session(self, what: str, key: str, deadline: float | None = None) -> Any:
+        with self._settled(what, key, deadline):
+            return self._session
+
+    def _with_session(
+        self, what: str, key: str, action: Callable[[Any], Any], *, deadline: float | None = None,
+    ) -> Any:
+        """Run one native action; on session closed, reopen once and retry.
+
+        ``failed`` carries the session that raised so the reopen primitive can
+        compare-and-swap: if another thread already installed a new session,
+        this caller retries on it instead of closing it again.
+        """
+
+        args = (what, key) if deadline is None else (what, key, deadline)
+        session = self._current_session(*args)
+        try:
+            return action(session)
+        except Exception as error:  # noqa: BLE001 - re-raised when not retryable
+            if not session_closed(error):
+                raise
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("transport put expired before native retry; outcome unknown") from error
+            if not reopen_native_once(self, failed=session, deadline=deadline):
+                raise
+            return action(self._current_session(*args))
 
     def _schedule_degraded_recovery(self, config: ZenohConfig) -> None:
         """Reopen a degraded session until it succeeds or the transport closes.

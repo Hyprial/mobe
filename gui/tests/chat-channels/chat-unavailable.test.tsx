@@ -87,7 +87,7 @@ function connected(overrides: Partial<GuiCapabilities> = {}): GuiCapabilities {
   return {
     ...createWebGuiCapabilities(),
     messageRead: read,
-    chatTargets: async () => [{ targetKind: 'agent', targetUri: TARGET, deliverable: true, actor: TARGET }],
+    chatTargets: async () => [{ targetKind: 'agent', targetUri: TARGET, deliverable: true, actor: TARGET, displayName: 'worker' }],
     ...overrides,
   } as GuiCapabilities;
 }
@@ -424,7 +424,7 @@ describe('refused and failed start-up reads on the connected view', () => {
   it('invites a first message when discovery succeeded and found nothing', async () => {
     const caps = connected({ ...sendable(), messageRead: empty });
     render(<Harness capabilities={caps} route={{ targetUri: TARGET }} />);
-    expect(await screen.findByText(`今天想和 ${TARGET} 做点什么？`)).toBeInTheDocument();
+    expect(await screen.findByText('今天想和 worker 做点什么？')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '发消息' })).toBeEnabled();
   });
 
@@ -437,7 +437,7 @@ describe('refused and failed start-up reads on the connected view', () => {
     render(<Harness capabilities={caps} route={{ targetUri: TARGET }} />);
     expect(await screen.findByText('对话历史尚未确认。')).toBeInTheDocument();
     expect(refuse).toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: TARGET })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'worker' })).toBeInTheDocument();
     expect(document.querySelector('[data-page="chat"]')).not.toHaveTextContent(/今天想和|还没有消息|暂无消息|还没有会话|找不到对话/);
     expect(screen.getByRole('textbox', { name: '发消息' })).toBeEnabled();
   });
@@ -448,7 +448,7 @@ describe('refused and failed start-up reads on the connected view', () => {
       chatTargets: async () => {
         calls += 1;
         if (calls === 1) throw new Error('offline');
-        return [{ targetKind: 'agent', targetUri: TARGET, deliverable: true, actor: TARGET }];
+        return [{ targetKind: 'agent', targetUri: TARGET, deliverable: true, actor: TARGET, displayName: 'worker' }];
       },
     });
     render(<>
@@ -459,7 +459,7 @@ describe('refused and failed start-up reads on the connected view', () => {
     expect(screen.queryByText('还没有对话')).not.toBeInTheDocument();
     expect(screen.queryByText('还没有消息')).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: '重试' })[0]);
-    expect(await screen.findByRole('heading', { name: TARGET })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'worker' })).toBeInTheDocument();
     expect(screen.queryByText('聊天对象读取失败：offline')).not.toBeInTheDocument();
   });
 

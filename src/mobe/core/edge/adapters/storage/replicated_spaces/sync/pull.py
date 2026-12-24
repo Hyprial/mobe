@@ -62,11 +62,12 @@
 #   the member table current when they arrive (result-state admission): a
 #   write made while this node was already removed but did not know it is
 #   accepted after a re-invite.
-"""Requester rounds and the supplier's sync query handler."""
+"""Requester rounds and the supplier's answer to one pull."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import replace
 import time
 from typing import TYPE_CHECKING
@@ -78,8 +79,6 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import (
     SyncReply,
     SyncRequest,
     decode_reply,
-    decode_request,
-    encode_error,
     encode_reply,
     encode_request,
     entry_value,
@@ -94,14 +93,16 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     SYNC_CONTENT_DOCUMENT_LIMIT,
     SYNC_DEPENDENCY_RETRY_LIMIT,
     PeerObservation,
+    QueryRefused,
     SyncError,
+    SyncStopped,
     outcome_kind,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import FrameError, covers
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncHost
-    from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSession
+    from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 
 def _b64_length(size: int) -> int:
@@ -117,6 +118,9 @@ class SyncPullMixin:
     space_id: str
     node_id: str
     author: str
+    _serving: Callable[[], AbstractContextManager[None]]
+    _query_place: Callable[[], AbstractContextManager[None]]
+    _asking_stopped: Callable[[], bool] | None
 
     def sync_from(
         self,
@@ -217,12 +221,7 @@ class SyncPullMixin:
     ) -> tuple[int, bool, dict[str, int]]:
         if self._closed:
             return 0, False, {}
-        if not self.host.supplier_allowed(supplier):
-            raise SyncError(
-                "not-a-member",
-                "supplier's device owner is not a current member",
-                reason="supplier-not-member",
-            )
+        self._require_member_supplier(supplier)
         generation = self.host.local_generation()
         member = self._local_member()
         content = self._content_targets() if member else []
@@ -239,6 +238,8 @@ class SyncPullMixin:
         )
         payload = encode_request(request)
         query_timeout = timeout
+        if self._asking_stopped is not None and self._asking_stopped():
+            raise SyncStopped(self.space_id)
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -269,6 +270,8 @@ class SyncPullMixin:
             self._log("warn", "orgfs.sync.reply-rejected", supplier=supplier, reason=str(exc))
             raise SyncError("invalid-argument", str(exc), reason="invalid-reply", **metrics) from exc
         if isinstance(reply, SyncFailure):
+            if reply.code == "no-holder-online":
+                raise SyncError("unknown-space", reply.message, reason=reply.code, **metrics)
             raise SyncError(reply.code, reply.message, reason=reply.code, **metrics)
         accepted, dependency, incomplete, awaiting_authority = self._apply_reply(reply, supplier)
         if awaiting_authority:
@@ -343,39 +346,21 @@ class SyncPullMixin:
                           code=getattr(outcome, "code", "rejected"), peer=supplier)
         return accepted, dependency, incomplete, awaiting_authority
 
-    def _handle_sync(self, selector: str, payload: bytes | None) -> Iterable[tuple[str, bytes]]:
-        if not self._enter_handler():
-            return ()
-        try:
-            return ((selector, self._answer_sync(payload)),)
-        finally:
-            self._leave_handler()
+    def serve_sync(self, request: SyncRequest) -> bytes:
+        """The reply frame for one decoded request, or ``QueryRefused``."""
 
-    def _answer_sync(self, payload: bytes | None) -> bytes:
-        try:
-            request = decode_request(payload, space_id=self.space_id)
-        except FrameError as exc:
-            return encode_error(space_id=self.space_id, round="", supplier=self.node_id,
-                                code="invalid-argument", message=str(exc))
-
-        def refuse(code: str, message: str) -> bytes:
-            return encode_error(space_id=self.space_id, round=request.round,
-                                supplier=self.node_id, code=code, message=message)
-
-        try:
-            if not self.host.requester_allowed(request.requester_author):
+        with self._serving():
+            member = self.host.requester_allowed(request.requester_author)
+            if not member:
                 if not self.host.requester_removed(request.requester_author):
-                    return refuse("not-a-member", "requester is not a current member")
+                    raise QueryRefused("not-a-member", "requester is not a current member")
                 request = replace(request, vectors=tuple(
                     (doc_id, since) for doc_id, since in request.vectors if doc_id == "meta"
                 ))
-            else:
-                self._pull_back_if_ahead(request)
-            return encode_reply(self._build_page(request))
-        except Exception as exc:  # noqa: BLE001 - a query handler must answer
-            self._log("warn", "orgfs.sync.serve-failed", requester=request.requester_node,
-                      reason=getattr(exc, "code", type(exc).__name__))
-            return refuse(str(getattr(exc, "code", "unavailable")), str(exc))
+            with self._query_place():
+                if member:
+                    self._pull_back_if_ahead(request)
+                return encode_reply(self._build_page(request))
 
     def _pull_back_if_ahead(self, request: SyncRequest) -> None:
         """Pull from a member requester whose catalog vectors this node does not cover."""

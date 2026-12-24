@@ -239,7 +239,7 @@ class _ReconcileDeadLetterMixin:
                 reply_to=metadata.get("replyTo"), create_time=metadata.get("createTime"),
                 message_type=metadata.get("messageType") or "text",
             )
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, RecursionError):
             return InboundOutcome(status="error", ack_error="SubmitOutcomeUnknownError")
         remaining = 30.0 if deadline is None else max(0.0, deadline - time.monotonic())
         if remaining <= 0:
@@ -390,7 +390,7 @@ class _ReconcileDeadLetterMixin:
                 break
             try:
                 pending_chat = json.loads(pending[2])["request"]["provider_metadata"]["chatId"]
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, RecursionError):
                 pending_chat = None
             if chat_ids is not None and pending_chat not in chat_ids:
                 continue

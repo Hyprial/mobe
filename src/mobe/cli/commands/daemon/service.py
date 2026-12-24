@@ -25,7 +25,14 @@ from mobe.kernel import DaemonLaunchResult, ipc_errors
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 from mobe.cli.commands.daemon.commands import daemon_app
-from mobe.cli.commands.daemon.unit_observation import _startup_waiter
+from mobe.cli.commands.daemon.unit_observation import (
+    _startup_waiter,
+    background_priority_action,
+    doctor_failure_action,
+    install_failure,
+    service_status_render,
+    reregister_steps,
+)
 from mobe.cli.output import CliResult, confirm, render_generic
 
 
@@ -157,6 +164,7 @@ def _service_manager():
             mobe_home=services._mobe_home(),
             state_dir=services._state_dir(),
             daemon_args=daemon_args,
+            uv_path=ServiceConfig.detect_uv_path(),
         ),
         platform=_service_platform(),
         launchd_interpreter=Path(os.path.abspath(sys.executable)),
@@ -203,9 +211,7 @@ def _run_service(operation):  # type: ignore[no-untyped-def]
             {"platform": error.platform},
         ) from error
     except RuntimeError as error:
-        from mobe.daemon import ServiceOwnershipError
-
-        if isinstance(error, ServiceOwnershipError):
+        if _is_service_ownership_error(error):
             raise services.CliError(
                 "SERVICE_OWNERSHIP_REFUSED",
                 str(error),
@@ -218,6 +224,12 @@ def _run_service(operation):  # type: ignore[no-untyped-def]
         ) from error
 
 
+def _is_service_ownership_error(error: BaseException) -> bool:
+    from mobe.daemon import ServiceOwnershipError
+
+    return isinstance(error, ServiceOwnershipError)
+
+
 _REVERT_DETAIL = {
     "removed": "the unit was unloaded and its file removed",
     "restored": "the previous unit was restored",
@@ -225,9 +237,18 @@ _REVERT_DETAIL = {
 }
 
 
-def _install_status(manager: Any) -> JsonObject:
-    state = manager.capture_unit_state()
-    installed = manager.install()
+def _install_status(
+    manager: Any, *, preserve_existing: bool = False
+) -> JsonObject:
+    try:
+        state = manager.capture_unit_state()
+        installed = manager.install(preserve_existing=preserve_existing)
+    except RuntimeError as error:
+        if _is_service_ownership_error(error):
+            raise
+        install_failure(manager, error, _manager_failure_reason, _serving_daemon_pid)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        install_failure(manager, error, _manager_failure_reason, _serving_daemon_pid)
     observed = manager.wait_for_custody(_serving_daemon_pid)
     if hasattr(observed, "__dataclass_fields__"):
         observed = replace(observed, changed=installed.changed)
@@ -252,20 +273,6 @@ def _install_status(manager: Any) -> JsonObject:
             {**payload, "install": {"supervision": "lost", "reverted": reverted}},
         )
     return payload
-
-
-def _reregister_steps(platform: str, unit_path: Any) -> str:
-    path = Path(unit_path)
-    unload = (
-        f"launchctl bootout gui/$(id -u)/{path.stem}"
-        if platform == "launchd"
-        else f"systemctl --user disable --now {path.name}"
-    )
-    return (
-        f"If {path} was written by an older mobe, re-register the service: "
-        f"`{unload}`, move the file out of {path.parent}, then run "
-        "`mobe daemon service install --yes`."
-    )
 
 
 def _confirmation(
@@ -300,7 +307,7 @@ def daemon_service_status(
                     manager.inspect(serving_pid=_serving_daemon_pid())
                 )
             ),
-            render=render_generic,
+            render=service_status_render,
         ),
         json_output=json_output,
         ensure_daemon=False,
@@ -405,7 +412,7 @@ def restart_supervised_daemon(
             "refusing to restart through an unattributed or unsafe supervisor file "
             f"{before.unit_path} ({reason}). "
             + (
-                _reregister_steps(before.platform, before.unit_path)
+                reregister_steps(before.platform, before.unit_path)
                 if reason == "service-file-unattributed"
                 else "Fix the file's owner and permissions, then run `mobe doctor --fix`."
             ),
@@ -862,26 +869,39 @@ def daemon_service_doctor_check(
                 },
                 "metrics": {"reason": reason},
             }
-        if missing_file:
+        if reason in {"service-install-from-daemon", "service-install-from-daemon-unknown"}:
+            description = (
+                "Run `mobe doctor --fix` from an external terminal, outside the "
+                "daemon process tree."
+            )
+            command = "mobe doctor --fix"
+        elif fix and (reason or "manager-command-").startswith("manager-command-"):
+            command = "mobe doctor --fix"
+            description = "Fix the reported problem, then run `mobe doctor --fix` again."
+        elif missing_file:
             description = (
                 "Manually unload the stale supervisor label, then reinstall the service."
             )
+            command = "mobe daemon service status --json"
         elif reason == "service-file-unattributed":
-            description = _reregister_steps(manager.platform, manager.unit_path)
+            command = "mobe daemon service status --json"
+            description = reregister_steps(manager.platform, manager.unit_path)
         else:
+            command = "mobe daemon service status --json"
             description = "Inspect ownership before changing the supervisor file."
         return {
             "name": "daemon-service",
             "status": "fail",
             "detail": str(error),
             "action": {
-                "command": "mobe daemon service status --json",
+                "command": command,
                 "description": description,
             },
             "metrics": {"reason": reason} if isinstance(reason, str) else {},
         }
     payload = _status_payload(status)
     metrics = {key: value for key, value in payload.items() if key != "ok"}
+    priority_action = background_priority_action(manager, status)
     failures: list[str] = []
     missing_loaded_file = status.loaded and not status.installed
     if missing_loaded_file:
@@ -889,9 +909,9 @@ def daemon_service_doctor_check(
     if status.installed and status.attributed is not True:
         failures.append("the installed supervisor file is not attributable to mobe")
     if status.installed and status.template_matches is not True:
-        failures.append(
-            "the installed supervisor file differs from the rendered template"
-        )
+        failures.append("the installed supervisor file differs from the rendered template")
+        if priority_action:
+            failures.append(priority_action[0])
     stopped_on_request = (
         status.installed
         and status.attributed is True
@@ -904,25 +924,13 @@ def daemon_service_doctor_check(
     if status.ownership_busy and (status.relaunch_count or 0) > 1:
         failures.append("the supervisor is relaunching after DAEMON_OWNERSHIP_BUSY")
     if failures:
-        description = (
-            "Manually unload the stale supervisor label, then reinstall the service."
-            if missing_loaded_file
-            else "Reconcile the owned service and verify serving process custody."
+        return doctor_failure_action(
+            failures,
+            metrics,
+            priority_action,
+            missing_loaded_file,
+            status.supervision == "lost" and not stopped_on_request,
         )
-        return {
-            "name": "daemon-service",
-            "status": "fail",
-            "detail": "; ".join(failures),
-            "action": {
-                "command": (
-                    "mobe daemon service status --json"
-                    if missing_loaded_file
-                    else "mobe doctor --fix"
-                ),
-                "description": description,
-            },
-            "metrics": metrics,
-        }
     if stopped_on_request:
         return {
             "name": "daemon-service",

@@ -152,12 +152,15 @@ def test_concurrent_first_calls_compose_one_runtime(tmp_path: Path) -> None:
 
 def test_a_composed_runtime_persists_to_the_app_orgfs(tmp_path: Path) -> None:
     app = _app(tmp_path)
+    app.agents = _Agents()
     try:
         cells = cell_runtime(app)
-        cell = cells.ensure(CellSpec(kind="agent", binding=CellBinding.keyed("eng")))
+        worker = _agent("eng")
+        app.agents.items.append(worker)
+        cell = cells.ensure(CellSpec(kind="agent", binding=CellBinding.subject(worker.agent_id)))
         cells.run_once()
         space = next(info.space_id for info in app.fs.spaces())
-        content, _ = app.fs.read_text(space, f"cells/agent/{cell.cell_id}.json")
+        content, _ = app.fs.read_text(space, f"cells/agent/alice/{cell.cell_id}.json")
         assert cell.cell_id in content
     finally:
         close_cell_runtime(app)
@@ -849,3 +852,22 @@ def test_user_ensure_uses_only_matching_immutable_home_binding(tmp_path: Path, p
             assert cells.index().of_kind("user") == ()
     finally:
         close_cell_runtime(app)
+
+
+def test_daemon_orgfs_runtime_wires_cell_path_rules(tmp_path: Path) -> None:
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+
+    app = _daemon(tmp_path, owner="alice")
+    try:
+        fs = app._require_orgfs_runtime().facade
+        space = fs.create_space(org_space_name("group-acme")).space_id
+        fs.invite(space, "user:bob", "rw")
+        for directory in ("cells", "cells/org", "cells/agent", "cells/agent/alice"):
+            fs.mkdir(space, directory)
+        fs.author = "user:bob"
+        for path in ("cells/org/extra.json", "cells/agent/alice/extra.json"):
+            with pytest.raises(OrgFsError) as refused:
+                fs.write_text(space, path, "{}", create_only=True)
+            assert refused.value.code == "protected-path"
+    finally:
+        app._close()

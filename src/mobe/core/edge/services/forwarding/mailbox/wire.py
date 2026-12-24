@@ -21,7 +21,9 @@ from ..policy import (
     FORWARD_PROTOCOL_VERSION,
     ZERO_NODEKEY,
     ForwardingSidecarError,
+    remote_cause,
 )
+from ..replies import ReplyWaiter
 
 MAILBOX_CANCELLED = "CANCELLED"
 MAILBOX_TIMEOUT = "SIDECAR_TIMEOUT"
@@ -30,8 +32,6 @@ _MAX_PAYLOAD_BYTES = 64 * 1024
 _MAX_CIPHERTEXT_LEN = 128 * 1024
 _MAX_SAFE_INT = (1 << 53) - 1
 _POLL_SLICE_SECONDS = 0.02
-_STALE_CAPACITY = 64
-_STALE_MAX_AGE_SECONDS = 60.0
 _SEAL_BINDING_KEYS = frozenset(
     {"requestId", "mailboxId", "org", "uid", "owner", "devicePublicKey", "expiresAtMs"}
 )
@@ -153,26 +153,9 @@ def validate_open_binding(binding: object) -> dict[str, str]:
 class MailboxWireMixin:
     """Correlated protocol-v7 mailbox-seal and mailbox-open."""
 
-    def _record_stale_request(self, request_id: str) -> None:
-        self._ensure_response_state()
-        with self._response_condition:
-            stale = getattr(self, "_stale_service_requests", None)
-            if not isinstance(stale, dict):
-                stale = {}
-                self._stale_service_requests = stale
-            now = time.monotonic()
-            stale[request_id] = now
-            while len(stale) > _STALE_CAPACITY:
-                stale.pop(next(iter(stale)))
-            cutoff = now - _STALE_MAX_AGE_SECONDS
-            for stale_id, recorded_at in tuple(stale.items()):
-                if recorded_at < cutoff:
-                    stale.pop(stale_id, None)
-            self._response_condition.notify_all()
-
     def _await_correlated(
         self,
-        request_id: str,
+        waiter: ReplyWaiter,
         *,
         deadline: float,
         cancel: threading.Event | None,
@@ -180,14 +163,12 @@ class MailboxWireMixin:
     ) -> dict[str, Any]:
         while True:
             if cancel is not None and cancel.is_set():
-                self._record_stale_request(request_id)
                 raise ForwardingSidecarError(
                     f"Sidecar {op_label} operation cancelled.",
                     code=MAILBOX_CANCELLED,
                 )
             now = time.monotonic()
             if now >= deadline:
-                self._record_stale_request(request_id)
                 raise ForwardingSidecarError(
                     f"Sidecar {op_label} operation timed out.",
                     code=MAILBOX_TIMEOUT,
@@ -198,21 +179,16 @@ class MailboxWireMixin:
                 else deadline
             )
             try:
-                return self._await_response(
-                    lambda candidate: candidate.get("requestId") == request_id,
-                    deadline=slice_deadline,
-                )
+                return self._next(waiter, deadline=slice_deadline)
             except ForwardingSidecarError as error:
-                if str(error) != "forwarding sidecar response timed out":
+                if error.cause != "response-timeout":
                     raise
                 if cancel is not None and cancel.is_set():
-                    self._record_stale_request(request_id)
                     raise ForwardingSidecarError(
                         f"Sidecar {op_label} operation cancelled.",
                         code=MAILBOX_CANCELLED,
                     ) from error
                 if time.monotonic() >= deadline:
-                    self._record_stale_request(request_id)
                     raise ForwardingSidecarError(
                         f"Sidecar {op_label} operation timed out.",
                         code=MAILBOX_TIMEOUT,
@@ -251,30 +227,34 @@ class MailboxWireMixin:
             )
         wait = _validate_timeout(timeout, self._timeout)
         request_id = uuid.uuid4().hex
-        write_lock = getattr(self, "_write_lock", self._lock)
-        with write_lock:
-            if cancel is not None and cancel.is_set():
-                raise ForwardingSidecarError(
-                    "Sidecar derive-client-key operation cancelled.",
-                    code=MAILBOX_CANCELLED,
+        waiter = self._register_reply(request_id)
+        try:
+            write_lock = getattr(self, "_write_lock", self._lock)
+            with write_lock:
+                if cancel is not None and cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar derive-client-key operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                self._send(
+                    {
+                        "v": FORWARD_PROTOCOL_VERSION,
+                        "op": "derive-client-key",
+                        "requestId": request_id,
+                        "serverPublic": server_public,
+                    }
                 )
-            self._send(
-                {
-                    "v": FORWARD_PROTOCOL_VERSION,
-                    "op": "derive-client-key",
-                    "requestId": request_id,
-                    "serverPublic": server_public,
-                }
+            event = self._await_correlated(
+                waiter,
+                deadline=time.monotonic() + wait,
+                cancel=cancel,
+                op_label="derive-client-key",
             )
-        event = self._await_correlated(
-            request_id,
-            deadline=time.monotonic() + wait,
-            cancel=cancel,
-            op_label="derive-client-key",
-        )
+        finally:
+            self._unregister_reply(waiter)
         if event.get("event") == "error":
             code = str(event.get("code") or "BAD_REQUEST")
-            raise ForwardingSidecarError("Derive client key failed.", code=code)
+            raise ForwardingSidecarError("Derive client key failed.", code=code, cause=remote_cause(code))
         if (
             event.get("event") != "client-key-derived"
             or event.get("serverPublic") != server_public
@@ -308,31 +288,35 @@ class MailboxWireMixin:
             )
         wait = _validate_timeout(timeout, self._timeout)
         request_id = uuid.uuid4().hex
-        write_lock = getattr(self, "_write_lock", self._lock)
-        with write_lock:
-            if cancel is not None and cancel.is_set():
-                raise ForwardingSidecarError(
-                    "Sidecar mailbox-seal operation cancelled.",
-                    code=MAILBOX_CANCELLED,
+        waiter = self._register_reply(request_id)
+        try:
+            write_lock = getattr(self, "_write_lock", self._lock)
+            with write_lock:
+                if cancel is not None and cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox-seal operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                self._send(
+                    {
+                        "v": FORWARD_PROTOCOL_VERSION,
+                        "op": "mailbox-seal",
+                        "requestId": request_id,
+                        "binding": normalized_binding,
+                        "payload": payload,
+                    }
                 )
-            self._send(
-                {
-                    "v": FORWARD_PROTOCOL_VERSION,
-                    "op": "mailbox-seal",
-                    "requestId": request_id,
-                    "binding": normalized_binding,
-                    "payload": payload,
-                }
+            event = self._await_correlated(
+                waiter,
+                deadline=time.monotonic() + wait,
+                cancel=cancel,
+                op_label="mailbox-seal",
             )
-        event = self._await_correlated(
-            request_id,
-            deadline=time.monotonic() + wait,
-            cancel=cancel,
-            op_label="mailbox-seal",
-        )
+        finally:
+            self._unregister_reply(waiter)
         if event.get("event") == "error":
             code = str(event.get("code") or "BAD_REQUEST")
-            raise ForwardingSidecarError("Mailbox seal failed.", code=code)
+            raise ForwardingSidecarError("Mailbox seal failed.", code=code, cause=remote_cause(code))
         if (
             event.get("event") != "mailbox-sealed"
             or set(event) != _SEALED_EVENT_KEYS
@@ -374,32 +358,36 @@ class MailboxWireMixin:
             )
         wait = _validate_timeout(timeout, self._timeout)
         request_id = uuid.uuid4().hex
-        write_lock = getattr(self, "_write_lock", self._lock)
-        with write_lock:
-            if cancel is not None and cancel.is_set():
-                raise ForwardingSidecarError(
-                    "Sidecar mailbox-open operation cancelled.",
-                    code=MAILBOX_CANCELLED,
+        waiter = self._register_reply(request_id)
+        try:
+            write_lock = getattr(self, "_write_lock", self._lock)
+            with write_lock:
+                if cancel is not None and cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox-open operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                self._send(
+                    {
+                        "v": FORWARD_PROTOCOL_VERSION,
+                        "op": "mailbox-open",
+                        "requestId": request_id,
+                        "authorityServerPublic": authority_server_public,
+                        "binding": normalized_binding,
+                        "ciphertext": ciphertext,
+                    }
                 )
-            self._send(
-                {
-                    "v": FORWARD_PROTOCOL_VERSION,
-                    "op": "mailbox-open",
-                    "requestId": request_id,
-                    "authorityServerPublic": authority_server_public,
-                    "binding": normalized_binding,
-                    "ciphertext": ciphertext,
-                }
+            event = self._await_correlated(
+                waiter,
+                deadline=time.monotonic() + wait,
+                cancel=cancel,
+                op_label="mailbox-open",
             )
-        event = self._await_correlated(
-            request_id,
-            deadline=time.monotonic() + wait,
-            cancel=cancel,
-            op_label="mailbox-open",
-        )
+        finally:
+            self._unregister_reply(waiter)
         if event.get("event") == "error":
             code = str(event.get("code") or "BAD_REQUEST")
-            raise ForwardingSidecarError("Mailbox open failed.", code=code)
+            raise ForwardingSidecarError("Mailbox open failed.", code=code, cause=remote_cause(code))
         opened_len = _utf8_byte_len(event.get("payload"))
         if (
             event.get("event") != "mailbox-opened"

@@ -124,7 +124,7 @@ describe('catalog and setEnabled method gating and validation', () => {
     const api = createProviderAccountsApi({ client })!;
     const ac = new AbortController();
     await api.catalog!(ac.signal);
-    expect(provider.catalog).toHaveBeenCalledWith({ includeDirectory: true }, { signal: ac.signal });
+    expect(provider.catalog).toHaveBeenCalledWith({ includeDirectory: true, connectOnly: true }, { signal: ac.signal });
 
     const invalidPayloads: unknown[] = [
       null,

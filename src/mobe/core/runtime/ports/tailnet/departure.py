@@ -1,10 +1,8 @@
 # Decision record (tailnet-module-unification slice 3, 2026-12-13):
 # - Declares immutable departure value types (LeaveReason, LocalReferences,
 #   LeaveReceipt, ConfirmedDevices, RevokeRequest, RevokePlan, RevokeReceipt)
-#   and the narrow TailnetLeavePort and TailnetRevokePort Protocols under
-#   core/runtime/ports/tailnet/departure.py so core/runtime/ports/ stays at
-#   its 7-direct-file structural limit.
-# - Neither port calls back into OrgFS, Zenoh, or owner cell projections;
+#   and separate leave, device revocation, and removal journal protocols.
+# - These ports never call back into OrgFS, Zenoh, or owner cell projections.
 #   upper layers pass immutable snapshots down and apply upper-layer writes
 #   between prepare_revoke, commit_revoke, and mark_revoke_projected.
 # Decision record (tailnet-module-unification slice 4, 2026-12-13):
@@ -164,8 +162,8 @@ def _public_revoke_dict(
 
 
 @dataclass(frozen=True, slots=True)
-class RevokePlan:
-    """Immutable journal preparation state returned before upper-layer writes."""
+class _RevokeState:
+    """Immutable journal fields shared by preparation and delivery."""
 
     target: Binding
     operation_id: str
@@ -245,84 +243,13 @@ class RevokePlan:
 
 
 @dataclass(frozen=True, slots=True)
-class RevokeReceipt:
+class RevokePlan(_RevokeState):
+    """Immutable journal preparation state returned before upper-layer writes."""
+
+
+@dataclass(frozen=True, slots=True)
+class RevokeReceipt(_RevokeState):
     """Immutable outcome of a direct or journaled authority-side revocation."""
-
-    target: Binding
-    operation_id: str
-    owner: str
-    phase: str
-    confirmed: bool
-    device_ids: tuple[str, ...]
-    expected_revision: int | None = None
-    authority_device_id: str | None = None
-    role: str | None = None
-    reason: str = "operator-removal"
-    tailnet_unchanged: bool = False
-    target_identity_digests: Mapping[str, str | None] = field(default_factory=dict)
-    target_key_digests: tuple[str, ...] = ()
-    selected_device_ids: tuple[str, ...] | None = None
-    remaining_device_ids: tuple[str, ...] | None = None
-    membership_action: str | None = None
-    revision_refresh: Mapping[str, Any] | None = None
-    revision_audit: tuple[Mapping[str, Any], ...] = ()
-    result: Mapping[str, Any] | None = None
-    pending_projection: bool = False
-    needs_upper_write: bool = False
-    upper_layer_receipt: str | None = None
-    zenoh_deny: str | None = None
-    pending_device_ids: tuple[str, ...] | None = None
-    revision_conflict_proof: str | None = None
-    journal_key: str = ""
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "device_ids", tuple(self.device_ids))
-        object.__setattr__(
-            self, "target_identity_digests", _freeze(dict(self.target_identity_digests))
-        )
-        object.__setattr__(self, "target_key_digests", tuple(self.target_key_digests))
-        if self.selected_device_ids is not None:
-            object.__setattr__(
-                self, "selected_device_ids", tuple(self.selected_device_ids)
-            )
-        if self.remaining_device_ids is not None:
-            object.__setattr__(
-                self, "remaining_device_ids", tuple(self.remaining_device_ids)
-            )
-        if self.pending_device_ids is not None:
-            object.__setattr__(
-                self, "pending_device_ids", tuple(self.pending_device_ids)
-            )
-        object.__setattr__(self, "revision_refresh", _freeze(self.revision_refresh))
-        object.__setattr__(self, "revision_audit", _freeze(tuple(self.revision_audit)))
-        object.__setattr__(self, "result", _freeze(self.result))
-
-    def to_public_dict(self) -> dict[str, Any]:
-        return _public_revoke_dict(
-            target=self.target,
-            operation_id=self.operation_id,
-            owner=self.owner,
-            phase=self.phase,
-            confirmed=self.confirmed,
-            device_ids=self.device_ids,
-            expected_revision=self.expected_revision,
-            authority_device_id=self.authority_device_id,
-            role=self.role,
-            reason=self.reason,
-            tailnet_unchanged=self.tailnet_unchanged,
-            target_identity_digests=self.target_identity_digests,
-            target_key_digests=self.target_key_digests,
-            selected_device_ids=self.selected_device_ids,
-            remaining_device_ids=self.remaining_device_ids,
-            membership_action=self.membership_action,
-            revision_refresh=self.revision_refresh,
-            revision_audit=self.revision_audit,
-            result=self.result,
-            upper_layer_receipt=self.upper_layer_receipt,
-            zenoh_deny=self.zenoh_deny,
-            pending_device_ids=self.pending_device_ids,
-            revision_conflict_proof=self.revision_conflict_proof,
-        )
 
 
 class TailnetLeavePort(Protocol):
@@ -348,7 +275,7 @@ class TailnetLeavePort(Protocol):
 
 
 class TailnetRevokePort(Protocol):
-    """Authority-side member revocation, journal transitions, and cleanup."""
+    """Execute an exact, confirmed device revocation."""
 
     def revoke_devices(
         self,
@@ -356,6 +283,10 @@ class TailnetRevokePort(Protocol):
         selection: ConfirmedDevices,
         op: Op,
     ) -> RevokeReceipt: ...
+
+
+class RemovalJournalPort(Protocol):
+    """Resume a confirmed organization removal from the original per-home journal."""
 
     def prepare_revoke(
         self,
@@ -454,6 +385,7 @@ __all__ = [
     "LeaveReason",
     "LeaveReceipt",
     "LocalReferences",
+    "RemovalJournalPort",
     "RevokePlan",
     "RevokeReceipt",
     "RevokeRequest",

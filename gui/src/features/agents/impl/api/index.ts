@@ -98,6 +98,7 @@ export interface AgentRunStateFacts {
   readonly runtime: AgentRuntimeState;
   readonly runtimeDetail?: string;
   readonly summaryState?: 'normal' | 'abnormal';
+  readonly starting?: true;
 }
 
 /** One directory row from `agent.list`, in this feature's view vocabulary. */
@@ -112,10 +113,14 @@ export interface AgentDirectoryRow {
   readonly model: string | null;
   readonly harness: string | null;
   readonly preferredHarness: string | null;
+  /** 只有服务明确返回 null 才表示没有上次绑定。旧端缺字段时不推测。 */
+  readonly lastHarness?: string | null;
   /** `agent.list` 的 `main`：本设备的主 Agent（每台设备至多一个），不可删除，只能重置；映射总是给出布尔值，手写测试行可省略。 */
   readonly main?: boolean;
   /** Only curated product capabilities belong in visible badges. */
   readonly capabilities: readonly string[];
+  /** `agent.list` 的 `status=deleting`：删除进行中；只在为真时给出，展示「正在删除」并先于运行状态。 */
+  readonly deleting?: true;
   readonly runState: AgentRunStateFacts;
   readonly startupFailure?: { readonly operationId: string; readonly message: string };
   /** agent.list 本线消费的 home / 活动事实；未提供时为 null（不推测）。 */
@@ -370,15 +375,17 @@ function runStateFactsOf(
   if (!mapped) {
     return { runtime: 'unknown' };
   }
+  const observed = shape.certainty === 'observed' && shape.observationHealth === 'current';
   if (mapped.runtime === 'unknown') {
-    return { runtime: 'unknown', runtimeDetail: mapped.detail };
+    return { runtime: 'unknown', runtimeDetail: mapped.detail,
+      ...(observed && shape.state === 'starting' ? { starting: true as const } : {}) };
   }
   const detail =
     shape.certainty === 'inferred' && mapped.detail
       ? `${mapped.detail}（推断）`
       : mapped.detail;
   return { runtime: mapped.runtime, runtimeDetail: detail,
-    ...(shape.certainty === 'observed' && shape.observationHealth === 'current' ? {
+    ...(observed ? {
       summaryState: shape.state === 'idle' || shape.state === 'in-turn' ? 'normal' as const : 'abnormal' as const,
     } : {}) };
 }
@@ -432,8 +439,10 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     model: asNullableString(row.model),
     harness: asNullableString(row.harness),
     preferredHarness: asNullableString(row.preferredHarness),
+    ...(row.lastHarness === null || typeof row.lastHarness === 'string' ? { lastHarness: row.lastHarness } : {}),
     main: row.main === true,
     capabilities: [],
+    ...(row.status === 'deleting' ? { deleting: true as const } : {}),
     runState: runStateFactsOf(row.runState),
     ...(row.startupFailure && typeof row.startupFailure === 'object'
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
@@ -839,6 +848,7 @@ export function directoryRowToView(row: AgentDirectoryRow): ManagedAgentView {
     organizationLabel: ORG_UNKNOWN,
     ownerLabel: row.owner,
     host: row.host,
+    ...(row.deleting ? { deleting: true } : {}),
     availability:
       row.runState.runtime === 'online'
         ? 'available'

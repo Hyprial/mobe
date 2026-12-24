@@ -1,4 +1,4 @@
-"""Real loopback listener with synthetic registered handler errors."""
+"""Embedded HTTP request app with synthetic registered handler errors."""
 
 import json
 
@@ -32,10 +32,10 @@ def test_http_preserves_optional_error_data_and_never_retries(tmp_path, monkeypa
         return registry.invoke(None, method, params)
 
     monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
-    listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
-    listener.start()
+    server = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
+    server.start()
     try:
-        status, _, raw = _http(listener, "POST", "/daemon/request/probe.error", body={}, token="test")
+        status, _, raw = _http(server, "POST", "/daemon/request/probe.error", body={}, token=server.token)
         payload = json.loads(raw)
         assert status == 400
         assert (payload["code"], payload["dispatch"]) == ("INVALID_ARGUMENT", "dispatched")
@@ -43,10 +43,10 @@ def test_http_preserves_optional_error_data_and_never_retries(tmp_path, monkeypa
         if data is not None:
             assert payload["data"] == data
         assert calls == [{}]
-        _, _, raw = _http(listener, "POST", "/daemon/request/probe.error", body={"extra": 1}, token="test")
+        _, _, raw = _http(server, "POST", "/daemon/request/probe.error", body={"extra": 1}, token=server.token)
         payload = json.loads(raw)
         assert payload["dispatch"] == "not-dispatched"
         assert "data" not in payload
         assert calls == [{}]
     finally:
-        listener.shutdown()
+        server.shutdown()

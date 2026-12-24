@@ -353,6 +353,14 @@ CLI 能力，不代表生产 peer 可达或目标服务已安全配置；实际�
 - **替换待处理 `v1` 申请：** 切换前以旧组织名封存、尚未完成加入的待处理 `org.request` 链接或申请不会跨版本自动续接，申请人须改用新签发的 `mobe-org:v2` 地址重新发起一次 `org.request`。
 - **已有成员换设备**。组织管理设备可以在关闭公开申请时签发一次性核验邀请。网页「生成邀请链接」默认核验账号，命令行使用 `mobe org invite <org> --verify-account`。历史 v3 邀请不能凭同名认领原席位。操作步骤和冲突处理见[邀请指南](migration-org-invite-v3.md)和 [KP-365](../reference/known-problems.md#kp-365-已有成员的第二台设备不能用一次性链接加入)。
 
+## 组织文件的签出目录
+
+`mobe org fs space checkout <空间 ID> --enable` 在本机生成一份只读目录，内容随组织空间更新；`--disable` 删除它。
+目录路径见命令输出的 `path`。
+
+这份目录只供查看：自己放进去或改过的文件会被组织内容替换或删除，不会写回空间。要改内容，用
+`mobe org fs write` 或 `mobe org fs import`。
+
 ## worker 的 provider OAuth 失效(provider_auth)
 
 pi worker 的 provider 凭据(kimi-coding / openai-codex 的 OAuth refresh

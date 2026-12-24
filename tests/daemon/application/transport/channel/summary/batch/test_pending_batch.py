@@ -41,7 +41,13 @@ from ...support import (
 )
 
 
-def _wire_batch_error(app, *, request_id: str, params: dict[str, str]):  # type: ignore[no-untyped-def]
+def _wire_batch_error(  # type: ignore[no-untyped-def]
+    app,
+    *,
+    request_id: str,
+    params: dict[str, str],
+    method: str = "message.pending.batch",
+):
     server, client = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     worker = threading.Thread(target=app._serve_client, args=(server,), daemon=True)
     worker.start()
@@ -51,7 +57,7 @@ def _wire_batch_error(app, *, request_id: str, params: dict[str, str]):  # type:
                 {
                     "version": 1,
                     "id": request_id,
-                    "method": "message.pending.batch",
+                    "method": method,
                     "params": params,
                 }
             ).encode()
@@ -178,7 +184,7 @@ def test_registered_batch_preserves_reserved_actor_error_over_real_ipc(
     app = durable_application(tmp_path / actor)
     params = {"actor": actor, "sessionRef": "synthetic-session"}
     with pytest.raises(DaemonRequestError) as direct:
-        app._ipc_message_pending_batch(  # noqa: SLF001
+        app.batch_pending_messages(
             "message.pending.batch", params, _trusted_message_origin="ipc"
         )
     assert direct.value.code == "INVALID_AGENT_NAME"
@@ -242,7 +248,7 @@ def test_registered_batch_preserves_unresolved_sender_error_over_real_ipc(
     try:
         params = {"from": "user:op", "onBehalfOf": "nobody-here"}
         with pytest.raises(DaemonRequestError) as direct:
-            app._ipc_message_pending_batch(  # noqa: SLF001
+            app.batch_pending_messages(
                 "message.pending.batch", params, _trusted_message_origin="ipc"
             )
         assert direct.value.code == ipc_errors.SENDER_UNRESOLVED
@@ -269,7 +275,7 @@ def test_registered_batch_preserves_ambiguous_target_error_over_real_ipc(
         app.handle("agent.create", {"name": "moved"})
         params = {"from": "user:op", "onBehalfOf": "moved"}
         with pytest.raises(DaemonRequestError) as direct:
-            app._ipc_message_pending_batch(  # noqa: SLF001
+            app.batch_pending_messages(
                 "message.pending.batch", params, _trusted_message_origin="ipc"
             )
         assert direct.value.code == ipc_errors.AMBIGUOUS_TARGET

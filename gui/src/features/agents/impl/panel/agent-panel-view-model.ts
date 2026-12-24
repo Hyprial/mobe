@@ -28,6 +28,7 @@
  */
 import type { MethodRefusal } from '../../../../client';
 import type { AvatarActivity, AvatarSubject, MobeLook } from '../../../../components/avatar';
+import { AGENT_STATUS_LABELS } from '../../../../state/agent-selectors';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
 import type { AgentDirectoryRow } from '../api';
 import { ADAPTER_ROLE, HARNESS_ROLE, draftFromCell } from '../edit/cell-draft';
@@ -210,6 +211,7 @@ function enabledOf(source: AgentPanelSource, running: boolean | null, title: str
 export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelViewModel {
   const title = source.row?.displayName || source.row?.actor || source.agentId;
   const running = source.onlineEntry ? true : runningOf(source.row);
+  const deleting = source.row?.deleting === true;
   const tabs: readonly AgentPanelTab[] = source.library ? ['library', 'settings'] : ['settings'];
   const tab = source.library?.status === 'refused' ? 'settings' : (tabs.includes(source.tab) ? source.tab : 'settings');
   return {
@@ -220,7 +222,8 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     running,
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
-    statusLine: source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
+    statusLine: deleting ? AGENT_STATUS_LABELS.deleting
+      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
     tab,
     tabs,
     enabled: enabledOf(source, running, title),

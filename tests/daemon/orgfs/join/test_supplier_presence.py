@@ -41,7 +41,7 @@ from collections.abc import Iterator
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from tests.daemon.orgfs.mesh.replication.state_support import StatePeers, open_state_peers
 from tests.daemon.orgfs.runtime_state.support import Peer, eventually, text, tree
@@ -69,6 +69,7 @@ class _Interrupted:
         self.owner.fs.invite(space.space_id, "user:reader", "rw")
         for index in range(3):
             self.owner.fs.write_text(space.space_id, f"file-{index}.txt", f"body-{index}")
+        self.owner.sync(space.space_id)
         self.space = space
         self.original = self.reader.fs.apply_remote
         self.reader.fs.apply_remote = self._apply
@@ -150,7 +151,7 @@ def test_org_join_retries_mid_page_presence_loss_without_half_joined_state(
         _assert_not_joined(pair.reader, pair.space.space_id)
         pair.recover()
 
-    service = OrgNetworkService(
+    service = make_org_network_service(
         fs=pair.reader.fs, home=tmp_path / "reader-home", node_id="node-reader",
         owner="reader", invalid_devices=InvalidDeviceQuarantine(),
         sleep=presence_recovers, join_timeout_seconds=30.0,

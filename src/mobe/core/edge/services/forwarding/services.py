@@ -49,8 +49,7 @@ class ServiceControlError(ForwardingSidecarError):
     """A safe, code-bearing service failure with no raw wire diagnostics."""
 
     def __init__(self, code: str, message: str, *, wire_failed: bool = False) -> None:
-        super().__init__(message)
-        self.code = code
+        super().__init__(message, code=code)
         self.wire_failed = wire_failed
 
 

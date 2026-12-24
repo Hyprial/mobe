@@ -81,6 +81,7 @@ def test_modified_by_survives_reopen(orgfs_impl, tmp_path) -> None:
     orgfs_impl.connect(owner, member)
     space = owner.facade.create_space("team")
     owner.facade.invite(space.space_id, "user:member", "rw")
+    assert owner.runtime._mesh(space.space_id) is not None
     member.facade.join(space.space_id)
     created = member.facade.write_text(space.space_id, "by-member.md", "hello")
     eventually(

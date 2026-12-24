@@ -64,16 +64,26 @@ branch needs an installed unit. That order is what keeps the render guard
 sufficient, and a test pins it for a renderable and for an unrenderable log
 path (``systemd_log_path/test_log_path.py``), each breaking when the refusal
 is removed or placed after the stop.
+
+Running unit kept by init (#2283, t1rd ruling, 2026-12-23): with
+``preserve_existing`` (init and the automatic install) ``install`` keeps the
+text of an owned unit that is loaded and running, as long as it starts the same
+program for the same home (``same_daemon_target``). Opening the desktop app
+runs init, and rewriting the unit restarted a healthy daemon. ``service
+install`` and ``doctor --fix`` still rewrite; doctor reports the difference.
 """
 
 from __future__ import annotations
 
 import os
+import plistlib
+import re
 import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from mobe.core.app.configuration.launchd_jobs import (
     owned_unit_file as _owned_unit_file,
@@ -92,7 +102,12 @@ from mobe.kernel import (
 
 from . import identity
 from .supervisor import SupervisorCommands
-from .templates import ServiceTemplates
+from .templates import (
+    ServiceTemplates,
+    resolve_install_uv_path,
+    same_daemon_target,
+    templates_match_ignoring_uv,
+)
 from .types import (
     ServiceCommandError,
     ServiceCommandRunner,
@@ -323,7 +338,9 @@ class ServiceManager(SupervisorCommands):
         )
         expected = self._rendered_or_none()
         template_matches = (
-            existing is not None and expected is not None and existing == expected
+            existing is not None
+            and expected is not None
+            and templates_match_ignoring_uv(self.platform, existing, expected)
         )
         if not base.installed:
             supervision: SupervisionState = "lost" if base.loaded else "unsupervised"
@@ -480,6 +497,7 @@ class ServiceManager(SupervisorCommands):
                 reason=current.ownership_reason or "service-file-unattributed",
             )
         if current.installed and current.template_matches is False:
+            self._refuse_daemon_tree_reload(current, True)
             self._rendered()
         stray = current.serving_pid if current.supervision == "lost" else None
         if isinstance(stray, int):
@@ -487,9 +505,9 @@ class ServiceManager(SupervisorCommands):
         backup: Path | None = None
         if current.installed and current.template_matches is False:
             backup = self._backup_existing()
-            self.install()
+            self.install(preserve_existing=False)
         elif current.installed and not current.loaded:
-            self.install()
+            self.install(preserve_existing=False)
         elif current.installed and current.supervision == "lost":
             restarted = self.restart(serving_pid)
             return self._copy_status(restarted, backup_path=backup)
@@ -523,7 +541,101 @@ class ServiceManager(SupervisorCommands):
             else "supervisor-file-missing",
         )
 
-    def install(self) -> ServiceStatus:
+    def _service_environment_matches(self, status: ServiceStatus) -> bool:
+        environment = os.environ
+        return (
+            environment.get("MOBE_SERVICE_MANAGED") == "1"
+            and environment.get("MOBE_SERVICE_MANAGER") == "launchd"
+            and environment.get("MOBE_SERVICE_UNIT") == status.unit
+            and environment.get("MOBE_HOME") == str(self.config.mobe_home.resolve())
+            and environment.get("HARNESS_STATE_DIR") == str(self.config.state_dir.resolve())
+        )
+
+    def _caller_is_loaded_service_process(self, status: ServiceStatus) -> bool | None:
+        if self.platform != "launchd" or not status.loaded:
+            return False
+        if self._service_environment_matches(status):
+            return True
+        if status.pid is None:
+            return False
+        current = os.getpid()
+        seen: set[int] = set()
+        while current > 0:
+            if current == status.pid:
+                return True
+            if current == 1 or current in seen:
+                return False
+            seen.add(current)
+            parent = self.parent_pid(current)
+            if parent is None:
+                return None
+            current = parent
+        return False
+
+    def _refuse_daemon_tree_reload(
+        self, status: ServiceStatus, changed: bool
+    ) -> None:
+        if not changed:
+            return
+        location = self._caller_is_loaded_service_process(status)
+        if location is False:
+            return
+        if location is None:
+            raise ServiceOwnershipError(
+                "could not check whether this command runs inside the daemon; "
+                "try again from an external terminal",
+                reason="service-install-from-daemon-unknown",
+            )
+        raise ServiceOwnershipError(
+            "refusing to reload the launchd service from inside its daemon "
+            "process tree because bootout would terminate the caller; run "
+            "`mobe daemon service install --yes` from an external terminal",
+            reason="service-install-from-daemon",
+        )
+
+    @staticmethod
+    def _plist_process_type(text: str) -> str | None:
+        try:
+            plist = plistlib.loads(text.encode("utf-8"))
+        except (plistlib.InvalidFileException, ExpatError, TypeError, ValueError):
+            return None
+        value = plist.get("ProcessType") if isinstance(plist, dict) else None
+        return value if isinstance(value, str) else None
+
+    @classmethod
+    def _same_except_process_type(cls, existing: str, rendered: str) -> bool:
+        try:
+            old = plistlib.loads(existing.encode("utf-8"))
+            new = plistlib.loads(rendered.encode("utf-8"))
+        except (plistlib.InvalidFileException, ExpatError, TypeError, ValueError):
+            return False
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            return False
+        old.pop("ProcessType", None)
+        new.pop("ProcessType", None)
+        return old == new
+
+    @classmethod
+    def _rendered_for_install(
+        cls, rendered: str, existing: str | None, *, preserve_existing: bool
+    ) -> str:
+        if not preserve_existing or existing is None:
+            return rendered
+        process_type = cls._plist_process_type(existing)
+        if process_type not in {"Background", "Interactive"}:
+            return rendered
+        if cls._plist_process_type(rendered) == process_type:
+            return rendered
+        if cls._same_except_process_type(existing, rendered):
+            return existing
+        return re.sub(
+            r"(<key>ProcessType</key>\s*<string>)[^<]*(</string>)",
+            rf"\g<1>{process_type}\g<2>",
+            rendered,
+            count=1,
+        )
+
+    def install(self, *, preserve_existing: bool = True) -> ServiceStatus:
         before = self._manageable_status()
         existing = self._existing_text()
         ownership_reason = self._ownership_reason(existing, loaded=before.loaded)
@@ -541,26 +653,50 @@ class ServiceManager(SupervisorCommands):
             raise ServiceOwnershipError(
                 f"refusing to replace foreign service file {self.unit_path}"
             )
-        rendered = self._rendered()
+        effective_uv = resolve_install_uv_path(
+            self.platform, self.config.uv_path, existing
+        )
+        rendered = self._rendered_for_install(
+            self._render_config(replace(self.config, uv_path=effective_uv)),
+            existing,
+            preserve_existing=preserve_existing,
+        )
+        if preserve_existing and existing is not None:
+            if templates_match_ignoring_uv(self.platform, existing, rendered) or (
+                before.loaded
+                and before.running
+                and same_daemon_target(self.platform, existing, rendered)
+            ):
+                rendered = existing
+        changed_file = existing != rendered
+        self._refuse_daemon_tree_reload(before, changed_file)
         secure_private_directory(self.config.state_dir, create=True, mode=0o700)
         if self.platform == "systemd" and before.boot_persistent is not True:
             self._require(("loginctl", "enable-linger", self.username))
-        changed_file = existing != rendered
-        if before.loaded and changed_file:
-            self._unload()
+        temporary: Path | None = None
         if changed_file:
-            self._atomic_write(rendered)
-            written_reason = self._ownership_reason(rendered, loaded=False)
-            if written_reason is not None:
-                raise ServiceOwnershipError(
-                    f"refusing to load unsafe service file {self.unit_path}",
-                    reason=written_reason,
-                )
-        if not before.loaded or changed_file:
-            if not before.loaded:
-                self.handoff_standalone()
-            self._load()
-        after = self.status()
+            temporary = self._prepare_unit(rendered)
+        try:
+            if before.loaded and changed_file:
+                self._unload()
+            if changed_file:
+                assert temporary is not None
+                os.replace(temporary, self.unit_path)
+                temporary = None
+                written_reason = self._ownership_reason(rendered, loaded=False)
+                if written_reason is not None:
+                    raise ServiceOwnershipError(
+                        f"refusing to load unsafe service file {self.unit_path}",
+                        reason=written_reason,
+                    )
+            if not before.loaded or changed_file:
+                if not before.loaded:
+                    self.handoff_standalone()
+                self._load()
+            after = self.status()
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         return ServiceStatus(
             **{
                 field: getattr(after, field)
@@ -653,12 +789,15 @@ class ServiceManager(SupervisorCommands):
             changed=before.loaded or before.installed,
         )
 
-    def _rendered(self) -> str:
+    def _render_config(self, config: ServiceConfig) -> str:
         return (
-            self.templates.render_launchd(self.config)
+            self.templates.render_launchd(config)
             if self.platform == "launchd"
-            else self.templates.render_systemd(self.config)
+            else self.templates.render_systemd(config)
         )
+
+    def _rendered(self) -> str:
+        return self._render_config(self.config)
 
     def _rendered_or_none(self) -> str | None:
         """The unit this config would write, or ``None`` when it cannot be written.
@@ -821,9 +960,23 @@ class ServiceManager(SupervisorCommands):
         value = result.stdout.strip()
         return int(value) if result.returncode == 0 and value.isdigit() else None
 
-    def _atomic_write(self, rendered: str) -> None:
+    def _prepare_unit(self, rendered: str) -> Path:
         self.unit_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = self.unit_path.with_suffix(f".tmp.{os.getpid()}")
-        temporary.write_text(rendered, encoding="utf-8")
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, self.unit_path)
+        try:
+            temporary.write_text(rendered, encoding="utf-8")
+            os.chmod(temporary, 0o644)
+            with temporary.open("r+b") as handle:
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise
+        return temporary
+
+    def _atomic_write(self, rendered: str) -> None:
+        temporary = self._prepare_unit(rendered)
+        try:
+            os.replace(temporary, self.unit_path)
+        finally:
+            temporary.unlink(missing_ok=True)

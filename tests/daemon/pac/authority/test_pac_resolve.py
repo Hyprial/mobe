@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_OWNER_AMBIGUOUS,
     PAC_OWNER_UNRESOLVED,
     PAC_PRINCIPAL_SHAPE_INVALID,

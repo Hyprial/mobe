@@ -15,8 +15,8 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from mobe.identity import UserKey, machine_fingerprint, read_onboarding_subject
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, machine_identity, MachineIdentity
+from mobe.identity import UserKey, read_onboarding_subject
 
 from .state import IssuerState
 
@@ -48,6 +48,7 @@ def ensure_login_binding(
     keys: Callable[[], Mapping[str, Any]],
     subject: str,
     now: float | Callable[[], float],
+    identity: MachineIdentity | None = None,
 ) -> dict[str, str | None]:
     """Fetch and verify a binding after the local user key exists.
 
@@ -66,13 +67,13 @@ def ensure_login_binding(
             owner=owner,
             subject=subject,
             device_uid=device_uid,
-            fingerprint=machine_fingerprint(),
+            identity=identity if identity is not None else machine_identity(),
         )
-        store.ensure()
-        record = store.load_for_signing()
         state = IssuerState(
             state_dir=Path(state_dir), owner=owner, subject=subject, issuer=issuer
         )
+        store.ensure(revoked_key_ids=state.recovery_revocations())
+        record = store.load_for_signing()
         answer = issue_binding(
             device_uid=record.device_uid,
             public_key=record.public_key,
@@ -92,12 +93,12 @@ def ensure_login_binding(
         )
         if revoked.sub != subject:
             return _unbound()
+        store.apply_revocations(revoked.revoked_key_ids)
         if not state.record_revocation(
             revoked=revoked, revocation_token=revocation_token
         ):
             return _unbound()
         if record.key_id in revoked.revoked_key_ids:
-            store.mark_revoked(record.key_id)
             return _unbound()
         if not isinstance(binding_token, str):
             return _unbound()
@@ -134,11 +135,12 @@ def ensure_login_user_key_and_binding(
     issue_binding: Callable[..., Mapping[str, Any]],
     keys: Callable[[], Mapping[str, Any]],
     now: float | Callable[[], float],
+    identity: MachineIdentity,
 ) -> dict[str, str | None]:
     """Local key creation followed by the optional online binding step."""
     from ..login_key import ensure_login_user_key
 
-    local = ensure_login_user_key(home, state_dir, owner, device)
+    local = ensure_login_user_key(home, state_dir, owner, device, identity)
     if local.get("state") == "unavailable":
         return local
     try:
@@ -157,4 +159,5 @@ def ensure_login_user_key_and_binding(
         keys=keys,
         subject=subject.user_id,
         now=now,
+        identity=identity,
     )

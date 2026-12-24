@@ -9,6 +9,7 @@
  *   `SUBMIT_OUTCOME_UNKNOWN` is answered, or the
  *   response fails validation, the state stays `'unknown'`（「结果未知。」）with
  *   the original key retained so explicit retry replays the exact same key.
+ *   Add operations are tracked per group and retain the selected member's display identity across panel mounts.
  * - Member mutations update the cached member list directly from the response
  *   without issuing a follow-up `conversations.get` read (1 action = 1 request).
  * - Group creation does not auto-open the new group (owner decision D4); instead
@@ -113,11 +114,16 @@ export type GroupCreateMutationState =
   | { readonly status: 'rejected'; readonly code?: string; readonly message: string }
   | { readonly status: 'unknown'; readonly idempotencyKey: string; readonly title: string; readonly members: readonly string[]; readonly message: string };
 
+interface GroupAddMemberOperation {
+  readonly member: string;
+  readonly idempotencyKey: string;
+  readonly identity?: { readonly id: string; readonly name: string };
+}
+
 export type GroupAddMemberState =
-  | { readonly status: 'idle' }
-  | { readonly status: 'pending'; readonly groupId: string; readonly member: string; readonly idempotencyKey: string }
-  | { readonly status: 'rejected'; readonly groupId: string; readonly code?: string; readonly message: string }
-  | { readonly status: 'unknown'; readonly groupId: string; readonly member: string; readonly idempotencyKey: string; readonly message: string };
+  | (GroupAddMemberOperation & { readonly status: 'pending' })
+  | { readonly status: 'rejected'; readonly code?: string; readonly message: string }
+  | (GroupAddMemberOperation & { readonly status: 'unknown'; readonly message: string });
 
 export type GroupRemoveMemberState =
   | { readonly status: 'idle' }
@@ -132,7 +138,7 @@ export type GroupMembersEntryState =
 
 export interface GroupAdminSnapshot {
   readonly create: GroupCreateMutationState;
-  readonly addMember: GroupAddMemberState;
+  readonly addMembers: Readonly<Partial<Record<string, GroupAddMemberState>>>;
   readonly removeMember: GroupRemoveMemberState;
   readonly publishPending: Readonly<Record<string, boolean>>;
   readonly publishError: { readonly groupId: string; readonly memberId: string; readonly message: string } | null;
@@ -144,7 +150,7 @@ export interface GroupAdminSnapshot {
 
 export const EMPTY_GROUP_ADMIN_SNAPSHOT: GroupAdminSnapshot = {
   create: { status: 'idle' },
-  addMember: { status: 'idle' },
+  addMembers: {},
   removeMember: { status: 'idle' },
   publishPending: {},
   publishError: null,
@@ -499,9 +505,16 @@ export class GroupAdminController {
     this.update({ create: { status: 'idle' } });
   }
 
-  dismissAddMemberState(): void {
-    if (this.snapshot.addMember.status === 'pending' || this.snapshot.addMember.status === 'idle') return;
-    this.update({ addMember: { status: 'idle' } });
+  private setAddMemberState(groupId: string, state?: GroupAddMemberState): void {
+    const addMembers = { ...this.snapshot.addMembers };
+    if (state) addMembers[groupId] = state;
+    else delete addMembers[groupId];
+    this.update({ addMembers });
+  }
+
+  dismissAddMemberState(groupId: string): void {
+    const state = this.snapshot.addMembers[groupId];
+    if (state?.status === 'unknown' || state?.status === 'rejected') this.setAddMemberState(groupId);
   }
 
   dismissRemoveMemberState(): void {
@@ -612,13 +625,18 @@ export class GroupAdminController {
       return detail;
     } catch (error) {
       if (this.memberReads.get(groupId) !== read) return null;
+      const keepReady = Boolean(options?.background && this.snapshot.groups[groupId]?.status === 'ready');
       const refusal = methodRefusal(error);
       if (refusal !== null) {
+        if (keepReady) return null;
         this.setGroupEntry(groupId, { status: 'error', message: '暂时无法查看群成员。' });
         this.port.reportUnavailable?.('查看群成员', refusal);
         return null;
       }
       const classified = classifyGroupGetError(error);
+      if (keepReady && classified.code !== 'CONVERSATION_NOT_MEMBER' && classified.code !== 'CONVERSATION_NOT_FOUND') {
+        return null;
+      }
       this.setGroupEntry(groupId, {
         status: 'error',
         message: classified.message,
@@ -630,51 +648,52 @@ export class GroupAdminController {
     }
   }
 
-  async addMember(groupId: string, member: string): Promise<GroupMembersMutationResult | null> {
-    if (this.snapshot.addMember.status === 'pending' || !groupId) return null;
+  async addMember(
+    groupId: string,
+    member: string,
+    identity?: GroupAddMemberOperation['identity'],
+  ): Promise<GroupMembersMutationResult | null> {
+    const state = this.snapshot.addMembers[groupId];
+    if (!groupId || state?.status === 'pending' || state?.status === 'unknown') return null;
     if (!member.trim()) {
-      this.update({ addMember: { status: 'rejected', groupId, message: '请选择要添加的成员。' } });
+      this.setAddMemberState(groupId, { status: 'rejected', message: '请选择要添加的成员。' });
       return null;
     }
     const idempotencyKey = createGroupIdempotencyKey(this.port.randomBytes);
-    return this.executeAddMember(groupId, member, idempotencyKey);
+    return this.executeAddMember(groupId, { member, idempotencyKey, identity });
   }
 
-  async retryAddMember(): Promise<GroupMembersMutationResult | null> {
-    if (this.snapshot.addMember.status !== 'unknown') return null;
-    const { groupId, member, idempotencyKey } = this.snapshot.addMember;
-    return this.executeAddMember(groupId, member, idempotencyKey);
+  async retryAddMember(groupId: string): Promise<GroupMembersMutationResult | null> {
+    const state = this.snapshot.addMembers[groupId];
+    return state?.status === 'unknown' ? this.executeAddMember(groupId, state) : null;
   }
 
   private async executeAddMember(
     groupId: string,
-    member: string,
-    idempotencyKey: string,
+    { member, idempotencyKey, identity }: GroupAddMemberOperation,
   ): Promise<GroupMembersMutationResult | null> {
-    this.update({
-      addMember: { status: 'pending', groupId, member, idempotencyKey },
-    });
+    const previous = this.snapshot.addMembers[groupId];
+    const pending = { status: 'pending', member, idempotencyKey, identity } as const;
+    this.setAddMemberState(groupId, pending);
     try {
       const result = await this.port.api.addMember({ conversationId: groupId, member, idempotencyKey });
+      if (this.snapshot.addMembers[groupId] !== pending) return null;
       this.applyMembersMutation(groupId, result.members);
-      this.update({ addMember: { status: 'idle' } });
+      this.setAddMemberState(groupId);
       return result;
     } catch (error) {
+      if (this.snapshot.addMembers[groupId] !== pending) return null;
       const classified = classifyGroupAdminWriteError(error, '添加成员失败');
       if (classified.kind === 'refused-before-dispatch') {
-        this.update({ addMember: { status: 'idle' } });
+        this.setAddMemberState(groupId, previous?.status === 'unknown' ? previous : undefined);
         this.port.reportUnavailable?.('添加群成员', classified.refusal);
         return null;
       }
       if (classified.kind === 'unknown') {
-        this.update({
-          addMember: { status: 'unknown', groupId, member, idempotencyKey, message: classified.message },
-        });
+        this.setAddMemberState(groupId, { ...pending, status: 'unknown', message: classified.message });
         return null;
       }
-      this.update({
-        addMember: { status: 'rejected', groupId, code: classified.code, message: classified.message },
-      });
+      this.setAddMemberState(groupId, { status: 'rejected', code: classified.code, message: classified.message });
       return null;
     }
   }

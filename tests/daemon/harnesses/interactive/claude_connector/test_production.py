@@ -136,6 +136,43 @@ def test_fresh_adopt_then_fenced_exit(rig):
     assert [r.evidence for r in rig.host.removed] == [TerminalEvidence.PROGRAM_ENDED]
 
 
+@pytest.mark.parametrize('retained', [None, '6f1c9b3e-52a4-4d0e-9d5c-0b7f6d2a8e11'], ids=['fresh', 'resume'])
+def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch, retained):
+    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
+    from mobe.kernel.impl.contracts.execution.worker_session import read_worker_session_claim
+
+    connector, _ = rig.boot()
+    minted = []
+
+    def channel(spec):
+        minted.append(build_worker_channel(
+            actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
+            mobe_home=connector.app.mobe_home, state_dir=connector.app.state_dir))
+        return minted[-1]
+
+    def complete(_spec, worker):
+        return ChildEnvironmentLaunch(environment=build_complete_child_environment(
+            base={'PATH': '/usr/bin:/bin'}, generated=worker.identity_environment(), secrets=(),
+        ), actor=worker.actor, grants=())
+
+    launcher = HarnessLauncher(
+        interactive_connectors={'claude': connector}, worker_channel_factory=channel,
+        child_environment_factory=complete, actor_host_fallback=standalone_actor_host_registry,
+        python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+    spec = replace(rig.spec, session_ref=retained)
+    rig.desired.upsert_harness(spec)
+    process = launcher.start(spec)
+    argv, launch = rig.host.launches[0]
+    assert ('--resume' if retained else '--session-id') in argv
+    assert minted[0].identity_environment()['MOBE_WORKER_SESSION_REF'] == process.session_ref
+    for name in [name for name in os.environ if name.startswith('MOBE_')]:
+        monkeypatch.delenv(name)
+    for name, value in launch['env'].items():
+        monkeypatch.setenv(name, value)
+    claim = read_worker_session_claim(lambda actor, ref: (actor, ref), RuntimeError)
+    assert claim == ('agent:owner:node:worker', process.session_ref)
+
+
 def _pi_launch_inputs(rig, tmp_path):
     import subprocess
 

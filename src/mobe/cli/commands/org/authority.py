@@ -31,11 +31,11 @@ def org_pin_authority(
 ) -> None:
     """Pin the import authority for an org whose membership table does not exist yet.
 
-    Works with the daemon stopped or running: it reads the local directory rows
-    and writes only `forwarding.tailnet.authorities[<spaceId>]` in settings.json.
-    Refuses with MEMBERSHIP_ALREADY_INITIALIZED once the sidecar table exists
-    (then `mobe org repin` is the tool). Restart the daemon afterwards; start
-    the pinned authority device first.
+    Stop the daemon first. This command holds daemon state ownership from
+    preview through confirmation and writes the selected authority setting.
+    Acquiring ownership may create `daemon.lock` if it is absent.
+    Use `mobe org repin` once the membership table exists. Start the daemon
+    on the pinned authority device first.
     """
     services = get_services()
 
@@ -44,7 +44,7 @@ def org_pin_authority(
             preview = tool.pin_authority(space_id, device, confirmed=False, control_port=control_port)
             notice(f"Pin tailnet {space_id} ({preview['org']}) authority to device {device}; "
                    f"owner devices with rows: {preview['candidates']}. Only settings.json changes; "
-                   'restart the daemon afterwards and start the authority device first.')
+                   'start the daemon afterwards, beginning with the authority device.')
             if not yes and (not services._stdin_isatty() or not confirm('Confirm authority pin?')):
                 raise services.CliError('CONFIRMATION_REQUIRED', 'Re-run with --yes after reviewing the candidate devices.')
             return {'ok': True, **tool.pin_authority(space_id, device, confirmed=True, control_port=control_port)}
@@ -65,6 +65,8 @@ def _render_status(data: Mapping[str, Any]) -> str:
             f"receipt={receipt.get('state') or 'none'} sidecar={'yes' if row.get('sidecarInitialized') else 'no'} "
             f"rows accepted={len(rows.get('accepted', []))} rejected={len(rows.get('rejected', []))} "
             f"dropped={len(rows.get('dropped', []))} lastError={error.get('code') or 'none'}")
+    for skipped in data.get('skippedSpaces', []):
+        lines.append(f"- {skipped['spaceId']}: skipped ({skipped['reason']})")
     if len(lines) == 1:
         lines.append('- no org spaces in the local store')
     return '\n'.join(lines)
@@ -73,11 +75,14 @@ def _render_status(data: Mapping[str, Any]) -> str:
 def org_migration_status(
     json_output: bool = typer.Option(False, '--json', help='Emit JSON only.'),
 ) -> None:
-    """Per org space: pin, receipt state, accepted/rejected/dropped rows and last sidecar error (offline)."""
+    """Read local OrgFS membership migration status with the daemon running or stopped."""
     services = get_services()
 
     def operation():
-        return CliResult(_offline_operation(services, lambda tool: {'ok': True, 'spaces': tool.migration_status()}),
-                         render=_render_status)
+        def body(tool):
+            spaces = tool.migration_status()
+            return {'ok': True, 'spaces': spaces, 'skippedSpaces': tool.skipped_spaces}
+
+        return CliResult(_offline_operation(services, body), render=_render_status)
 
     services.runtime.execute(operation, json_output=json_output)

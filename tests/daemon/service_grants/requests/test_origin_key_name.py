@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +13,7 @@ from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.services.service_connect import ServiceManager
-from mobe.core.domain.cells.service_grants import service as grant_service
+from mobe.core.domain.cells.service_grants import handle_service_grants, service as grant_service
 from mobe.core.domain.cells.service_grants.consumer import LEDGER_RELPATH, GrantConsumer
 from mobe.identity import DeviceRecord, read_user_provider_value, write_device_record
 from mobe.kernel import create_actor_host
@@ -78,6 +79,7 @@ def _read_rows(home, facade, manager):
         mobe_home=home, owner=RECIPIENT["owner"], _service_manager=manager,
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=facade),
     )
+    app.dispatch_service_grants = partial(handle_service_grants, app)
     response = METHOD_REGISTRY.invoke(app, "service.grants", {}, trusted_message_origin="ipc")
     assert not response["unreadableOrgs"] and not response["limitedGrantors"] and not response["granted"]
     return response["received"]

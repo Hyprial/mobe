@@ -1,8 +1,11 @@
 # Decisions (owner 2026-12-10):
 # - Upgrades read the same manifest the installers read:
-#   <base>/wheel/<track>/SHA256SUMS, base https://dl.hyprial.com, overridable by
-#   MOBE_DL_BASE exactly as install.sh / install.ps1 allow (set means set, even
-#   to an empty string).  The git-tag path is gone; GitHub tags are not read.
+#   <base>/wheel/<track>/SHA256SUMS on macOS/Linux, and
+#   <base>/wheel/<track>/SHA256SUMS.v2 on Windows (falling back to SHA256SUMS
+#   only on HTTP 404; a frozen older line is declined as a downgrade). Base is
+#   https://dl.hyprial.com, overridable by MOBE_DL_BASE exactly as install.sh /
+#   install.ps1 allow (set means set, even to an empty string). The git-tag path
+#   is gone; GitHub tags are not read.
 # - Selection repeats install.sh's rules and nothing more: two fields, a
 #   64-hex digest, an optional leading '*', a safe mobe wheel name with the full
 #   platform suffix, exactly one match.  The parity test runs both on one fixture.
@@ -44,10 +47,16 @@ CHANNEL_BASE_ENV = "MOBE_DL_BASE"
 MANIFEST_NAME = "SHA256SUMS"
 
 
+WINDOWS_MANIFEST_NAME = "SHA256SUMS.v2"
+
+
+WINDOWS_WHEEL_PATTERN = "win_amd64"
+
+
 MANIFEST_TIMEOUT = 120.0
 
 
-WHEEL_TIMEOUT = 300.0
+WHEEL_TIMEOUT = 30.0
 
 
 DECISION_CURRENT = "current"
@@ -108,7 +117,7 @@ def platform_pattern(system: str | None = None, machine: str | None = None) -> s
     if system == "Linux" and machine in ("x86_64", "aarch64"):
         return f"manylinux_[0-9]+_[0-9]+_{machine}([.]manylinux[0-9]+_{machine})?"
     if system == "Windows" and machine.upper() == "AMD64":
-        return "win_amd64"
+        return WINDOWS_WHEEL_PATTERN
     raise UpdateProbeError(f"unsupported platform: {system}/{machine}")
 
 
@@ -231,27 +240,43 @@ def _download_error_detail(error: Exception, *, managed: bool) -> str:
     return "download transport failed"
 
 
+def manifest_names(pattern: str) -> tuple[str, ...]:
+    """The manifests to try, in order, for one ``platform_pattern`` result."""
+
+    if pattern == WINDOWS_WHEEL_PATTERN:
+        return (WINDOWS_MANIFEST_NAME, MANIFEST_NAME)
+    return (MANIFEST_NAME,)
+
+
 def fetch_manifest(
     track: str,
     *,
     environ: Mapping[str, str] | None = None,
     opener: Opener | None = None,
+    names: tuple[str, ...] = (MANIFEST_NAME,),
 ) -> str:
-    url = f"{track_url(track, environ)}/{MANIFEST_NAME}"
+    base = track_url(track, environ)
     open_url, managed = _channel_opener(environ, opener)
-    try:
-        with open_url(url, MANIFEST_TIMEOUT) as response:
-            body = response.read()
-    except urllib.error.HTTPError as error:
-        code = error.code
-        error.close()
-        reason = "missing" if code == 404 else "download failed"
-        failure = f"{MANIFEST_NAME} {reason} for track {track} (HTTP {code})"
-    except (OSError, ValueError, http.client.HTTPException) as error:
-        detail = _download_error_detail(error, managed=managed)
-        failure = f"{MANIFEST_NAME} download failed for track {track}: {detail}"
-    else:
-        return body.decode("utf-8", errors="replace")
+    failure = ""
+    for index, manifest_name in enumerate(names):
+        url = f"{base}/{manifest_name}"
+        try:
+            with open_url(url, MANIFEST_TIMEOUT) as response:
+                body = response.read()
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            if code == 404 and index + 1 < len(names):
+                continue
+            reason = "missing" if code == 404 else "download failed"
+            failure = f"{manifest_name} {reason} for track {track} (HTTP {code})"
+            break
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            detail = _download_error_detail(error, managed=managed)
+            failure = f"{manifest_name} download failed for track {track}: {detail}"
+            break
+        else:
+            return body.decode("utf-8", errors="replace")
     raise UpdateProbeError(failure)
 
 
@@ -264,7 +289,7 @@ def resolve_channel_wheel(
     machine: str | None = None,
 ) -> ChannelWheel:
     pattern = platform_pattern(system, machine)
-    manifest = fetch_manifest(track, environ=environ, opener=opener)
+    manifest = fetch_manifest(track, environ=environ, opener=opener, names=manifest_names(pattern))
     matches = select_wheel(manifest, pattern)
     if len(matches) != 1:
         raise UpdateProbeError(

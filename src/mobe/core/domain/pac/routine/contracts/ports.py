@@ -38,6 +38,7 @@ class ReserveRoutineRemovalCommand:
     name: str
     reservation_id: str
     enforce_last: bool = False
+    expected_registration_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

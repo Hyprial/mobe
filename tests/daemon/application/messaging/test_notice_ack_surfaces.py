@@ -52,10 +52,10 @@ def test_ipc_notice_ack_is_recipient_scoped_and_idempotent(
     facade.receive_system_notice(notice("other", recipient))
     monkeypatch.setattr(app, "_authenticated_message_caller", lambda *a, **kw: SimpleNamespace(subject=subject, via=via))
     params = {"actor": subject, "messageId": "target"}
-    result = app._ipc_message_ack("message.ack", params)
+    result = app.acknowledge_message("message.ack", params)
     assert result["acknowledged"] is allowed
     assert len(facade.system_notices(recipient)) == (1 if allowed else 2)
-    again = app._ipc_message_ack("message.ack", params)
+    again = app.acknowledge_message("message.ack", params)
     assert again["acknowledged"] is allowed
     if allowed:
         assert again["code"] == "MESSAGE_ALREADY_SETTLED"
@@ -92,6 +92,24 @@ def test_authenticated_ipc_allows_only_operator_to_ack_node_notice(
         if attempt:
             assert result["code"] == "MESSAGE_ALREADY_SETTLED"
     assert app._inbox.system_notices(NODE) == ()
+
+
+def test_message_ack_projected_content_refusal_preserves_notice(isolated_app, authority, monkeypatch):
+    app = isolated_app
+    facade, *_ = authority
+    facade.receive_system_notice(notice("pending-notice", NODE))
+    generation = facade.generation
+    params = {"from": f"user:{OWNER}"}
+    with monkeypatch.context() as patches:
+        patches.setattr(app, "_inbox", facade)
+        with pytest.raises(DaemonRequestError) as refused:
+            app.handle("message.ack", {**params, "messageId": chr(0xD800)}, _trusted_message_origin="ipc")
+        assert refused.value.code == "INBOX_CONTENT_INVALID"
+        assert facade.generation == generation
+        assert [item.message_id for item in facade.system_notices(NODE)] == ["pending-notice"]
+        result = app.handle("message.ack", {**params, "messageId": "pending-notice"}, _trusted_message_origin="ipc")
+        assert result["acknowledged"] is True
+        assert facade.system_notices(NODE) == ()
 
 
 def test_quarantined_notice_count_remains_visible_after_ackable_pending_is_zero(

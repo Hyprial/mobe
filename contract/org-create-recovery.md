@@ -108,8 +108,22 @@ name was recorded. The following example shows an inspection before repair.
 Candidates are unique directory spaces whose ACL binding is missing, unknown,
 or owner-mismatched, or whose bound ACL grant document or directory lifecycle
 entry is missing. `repairable` is true only when the directory owner is the
-current daemon owner and any durable intent belongs to this daemon node. With
-`apply: true`, each repairable candidate is resumed
-through `org.create`; `repaired` contains those standard create results.
-Non-repairable candidates are never modified. The command does not delete
+current daemon owner and any durable intent belongs to this daemon node.
+
+- `refused-acl-space` means the directory's bound ACL was refused at startup.
+  Global repair reports it with `repairable: false`. Named repair returns
+  `unavailable` with the refused ACL's `spaceId`.
+- `acl-recovery-unavailable` means a directory has no usable ACL binding, a
+  refused space could contain the ACL, and there is no durable intent that
+  identifies a unique readable ACL. Both named and global repair report
+  `repairable: false`.
+
+With `apply: true`, each repairable candidate is resumed through `org.create`.
+`repaired` contains those standard create results. Non-repairable candidates
+are skipped without creating a repair intent. The command does not delete
 spaces.
+
+Login completion reports `ORG_STORAGE_UNAVAILABLE` if startup refused the
+known default directory or its bound ACL, or if refused storage leaves the
+account's default undecided. The message directs the user to repair the
+storage and restart the daemon.

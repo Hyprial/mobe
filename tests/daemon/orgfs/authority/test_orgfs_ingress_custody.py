@@ -160,3 +160,26 @@ def test_full_directory_mailbox_retains_rebuild_catchup(tmp_path, monkeypatch):
     finally:
         release.set()
         runtime.close()
+
+
+def test_directory_ignores_invalid_device_names(tmp_path):
+    runtime = OrgFsRuntime(tmp_path, node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    prefix = f"{KeySpace().prefix}/liveliness/actor/"
+    samples = [TransportSample(prefix + segment, b"") for segment in ("~!", "~_w", "~", "~YQ") * 5]
+    runtime._execute_directory_effect = lambda batch: None
+    try:
+        runtime._start_directory_ingress()
+        before = runtime._directory_cell.snapshot()
+        for sample in samples:
+            runtime._admit_directory_sample("liveliness", sample)
+            wait_for(lambda: idle(runtime._directory_cell))
+        runtime._admit_directory_sample("liveliness", TransportSample(prefix + "node-b", b""))
+        wait_for(lambda: runtime.directory_ingress_pending == 0)
+        after = runtime._directory_cell.snapshot()
+        assert (after.generation, after.state) == (before.generation, before.state)
+        assert runtime._lively_peers == {"node-b"}
+        runtime._session = SimpleNamespace(get_liveliness=lambda key, timeout: [*samples, TransportSample(prefix + "node-b", b"")])
+        assert runtime._transport_holder_candidates() == ("node-b",)
+        runtime._session = None
+    finally:
+        runtime.close()

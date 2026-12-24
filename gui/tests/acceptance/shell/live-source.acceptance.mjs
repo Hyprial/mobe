@@ -171,7 +171,7 @@ test('actual CLI live source case L-daemon: gui dev over the real daemon serves 
         await terminateGuiAndCheck(gui, { daemon });
         process.stdout.write(
           `PASS actual-cli live-source L-daemon layer=${browser.layer} apiDocs=${browser.apiDocs} ` +
-          `docsStatus=${browser.docsStatus} attach=${browser.attachCalls}\n`,
+          `docsStatus=${browser.docsStatus} docsHandshakes=${browser.docsHandshakes}\n`,
         );
       } finally {
         if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);

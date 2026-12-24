@@ -149,7 +149,7 @@ EXPECTED_GO_WIRE_OPS = AUTHORITY_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin",
     "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions",
-    "org-admission-fetch", "dm-roster",
+    "dm-roster",
 })
 GO_LIFECYCLE_OPS = AUTHORITY_OPS | frozenset({
     "membership-init", "invite-create", "invite-redeem",
@@ -644,8 +644,6 @@ def _scan_go_file(path: Path, root: Path) -> list[Violation]:
             violations.append(Violation(rel, start_line, "go-alternate-lifecycle-func", func_name, "alternate lifecycle handler function in Go membership package"))
         if func_name == "IsOp":
             case_literals = set(re.findall(r'"([a-z0-9-]+)"', body))
-            if "admissionFetchOp" in body:
-                case_literals.add("org-admission-fetch")
             if "dmRosterOp" in body:
                 case_literals.add("dm-roster")
             unexpected = sorted(case_literals - EXPECTED_GO_WIRE_OPS)

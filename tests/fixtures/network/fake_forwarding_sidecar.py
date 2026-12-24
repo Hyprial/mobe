@@ -182,6 +182,10 @@ def _fault(op: str, port: int | None = None) -> dict[str, object] | None:
 
 
 def emit(command: dict[str, object] | None = None, **event: object) -> None:
+    if event.get('event') == 'hello' and os.getenv('FAKE_INVALID_ORG_RESULT'):
+        caps = event['capabilities']
+        assert isinstance(caps, list)
+        caps.append('org-read-local-v1')
     if event.get("event") == "hello" and os.getenv("FAKE_MOBILE_LOCAL") == "0":
         capabilities = event["capabilities"]
         assert isinstance(capabilities, list)
@@ -322,6 +326,10 @@ for raw in sys.stdin:
             resolve_slot_spec(str(spec)) for spec in command.get("slots") or []
         ]
         emit(**{"event": "state", "state": "Starting"})
+        if os.environ.get("FAKE_FORWARD_STARTUP_CALLBACKS") == "1":
+            scope = {"tailnetId": "root", "spaceId": "child"}
+            emit(event="org-admission-read", requestId="1", data={**scope, "requester": "alice"})
+            emit(event="dm-roster-read", requestId="dm-2", data={**scope, "requesterDeviceId": "peer", "query": {}})
         emit(command, **state_event("Running"))
         code = int(os.environ.get("FAKE_FORWARD_EXIT_AFTER_READY", "0"))
         if code:
@@ -344,6 +352,8 @@ for raw in sys.stdin:
                 "members": _roster[0]["members"],
             }]
         emit(command, event='membership-result', op=op, data={'tailnets': tailnets})
+    elif op in ('org-roster-evidence', 'org-roster-seal', 'org-roster-open') and os.getenv('FAKE_INVALID_ORG_RESULT'):
+        emit(command, event='membership-result', op=op, data={})
     elif op == "status":
         if os.environ.get("FAKE_FORWARD_STATUS_NON_V5_ONCE"):
             if not _non_v5_status_emitted:

@@ -42,7 +42,7 @@ import threading
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
 from tests.daemon.orgfs.mesh.replication.state_support import StatePeers, open_state_peers
 from tests.daemon.orgfs.runtime_state.support import Peer, eventually, text, tree
@@ -70,6 +70,7 @@ class _HolderLostAfterTheCatalog:
         self.owner.fs.invite(space.space_id, "user:reader", "rw")
         for index in range(3):
             self.owner.fs.write_text(space.space_id, f"file-{index}.txt", f"body-{index}")
+        self.owner.sync(space.space_id)
         self.space = space
         self.answers: list[bool] = []
         self.errors: list[tuple[str, object]] = []
@@ -164,7 +165,7 @@ def test_a_holder_that_returns_between_two_presence_looks_stays_retryable(
         sleeps.append(seconds)
         _assert_not_joined(pair.reader, pair.space.space_id)
 
-    service = OrgNetworkService(
+    service = make_org_network_service(
         fs=pair.reader.fs, home=tmp_path / "reader-home", node_id="node-reader",
         owner="reader", invalid_devices=InvalidDeviceQuarantine(),
         sleep=holder_is_back, join_timeout_seconds=JOIN_TIMEOUT_SECONDS,

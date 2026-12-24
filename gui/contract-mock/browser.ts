@@ -11,13 +11,10 @@
  * - It is a double of the host, so it must not drift from it: the conformance
  *   test drives the real host in front of the Node form and compares status,
  *   envelope and catalog-digest header with this function row by row.
- * - A `Response` cannot carry cookies the page could use, so the session is
- *   the (view, generation) pair the client already sends as headers; the host's
- *   cookie checks have no counterpart here. Time and randomness are injectable
- *   so tests are deterministic.
- * - A launch grant is accepted when it is the only key of a non-empty string
- *   and was not used before by this function; there is no upstream bearer, so
- *   no credential exists to leak into the page.
+ * - The browser mock implements the same v2 view, generation and CSRF headers
+ *   as the loopback host. Time and randomness can be injected in tests.
+ * - One configured launch grant is accepted through the same negotiation,
+ *   expiry and single-use rules as the loopback host.
  * - Host refusals use the host's envelope, codes and messages and carry the
  *   method name on method routes, as the host does.
  *
@@ -31,12 +28,12 @@
  * - Backpressure is bounded by `MAX_PENDING_STREAM_FRAMES` (`highWaterMark`) and
  *   `writeTimeoutMs`: heartbeats never enqueue while `desiredSize <= 0`, and
  *   stalled readers that do not pull are closed cleanly after `writeTimeoutMs`.
- *   Streams also clean up on `AbortSignal` abort, `reader.cancel()`, refresh,
+ *   Streams also clean up on `AbortSignal` abort, `reader.cancel()`, eviction
  *   or logout.
  *
  * Decision update (#1649, 2026-12-21)
  * - Sessions do not expire by time, as in the host: a view ends on logout or
- *   with this function. `expiresAt` is the contract's fixed "never" value.
+ *   with this function. Sessions are limited by the same per-view LRU as the host.
  */
 
 import type { ContractMock, MockResponse, MockStreamPlan } from './respond.ts';
@@ -60,6 +57,8 @@ export interface ContractMockPrincipal {
 
 export interface ContractMockFetchOptions {
   origin?: string;
+  launchGrant?: string;
+  launchTtlMs?: number;
   now?: () => number;
   principal?: ContractMockPrincipal;
   random?: () => string;
@@ -73,6 +72,7 @@ interface Refusal {
   code: string;
   message: string;
   method?: string;
+  data?: { min: number; max: number };
 }
 
 interface BrowserSessionState {
@@ -80,19 +80,22 @@ interface BrowserSessionState {
   generation: string;
   csrf: string;
   checkedInvites: Map<string, number>;
-  activeStreams: Set<() => void>;
+  activeStream?: { close(): void; released: Promise<void>; waiting: boolean };
 }
 
 const DEFAULT_PRINCIPAL: ContractMockPrincipal = { owner: 'owner', node: 'node', actor: 'user:owner' };
-const NEVER_EXPIRES_AT = Number.MAX_SAFE_INTEGER;
+const SESSION_CONTRACT = { version: 2, min: 2, max: 2 };
+const SESSION_REQUIRED = 'a live GUI session is required';
+const MAX_SESSIONS_PER_VIEW = 8;
+const BINDING_PREFIX = '0.';
 const MAX_SESSION_BYTES = 8_192;
 const MAX_REQUEST_BYTES = 131_072;
 const METHOD_NAME = /^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$/;
 const REQUEST_PREFIX = '/daemon/request';
 
 function randomToken(): string {
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(24));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -100,7 +103,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function sameText(left: string | null, right: string | null): boolean {
-  return left !== null && right !== null && left === right;
+  if (left === null || right === null) return false;
+  let difference = left.length ^ right.length;
+  for (let i = 0; i < left.length; i += 1) {
+    difference |= left.charCodeAt(i) ^ (right.charCodeAt(i) || 0);
+  }
+  return difference === 0;
 }
 
 function respond(status: number, payload: unknown, extra: Record<string, string> = {}): Response {
@@ -126,6 +134,7 @@ function refusal(id: string, error: Refusal): Response {
       message: error.message,
       dispatch: 'not-dispatched',
       ...(error.method === undefined ? {} : { method: error.method }),
+      ...(error.data === undefined ? {} : { data: error.data }),
     },
     { 'x-mobe-request-id': id },
   );
@@ -200,7 +209,11 @@ export function createContractMockFetch(
   const table = mock.table;
   const names = Object.keys(table.methods);
   const sessions = new Map<string, BrowserSessionState>();
-  const grants = new Set<string>();
+  let view: string | null = null;
+  const grant = options.launchGrant ?? 'contract-mock-launch';
+  const grantExpires = now() + (options.launchTtlMs ?? 60_000);
+  let grantUsed = false;
+  let streamCount = 0;
 
   const methodList = () =>
     names.map((name) => ({
@@ -221,7 +234,7 @@ export function createContractMockFetch(
     view: state.view,
     generation: state.generation,
     csrf: state.csrf,
-    expiresAt: NEVER_EXPIRES_AT,
+    sessionContract: SESSION_CONTRACT,
     principal: principalView,
     catalog: {
       digest: table.digest,
@@ -235,17 +248,26 @@ export function createContractMockFetch(
     requestId: id,
   });
 
-  const live = (view: string | null): BrowserSessionState | null =>
-    view === null ? null : sessions.get(view) ?? null;
+  const requireView = (headers: Headers) => {
+    if (view === null || !sameText(view, headers.get('x-mobe-view'))) {
+      throw refuse(401, 'SESSION_REQUIRED', SESSION_REQUIRED);
+    }
+    return view;
+  };
 
-  const authenticate = (headers: Headers): BrowserSessionState => {
-    const state = live(headers.get('x-mobe-view'));
-    if (state === null) {
-      throw refuse(401, 'SESSION_REQUIRED', 'a live business session and view proof are required');
+  const liveSession = (generation: string | null, touch: boolean) => {
+    const state = generation === null ? undefined : sessions.get(generation);
+    if (state && touch) {
+      sessions.delete(state.generation);
+      sessions.set(state.generation, state);
     }
-    if (!sameText(state.generation, headers.get('x-mobe-generation'))) {
-      throw refuse(403, 'GENERATION_REJECTED', 'the request generation is no longer current');
-    }
+    return state;
+  };
+
+  const authenticate = (headers: Headers, touch = true): BrowserSessionState => {
+    requireView(headers);
+    const state = liveSession(headers.get('x-mobe-generation'), touch);
+    if (!state) throw refuse(401, 'SESSION_REQUIRED', SESSION_REQUIRED);
     return state;
   };
 
@@ -256,19 +278,19 @@ export function createContractMockFetch(
     }
   };
 
-  const mint = (id: string, view: string): Response => {
-    const previous = sessions.get(view);
-    if (previous !== undefined) {
-      for (const close of [...previous.activeStreams]) close();
+  const mint = (id: string, credential: string): Response => {
+    if (sessions.size === MAX_SESSIONS_PER_VIEW) {
+      const oldest = sessions.values().next().value!;
+      sessions.delete(oldest.generation);
+      oldest.activeStream?.close();
     }
     const state: BrowserSessionState = {
-      view,
-      generation: token(),
+      view: credential,
+      generation: BINDING_PREFIX + token(),
       csrf: token(),
       checkedInvites: new Map(),
-      activeStreams: new Set(),
     };
-    sessions.set(view, state);
+    sessions.set(state.generation, state);
     return ok(id, sessionBody(id, state));
   };
 
@@ -282,23 +304,28 @@ export function createContractMockFetch(
     if (command !== 'POST') throw refuse(405, 'HTTP_METHOD_NOT_ALLOWED', 'session establishment requires POST');
     const body = await readObject(input, init, headers, MAX_SESSION_BYTES);
     const keys = Object.keys(body);
-    if (Object.hasOwn(body, 'grant')) {
-      const grant = body.grant;
-      if (keys.length !== 1 || typeof grant !== 'string' || grant.length === 0) {
-        throw refuse(400, 'INVALID_REQUEST', 'an initial session body is exactly {"grant":"<one-time grant>"}');
-      }
-      if (grants.has(grant)) {
-        throw refuse(409, 'LAUNCH_GRANT_USED', 'the one-time launch grant was already consumed');
-      }
-      grants.add(grant);
-      return mint(id, token());
+    const initial = Object.hasOwn(body, 'grant');
+    const supplied = body.grant;
+    if (initial && (keys.length !== 1 || typeof supplied !== 'string' || supplied.length === 0)) {
+      throw refuse(400, 'INVALID_REQUEST', 'an initial session body is exactly {"grant":"<one-time grant>"}');
     }
-    if (keys.length !== 0) throw refuse(400, 'INVALID_REQUEST', 'a refresh body must be an empty JSON object');
-    const view = headers.get('x-mobe-view');
-    if (view === null || live(view) === null) {
-      throw refuse(401, 'SESSION_REQUIRED', 'refresh requires the control cookie and view proof');
+    if (!initial && keys.length !== 0) throw refuse(400, 'INVALID_REQUEST', 'a refresh body must be an empty JSON object');
+    if (headers.get('x-mobe-session-contract') !== String(SESSION_CONTRACT.version)) {
+      throw new Refused({
+        status: 409, code: 'SESSION_CONTRACT_UNSUPPORTED',
+        message: 'The page and service are from different versions. Please update both to the same commit.',
+        data: { min: SESSION_CONTRACT.min, max: SESSION_CONTRACT.max },
+      });
     }
-    return mint(id, view);
+    if (!initial) return mint(id, requireView(headers));
+    if (!sameText(grant, typeof supplied === 'string' ? supplied : null) || grantUsed || now() >= grantExpires) {
+      throw refuse(403, 'LAUNCH_GRANT_INVALID', 'The launch link is invalid or has expired. Please reopen it.');
+    }
+    const credential = token();
+    const response = mint(id, credential);
+    view = credential;
+    grantUsed = true;
+    return response;
   };
 
   const methodEnvelopeResponse = (reply: MockResponse): Response => {
@@ -316,6 +343,8 @@ export function createContractMockFetch(
   ): Response => {
     if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
     const encoder = new TextEncoder();
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
     let closed = false;
     let endWhenDrained = false;
     let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -350,7 +379,9 @@ export function createContractMockFetch(
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
-      state.activeStreams.delete(closeStream);
+      delete state.activeStream;
+      streamCount -= 1;
+      release();
       signal?.removeEventListener('abort', closeStream);
     };
 
@@ -365,7 +396,7 @@ export function createContractMockFetch(
     };
 
     const enqueueText = (text: string, kind: 'frame' | 'heartbeat'): boolean => {
-      if (closed || streamController === null) return false;
+      if (closed || streamController === null || liveSession(state.generation, false) !== state) return false;
       const desired = streamController.desiredSize ?? 0;
       if (desired <= 0) {
         armStallTimer();
@@ -399,7 +430,7 @@ export function createContractMockFetch(
         return;
       }
       heartbeatTimer = setInterval(() => {
-        if (live(state.view) !== state) {
+        if (liveSession(state.generation, false) !== state) {
           closeStream();
           return;
         }
@@ -411,7 +442,8 @@ export function createContractMockFetch(
       {
         start(controller) {
           streamController = controller;
-          state.activeStreams.add(closeStream);
+          state.activeStream = { close: closeStream, released, waiting: false };
+          streamCount += 1;
           if (signal?.aborted) {
             closeStream();
             return;
@@ -489,12 +521,25 @@ export function createContractMockFetch(
       throw refuse(403, 'CSRF_REJECTED', 'the mutation CSRF value is missing or no longer current', method);
     }
     const params = await readObject(input, init, headers, MAX_REQUEST_BYTES, method);
-    authenticate(headers);
+    authenticate(headers, false);
     const accept = headers.get('accept');
     if (entry.stream) {
       if (entry.mutates || accept !== SSE_MEDIA_TYPE || !headers.get('x-mobe-catalog-digest')) {
         throw refuse(400, 'INVALID_ARGUMENT', 'expected a pinned read-only stream', method);
       }
+      const previous = state.activeStream;
+      if (previous && !previous.waiting) {
+        previous.waiting = true;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([previous.released, new Promise<void>(resolve => { timeout = setTimeout(resolve, 500); })]);
+        } finally {
+          clearTimeout(timeout);
+          previous.waiting = false;
+        }
+      }
+      if (state.activeStream || streamCount >= 4) throw refuse(429, 'HTTP_BUSY', 'subscription capacity exhausted', method);
+      authenticate(headers, false);
       const opened = mock.openStream(method, params);
       if (opened.kind === 'error') return methodEnvelopeResponse(opened.response);
       const signal = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
@@ -547,9 +592,10 @@ export function createContractMockFetch(
       if (command !== 'POST') throw refuse(405, 'HTTP_METHOD_NOT_ALLOWED', 'session status requires POST');
       const body = await readObject(input, init, headers, MAX_SESSION_BYTES);
       if (Object.keys(body).length !== 0) throw refuse(400, 'INVALID_REQUEST', 'session status takes no authority fields');
-      const state = live(headers.get('x-mobe-view'));
-      const current = state !== null && sameText(state.generation, headers.get('x-mobe-generation'));
-      return ok(id, { current });
+      requireView(headers);
+      const generation = headers.get('x-mobe-generation');
+      const current = liveSession(generation, true) !== undefined;
+      return ok(id, { current, ...(!current && generation?.startsWith(BINDING_PREFIX) ? { reason: 'evicted' } : {}) });
     }
     if (path === '/daemon/session/logout') {
       if (command !== 'POST') throw refuse(405, 'HTTP_METHOD_NOT_ALLOWED', 'logout requires POST');
@@ -558,8 +604,9 @@ export function createContractMockFetch(
       if (!sameText(state.csrf, headers.get('x-mobe-csrf'))) {
         throw refuse(403, 'CSRF_REJECTED', 'the mutation CSRF value is missing or no longer current');
       }
-      for (const close of [...state.activeStreams]) close();
-      sessions.delete(state.view);
+      view = null;
+      for (const session of sessions.values()) session.activeStream?.close();
+      sessions.clear();
       return ok(id, { revoked: true });
     }
     if (path === '/daemon/readyz') {

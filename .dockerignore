@@ -7,8 +7,13 @@ __pycache__
 .ruff_cache
 dist
 tests/*
+!tests/__init__.py
 !tests/support/
 tests/support/*
+!tests/support/__init__.py
+!tests/support/runtime/
+tests/support/runtime/*
+!tests/support/runtime/_daemon_diagnostics.py
 !tests/support/org_registry_claim/
 tests/support/org_registry_claim/*
 !tests/support/org_registry_claim/__init__.py

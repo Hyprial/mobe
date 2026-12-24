@@ -7,10 +7,10 @@
  * 被拒时显示 owner 段且不提示；头像只经共享加载器按 avatarKey 读取。
  */
 import { renderWithNotifications } from '../../../support/notify-harness';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContactsScreen, createContactUsersPort, type ContactsShell } from '../../../../src/features/account';
-import type { AgentDirectoryRow, AgentsApi } from '../../../../src/features/agents';
+import { agentDirectoryOf, followAgentDirectory, type AgentDirectoryRow, type AgentsApi } from '../../../../src/features/agents';
 import { createAvatarPorts } from '../../../../src/features/avatar';
 import { createOrgLiveSource, OrgDomainProvider, useOrgDomain } from '../../../../src/features/org';
 import type { MethodAccess } from '../../../../src/client';
@@ -123,6 +123,7 @@ interface OpenOptions {
   readonly agents?: AgentsApi | null;
   readonly refuse?: readonly string[];
   readonly agentCreate?: boolean;
+  readonly renderRemoteAgentDetails?: Parameters<typeof ContactsScreen>[0]['renderRemoteAgentDetails'];
 }
 
 interface ShellRecord {
@@ -171,6 +172,7 @@ async function openContacts(port: Port, options: OpenOptions = {}): Promise<HTML
         chatTargets={async (kind) => (await client.targets({ kind })).targets}
         {...(users ? { users } : {})}
         avatarPorts={createAvatarPorts({ client, methodAccess })}
+        renderRemoteAgentDetails={options.renderRemoteAgentDetails}
       />
     </OrgDomainProvider>,
   );
@@ -192,7 +194,26 @@ function lastPanel(): ObjectPanelSubject | null | undefined {
   return shellRecord.panels.at(-1);
 }
 
+function pendingAgentList() {
+  let resolve!: (rows: readonly AgentDirectoryRow[]) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<readonly AgentDirectoryRow[]>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+function watchedAgentDirectory(list: NonNullable<AgentsApi['list']>) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let notifyChange: (() => void) | undefined;
+  const agents = followAgentDirectory({ list } as AgentsApi, notify => {
+    notifyChange = () => notify('changed');
+    return () => { notifyChange = undefined; };
+  });
+  return { agents, notifyChange: () => notifyChange!() };
+}
+
 describe('contacts', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('registers a local user through the generated client and reads the directory back without changing membership', async () => {
     const user = { owner: 'amie@example.invalid', userKey: 'local-amie', displayName: 'Amie', nickname: null, realName: null,
       kind: 'member', createdAtMs: 1, updatedAtMs: 1 };
@@ -293,6 +314,15 @@ describe('contacts', () => {
     expect(port.calls.some((call) => call.method === 'identity.users.add')).toBe(false);
   });
 
+  it('shows 正在删除 for an Agent being deleted, ahead of its online run label', async () => {
+    const deleting: AgentDirectoryRow = { ...agentRow(WRITER, 'Writer', 'online'), deleting: true };
+    const page = await openContacts(backend(), { agents: { list: async () => [deleting] } as AgentsApi });
+    const agents = group(page, 'agents');
+    expect(await within(agents).findByRole('button', { name: /^Writer\s*Agent · 正在删除$/ })).toBeTruthy();
+    expect(within(agents).getByText('Agent · 正在删除')).toBeTruthy();
+    expect(within(agents).queryByText('Agent · 运行中')).toBeNull();
+  });
+
   it('lists Agents and the viewed organisation’s members, names members by owner and offers no message to oneself', async () => {
     const page = await openContacts(backend());
     const agents = group(page, 'agents');
@@ -316,13 +346,16 @@ describe('contacts', () => {
   });
 
   it('shows remote ownership without opening local Agent controls', async () => {
-    const page = await openContacts(backend());
+    const page = await openContacts(backend(), {
+      renderRemoteAgentDetails: (agent) => <output>{agent.id}</output>,
+    });
     const agent = await within(group(page, 'agents')).findByRole('button', { name: /^Research/ });
     fireEvent.click(agent);
     expect(shellRecord.panels).toEqual([]);
     const card = screen.getByRole('dialog', { name: 'Research' });
     expect(card).toHaveTextContent('所属账号');
     expect(card).toHaveTextContent('设备');
+    expect(within(card).getByText(RESEARCH)).toBeTruthy();
     expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: '关闭对话框' }));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -377,6 +410,31 @@ describe('contacts', () => {
     expect(members.queryByRole('button', { name: '给 Bob Chen 发消息' })).toBeNull();
     expect(shellRecord.routes).toEqual([]);
     expect(port.calls.some(call => ['message.send', 'org.join', 'org.request'].includes(call.method))).toBe(false);
+  });
+
+  it('recovers verified contacts after a roster version mismatch without reading the whole directory again', async () => {
+    let outcome: 'unverified' | 'pending' | 'verified' = 'unverified';
+    const port = backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+        ...(outcome === 'verified' ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
+      ...(outcome === 'pending' ? { identityError: 'ROSTER_ROLLBACK' } : {}),
+    }) });
+    const members = within(group(await openContacts(port), 'members'));
+    await members.findByRole('button', { name: '重新读取成员身份' });
+    vi.useFakeTimers();
+    try {
+      outcome = 'pending';
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重读组织列表' })); });
+      expect(members.getByText(/名册版本不一致/)).toBeInTheDocument();
+      const before = port.calls.length;
+      outcome = 'verified';
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(members.getByRole('button', { name: '给 Bob Chen 发消息' })).toBeEnabled();
+      expect(port.calls.slice(before).map(call => call.method)).toEqual(['orgfs.members']);
+      expect(shellRecord.routes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rechecks the current roster without leaving contacts or sending a message', async () => {
@@ -458,23 +516,167 @@ describe('contacts', () => {
     expect(await within(group(page, 'agents')).findByRole('button', { name: /^Writer/ })).toBeTruthy();
   });
 
-  it('keeps the members when the Agent directory fails, and retries only the Agents', async () => {
-    let reads = 0;
-    const agents = {
-      list: async () => {
-        reads += 1;
-        if (reads === 1) throw new Error('agent.list 读取失败');
-        return LOCAL_AGENTS;
-      },
-    } as AgentsApi;
+  it('waits for the first local Agent read before showing organisation Agents', async () => {
+    const firstRead = pendingAgentList();
+    const agents = { list: () => firstRead.promise } as AgentsApi;
     const page = await openContacts(backend(), { agents });
-    const agentGroup = group(page, 'agents');
-    expect(await within(agentGroup).findByText('Agent 读取失败')).toBeTruthy();
-    expect(await within(agentGroup).findByRole('button', { name: /^Research/ })).toBeInTheDocument();
-    expect(within(agentGroup).queryByText('agent.list 读取失败')).toBeNull();
-    expect(await within(group(page, 'members')).findByRole('button', { name: /^Bob Chen/ })).toBeTruthy();
-    fireEvent.click(within(agentGroup).getByRole('button', { name: '重新读取' }));
-    expect(await within(agentGroup).findByRole('button', { name: /^Writer/ })).toBeTruthy();
+    await within(group(page, 'members')).findByRole('button', { name: /^Bob Chen/ });
+    const agentGroup = within(group(page, 'agents'));
+    expect(agentGroup.getByText('正在读取 Agent')).toBeVisible();
+    expect(agentGroup.queryByRole('button', { name: /^Research/ })).toBeNull();
+
+    firstRead.resolve([agentRow(RESEARCH, 'Research', 'online')]);
+    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research\s*Agent · 运行中$/ }));
+    expect(shellRecord.panels).toEqual([{ kind: 'agent', agentId: RESEARCH }]);
+    expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
+  });
+
+  it.each([false, true])('waits for a fresh local read after the last subscriber leaves (first read failed: %s)', async failed => {
+    const nextRead = pendingAgentList();
+    const list = vi.fn(() => nextRead.promise);
+    if (failed) list.mockRejectedValueOnce(new Error('initial read failed'));
+    else list.mockResolvedValueOnce(LOCAL_AGENTS);
+    const agents = { list } as AgentsApi;
+    const firstPage = await openContacts(backend(), { agents });
+    const firstGroup = within(group(firstPage, 'agents'));
+    if (failed) {
+      await firstGroup.findByText('Agent 读取失败');
+      expect(await firstGroup.findByRole('button', { name: /^Research/ })).toBeVisible();
+    } else {
+      await firstGroup.findByRole('button', { name: /^Writer/ });
+    }
+    cleanup();
+
+    const nextPage = await openContacts(backend(), { agents });
+    await within(group(nextPage, 'members')).findByRole('button', { name: /^Bob Chen/ });
+    const agentGroup = within(group(nextPage, 'agents'));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(agentGroup.queryByText('Agent 读取失败')).toBeNull();
+    expect(agentGroup.getByText('正在读取 Agent')).toBeVisible();
+    expect(agentGroup.queryByRole('button', { name: /^Research/ })).toBeNull();
+    nextRead.resolve([agentRow(RESEARCH, 'Research', 'online')]);
+    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research\s*Agent · 运行中$/ }));
+    expect(shellRecord.panels).toEqual([{ kind: 'agent', agentId: RESEARCH }]);
+  });
+
+  it('keeps members and organisation Agents on the first local Agent read failure and during retry', async () => {
+    const retry = pendingAgentList();
+    const list = vi.fn().mockRejectedValueOnce(new Error('agent.list 读取失败'))
+      .mockReturnValueOnce(retry.promise).mockResolvedValue(LOCAL_AGENTS);
+    const page = await openContacts(backend(), { agents: { list } as AgentsApi });
+    const agentGroup = within(group(page, 'agents'));
+    expect(await agentGroup.findByText('Agent 读取失败')).toBeVisible();
+    const research = await agentGroup.findByRole('button', { name: /^Research/ });
+    expect(agentGroup.queryByText('agent.list 读取失败')).toBeNull();
+    expect(await within(group(page, 'members')).findByRole('button', { name: /^Bob Chen/ })).toBeVisible();
+    const retryButton = agentGroup.getByRole('button', { name: '重新读取' });
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    expect(research).toBeVisible();
+    expect(retryButton).toHaveFocus();
+    expect(agentGroup.getByRole('button', { name: '重新读取' })).toBe(retryButton);
+    expect(agentGroup.getByText('正在读取 Agent')).toBeVisible();
+    expect(agentGroup.queryByText('请重新读取本机 Agent。')).toBeNull();
+    fireEvent.click(retryButton);
+    expect(list).toHaveBeenCalledTimes(2);
+
+    retry.reject(new Error('second read failed'));
+    expect(await agentGroup.findByText('Agent 读取失败')).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(retryButton).toHaveFocus();
+    expect(agentGroup.getByText('请重新读取本机 Agent。')).toBeVisible();
+    fireEvent.click(retryButton);
+    expect(await agentGroup.findByRole('button', { name: /^Writer/ })).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(agentGroup.queryByText('Agent 读取失败')).toBeNull();
+    expect(research).toBeVisible();
+  });
+
+  it.each(['reload', 'agents notice'] as const)('keeps organisation Agents during a %s after an empty local read', async cause => {
+    const refresh = pendingAgentList();
+    const list = vi.fn(() => refresh.promise).mockResolvedValueOnce([]);
+    const { agents, notifyChange } = watchedAgentDirectory(list);
+    const agentGroup = within(group(await openContacts(backend(), { agents }), 'agents'));
+    const store = agentDirectoryOf(agents)!;
+    await waitFor(() => expect(store.getSnapshot().status).toBe('ready'));
+    const research = await agentGroup.findByRole('button', { name: /^Research/ });
+    if (cause === 'reload') act(() => store.reload());
+    else notifyChange();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(research).toBeVisible();
+    expect(agentGroup.queryByText('正在读取 Agent')).toBeNull();
+
+    refresh.resolve(LOCAL_AGENTS);
+    expect(await agentGroup.findByRole('button', { name: /^Writer/ })).toBeVisible();
+    expect(research).toBeVisible();
+  });
+
+  it.each([false, true])('continues the selected Agent in its local panel after recovery unless dismissed (dismissed: %s)', async dismissed => {
+    const retry = pendingAgentList();
+    const list = vi.fn(() => retry.promise).mockRejectedValueOnce(new Error('agent.list 读取失败'));
+    const { agents, notifyChange } = watchedAgentDirectory(list);
+    const agentGroup = within(group(await openContacts(backend(), { agents }), 'agents'));
+    await agentGroup.findByText('Agent 读取失败');
+    const research = await agentGroup.findByRole('button', { name: /^Research/ });
+    research.focus();
+    fireEvent.click(research);
+    const dialog = screen.getByRole('dialog', { name: 'Research' });
+    expect(dialog).toHaveTextContent('所属账号');
+    expect(shellRecord.panels).toEqual([]);
+    if (dismissed) {
+      fireEvent.click(within(dialog).getByRole('button', { name: '关闭对话框' }));
+      expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
+      expect(research).toHaveFocus();
+    }
+
+    notifyChange();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(agentGroup.getByText('Agent 读取失败')).toBeVisible();
+    expect(agentGroup.queryByText('正在读取 Agent')).toBeNull();
+    if (!dismissed) expect(dialog).toBeVisible();
+    retry.resolve([agentRow(RESEARCH, 'Research', 'online')]);
+    expect(await agentGroup.findByRole('button', { name: /^Research\s*Agent · 运行中$/ })).toBe(research);
+    expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
+    expect(research).toHaveFocus();
+    expect(shellRecord.panels).toEqual(dismissed ? [] : [{ kind: 'agent', agentId: RESEARCH }]);
+  });
+
+  it('restores focus to the remote Agent after the directory recovers without a local match', async () => {
+    const list = vi.fn().mockRejectedValueOnce(new Error('initial read failed')).mockResolvedValue(LOCAL_AGENTS);
+    const { agents, notifyChange } = watchedAgentDirectory(list);
+    const agentGroup = within(group(await openContacts(backend(), { agents }), 'agents'));
+    const research = await agentGroup.findByRole('button', { name: /^Research/ });
+    research.focus();
+    fireEvent.click(research);
+    const dialog = screen.getByRole('dialog', { name: 'Research' });
+
+    notifyChange();
+    await agentGroup.findByRole('button', { name: /^Writer/ });
+    expect(dialog).toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭对话框' }));
+    expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
+    expect(research).toHaveFocus();
+    expect(shellRecord.panels).toEqual([]);
+  });
+
+  it('does not reopen the identity dialog when an organisation Agent disappears and returns', async () => {
+    let targets = [{ ...agentTarget(RESEARCH, ['group-acme']), displayName: 'Research' }];
+    const port = backend({ targets: () => ({ targets }) });
+    const agentGroup = within(group(await openContacts(port), 'agents'));
+    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research/ }));
+    expect(screen.getByRole('dialog', { name: 'Research' })).toBeVisible();
+
+    targets = [];
+    const refresh = screen.getByRole('button', { name: '重读组织列表' });
+    fireEvent.click(refresh);
+    await waitFor(() => expect(agentGroup.queryByRole('button', { name: /^Research/ })).toBeNull());
+    expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
+
+    targets = [{ ...agentTarget(RESEARCH, ['group-acme']), displayName: 'Research' }];
+    fireEvent.click(refresh);
+    expect(await agentGroup.findByRole('button', { name: /^Research/ })).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
+    expect(shellRecord.panels).toEqual([]);
   });
 
   it('lists a local Agent once when several organisations also list it', async () => {

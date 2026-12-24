@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.reactor import PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.pac.graphs.authority.commands import ClockTickMany

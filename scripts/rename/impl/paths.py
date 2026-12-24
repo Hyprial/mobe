@@ -98,7 +98,6 @@ DIRECTORY_MOVES: tuple[tuple[str, str], ...] = (
     ),
     (".agents/skills/hyprial-e2e", ".agents/skills/mobe-e2e"),
     (".agents/skills/hyprial-workflow", ".agents/skills/mobe-workflow"),
-    ("edge/hyprial-dl", "edge/mobe-dl"),
 )
 
 _NEW_NAME: frozenset[str] = frozenset(

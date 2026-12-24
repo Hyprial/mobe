@@ -68,6 +68,11 @@ _MESSAGES = {
     **AUTH_FAILURE_MESSAGES,
     OrgRegistryUnavailable.code: "organization discovery could not complete after sign-in",
     ipc_errors.ORG_REQUESTS_CLOSED: "the default organization has no published join locator",
+    ipc_errors.ORG_STORAGE_UNAVAILABLE: (
+        "repair the storage and restart the daemon to recover the default organization. "
+        "To find a refused replica, run `mobe log --event orgfs.space`, then "
+        "`mobe org fs purge run <uuid>` if the local copy is no longer needed"
+    ),
     ipc_errors.DEVICE_ENSURE_FAILED: "the device could not be registered during this login",
     ipc_errors.SUBMIT_OUTCOME_UNKNOWN: "the device registration outcome is unknown",
     ipc_errors.IDENTITY_UNBOUND: "the committed identity has no readable device record",

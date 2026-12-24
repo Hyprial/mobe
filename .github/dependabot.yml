@@ -1,0 +1,72 @@
+# Fewer Dependabot pull requests: one per ecosystem, not one per package.
+#
+# - No target-branch: GitHub drops the whole entry for security updates when it
+#   is set. dev is the default branch, so it is the target anyway.
+# - open-pull-requests-limit and schedule work for version updates only. GitHub
+#   opens security updates when an alert appears, at most 10 at a time; grouping
+#   is the only control over them. A limit of 0 means security updates only.
+# - The weekly uv run starts on Sunday 04:00 in China: outside working hours and
+#   after the internal release that starts at 23:50.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "04:00"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 2
+    groups:
+      python-weekly:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: cryptography
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+  - package-ecosystem: npm
+    directories:
+      - /gui
+      - /scripts/ci/desktop_visual
+      - /docs/design/user-journey/**
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+  - package-ecosystem: cargo
+    directories:
+      - /clients/native
+      - /clients/native/src-tauri
+      - /crates
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+  - package-ecosystem: gomod
+    directories:
+      - /sidecar/mobe-tailcat
+      - /edge/derpmap/test/schema
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"

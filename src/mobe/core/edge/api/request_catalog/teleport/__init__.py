@@ -25,18 +25,19 @@ from mobe.core.engine.interface import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
 
+from ...ports import TeleportPort
 from ..agent.entity import refuse_main_agent_target
 
 
 def teleport_run(
-    app: Any,
+    app: TeleportPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
     from mobe.core.domain.cells.interface import refuse_user_agent_target
 
-    agents = getattr(app, "agents", None)
+    agents = app.agents
     refuse_user_agent_target(agents, params["agent"], "teleport")
     refuse_main_agent_target(
         agents, params["agent"], "teleport",

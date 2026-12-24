@@ -18,8 +18,10 @@ def record(org_id=ORG_ID, *, default=False, address=None, uid=UID):
 
 
 def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID):
-    from mobe.core.app.daemon_wiring.onboarding import org_registry
+    from mobe.core.app.daemon_wiring.onboarding import org_registry, org_reregistration
 
+    monkeypatch.setattr(org_reregistration, "owned_organizations", lambda _: {})
+    monkeypatch.setattr(org_reregistration, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "local_organizations", lambda _: local or {})
     monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "default_create_intent", lambda *_: intent)
@@ -42,10 +44,12 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
     def log(level, component, event, **fields):
         logs.append((level, component, event, fields))
 
+    runtime = SimpleNamespace(facade=SimpleNamespace(has_refused_space=lambda *_: False, space_meta=lambda _: {}))
     admission = SimpleNamespace(
         app=SimpleNamespace(
             mobe_home=None, owner=principal.owner, user_issuer=principal.issuer,
             network_isolated=False, _start_forwarding_supervisor=lambda: None,
+            _require_orgfs_runtime=lambda: runtime,
             stop_event=Event(),
             _log=log,
             logs=logs,
@@ -454,11 +458,12 @@ def test_discovery_reports_outage_before_touching_local_state(monkeypatch):
     assert calls == []
 
 
-@pytest.mark.parametrize("outage", [None, "ordinary-join", "login"])
-def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monkeypatch, outage):
+@pytest.mark.parametrize("outage", [None, "missing-row", "ordinary-join", "login"])
+def test_join_commits_before_index_and_preserves_state_on_failure(monkeypatch, outage):
     from contextlib import contextmanager
 
     from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.domain.cells.kinds.org.network.request.operations import join_approved_request
 
     rows = [record(default=True, address="verified-address")] if outage == "login" else []
     lifecycle, registry, calls = harness(monkeypatch, rows=rows)
@@ -495,21 +500,21 @@ def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monke
         assert not actors.in_turn
         assert org_id in committed
         calls.append(("upsert", org_id))
-        if outage == "ordinary-join":
+        if outage == "missing-row":
             raise OrgRegistryUnavailable("organization-not-registered", remote_error="org_not_found")
-        if outage == "login":
+        if outage in {"ordinary-join", "login"}:
             raise OrgRegistryUnavailable("server-error")
 
     registry.upsert_self = upsert
     monkeypatch.setattr(ipc, "_org_from_link", lambda _: "group-renamed")
     monkeypatch.setattr(ipc, "_org_actors", lambda _: actors)
     if outage == "login":
-        lifecycle.admission.request = lambda *_args, **_kwargs: ipc.ipc_org_join(app, {"link": "ordinary-test-invite"})
+        lifecycle.admission.request = lambda *_args, **_kwargs: join_approved_request(app, "approved-test-invite")
         with pytest.raises(DaemonRequestError) as raised:
             lifecycle.discover()
         assert raised.value.code == "ORG_REGISTRY_UNAVAILABLE"
-    elif outage:
-        with pytest.raises(DaemonRequestError, match="organization-not-registered") as raised:
+    elif outage == "ordinary-join":
+        with pytest.raises(DaemonRequestError, match="server-error") as raised:
             ipc.ipc_org_join(app, {"link": "ordinary-test-invite"})
         assert raised.value.code == "DAEMON_ERROR"
         assert raised.value.data is None
@@ -599,6 +604,51 @@ def test_verified_default_resumes_matching_uuid_intent_with_original_name(monkey
     )
     lifecycle.discover()
     assert ("create", "最初的个人组织", {"verified_default_org_id": ORG_ID}) in calls
+
+
+@pytest.mark.parametrize("replaced", [True, False])
+def test_renewing_a_closed_mailbox_publishes_only_a_replacement(monkeypatch, replaced):
+    from threading import Lock
+    from types import SimpleNamespace
+
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox
+    from mobe.core.domain.cells.kinds.org.network.request import operations
+
+    published, calls = [], []
+    admission = object.__new__(org_mailbox.OrgRequestAdmission)
+    admission.app = SimpleNamespace(network_isolated=False)
+    admission._registry_policy_lock = Lock()
+    admission.registry_lifecycle = SimpleNamespace(
+        enabled=True, policy_committed=lambda org, accept, space_id, **_: published.append((org, accept, space_id)))
+
+    def commit(app, params, *, replacing):
+        calls.append((params, replacing))
+        return params if replaced else None
+
+    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", commit)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
+    admission.renew("group-team", "mbx-closed")
+    assert calls == [({"org": "group-team", "accept": True}, "mbx-closed")]
+    assert published == ([("group-team", True, ORG_ID)] if replaced else [])
+
+
+@pytest.mark.parametrize(("registered", "writes"), [(None, 1), ("stale-address", 1), ("current-address", 0)])
+def test_publishing_the_address_writes_only_a_difference(monkeypatch, registered, writes):
+    from threading import Lock
+
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
+    from mobe.core.domain.cells.kinds.org.network.request import operations
+
+    lifecycle, _, calls = harness(monkeypatch, rows=[record(address=registered)])
+    admission = org_mailbox.OrgRequestAdmission(lifecycle.app, lambda *_: object(), None)
+    admission.address = lambda _: {"address": "current-address"}
+    admission.org_registry_claim = lifecycle.admission.org_registry_claim
+    admission._registry_policy_lock = Lock()
+    admission.registry_lifecycle = org_registry.OrgRegistryLifecycle(admission)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
+    monkeypatch.setattr(org_registry, "registry_directory_id", lambda *_: ORG_ID)
+    admission.publish_address("group-team")
+    assert calls == [("locator", ORG_ID, "current-address")] * writes
 
 
 def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monkeypatch):

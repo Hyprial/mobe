@@ -112,13 +112,16 @@ def _directory_host(replicas: dict[str, object]) -> SimpleNamespace:
         author="user:me",
         node_id="node-me",
         facade=SimpleNamespace(
-            spaces=lambda: (space,), members=lambda _space_id: (member,)
+            spaces=lambda: (space,),
+            members=lambda _space_id: (member,),
+            _local_member_modes=lambda _author: ((space, member.mode),),
         ),
         _resource_lock=threading.RLock(),
         _pending_announces_lock=threading.RLock(),
         _deferred_supplier_online=set(),
         _holders={"space-1": {"node-peer"}},
         _replicas=replicas,
+        _meshes=dict(replicas),
         _supplier_online=lambda _peer: True,
         _supplier_sync_effects=lambda _peer: [],
     )

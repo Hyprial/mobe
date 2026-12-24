@@ -40,13 +40,22 @@ import inspect
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space
-from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef, require_space_owner
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending, ProtectionPolicy
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import (
+    AdmissionState,
+    encode_snapshot,
+    load_snapshot,
+    member_snapshot,
+    write_refusal,
+)
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import QueryRefused
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 
 EMPTY_VECTOR = b"\x00"
 
@@ -65,6 +74,7 @@ class _StateRemove:
     space_id: str
     node: NodeRef
     permanent: bool
+    expect_version: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +153,12 @@ class StateDispatch:
                 str(values["peer"]),
             )
         if name == "remove":
-            return _StateRemove(values["space_id"], values["node"], bool(values["permanent"]))
+            return _StateRemove(
+                values["space_id"],
+                values["node"],
+                bool(values["permanent"]),
+                values["expect_version"],
+            )
         if name == "invite_if_member_row":
             expected = values["expected"]
             user, mode, added_at = values["user"], values["mode"], values["added_at"]
@@ -180,7 +195,11 @@ class StateDispatch:
             )
         if isinstance(operation, _StateRemove):
             return type(self).remove.__wrapped__(
-                self, operation.space_id, operation.node, permanent=operation.permanent
+                self,
+                operation.space_id,
+                operation.node,
+                permanent=operation.permanent,
+                expect_version=operation.expect_version,
             )
         if isinstance(operation, _RepairFrontiers):
             return type(self).repair_frontiers.__wrapped__(self, operation.space_id, operation.doc_ids)
@@ -267,6 +286,114 @@ class AdmissionViewOf:
         return value
 
 
+class StateAdmission:
+    """Read, validate and install the space admission snapshot."""
+
+    @_facade_locked
+    def read_admission_snapshot(self, space_id: str) -> SpaceAdmissionSnapshot | None:
+        return self._registry(space_id).admission_snapshot
+
+    @_facade_locked
+    def _admission_description(self, space_id: str, requester: str) -> bytes:
+        space = self._space(space_id)
+        require_space_owner(self.author, space.info)
+        members = self.read_space_members(space_id)
+        if not any(row.principal == requester and row.removed_at is None for row in members.rows):
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        snapshot = self._registry(space_id).admission_snapshot
+        if snapshot is None or snapshot.member_revision != members.revision:
+            raise OrgFsError("unavailable", {"reason": "admission-description-unavailable"})
+        return encode_snapshot(snapshot)
+
+    @state_command
+    def install_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
+    ) -> SpaceAdmissionSnapshot:
+        space = self._space(space_id)
+        require_space_owner(self.author, space.info)
+        return self._replace_admission_snapshot(space_id, snapshot, expected_version, replica=False)
+
+    @state_command
+    def _install_replica_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
+    ) -> SpaceAdmissionSnapshot:
+        return self._replace_admission_snapshot(space_id, snapshot, expected_version, replica=True)
+
+    def _replace_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, expected_version: int | None, *, replica: bool,
+    ) -> SpaceAdmissionSnapshot:
+        space = self._space(space_id)
+        registry = self._registry(space_id)
+        members = self.read_space_members(space_id)
+        current = registry.admission_snapshot
+        if snapshot.space_id != space_id:
+            raise OrgFsError("invalid-argument", {"reason": "admission-space-mismatch"})
+        if snapshot.owner != space.info.owner or (current is not None and current.owner != snapshot.owner):
+            raise OrgFsError("not-owner", {"spaceId": space_id})
+        version = current.version if current is not None else None
+        if version != expected_version or snapshot.member_revision != members.revision:
+            raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
+        if snapshot.version <= (version or 0):
+            raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
+        active = {row.principal: row.mode for row in members.rows if row.removed_at is None}
+        if replica and self.author not in active:
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        if any(principal not in active or (mode == "rw" and active[principal] != "rw")
+               for principal, mode in snapshot.members):
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        self._validate_admission_bindings(space, snapshot)
+        store = registry.store
+        if not isinstance(store, AdmissionState):
+            raise OrgFsError("unavailable", {"reason": "admission-store-unavailable"})
+        try:
+            store.replace_admission(encode_snapshot(snapshot))
+        except OSError as error:
+            try:
+                registry.admission_snapshot = load_snapshot(store, space_id)
+            except (OSError, TypeError, ValueError):
+                registry.broken = True
+            raise OrgFsError("unavailable", {"reason": "admission-commit-unknown"}) from error
+        registry.admission_snapshot = snapshot
+        self._notify_meta_watchers(space)
+        return snapshot
+
+    def _validate_admission_bindings(self, space: _Space, snapshot: SpaceAdmissionSnapshot) -> None:
+        if not snapshot.documents and not snapshot.sections:
+            return
+        legacy = ProtectionPolicy.from_view(AdmissionViewOf(self, space))
+        for binding in snapshot.sections:
+            path = binding.root_path
+            if not legacy.valid_section(binding):
+                raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+            try:
+                root = self._one(space, path)
+            except OrgFsError as error:
+                if error.code != "unknown-doc":
+                    raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"}) from error
+            else:
+                if root.node_id != binding.root_node_id or root.kind != "dir":
+                    raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+        for binding in snapshot.documents:
+            path = binding.path
+            node = space.nodes.get(binding.node_id)
+            rule = legacy.rule_for_path(path)
+            doc_rule = legacy.rule_for_doc(binding.doc_id)
+            if (
+                node is None or node.deleted or node.kind != "doc" or node.doc_id != binding.doc_id
+                or self._path(space, binding.node_id) != path
+                or rule is None or not rule.valid or doc_rule is None or not doc_rule.valid
+                or legacy.identity_error(binding.node_id, path, {"kind": "doc", "doc_id": binding.doc_id}) is not None
+                or any(not legacy.allows(rule, author) or not legacy.allows(doc_rule, author) for author in binding.authors)
+            ):
+                raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+
+    def _admission_write_refusal(self, space: _Space, author: str) -> str | None:
+        installed = self._registry(space.info.space_id).admission_snapshot
+        if installed is None:
+            return None
+        return write_refusal(installed, member_snapshot(space.info.space_id, space.info.owner, space.meta), author)
+
+
 class SpaceSyncHost:
     """The ``SyncHost`` of one space of a ``LocalOrgFs`` (design §4.7)."""
 
@@ -321,6 +448,65 @@ class SpaceSyncHost:
         if space is None:
             return False
         return author in space.removed_members and author not in space.members
+
+    def _blob_projection(self) -> tuple[_Space, DocRegistry] | None:
+        """Find the loaded space and usable registry under the facade lock."""
+
+        facade, space_id = self._facade, self.space_id
+        space = facade._spaces.get(space_id)
+        registry = facade._registries.get(space_id)
+        if (
+            space is None or registry is None or registry.broken or registry.suspect
+            or space_id in facade._joining
+            or space_id in facade._beginning_joins
+            or space_id in facade._detached_spaces
+            or space_id in facade._refused_spaces
+        ):
+            return None
+        return space, registry
+
+    def blob_node_snapshot(self, digest: str, *, allow_cached_hit: bool = False) -> tuple[bool, object]:
+        """Read node membership without waiting. Only an indexed hit may skip the space lock."""
+
+        facade, space_id = self._facade, self.space_id
+        if not facade._lock.acquire(blocking=False):
+            raise QueryRefused("busy", "the space's nodes are busy")
+        try:
+            lock = facade._space_locks.get(space_id)
+            if allow_cached_hit and lock is not None:
+                projection = self._blob_projection()
+                if projection is not None:
+                    space, registry = projection
+                    index = registry.doc_index
+                    if (
+                        index is not None and index.nodes is space.nodes and index.committed_root
+                        and index.has_blob(digest) and index is registry.doc_index
+                        and not registry.broken and not registry.suspect
+                    ):
+                        return True, registry.vectors
+        finally:
+            facade._lock.release()
+        if lock is None:
+            raise QueryRefused("unavailable", "the space's nodes are unavailable")
+        if not lock.acquire(blocking=False):
+            raise QueryRefused("busy", "the space's nodes are busy")
+        try:
+            if not facade._lock.acquire(blocking=False):
+                raise QueryRefused("busy", "the space's nodes are busy")
+            try:
+                projection = (
+                    self._blob_projection() if facade._space_locks.get(space_id) is lock else None
+                )
+            finally:
+                facade._lock.release()
+            if projection is None:
+                raise QueryRefused("unavailable", "the space's nodes are unavailable")
+            space, registry = projection
+            if not facade._has_committed_tree_root(space):
+                raise QueryRefused("unavailable", "the space's nodes are unavailable")
+            return facade._bound_index(space, registry).has_blob(digest), registry.vectors
+        finally:
+            lock.release()
 
     def supplier_allowed(self, node: str) -> bool:
         return bool(self._node_gate(node))

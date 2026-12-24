@@ -53,7 +53,7 @@ PORT_READS = frozenset({"read_text", "read_text_snapshot"})
 HISTORY_READS = frozenset({"read_status", "read_blocks"})
 LEDGER_RULES = frozenset({"R2", "R3"})
 TEXT_WRITES: dict[tuple[str, str], int] = {
-    ("src/mobe/core/app/application/messaging/orgfs_bridge.py", "_OrgFsBridgeMixin._handle_orgfs"): 1,
+    ("src/mobe/core/app/application/messaging/orgfs_bridge.py", "_OrgFsBridgeMixin.dispatch_orgfs"): 1,
     ("src/mobe/core/domain/cells/kinds/org/orgfs_migration.py", "OrgContextOrgFsBridge.publish_accepted"): 2,
 }
 

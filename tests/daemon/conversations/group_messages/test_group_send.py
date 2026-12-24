@@ -8,6 +8,8 @@ itself; delivery to the woken members (slice GC4) is tested in
 
 from __future__ import annotations
 
+from dataclasses import replace
+import json
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -113,6 +115,58 @@ def test_a_group_send_queues_nothing_but_the_woken_members_rows(
     assert booted.daemon.outbox_keys() == []
     assert [entry["message"] for entry in messages(booted, group, "beta")] == [
         "fyi", "please cut the release", "on it",
+    ]
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+def test_local_group_content_is_checked_before_appending(golden_daemon, monkeypatch, method) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    original = group_messages._message
+    with monkeypatch.context() as patch:
+        patch.setattr(group_messages, "_message", lambda *args, **kw: replace(original(*args, **kw), summary=7))
+        error = refused(booted, method, **send_params(group, "hello", "refused-content-key-0001"))
+    assert error.code == "INBOX_CONTENT_INVALID"
+    _nothing_written_but_a_send_works(booted, group)
+
+
+def test_group_delivery_reports_a_refused_member_row(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.groups import delivery
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted, ("alpha", "beta"))
+    alpha, beta = booted.agent_id("alpha"), booted.agent_id("beta")
+    inbox = booted.app._inbox
+    generation = inbox.generation
+    original_row = delivery._row
+    original_log = delivery._log
+    logs = []
+
+    def row(entry, member, sender, recipient):
+        value = original_row(entry, member, sender, recipient)
+        return replace(value, summary=7) if member == alpha else value
+
+    def log(app, level, event, **fields):
+        logs.append((event, fields))
+        original_log(app, level, event, **fields)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(group_messages, "deliver_written", lambda *args, **kwargs: None)
+        answer = send(booted, group, "hello", key="saved", mentions=[alpha, beta])
+    assert answer["ok"] is True
+    assert len(_interaction(booted, group)) == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "_row", row)
+        patch.setattr(delivery, "_log", log)
+        assert delivery.deliver_recent(booted.app) == 1
+    assert pending_ids(booted, "alpha") == []
+    assert len(pending_ids(booted, "beta")) == 1
+    assert inbox.generation == generation
+    assert [fields.get("code") for event, fields in logs if event == "conversation.group_row_failed"] == [
+        "INBOX_CONTENT_INVALID"
     ]
 
 
@@ -324,3 +378,111 @@ def test_members_and_title_are_untouched_by_messages(golden_daemon, monkeypatch)
 
     assert fold_group(_document(booted, group)) == before
     assert history(booted, group)["entries"][-1]["message"] == "hi"
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+@pytest.mark.parametrize("bad_text", ["\ud800", "\udfff", "before \ud800 after"])
+def test_lone_surrogate_in_group_message_text_is_invalid_argument(
+    golden_daemon, monkeypatch, method, bad_text
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    key = f"surrogate-{method.replace('.', '-')}-00000001"
+
+    error = refused(
+        booted,
+        method,
+        conversationId=group,
+        message=bad_text,
+        summary="valid summary",
+        idempotencyKey=key,
+    )
+
+    assert error.code == "INVALID_ARGUMENT"
+    _nothing_written_but_a_send_works(booted, group)
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+def test_lone_surrogate_in_group_message_summary_is_summary_required(
+    golden_daemon, monkeypatch, method
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    key = f"surrogate-sum-{method.replace('.', '-')}-0001"
+
+    error = refused(
+        booted,
+        method,
+        conversationId=group,
+        message="valid text",
+        summary="\ud800",
+        idempotencyKey=key,
+    )
+
+    assert error.code == "SUMMARY_REQUIRED"
+    assert error.data is not None
+    assert error.data["reason"] == "invalid_utf8"
+    _nothing_written_but_a_send_works(booted, group)
+
+
+@pytest.mark.parametrize("method", ["message.send", "conversations.post"])
+def test_valid_surrogate_pair_emoji_succeeds_in_group_message(
+    golden_daemon, monkeypatch, method
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    emoji = json.loads('"\\ud83d\\ude00"')
+    text = f"ship it {emoji}"
+    key = f"valid-emoji-{method.replace('.', '-')}-000001"
+
+    answer = handle(
+        booted,
+        method,
+        conversationId=group,
+        message=text,
+        summary=text,
+        idempotencyKey=key,
+    )
+
+    assert answer["ok"] is True
+    [entry] = _interaction(booted, group)
+    assert entry.body == text.encode("utf-8")
+    assert history(booted, group)["entries"][-1]["message"] == text
+
+
+def test_a_lone_surrogate_does_not_hide_membership_or_a_stored_send(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted, ("alpha",))
+    stranger = refused(booted, "message.send", "gamma",
+                       **{**send_params(group, "\ud800", "gamma-send"), "summary": "valid summary"})
+    first = send(booted, group, "please cut the release", key="replay-1")
+
+    again = handle(booted, "message.send",
+                   **{**send_params(group, "\ud800", "replay-1"), "summary": "valid summary"})
+
+    assert stranger.code == "CONVERSATION_NOT_MEMBER"
+    assert again["deliveries"] == [{**first["deliveries"][0], "duplicate": True}]
+    assert [entry.body for entry in _interaction(booted, group)] == [b"please cut the release"]
+
+
+@pytest.mark.parametrize("field", ["sender", "from_address", "writer", "mentions", "tags", "reply_to"])
+def test_local_group_entry_checks_its_text_before_appending(golden_daemon, monkeypatch, field):
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+    from mobe.core.domain.messaging.conversations.groups import ReplyTo
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    original = group_messages._message
+    sample = chr(0xD800)
+    changes = {
+        "reply_to": {"reply_to": ReplyTo("previous", OWNER, sample)},
+        "mentions": {"mentions": (sample,)},
+        "tags": {"kind": "recap", "tags": (sample,)},
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(group_messages, "_message", lambda *args, **kw: replace(
+            original(*args, **kw), **changes.get(field, {field: sample}),
+        ))
+        error = refused(booted, "message.send", **send_params(group, "hello", "refused-entry-key-0001"))
+    assert error.code == "INBOX_CONTENT_INVALID"
+    _nothing_written_but_a_send_works(booted, group)

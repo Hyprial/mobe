@@ -274,6 +274,14 @@ class DaemonApplication(
     def is_restore_complete(self) -> bool:
         return self._restore_done.is_set()
 
+    @property
+    def inbox_service_ready(self) -> bool:
+        return self._inbox is not None
+
+    @property
+    def lark_service_ready(self) -> bool:
+        return self._lark_client is not None
+
     def mobile_access_store(self) -> Any:
         return self._mobile_access_store
 
@@ -491,6 +499,7 @@ class DaemonApplication(
         self._member_turn_cadence: BoundedCadence[None] | None = None
         self._forwarding_cadence: BoundedCadence[None] | None = None
         self._org_maintenance_cadence: BoundedCadence[None] | None = None
+        self._org_inventory_refresh_pending = threading.Event()
         self._forwarding_reconcile_requests = self._new_forwarding_reconcile_requests()
         self._session_route_coordinator: SessionRouteCoordinator | None = None
         self._hook_bus: Any | None = None

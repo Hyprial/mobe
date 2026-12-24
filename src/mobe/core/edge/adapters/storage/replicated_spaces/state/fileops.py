@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
@@ -39,6 +40,8 @@ class FileOps:
         view = memoryview(data)
         while view:
             written = os.write(fd, view)
+            if written <= 0:
+                raise OSError(errno.EIO, "os.write returned no bytes")
             view = view[written:]
 
     def fsync(self, fd: int, step: str) -> None:
@@ -47,7 +50,7 @@ class FileOps:
 
     def fsync_dir(self, path: Path, step: str) -> None:
         self.before(step)
-        fsync_directory(path)
+        fsync_directory(path, require_directory_capability=True)
 
     def rename(self, source: Path, target: Path, step: str) -> None:
         self.before(step)

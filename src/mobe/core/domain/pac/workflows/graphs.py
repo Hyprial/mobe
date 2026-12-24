@@ -22,10 +22,10 @@ from uuid import uuid4
 
 from mobe.kernel import canonical_agent_uri, harden_private_path, ipc_errors
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.definitions import notify_definition_published
 from mobe.core.domain.pac.storage.journal  import append_event
-from mobe.identity import parse_principal
+from mobe.core.domain.pac.principal import parse_principal
 from mobe.core.domain.pac.storage.store  import PacGraphStore
 from mobe.core.domain.pac.contracts.roster  import build_roster
 from mobe.core.domain.pac.contracts.workflow  import WorkflowSpec

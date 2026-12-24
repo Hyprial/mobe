@@ -1,6 +1,6 @@
 """Private local request for one workflow node's existing snapshot context."""
 
-from mobe.identity import PAC_EVENTS_RESYNC, PAC_GRAPH_NOT_FOUND, PAC_NODE_NOT_FOUND, PacError
+from mobe.error.pac import PAC_EVENTS_RESYNC, PAC_GRAPH_NOT_FOUND, PAC_NODE_NOT_FOUND, PacError
 from mobe.kernel import DaemonRequestError, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 _STRING = {"type": "string"}

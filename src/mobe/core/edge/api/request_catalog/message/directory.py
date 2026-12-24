@@ -12,7 +12,7 @@
 # directory of the org examples' story (request_catalog/org/examples.py):
 # alice's reviewer and worker carry the orgs they are published in, bob's
 # agent comes from both mobe orgs and carol's from group-acme-lab, rows sorted
-# by address and ``orgs`` in sorted org order, as ``_ipc_targets`` and
+# by address and ``orgs`` in sorted org order, as ``list_message_targets`` and
 # ``chat_directory_for_app`` build them.  The GUI sends ``{kind: agent}``, so,
 # like ``shared-organization-agent``, it is reached by case name.
 """Deliverable target directory projected from the daemon's existing authority."""
@@ -26,6 +26,8 @@ from mobe.kernel import (
     HttpBinding, IdentityBinding, MethodError, MethodExample, MethodExampleError,
     MethodExampleSet, MethodSpec, ipc_errors,
 )
+
+from ...ports import MessagePort
 
 _STRING = {"type": "string", "minLength": 1}
 _TARGET = {
@@ -67,6 +69,12 @@ TARGETS_SPEC = MethodSpec(
             "orgDirectoryStatus": {
                 "type": "object",
                 "additionalProperties": {"enum": ["ok", "partial", "unavailable"]},
+                "description": (
+                    "Completeness of each organization's agent list, by organization. "
+                    "ok: every current member's agent records arrived and were verified. "
+                    "partial: the listed agents are usable, but some may be missing or not yet verified. "
+                    "unavailable: the organization could not be read and none of its agents are listed."
+                ),
             },
         },
         "required": ["targets"],
@@ -88,8 +96,8 @@ TARGETS_SPEC = MethodSpec(
 )
 
 
-def targets(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_targets(dict(params))
+def targets(app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.list_message_targets(dict(params))
 
 
 CHAT_DIRECTORY_BINDINGS = ((TARGETS_SPEC, targets),)

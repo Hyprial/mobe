@@ -61,6 +61,15 @@ RUN python -c 'from pathlib import Path; from mobe.core.edge.adapters.transport.
 
 COPY tests/support/org_registry_claim/__init__.py tests/support/org_registry_claim/backend.py /app/org_registry_claim/
 COPY contract/e2e/docker/machine_identity.py /app/e2e_machine_identity.py
+COPY tests/__init__.py /app/tests/__init__.py
+COPY tests/support/__init__.py /app/tests/support/__init__.py
+COPY tests/support/runtime/_daemon_diagnostics.py /app/tests/support/runtime/_daemon_diagnostics.py
+COPY contract/e2e/_daemon_runner.py contract/e2e/_mobe_resolution.py contract/e2e/_tailcat_isolation.py \
+    contract/e2e/_org_network_membership_auth.py contract/e2e/_org_network_membership_approval.py \
+    contract/e2e/_org_network_membership_fixtures.py contract/e2e/_org_network_membership_login_reason.py \
+    contract/e2e/_service_grant_runtime.py /app/contract/e2e/
+COPY contract/e2e/_runner_shared /app/contract/e2e/_runner_shared
+COPY contract/e2e/docker/login.py /app/contract/e2e/docker/login.py
 COPY contract/e2e/docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 RUN rm -f /etc/machine-id

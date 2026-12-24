@@ -39,6 +39,7 @@ class _RegistryHomeCreateMixin:
         capabilities: Mapping[str, Any] | None = None,
         harness_args: Mapping[str, Iterable[str]] | None = None,
         preferred_harness: str | None = None,
+        entity_token: str | None = None,
     ) -> Agent:
         """Register a new agent, or fail loudly when the name is taken (A1).
 
@@ -52,6 +53,7 @@ class _RegistryHomeCreateMixin:
             actor=name,
             owner=self.owner,
             machine=self.machine,
+            entity_token=entity_token,
             cwd=cwd,
             config=normalize_agent_config(config),
             provider=provider,
@@ -85,6 +87,53 @@ class _RegistryHomeCreateMixin:
                 attempt.receipt.resource_token,
                 phase,
             )
+    def pending_create_entity_token(self, actor: str) -> str | None:
+        """Return the entity_token stored in an unsettled home-create claim, if any."""
+
+        name = self.native_actor(actor)
+        claim_key = f"agent-home-effect:create:{name}"
+        with self._lock:
+            row = self._db.execute(
+                "SELECT payload FROM lifecycle_resources WHERE resource_key = ?",
+                (claim_key,),
+            ).fetchone()
+            home_row = (
+                None
+                if row is not None
+                else self._db.execute(
+                    "SELECT active, payload FROM lifecycle_resources WHERE resource_key = ?",
+                    (f"agent-home:{name}",),
+                ).fetchone()
+            )
+            record_row = (
+                None
+                if home_row is None or bool(home_row["active"])
+                else self._db.execute(
+                    "SELECT payload FROM lifecycle_resources WHERE resource_key = ?",
+                    (f"agent-record:{name}",),
+                ).fetchone()
+            )
+        if row is not None:
+            try:
+                payload = json.loads(str(row["payload"]))
+            except ValueError:
+                return None
+            if not isinstance(payload, dict):
+                return None
+            agent = payload.get("agent")
+            token = agent.get("entityToken") if isinstance(agent, dict) else None
+            return token if isinstance(token, str) and token else None
+        if home_row is None or bool(home_row["active"]) or record_row is None:
+            return None
+        try:
+            prior = HomeReceipt.from_json(json.loads(str(home_row["payload"])))
+            pending_agent = json.loads(str(record_row["payload"]))
+        except (ValueError, json.JSONDecodeError):
+            return None
+        if prior.status != "ready" or not isinstance(pending_agent, dict):
+            return None
+        token = pending_agent.get("entityToken")
+        return token if isinstance(token, str) and token == prior.entity_token else None
     def prepare_create_record(self, agent: Agent) -> AgentHomeReservation:
         """Commit a durable create claim and return a filesystem-only plan."""
 
@@ -197,11 +246,13 @@ class _RegistryHomeCreateMixin:
             if existing is not None:
                 if not command.reuse_existing:
                     self._raise_agent_exists(existing)
+                self._refuse_planned_names(existing.actor)
                 return self.prepare_existing_home(existing)
             agent = Agent.minted(
                 actor=name,
                 owner=self.owner,
                 machine=self.machine,
+                entity_token=command.entity_token,
                 cwd=command.cwd,
                 config=command.config_payload(),
                 provider=command.provider,

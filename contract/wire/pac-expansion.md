@@ -73,7 +73,7 @@ explicit cwd remains visible and carries an isolation-bypass warning.
 
 ## F2. Errors
 
-The identity-domain error vocabulary, exported by `mobe.identity`, is:
+The identity-domain error vocabulary, exported by `mobe.error.pac`, is:
 
 - `PAC_EXPANSION_INVALID`
 - `PAC_EXPANSION_POLICY_UNAVAILABLE`

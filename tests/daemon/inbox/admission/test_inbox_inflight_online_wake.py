@@ -14,9 +14,11 @@ from mobe.core.domain.messaging.inbox import DeliveryCustodyCoordinator, Deliver
 from mobe.core.domain.messaging.inbox.actor import DispatchIoCompleted
 from mobe.core.domain.messaging.inbox.links.io import CorrelatedInboxEventRouter
 from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
-from mobe.core.domain.messaging.inbox.contracts.ports import BoolMutationCompleted
+from mobe.core.domain.messaging.inbox.contracts.ports import BoolMutationCompleted, PinnedEventClaim
 from mobe.core.domain.messaging.inbox.links.wake import RecipientWakeCoordinator
 from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
+from mobe.core.runtime.ports.interface import ActorOnlineTransition, PresenceProjection
+from mobe.kernel import PortAdmission
 from tests.integration.actor_preservation.delivery.test_actor_preserved_outbox_final_attempt_wake import _PresenceSession, _message, RECIPIENT
 from tests.support.actor_hosts import new_actor_host
 
@@ -144,7 +146,8 @@ def test_online_wake_survives_inflight_failed_receipt(
         session = _PresenceSession()
         directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     wakes = RecipientWakeCoordinator(
-        owner, router, inbox, directory.presence_projection, clock_ms=lambda: clock[0]
+        owner, router, inbox, directory.presence_projection, clock_ms=lambda: clock[0],
+        actor_host=new_actor_host(),
     )
     stop = None
     captured, release = threading.Event(), threading.Event()
@@ -171,6 +174,31 @@ def test_online_wake_survives_inflight_failed_receipt(
             inbox.retry_due(now_ms=clock[0])
         except BaseException as error:
             errors.append(repr(error))
+
+    def scene_outbox_item():
+        """Read the outbox row for the observation, or None if delivery settled it.
+
+        #1975 follow-up: on the native transport the wake's own redelivery can
+        settle before this read, and a delivered message leaves the outbox, so
+        a missing row is a legitimate order there -- but only with the
+        receiver's own record that it has the message, which is what the last
+        assertions check too.  A row that is gone without that record was lost,
+        and fails here.  On the memory transport there is no receiver that
+        could prove the delivery, so a missing row fails as it always did.
+        """
+
+        item = inbox.outbox_item_for_message(message.message_id)
+        if item is not None:
+            return item
+        assert native, (
+            "the outbox row is gone on the memory transport, where no receiver "
+            "could have taken the message"
+        )
+        assert receiver.has_received(message.message_id), (
+            "the outbox row is gone and the receiver does not have the message: "
+            "it was lost, not delivered by the wake's redelivery"
+        )
+        return None
 
     try:
         assert inbox.submit(message).queued
@@ -218,18 +246,21 @@ def test_online_wake_survives_inflight_failed_receipt(
         else:
             session.actor_event(RECIPIENT)
         assert router.wake_settled.wait(3)
+        after_wake = scene_outbox_item()
         observation["after_wake_due"] = (
-            inbox.outbox_item(message.message_id).next_attempt_ms - epoch
+            None if after_wake is None else after_wake.next_attempt_ms - epoch
         )
+        observation["after_wake_settled"] = after_wake is None
         observation["wake_receipts"] = router.wakes
         if wake_first:
             release.set()
             worker.join(3)
             assert not worker.is_alive() and not errors
         owner._io_worker._completion_sink = original_sink
-        item = inbox.outbox_item(message.message_id)
-        observation["final_due"] = item.next_attempt_ms - epoch
-        observation["attempts"] = item.attempts
+        item = scene_outbox_item()
+        observation["final_due"] = None if item is None else item.next_attempt_ms - epoch
+        observation["attempts"] = None if item is None else item.attempts
+        observation["settled_before_scene_read"] = item is None
         observation["online"] = directory.actor_online(RECIPIENT)
         clock[0] = epoch + 90_000
         result = inbox.retry_due(now_ms=clock[0])
@@ -366,3 +397,157 @@ def test_retained_wakes_coalesce_and_close_drains(tmp_path, monkeypatch, outcome
         release.set()
         thread.join(3)
         assert owner.drain(2).complete
+
+
+_WATCHDOG_SECONDS = 30.0
+
+
+class SettlingInbox:
+    """Accept every wake command and complete it at once."""
+
+    def __init__(self):
+        self.commands = []
+
+    def submit(self, command):
+        self.commands.append(command)
+        return PortAdmission.ACCEPTED
+
+    def claim_pinned(self, _correlation_id):
+        return PinnedEventClaim.OWNER
+
+    def wait(self, correlation_id, _timeout):
+        return BoolMutationCompleted(correlation_id, 1, 1, "wake_outbox_recipient", True)
+
+    def release_pinned(self, _correlation_id):
+        pass
+
+    def outbox_recipient_page(self, *, after=None, limit=64):
+        return ()
+
+
+class HeldCompletionHost:
+    """Hold each lane completion, so a finished job still occupies its slot."""
+
+    def __init__(self, host):
+        self.host = host
+        self.finished, self.release = threading.Event(), threading.Event()
+
+    def effect_lane(self, *, complete, **options):
+        def held(completion):
+            self.finished.set()
+            assert self.release.wait(_WATCHDOG_SECONDS)
+            return complete(completion)
+
+        return self.host.effect_lane(complete=held, **options)
+
+
+def wake_coordinator(actor_host, inbox, presence=None):
+    projection = PresenceProjection(1, actors=frozenset({RECIPIENT}))
+    return RecipientWakeCoordinator(
+        inbox, inbox, inbox, presence or (lambda: projection), actor_host=actor_host
+    )
+
+
+def wake_threads():
+    return [t for t in threading.enumerate() if t.name.startswith("mobe-recipient-wake")]
+
+
+def test_idle_wake_worker_waits_without_a_timeout(monkeypatch, actor_host):
+    waits, parked = [], threading.Event()
+    original = threading.Condition.wait
+
+    def wait(self, timeout=None):
+        if threading.current_thread().name.startswith("mobe-recipient-wake"):
+            waits.append(timeout)
+            parked.set()
+        return original(self, timeout)
+
+    monkeypatch.setattr(threading.Condition, "wait", wait)
+    wakes = wake_coordinator(actor_host, SettlingInbox())
+    try:
+        assert parked.wait(_WATCHDOG_SECONDS)
+        assert set(waits) == {None}
+    finally:
+        assert wakes.close(_WATCHDOG_SECONDS)
+
+
+def test_transition_after_the_last_check_of_a_finished_job_is_handled(actor_host):
+    host, inbox = HeldCompletionHost(actor_host), SettlingInbox()
+    wakes = wake_coordinator(host, inbox)
+    try:
+        wakes.submit(ActorOnlineTransition(1, RECIPIENT, 1))
+        assert host.finished.wait(_WATCHDOG_SECONDS)
+        assert len(inbox.commands) == 1 and wakes.pending_count == 0
+        assert wakes.submit(ActorOnlineTransition(1, RECIPIENT, 2)) is PortAdmission.ACCEPTED
+        host.release.set()
+        eventually(lambda: wakes.pending_count == 0)
+        assert len(inbox.commands) == 2
+    finally:
+        host.release.set()
+        assert wakes.close(_WATCHDOG_SECONDS)
+
+
+def test_a_presence_read_that_stops_its_thread_does_not_lose_the_wake(actor_host):
+    projection = PresenceProjection(1, actors=frozenset({RECIPIENT}))
+    failures = [SystemExit("presence probe stopped")]
+
+    def presence():
+        if threading.current_thread().name.startswith("mobe-recipient-wake") and failures:
+            raise failures.pop()
+        return projection
+
+    inbox = SettlingInbox()
+    wakes = wake_coordinator(actor_host, inbox, presence)
+    wakes.submit(ActorOnlineTransition(1, RECIPIENT, 1))
+    assert wakes.close(_WATCHDOG_SECONDS)
+    assert len(inbox.commands) == 1
+
+
+def test_wake_close_is_bounded_while_work_is_in_flight_and_can_be_repeated(actor_host):
+    entered, release = threading.Event(), threading.Event()
+
+    class HeldInbox(SettlingInbox):
+        def submit(self, command):
+            entered.set()
+            assert release.wait(_WATCHDOG_SECONDS)
+            return super().submit(command)
+
+    before = len(wake_threads())
+    wakes = wake_coordinator(actor_host, HeldInbox())
+    wakes.submit(ActorOnlineTransition(1, RECIPIENT, 1))
+    try:
+        assert entered.wait(_WATCHDOG_SECONDS)
+        assert not wakes.close(0.05)
+        assert wakes.submit(ActorOnlineTransition(1, RECIPIENT, 2)) is PortAdmission.CLOSING
+    finally:
+        release.set()
+        assert wakes.close(_WATCHDOG_SECONDS)
+    assert wakes.close(0.0)
+    assert len(wake_threads()) == before
+
+
+def test_a_wake_that_outlives_close_ends_its_worker_without_a_second_close(actor_host):
+    entered, release = threading.Event(), threading.Event()
+
+    class HeldInbox(SettlingInbox):
+        def submit(self, command):
+            entered.set()
+            assert release.wait(_WATCHDOG_SECONDS)
+            return super().submit(command)
+
+    before, inbox = len(wake_threads()), HeldInbox()
+    wakes = wake_coordinator(actor_host, inbox)
+    wakes.submit(ActorOnlineTransition(1, RECIPIENT, 1))
+    try:
+        assert entered.wait(_WATCHDOG_SECONDS)
+        assert not wakes.close(0.05)
+    finally:
+        release.set()
+    eventually(lambda: len(wake_threads()) == before)
+    assert len(inbox.commands) == 1 and wakes.pending_count == 0
+
+
+def test_unused_wake_coordinator_closes(actor_host):
+    before = len(wake_threads())
+    assert wake_coordinator(actor_host, SettlingInbox()).close(_WATCHDOG_SECONDS)
+    assert len(wake_threads()) == before

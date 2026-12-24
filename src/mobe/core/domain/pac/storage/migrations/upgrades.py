@@ -13,9 +13,9 @@ from time import time_ns
 from typing import Any
 from uuid import uuid4
 
-from mobe.identity import PAC_MIGRATION_SOURCE_UNREADABLE, PacError
+from mobe.error.pac import PAC_MIGRATION_SOURCE_UNREADABLE, PacError
 from mobe.core.domain.pac.storage.journal  import JOURNAL_SCHEMA, append_event
-from mobe.identity import principal_kind
+from mobe.core.domain.pac.principal import principal_kind
 
 SCHEMA_VERSION = 20
 

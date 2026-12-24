@@ -155,7 +155,7 @@ export function Sidebar(props: SidebarProps) {
         {hasPopover('notifications') && !props.showBellInToolbar ? (
           <Anchored open={popover === 'notifications'} onClose={close} placement="above-start" trigger={
             <IconButton icon="bell" label="通知" badge={notificationCount} expanded={popover === 'notifications'}
-              onClick={() => toggle('notifications')} className="app-sidebar__round app-sidebar__notifications" />
+              onClick={() => toggle('notifications')} className="app-sidebar__round" />
           }>{popover === 'notifications' ? renderPopover('notifications') : null}</Anchored>
         ) : null}
         {props.feed.shown ? (
@@ -163,11 +163,11 @@ export function Sidebar(props: SidebarProps) {
             variant="ghost"
             size="compact"
             className="app-sidebar__feed"
+            leadingIcon={<Icon name="sparkle" size="sm" />}
             aria-label={feedName}
             aria-current={props.feed.current ? 'page' : undefined}
             onClick={props.feed.onOpen}
           >
-            <Icon name="sparkle" size="sm" />
             <span aria-hidden="true">动态</span>
             {typeof props.feed.unread === 'number' && props.feed.unread > 0 ? (
               <span className="app-sidebar__count" aria-hidden="true">{props.feed.unread > 99 ? '99+' : props.feed.unread}</span>

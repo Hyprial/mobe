@@ -47,7 +47,7 @@ class MemoryBlobs:
     def has(self, digest: str) -> bool:
         return digest in self.values
 
-    def release(self, space_id: str, digest: str) -> None:
+    def release(self, space_id: str, digest: str, *, keep_reason: str | None = None) -> None:
         self.released.append((space_id, digest))
 
 

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from mobe.core.domain.messaging.conversations.record import after_save
 from mobe.core.runtime.ports import StorageError
 
 _PATH = "personal/block-state.blocks"
@@ -133,7 +134,7 @@ class PersonalState:
                         fs.mkdir(space, "personal")
                     except StorageError as error:
                         if error.code != "invalid-argument":
-                            raise
+                            raise StorageError("unavailable") from error
                 values = {k: v for k, v in (before._values | changes).items() if v is not None}
                 try:
                     fs.write_text(
@@ -144,11 +145,12 @@ class PersonalState:
                     if error.code == "stale-write" and attempt < 2:
                         continue
                     raise
-                content, _ = fs.read_text(space, _PATH)
-                stored = _decode(content)
-                if any(stored.get(k) != v for k, v in changes.items()):
-                    raise StorageError("personal-state-read-back-mismatch")
-                return ViewerState(viewer, stored)
+                with after_save():
+                    content, _ = fs.read_text(space, _PATH)
+                    stored = _decode(content)
+                    if any(stored.get(k) != v for k, v in changes.items()):
+                        raise StorageError("personal-state-read-back-mismatch")
+                    return ViewerState(viewer, stored)
         raise StorageError("stale-write")
 
     def set_saved(
@@ -164,7 +166,9 @@ class PersonalState:
                 return {}
             return {key: _encode({"active": saved, "updatedAtMs": now_ms})}
 
-        return self._update(viewer, change).saved(cid, bid)
+        state = self._update(viewer, change)
+        with after_save():
+            return state.saved(cid, bid)
 
     def mark_read(
         self, viewer: str, eligible: Callable[[], ReadItems],

@@ -19,9 +19,9 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from mobe.core.runtime.harness.protocol.common import summarize_stderr
+from mobe.core.runtime.ports.interface import summarize_stderr
 
-from mobe.core.runtime.harness.streaming.protocol import ProgressObservation
+from mobe.core.runtime.ports.interface import ProgressObservation
 from mobe.core.runtime.ports.interface import (
     PHASE_MESSAGE_SEGMENT,
     PHASE_THINKING,

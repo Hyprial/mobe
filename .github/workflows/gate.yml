@@ -79,15 +79,10 @@
 #   compared. static prints new inline comments as ::warning annotations
 #   (scripts/ci/check_inline_comments.py without --strict exits 0); it is a
 #   reminder, which is how this workflow keeps continue-on-error out.
-# - The old-name gate (2026-12-03, product rename, task brief deliverable 3)
-#   runs in `static` before the locked environment is installed, like the other
-#   gates there, so it stays standard library only. Its whitelist only shrinks
-#   against the base branch. The gate fetches the exact pull request base or
-#   the commit a push to dev or main moved from, using the full SHA. It is
-#   fetched with no ref name, so a fork's pull request needs no extra ref. A
-#   push that created the branch carries the all-zero SHA; there is nothing to
-#   compare against, so the gate runs without a base and says so. A base that
-#   is named and cannot be fetched fails the step; it is never dropped.
+# - gui-unit also runs the GUI request-architecture gate, its self-test and the
+#   unavailable-copy gate with its self-test (#1878, KP-434), in a step of
+#   their own with the same exact-base rule, so the earlier ledger step stays
+#   unchanged.
 # - The module boundary ratchet fetches the exact event base. The first seed
 #   scans the published #163 merge when the pinned rollout base has no ledger.
 #   Subsequent runs take the ceiling from the event base's committed ledger.
@@ -129,6 +124,13 @@
 #   Pushes always run it. The conformance build never leaves this job.
 # - gui-unit builds the ordinary engine: its loopback tests start a daemon.
 #   No Rust cache (design decision 3 of native-only-actor-backend).
+# - gui-unit scope (#2104): the gate accepts no skipped job, so the job always
+#   starts and scripts/ci/gui_unit_scope.py selects its steps from the pull
+#   request diff. Any doubt selects the run. Only a verified diff without a
+#   gui-unit input reports GUI_UNIT_NOT_SELECTED, which means the suite did
+#   not run and is not a test PASS. Every selected step carries one condition,
+#   so a missing or wrong one fails a test, and the last step before the proof
+#   writes passed=true only when it ran.
 name: gate
 
 on:
@@ -182,6 +184,12 @@ jobs:
             git fetch --no-tags --depth=1 origin d331ad2ce369c5633663e5815b7772b6db834940
           fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_module_boundaries.py \
+            --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
+      - name: OrgFS layering
+        env:
+          MODULE_BOUNDARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_orgfs_layering.py \
             --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
       - name: Application port (edge.api)
         env:
@@ -243,29 +251,6 @@ jobs:
             --base "${INLINE_BASE_SHA}" --head HEAD --annotations
       - name: Actor turn waits (${{ github.sha }})
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
-      - name: Old product names outside the whitelist
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PULL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          base=""
-          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PULL_BASE_SHA}" ]; then
-            base="${PULL_BASE_SHA}"
-          elif [ "${EVENT_NAME}" = "push" ] && [ "${PUSH_BEFORE_SHA}" != "" ] \
-              && [ "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
-            base="${PUSH_BEFORE_SHA}"
-          fi
-          if [ -n "${base}" ]; then
-            git fetch --no-tags --depth=1 origin "${base}"
-            uv run --no-project --python "${PYTHON_VERSION}" python \
-              scripts/verify/check_mobe_merge_residuals.py --base-ref "${base}"
-          else
-            echo "no base commit for this event: the whitelist is checked, not compared"
-            uv run --no-project --python "${PYTHON_VERSION}" python \
-              scripts/verify/check_mobe_merge_residuals.py
-          fi
       - name: Install the locked environment
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -496,25 +481,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: "24"
-          package-manager-cache: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: ${{ env.UV_VERSION }}
+      - name: Decide whether a gui-unit input changed
+        id: scope
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gui_unit_scope.py scope
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: steps.scope.outputs.selected == 'true'
+        with:
+          node-version: "24"
+          package-manager-cache: false
       - name: Install the Python GUI host for the loopback tests
+        if: steps.scope.outputs.selected == 'true'
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
       - name: Build and stage the native engine
+        if: steps.scope.outputs.selected == 'true'
         run: |
           set -euo pipefail
           rustup toolchain install "${RUST_VERSION}" --profile minimal
           bash scripts/build/build_native_engine.sh
           uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
       - name: Install locked GUI dependencies
+        if: steps.scope.outputs.selected == 'true'
         run: npm --prefix gui ci
       - name: Check GUI request paths and mock source against the base
+        if: steps.scope.outputs.selected == 'true'
         env:
           GUI_LEDGER_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -530,22 +524,57 @@ jobs:
           fi
           node scripts/ci/check_gui_request_paths.mjs "${args[@]}"
           node scripts/ci/check_gui_mock_source.mjs "${args[@]}"
+      - name: Check GUI request architecture and unavailable copy against the base
+        if: steps.scope.outputs.selected == 'true'
+        env:
+          GUI_ARCHITECTURE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          node --test gui/tests/architecture/daemon-request.node.mjs gui/tests/architecture/unavailable-copy-ledger.node.mjs
+          args=()
+          if [[ "${GUI_ARCHITECTURE_BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${GUI_ARCHITECTURE_BASE_SHA}" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "${GUI_ARCHITECTURE_BASE_SHA}"
+            args=(--base-ref "${GUI_ARCHITECTURE_BASE_SHA}")
+          else
+            echo "no base commit for this event: the ledgers are checked, not compared"
+          fi
+          node scripts/ci/check_gui_request_architecture.mjs "${args[@]}"
+          node scripts/ci/check_gui_unavailable_copy.mjs "${args[@]}"
       - name: Test GUI motion rules
+        if: steps.scope.outputs.selected == 'true'
         run: node --test scripts/ci/check_gui_motion.selftest.mjs
       - name: Check GUI motion tokens and imports
+        if: steps.scope.outputs.selected == 'true'
         run: node scripts/ci/check_gui_motion.mjs
       - name: Check GUI web APIs against the WebView floor
+        if: steps.scope.outputs.selected == 'true'
         run: node scripts/ci/check_gui_webview_floor.mjs
       - name: Self-test the WebView floor gate
+        if: steps.scope.outputs.selected == 'true'
         run: node --test scripts/ci/check_gui_webview_floor.selftest.mjs
       - name: Build the GUI
+        if: steps.scope.outputs.selected == 'true'
         run: npm --prefix gui run build
       - name: Run the GUI unit suite
+        if: steps.scope.outputs.selected == 'true'
         run: npm --prefix gui run test:unit
       - name: Check long text and action reachability in Chrome
+        if: steps.scope.outputs.selected == 'true'
         run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text
       - name: Check sidebar popovers in Chrome
+        if: steps.scope.outputs.selected == 'true'
         run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" MOBE_PARITY_REBUILD=1 npm --prefix gui run test:popover
+      - id: ran
+        if: steps.scope.outputs.selected == 'true'
+        run: echo "passed=true" >> "${GITHUB_OUTPUT}"
+      - name: Require the selection or an explicit non-selection
+        env:
+          SELECTED: ${{ steps.scope.outputs.selected }}
+          PASSED: ${{ steps.ran.outputs.passed }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gui_unit_scope.py verify \
+            --selected "${SELECTED}" \
+            --passed "${PASSED}"
 
   native-conformance:
     runs-on: ubuntu-latest

@@ -632,6 +632,14 @@ class _ClientCloseMixin:
             return True
 
 
+def encode_app_server_message(message: Mapping[str, object]) -> bytes:
+    """One app-server message as UTF-8 JSON."""
+
+    text = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
+    units = text.encode("utf-16-le", "surrogatepass")
+    return units.decode("utf-16-le", "replace").encode("utf-8")
+
+
 _CODEX_STEER_REJECT_MARKERS = (
     "no active turn",
     "not active",

@@ -1,4 +1,4 @@
-"""Fake daemon, GUI hosts and loopback calls for the phase-change tests.
+"""Fake daemon, GUI hosts and embedded HTTP calls for the phase-change tests.
 
 Decision: daemon-first-z6c-phase-test-support-20261117.  The daemon is one
 callable on ``gui_host.daemon_request_once`` that answers like the real one in
@@ -17,8 +17,6 @@ from pathlib import Path
 import time
 from types import SimpleNamespace
 from typing import Any
-import urllib.error
-import urllib.request
 
 from mobe import __version__
 from mobe.core.edge.api.interface import daemon_catalog
@@ -36,6 +34,7 @@ from mobe.gui.request.request_http.config import (
     _budgets,
 )
 from mobe.gui.request.request_http.server import RequestHttpServer
+from tests.shell.request_http.support import request
 
 OWNER = "rebind-owner@example.test"
 OTHER = "rebind-other@example.test"
@@ -62,7 +61,14 @@ def _dispatcher(epoch: str) -> BootstrapDispatcher:
 
 
 class PhaseDaemon:
-    """One daemon socket whose phase, owner and epoch a test changes."""
+    """One daemon socket whose phase, owner and epoch a test changes.
+
+    Its serving ping carries ``catalogReadiness`` as every current daemon's does.
+    Without that field the server refetches and rebuilds the whole catalog for each
+    request, which took over a second on a starved runner and broke time limits that
+    had nothing to do with it (2026-12-22, #1671).  ``reports_readiness = False``
+    is a daemon that predates the field.
+    """
 
     def __init__(self, socket_path: Path, *, phase: str = "bootstrap", owner: str | None = None, epoch: str = "daemon-epoch-1") -> None:
         self.socket_path = socket_path
@@ -70,6 +76,7 @@ class PhaseDaemon:
         self.owner = owner
         self.epoch = epoch
         self.up = True
+        self.reports_readiness = True
         self.pid = os.getppid()
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.overrides: dict[str, dict[str, Any]] = {}
@@ -109,6 +116,8 @@ class PhaseDaemon:
             ping = _dispatcher(self.epoch).ping()
         else:
             ping = {"version": __version__, "nodeId": "daemon-node", "epoch": self.epoch}
+            if self.reports_readiness:
+                ping["catalogReadiness"] = {"onboarding": True, "inbox-service": True, "lark-service": True}
         ping.update({"socket": str(self.socket_path), "pid": self.pid, "phase": self.phase, "owner": self.owner})
         return ping
 
@@ -171,13 +180,8 @@ def gui_config(tmp_path: Path, *, owner: str | None = None) -> RequestHttpConfig
         socket_path=state / "daemon.sock",
         owner=owner,
         actor=canonical_user_uri(owner) if owner else None,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1", "localhost"),
         budgets=_budgets(DEFAULT_BUDGETS),
-        runtime_dir=tmp_path / "http",
-        source=tmp_path,
         principal_kind="local-gui",
         home=home,
         state_dir=state,
@@ -209,31 +213,22 @@ def after_rebind_tick(server: RequestHttpServer) -> float:
     return started
 
 
-def call(endpoint: str, token: str | None, method: str, path: str, body: dict | None = None) -> tuple[int, dict[str, Any]]:
+def call(server: RequestHttpServer, token: str | None, method: str, path: str, body: dict | None = None) -> tuple[int, dict[str, Any]]:
     headers = {"Content-Type": "application/json"}
     if token is not None:
         headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(
-        endpoint + path,
-        data=None if body is None else json.dumps(body).encode(),
-        headers=headers,
-        method=method,
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status, json.load(response)
-    except urllib.error.HTTPError as error:
-        with error:
-            return error.code, json.load(error)
+    content = None if body is None else json.dumps(body).encode()
+    response = request(server, method, path, headers=headers, content=content)
+    return response.status_code, response.json()
 
 
 def get(server, path: str, *, token: str | None = None) -> tuple[int, dict[str, Any]]:
-    return call(server.endpoint, server.token if token is None else token, "GET", path)
+    return call(server, server.token if token is None else token, "GET", path)
 
 
 def post(server, method: str, body: dict | None = None, *, token: str | None = None) -> tuple[int, dict[str, Any]]:
     return call(
-        server.endpoint,
+        server,
         server.token if token is None else token,
         "POST",
         "/daemon/request/" + method,

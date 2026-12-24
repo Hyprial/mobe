@@ -25,7 +25,7 @@ def entry(tmp_path, monkeypatch):
     ping = daemon._ping
     monkeypatch.setattr(daemon, "_ping", lambda: {**ping(), "catalogReadiness": dict(readiness)})
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
     server.start()
     try:
         yield daemon, server
@@ -51,6 +51,23 @@ def test_warm_requests_reuse_the_projection_even_after_two_seconds(entry):
     assert server._catalog("test", time.monotonic()).status == 200
     assert catalog_calls(daemon) == 1
     assert server._view is view
+
+
+def test_a_daemon_without_readiness_is_looked_up_in_full_per_request(tmp_path, monkeypatch):
+    write_home(tmp_path, owner=OWNER)
+    daemon = install_daemon(monkeypatch, tmp_path, owner=OWNER, phase="serving")
+    daemon.reports_readiness = False
+    daemon.handlers["conversations.list"] = list_result
+    host = new_host(tmp_path)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
+    server.start()
+    try:
+        assert catalog_calls(daemon) == 1
+        assert [invoke(server).status for _ in range(2)] == [200, 200]
+        assert catalog_calls(daemon) == 3
+    finally:
+        server.shutdown()
+        host.close()
 
 
 @pytest.mark.parametrize("change", ["phase", "epoch", "readiness"])

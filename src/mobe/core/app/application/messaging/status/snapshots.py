@@ -9,6 +9,7 @@ from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from collections import defaultdict
 from collections.abc import Iterator
 from mobe.core.runtime.harness.capabilities import worker_spec
+from mobe.core.app.application.model_binding.facts import StartupModels
 from mobe.core.app.lifecycle.primitives import session_ref_for
 from typing import TYPE_CHECKING
 from mobe.core.runtime.agent.desired_state  import (
@@ -52,6 +53,7 @@ class _WorkerStatusSnapshot:
         self.desired = desired
         self.run_states = run_states or {}
         self.start_failures = start_failures or {}
+        self.start_models = StartupModels(desired) if self.start_failures and desired is not None else None
 
 
 class _WorkerSnapshotMixin:
@@ -102,11 +104,15 @@ class _WorkerSnapshotMixin:
         operation, error, failed_at = row
         target = operation.target
         if (operation.observed_entity_token != agent.entity_token
-                or target.harness.model != agent.model
-                or target.harness.model_provider != agent.provider
-                or target.harness.cwd != agent.cwd):
+                or target.harness.cwd != agent.cwd
+                or target.harness.harness != (agent.preferred_harness or agent.last_harness)
+                or snapshot.start_models is None
+                or not snapshot.start_models.matches(self, agent, target.harness)):
             return {}
-        if target.harness.harness != (agent.preferred_harness or agent.last_harness):
+        if target.harness.model_binding is None and (
+                target.harness.model != agent.model
+                or target.harness.model_provider != agent.provider
+        ):
             return {}
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:

@@ -59,7 +59,7 @@ _MUTATING_FACADE_METHODS = frozenset(
         "invite",
         "remove_member",
         "join",
-        "load_space",
+        "_load_space",
         "write_text",
         "write_bytes",
         "mkdir",
@@ -71,7 +71,7 @@ _MUTATING_FACADE_METHODS = frozenset(
 _SPACE_STATE_METHODS = frozenset(
     {
         "create_space",
-        "load_space",
+        "_load_space",
         "invite",
         "remove_member",
         "write_text",
@@ -248,6 +248,7 @@ class _AbandonedJoin:
     owner: _SpaceStateOwner | None
     registry: Any
     deadline: float
+    preserve_store: bool = False
     done: threading.Event = field(default_factory=threading.Event)
     retired: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)

@@ -126,6 +126,11 @@ input:focus-visible {
   --ui-qr-light: var(--qr-light);
   --ui-camera-backdrop: var(--camera-backdrop);
   --ui-camera-frame: var(--camera-frame);
+  --ui-camera-ink: var(--camera-ink);
+  --ui-camera-mask: var(--camera-mask);
+  --ui-camera-fade: var(--camera-fade);
+  --ui-camera-shade: var(--camera-shade);
+  --ui-camera-error: var(--camera-error);
   --ui-on-danger: var(--destructive-contrast);
   --ui-danger-wash: var(--destructive-wash);
   --ui-danger-wash-hover: var(--destructive-wash-hover);

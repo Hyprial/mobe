@@ -238,7 +238,7 @@ def test_settings_path_prefers_explicit_home() -> None:
 
 
 def test_daemon_public_aliases_are_the_identity_authority(tmp_path: Path) -> None:
-    assert daemon_identity.resolve_node_owner is identity_face.resolve_node_owner
+    assert daemon_identity.resolve_node_owner is kernel_face.resolve_node_owner
     assert kernel_face.node_owner_or_none is identity_face.node_owner_or_none
     assert daemon_identity.read_settings_identity is identity_face.read_settings_identity
     assert daemon_identity.write_settings_identity is identity_face.write_settings_identity

@@ -78,6 +78,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ...ports import ConversationsPort, MessagePort
 from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
 from . import _HTTP, _IDENTITY, CALLER_ERRORS
 from .blocks import BLOCK_NOT_FOUND_ERROR
@@ -304,7 +305,7 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
     params_schema=_POST_PARAMS,
     result_schema=_POST_RESULT,
     errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
-            OUTCOME_UNKNOWN_ERROR),
+            MethodError(ipc_errors.INBOX_CONTENT_INVALID), OUTCOME_UNKNOWN_ERROR),
     mode="unary",
     mutates=True,
     retry="never",
@@ -318,47 +319,47 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
 
 
 def conversations_create(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_conversations_create(dict(params), trusted_origin=trusted_message_origin)
+    return app.create_conversation(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_get(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_conversations_get(dict(params), trusted_origin=trusted_message_origin)
+    return app.get_conversation(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_members_add(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_conversations_members_add(dict(params), trusted_origin=trusted_message_origin)
+    return app.add_conversation_member(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_members_remove(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_conversations_members_remove(dict(params), trusted_origin=trusted_message_origin)
+    return app.remove_conversation_member(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_post(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_message_send(
+    return app.submit_message(
         "message.send", dict(params), _trusted_message_origin=trusted_message_origin,
     )
 
 
 def conversations_group_create(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_group_request("conversations.group.create", dict(params), _trusted_message_origin=trusted_message_origin)
+    return app.dispatch_group_request("conversations.group.create", dict(params), _trusted_message_origin=trusted_message_origin)
 
 
 def conversations_group_list(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_group_request("conversations.group.list", dict(params), _trusted_message_origin=trusted_message_origin)
+    return app.dispatch_group_request("conversations.group.list", dict(params), _trusted_message_origin=trusted_message_origin)
 
 
 _SUMMARY_FIELDS = ("groupId", "conversationId", "title", "createdBy", "createdAtMs")
@@ -380,9 +381,9 @@ CONVERSATIONS_GROUP_LIST_SPEC = _spec(
 
 
 def conversations_admission(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    return app._ipc_group_admission(dict(params), trusted_message_origin)
+    return app.handle_group_admission(dict(params), trusted_message_origin)
 
 
 _ADMISSION = _spec(

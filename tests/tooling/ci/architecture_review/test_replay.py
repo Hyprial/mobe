@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,10 +37,12 @@ def commit(repo, files, *, delete=()):
 
 @pytest.fixture
 def fixture(tmp_path):
-    git(tmp_path, 'init', '-q')
-    git(tmp_path, 'config', 'user.name', 'Fixture')
-    git(tmp_path, 'config', 'user.email', 'fixture@example.invalid')
-    base = commit(tmp_path, {OLD: SOURCE, INTERFACE: IMPORT})
+    repo = tmp_path / 'source'
+    repo.mkdir()
+    git(repo, 'init', '-q', '-b', 'dev')
+    git(repo, 'config', 'user.name', 'Fixture')
+    git(repo, 'config', 'user.email', 'fixture@example.invalid')
+    base = commit(repo, {OLD: SOURCE, INTERFACE: IMPORT})
     manifest = {'schema_version': 1, 'baseline_commit': base, 'rules': [
         {'rule_id': 'move', 'kind': 'layout_move', 'stage': 'S1', 'status': 'approved',
          'expected_matches': 1, 'reason': 'Relocate the implementation.',
@@ -48,7 +51,7 @@ def fixture(tmp_path):
          'expected_matches': 1, 'reason': 'Update the public provider.',
          'old_module': 'mobe.core.old', 'new_module': 'mobe.core.new'},
     ]}
-    return tmp_path, base, manifest
+    return repo, base, manifest
 
 
 def candidate(fixture, *, manual='', problem=None):
@@ -88,25 +91,53 @@ def test_exact_replay_and_same_file_residual(fixture, manual):
         assert summary['residual_paths'] == []
 
 
-def test_worker_fetches_pinned_data_and_runs_in_isolated_python(fixture, tmp_path):
-    repo, request = candidate(fixture)
-    git(repo, 'update-ref', 'refs/pull/1/merge', request['merge'])
+@pytest.mark.parametrize('mode', ['ci', 'missing-merge', 'missing-parent', 'local'])
+def test_worker_fetches_pinned_data_and_runs_in_isolated_python(fixture, tmp_path, mode):
+    repo, base, _ = fixture
     worker = tmp_path / 'worker'
-    worker.mkdir()
-    git(worker, 'init', '-q')
-    git(worker, 'remote', 'add', 'origin', repo.as_uri())
+    if mode != 'local':
+        git(tmp_path, 'clone', '--no-checkout', repo.as_uri(), str(worker))
+    repo, request = candidate(fixture)
+    merge = request['merge']
+    git(repo, 'update-ref', 'refs/heads/review-fixture', merge)
+    if mode == 'local':
+        git(tmp_path, 'clone', '--no-checkout', repo.as_uri(), str(worker))
+        git(worker, 'remote', 'set-url', 'origin', (tmp_path / 'unreachable').as_uri())
+    elif mode == 'missing-parent':
+        raw = subprocess.check_output(['git', '-C', str(repo), 'cat-file', 'commit', merge])
+        written = subprocess.check_output(['git', '-C', str(worker), 'hash-object', '-t', 'commit', '-w', '--stdin'], input=raw)
+        assert written.decode().strip() == merge
+        with pytest.raises(subprocess.CalledProcessError):
+            git(worker, 'cat-file', '-e', request['head'])
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            git(worker, 'cat-file', '-e', merge)
+    count = int(git(worker, 'rev-list', '--count', 'origin/dev'))
+    assert git(worker, 'cat-file', '-t', base) == 'commit'
     ci = worker / 'scripts/ci'
     ci.mkdir(parents=True)
     for script in ('architecture_review_replay.py', 'architecture_review_structure.py'):
         shutil.copyfile(ROOT / 'scripts/ci' / script, ci / script)
     shutil.copytree(ROOT / 'scripts/refactor', worker / 'scripts/refactor',
                     ignore=shutil.ignore_patterns('.venv', '__pycache__', 'preview'))
-    proc = subprocess.run([sys.executable, '-I', str(ci / 'architecture_review_replay.py')],
+    trace = tmp_path / 'trace'
+    env = dict(os.environ, GITHUB_ACTIONS='true' if mode == 'ci' else 'false', GIT_TRACE=str(trace))
+    proc = subprocess.run([sys.executable, '-I', str(ci / 'architecture_review_replay.py')], env=env,
                           input=json.dumps(request), text=True, capture_output=True, check=True)
+    if mode != 'ci':
+        assert not (worker / '.git/shallow').exists()
+        assert int(git(worker, 'rev-list', '--count', 'origin/dev')) >= count
     result = json.loads(proc.stdout)
-    assert result['patches'] == {NEW: [], INTERFACE: []}
-    assert (worker / 'src').exists() is False
-    assert git(worker, 'rev-parse', 'FETCH_HEAD') == request['merge']
+    assert result.get('patches') == {NEW: [], INTERFACE: []}, result
+    assert not (worker / 'src').exists()
+    fetches = [line.split('built-in: git fetch ', 1)[1].split() for line in trace.read_text().splitlines()
+               if 'built-in: git fetch ' in line]
+    if mode == 'ci':
+        assert fetches == [['--no-tags', '--no-recurse-submodules', '--depth=2', 'origin', merge]]
+    else:
+        assert len(fetches) == (0 if mode == 'local' else 1)
+    if mode != 'local':
+        assert git(worker, 'rev-parse', 'FETCH_HEAD') == merge
 
 
 @pytest.mark.parametrize('problem', ['wrong-base', 'wrong-merge', 'arbitrary-text', 'omitted-output'])
@@ -169,6 +200,8 @@ def test_report_reviews_summary_and_counts_only_handwritten_patches(monkeypatch,
     monkeypatch.setattr(review, 'actor_turn', actor_turn)
     monkeypatch.setattr(review, 'ask', ask)
     monkeypatch.setattr(review, 'LIMIT', 100)
+    body = '## Architecture\n' + '\n'.join(f'{key}：无' for key in review.architecture_section.KEYS)
+    pull['body'] += '\n\n' + body
     report = review.report_for(pull, [moved, handmade])
     if oversized_summary:
         assert report['status'] == 'incomplete'

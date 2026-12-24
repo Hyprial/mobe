@@ -219,7 +219,10 @@ def test_worker_that_never_signals_fails_by_timeout(tmp_path: Path, actor_host) 
     )
     launcher = _launcher(tmp_path, script, startup_timeout=0.3, actor_host=actor_host)
     started = time.monotonic()
-    with pytest.raises(AdapterStartError, match="did not become online"):
+    with pytest.raises(
+        AdapterStartError,
+        match=r"loading timed out after .*\(limit 0.3s\)",
+    ):
         launcher.start(_gateway())
     assert time.monotonic() - started < 5.0
 

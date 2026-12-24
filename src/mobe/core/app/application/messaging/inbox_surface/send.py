@@ -208,12 +208,17 @@ class _MessageSendMixin(_SendReceiptsMixin):
         if "to" in params or is_group_id_segment(str(params.get("conversationId") or "")):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "local user send requires a single selection")
         target = canonical_user_uri(uid)
-        return self._ipc_message_send(
+        return self.submit_message(
             "message.send", {**params, "to": [target]}, "daemon",
             expected_local_target=target, recorded_message_id=recorded_message_id,
         )
 
-    def _ipc_message_send(
+    def _resolve_send_target(self, target: str, *, surface: AliasSurface) -> str:
+        deleting_target = getattr(self, "_deleting_agent_target", None)
+        deleting = deleting_target(target) if deleting_target is not None else None
+        return deleting if deleting is not None else self._resolve_and_validate_input_alias(target, surface=surface)
+
+    def submit_message(
         self, method, params, _trusted_message_origin: str | None = None, *,
         expected_local_target: str | None = None, recorded_message_id: str | None = None,
     ) -> Any:
@@ -272,7 +277,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
         requested_targets = (expected_local_target,) if expected_local_target is not None else tuple(
             canonical_user_end(
-                self._resolve_and_validate_input_alias(
+                _MessageSendMixin._resolve_send_target(
+                    self,
                     normalize_agent_recipient(_required_string(target, "to item")),
                     surface=alias_surface,
                 ),
@@ -507,6 +513,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             if queued_user:
                 capabilities = USER_TARGET_FACTS
             else:
+                self._refuse_deleting_agent(target)
                 entity = self.agents.get(target)
                 capabilities = entity.capabilities if entity is not None else {}
             dispatch_gate(

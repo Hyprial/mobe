@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from mobe.identity import PAC_EVENT_ENVELOPE_INVALID, PAC_EVENT_TYPE_UNKNOWN, PacError
+from mobe.error.pac import PAC_EVENT_ENVELOPE_INVALID, PAC_EVENT_TYPE_UNKNOWN, PacError
 
 EVENT_TYPES = (
     "flag_set", "flag_reset", "notification_planned", "delivery_changed",

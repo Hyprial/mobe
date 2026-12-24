@@ -37,6 +37,104 @@ def assert_member(runtime, home, present=True):
     assert (USER in _acl_member_users(runtime, ORG)) is present
 
 
+@pytest.mark.parametrize('shape', [
+    'missing', 'null', 'empty', 'normal', 'owner', 'deviceId', 'state', 'unknown-state',
+    'revision', 'role', 'authorityDeviceId',
+])
+def test_removal_requires_a_complete_membership_read(runtime, home, shape):
+    from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
+    from mobe.core.edge.api.request_catalog.registry import MethodRegistry
+    from mobe.core.runtime.ports import Scope
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.org.network.test_org_lifecycle import _IpcApp
+
+    _, table = setup(runtime, home, devices=() if shape == 'empty' else ('b1',))
+    sidecar = runtime.membership_sidecar
+
+    def read(op, params, **kwargs):
+        result = sidecar.membership_request(op, params, **kwargs)
+        if op == 'membership-status':
+            row, = result['tailnets']
+            if shape == 'missing':
+                del row['members']
+            elif shape in ('null', 'empty'):
+                row['members'] = None if shape == 'null' else []
+            elif shape in ('revision', 'role', 'authorityDeviceId'):
+                row.pop('authorityDeviceIds', None)
+                del row[shape]
+            elif shape != 'normal':
+                target = next(m for m in row['members'] if m['deviceId'] == 'b1')
+                if shape == 'unknown-state':
+                    target['state'] = 'unknown'
+                else:
+                    del target[shape]
+        return result
+
+    service = _service(runtime, home, membership_request=read)
+    root = table['tailnetId']
+    port = service._tailnet_port()
+    snapshot = port.status(port.bind(Scope(root)))
+    assert bool(snapshot.tailnet(root).members) == (shape not in ('missing', 'null', 'empty'))
+    if shape not in ('empty', 'normal'):
+        with pytest.raises(OrgNetworkError) as refused:
+            service.remove(ORG, USER)
+        assert refused.value.code == 'INVALID_STATUS'
+        app = _IpcApp(runtime, home, owner=OWNER)
+        app._tailnet_service = port
+        with pytest.raises(DaemonRequestError) as wire:
+            MethodRegistry.from_bindings(ORG_BINDINGS).invoke(app, 'org.remove', {'org': ORG, 'user': USER})
+        assert wire.value.code == 'INVALID_STATUS'
+        assert not list((home / 'tailnet/removals').glob('*.json'))
+        assert_member(runtime, home)
+    else:
+        preview = service.remove(ORG, USER)
+        assert preview['deviceIds'] == ([] if shape == 'empty' else ['b1'])
+        done = service.remove(ORG, USER, confirmed=True, **confirmation(preview))
+        assert done['phase'] == 'complete'
+        assert_member(runtime, home, present=False)
+    assert sum(op == 'member-revoke' for op, _ in sidecar.calls) == int(shape == 'normal')
+
+
+@pytest.mark.parametrize('stage', ['confirmation', 'projection'])
+def test_incomplete_status_stops_removal_until_read_recovers(runtime, home, stage):
+    _, table = setup(runtime, home)
+    sidecar = runtime.membership_sidecar
+    projected = []
+    damaged = False
+
+    def read(op, params, **kwargs):
+        result = sidecar.membership_request(op, params, **kwargs)
+        if op == 'membership-status' and damaged:
+            row, = result['tailnets']
+            if stage == 'confirmation':
+                del row['revision']
+            elif table['members']['b1']['state'] == 'tombstone':
+                del row['members']
+        return result
+
+    def project(sid, receipt):
+        projected.append(receipt['operationId'])
+
+    service = _service(runtime, home, membership_request=read)
+    preview = service.remove(ORG, USER, device_ids=['b1'], project_devices=project)
+    path, = (home / 'tailnet/removals').glob('*.json')
+    before = path.read_bytes()
+    damaged = True
+    with pytest.raises(OrgNetworkError) as refused:
+        service.remove(ORG, USER, confirmed=True, **confirmation(preview), project_devices=project)
+    assert refused.value.code == 'INVALID_STATUS' and not projected
+    assert_member(runtime, home)
+    if stage == 'confirmation':
+        assert path.read_bytes() == before
+        assert not any(op == 'member-revoke' for op, _ in sidecar.calls)
+    else:
+        assert table['members']['b1']['state'] == 'tombstone'
+    damaged = False
+    recovered = _service(runtime, home).remove(ORG, USER, confirmed=True, **confirmation(preview), project_devices=project)
+    assert recovered['phase'] == 'complete' and projected == [preview['operationId']]
+    assert sum(op == 'member-revoke' for op, _ in sidecar.calls) == 1
+
+
 def test_selected_device_preserves_durable_group_directory_and_acl(runtime, home):
     service, table = setup(runtime, home)
     preview = service.remove(ORG, USER, device_ids=['b1'])
@@ -97,10 +195,12 @@ def test_removing_all_selected_devices_preserves_seat_until_explicit_exit(runtim
     assert result['membershipAction'] == 'preserved'
     assert all(table['members'][device]['state'] == 'tombstone' for device in devices)
     assert_member(runtime, home)
+    revision = table['revision']
     full = service.remove(ORG, USER)
     assert full['deviceIds'] == []
     done = service.remove(ORG, USER, confirmed=True, **confirmation(full))
     assert done['phase'] == 'complete'
+    assert table['revision'] == revision
     assert_member(runtime, home, False)
 
 
@@ -311,6 +411,99 @@ def test_orgfs_and_journal_reopen_preserve_user_memberships(runtime, home):
         reopened.close()
 
 
+@pytest.mark.parametrize(('has_leave_record', 'rejoined'), [(False, False), (True, False), (True, True)])
+def test_leave_sweep_after_restart_requires_an_account_leave_record(runtime, home, has_leave_record, rejoined):
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+    from mobe.core.domain.cells.kinds.org.network.request import OrgAddressV2, VerifiedMailboxRequest
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation, register_invitation, resolve_proof
+    from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+    from tests.daemon.org.network.test_org_lifecycle import _as_bob, _bob_added_at
+    from tests.support.tailnet_membership import key
+
+    service, table = setup(runtime, home, ('b1',))
+    sidecar = runtime.membership_sidecar
+    scope = table['tailnetId']
+    now = int(service._now().timestamp() * 1000)
+    expiry = now + 60_000
+    address = OrgAddressV2(scope, 'https://issuer.example.test', 'leave-case', sidecar.local['serverPublic'])
+    invitation = AccountInvitation.create(address, expiry)
+    peer = key('after-restart')
+    proof = VerifiedMailboxRequest(
+        'req-after-restart', address.mailbox_id, address.issuer, 'bob-sub', BOB, peer, now, expiry,
+        invitation.nonce('bob-sub', BOB, peer),
+    )
+    with mailbox_space_lock(home, scope):
+        register_invitation(home, invitation, tailnet_id=scope, now_ms=now)
+    if has_leave_record:
+        with _as_bob(runtime):
+            OrgFsDirectoryStore(runtime.facade).put_leave_request(
+                ORG, BOB, dict(org=ORG, user=BOB, requestedAt='t1', memberAddedAt=_bob_added_at(runtime, ORG)),
+            )
+    table['revision'] += 1
+    table['members']['b1'].update(state='tombstone', revision=table['revision'], address='', clientPublicByServer={})
+    assert resolve_proof(home, scope, scope, proof, now_ms=now, reserve=False) == expiry
+    if rejoined:
+        table['revision'] += 1
+        table['members']['b-new'] = member(BOB, 'b-new') | {'revision': table['revision']}
+    runtime.close()
+    reopened = OrgFsRuntime(
+        home / 'state', node_id='node-a', author='user:' + OWNER,
+        actor_host_factory=lambda: ActorHostCustody(owner='orgfs', fallback=standalone_actor_host_registry),
+    )
+    reopened.membership_sidecar = sidecar
+    try:
+        result = _service(reopened, home).process_leave_requests(ORG)
+        assert bool(result['processed']) is has_leave_record
+        assert_member(reopened, home, not has_leave_record)
+        expected = 'INVITE_WITHDRAWN' if has_leave_record else expiry
+        assert resolve_proof(home, scope, scope, proof, now_ms=now, reserve=False) == expected
+        assert all(row['state'] == 'tombstone' for row in table['members'].values() if row['owner'] == BOB)
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize('device_only', [False, True])
+def test_interruption_after_revoke_preserves_durable_seat_decision(runtime, home, monkeypatch, device_only):
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+    from mobe.core.edge.services.tailnet.lifecycle.departure import journal
+
+    service, table = setup(runtime, home, ('b1',))
+    sidecar = runtime.membership_sidecar
+    preview = service.remove(ORG, USER, device_ids=['b1'] if device_only else None)
+    save = journal.atomic_json_write
+
+    class Interrupted(BaseException):
+        pass
+
+    def interrupt(path, data):
+        if data.get('operationId') == preview['operationId'] and data['phase'] == 'complete':
+            assert table['members']['b1']['state'] == 'tombstone'
+            assert_member(runtime, home, device_only)
+            raise Interrupted
+        return save(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal, 'atomic_json_write', interrupt)
+        with pytest.raises(Interrupted):
+            service.remove(ORG, USER, confirmed=True, **confirmation(preview))
+
+    saved = json.loads(next((home / 'tailnet/removals').glob('*.json')).read_text())
+    assert saved['phase'] == 'tailnet-pending'
+    assert saved['upperLayerReceipt'] == ('preserved' if device_only else 'committed')
+    runtime.close()
+    reopened = OrgFsRuntime(
+        home / 'state', node_id='node-a', author='user:' + OWNER,
+        actor_host_factory=lambda: ActorHostCustody(owner='orgfs', fallback=standalone_actor_host_registry),
+    )
+    reopened.membership_sidecar = sidecar
+    try:
+        assert_member(reopened, home, device_only)
+        assert table['members']['b1']['state'] == 'tombstone'
+    finally:
+        reopened.close()
+
+
 def test_seat_unreadable_after_prepare_stales_before_revoke_and_projection(
     runtime, home, monkeypatch
 ):
@@ -327,7 +520,7 @@ def test_seat_unreadable_after_prepare_stales_before_revoke_and_projection(
     )
     assert preview['phase'] == 'pending-confirmation'
 
-    real_prepare = service._tailnet.prepare_revoke
+    real_prepare = type(service._removal_log()).prepare_revoke
     real_space_meta = runtime.facade.space_meta
     fail_acl = False
 
@@ -343,7 +536,7 @@ def test_seat_unreadable_after_prepare_stales_before_revoke_and_projection(
         return plan
 
     monkeypatch.setattr(runtime.facade, 'space_meta', space_meta_with_outage)
-    monkeypatch.setattr(service._tailnet, 'prepare_revoke', prepare_then_break_acl)
+    monkeypatch.setattr(type(service._removal_log()), 'prepare_revoke', prepare_then_break_acl)
     with pytest.raises(OrgNetworkError) as refused:
         service.remove(
             ORG,
@@ -374,7 +567,7 @@ def test_seat_unreadable_after_commit_blocks_projection_before_callback(
         project_devices=lambda sid, receipt: projected.append((sid, receipt)),
     )
 
-    real_commit = service._tailnet.commit_revoke
+    real_commit = type(service._removal_log()).commit_revoke
     real_space_meta = runtime.facade.space_meta
     fail_acl = False
 
@@ -390,7 +583,7 @@ def test_seat_unreadable_after_commit_blocks_projection_before_callback(
         return receipt
 
     monkeypatch.setattr(runtime.facade, 'space_meta', space_meta_with_outage)
-    monkeypatch.setattr(service._tailnet, 'commit_revoke', commit_then_break_acl)
+    monkeypatch.setattr(type(service._removal_log()), 'commit_revoke', commit_then_break_acl)
     with pytest.raises(OrgNetworkError) as refused:
         service.remove(
             ORG,

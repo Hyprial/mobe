@@ -12,9 +12,9 @@
 //! - First-start factory failure raises `ActorSpawnError` with the factory
 //!   exception as `__cause__` and leaves no record, generation, budget,
 //!   event or dead letter behind (E-10, SUP-10).
-//! - A serial actor's record is inserted before its pump starts and removed
-//!   again if the pump cannot start; the pump is `spawn_linked` to the
-//!   engine supervisor (6.5) and starts at generation 1 (5.1 row 1).
+//! - Install a serial actor only after its pump is ready. Recheck the
+//!   engine gate under the cells write lock so a late factory or pump
+//!   cannot publish an unobserved actor after shutdown took its snapshot.
 //! - A pool builds `pool_size` fresh handler instances up front, one per
 //!   worker, since pools never restart (4, 9.3); if any worker thread
 //!   cannot start, the pool accepts stop, its record is removed and the
@@ -218,9 +218,6 @@ impl EngineInner {
         format!("{prefix}-{n:08x}")
     }
 
-    /// Build the first handler, then either (keyless) insert the record and
-    /// start the linked pump, or (keyed) start and register the pump first
-    /// and install cell + Live slot in one adjudicated key critical section.
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(not(feature = "conformance-handlers"), allow(unused_variables))]
     pub(crate) fn spawn_cell(
@@ -291,64 +288,52 @@ impl EngineInner {
             }),
             cv: Condvar::new(),
         });
-        let Some((pair, start)) = &starter else {
-            self.cells
-                .write()
-                .expect("cells lock")
-                .insert(id.clone(), cell.clone());
-            return match self.establish_pump(&cell, handler) {
-                Established::Started { pump_ref, wake } => {
-                    self.wire_pump(&cell, &pump_ref, wake);
-                    cell.wake();
-                    Ok(SpawnResult::Id(id))
-                }
-                Established::Failed(message) => {
-                    self.remove_failed_cell(&cell, None);
-                    Err(ActorSpawnError::new_err(message))
-                }
-            };
+        let retire = || {
+            if let Some((pair, start)) = &starter {
+                self.retire_keyed_start(pair, start);
+            }
         };
-
-        if self.lifecycle() != Lifecycle::Active {
-            self.remove_failed_cell(&cell, Some((pair, start)));
-            return Err(PyRuntimeError::new_err(
-                "engine-wide drain in progress or completed: spawn is refused",
-            ));
-        }
+        self.require_spawnable().inspect_err(|_| retire())?;
         #[cfg(feature = "conformance-handlers")]
-        self.test_pump_hold
-            .hold_until_released(py, TestHoldPoint::PreEstablish);
-        #[cfg(feature = "conformance-handlers")]
-        if self
-            .test_pump_start_failure
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            let message = format!("engine failed to start actor {id}: injected pump start failure");
-            self.remove_failed_cell(&cell, Some((pair, start)));
-            return Err(ActorSpawnError::new_err(message));
+        if starter.is_some() {
+            self.test_pump_hold
+                .hold_until_released(py, TestHoldPoint::PreEstablish);
+            if self
+                .test_pump_start_failure
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                retire();
+                let message =
+                    format!("engine failed to start actor {id}: injected pump start failure");
+                return Err(ActorSpawnError::new_err(message));
+            }
         }
         let (pump_ref, wake) = match self.establish_pump(&cell, handler) {
             Established::Started { pump_ref, wake } => (pump_ref, wake),
             Established::Failed(message) => {
-                self.remove_failed_cell(&cell, Some((pair, start)));
+                retire();
                 return Err(ActorSpawnError::new_err(message));
             }
         };
         self.wire_pump(&cell, &pump_ref, wake);
-        #[cfg(feature = "conformance-handlers")]
-        self.test_pump_hold
-            .hold_until_released(py, TestHoldPoint::PostEstablish);
-        let installed = {
+        let install = || {
+            let mut cells = self.cells.write().expect("cells lock");
+            if self.lifecycle() != Lifecycle::Active {
+                return false;
+            }
+            cells.insert(id.clone(), cell.clone());
+            true
+        };
+        let installed = if let Some((pair, start)) = &starter {
+            #[cfg(feature = "conformance-handlers")]
+            self.test_pump_hold
+                .hold_until_released(py, TestHoldPoint::PostEstablish);
             let mut keyed = self.keyed.write().expect("keyed lock");
             let owns_start = matches!(
                 keyed.get(pair),
                 Some(KeySlot::Starting(current)) if Arc::ptr_eq(current, start)
             );
-            if self.lifecycle() == Lifecycle::Active && owns_start {
-                self.cells
-                    .write()
-                    .expect("cells lock")
-                    .insert(id.clone(), cell.clone());
+            if owns_start && install() {
                 keyed.insert(pair.clone(), KeySlot::Live(cell.clone()));
                 true
             } else {
@@ -357,6 +342,8 @@ impl EngineInner {
                 }
                 false
             }
+        } else {
+            install()
         };
         if !installed {
             {
@@ -457,17 +444,6 @@ impl EngineInner {
         let ours = matches!(map.get(pair), Some(KeySlot::Starting(s)) if Arc::ptr_eq(s, start));
         if ours {
             map.remove(pair);
-        }
-    }
-
-    fn remove_failed_cell(
-        &self,
-        cell: &Arc<Cell>,
-        claim: Option<(&(String, String), &Arc<StartingKey>)>,
-    ) {
-        self.cells.write().expect("cells lock").remove(&cell.id);
-        if let Some((pair, start)) = claim {
-            self.retire_keyed_start(pair, start);
         }
     }
 

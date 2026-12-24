@@ -31,7 +31,7 @@ dependencies = [
     "httpx==0.28.1",
     "lark-oapi",
     "jsonschema>=4.26,<5",
-    "mcp==2.0.0",
+    "mcp==2.2.0",
     "packaging",
     "PyYAML",
     "typer",
@@ -117,6 +117,10 @@ path = "src/mobe/gui_build_hook.py"
 # staged module change that value again.  Replacing the default keys means
 # pyproject.toml must stay listed.
 [tool.uv]
+constraint-dependencies = [
+    "cryptography==48.0.1; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography>=51.0.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "crates/Cargo.toml" },

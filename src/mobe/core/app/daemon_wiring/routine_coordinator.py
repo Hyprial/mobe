@@ -43,8 +43,11 @@ class RoutineCoordinatorAdapter:
         )
         return self._call(self.coordinator.begin, command)
 
-    def begin_remove(self, *, operation_id, name, enforce_last):
-        command = remove_command(operation_id=operation_id, name=name, enforce_last=enforce_last)
+    def begin_remove(self, *, operation_id, name, enforce_last, expected_registration_id=None):
+        command = remove_command(
+            operation_id=operation_id, name=name, enforce_last=enforce_last,
+            expected_registration_id=expected_registration_id,
+        )
         return self._call(self.coordinator.begin, command)
 
     def wait(self, operation_id, *, timeout):

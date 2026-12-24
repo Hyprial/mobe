@@ -15,12 +15,18 @@ loop is driven by an injected bind that returns a scripted port sequence. The
 end-to-end cases run ``serve`` in this process with real sockets: the injected
 bind binds the first real listener on an explicit bad port, which needs no
 privilege, and then lets the kernel choose.
+
+The listener also turns off Nagle's algorithm, and accepted connections inherit
+that. asyncio does it only for a socket whose ``proto`` is ``IPPROTO_TCP``, which
+these are not; without it Linux held each response for about 40 ms.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+from ipaddress import ip_address
+import json
 import re
 import socket
 from collections.abc import Callable, Iterator, Sequence
@@ -130,6 +136,27 @@ def test_a_listener_held_before_a_failed_bind_is_released() -> None:
     assert closed == [6667]
 
 
+@pytest.mark.parametrize("address", ["127.0.0.1", "::1"])
+def test_an_accepted_connection_sends_small_writes_at_once(address: str) -> None:
+    async def accepted_nodelay() -> int:
+        seen: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+        def accepted(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            connection = writer.get_extra_info("socket")
+            seen.set_result(connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+            writer.close()
+
+        listener = host._listen(address, 0)
+        async with await asyncio.start_server(accepted, sock=listener):
+            _reader, writer = await asyncio.open_connection(address, listener.getsockname()[1])
+            try:
+                return await asyncio.wait_for(seen, 10)
+            finally:
+                writer.close()
+
+    assert asyncio.run(accepted_nodelay()) != 0
+
+
 def _contract_mock_values(name: str) -> list[int]:
     source = CONTRACT_MOCK.read_text(encoding="utf-8")
     match = re.search(rf"(?:export )?const {name}[^=]*=\s*(?:new Set\(\[)?(.*?)\]?[);]", source, re.DOTALL)
@@ -200,6 +227,36 @@ def _stop_soon(monkeypatch: pytest.MonkeyPatch) -> None:
         return server
 
     monkeypatch.setattr(host, "_make_server", make_and_stop)
+
+
+@pytest.mark.parametrize(("requested", "redirected"), [("127.0.0.1", None), ("localhost", None), ("localhost", "::1")])
+def test_ready_line_reports_a_real_loopback_bind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    requested: str, redirected: str | None,
+) -> None:
+    _environment(monkeypatch)
+    _stop_soon(monkeypatch)
+    bound: list[tuple[str, int]] = []
+
+    def bind(address: str, port: int) -> socket.socket:
+        listener = host._listen(redirected or address, port)
+        actual_host, actual_port = listener.getsockname()[:2]
+        if not ip_address(actual_host).is_loopback:
+            listener.close()
+            pytest.fail(f"actual GUI socket is not loopback: {actual_host}")
+        bound.append((actual_host, actual_port))
+        return listener
+
+    monkeypatch.setattr(host, "_LISTEN", bind)
+    code = host.serve(["serve", "--host", requested, "--port", "0", "--root", str(process.asset_root(tmp_path))])
+    assert code == 0
+    ready = next(line.removeprefix(host.READY_PREFIX) for line in capsys.readouterr().out.splitlines()
+                 if line.startswith(host.READY_PREFIX))
+    payload = json.loads(ready)
+    actual_host, actual_port = bound[-1]
+    assert (payload["host"], payload["port"]) == (actual_host, actual_port)
+    url_host = f"[{actual_host}]" if ":" in actual_host else actual_host
+    assert payload["url"] == f"http://{url_host}:{actual_port}"
 
 
 def test_serve_announces_a_port_that_is_not_refused_and_releases_the_held_one(

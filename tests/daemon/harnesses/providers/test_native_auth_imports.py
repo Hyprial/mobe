@@ -247,7 +247,8 @@ def test_failed_authority_rotation_rolls_back_import_receipt_revocation(provider
 
 
 def test_registry_record_cannot_be_applied_to_another_home(provider_app, tmp_path):
-    from mobe.identity import NativeCredentialError, install_native_credential_set
+    from mobe.core.runtime.ports import NativeCredentialError
+    from mobe.identity import install_native_credential_set
 
     app = provider_app
     context = app._agent_registry.native_credential_import_record(ACTOR)
@@ -261,7 +262,8 @@ def test_registry_record_cannot_be_applied_to_another_home(provider_app, tmp_pat
 
 def test_old_record_context_refuses_a_changed_home_resource_before_writing(provider_app, monkeypatch):
     from dataclasses import replace
-    from mobe.identity import NativeCredentialError, install_native_credential_set
+    from mobe.core.runtime.ports import NativeCredentialError
+    from mobe.identity import install_native_credential_set
 
     app = provider_app
     _login(app, "codex", ["auth.json"])

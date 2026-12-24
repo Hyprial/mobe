@@ -44,6 +44,23 @@ class KeySpace:
         padding = "=" * (-len(encoded) % 4)
         return base64.urlsafe_b64decode(encoded + padding).decode("utf-8")
 
+    def announced_identity(self, segment: str) -> str | None:
+        """Read a device name from a received key; None when it is not valid.
+
+        An encoded segment must be the canonical encoding of a nonblank name.
+        Older daemons announce a mailbox name without encoding it, so a
+        segment without the encoding marker is read as it is.
+        """
+
+        try:
+            identity = self.decode_identity(segment)
+            canonical = self.encode_identity(identity)
+        except ValueError:
+            return None
+        if not identity.strip() or segment.startswith("~") and canonical != segment:
+            return None
+        return identity
+
     def inbox(self, actor: str, message_id: str) -> str:
         return f"{self.prefix}/inbox/{self.encode_identity(actor)}/{self.encode_identity(message_id)}"
 
@@ -112,6 +129,15 @@ class KeySpace:
 
     def mailbox_liveliness(self, node: str) -> str:
         return f"{self.prefix}/liveliness/mailbox/{self.encode_identity(node)}"
+
+    def mailbox_liveliness_keys(self, node: str) -> tuple[str, ...]:
+        """Every key a daemon may announce this name under, encoded first."""
+
+        encoded = self.mailbox_liveliness(node)
+        raw = f"{self.prefix}/liveliness/mailbox/{node}"
+        if raw == encoded or node.startswith("~") or set(node) & set("/*$?#"):
+            return (encoded,)
+        return encoded, raw
 
     def mailbox_liveliness_all(self) -> str:
         return f"{self.prefix}/liveliness/mailbox/*"
@@ -219,6 +245,11 @@ class KeySpace:
             f"{_orgfs_segment(space_id, name='space_id')}/"
             f"{_orgfs_segment(node, name='node')}"
         )
+
+    def orgfs3_sync_any(self, node: str) -> str:
+        """Declaration side: one pull handler for every space of one node."""
+
+        return f"{self.prefix}/org/fs3/sync/*/{_orgfs_segment(node, name='node')}"
 
     def orgfs3_update(self, space_id: str) -> str:
         """Protocol 3 broadcast channel of one space's committed updates."""

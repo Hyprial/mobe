@@ -13,7 +13,15 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mobe.kernel import atomic_json_write, ipc_errors, read_private_file
+from mobe.kernel import (
+    atomic_json_write,
+    ipc_errors,
+    log_machine_identity_change,
+    machine_fallback_fingerprint,
+    MachineIdentity,
+    read_private_file,
+    warn_changed_fallback,
+)
 from ..crypto import decode
 from ..models import Error
 from ..store import Store as SigningStore
@@ -24,17 +32,21 @@ from .models import Record
 
 class Store:
     def __init__(self, *, state_dir: Path, kind: str, subject: str | None,
-                 device_uid: str, fingerprint: str):
+                 device_uid: str, identity: MachineIdentity):
         def valid(value):
             return (isinstance(value, str) and bool(value) and len(value) <= 1024
                     and not any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in value))
 
-        if (kind not in ("user", "host") or not valid(device_uid) or not valid(fingerprint)
+        if (kind not in ("user", "host") or not valid(device_uid)
+                or (identity.fingerprint is not None and not valid(identity.fingerprint))
                 or (kind == "user" and not valid(subject))
                 or (kind == "host" and subject is not None)):
             raise Error(ipc_errors.PAYLOAD_INVALID)
         self.kind, self.subject = kind, subject
-        self.device_uid, self.fingerprint = device_uid, fingerprint
+        self.device_uid = device_uid
+        self.identity = identity
+        self.fingerprint = identity.fingerprint
+        self.identity_status = identity.status
         # Structured, collision-resistant locator; never interpolate sub/device
         # into a path. Full identity is rechecked when reading each record.
         locator = json.dumps([kind, subject, device_uid], separators=(",", ":")).encode()
@@ -42,7 +54,7 @@ class Store:
         # Reuse U1's privacy/locking mechanics, NOT its signing records/lifecycle.
         self._fence = SigningStore(state_dir=state_dir, owner="encryption-local",
                                   subject=subject or "host", device_uid=device_uid,
-                                  fingerprint=fingerprint)
+                                  identity=identity)
         self.root = Path(state_dir) / "identity" / "encryption-keys" / slug
         self._fence.root = self.root
 
@@ -78,9 +90,19 @@ class Store:
                             private, value["createdAt"], value["state"])
         except (OSError, ValueError, TypeError, KeyError, UnicodeError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
+        if self.fingerprint is None:
+            return record
         if record.fingerprint != self.fingerprint and record.state == "local":
-            record = replace(record, state="quarantined")
-            self._write(record)
+            if self.identity_status == "known" and record.fingerprint == machine_fallback_fingerprint():
+                record = replace(record, fingerprint=self.fingerprint)
+                self._write(record)
+                log_machine_identity_change("updated", "unknown", self.identity.source)
+            elif self.identity_status == "absent":
+                warn_changed_fallback()
+            else:
+                record = replace(record, state="quarantined")
+                self._write(record)
+                log_machine_identity_change("quarantined", "unknown", self.identity.source)
         return record
 
     @staticmethod
@@ -92,6 +114,8 @@ class Store:
 
     def ensure(self) -> dict:
         """Idempotent explicit local provisioning, not trusted publication."""
+        if self.fingerprint is None:
+            raise Error(ipc_errors.USER_KEY_ABSENT)
         with self._fence.locked():
             try:
                 record = self._read()
@@ -102,6 +126,14 @@ class Store:
                 record = Record(self.kind, self.subject, self.device_uid, self.fingerprint,
                                 kid, public, private, datetime.now(UTC).isoformat())
                 self._write(record)
+            if (self.kind == "user" and self.identity_status == "known"
+                and record.state == "quarantined" and record.fingerprint == self.fingerprint
+                and record.private_key is not None):
+                record = replace(record, state="local")
+                try:
+                    self._write(record)
+                except OSError:
+                    raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
             self._require_local(record)
             return record.public()
 

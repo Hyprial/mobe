@@ -88,8 +88,8 @@ class FakeMailboxWireContract:
     def __init__(self, *, expected_aud: str = "mobe") -> None:
         self._expected_aud = expected_aud
 
-    def build_create_mailbox(self) -> MailboxHttpRequest:
-        return MailboxHttpRequest(method="POST", path="/_fake/mailbox/create", json_body={})
+    def build_create_mailbox(self, purpose: str) -> MailboxHttpRequest:
+        return MailboxHttpRequest(method="POST", path="/_fake/mailbox/create", json_body={"purpose": purpose})
 
     def parse_create_mailbox(
         self, issuer: str, status: int, payload: Any
@@ -289,6 +289,31 @@ class FakeMailboxWireContract:
             raise ValueError("preferred-username-claim-mismatch")
 
 
+_ANSWER_GATE_LIMIT_SECONDS = 60.0
+
+
+@dataclass
+class MailboxAnswerGate:
+    """Order an answer after something the test does, instead of after a delay.
+
+    The gate waits at most ``_ANSWER_GATE_LIMIT_SECONDS``: a deadman, so an
+    abandoned test cannot park a handler for ever.
+
+    #1975: the sign-in identity race used to be arranged by a 0.05s mutator and
+    a 0.25s answer delay, so a busy machine could answer before the change.  The
+    server now says the request has arrived and holds its answer until the test
+    releases it, which makes "the change lands before the answer" an order of
+    events rather than a race between two durations.
+    """
+
+    received: threading.Event = field(default_factory=threading.Event)
+    answer: threading.Event = field(default_factory=threading.Event)
+
+    def hold(self) -> None:
+        self.received.set()
+        self.answer.wait(_ANSWER_GATE_LIMIT_SECONDS)
+
+
 @dataclass
 class FakeMailboxState:
     active_refresh: str = f"{SECRET_REFRESH_PREFIX}0"
@@ -305,6 +330,7 @@ class FakeMailboxState:
         default_factory=dict
     )
     delay_seconds: dict[str, float] = field(default_factory=dict)
+    answer_gates: dict[str, MailboxAnswerGate] = field(default_factory=dict)
     override_read_request_id: str | None = None
     override_read_mailbox_id: str | None = None
     override_list_mailbox_id: str | None = None
@@ -404,6 +430,9 @@ class FakeBetterAuthMailboxServer:
                         }
                     )
                     delay = outer.state.delay_seconds.get(path, 0.0)
+                    gate = outer.state.answer_gates.get(path)
+                if gate is not None:
+                    gate.hold()
                 if delay > 0:
                     time.sleep(delay)
 

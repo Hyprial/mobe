@@ -56,13 +56,14 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, type Dispatch, type ReactNode } from 'react';
 import { accessRefusal } from '../../client';
-import { IconButton, type MenuItem } from '../../components/primitives';
+import { Button, Dialog, IconButton, type MenuItem } from '../../components/primitives';
 import { NotificationsProvider, unavailableNotice } from '../../components/notifications';
 import { ObjectOrgPillContext, ShellLayoutContext } from '../../components/shell';
 import { ToastHost } from '../../components/ToastHost';
 import '../../components/notification.css';
-import { useAccountSettings } from '../../features/account';
-import { OrgDomainProvider, UNWIRED_SOURCE, useCurrentInviteOrg, useOrgDomain } from '../../features/org';
+import { AccountProgressPanel, useAccountSettings } from '../../features/account';
+import { OrgDialogScreen, OrgDomainProvider, UNWIRED_SOURCE, useCurrentInviteOrg, useOrgDomain } from '../../features/org';
+import { createInviteLogin, useInviteLogin, type InviteLogin } from './invite-login';
 import { canOpenServices, createDaemonProxyApi } from '../../features/settings';
 import {
   backToChatRoute,
@@ -70,6 +71,7 @@ import {
   isShellModal,
   landingRoute,
   pageRoute,
+  type ChatRoute,
   type GuiPage,
   type GuiPageWithoutRequiredParams,
   type GuiRoute,
@@ -92,6 +94,7 @@ export interface AppShellProps {
   readonly agentSeed?: CompositionInputs['agentSeed'];
   readonly hiddenPages?: ReadonlySet<GuiPage>;
   readonly registry?: RouteRegistry;
+  readonly inviteLogin?: InviteLogin;
 }
 
 const PORTS = new WeakMap<object, Map<string, unknown>>();
@@ -180,6 +183,7 @@ function ShellBody({
   authenticated,
   loginConfirmed,
   onRefreshAccount,
+  inviteLogin,
 }: ShellBodyProps) {
   const capabilities = useGuiCapabilities();
   const theme = useTheme();
@@ -235,12 +239,14 @@ function ShellBody({
   useLoginLanding(account, capabilities, route, can('chat'), navigate);
   const openPopover = useCallback((popover: ShellPopover | null) => dispatch({ type: 'shell-popover', popover }), [dispatch]);
   const closePopover = useCallback(() => dispatch({ type: 'shell-popover', popover: null }), [dispatch]);
+  const moveChat = useCallback((next: ChatRoute) => dispatch({ type: 'move-chat', route: next }), [dispatch]);
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
   const notify = useCallback((input: Parameters<ShellApi['notify']>[0]) => dispatch({ type: 'push-notice', ...input }), [dispatch]);
 
   const shell = useMemo<ShellApi>(() => ({
     route,
     navigate,
+    moveChat,
     backToChat: () => navigate(backToChatRoute(shellState.lastChat)),
     lastChat: shellState.lastChat,
     openPanel,
@@ -258,7 +264,7 @@ function ShellBody({
     currentOrgId: shellState.currentOrgId,
     setCurrentOrgId: (orgId) => dispatch({ type: 'shell-current-org', orgId }),
     ...(capabilities.beginTransition ? { beginTransition: capabilities.beginTransition } : {}),
-  }), [route, navigate, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
+  }), [route, navigate, moveChat, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
 
   const contextFor = (module: RouteModule): RouteContext => ({
     shell,
@@ -298,6 +304,10 @@ function ShellBody({
   const deviceLabel = value<string | null>('deviceLabel', null);
 
   const hiddenKey = [...hidden].sort().join(',');
+  const localInviteLogin = useMemo(createInviteLogin, []);
+  const org = useOrgDomain();
+  const invitation = useInviteLogin(inviteLogin ?? localInviteLogin, account, committedRoute.page,
+    capabilities.orgSource !== undefined && capabilities.orgSource !== UNWIRED_SOURCE && org.refusal('joinByLink') === null, notify);
   const hasPopover = useCallback(
     (popover: ShellPopover) => {
       if (registry.popovers[popover] === undefined) return false;
@@ -342,9 +352,25 @@ function ShellBody({
     return (subject: ObjectPanelSubject) => <Slot render={() => render({ ...contextFor(pillModule), subject })} />;
   }, [pillModule, capabilities, route, state, shellState, authenticated, agentSeed, dispatch, shell, canCall]);
 
-  const modal = shellState.popover && isShellModal(shellState.popover) && hasPopover(shellState.popover)
-    ? renderPopover(shellState.popover)
-    : null;
+  const session = account.snapshot.account;
+  const accountName = session.status === 'authenticated' ? session.username?.trim() || session.owner?.trim() || null : null;
+  const modal = invitation.owner !== null
+    ? <OrgDialogScreen initialMode="join" accountName={accountName} held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
+    : invitation.unavailable
+      ? <Dialog open title="登录后加入组织" onClose={invitation.close}>
+          <p role="status">暂时无法加入组织。</p>
+          <Button variant="text" onClick={invitation.close}>取消</Button>
+        </Dialog>
+    : invitation.authorizing
+      ? <Dialog open title="登录后加入组织" closeLabel="关闭" onClose={() => void invitation.cancel()}>
+          <AccountProgressPanel progress={account.progress} active authorizing confirming={invitation.confirming}
+            cancelLabel="取消登录"
+            onCancel={() => void invitation.cancel()}
+            {...(capabilities.account.openAuthorization ? { onOpenAuthorization: capabilities.account.openAuthorization } : {})} />
+          <Button variant="text" onClick={() => void invitation.cancel(true)}>更换邀请</Button>
+        </Dialog>
+      : shellState.popover && isShellModal(shellState.popover) && hasPopover(shellState.popover)
+        ? renderPopover(shellState.popover) : null;
   const anchoredPopover = shellState.popover && !isShellModal(shellState.popover) ? shellState.popover : null;
 
   useEffect(() => {
@@ -370,7 +396,7 @@ function ShellBody({
   const page = loginRequired
     ? <LoginRequiredPage key={route.page} page={route.page} confirmed={loginConfirmed}
         onLogin={() => navigate({ page: 'settings' })} onRefresh={onRefreshAccount}
-        daemonProxy={daemonProxy} />
+        daemonProxy={daemonProxy} onInvite={inviteLogin && invitation.mayStart ? invitation.start : undefined} />
     : pageModule && pageRender ? <Slot key={route.page} render={() => pageRender({ ...contextFor(pageModule), route })} /> : null;
 
   const chatLanding = route.page === 'chat' && !route.conversationId && !route.targetUri;

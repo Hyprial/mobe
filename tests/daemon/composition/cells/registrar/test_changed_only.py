@@ -78,3 +78,15 @@ def test_another_writer_changing_one_cell_reconciles_only_its_agent(app, monkeyp
                             expect_revision=cell.revision)
         assert work.take() == (["worker-1"], 0)
         assert work.take() == ([], 0)
+
+
+def test_exclusions_only_wake_runtime(app, monkeypatch):
+    agent = app.agents.require("worker-2")
+    with watched(app, monkeypatch) as work:
+        kicks = []
+        monkeypatch.setattr(work.runtime, "kick", lambda: kicks.append(True))
+        with monkeypatch.context() as patch:
+            patch.setattr(work.registrar, "_lock", None)
+            work.registrar.exclusions_changed(agent.agent_id)
+        assert kicks == [True]
+        assert work.take() == ([], 0)

@@ -351,9 +351,16 @@ export interface LeavePreview {
   readonly impact: string;
 }
 
+export interface PendingRoster {
+  readonly spaceId: string;
+  readonly spaceOwner: string;
+  readonly selfOwner: string;
+}
+
 /** 一个组织的明细；各字段为 null 时表示来源未提供。 */
 export interface OrgDetail {
   readonly identityIssue?: string;
+  readonly pendingRoster?: PendingRoster;
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;
@@ -448,6 +455,8 @@ export type OrgResult<T = undefined> =
       readonly requestId?: string;
       /** REQUEST_PENDING / RATE_LIMITED 返回的等待毫秒数。 */
       readonly retryAfterMs?: number;
+      /** org.join 的 REQUEST_PENDING：这台设备更早的加入申请仍在处理，等完后用同一链接再试一次。 */
+      readonly earlierRequest?: true;
     }
   | { readonly kind: 'skipped'; readonly message: string }
   | { readonly kind: 'submitted'; readonly message?: string }
@@ -532,7 +541,7 @@ export interface OrgGateway {
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
    */
-  loadOrgDetail(orgId: string): Promise<OrgResult>;
+  loadOrgDetail(orgId: string, recheck?: { readonly roster: PendingRoster; readonly signal: AbortSignal }): Promise<OrgResult>;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
   previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;

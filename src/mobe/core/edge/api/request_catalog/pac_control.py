@@ -2,7 +2,7 @@
 # - B5b declares the five fenced PAC write methods (pac.flag.set,
 #   pac.flag.reset, pac.graph.activate, pac.graph.close, pac.actor.stop) as
 #   IPC-only, handler-validated, mutating unary bindings delegating directly
-#   to DaemonApplication._ipc_pac_write with shallow-copied dict params.
+#   to PacControlPort.dispatch_pac_write with shallow-copied dict params.
 # - ipc_param_validation="handler" preserves _pac_bound_caller precedence over
 #   field-level _required_string checks and legacy open-object parameter shapes.
 # - Result schemas close every observed direct, PacGraphAuthority, and
@@ -18,10 +18,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ..ports.pac.control import PacControlPort
 from .workflow.control_schemas import (
     ANY_JSON,
     BOOLEAN,
@@ -422,29 +424,39 @@ PAC_ACTOR_STOP = _spec(
 )
 
 
-def _handle_pac_flag_set(app, params, *, trusted_message_origin=None):
+def _handle_pac_flag_set(
+    app: PacControlPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
     del trusted_message_origin
-    return app._ipc_pac_write("pac.flag.set", dict(params))
+    return app.dispatch_pac_write("pac.flag.set", dict(params))
 
 
-def _handle_pac_flag_reset(app, params, *, trusted_message_origin=None):
+def _handle_pac_flag_reset(
+    app: PacControlPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
     del trusted_message_origin
-    return app._ipc_pac_write("pac.flag.reset", dict(params))
+    return app.dispatch_pac_write("pac.flag.reset", dict(params))
 
 
-def _handle_pac_graph_activate(app, params, *, trusted_message_origin=None):
+def _handle_pac_graph_activate(
+    app: PacControlPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
     del trusted_message_origin
-    return app._ipc_pac_write("pac.graph.activate", dict(params))
+    return app.dispatch_pac_write("pac.graph.activate", dict(params))
 
 
-def _handle_pac_graph_close(app, params, *, trusted_message_origin=None):
+def _handle_pac_graph_close(
+    app: PacControlPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
     del trusted_message_origin
-    return app._ipc_pac_write("pac.graph.close", dict(params))
+    return app.dispatch_pac_write("pac.graph.close", dict(params))
 
 
-def _handle_pac_actor_stop(app, params, *, trusted_message_origin=None):
+def _handle_pac_actor_stop(
+    app: PacControlPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
     del trusted_message_origin
-    return app._ipc_pac_write("pac.actor.stop", dict(params))
+    return app.dispatch_pac_write("pac.actor.stop", dict(params))
 
 
 BINDINGS = (

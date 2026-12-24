@@ -250,6 +250,7 @@ def claude_leg_launch_command(
         "env", f"MOBE_HOME={root}", f"CLAUDE_CONFIG_DIR={config_dir}",
         "UV_CACHE_DIR=/tmp/uv-cache-claude-leg", "TERM=xterm-256color",
         *[f"{key}={value}" for key, value in cc_environment.items()],
+        "MOBE_SERVICE_AUTOINSTALL=0",
         *mobe, "agent", "start", "claude", "--name", name, "--cwd", str(workspace),
         "--model", CC_WORKER_MODEL,
     ]
@@ -292,6 +293,7 @@ def run_claude(args: argparse.Namespace, deadline: float) -> str:
             "MOBE_OWNER": "e2e",
             "MOBE_NODE_ID": f"claude-leg-{uuid4().hex[:8]}",
             "MOBE_NETWORK_ISOLATED": "1",
+            "MOBE_SERVICE_AUTOINSTALL": "0",
             "CLAUDE_CONFIG_DIR": str(config_dir),
             "UV_CACHE_DIR": "/tmp/uv-cache-claude-leg",
         }

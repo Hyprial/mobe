@@ -32,7 +32,10 @@
 #   --link-mode copy`. The staged interpreter is never executed here (a
 #   cross or fake tree cannot run); uv's own Python 3.12 drives the install
 #   and the triple selects the wheels (macOS: minimum 13.0, the mobe
-#   wheel's own tag). The mobe wheel follows with `--no-deps`; its
+#   wheel's own tag). `--no-config` keeps the repository's `[tool.uv]`
+#   constraints out: the exported lock already names every version, and uv
+#   refuses a constraint that is not `==` together with `--require-hashes`.
+#   The mobe wheel follows with `--no-deps`; its
 #   platform tag must be the lock's or `any`. `--link-mode copy` keeps the
 #   staged files from sharing inodes with uv's cache.
 # - uv 0.11.7 has no `--no-installer-metadata`, so the script removes
@@ -311,7 +314,7 @@ def install(site: Path, requirements: Path, wheel: Path, lock: dict[str, Any], e
     common = [
         "--target", str(site), "--python", sys.executable, "--python-version", lock["python"],
         "--python-platform", entry["pythonPlatform"], "--only-binary", ":all:", "--link-mode", "copy",
-        "--no-compile-bytecode", "--quiet",
+        "--no-compile-bytecode", "--quiet", "--no-config",
     ]
     if offline:
         common.append("--offline")

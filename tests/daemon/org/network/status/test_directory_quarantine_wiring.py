@@ -19,7 +19,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     network_directory_projection,
 )
 from mobe.core.domain.cells.kinds.org.network.ipc import _build_service, directory_peers_for_app
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import OrgNetworkApp, make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import DirectoryDevice
@@ -76,7 +76,7 @@ def test_network_service_default_store_reuses_injected_quarantine(
     logs = LogRecorder()
 
     for _ in range(2):
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=runtime.facade,
             home=tmp_path,
             node_id="other-node",
@@ -307,6 +307,8 @@ def test_real_composition_quarantines_three_versionless_production_shapes(
     logs = LogRecorder()
     home = tmp_path / "home"
     app = SimpleNamespace(
+        _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=home,
         node_id="local-node",
         owner="owner@example",
@@ -322,12 +324,12 @@ def test_real_composition_quarantines_three_versionless_production_shapes(
         _forwarding_status_json=lambda: {},
     )
 
-    store_ids: set[int] = set()
+    stores: list[OrgFsDirectoryStore] = []
     quarantine_ids: set[int] = set()
     for _ in range(3):
         directory_peers_for_app(app)
         service = _build_service(app)
-        store_ids.add(id(service._store))
+        stores.append(service._store)
         quarantine_ids.add(id(service._store._invalid_device_quiet))
         network_directory_projection(
             service._store,
@@ -339,7 +341,7 @@ def test_real_composition_quarantines_three_versionless_production_shapes(
 
     assert parses == 1
     assert logs.count("directory.device_invalid") == 3
-    assert len(store_ids) == 3
+    assert len({id(store) for store in stores}) == 3
     assert quarantine_ids == {id(app._org_directory_quarantine.entries)}
     assert len(observations) == 3
     assert all(item["previousIsNone"] is True for item in observations)

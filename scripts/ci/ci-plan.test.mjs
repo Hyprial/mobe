@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { makePlan, component, infrastructure } from './ci-plan.mjs';
 
+process.env.GITHUB_ACTIONS = 'true';
+
 function repo(t) {
   const root = mkdtempSync(join(tmpdir(), 'ci-routing-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -759,6 +761,7 @@ test('native conformance selects engine inputs and keeps document test inputs on
     ['.github/workflows/gate-python.yml', true, true],
     ['.github/workflows/kp027-native-candidate.yml', true, false],
     ['.github/workflows/wheel-release.yml', true, false],
+    ['.github/workflows/wheel-build.yml', true, false],
     ['gui/src/App.tsx', false, false],
     ['sidecar/mobe-tailcat/internal/serve/main.go', false, false],
     ['.github/workflows/gate-gui.yml', true, false],

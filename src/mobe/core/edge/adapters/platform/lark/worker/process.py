@@ -239,10 +239,15 @@ class LarkWorkerProcess:
                 pass
 
     def _run_ready(self) -> None:
+        started = time.monotonic()
         try:
             message, pending = _read_ready(self._ready_fd, self._startup_timeout)
         except _ReadyTimeout:
-            self._fail("did not become online")
+            elapsed = time.monotonic() - started
+            self._fail(
+                f"loading timed out after {elapsed:.3f}s "
+                f"(limit {self._startup_timeout:g}s)"
+            )
             return
         except _ReadyEOF:
             self._fail("failed before becoming online" + self._last_words())
@@ -502,12 +507,7 @@ class LarkWorkerProcess:
                         raise ConnectionError("Lark reply worker disconnected")
                     buffer.extend(chunk)
                 response = json.loads(buffer.partition(b"\n")[0])
-        except (
-            OSError,
-            RuntimeError,
-            json.JSONDecodeError,
-            UnicodeError,
-        ):
+        except (OSError, RuntimeError, ValueError):
             self._break_control_channel(control)
             return False
         if (

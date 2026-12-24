@@ -246,7 +246,7 @@ def block_path(conversation_id: str) -> str:
 def decode_blocks(content: str) -> BlockMap:
     try:
         values = json.loads(content)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise RecordUnavailable("invalid-block-document") from error
     if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
         raise RecordUnavailable("invalid-block-document")
@@ -408,7 +408,7 @@ def _likes(values: BlockMap) -> dict[str, set[str]]:
             continue
         try:
             row = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(row, dict) or row.get("kind") != "like" or row.get("active") is not True:
             continue
@@ -487,15 +487,18 @@ def parse_records(content: str) -> dict[str, RecordEntry]:
 
     records = {}
     for block_id, value in decode_blocks(content).items():
-        entry = RecordEntry.from_line(value)
+        try:
+            raw = json.loads(value)
+        except (ValueError, RecursionError):
+            continue
+        entry = RecordEntry.from_json(raw)
         if entry is None or entry.message_id != block_id:
             continue
         records[entry.key] = entry
-        raw = json.loads(value)
         for source in raw.get("sources", []):
             if not isinstance(source, dict) or set(source) != _SOURCE_FIELDS:
                 continue
-            copy = RecordEntry.from_line(json.dumps({**raw, **source}))
+            copy = RecordEntry.from_json({**raw, **source})
             if copy is not None:
                 records[copy.key] = copy
     return records
@@ -510,10 +513,14 @@ def _record(values: BlockMap, entry: RecordEntry) -> bool:
     if value is None:
         values[entry.message_id] = entry.to_line().rstrip()
         return True
-    stored = RecordEntry.from_line(value)
+    try:
+        raw = json.loads(value)
+    except (ValueError, RecursionError) as error:
+        raise RecordUnavailable("conflicting-block") from error
+    stored = RecordEntry.from_json(raw)
     if (
         stored is not None and stored.source == OWNER_HISTORY_SOURCE
-        and entry.source != OWNER_HISTORY_SOURCE and not json.loads(value).get("sources")
+        and entry.source != OWNER_HISTORY_SOURCE and not raw.get("sources")
         and stored != replace(
             entry, key=stored.key, source=stored.source, position=stored.position, recorded_at_ms=stored.recorded_at_ms,
         )
@@ -526,11 +533,13 @@ def _record(values: BlockMap, entry: RecordEntry) -> bool:
         raise RecordUnavailable("conflicting-block")
     if stored.key == entry.key or stored.body != entry.body or stored.payload_sha256 != entry.payload_sha256:
         return False
-    raw = json.loads(value)
     sources = raw.setdefault("sources", [])
     if all(source["key"] != entry.key for source in sources):
         sources.append({k: v for k, v in entry.to_json().items() if k in _SOURCE_FIELDS})
-        values[entry.message_id] = json.dumps(raw, sort_keys=True, separators=(",", ":"))
+        try:
+            values[entry.message_id] = json.dumps(raw, sort_keys=True, separators=(",", ":"))
+        except (ValueError, RecursionError) as error:
+            raise RecordUnavailable("conflicting-block") from error
     return False
 
 

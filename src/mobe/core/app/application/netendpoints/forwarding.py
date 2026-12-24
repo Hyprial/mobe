@@ -28,8 +28,8 @@
 # - The forwarding reconcile keeps slot binding, the endpoint read and the
 #   redial, none of which takes an org actor. Degraded-redemption retry,
 #   directory publication, leave processing and the service-admission offer
-#   are best-effort org upkeep and run on their own org-maintenance cadence,
-#   which only the maintenance tick submits and nothing waits on.
+#   are best-effort org upkeep. The maintenance tick and saved Agent listing
+#   changes submit to the same org-maintenance cadence without waiting.
 # - Raising the cap was rejected: the other end of the cycle is the org
 #   actor's 30 s call timeout, so a larger cap only makes the join stall longer.
 """Forwarding sidecar operations: supervisor start, exposure warnings, redial and status."""
@@ -42,7 +42,7 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
@@ -59,6 +59,8 @@ from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarError,
     ForwardingSidecarSupervisor,
 )
+from mobe.core.edge.services.forwarding.membership import attach
+from mobe.core.edge.services.tailnet import RemovalJournal
 from mobe.core.edge.services.forwarding.slots import (
     ensure_slots_dir,
     reconcile_slot_bindings,
@@ -66,10 +68,6 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 from mobe.core.runtime.ports import LocalReferences, Scope
-if TYPE_CHECKING:
-    from mobe.core.runtime.ports import SpaceAdmissionSnapshot
-
-
 
 
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
@@ -108,6 +106,9 @@ def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
 class _ForwardingOpsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    _attach_org_peers = staticmethod(attach)
+    _removal_journal = RemovalJournal
+
     def _start_forwarding_supervisor(self) -> ForwardingSidecarError | None:
         if (
             not self._forwarding_environment
@@ -141,8 +142,7 @@ class _ForwardingOpsMixin:
             slot_transport=slot_transport(),
             on_slots_reported=lambda ids: record_tcp_slot_ports(self, ids),
             up_slots=lambda: slot_store_for_app(self).specs(),
-            on_installed=getattr(self, "_service_admission_installed", None),
-            admission_source=getattr(self, "_serve_org_admission", None),
+            on_installed=getattr(self, "_sidecar_installed", None),
             dm_roster_source=getattr(self, "_serve_dm_roster", None),
             launch_environ=lambda source: _project_forwarding_environment(
                 self.mobe_home, source
@@ -202,11 +202,6 @@ class _ForwardingOpsMixin:
                 **event,
             )
 
-    def _serve_org_admission(self, tailnet_id: str, space_id: str, requester: str) -> dict[str, object] | None:
-        from .org_admission import serve_org_admission
-
-        return serve_org_admission(self, tailnet_id, space_id, requester)
-
     def _serve_dm_roster(self, tailnet_id: str, space_id: str, requester: str, query: dict) -> dict | None:
         from .reconciliation.dm_roster import serve_dm_roster
 
@@ -221,23 +216,9 @@ class _ForwardingOpsMixin:
         except ForwardingSidecarError:
             raise
         except _AdmitFailure as error:
-            raise ForwardingSidecarError("Unverified DM roster.", code=error.code) from error
+            raise ForwardingSidecarError("Unverified DM roster.", code=error.code, cause="roster-unverified") from error
         except Exception as error:
             raise ForwardingSidecarError("DM roster unavailable.", code="AUTHORITY_UNREACHABLE") from error
-
-    def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
-        from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
-
-        from .org_admission import refresh_org_admission
-
-        try:
-            return refresh_org_admission(self, directory_id, space_id)
-        except ForwardingSidecarError as error:
-            raise OrgFsError("unavailable", {
-                "reason": "admission-authority-unavailable", "sidecarCode": error.code,
-            }) from error
-        except TimeoutError as error:
-            raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"}) from error
 
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.
@@ -516,7 +497,9 @@ class _ForwardingOpsMixin:
         """
 
         from .reconciliation import reconcile_invitations
+        from .reconciliation.signing_keys import handover_for
 
+        handover_for(self).run()
         try:
             reconcile_invitations(self)
             self._retry_degraded_redemption_throttled()
@@ -683,11 +666,10 @@ class _ForwardingOpsMixin:
     def _publish_org_directory_if_address_changed(self) -> None:
         """Refresh directory address and per-server client-key projections.
 
-        The sidecar writes the Tailcat address file once it is up; until then
-        there is nothing publishable, and after a rotation the row must be
-        rewritten. The address digest triggers immediate publication; a
-        bounded cadence also discovers newly published peer server keys.
-        Best effort: a failure is retried on a later maintenance tick.
+        Retry a new sidecar address on every maintenance tick until published.
+        A saved listing change also publishes immediately and gets one quick
+        retry on failure, then follows the regular 10-second interval. An
+        unpublished address takes priority when both are pending.
         """
 
         try:
@@ -698,22 +680,35 @@ class _ForwardingOpsMixin:
             return
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         now = time.monotonic()
-        address_changed = digest != getattr(
-            self, "_org_directory_address_digest", None
-        )
-        last = getattr(self, "_org_directory_keys_checked_at", None)
+        address_changed = digest != getattr(self, "_org_directory_address_digest", None)
+        refresh_pending = self._org_inventory_refresh_pending
+        listing_refresh = refresh_pending.is_set()
+        quick_retry = getattr(self, "_org_inventory_quick_retry", False)
+        listing_attempted_at = getattr(self, "_org_inventory_retry_attempted_at", None)
+        last = listing_attempted_at
+        if last is None:
+            last = getattr(self, "_org_directory_keys_checked_at", None)
         if (
             not address_changed
+            and not listing_refresh
+            and not quick_retry
             and last is not None
             and now - last < _ORG_KEY_PUBLICATION_INTERVAL_SECONDS
         ):
             return
         from mobe.core.domain.cells.kinds.org.network import publish_self_for_app
 
+        if listing_refresh:
+            refresh_pending.clear()
+        if listing_refresh or listing_attempted_at is not None:
+            self._org_inventory_retry_attempted_at = now
+        self._org_inventory_quick_retry = listing_refresh
         outcome = publish_self_for_app(self)
         self._org_directory_keys_checked_at = now
         if not outcome.get("skipped") and not outcome.get("errors"):
             self._org_directory_address_digest = digest
+            self._org_inventory_quick_retry = False
+            self._org_inventory_retry_attempted_at = None
 
     def _redial_forwarding(self, current: tuple[str, ...]) -> None:
         """Rebuild the session to dial ``current`` when it names a new endpoint.
@@ -808,6 +803,12 @@ class _ForwardingOpsMixin:
                 )
                 self._forwarding_cadence = cadence
             return cadence
+
+    def _request_org_inventory_refresh(self) -> None:
+        """Mark a saved listing change and wake the org maintenance effect."""
+
+        self._org_inventory_refresh_pending.set()
+        self._submit_org_maintenance()
 
     def _submit_org_maintenance(self) -> None:
         """Hand one org upkeep pass to its own cadence; never runs it inline."""
@@ -958,6 +959,7 @@ class _ForwardingOpsMixin:
             raise ForwardingSidecarError(
                 f"forwarding detach failed: {waiter.detail}",
                 code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+                cause="reconcile-failed",
             )
         return waiter.result
 
@@ -985,5 +987,6 @@ class _ForwardingOpsMixin:
             raise ForwardingSidecarError(
                 f"forwarding reconcile for {reason} failed: {waiter.detail}",
                 code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+                cause="reconcile-failed",
                 details=None if waiter.code else {"reason": reason},
             )

@@ -390,19 +390,19 @@ def test_dataless_and_non_ipc_error_code_translation_across_boundaries(
 def test_in_process_direct_helper_keeps_codex_carrier_passthrough_shape(
     isolated: Any,
 ) -> None:
-    """Observe direct _ipc_worker_channel_request invocation used by Codex carrier."""
+    """Observe direct dispatch_worker_relay invocation used by Codex carrier."""
 
     _, app, _, binding = isolated
     bob = app.agents.get("bob").uri
 
-    whoami = app._ipc_worker_channel_request(
+    whoami = app.dispatch_worker_relay(
         binding.envelope(inner_frame("identity.whoami"))
     )
     assert whoami["actor"] == binding.actor
     assert whoami["sessionRegistered"] is True
 
     with pytest.raises(DaemonRequestError) as caught:
-        app._ipc_worker_channel_request(
+        app.dispatch_worker_relay(
             binding.envelope(
                 inner_frame(
                     "message.send",

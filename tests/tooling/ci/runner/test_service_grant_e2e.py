@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import importlib
-import io
 import json
 import runpy
+import socket
 import socketserver
 import subprocess
 import sys
+import threading
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from mobe.core.app.configuration.network_profile import NetworkProfile
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNNER = ROOT / "contract/e2e/run-service-grant.py"
@@ -26,59 +29,104 @@ def runner(monkeypatch):
     return runpy.run_path(str(RUNNER))
 
 
-def test_cli_profile_arguments(runner, capsys):
+@pytest.mark.parametrize("ambient_config", [False, True])
+def test_role_isolation_precedes_all_guards_and_logins(runner, tmp_path, monkeypatch, ambient_config):
+    host = tmp_path / "fake-host"
+    settings = host / "magpie" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_bytes(b'{"synthetic":true}\n')
+    for key in ("HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "PYTHONPATH"):
+        monkeypatch.setenv(key, str(host))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    if ambient_config:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(host))
+    profile = NetworkProfile(org="fixture", issuer=ISSUER, client_id=CLIENT)
+    scenario = runner["Scenario"](tmp_path / "run", Path("mobe"), "sidecar", {}, profile, magpie="fixture-magpie")
+    scenario_globals = scenario.login.__globals__
+    monkeypatch.setitem(scenario_globals, "read_onboarding_identity", lambda home: (None, None, SimpleNamespace(user_id=home.parent.name, device_uid=home.parent.name)))
+    started = []
+
+    def login(daemon, index, *_args, **_kwargs):
+        for role, current in scenario.daemons.items():
+            env = current.env
+            assert "PYTHONPATH" not in env
+            for key, name in (("HOME", ""), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"),
+                              ("XDG_STATE_HOME", "local-state"), ("HARNESS_STATE_DIR", "state"), ("MOBE_HOME", "home")):
+                assert Path(env[key]) == current.root / name
+                assert Path(env[key]).is_dir()
+            assert (current.root / "config/magpie/settings.json").is_file()
+            assert env["PATH"].split(":")[0] == str(current.root / "magpie-guard")
+        started.append(index)
+        role = daemon.root.name
+        return SimpleNamespace(device=SimpleNamespace(owner=role, device_id=role), secret_literals=lambda: ())
+
+    try:
+        scenario.login(SimpleNamespace(accounts=(), login=login))
+    finally:
+        assert {path.relative_to(host): path.read_bytes() for path in host.rglob("*") if path.is_file()} == {
+            Path("magpie/settings.json"): b'{"synthetic":true}\n',
+        }
+    assert started == [0, 1, 2]
+
+
+def test_grant_response_can_name_devices_but_cannot_return_a_secret(runner, tmp_path, monkeypatch):
+    from mobe.core.domain.cells.service_grants.models import (
+        GrantRecipient, ServiceEndpoint, ServiceGrant, StoredServiceGrant, grant_view,
+    )
+
+    profile = NetworkProfile(org="fixture", issuer=ISSUER, client_id=CLIENT)
+    scenario = runner["Scenario"](tmp_path, Path("mobe"), "sidecar", {}, profile)
+    grant = ServiceGrant(1, "sg." + "a" * 26, ServiceEndpoint("sender-device", 20000, "echo", "tcp", ""),
+                         GrantRecipient("receiver-fixture", "receiver-device"), 1)
+    view = grant_view(StoredServiceGrant("group-demo", "sender-fixture", grant), now_ms=2, effective=True)
+    roles = [("sender-fixture", "sender-device"), ("receiver-fixture", "receiver-device"), ("other-fixture", "other-device")]
+    monkeypatch.setitem(scenario.login.__globals__, "read_onboarding_identity", lambda home: (None, None, SimpleNamespace(user_id=home.parent.name, device_uid=home.parent.name)))
+
+    def login(_daemon, index, *_args, protected, protect_identity=True):
+        owner, device_id = roles[index]
+        protected.add(SECRET)
+        if protect_identity:
+            protected.update((owner, device_id))
+        return SimpleNamespace(device=SimpleNamespace(owner=owner, device_id=device_id), secret_literals=lambda: (owner, device_id))
+
+    scenario.login(SimpleNamespace(accounts=(), login=login))
+    result = {"ok": True, "grant": view}
+    monkeypatch.setattr(scenario.a, "command", lambda *_args, **_kwargs: result)
+    assert scenario._grant("receiver-fixture/receiver-device", "echo", credential=True) == result
+    with pytest.raises(AssertionError, match="protected value"):
+        runner["_publish"](result, scenario.protected | scenario.evidence_identifiers)
+    result["leak"] = SECRET
+    with pytest.raises(AssertionError, match="protected value"):
+        scenario._grant("receiver-fixture/receiver-device", "echo", credential=True)
+
+
+def test_echo_bridge_uses_no_idle_timeout_after_setup(runner, monkeypatch):
+    fixture = importlib.import_module("_service_grant_fixture")
+    timeouts = []
+    monkeypatch.setattr(fixture.EchoBackend, "_pump", staticmethod(lambda source, target: timeouts.append(source.gettimeout())))
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        bridge = object.__new__(fixture.EchoBackend)
+        bridge._lock, bridge._active = threading.Lock(), set()
+        bridge.accepted_count, bridge.observed_keys = 0, []
+        bridge.tcp = SimpleNamespace(server_address=listener.getsockname())
+        local, peer = socket.socketpair()
+        with local, peer:
+            header = b"\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x10" + b"\x00" * 12 + b"\xe0\x00\x01k"
+            peer.sendall(header)
+            fixture.EchoBackend._handle_bridge(bridge, local)
+    assert bridge.accepted_count == 1
+    assert timeouts == [None, None]
+
+
+def test_cli_only_accepts_invitation_scope(runner, capsys):
     parse = runner["parse_args"]
-    options = parse(["--issuer", ISSUER, "--client-id", CLIENT])
-    assert (options.issuer, options.client_id, options.profile) == (ISSUER, CLIENT, None)
-    assert parse(["--profile", "isolated-profile.json"]).profile == Path("isolated-profile.json")
-    assert parse([]).issuer is None
-    for args in (["--issuer", SECRET], ["--profile", SECRET, "--client-id", CLIENT], [SECRET]):
+    assert parse(["--invitation-only"]).invitation_only
+    assert not parse([]).invitation_only
+    for args in (["--issuer", SECRET], ["--profile", SECRET], [SECRET]):
         with pytest.raises(SystemExit) as caught:
             parse(args)
         assert caught.value.code == 2
         assert SECRET not in capsys.readouterr().err
-
-
-def test_role_profiles_are_private_and_ignore_ambient_identity(runner, tmp_path, monkeypatch):
-    from mobe.daemon import read_profile, write_profile
-    from mobe.core.edge.services.service_connect import parse_catalog_document
-    from mobe.kernel import is_device_id_segment
-
-    ops = importlib.import_module("_service_grant_runtime")
-    options = runner["parse_args"](["--issuer", ISSUER, "--client-id", CLIENT])
-    profile = runner["load_staging_profile"](options)
-    source = write_profile(profile, mobe_home=tmp_path / "input")
-    copied = runner["load_staging_profile"](runner["parse_args"](["--profile", str(source)]))
-    assert copied == profile
-    for key in ("HOME", "MOBE_HOME", "MOBE_OWNER", "MOBE_USER_ID", "HARNESS_STATE_DIR", "PYTHONPATH"):
-        monkeypatch.setenv(key, SECRET)
-    fixtures = importlib.import_module("_service_grant_fixture")
-    node_ids = set()
-    for role in ("a", "b", "c"):
-        root = tmp_path / role
-        daemon = ops.ServiceGrantDaemon(Path("mobe"), root, role, tailcat_forwarding=True)
-        ops.prepare_login(daemon, copied, "/fixture/sidecar")
-        assert daemon.env["MOBE_HOME"] == str(root / "home")
-        assert daemon.env["HARNESS_STATE_DIR"] == str(root / "state")
-        assert daemon.env["HOME"] == str(root)
-        assert daemon.env["MOBE_NETWORK_ISOLATED"] == "1"
-        assert SECRET not in daemon.env.values()
-        assert read_profile(root / "home/profile.json") == profile
-        assert (root / "home").stat().st_mode & 0o777 == 0o700
-        assert daemon.env["MOBE_NODE_ID"] == daemon.node_id
-        assert is_device_id_segment(daemon.node_id)
-        document = fixtures.catalog_document(20000, daemon.node_id)
-        assert parse_catalog_document("manual-echo.md", document).device_id == daemon.node_id
-        node_ids.add(daemon.node_id)
-    assert len(node_ids) == 3
-
-
-def test_rejects_builtin_production_issuer(runner):
-    from mobe.daemon import DEFAULT_PROFILE
-
-    options = runner["parse_args"](["--issuer", DEFAULT_PROFILE.issuer, "--client-id", CLIENT])
-    with pytest.raises(runner["PrerequisiteUnavailable"], match="non-production"):
-        runner["load_staging_profile"](options)
 
 
 @pytest.mark.parametrize(
@@ -129,21 +177,6 @@ def test_transient_request_error_drops_payload(runner, tmp_path, monkeypatch):
     assert SECRET not in "".join(traceback.format_exception(caught.value))
 
 
-def test_only_device_challenge_fields_reach_operator(runner):
-    ops = importlib.import_module("_service_grant_runtime")
-    terminal = io.StringIO()
-    stream = io.StringIO(
-        f"{SECRET}\n"
-        + json.dumps({"event": "other", "userCode": SECRET}) + "\n"
-        + json.dumps({"event": "device", "verificationUri": "https://staging.example.test/device",
-                      "userCode": "ABCD-EFGH", "token": SECRET}) + "\n"
-    )
-    ops.show_device_challenge(stream, terminal)
-    assert "https://staging.example.test/device" in terminal.getvalue()
-    assert "ABCD-EFGH" in terminal.getvalue()
-    assert SECRET not in terminal.getvalue()
-
-
 @pytest.mark.parametrize("field", ["user_id", "device_uid", "device_id", "owner"])
 def test_requires_pairwise_distinct_committed_roles(runner, field):
     ops = importlib.import_module("_service_grant_runtime")
@@ -186,7 +219,7 @@ def test_publish_refuses_every_remembered_secret(runner, tmp_path, monkeypatch, 
 @pytest.mark.parametrize("source", ["received", "filename"])
 def test_recipient_failure_evidence_rejects_unregistered_values(runner, tmp_path, monkeypatch, source):
     scenario_type = runner["Scenario"]
-    profile = runner["load_staging_profile"](runner["parse_args"](["--issuer", ISSUER, "--client-id", CLIENT]))
+    profile = NetworkProfile(org="fixture", issuer=ISSUER, client_id=CLIENT)
     scenario = scenario_type(tmp_path, Path("mobe"), "/fixture/sidecar", {}, profile)
     scenario.direct_grant_id = "sg." + "a" * 26
     scenario.remote_port = 20000
@@ -275,7 +308,7 @@ def test_unconfirmed_daemon_exit_fails_runner_and_retains_root(runner, tmp_path,
     relay = SimpleNamespace(returncode=0, stdin=None, stdout=None, stderr=None)
     retained = []
 
-    def run(scenario, terminal):
+    def run(scenario, accounts, **kwargs):
         daemon = scenario.a
         retained.append(scenario.root)
         scenario.attempted_roles.add("a")
@@ -291,14 +324,17 @@ def test_unconfirmed_daemon_exit_fails_runner_and_retains_root(runner, tmp_path,
 
     monkeypatch.setattr(ops, "probe_process", lambda pid: None)
     monkeypatch.setattr(runner["Scenario"], "run", run)
-    monkeypatch.setitem(main.__globals__, "open", lambda *args, **kwargs: io.StringIO())
+    profile = NetworkProfile(org="fixture", issuer=ISSUER, client_id=CLIENT)
+    monkeypatch.setitem(main.__globals__, "load_verified_invite_accounts", lambda env: SimpleNamespace(
+        profile=profile, require_reachable=lambda: None,
+    ))
     monkeypatch.setitem(main.__globals__, "short_temp_root", lambda: tmp_path)
     monkeypatch.setitem(main.__globals__, "_binaries", lambda: (Path("mobe"), "fixture", "fixture"))
     monkeypatch.setitem(main.__globals__, "_start_relay", lambda path: (relay, {"host": "127.0.0.1"}))
     monkeypatch.setitem(runner["TAILCAT"], "_stop_labrelay", lambda process: None)
     monkeypatch.setenv("MOBE_E2E_ARTIFACTS", str(tmp_path / "artifacts"))
 
-    assert main(["--issuer", ISSUER, "--client-id", CLIENT]) == 1
+    assert main([]) == 1
     assert retained[0].is_dir()
     path, = (tmp_path / "artifacts").glob("*/e2e-033-evidence.json")
     evidence = json.loads(path.read_text())
@@ -316,7 +352,7 @@ def test_missing_unix_server_capability_blocks_before_launch(tmp_path, monkeypat
     try:
         main = runpy.run_path(str(RUNNER))["main"]
         monkeypatch.setitem(main.__globals__, "_binaries", lambda: pytest.fail("checked binaries before host capability"))
-        assert main(["--issuer", ISSUER, "--client-id", CLIENT]) == 3
+        assert main([]) == 3
         path, = (tmp_path / "artifacts").glob("*/e2e-033-evidence.json")
         evidence = json.loads(path.read_text())
         assert evidence["result"] == "BLOCKED"

@@ -10,14 +10,18 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.tailnet import TailnetService
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import address_path, device_key_path, read_device_record
 
@@ -71,7 +75,7 @@ def run(binary, relay_binary):
                                          'serverPublic': record.server_public, 'address': address_path(home).read_text().strip()})
 
             def service():
-                return OrgNetworkService(fs=runtime.facade, home=homes[0], node_id='a1', owner=OWNER,
+                return make_org_network_service(fs=runtime.facade, home=homes[0], node_id='a1', owner=OWNER,
                                          invalid_devices=InvalidDeviceQuarantine(), owner_cell_roster=lambda _org: existing_roster,
                                          tailnet=TailnetService(home=homes[0], rpc=controllers[0].membership_request),
                                          read_own_address=lambda: address_path(homes[0]).read_text().strip())
