@@ -26,6 +26,7 @@ from mobe.core.engine.teleport.frames import (
 from mobe.core.engine.teleport.protocol import fields as f
 from mobe.core.engine.teleport.protocol.messages import (
     DEFAULT_STRICT_TIMEOUT_SECONDS,
+    LANDING_MODES,
     AbortReply,
     AbortRequest,
     CommitReply,
@@ -77,6 +78,12 @@ def _items(
     return tuple(build(f.mapping(entry, f"{name} item")) for entry in entries)
 
 
+def _landing_mode(value: Any) -> str:
+    if type(value) is not str or value not in LANDING_MODES:
+        raise f.bad("The peer must support stopped or dormant landing")
+    return value
+
+
 def encode_prepare_request(message: PrepareRequest) -> bytes:
     return encode_frame(
         {
@@ -89,15 +96,14 @@ def encode_prepare_request(message: PrepareRequest) -> bytes:
             "harness": message.harness,
             "routines": list(message.routines),
             "dryRun": message.dry_run,
-            "landingMode": "stopped",
+            "landingMode": _landing_mode(message.landing_mode),
         }
     )
 
 
 def decode_prepare_request(data: bytes) -> PrepareRequest:
     header = _request("prepare", data).header
-    if header.get("landingMode") != "stopped":
-        raise f.bad("The peer must support stopped landing")
+    landing_mode = _landing_mode(header.get("landingMode"))
     dry_run = header["dryRun"] if "dryRun" in header else False
     return PrepareRequest(
         operation_id=header["operationId"],
@@ -109,6 +115,7 @@ def decode_prepare_request(data: bytes) -> PrepareRequest:
         harness=f.text(f.need(header, "harness"), "harness"),
         routines=f.texts(f.need(header, "routines"), "routines", allow_empty_items=False),
         dry_run=f.boolean(dry_run, "dryRun"),
+        landing_mode=landing_mode,
     )
 
 
@@ -118,19 +125,19 @@ def encode_prepare_reply(message: PrepareReply) -> bytes:
             **_ok_head("prepare", message.operation_id),
             "targetNode": message.target_node,
             "dryRun": message.dry_run,
-            "landingMode": "stopped",
+            "landingMode": _landing_mode(message.landing_mode),
         }
     )
 
 
 def decode_prepare_reply(data: bytes) -> PrepareReply:
     header = _reply("prepare", data).header
-    if header.get("landingMode") != "stopped":
-        raise f.bad("The peer must support stopped landing")
+    landing_mode = _landing_mode(header.get("landingMode"))
     return PrepareReply(
         operation_id=header["operationId"],
         target_node=f.text(f.need(header, "targetNode"), "targetNode"),
         dry_run=f.boolean(f.need(header, "dryRun"), "dryRun"),
+        landing_mode=landing_mode,
     )
 
 
@@ -143,25 +150,32 @@ def _routine_payload(entry: Mapping[str, Any]) -> RoutinePayload:
 
 
 def encode_receive_request(message: ReceiveRequest) -> bytes:
-    return encode_frame(
-        {
-            **_head("receive", message.operation_id),
-            "manifestDigest": message.manifest_digest,
-            "streamSha256": message.stream_sha256,
-            "harness": message.harness,
-            "args": list(message.args),
-            "sessionRef": message.session_ref,
-            "strictTimeoutSeconds": message.strict_timeout_seconds,
-            "routines": [
-                {"name": item.name, "yaml": item.yaml, "enabled": item.enabled}
-                for item in message.routines
-            ],
-        }
-    )
+    landing_mode = _landing_mode(message.landing_mode)
+    header: dict[str, Any] = {
+        **_head("receive", message.operation_id),
+        "manifestDigest": message.manifest_digest,
+        "streamSha256": message.stream_sha256,
+        "harness": message.harness,
+        "args": list(message.args),
+        "sessionRef": message.session_ref,
+        "strictTimeoutSeconds": message.strict_timeout_seconds,
+        "routines": [
+            {"name": item.name, "yaml": item.yaml, "enabled": item.enabled}
+            for item in message.routines
+        ],
+    }
+    if landing_mode != "stopped":
+        header["landingMode"] = landing_mode
+    return encode_frame(header)
 
 
 def decode_receive_request(data: bytes) -> ReceiveRequest:
     header = _request("receive", data).header
+    landing_mode = (
+        _landing_mode(header["landingMode"])
+        if "landingMode" in header
+        else "stopped"
+    )
     args = header["args"] if "args" in header else []
     timeout = (
         header["strictTimeoutSeconds"]
@@ -177,6 +191,7 @@ def decode_receive_request(data: bytes) -> ReceiveRequest:
         routines=_items(header, "routines", _routine_payload),
         args=f.texts(args, "args", allow_empty_items=True),
         strict_timeout_seconds=f.positive_seconds(timeout, "strictTimeoutSeconds"),
+        landing_mode=landing_mode,
     )
 
 

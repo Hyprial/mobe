@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import mobe.core.engine.teleport as _teleport_switch
 from mobe.core.app.lifecycle.primitives import RuntimeContextActivation
 from mobe.core.engine.teleport.errors import TeleportError
 from mobe.core.engine.teleport.staging import StagingReceiver, staging_root
@@ -199,8 +200,20 @@ class RegistryTargetHost:
     def save_stopped(self, landed, bundle_dir, request):
         if self._landing_state is None:
             raise TeleportError("TELEPORT_RUNTIME_UNSUPPORTED", "No desired-state authority for landing")
+        if (
+            getattr(request, "landing_mode", "stopped") == "dormant"
+            and not _teleport_switch.terminal_agent_teleport_enabled()
+        ):
+            raise TeleportError(
+                "TELEPORT_RUNTIME_UNSUPPORTED",
+                "Terminal agent teleport is not enabled",
+            )
         from mobe.core.engine.transfer.archive.bundle import load_manifest
-        from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT, install_transcript
+        from mobe.core.engine.teleport.stream.sessions import (
+            TRANSCRIPT,
+            install_transcript,
+            prepare_native_session,
+        )
 
         manifest = load_manifest(bundle_dir)
         expected_refs = (request.session_ref,) if request.session_ref is not None else ()
@@ -209,6 +222,10 @@ class RegistryTargetHost:
         if manifest.identity.keys() - {"selection"}:
             raise ValueError("Unexpected launch identity in teleport bundle")
         selection = manifest.identity.get("selection")
+        if selection is None and getattr(request, "landing_mode", "stopped") == "dormant":
+            prepare_native_session(
+                landed.harness, landed.home, landed.cwd, request.session_ref
+            )
         spec = self._landing_state.prepare(landed, request, selection)
         if selection is not None:
             install_transcript(spec, landed.home, selection["transcript"])

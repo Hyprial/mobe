@@ -44,6 +44,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
+import mobe.core.engine.teleport as _teleport_switch
 from mobe.core.engine.teleport.errors import TeleportError
 from mobe.core.engine.teleport.frames import ChunkRequest
 from mobe.core.engine.teleport.protocol import (
@@ -72,6 +73,7 @@ class _Operation:
     agent: str
     source_uri: str = ""
     routines: tuple[str, ...] = ()
+    landing_mode: str = "stopped"
     state: str = "prepared"
     busy: bool = False
     receive_request: ReceiveRequest | None = None
@@ -127,8 +129,13 @@ class TeleportTargetService:
             raise TeleportError(
                 "TELEPORT_OWNER_MISMATCH", f"owner {request.owner!r} is not {host.owner!r}"
             )
-        if request.harness not in SUPPORTED_HARNESSES or not host.runtime_supported(
-            request.harness
+        if (
+            request.harness not in SUPPORTED_HARNESSES
+            or not host.runtime_supported(request.harness)
+            or (
+                request.landing_mode == "dormant"
+                and not _teleport_switch.terminal_agent_teleport_enabled()
+            )
         ):
             raise TeleportError(
                 "TELEPORT_RUNTIME_UNSUPPORTED", f"harness {request.harness!r} is not available"
@@ -161,11 +168,13 @@ class TeleportTargetService:
                     agent=request.agent,
                     source_uri=request.source_agent_uri,
                     routines=tuple(request.routines),
+                    landing_mode=request.landing_mode,
                 )
         return PrepareReply(
             operation_id=request.operation_id,
             target_node=host.node_id,
             dry_run=request.dry_run,
+            landing_mode=request.landing_mode,
         )
 
     def chunk(self, request: ChunkRequest) -> int:
@@ -305,6 +314,19 @@ class TeleportTargetService:
             raise TeleportError(
                 "TELEPORT_BAD_FRAME",
                 f"harness {request.harness!r} differs from prepare's {operation.harness!r}",
+            )
+        if request.landing_mode != operation.landing_mode:
+            raise TeleportError(
+                "TELEPORT_BAD_FRAME",
+                f"landingMode {request.landing_mode!r} differs from prepare's {operation.landing_mode!r}",
+            )
+        if (
+            request.landing_mode == "dormant"
+            and not _teleport_switch.terminal_agent_teleport_enabled()
+        ):
+            raise TeleportError(
+                "TELEPORT_RUNTIME_UNSUPPORTED",
+                "terminal agent teleport is not enabled",
             )
         try:
             self._recheck_routines(names)

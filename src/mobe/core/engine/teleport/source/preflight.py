@@ -1,10 +1,12 @@
 # Decision record (file header; no inline comments by repository rule):
 # - §4 step 0 is local and pure: every refusal here happens before any request
 #   leaves the node and before anything is stopped.
-# - Only agents with a home, a headless claude/codex/pi harness, no pinned
-#   adapter and a cwd that is unset or exactly ``<home>/workspace`` move.  The
-#   target always lands the workspace inside the landed home, so a cwd
-#   elsewhere would silently stop pointing at the moved files.
+# - Only agents with a home, a claude/codex/pi harness (headless by default, or
+#   terminal when ``TERMINAL_AGENT_TELEPORT_ENABLED`` is turned on; ``agy`` is
+#   always refused), no pinned adapter and a cwd that is unset or exactly
+#   ``<home>/workspace`` move.  The target always lands the workspace inside
+#   the landed home, so a cwd elsewhere would silently stop pointing at the
+#   moved files.
 # - ``select_routines`` returns every routine the port lists for the agent,
 #   enabled or not: all of them travel with it (slice 6).
 """Local preflight checks of an agent teleport."""
@@ -14,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from shlex import quote
 
+import mobe.core.engine.teleport as _teleport_switch
 from mobe.core.engine.teleport.source.errors import TeleportRunError
 from mobe.core.engine.teleport.source.ports import RoutineRef, SourceAgent
 
@@ -37,7 +40,7 @@ def _is_workspace(cwd: Path, home: Path) -> bool:
 def check_agent(agent: SourceAgent, *, to: str, node_id: str) -> None:
     """Refuse an agent or target that cannot take part in a teleport."""
 
-    if not agent.headless:
+    if not agent.headless and not _teleport_switch.terminal_agent_teleport_enabled():
         raise _unsupported(f"agent {agent.name!r} is not a headless worker")
     if agent.harness not in SUPPORTED_HARNESSES:
         raise _unsupported(

@@ -1,4 +1,12 @@
-"""Install a landed transcript and persist its stopped launch under the new incarnation."""
+# Decision record (file header; no inline comments by repository rule):
+# - Headless teleports (``landing_mode == "stopped"``) persist ``headless=True``
+#   with ``status="stopped"`` and adopt ``LogicalConfiguration(mode="headless")``.
+# - Terminal-agent teleports (``landing_mode == "dormant"``) persist the dormant
+#   row named by the hc-only design (``headless=False``, ``status="running"``
+#   with no live hc terminal started on receive) and adopt the logical model
+#   selection with ``mode="interactive"`` using ``gateway.check_mode`` so an
+#   offline local model gateway still lands cleanly.  ``agy`` remains refused.
+"""Install a landed transcript and persist its stopped or dormant launch under the new incarnation."""
 
 from dataclasses import replace
 from uuid import uuid4
@@ -9,7 +17,33 @@ from mobe.core.app.application.actors.cell_admin.service import (
 )
 from mobe.core.app.application.model_binding.configure.service import gateway_binding
 from mobe.core.domain.cells.model import CellMember
+from mobe.core.runtime.agent.interface import refuse
+from mobe.error import codes
 from mobe.kernel import HarnessLaunchSpec
+
+SUPPORTED_HARNESSES = frozenset({"claude", "codex", "pi"})
+
+
+def _adopt_interactive_selection(runtime, gateway, selection, harness, operation_id, revision):
+    runtime.authorize = gateway.check_mode
+    operation = runtime.configure_selection(
+        operation_id,
+        0,
+        revision,
+        {"model": selection["model"], "harness": harness, "mode": "interactive"},
+    )
+    binding = runtime.active_status().binding
+    if (
+        operation.phase != "finalized"
+        or binding is None
+        or binding.operation_id != operation_id
+        or binding.binding_revision != operation.result_revision
+    ):
+        refuse(codes.MODEL_CONFIGURATION_CONFLICT, "revision-mismatch")
+    return {
+        "bindingRef": binding.binding_ref,
+        "bindingRevision": binding.binding_revision,
+    }
 
 
 def _adopt(app, agent, spec, selection, operation_id):
@@ -42,23 +76,29 @@ def _adopt(app, agent, spec, selection, operation_id):
             },
             expected_agent_id=agent.agent_id,
         )
-    runtime, _ = gateway_binding(
+    expected_mode = "headless" if spec.headless else "interactive"
+    runtime, gateway = gateway_binding(
         app,
         {"name": agent.actor, "member": member},
         supports=lambda harness, mode: (
-            harness in {"claude", "codex", "pi"} and mode == "headless"
+            harness in SUPPORTED_HARNESSES and mode == expected_mode
         ),
     )
     revision = runtime.cell.read()[0].revision
-    snapshot = runtime.adopt_committed_selection(
-        agent.agent_id,
-        member,
-        selection["model"],
-        harness=spec.harness,
-        operation_id=operation_id,
-        expected_binding=0,
-        expected_cell=revision,
-    )
+    if spec.headless:
+        snapshot = runtime.adopt_committed_selection(
+            agent.agent_id,
+            member,
+            selection["model"],
+            harness=spec.harness,
+            operation_id=operation_id,
+            expected_binding=0,
+            expected_cell=revision,
+        )
+    else:
+        snapshot = _adopt_interactive_selection(
+            runtime, gateway, selection, spec.harness, operation_id, revision
+        )
     return replace(
         spec,
         model=selection["model"],
@@ -75,13 +115,24 @@ class LandingState:
         agent = self.app.agents.require(landed.name)
         if agent.entity_token != landed.entity_token:
             raise ValueError("Landed incarnation changed")
+        if landed.harness not in SUPPORTED_HARNESSES:
+            raise ValueError(f"Unsupported landed harness: {landed.harness!r}")
+        landing_mode = getattr(request, "landing_mode", "stopped")
+        if landing_mode == "stopped":
+            headless = True
+            status = "stopped"
+        elif landing_mode == "dormant":
+            headless = False
+            status = "running"
+        else:
+            raise ValueError(f"Unsupported landing mode: {landing_mode!r}")
         spec = HarnessLaunchSpec(
             landed.harness,
             landed.name,
-            True,
+            headless,
             cwd=str(landed.cwd),
             session_ref=request.session_ref,
-            status="stopped",
+            status=status,
         )
         if selection is not None:
             return _adopt(self.app, agent, spec, selection, request.operation_id)

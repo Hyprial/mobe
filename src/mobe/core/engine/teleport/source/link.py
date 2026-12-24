@@ -91,7 +91,13 @@ class TeleportLink:
                 "TELEPORT_WRONG_TARGET",
                 f"node {target_node!r} did not answer the prepare request",
             )
-        return _decode("prepare", payload, decode_prepare_reply, "TELEPORT_BAD_FRAME")
+        reply = _decode("prepare", payload, decode_prepare_reply, "TELEPORT_BAD_FRAME")
+        if reply.landing_mode != request.landing_mode:
+            raise TeleportError(
+                "TELEPORT_RUNTIME_UNSUPPORTED",
+                f"target {target_node!r} does not support {request.landing_mode} landing",
+            )
+        return reply
 
     def send(
         self, target_node: str, operation_id: str, path: str | os.PathLike[str]

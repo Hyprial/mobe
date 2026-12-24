@@ -152,6 +152,7 @@ class AgentTeleportService:
         dry_run: bool,
     ) -> dict[str, Any]:
         operation_id = self._new_operation_id()
+        landing_mode = "stopped" if agent.headless else "dormant"
         request = PrepareRequest(
             operation_id=operation_id,
             source_node=self._host.node_id,
@@ -162,6 +163,7 @@ class AgentTeleportService:
             harness=agent.harness,
             routines=tuple(item.name for item in migrating),
             dry_run=dry_run,
+            landing_mode=landing_mode,
         )
         try:
             self._link.prepare(to, request)
@@ -169,6 +171,12 @@ class AgentTeleportService:
             if error.code == "TELEPORT_ROUTINE_CONFLICT" and request.routines:
                 raise TeleportRunError(error.code, "Target routine name conflict. Check these routines: "
                                        + ", ".join(request.routines)) from error
+            if landing_mode == "dormant" and error.code == "TELEPORT_BAD_FRAME":
+                raise TeleportRunError(
+                    "TELEPORT_RUNTIME_UNSUPPORTED",
+                    f"target {to!r} does not support teleporting terminal agents; "
+                    "upgrade the target node first",
+                ) from error
             raise _run_error(error) from error
         result = _result(
             agent, self._host.node_id, to, operation_id, migrating, dry_run
@@ -384,6 +392,7 @@ class AgentTeleportService:
             session_ref=exported.session_ref,
             routines=plan.payloads,
             strict_timeout_seconds=STRICT_TIMEOUT_SECONDS,
+            landing_mode="stopped" if agent.headless else "dormant",
         )
         try:
             reply = self._link.receive(to, request)

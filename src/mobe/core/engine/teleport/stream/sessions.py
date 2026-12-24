@@ -96,3 +96,26 @@ def install_transcript(spec, home, location):
         raise ValueError("Invalid target transcript location")
     write_private_file_atomic(target, data, exclusive=True)
     (home / TRANSCRIPT).unlink()
+
+
+def prepare_native_session(harness: str, home, cwd, session_ref: str | None) -> None:
+    """Repoint a native Pi transcript's header cwd to the landed workspace."""
+
+    if harness != "pi" or not session_ref:
+        return
+    session_dir = home / "state" / "sessions" / "pi"
+    path = session_files.pi_session_file_in_dir(session_dir, session_ref)
+    if path.resolve(strict=True) != path or not path.is_relative_to(session_dir):
+        raise ValueError("Session transcript outside the native session directory")
+    data, _ = read_private_file(path, mode=path.stat().st_mode & 0o777)
+    line, sep, rest = data.partition(b"\n")
+    header = json.loads(line)
+    if not isinstance(header, dict) or header.get("type") != "session":
+        raise ValueError("Invalid Pi session header")
+    header["cwd"] = str(cwd)
+    updated = (
+        json.dumps(header, separators=(",", ":"), ensure_ascii=False).encode()
+        + sep
+        + rest
+    )
+    write_private_file_atomic(path, updated)

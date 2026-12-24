@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from mobe.kernel import TELEPORT_BUDGET
 
 DEFAULT_STRICT_TIMEOUT_SECONDS = TELEPORT_BUDGET.default_strict_seconds
+LANDING_MODES = ("stopped", "dormant")
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,7 @@ class PrepareRequest:
     harness: str
     routines: tuple[str, ...]
     dry_run: bool = False
+    landing_mode: str = "stopped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +57,7 @@ class PrepareReply:
     operation_id: str
     target_node: str
     dry_run: bool
+    landing_mode: str = "stopped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +70,7 @@ class ReceiveRequest:
     routines: tuple[RoutinePayload, ...]
     args: tuple[str, ...] = ()
     strict_timeout_seconds: float = DEFAULT_STRICT_TIMEOUT_SECONDS
+    landing_mode: str = "stopped"
 
 
 @dataclass(frozen=True, slots=True)
