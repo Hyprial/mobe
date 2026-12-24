@@ -15,6 +15,7 @@ from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
+    HarnessProcessStarted,
     HarnessFailureNotice,
     EnsureHarnessCommand,
     HarnessMutationCompleted,
@@ -58,6 +59,8 @@ class _ProcessEventsBehavior:
                 record.restore_batch = None
                 self._settle_deferred_restore_target(key, batch_id)
             elif kind == "explicit":
+                if not record.starting:
+                    self._keep_run(record)
                 record.explicit_correlation_id = None
                 self._reject_correlation(
                     correlation_id, ipc_errors.PORT_OVERLOADED, "start admission is full"
@@ -101,26 +104,19 @@ class _ProcessEventsBehavior:
                 pass
         record.starting = True
         record.attempt_kind = kind
-        record.process = None
-        record.identity = None
+        record.retiring = record.process is not None
         record.attempt_correlation_id = correlation_id
         generation = record.generation
         scheduled_version = self._version
-        self._start_inflight[correlation_id] = record.spec.name
+        self._start_inflight[correlation_id] = (key, record.spec.name)
+        self._start_threads[correlation_id] = key
+        if kind == "restore":
+            self._restore_starts[correlation_id] = key
         # Publish ownership/starting before a fast or blocked I/O worker can
         # report completion; projection readers never observe a ghost gap.
         self._publish()
         assert self._io is not None
-        self._io.start(
-            correlation_id,
-            key,
-            generation,
-            self._version,
-            record.spec,
-            replace=replace,
-        )
-        if allow_lifecycle:
-            self._mark_lifecycle_native_admitted(correlation_id)
+        begun = None
         if self._start_timeout_seconds > 0:
             timer = threading.Timer(
                 self._start_timeout_seconds,
@@ -135,7 +131,25 @@ class _ProcessEventsBehavior:
             )
             timer.daemon = True
             self._timers[(key, generation)] = timer
-            timer.start()
+            begun = timer.start
+        self._io.start(
+            correlation_id,
+            key,
+            generation,
+            self._version,
+            record.spec,
+            replace=replace,
+            begun=begun,
+        )
+        if correlation_id not in self._start_inflight:
+            record.explicit_correlation_id = None
+            self._on_start_completed(HarnessProcessStarted(
+                correlation_id, generation, scheduled_version, key, None,
+                error=RuntimeError("process I/O port refused the start"),
+            ))
+            return
+        if allow_lifecycle:
+            self._mark_lifecycle_native_admitted(correlation_id)
 
 
     def _is_failed(self, record: _Record) -> bool:
@@ -405,6 +419,9 @@ class _ProcessEventsBehavior:
         batch = self._restore_batches.get(batch_id)
         if batch is None or key not in batch.pending:
             return
+        if batch.registered:
+            self._fail_registered_restore(batch_id, key, code, detail)
+            return
         if not batch.terminal_rejected:
             batch.terminal_rejected = True
             self._reject_correlation(batch.correlation_id, code, detail)
@@ -474,6 +491,8 @@ class _ProcessEventsBehavior:
         self, completion: object, error: BaseException
     ) -> None:
         correlation_id = str(getattr(completion, "correlation_id", ""))
+        self._start_thread_freed(correlation_id)
+        self._finish_start(correlation_id)
         if correlation_id:
             pending = self._calls.pop(correlation_id)
             if pending is not None and pending.reply_correlation_id is not None:
@@ -678,7 +697,8 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         if owns_custody:
-            self._redeliver_completed_start(self._records.pop(key, None))
+            if (record := self._records.get(key)) is None or record.process is None:
+                self._redeliver_completed_start(self._records.pop(key, None))
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
         for correlation, (pending, _) in tuple(self._lifecycle_pending.items()):

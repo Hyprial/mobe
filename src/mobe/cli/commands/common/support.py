@@ -438,10 +438,11 @@ def _wait_for_daemon(
         if _probe_reports_running(result):
             health = result.get("storageHealth")
             if isinstance(health, dict) and health.get("healthy") is False:
+                evidence, cause = _storage_health_evidence(health)
                 raise services.CliError(
                     codes.DAEMON_START_FAILED,
-                    "daemon is reachable but its database health check failed",
-                    {"storageHealth": health},
+                    "daemon is reachable but its database health check failed" + cause,
+                    {"storageHealth": evidence},
                 )
             return result
         last_error = services.CliError("INVALID_RESPONSE", "daemon did not report ready")
@@ -460,6 +461,27 @@ def _wait_for_daemon(
         f"daemon did not become ready within {limit_detail}{phase_detail}"
         + (f" ({last_error})" if last_error is not None else ""),
     )
+
+
+def _storage_health_evidence(health: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The failed databases with their SQLite errors, and the same as a short text for the message."""
+
+    fields = ("database", "errorType", "sqliteErrorCode", "sqliteErrorName", "errno")
+    reported = health.get("failures")
+    failures = [
+        {name: failure.get(name) for name in fields}
+        for failure in (reported if isinstance(reported, list) else [])
+        if isinstance(failure, dict)
+    ]
+    heartbeat = health.get("heartbeatError")
+    causes = [f"{item['database']}: {item['sqliteErrorName'] or item['errorType']}" for item in failures]
+    if heartbeat is not None:
+        causes.append(f"daemon-health.json could not be written: {heartbeat}")
+    evidence = {
+        "failures": failures, "heartbeatError": heartbeat,
+        "checkedAtMs": health.get("checkedAtMs"), "durationMs": health.get("durationMs"),
+    }
+    return evidence, f" ({'; '.join(causes)})" if causes else ""
 
 
 def _daemon_ready_for_process(pid: int, *, launch_id: str | None = None) -> bool:

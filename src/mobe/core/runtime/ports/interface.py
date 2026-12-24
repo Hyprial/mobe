@@ -77,6 +77,9 @@ from .lifecycle.operations import (
     LifecycleOperation,
 )
 from .lifecycle.receipts import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    RegisterHarnessRestoreCommand,
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
     ConfirmLifecycleReceiptCommand,
@@ -293,6 +296,7 @@ from .transport import (
     TransportSample,
     TransportSession,
 )
+from .platform_messaging import ChatTarget, FailureState, OperationFailure, PlatformMessaging, SendReceipt, SendRequest
 from .storage import (
     OwnerFileSnapshot,
     LEFT_ORGS_RELPATH,
@@ -478,6 +482,9 @@ __all__ = [
     "AtomicLifecycleMutationPort",
     "ConfirmLifecycleReceiptCommand",
     "FailHarnessLifecycleCommand",
+    "DecideHarnessRestoreCommand",
+    "HarnessRestoreRegistered",
+    "RegisterHarnessRestoreCommand",
     "HarnessLifecycleFailureSettled",
     "HarnessLifecycleMutationPort",
     "HarnessLifecycleTerminalized",
@@ -801,4 +808,5 @@ __all__ = [
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
     "ignore_agent_directory_notice",
+    "ChatTarget", "FailureState", "OperationFailure", "PlatformMessaging", "SendReceipt", "SendRequest",
 ]
