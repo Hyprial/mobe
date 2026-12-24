@@ -422,14 +422,14 @@ def test_a_notice_whose_agent_stopped_comes_again_after_a_restart(devices) -> No
     mac, pc = devices
     name = interrupted(mac, pc)
     mac.pull(pc, name)
-    first = mac.talk.updates(HELPER)[0]
+    first, before = mac.talk.updates(HELPER)[0], progress(mac, name)
     step(mac, HELPER, "working")
     step(mac, HELPER, "interrupted", "agent-stopped")
+    assert progress(mac, name) == before
     assert mac.talk.updates(HELPER, started=False) == ()
     mac.restart()
     again = mac.talk.updates(HELPER, started=False)
     assert [(each.id, each.message.id) for each in again] == [(first.id, first.message.id)]
-    assert not [entry for entry in progress(mac, name) if entry["by"] == HELPER]
 
 
 def test_each_interrupted_agent_has_a_notice_of_its_own(devices) -> None:
