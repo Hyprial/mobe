@@ -29,6 +29,7 @@ from mobe.core.app.correlation.correlation  import CorrelationEventRouter
 from mobe.core.runtime.harness.runtime.ports  import EnsureHarnessCommand, RemoveHarnessCommand
 from mobe.kernel import LifecycleMutationCompleted
 from mobe.kernel import LifecycleMutationRequest
+from mobe.core.app.lifecycle_manager.vocabulary import START_SUPERSEDED
 from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
     LifecycleOperationConflict,
@@ -136,9 +137,11 @@ class _StepEffects(LifecycleProcessManager):
         operation_deadline: float,
         event_sink: Callable[..., None] | None = None,
         live_resource: Callable[[str, str], bool] | None = None,
+        row_stands: Callable[[str], bool] | None = None,
     ) -> None:
         self._event_sink = event_sink
         self._live_resource = live_resource
+        self._row_stands = row_stands
         self._store = store
         self._ports = ports
         self._router = router
@@ -156,6 +159,12 @@ class _StepEffects(LifecycleProcessManager):
         self._compensation_started: dict[str, float] = {}
         self._deadline_exceeded: set[str] = set()
         self._started_lock = threading.Lock()
+
+    def _superseded(self, step) -> bool:
+        """Whether the stored member this start was asked for is gone; asked while the step's resources are held."""
+
+        expected = step.spec.expected_row
+        return expected is not None and self._row_stands is not None and not self._row_stands(expected)
 
     def advance(self, operation_id: str) -> LifecycleResult:
         with self._started_lock:
@@ -176,6 +185,10 @@ class _StepEffects(LifecycleProcessManager):
                     )
                     if operation_id in self._deadline_exceeded and receipt is None:
                         self._begin_deadline_compensation(operation_id)
+                        break
+                    if ordinal == 0 and receipt is None and self._superseded(step):
+                        self._store.set_state(operation_id, LifecycleState.COMPENSATED,
+                                              "the member changed before this start", START_SUPERSEDED)
                         break
                     self._perform(operation_id, ordinal, step, "forward")
                     if operation_id in self._deadline_exceeded:
@@ -513,6 +526,7 @@ class LifecycleCoordinator:
         combined_shared_receipts: bool = False,
         event_sink: Callable[..., None] | None = None,
         live_resource: Callable[[str, str], bool] | None = None,
+        row_stands: Callable[[str], bool] | None = None,
         observation_host_id: str = "local",
         observation_fence: Callable[[str], tuple | None] | None = None,
         actor_host: object | None = None,
@@ -567,7 +581,7 @@ class LifecycleCoordinator:
         self._effects_engine = _StepEffects(
             self._store, ports, router, generation, completion_timeout,
             admission_deadline, admission_backoff, combined_shared_receipts,
-            operation_deadline, event_sink=event_sink, live_resource=live_resource,
+            operation_deadline, event_sink=event_sink, live_resource=live_resource, row_stands=row_stands,
         )
         self._cell = actor_host.spawn(ActorSpec(
             name="lifecycle-coordinator", handler_factory=lambda: _Mailbox(self),

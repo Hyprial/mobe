@@ -25,17 +25,28 @@ import json
 import os
 import shutil
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from importlib.resources import files
 from uuid import uuid4
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.identity import desired_generation
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 _RECORDED = (ipc_errors.HARNESS_BINARY_MISSING, ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
              ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED)
 
 INSTALL_PAGES: dict[str, str] = json.loads(files("mobe.error").joinpath("install_pages.json").read_text("utf-8"))
+
+
+EXPECTED_ROW: ContextVar[str | None] = ContextVar("mobe_expected_start_row", default=None)
+
+
+def row_stands(app, generation: str) -> bool:
+    """Whether a stored member with exactly these settings and status is still there."""
+
+    return any(desired_generation(row) == generation for row in app.desired_state.load().harnesses)
 
 
 def missing_program(harness: str, command: object) -> str | None:
