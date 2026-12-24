@@ -3,7 +3,6 @@
 import base64
 import hashlib
 import threading
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +29,7 @@ class Behaviour:
     chunk_delay: float = 0.0
     seen: list = field(default_factory=list)
     headers: list = field(default_factory=list)
+    over: threading.Event = field(default_factory=threading.Event)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -40,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         plan = self.server.behaviour
         plan.seen.append(self.path)
         plan.headers.append(dict(self.headers))
-        time.sleep(plan.first_byte_delay)
+        plan.over.wait(plan.first_byte_delay)
         if plan.redirect:
             self.send_response(302)
             self.send_header("Location", plan.redirect)
@@ -55,22 +55,29 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body[start:start + 8192])
                 self.wfile.flush()
                 if "/simple/" not in self.path:
-                    time.sleep(plan.chunk_delay)
+                    plan.over.wait(plan.chunk_delay)
         except OSError:
             pass
 
 
 @contextmanager
 def serving(**behaviour):
+    """One source; leaving it ends its connections and the downloads that lost, on both sides."""
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = False
     server.behaviour = Behaviour(**behaviour)
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     try:
         yield subject.PackageSource(base, f"{base}/simple", base), server.behaviour
     finally:
+        server.behaviour.over.set()
         server.shutdown()
         server.server_close()
+        for thread in threading.enumerate():
+            if thread.name == "mobe-package-source":
+                thread.join(10)
 
 
 @pytest.fixture(autouse=True)
