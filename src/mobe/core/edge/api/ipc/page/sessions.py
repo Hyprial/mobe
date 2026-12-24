@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, ipc_errors
-from mobe.kernel.impl.contracts.daemon.page_access.compat import PAGE_COMPAT
+
+from .compat import PAGE_COMPAT
 
 MAX_PAGE_SESSIONS = 32
 MAX_KNOWN_WINDOWS = 128

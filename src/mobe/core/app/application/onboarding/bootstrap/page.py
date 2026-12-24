@@ -21,7 +21,6 @@ from mobe.core.edge.api.interface import (
     OPEN_METHOD, PAGE_VERSION, PageSessions, hold_window, open_window, page_params, page_reply, run_page_call,
 )
 from mobe.kernel import DaemonRequestError, LocalIpcPeer, LocalIpcStream, PageMethod
-from mobe.kernel.impl.contracts.daemon.page_access.phase import bootstrap_state, with_state
 
 
 class PageBootstrapMixin:
@@ -82,7 +81,7 @@ class PageBootstrapMixin:
 
     def _page_catalog(self) -> Mapping[str, PageMethod]:
         entries = self._dispatcher.catalog()["methods"]
-        return PageMethod.from_catalog([with_state(entry, bootstrap_state(entry)) for entry in entries])[0]
+        return PageMethod.from_catalog(PageMethod.in_phase(entries, serving=False))[0]
 
 
 __all__ = ["PageBootstrapMixin"]

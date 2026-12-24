@@ -12,7 +12,6 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, DirectSendKey, PageMethod
-from mobe.kernel.impl.contracts.daemon.page_access.phase import serving_state, with_state
 
 from .call import run_page_call
 from .serve import OPEN_METHOD, PAGE_VERSION, hold_window, open_window, page_failure, page_params, page_reply
@@ -104,10 +103,8 @@ class PageServingMixin:
 
         from mobe.core.edge.api.request_catalog.daemon.catalog import daemon_catalog_handler
 
-        entries = [
-            with_state(entry, serving_state(entry, has_owner=bool(self.owner)))
-            for entry in daemon_catalog_handler(self, {})["methods"]
-        ]
+        entries = PageMethod.in_phase(
+            daemon_catalog_handler(self, {})["methods"], serving=True, has_owner=bool(self.owner))
         key = tuple((entry["name"], entry["state"], entry["callable"], entry["reason"]) for entry in entries)
         cached = self._page_methods
         if cached is None or cached[0] != key:
