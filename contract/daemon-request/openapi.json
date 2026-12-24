@@ -61802,6 +61802,9 @@
                             "messageId": {
                               "type": "string"
                             },
+                            "reason": {
+                              "const": "roster-updating"
+                            },
                             "target": {
                               "type": "string"
                             }
@@ -171087,6 +171090,9 @@
               "messageId": {
                 "type": "string"
               },
+              "reason": {
+                "const": "roster-updating"
+              },
               "target": {
                 "type": "string"
               }
@@ -171096,7 +171102,7 @@
             ],
             "type": "object"
           },
-          "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal).  From user delivery (the owner has no configured receiver) the data also carries the per-target messageId."
+          "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal).  From user delivery (the owner has no configured receiver) the data also carries the per-target messageId.  reason roster-updating means an organization roster changed and is still loading; retry shortly."
         },
         {
           "code": "SENDER_NOT_AUTHENTICATED",
@@ -223641,6 +223647,9 @@
                 "properties": {
                   "messageId": {
                     "type": "string"
+                  },
+                  "reason": {
+                    "const": "roster-updating"
                   },
                   "target": {
                     "type": "string"
