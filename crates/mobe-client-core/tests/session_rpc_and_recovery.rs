@@ -95,7 +95,7 @@ fn handshake_version_mismatch_and_runtime_write_disable_preserve_reads() {
             "opkey_2234567890123456789012",
             200
         ),
-        Err(ClientError::WriteMethodDisabled("message.send".into()))
+        Err(ClientError::MethodDisabled("message.send".into()))
     );
     let frames = decode_frames(&tx.lock().unwrap().written);
     assert_eq!(frames.len(), 4);
@@ -105,7 +105,7 @@ fn handshake_version_mismatch_and_runtime_write_disable_preserve_reads() {
     let (s_changed, _) = FakeStream::from_responders(vec![Box::new(|req| {
         let mut ms = whitelist_methods();
         let send = ms.iter_mut().find(|m| m.name == "message.send").unwrap();
-        send.params_schema = json!({"type": "object", "properties": {"v2": {"type": "boolean"}}});
+        send.params_schema = json!({"type": "object", "properties": {"v2": {"type": "boolean"}, "idempotencyKey": {"type": "string"}}});
         send.revision = mobe_client_core::compute_method_revision(send).unwrap().0;
         support::json_frame(support::hello_ok_json(
             req["requestId"].as_str().unwrap(),
@@ -127,7 +127,7 @@ fn handshake_version_mismatch_and_runtime_write_disable_preserve_reads() {
             "opkey_3234567890123456789012",
             300
         ),
-        Err(ClientError::WriteMethodDisabled("message.send".into()))
+        Err(ClientError::MethodDisabled("message.send".into()))
     );
     assert_eq!(decode_frames(&tx_same.lock().unwrap().written).len(), 1);
     sess.connect().unwrap();
@@ -279,6 +279,17 @@ fn cross_host_isolation_and_rpc_limits_and_unknown_lookup() {
         ),
         Err(ClientError::InvalidRequest(_))
     ));
+    let mut undeclared = send_m.clone();
+    undeclared.params_schema = json!({"type": "object", "properties": {}});
+    let params = json!({"idempotencyKey": "different_123456789012345678"});
+    let request = build_write_request(
+        "r_1234567890123456789012".into(),
+        &undeclared,
+        params.clone(),
+        "opkey_mismatch_1234567890123".into(),
+    )
+    .unwrap();
+    assert_eq!(request.params, params);
     let huge = json!({"wire": WIRE_VERSION, "type": "response", "requestId": "r_1234567890123456789012", "ok": true, "method": "daemon.status", "dispatch": "dispatched", "result": {"b": "y".repeat(MAX_RESPONSE_RESULT_BYTES + 8)}}).to_string();
     assert!(matches!(
         parse_rpc_response(&huge, "r_1234567890123456789012", "daemon.status"),
