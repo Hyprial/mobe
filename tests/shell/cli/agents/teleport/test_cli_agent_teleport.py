@@ -17,6 +17,7 @@ from mobe.cli.commands.common import support as cli_support
 from mobe.cli.commands.common.root import app as root_app
 from mobe.cli.commands.common.services import get_services
 from mobe.error import codes
+from mobe.kernel import RequestPortError, ipc_errors
 import mobe.cli.runtime.entry  # noqa: F401
 
 
@@ -54,14 +55,16 @@ def test_an_older_daemon_that_accepts_is_asked_once_for_a_check_and_the_call_is_
 
 
 @pytest.mark.parametrize(("answer", "shown"), [
-    ("TELEPORT_RUNTIME_UNSUPPORTED", "TELEPORT_RUNTIME_UNSUPPORTED"),
-    (codes.AGENT_NOT_FOUND, "TELEPORT_RUNTIME_UNSUPPORTED"),
-    (codes.IPC_TIMEOUT, "TELEPORT_RUNTIME_UNSUPPORTED"),
-    (codes.DAEMON_UNAVAILABLE, codes.DAEMON_UNAVAILABLE),
-])
+    (RequestPortError("TELEPORT_RUNTIME_UNSUPPORTED", "refused"), "TELEPORT_RUNTIME_UNSUPPORTED"),
+    (RequestPortError(codes.AGENT_NOT_FOUND, "no agent"), "TELEPORT_RUNTIME_UNSUPPORTED"),
+    (ipc_errors.IpcTimeoutError("no answer in time"), "TELEPORT_RUNTIME_UNSUPPORTED"),
+    (ipc_errors.DaemonDisconnectedError("closed"), "TELEPORT_RUNTIME_UNSUPPORTED"),
+    (ipc_errors.DaemonRestoringError("restoring"), "TELEPORT_RUNTIME_UNSUPPORTED"),
+    (ipc_errors.DaemonUnavailableError("not running"), codes.DAEMON_UNAVAILABLE),
+], ids=lambda value: getattr(value, "code", ""))
 def test_only_a_daemon_that_is_not_running_is_named_instead(monkeypatch, answer, shown) -> None:
     def daemon(method: str, params: Any = None, **_kwargs: Any) -> Any:
-        raise get_services().CliError(answer, "the answer")
+        raise answer
 
     monkeypatch.setattr(cli_support, "daemon_request", daemon)
     result = _invoke("w1", "--to", "node-b", "--yes", "--json")
