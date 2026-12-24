@@ -43,7 +43,7 @@ jobs:
           set -uo pipefail
           test "$RUNNER_KIND" = github-hosted || { echo "not a hosted runner"; exit 1; }
           test ! -e "$HOME/.mobe" || { echo "runner already has product state"; exit 1; }
-          sw_vers; uname -m
+          sw_vers; uname -m; csrutil status | tee -a "$GITHUB_STEP_SUMMARY"
           launchctl print "gui/$(id -u)" > /dev/null || { echo "no user launchd session"; exit 1; }
           python3 -I scripts/verify/launchd_upgrade_probe.py --case "$CASE" --recovery "$RECOVERY" --out "$RUNNER_TEMP/probe-out"
       - name: Print verdicts and clean up
