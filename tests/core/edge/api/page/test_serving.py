@@ -252,9 +252,10 @@ def test_the_page_follows_the_state_of_the_daemon(real_catalog: Daemon) -> None:
 
 
 def test_the_page_reaches_the_exposed_methods_and_no_other(real_catalog: Daemon) -> None:
+    from mobe.core.edge.api.request_catalog.daemon.declared import declared_only_names
+
     exposed = {entry["name"] for entry in daemon_request_declarations() if entry["httpExposed"]}
     names = set(real_catalog._page_catalog())
-    assert names and names <= exposed
-    assert exposed - names == set(), sorted(exposed - names)
+    assert names and names == exposed - declared_only_names()
     for name in ("onboarding.initialize", "onboarding.device.ensure"):
         assert not real_catalog._page_catalog()[name].ready
