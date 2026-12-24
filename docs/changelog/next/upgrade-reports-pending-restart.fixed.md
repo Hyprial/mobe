@@ -1,0 +1,1 @@
+- 修复定时更新装好新版但延迟重启后，手动执行 `mobe daemon upgrade` 仍误报 `restartRequired: false` 的问题；现在会如实说明已安装版本与当前运行中的旧 daemon 版本、未重启原因并提示运行 `mobe daemon upgrade apply`，同时区分 daemon 已是新版、未运行和读不到版本三种状态（#PR）

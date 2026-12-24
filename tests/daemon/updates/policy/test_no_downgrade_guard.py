@@ -175,6 +175,11 @@ def test_the_installed_wheel_is_a_no_op_without_a_download(
     channel = fake_script_channel(monkeypatch, before="0.4.2", after="0.4.2")
     installed = script_receipt("0.4.2")
     monkeypatch.setattr(
+        _cli_get_services(),
+        "_daemon_probe",
+        lambda timeout=1.0: {"running": True, "pid": 1, "epoch": "ep", "version": "0.4.2"},
+    )
+    monkeypatch.setattr(
         updates,
         "resolve_channel_wheel",
         lambda track, **_: updates.ChannelWheel(
