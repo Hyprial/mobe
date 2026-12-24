@@ -371,7 +371,7 @@ class OrgRegistryLifecycle:
             if self._departed(record.org_id):
                 registry.delete_self(record.org_id)
             else:
-                if replica is not None and replica.seat == "active" and not self._keep_member_row(registry, record.org_id):
+                if replica is not None and replica.seat == "active" and not self.keep_member_row(registry, record.org_id):
                     continue
                 if replica is None or not replica.attached:
                     self._request(record, principal, before_join=before_join, pending=pending)
@@ -380,7 +380,7 @@ class OrgRegistryLifecycle:
             if org_id not in known and replica.seat == "active" and org_id not in left:
                 if registry.get_join_address(org_id) is not None and not self._departed(org_id):
                     self.require_current(principal)
-                    self._keep_member_row(registry, org_id)
+                    self.keep_member_row(registry, org_id)
 
     def _departed(self, org_id: str) -> bool:
         """Read now whether this account left the organization or was removed from it."""
@@ -390,7 +390,7 @@ class OrgRegistryLifecycle:
         replica = local_organizations(self.app, only=org_id).get(org_id)
         return replica is not None and replica.seat == "removed"
 
-    def _keep_member_row(self, registry: Any, org_id: str) -> bool:
+    def keep_member_row(self, registry: Any, org_id: str) -> bool:
         """Write this account's member row; take it back if the account departed meanwhile."""
 
         registry.upsert_self(org_id)
@@ -503,7 +503,7 @@ class OrgRegistryLifecycle:
                     self.require_current(principal)
                     registry.set_join_address(record.org_id, locator)
         self.require_current(principal)
-        self._keep_member_row(registry, record.org_id)
+        self.keep_member_row(registry, record.org_id)
 
     def policy_committed(
         self, org: str, accept: bool, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
