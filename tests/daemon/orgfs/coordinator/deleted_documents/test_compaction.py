@@ -157,10 +157,15 @@ def fix_client_ids(monkeypatch: pytest.MonkeyPatch, step: int) -> None:
 def test_an_offline_edit_that_wins_keeps_the_document_until_it_is_deleted_again(
     disk: Disk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The edit shares no character with the old text or ``{}``: a write is compared by
+    character, and shared ones would split it into parts that no search finds on disk."""
+
+    edit = "KEEP_ME"
+    assert not set(edit) & set(f"{OLD} first second {{}}")
     fix_client_ids(monkeypatch, 1)
     a, b, space_id, cluster = disk.pair()
     withdraw(a, space_id)
-    b.fs.write_text(space_id, PATH, "offline edit")
+    b.fs.write_text(space_id, PATH, edit)
 
     cluster.settle()
 
@@ -168,14 +173,14 @@ def test_an_offline_edit_that_wins_keeps_the_document_until_it_is_deleted_again(
     assert kept[0] == kept[1] and kept[0] not in ("", "{}")
     assert a.fs.trash(space_id) == b.fs.trash(space_id) == ()
     assert b.on_disk(space_id)
-    assert a.on_disk(space_id, "offline edit") and b.on_disk(space_id, "offline edit")
+    assert a.on_disk(space_id, edit) and b.on_disk(space_id, edit)
 
     withdraw(a, space_id)
     cluster.settle()
 
     for node in (a, b):
         assert not node.on_disk(space_id)
-        assert not node.on_disk(space_id, "offline edit")
+        assert not node.on_disk(space_id, edit)
     assert trashed_text(b, space_id) == "{}"
 
 
