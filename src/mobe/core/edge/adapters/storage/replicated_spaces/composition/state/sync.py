@@ -172,6 +172,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     join_error_code,
     join_error_rank,
     supplier_refused,
+    transport_holder_candidates,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
@@ -311,23 +312,7 @@ class StateLifecycle:
 
         with self._resource_lock:
             session = self._session
-        if session is None:
-            return ()
-        try:
-            samples = session.get_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
-            )
-        except Exception:
-            return ()
-        prefix = f"{KeySpace().prefix}/liveliness/actor/"
-        candidates: set[str] = set()
-        for sample in samples:
-            if not sample.key.startswith(prefix):
-                continue
-            node = KeySpace().announced_identity(sample.key[len(prefix):])
-            if node is not None and node != self.node_id and self._is_host_peer(node):
-                candidates.add(node)
-        return tuple(sorted(candidates))
+        return transport_holder_candidates(session, self.node_id, self._is_host_peer)
 
     def _directory_spaces(self, space_id: str) -> tuple[str, ...]:
         directories = [

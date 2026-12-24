@@ -47,6 +47,7 @@ import random
 import time
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 BUSY_WAIT_SECONDS = 0.2
@@ -98,6 +99,30 @@ def join_error_code(code: str) -> str:
     if code == "busy":
         return "unavailable"
     return "no-holder-online" if code in _NO_HOLDER else code
+
+
+def transport_holder_candidates(
+    session: TransportSession | None, node_id: str, is_host_peer: Callable[[str], bool],
+) -> tuple[str, ...]:
+    """Recover host candidates from live transport tokens after a missed announce."""
+
+    if session is None:
+        return ()
+    try:
+        samples = session.get_liveliness(
+            f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
+        )
+    except Exception:
+        return ()
+    prefix = f"{KeySpace().prefix}/liveliness/actor/"
+    candidates: set[str] = set()
+    for sample in samples:
+        if not sample.key.startswith(prefix):
+            continue
+        node = KeySpace().announced_identity(sample.key[len(prefix):])
+        if node is not None and node != node_id and is_host_peer(node):
+            candidates.add(node)
+    return tuple(sorted(candidates))
 
 
 class HolderRounds:
@@ -206,4 +231,5 @@ __all__ = [
     "join_error_code",
     "join_error_rank",
     "supplier_refused",
+    "transport_holder_candidates",
 ]
