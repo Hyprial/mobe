@@ -122,12 +122,17 @@ class _AgentStartMixin:
 
     def _bring_back(self, params, name, harness, member) -> JsonObject | None:
         """Answer for a member the restore after a daemon restart gave up on; None leaves it to the launch."""
-        from mobe.core.app.terminals.members import restore_by_hand, started_member_refs
+        from mobe.core.app.terminals.members import restore_by_hand, start_failed, started_member_refs
+        from ..lifecycle_ops import START_FAILURE_OBSERVATION_SECONDS
 
-        row = restore_by_hand(self, name, harness, member, params.get("sessionRef"))
-        if row is None:
+        brought = restore_by_hand(self, name, harness, member, params.get("sessionRef"))
+        if brought is None:
             return None
+        row, begun = brought
+        failed = start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
         ready = self._observe_start_readiness(row.harness, name, member=row.member)
+        if failed and not ready:
+            raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, "The Agent was started and ended at once.")
         options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
         warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
                     "Stop the Agent and start it to use them."] if options else []

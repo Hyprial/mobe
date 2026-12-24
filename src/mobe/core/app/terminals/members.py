@@ -133,11 +133,12 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 @dataclass(slots=True, eq=False)
 class _Try:
-    """One try to bring an Agent back: is a start under way, is it over, and is one more wanted after it."""
+    """One try to bring an Agent back: did its start begin, did that fail, is it over, is one more wanted."""
 
     by_hand: bool
     again: bool = False
     starting: bool = False
+    failed: bool | None = None
     over: bool = False
 
 
@@ -295,22 +296,31 @@ def _refused_restore(app, name, harness, member):
 
 
 def _try_by_hand(app, address):
-    """Wait until a start is under way or this start's own try is over, within a bound; says if one is."""
+    """The try whose start began, or None when this start's own try is over or a bound is reached."""
     until = monotonic() + _BY_HAND_SECONDS
     mine = None
     while monotonic() < until and not app.stop_event.is_set():
         mine = mine or _begin_try(app, address, by_hand=True)
         seen = mine or app._restoring_on_message.get(address)
         if seen is not None and seen.starting:
-            return True
+            return seen
         if mine is not None and mine.over:
-            return False
+            return None
         app.stop_event.wait(_HOST_POLL_SECONDS / 10)
-    return False
+    return None
+
+
+def start_failed(app, begun, seconds):
+    """Whether the start of that try failed; one without a result after *seconds* did not."""
+    until = monotonic() + seconds
+    while (begun is not None and begun.failed is None and not begun.over
+           and monotonic() < until and not app.stop_event.wait(_HOST_POLL_SECONDS / 10)):
+        continue
+    return begun is not None and begun.failed is True
 
 
 def restore_by_hand(app, name, harness, member, session_ref=None):
-    """The row a start by hand brought back, or None when the ordinary launch is to do it.
+    """The row a start by hand brings back and its try, or None when the ordinary launch is to do it.
 
     That is so when no refused restore stands for that member, and when its program
     turned out to have ended by itself.  A stop by the user removes the row instead.
@@ -326,7 +336,7 @@ def restore_by_hand(app, name, harness, member, session_ref=None):
             f"This Agent is saved with another conversation ({row.session_ref}). Nothing was started. "
             f"Run `mobe agent stop {quote(name)}` first, then start it with the conversation you want.",
         )
-    starting = _try_by_hand(app, address)
+    begun = _try_by_hand(app, address)
     state = app.desired_state.load()
     if _row_of_launch(state, token) is None:
         now = next((item for item in state.harnesses
@@ -336,9 +346,9 @@ def restore_by_hand(app, name, harness, member, session_ref=None):
                 ipc_errors.HARNESS_START_FAILED,
                 "The Agent was stopped or deleted while it was being started. It was not started again.",
             )
-        return row if now.status == "failed" else None
-    if starting or _runs(app, row):
-        return row
+        return (row, begun) if now.status == "failed" else None
+    if begun is not None or _runs(app, row):
+        return row, begun
     still = _refused_restore(app, name, harness, member)
     raise DaemonRequestError(
         ipc_errors.TERMINAL_HOST_UNAVAILABLE,
@@ -380,6 +390,12 @@ def _restore_again(app, address, begun):
         restore_on_message(app, address)
 
 
+def _ask_to_restore(app, row, token, wanted):
+    """Ask under an id of its own: the runtime keeps the outcome of an id, also a refusal."""
+    settlement_id = f"harness:restore:{uuid4().hex}"
+    return settlement_id, app._restore_after_the_round(row, token, settlement_id, wanted)
+
+
 def _restore_once_more(app, address, begun):
     entry = app._not_restored.get(address)
     if entry is None:
@@ -395,11 +411,10 @@ def _restore_once_more(app, address, begun):
     concluded.over.set()
     with _host_round_lock:
         app._host_round = concluded
-    settlement_id = f"harness:restore:{uuid4().hex}"
     wanted = "by-hand" if begun.by_hand else "message"
-    started = app._restore_after_the_round(row, entry[1], settlement_id, wanted)
+    settlement_id, started = _ask_to_restore(app, row, entry[1], wanted)
     if started is None and not app.stop_event.wait(_HOST_POLL_SECONDS):
-        started = app._restore_after_the_round(row, entry[1], settlement_id, wanted)
+        settlement_id, started = _ask_to_restore(app, row, entry[1], wanted)
     if started is None:
         return
     begun.starting = started
@@ -407,6 +422,8 @@ def _restore_once_more(app, address, begun):
     while (started and app._harnesses.restore_result(settlement_id) is None
            and monotonic() < until and not app.stop_event.wait(_HOST_POLL_SECONDS / 10)):
         continue
+    result = app._harnesses.restore_result(settlement_id) if started else None
+    begun.failed = None if result is None else result.failed > 0
     if app._not_restored.get(address) is entry:
         app._not_restored.pop(address, None)
 
