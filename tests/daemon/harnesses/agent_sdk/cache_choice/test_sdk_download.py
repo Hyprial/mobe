@@ -197,13 +197,18 @@ def test_a_downloaded_sdk_starts_the_next_agent_without_the_network(
     assert rig.index.requests == []
 
 
+@posix
 def test_a_daemon_stop_ends_the_download_and_begins_no_other(rig: Rig, download: SdkDownload) -> None:
+    uv, pid = rig.root / "uv", rig.root / "pid"
+    uv.write_text(f'#!/bin/sh\necho $$ > "{pid}"\nexec "{rig.uv}" "$@"\n', encoding="utf-8")
+    uv.chmod(0o755)
     rig.index.hold.set()
-    pending = _refusal(download, rig)
+    pending = _refusal(download, rig, str(uv))
     assert isinstance(pending, SdkDownloadPending)
     _until(lambda: rig.index.downloads == 1)
     run = pending.sdk_download
-    pids = tuple(run._group.members()) if hasattr(run._group, "members") else ()
+    group = int(pid.read_text())
+    os.killpg(group, 0)
 
     began = time.monotonic()
     download.close()
@@ -211,9 +216,8 @@ def test_a_daemon_stop_ends_the_download_and_begins_no_other(rig: Rig, download:
     assert time.monotonic() - began < 5
     _until(lambda: not run.running, 5)
     assert _copies(rig) == []
-    for pid in pids:
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(group, 0)
     assert isinstance(_refusal(download, rig), ConnectionError)
     assert rig.index.downloads == 1
 

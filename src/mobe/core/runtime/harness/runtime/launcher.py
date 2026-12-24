@@ -17,7 +17,7 @@ from mobe.kernel import HarnessLaunchSpec
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
-from mobe.core.edge.adapters.harness.agent_sdk  import ClaudeAgentSdkProcess, SdkDownload
+from mobe.core.edge.adapters.harness.agent_sdk  import ClaudeAgentSdkProcess
 from mobe.core.edge.adapters.harness.agy import AgyAcpProcess
 from mobe.core.edge.adapters.harness.agy.protocol import ACP_REQUEST_TIMEOUT_SECONDS_DEFAULT
 from mobe.core.runtime.harness.model_provider import agy_provider_environment
@@ -193,7 +193,7 @@ class HarnessLauncher:
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer
         self._agent_sdk_uses_observer = agent_sdk_factory is None
-        self._sdk_download = SdkDownload()
+        self._sdk_download = ClaudeAgentSdkProcess.shared_download()
         self._agent_sdk_factory = agent_sdk_factory or self._make_agent_sdk_process
         self._pi_rpc_factory = pi_rpc_factory or self._make_pi_process
         self._codex_app_server_factory = (

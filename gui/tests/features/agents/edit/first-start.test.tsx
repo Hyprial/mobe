@@ -262,7 +262,7 @@ describe('主 Agent 首次保存并启动', () => {
     expect(screen.queryByRole('button', { name: '重试启动' })).toBeNull();
 
     list.mockResolvedValue([{ ...row, ...failure(failed) }]);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查状态' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '核对运行状态' })); });
     view.rerender(<AgentEditView {...result.current} />);
     expect(screen.getByText(failed)).toBeInTheDocument();
     expect(start).toHaveBeenCalledTimes(1);

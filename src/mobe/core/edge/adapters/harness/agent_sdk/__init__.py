@@ -800,7 +800,12 @@ def create_claude_sdk_client(
 
 
 class ClaudeAgentSdkProcess(StreamingTurnProcess):
-    """Serialize daemon deliveries through one persistent SDK conversation."""
+    """Serialize daemon deliveries through one persistent SDK conversation.
+
+    ``shared_download`` makes the download that all processes of one daemon share.
+    """
+
+    shared_download = SdkDownload
 
     def __init__(
         self,
