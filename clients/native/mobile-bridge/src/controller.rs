@@ -23,18 +23,18 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use mobe_client_core::{
-    generate_operation_key, parse_intro_carrier, poll_pair_status, submit_pair_request,
-    AtomicJsonStore, ClientError, CursorKey, CursorStore, DispatchState, MobileSession,
-    PairStatusOutcome, PairingCarrier, PairingTimeouts, SessionTimeouts, SharedTunnelClient,
-    SharedTunnelTransport, StoreBackend, TunnelClient, TunnelTransport, WriteLedger, WriteOutcome,
+    parse_intro_carrier, poll_pair_status, submit_pair_request, AtomicJsonStore, ClientError,
+    CursorKey, CursorStore, DispatchState, MobileSession, PairStatusOutcome, PairingCarrier,
+    PairingTimeouts, SessionTimeouts, SharedTunnelClient, SharedTunnelTransport, StoreBackend,
+    TunnelClient, TunnelTransport, WriteLedger,
 };
 use serde_json::Value;
 
 use crate::types::{
-    build_public_descriptor, extract_write_resource, load_full_intro, load_known_hosts,
-    map_client_error, non_empty_str, now_unix_ms, reconcile_summary, resolve_pairing_input,
-    save_known_hosts, BridgeError, HostSummary, KnownHostRecord, PublicDescriptor,
-    ReconcileSummary, ShellState, SkewNotice, VersionMismatchInfo,
+    build_public_descriptor, load_full_intro, load_known_hosts, map_client_error, non_empty_str,
+    now_unix_ms, reconcile_summary, resolve_pairing_input, save_known_hosts, BridgeError,
+    HostSummary, KnownHostRecord, PublicDescriptor, ReconcileSummary, ShellState, SkewNotice,
+    VersionMismatchInfo,
 };
 use crate::vault::SecretVault;
 
@@ -45,6 +45,7 @@ const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 mod streams;
 #[cfg(test)]
 mod tests;
+mod writes;
 
 use self::streams::StreamRegistry;
 
@@ -427,7 +428,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
         let now_ms = now_unix_ms();
         let result = if mutates {
-            invoke_write_locked(&mut guard, method, params, now_ms)
+            writes::invoke_write_locked(&mut guard, method, params, now_ms)
         } else {
             invoke_read_locked(
                 &mut guard,
@@ -950,42 +951,4 @@ fn invoke_history_with_cursor<T: TunnelTransport, B: StoreBackend>(
     }
 
     Ok(response)
-}
-
-fn invoke_write_locked<T: TunnelTransport, B: StoreBackend>(
-    guard: &mut ControllerState<T, B>,
-    method: &str,
-    mut params: Value,
-    now_ms: i64,
-) -> Result<Value, BridgeError> {
-    let ControllerState { ledger, phase, .. } = guard;
-    let RuntimePhase::Connected { session, .. } = phase else {
-        return Err(BridgeError::not_dispatched(
-            "BACKEND_CONNECTION_RETIRED",
-            "session not connected",
-        ));
-    };
-
-    let operation_key = match params
-        .get("idempotencyKey")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        Some(key) => key.to_string(),
-        None => {
-            let generated = generate_operation_key().map_err(map_client_error)?;
-            if let Some(obj) = params.as_object_mut() {
-                obj.insert("idempotencyKey".into(), Value::String(generated.clone()));
-            }
-            generated
-        }
-    };
-    let resource = extract_write_resource(method, &params);
-    match session.call_write(ledger, method, &resource, params, &operation_key, now_ms) {
-        Ok(WriteOutcome::Settled { result, .. }) => Ok(result),
-        Ok(WriteOutcome::Unknown { reason, .. }) => {
-            Err(BridgeError::unknown("IPC_TIMEOUT", reason))
-        }
-        Err(err) => Err(map_client_error(err)),
-    }
 }

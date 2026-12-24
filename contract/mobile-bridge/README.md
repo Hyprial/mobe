@@ -23,6 +23,21 @@ The GUI returns the original error code to the caller and issues the invocation 
 - Apps that do not list it receive the same `hello-ok` as before. This matters because installed apps reject a `hello-ok` that carries an unknown field.
 - A daemon that negotiates capabilities but does not know `owner-name` ignores it. An older daemon, such as 0.5.6.2, rejects any `hello` that carries `capabilities`; the app then repeats the `hello` without them. In both cases the app connects and shows 「我」.
 
+A local per-method compatibility refusal uses `METHOD_INCOMPATIBLE` with `not-dispatched`. It does not retire unrelated methods.
+
+## Per-method compatibility and negotiated metadata
+
+The unary session and every subscription connection request the optional `method-metadata-v1` capability together with `server-stream`. Both must request it: the catalog a daemon returns, and so `catalogDigest`, may depend on it, and a subscription whose digest differs from the session's is refused. A daemon that does not return this capability keeps the existing v1 descriptor behavior. Metadata fields are used only when the capability is negotiated; older daemons can leave them absent and older clients do not request them. A method that carries one of these fields without negotiation is disabled; the other methods are not affected.
+
+- Negotiated methods may carry `confirmation`, `preview`, `previewOf`, and `timeoutSeconds`. Confirmation and preview-pairing fields participate in `revision` and `catalogDigest`; `timeoutSeconds` does not. After negotiation, the legacy unary identity-field blocklist is not applied to business params; daemon method declarations own that validation. Without negotiation, the existing blocklist behavior is unchanged.
+- A descriptor revision inconsistency disables only the affected write or stream. An unpaired read remains callable and records a diagnostic. Preview metadata must match the daemon's declared object shape and confirmation profile; malformed or unrecognized confirmation metadata disables the affected writes and every member of the preview/execute group, while an unpaired read remains usable. One preview may serve multiple execute methods, and incompatibility on any side disables the whole group.
+- A daemon `VERSION_MISMATCH` for a specific read disables that read (and its preview/execute partner, if any) without disabling unrelated reads or writes. The same rule already applied to writes.
+- `not-ready`, an unverified write, and `incompatible` are distinct states. Temporary unavailability does not produce a version-skew notice.
+- A positive finite `timeoutSeconds` value is capped at 120 seconds and the client adds at most 10 seconds of transport margin. Invalid, non-numeric, non-positive, or missing values use the configured request default (15 seconds by default). A bad value does not reject the catalog. A JSON number outside the representable range, such as `1e400`, makes the whole response unparseable and is outside this fallback rule.
+- These checks validate descriptor self-consistency and runtime mismatch responses. They do not compare a daemon schema with a separate compile-time client schema.
+
+Every write has a transport `operationKey` in its envelope. After any reconnect, the session uses the same active descriptor to insert a business `params.idempotencyKey` only when that field is declared in the method's `paramsSchema`; otherwise business params are sent unchanged. An unknown write result is never automatically resent. Once a write has been sent, a failure to save its outcome locally is also reported as `unknown`, never as `not-dispatched`. Reconciliation remains limited to the declared lookup path; unsupported lookups leave the write unknown rather than marking it retryable.
+
 ## Server-stream subscriptions (`daemon.subscribe`)
 
 Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.

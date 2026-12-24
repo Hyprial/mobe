@@ -526,7 +526,7 @@ func TestARelayListFailureNamesOnlyTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err := (&engine.Engine{}).Up(t.Context(), engine.UpConfig{
-		KeyFile: keyFile, PeerPort: 7447, AddressFile: filepath.Join(t.TempDir(), "address"),
+		KeyFile: keyFile, PeerPort: 7447, AddressFile: filepath.Join(t.TempDir(), "address"), DERPMapCacheDir: t.TempDir(),
 		DERPMapURL: "http://someone:secret@127.0.0.1:1/private/map.json?token=secret",
 	})
 	var line bytes.Buffer
