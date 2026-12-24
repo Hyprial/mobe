@@ -614,7 +614,8 @@ class RuntimeSpacePurge(RefusedSpacePurge, UnloadedSpacePurge):
     def _release_purge_mark(self, space_id: str) -> None:
         """Keep the space blocked while an unfinished departure names it, or a departure record cannot be read."""
         try:
-            paths = (self.state_dir / "orgfs" / "member-departures").glob("*.json")
+            folder = self.state_dir / "orgfs" / "member-departures"
+            paths = [path for path in folder.iterdir() if path.suffix == ".json"] if folder.exists() else ()
             records = [json.loads(path.read_text("utf-8")) for path in paths]
             kept = any(not item.get("complete") and space_id in (item["directory"], item["acl"]) for item in records)
         except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError):

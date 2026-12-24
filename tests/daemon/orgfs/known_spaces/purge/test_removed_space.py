@@ -1,7 +1,10 @@
 """A purge or a departure takes a space off the list only when its replica is really gone."""
 
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import json
+import os
+from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
@@ -300,6 +303,39 @@ def test_an_unreadable_leave_record_keeps_the_block(tmp_path, runtime, content):
     assert lost not in inventory(home)
     with pytest.raises(OrgFsError, match=BLOCKED):
         node.facade.create_space("again", space_id=lost)
+
+
+@pytest.mark.parametrize("code", [errno.EACCES, errno.EMFILE], ids=["refused", "too-many-open-files"])
+def test_leave_records_that_cannot_be_listed_keep_the_block(tmp_path, runtime, monkeypatch, code):
+    """``Path.glob`` hides these errors, so an unfinished leave would look like none."""
+    home = tmp_path / "home"
+    node, lost, records = _lost_space(home, runtime)
+    refused = []
+
+    def failing(original):
+        def call(path=".", *args, **kwargs):
+            if isinstance(path, (str, Path)) and Path(path) == records:
+                refused.append(path)
+                raise OSError(code, os.strerror(code))
+            return original(path, *args, **kwargs)
+        return call
+
+    with monkeypatch.context() as fault:
+        for name in ("listdir", "scandir"):
+            fault.setattr(os, name, failing(getattr(os, name)))
+        assert node.purge_space(lost)["purged"]
+    assert refused and lost not in inventory(home)
+    with pytest.raises(OrgFsError, match=BLOCKED):
+        node.facade.create_space("again", space_id=lost)
+
+
+def test_a_missing_folder_of_leave_records_does_not_block_a_purged_space(tmp_path, runtime):
+    home = tmp_path / "home"
+    node, lost, records = _lost_space(home, runtime)
+    records.rmdir()
+    assert node.purge_space(lost)["purged"]
+    assert not records.exists()
+    assert node.facade.create_space("again", space_id=lost).space_id == lost
 
 
 def test_a_finished_leave_does_not_block_a_purged_space(tmp_path, runtime):
