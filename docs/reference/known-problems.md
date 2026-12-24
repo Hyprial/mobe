@@ -218,7 +218,7 @@
 | KP-222 | home lease 续租诊断用例偶发在首次 claim 时超时 | 已修复（v0.5.5.6，#495） |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已过时（授权改由服务授权机制负责，#384、#476） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant；核实 2026-12-14 |
-| KP-225 | Windows 上不能经 Magpie 使用模型：`mobe provider` 命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒 | 暂不修（设计第 17 条，本线只交付 macOS 和 Linux；读码确认，未在 Windows 上实测）；用 macOS 或 Linux；核实 2026-12-14 |
+| KP-225 | Windows 上 mobe 不能替用户启动 Magpie；要先自己打开，否则 `mobe provider` 命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒 | 已接受的限制（Magpie 在 Windows 上没有后台服务）；已打开的 Magpie 可以使用（#2821）；读码确认，未在 Windows 上实测；核实 2026-12-25 |
 | KP-230 | OrgFS 加入失败后查询偶发返回 `no-holder-online` | 已修复（v0.5.5.5，#294） |
 | KP-231 | Org Cell 回收测试偶发仍能在快照中看到 actor | 已修复（v0.5.5.5，#294） |
 | KP-232 | OrgFS 重启后邀请成员的集成测试偶发报 `no-holder-online` | 已修复（v0.5.5.5，#294） |
@@ -326,11 +326,12 @@
 | KP-495 | 磁盘很忙时，收件箱命令会超过 2 秒时限（`InboxAuthorityTimeout`）；最初见于 `test_outbox_ack_or_ttl.py` 的 `[actor]` 用例 | 待排期（#2759）；人为加压时实测，真实频率 UNKNOWN；核实 2026-12-24 |
 | KP-496 | 飞书已收下回复但确认丢失，且下一次重试在一小时之后时，同一条回复可能再发一次 | 只登记，暂不改代码；读代码与官方文档得出，未实测；核实 2026-12-23 |
 | KP-499 | 消息状态 `fetched` 容易被当成已处理；它只表示已进入对方的收件箱 | 0.5.7 不改状态含义，拆分状态归 #17 |
-| KP-500 | daemon 重启后，要等每个 Agent 都有恢复结果才回答请求；一个启动慢的 Agent 会挡住全部请求 | 0.5.7 不修；已排期（#2518）；核实 2026-12-24 |
-| KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 0.5.7 不修；停止已排期（#2528），删除归 #2455；核实 2026-12-24 |
+| KP-500 | daemon 重启后，要等每个 Agent 都有恢复结果才回答请求；一个启动慢的 Agent 会挡住全部请求 | 已修复（unreleased (dev)，#2802）；核实 2026-12-25 |
+| KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 停止已修复（unreleased (dev)，#2765）；删除未修，归 #2455；核实 2026-12-25 |
 | KP-502 | 新建并启动、但还没说过话的 Claude Agent，在 daemon 重启或更新后不会自动回来 | 已修复（unreleased (dev)，#2585）；绑定了逻辑模型的 Agent 不在内（#2581） |
 | KP-503 | 更新已装好、后台还没重启时，旧后台第一次用到某些功能会报错 | 0.5.7 不修；重启后台即消失；核实 2026-12-24 |
 | KP-504 | 连接或 `cell.failOpen` 指向附加 harness 成员时，`agent.reset` 被拒绝，要先手动改 cell | 暂不改，维持拒绝（不丢数据）；读代码得出，未重现；核实 2026-12-24 |
+| KP-505 | 组织更换申请信箱时，少数情况下申请没有答复，或信箱关不掉 | 暂不修，已分别登记（#2738、#2755、#2756、#2767）；读代码得出，未重现；核实 2026-12-25 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -389,6 +390,7 @@
 | KP-428 | 三个升级跑者的候选端使用脚本轨道，旧版 CLI 自身仍使用 Git | E2E-005 本地 Linux 通过，部署连续性和自动重启待实测（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
 | KP-486 | 发给另一节点上已创建但未启动的 agent，消息一直留在发送端，`run-dual-instance-roundtrip.py` 因此失败 | 待修（由[对话文件设计](../design/conversation-files-2026-12-24.md)的 C4 解决）；登记 2026-12-22 |
+| KP-506 | 复制的 home 同时改写同一个 Agent 的 cell 文档时，文档可能损坏，不会自动恢复 | 不修（不支持复制正在使用的 home；S5 之后不再出现），2026-12-25 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3285,17 +3287,17 @@
 - 依据：`src/mobe/core/domain/cells/service_grants/service.py` 中 `grant()` 的暴露查询与 `put_service_grant` 之间没有 unexpose 的互斥；`enforcement/wiring.py` 的 `unexpose_port` 只在移除成功后调用 `forget_port`，后者调用 `revoke_all_for_port`。
 - 负责人：Magpie 接入线（D4）。
 
-## KP-225 Windows 上不能经 Magpie 使用模型
+## KP-225 Windows 上 mobe 不能替用户启动 Magpie
 
-- 决定：暂不修（设计第 17 条，本线只交付 macOS 和 Linux；读码确认，未在 Windows 上实测）；用 macOS 或 Linux；核实 2026-12-14
-- 核实依据：`src/mobe/kernel/impl/manysys/process/ports.py:56-58` 的 `user_service_manager()` 仍仅识别 `linux` 与 `darwin`、在 Windows 上恒返回 `None`，`src/mobe/core/edge/adapters/provider/magpie/service.py:55-56` 据此抛 `service_manager_unavailable`，Windows 仍不能经 Magpie 使用模型。
+- 决定：已接受的限制（[设计第 17 条的修订](../design/provider-magpie-2026-11-27.md#windows-open-magpie)，2026-12-25）。已经打开的 Magpie 可以使用（#2821）。
+- 核实依据：`src/mobe/core/edge/adapters/provider/magpie/service.py` 的 `_catalog()` 先连接正在运行的网关，连不上或超时，并且 `user_service_manager()` 为 `None` 时才报 `service_manager_unavailable`。读码确认，未在 Windows 上实测；核实 2026-12-25。
 
-- 现象（读码确认，未在 Windows 上实测）：`src/mobe/core/edge/adapters/provider/magpie/service.py` 的 `_catalog()` 在 `user_service_manager()` 返回 `None` 时抛出 `ModelProviderError("service_manager_unavailable")`；该函数只认 Linux（systemd）和 macOS（launchd），Windows 上恒为 `None`。网关就绪检查、账号管理会话与 `prepare_model` 都经过它，所以 `user.provider.*`（`mobe provider` 命令）返回 `SERVICE_UNAVAILABLE`（"The model account service is unavailable."），绑定逻辑模型的成员在校验或启动准入时以 `SERVICE_UNAVAILABLE`（`gateway-unavailable`）被拒。单元测试 `tests/core/edge/adapters/provider/magpie/test_lifecycle.py::test_unsupported_platform_has_no_manager_io` 覆盖不支持平台不做任何后台服务操作。
-- 上游原因（读 Magpie 0.1.4708 源码，未运行）：`magpie daemon` 在 Windows 上返回不支持，后台服务只实现了 launchd 和 systemd --user；`autostart` 用当前用户的 Run 注册表项，只在交互式桌面登录时启动；状态文件与目录按 0600/0700 创建，Windows 上不设置 NTFS 访问控制，不能保护密钥。
-- 影响：仅 Windows。Windows 上的 agent 调不了模型；`mobe provider` 登录、导入密钥、列账号都不可用，绑定逻辑模型的成员都无法启动。macOS 和 Linux 不受影响。
-- 规避：在 macOS 或 Linux 上运行 daemon 与 agent。WSL 需要启用 systemd，未实测。
-- 原决定：暂不修，只登记（设计第 17 条，2026-11-27）。mobe 不替 Magpie 做后台服务或文件权限的替代实现；等 Magpie 在 Windows 上有后台服务形态并能保护自己的文件后再做，届时扩展 `user_service_manager()` 并在 Windows 真机上验收。
-- 依据：`src/mobe/core/edge/adapters/provider/magpie/service.py` `_catalog()`；`src/mobe/kernel/impl/manysys/process/ports.py` `user_service_manager()`；`src/mobe/core/runtime/agent/model_binding/logical.py` 的 `gateway-unavailable` 拒绝；`docs/design/provider-magpie-2026-11-27.md` 第 17 条；Magpie 源码 `internal/daemon/daemon.go`（0.1.4708）。
+- 现象：Magpie 没有打开时，`user.provider.*`（`mobe provider` 命令）返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员在校验或启动准入时以 `SERVICE_UNAVAILABLE`（`gateway-unavailable`）被拒。命令、`mobe doctor` 和界面都会提示怎样打开。macOS 和 Linux 上 mobe 会启动 Magpie 的后台服务，Windows 上不会。
+- 上游原因（读 Magpie 0.1.7481 的源码和说明，未运行）：说明写明 Windows 上 “not a service”，`magpie daemon` 返回不支持。`magpie autostart on` 写当前用户的 Run 注册表项，只在登录桌面时打开应用，并且需要带界面的 Magpie 应用。Windows 上不另设文件权限，依靠用户目录继承的权限。
+- 影响：仅 Windows。用户要自己打开 Magpie 并保持打开。
+- 规避：打开 Magpie 应用，或在终端运行 `magpie serve` 并保持打开。想在登录时自动打开，运行 `magpie autostart on`。
+- 原决定：暂不修（设计第 17 条，2026-11-27），当时连已打开的 Magpie 也不使用。2026-12-25 由上面的决定取代。Magpie 在 Windows 上有后台服务之后，再扩展 `user_service_manager()`。
+- 依据：`tests/core/edge/adapters/provider/magpie/test_lifecycle.py` 里没有服务管理器的几条用例；`src/mobe/core/runtime/agent/model_binding/logical.py` 的 `gateway-unavailable` 拒绝；Magpie 源码 `internal/daemon/daemon.go` 与 `docs/reference.md`（0.1.7481）。
 - 负责人：Magpie 接入线（provider-magpie）。
 
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`
@@ -5652,15 +5654,19 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-500 daemon 重启后，启动慢的 Agent 会挡住全部请求
 
+- 现状。已修复：#2802，2026-12-25 合入 dev（`b5af557a91`），还没有版本标签。daemon 登记完要恢复的 Agent 就开始服务，Agent 和适配器在后台恢复。CI 检查从启动到开始服务的路径上不许碰 Agent、适配器和终端主机。下面的现象和规避只适用于没有这个修复的版本。
+- 修复后仍存在：配置变更要等整轮恢复结束，最多约 65 秒，见 #2524。
 - 现象。daemon 重启后，要等适配器和每个 Agent 都有恢复结果才回答请求。有一个 Agent 启动慢或卡住时，`mobe ps`、界面和发消息都会得到 `DAEMON_RESTORING`。
 - 影响范围。每次 daemon 重启，包括升级。Agent 这一步最多约 65 秒，每个适配器另加最多 15 秒（读代码得出）。时间到了会自动恢复，已经收下的消息仍在收件箱。
 - 依据。实测：在 dev `938a84b72a` 上，1 个或 4 个 Agent 的启动不返回，或者一个适配器卡住时，`ps`、`agent.list` 和 `message.send` 全部被拒绝。用的是真实的 daemon 应用和 harness actor，Agent 启动器和收件箱传输是测试替身。
 - 规避。重启后等一两分钟再试，不要反复重启 daemon。
-- 决定。0.5.7 不修。这是每次重启都要走的路径，修复要两轮评审和完整测试，已排期，见 #2516、#2518。
+- 决定。原定 0.5.7 不修，因为这是每次重启都要走的路径；之后由 #2802 修复，设计见 #2516、#2518。
 - 负责人。由 agent t3v6@hq 跟踪。
 
 ## KP-501 正在重试或自动重启的 Agent 停不住
 
+- 现状。停止已修复：#2765，2026-12-24 合入 dev（`2e49a91b7c`），还没有版本标签。t39r 在 Linux 上实测修复版 20 次停止，漏停 0 次，10 秒后没有残留；旧 dev `bc667ba894` 同样的做法 7 次漏 2 次。没停完时，命令会回答「还没停下」，不再显示成功。
+- 未修：删除 Agent 有同样的漏洞，归 #2455。下面的现象和规避只适用于没有这个修复的版本。
 - 现象一：第一次启动失败后停不住。Claude Agent 第一次启动失败后（例如网络不好，SDK 没有下完），后台还会自动重试，从首次启动算起约 2 到 3 分钟后自己结束。这期间 `mobe agent stop` 显示成功，但停不住，仍会启动几个新进程。0.5.6.2 也是这样。Agent 崩溃后正在自动重启时，停止也会过早显示成功，正在启动的进程约 30 秒后才结束（t39r 实测，dev 3 次）。
 - 现象二：崩溃后自动重启时，程序有时停不掉。Agent 崩溃，后台自动重启它；如果新程序正好在停止前后几百毫秒内就绪，就可能遇到，不是每次都会。`mobe agent list` 显示已停，但程序还在，可能继续做事。再点停止也没有用。
   - 怎么看出来。停止后仍收到它的消息，或看到它还在做事。
@@ -5671,7 +5677,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象一的依据。由 agent t39r@hq 实测，条件是 Linux、下载源一直不通：首次启动命令约 80 秒后报失败；不执行任何命令时，重试在 dev 上 122 秒结束，在 0.5.6.2 上一次为 182 秒。见 #2528。
 - 现象一的规避。等 2 到 3 分钟，重试会自己结束。要立刻停掉，运行 `mobe daemon stop`（重试进行中执行 9 次都有效）；它会停掉同一个 daemon 里的所有 Agent。重试结束后，网络恢复也不会自动启动，要手动启动。
 - 未测，UNKNOWN：重新启动 daemon 后会不会又重试；由系统服务管理时会不会被自动拉起；`mobe agent stop --all` 能否停住进行中的重试。
-- 决定。0.5.7 不修。两种现象的停止已排期（#2528）；删除有同样的漏洞，归 #2455。
+- 决定。停止由 #2765 修复（议题 #2528）；删除有同样的漏洞，未修，归 #2455。
 - 负责人。由 agent t3v6@hq 跟踪。
 
 ## KP-502 还没说过话的 Claude Agent，在 daemon 重启后不会自动回来
@@ -5719,3 +5725,34 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。暂不改，维持拒绝。自动删除会丢掉连接（来源、触发标签、目标和平台群）与 `cell.failOpen` 设置，而且找不回来；如果改成自动删除，预览要先逐条列出。
 - 依据。2026-12-24 读代码核对（`main_agent/reset.py`），没有重现。
 - 负责人。由主 Agent 工作线跟踪。
+
+## KP-505 组织更换申请信箱时，少数情况下申请没有答复，或信箱关不掉
+
+- 现象。#2818 起，组织一直保留可用的申请信箱，信箱坏了会自动换新，旧信箱收空后再关。下面几种情况还处理不了：
+  1. 最后一次查到旧信箱没有申请，到它真正关闭之间，新来的申请没有答复。平时很短，最长约两分钟加一次关闭请求。
+  2. 多台管理设备几乎同时更换信箱时，目录和登记处可能暂时写着不同设备的信箱。两个都会继续收，最迟到目录所写那台设备的 daemon 下次启动时恢复一致（#2756）。
+  3. 信箱刚建好、凭据还没保存就断电，本机再也关不掉它。账号没有空余信箱时，组织会一直建不成新信箱（#2755）。
+  4. 被换下的信箱凭据损坏时，本机收不了也关不掉。新的管理设备在等待组织同步时凭据损坏，会一直等下去（#2767）。
+  5. 信箱已关闭、但只有登记处还写着它时，申请人要等地址重新写入才有答复。
+  6. 删除组织时读不出凭据列表，没有本机记录的信箱会漏关，一直占着账号的一个信箱。
+  7. 申请签发后、发送前又被拒绝时，仍占一个批准名额，到期后自动恢复（#2738）。
+- 影响。只影响新的加入申请。已在组织里的设备、群消息和文件不受影响，已有的邀请照旧可用。
+- 规避。申请长时间没有答复时，在原设备上重新申请一次，或请所有者发邀请。第 3 种情况可删除不再使用的组织，腾出信箱后等后台自动重试。
+- 决定。暂不修。第 1 种和第 3 种要登录服务配合才能彻底解决。
+- 依据。2026-12-25 读代码核对，规则写在 [request-mailbox.md](../../contract/org-network/request-mailbox.md)。没有在真实登录服务或多台真机上重现。
+- 负责人。由 agent t3v4@hq 跟踪。
+
+## KP-506 复制的 home 同时改写同一个 Agent 的 cell 文档时，文档可能损坏，不会自动恢复
+
+- 现象。组织里其他成员看不到这个 Agent 的最新信息。持有它的设备记录 `cell.document_rejected`（原因 `invalid-cell`）和 `cell.document_blocked`。重启或再改一次 Agent 都不能恢复。
+- 原因。cell 文档是纯文本，按字符合并。两台设备在互相同步之前都改了同一份，合并后可能不是合法的 JSON。持有设备只自动修复混入了别人的文档；这份只有本人写过，也可能是更新的版本写的，所以不覆盖。
+- 触发条件。两台设备登记着同一个 Agent 编号，目前只有复制 home 会这样。今天的 teleport 会生成新编号，不受影响；重做后编号不变，由 [#2840](https://github.com/Hyprial/mobe/issues/2840) 避免。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。
+- 手动恢复。
+  1. 停掉复制出来的那一份，否则可能再次损坏。
+  2. 用 `mobe fs ls <spaceId> cells/agent/<本人用户名>` 找到日志点名的文档。只处理本人的文档。
+  3. 先用 `mobe fs read` 备份，再执行 `mobe fs rm <spaceId> <路径>`。
+  4. 持有设备约 5 秒后自动重建，并记录 `cell.document_unblocked`。
+- 决定。不修。#2840 完成后，剩下的来源基本只有复制 home，本来就不支持；S5 把文档改存为整份替换的格式后，不会再拼坏。S5 推迟很久，或有人真的遇到时，重新打开 [#2841](https://github.com/Hyprial/mobe/issues/2841)，设计草稿在 #2842。由协调者 t1rd 于 2026-12-25 决定。
+- 依据。2026-12-25 在 `0dee0b6848` 上，用同一进程里的两台设备复现，一次：模拟运行 20 分钟、重启两台设备、再改一次名称，都没有恢复。「删除后自动重建」由 `test_t_d1_4_moving_the_document_away_unblocks_the_next_write` 覆盖，用的是另一种不被采信的文档；这种拼坏的文档没有单独试过。
+- 负责人。Agent 清单线（#1684）。

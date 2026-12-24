@@ -909,3 +909,12 @@ it('projects a current startup refusal without inventing a stopped process', asy
   expect(row.startupFailure).toEqual({ operationId: 'failed-start',
     message: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
 });
+
+it('names the unsupported Pi version when a message or a restart could not start the Agent', async () => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_START_FAILED',
+      message: 'Unsupported Pi version. A Pi Agent with a bound model needs Pi 0.85.1, 1.2.0, 1.3.0 or 1.11.0. Run: npm install -g @earendil-works/pi-coding-agent@1.11.0', failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure?.message).toBe('本机的 Pi 版本不受支持，启动未完成。绑了模型的 Pi Agent 支持 Pi 0.85.1、1.2.0、1.3.0、1.11.0，请安装 1.11.0：npm install -g @earendil-works/pi-coding-agent@1.11.0');
+});

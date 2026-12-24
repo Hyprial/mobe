@@ -12,7 +12,7 @@ from mobe.core.domain.cells.kinds.org.network.authorities.sync import nonce
 from mobe.core.domain.cells.kinds.org.network.request import MailboxRequestItem, process_org_mailbox_once
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.requester import MailboxRequester
-from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.request_binding.test_worker_same_account import (
     MAILBOX_ID, NOW_MS, _enable_requests, _Mailbox, _verified, _Verifier,
