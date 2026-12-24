@@ -23,6 +23,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import conversati
 from mobe.core.domain.messaging.conversations.shared import entries
 from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
+from mobe.core.runtime.ports import StorageError
 from tests.daemon.conversations.shared.shared_support import ANN, BOB, GROUP, HELPER, Device, texts
 
 VERBS = {"send", "edit", "recall", "mark", "history", "find", "updates", "done", "watch"}
@@ -482,3 +483,19 @@ def test_a_second_mark_recovers_after_the_index_fails(device, monkeypatch) -> No
         device.talk.mark(BOB, sent.id, "like", True, operation="m2")
     assert device.talk.find(BOB, "m2").message.marks == ()
     assert told == [sent.conversation]
+
+
+def test_an_unreadable_conversation_does_not_stop_writing_to_others(device, monkeypatch) -> None:
+    broken = device.talk.send(ANN, HELPER, "hello", operation="1").conversation
+    device.restart()
+    keys = type(device.talk._files).keys
+
+    def fail(files, name):
+        if name == broken:
+            raise StorageError("unavailable", {"message": "unreadable"})
+        return keys(files, name)
+
+    with monkeypatch.context() as unreadable:
+        unreadable.setattr(type(device.talk._files), "keys", fail)
+        assert device.talk.send(ANN, BOB, "still sent", operation="2").state == "saved"
+    assert texts(device.talk.history(ANN, HELPER)) == ["hello"]

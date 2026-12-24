@@ -21,7 +21,8 @@
 #   another thread is fine only without waiting for it (waiting deadlocks).
 # - Before the first write of a process, all conversations are compared with the
 #   index so a lost index still rejects an operation ID reused in another
-#   conversation and the next number of a message comes from the file.  From
+#   conversation and the next number of a message comes from the file.  One that
+#   cannot be read is skipped and tried again at the next write.  From
 #   then on the last number saved is remembered, so a failed index does not
 #   stop writing; it moves only when a write is saved, so a failed one leaves
 #   no gap.
@@ -518,10 +519,19 @@ class Conversations:
             raise RuntimeError("a watch callback must not write to a conversation")
         with self._write, storage_failures():
             if not self._compared_all:
-                for each in self._files.names():
-                    self._compare(each)
-                self._compared_all = True
+                self._compared_all = self._compare_all()
             yield
+
+    def _compare_all(self) -> bool:
+        """Compare every conversation; False when one could not be, which does not stop the others."""
+
+        complete = True
+        for name in self._files.names():
+            try:
+                self._compare(name)
+            except (OSError, sqlite3.Error, RecordUnavailable, StorageError):
+                complete = False
+        return complete
 
     def _compare(self, name: str) -> bool:
         """Record every entry of the file; looks at all keys once, at values only when new."""
