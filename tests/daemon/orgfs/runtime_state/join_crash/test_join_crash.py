@@ -31,6 +31,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import document_paths
 
+from tests.daemon.orgfs.known_spaces.support import seed_inventory
 from ..support import Peer, Peers, eventually, snapshot
 
 OWNER = "user:owner@example"
@@ -252,11 +253,15 @@ def _read_by_id(member: Peer, space_id: str, name: str) -> str:
 def _crashed_join(
     member: Peer, space_id: str, target: Path, monkeypatch: pytest.MonkeyPatch, writes: list[tuple[Peer, str, str]]
 ) -> tuple[dict[str, str], dict[str, bytes | None]]:
-    """Join with ``writes`` arriving early; ``target`` is the copy a crash before the marker drop leaves."""
+    """Join with ``writes`` arriving early; ``target`` is the copy a crash before the marker drop leaves.
+
+    At that moment the space is not on the list of local spaces yet: only a finished join puts it there.
+    """
 
     documents: dict[str, str] = {}
     early_tree: dict[str, bytes | None] = {}
     listed: list[bool] = []
+    known: list[bool | None] = []
     drop = OrgFsRuntime._drop_join_marker
 
     def act(arrive: Any) -> None:
@@ -270,6 +275,7 @@ def _crashed_join(
     def capture(runtime: OrgFsRuntime, target_id: str) -> None:
         if runtime is member.runtime and target_id == space_id and not target.exists():
             shutil.copytree(member.spaces_root / space_id, target)
+            known.append(runtime._is_known_space(space_id))
         drop(runtime, target_id)
 
     ran = _before_completion(member, space_id, act)
@@ -277,14 +283,20 @@ def _crashed_join(
         fault.setattr(OrgFsRuntime, "_drop_join_marker", capture)
         member.fs.join(space_id)
     assert ran == [space_id]
-    assert listed == [False]
+    assert listed == [False] and known == [False]
     assert (target / JOIN_MARKER).is_file()
     assert all(_on_disk(target, doc_id) for doc_id in documents.values())
     return documents, early_tree
 
 
 def _restart_on(member: Peer, space_id: str, copy: Path) -> Path:
+    """Start on what the crash left: the copy, and a list of local spaces without the space.
+
+    The join of the test went on after the copy was taken and put the space on the list.
+    """
+
     member.close()
+    seed_inventory(member.state_dir, replace=True)
     path = member.spaces_root / space_id
     shutil.rmtree(path)
     shutil.copytree(copy, path)
