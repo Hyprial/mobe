@@ -945,8 +945,8 @@ class DeliveryCustodyFacade:
     def lookup_send(self, **selectors: str) -> dict[str, str]:
         return self._reads.lookup_send(**selectors)
 
-    def send_conflicts(self, message_id: str, **content: object) -> bool:
-        return self._reads.send_conflicts(message_id=message_id, **content)
+    def compare_send(self, message_id: str, **content: object) -> tuple[bool, str | None]:
+        return self._reads.compare_send(message_id=message_id, **content)
 
     def key_lookup_send(self, **selectors: str) -> dict[str, str]:
         return self._reads.key_lookup_send(**selectors)

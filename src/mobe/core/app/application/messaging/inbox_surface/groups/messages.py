@@ -234,11 +234,18 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
 
 def _other_content(stored: GroupEntry, params: dict[str, Any], *, text: str,
                    summary: str, block: dict[str, Any]) -> bool:
-    """Whether a repeated key carries other content than the entry it names."""
+    """Whether a repeated key carries other content than the entry it names.
 
+    The order of ``mentions`` is content: the same members in another order
+    count as different.  An entry line may omit its body but always carries
+    ``payloadSha256``, so the text of such an entry is compared by digest.
+    """
+
+    body = text.encode("utf-8", "surrogatepass")
     replied = None if stored.reply_to is None else stored.reply_to.message_id
     return (
-        (not stored.body_omitted and stored.body != text.encode("utf-8", "surrogatepass"))
+        (stored.body != body if stored.body_omitted is None
+         else stored.payload_sha256 != hashlib.sha256(body).hexdigest())
         or (bool(stored.summary) and stored.summary != summary)
         or replied != params.get("replyTo")
         or list(stored.mentions) != (params.get("mentions") or [])

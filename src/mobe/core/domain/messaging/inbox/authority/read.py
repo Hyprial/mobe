@@ -21,7 +21,7 @@ from mobe.core.domain.messaging.inbox.history import (
     history_receipts,
     conversation_messages as _conversation_messages,
 )
-from mobe.core.domain.messaging.inbox.send_lookup import key_lookup_send, lookup_send, send_conflicts
+from mobe.core.domain.messaging.inbox.send_lookup import compare_send, key_lookup_send, lookup_send
 from mobe.core.domain.messaging.inbox.correlation import (
     CorrelatedReply, CorrelatedRequest, correlated_reply, correlated_request,
 )
@@ -142,9 +142,9 @@ class InboxReadProjection:
     def lookup_send(self, **selectors: str) -> dict[str, str]:
         with self._connect() as connection:
             return lookup_send(connection, **selectors)
-    def send_conflicts(self, **content: object) -> bool:
+    def compare_send(self, **content: object) -> tuple[bool, str | None]:
         with self._connect() as connection:
-            return send_conflicts(connection, **content)
+            return compare_send(connection, **content)
 
     def key_lookup_send(self, **selectors: str) -> dict[str, str]:
         with self._connect() as connection:

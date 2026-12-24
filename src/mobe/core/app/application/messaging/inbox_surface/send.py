@@ -33,15 +33,17 @@ Decision notes:
 - The stored sender is the pair's sender side.  ``onBehalfOf`` does not move
   it: such a send is stored under the operator identity and so is its default
   conversation.
-- A replay of one operation derives the same default again, so it names the
-  conversation its first attempt was stored in.
+- A replay of one operation names the conversation its first attempt was
+  stored in, read from the stored copy (#2762); it falls back to the default
+  derived again only when no copy is left.
 - The dispatch gate's "this send opens its conversation" stays what it was
   for a send without an id, namely always true: such a send is keyed by its
   operation, never by the default id, which would make only a pair's first
   send ever count as opening.
 - The receipts of earlier attempts are read for every target before the first
-  submit (#2762): a key reused with other content for any one target refuses
-  the whole call, so no other target receives the refused content.
+  submit (#2762): a key reused with other content for any one target, or a
+  stored copy that cannot be read, refuses the whole call, so no other target
+  receives the refused content.
 - The bound UID receives through the local inbox. An optional sender Cell
   copy has its own push receipt. Replaying that send reads its receipt and
   never reposts the text or attachments.
@@ -388,6 +390,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 None if replay_id is None
                 else self._replay_delivery(replay_id, target=target, content=content)
             )
+        conversations = tuple(
+            (replay or {}).get("conversationId")
+            or explicit_conversation
+            or default_conversation_id(endpoint_key(source), endpoint_key(target))
+            for target, replay in zip(requested_targets, replays, strict=True)
+        )
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
         # only a send that OPENS its conversation can dispatch; later
@@ -414,11 +422,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "dispatch diagnostic authority is overloaded",
                 ) from error
         deliveries: list[JsonObject] = []
-        conversations = tuple(
-            explicit_conversation
-            or default_conversation_id(endpoint_key(source), endpoint_key(target))
-            for target in requested_targets
-        )
         # Optional advisory read (WP7 §2.5): which requests from these
         # targets are still unanswered.  It never blocks the send -- a
         # reminder read is not part of the delivery decision -- and a

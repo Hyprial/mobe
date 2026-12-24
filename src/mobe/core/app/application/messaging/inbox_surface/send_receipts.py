@@ -22,12 +22,16 @@ Decision notes (CM-PLAN.md「T1b 摘掉调用」, owner rulings 2026-11-19 and
 - A key that already sent one content cannot send another (#2762).  The
   receipt is found by message id alone, so ``_replay_delivery`` also asks the
   stored copy whether the content differs and refuses with the code the
-  direct user path uses.  An honest repeat, a send with nothing left to
-  compare and a comparison that fails to read all answer the first result.
+  direct user path uses.  An honest repeat and a send with nothing left to
+  compare answer the first result, under the conversation it was stored in.
+- A comparison that cannot read the database is ``DAEMON_UNAVAILABLE``: the
+  first result would claim a success nobody checked.  Repeating the call with
+  the same key is safe, since the key still names one message.
 """
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from mobe.kernel import (
@@ -83,16 +87,17 @@ class _SendReceiptsMixin:
             )
         return value
 
-    def _content_conflicts(self, message_id: str, content: JsonObject) -> bool:
-        compare = getattr(self._inbox, "send_conflicts", None)
-        if not callable(compare):
-            return False
+    def _compare_send(self, message_id: str, content: JsonObject) -> tuple[bool, str | None]:
         try:
-            return compare(message_id, **content) is True
-        except Exception as error:  # noqa: BLE001 - an unreadable copy proves no difference
+            return self._inbox.compare_send(message_id, **content)
+        except sqlite3.Error as error:
             self._log("warn", "daemon", "send.replay_compare_failed",
                       messageId=message_id, error=type(error).__name__)
-            return False
+            raise ipc_errors.DaemonUnavailableError(
+                "this idempotencyKey already has a send, but the stored message could not be "
+                "read, so it is unknown whether this content was sent before; "
+                "repeat the same call with the same idempotencyKey",
+            ) from error
 
     def _replay_delivery(
         self, message_id: str, *, target: str, content: JsonObject
@@ -113,7 +118,8 @@ class _SendReceiptsMixin:
             return None
         if receipt is None:
             return None
-        if self._content_conflicts(message_id, content):
+        differs, stored_in = self._compare_send(message_id, content)
+        if differs:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
                 f"idempotencyKey already sent different content to {target!r}; "
@@ -125,6 +131,7 @@ class _SendReceiptsMixin:
             "messageId": message_id,
             "accepted": bool(receipt.accepted),
             "queued": bool(receipt.queued),
+            **({"conversationId": stored_in} if stored_in else {}),
         }
         if receipt.code:
             fields["code"] = receipt.code

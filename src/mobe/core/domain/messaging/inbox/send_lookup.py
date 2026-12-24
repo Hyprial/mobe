@@ -1,14 +1,24 @@
 """Read acceptance evidence without submitting, fetching or acknowledging mail.
 
-``send_conflicts`` answers whether a repeated operation key carries other
-content than the send it already names:
+``compare_send`` answers whether a repeated operation key carries other
+content than the send it already names, and which conversation holds that send:
 
 - It compares only what a caller writes: text, summary, topic, reply target,
-  block kind and tags, and a conversation the caller named.  The origin, the
-  creation time and a derived conversation are the daemon's and never count.
-- Only a proven difference is a conflict.  A field the stored copy cannot
-  show is skipped: no copy at all, a released body (its text digest stays),
-  a reply stored before the body carried ``replyTo``.
+  block kind and tags, and the conversation.  The origin and the creation time
+  are the daemon's and never count.
+- A call that names no conversation means the default one of its two ends.
+  That id is a pure function of the two addresses, and every build whose
+  message ids match today's derived it the same way, so a copy stored anywhere
+  else was sent to a named conversation and is a conflict.  The default is
+  taken from the stored ends: a sender address that changed since the first
+  attempt is not other content.
+- Only a proven difference is a conflict.  Known limits, where the first
+  result is still answered:
+  - the sender copy is deleted: nothing is compared;
+  - the body is released: only text, reply target and conversation are
+    compared, so a change of only topic, summary, kind or tags is not seen;
+  - an older version left a field out (``replyTo`` in the body, the summary in
+    the receipt digest): that field is not compared.
 - A sender copy has no summary column.  The submission receipt's digest covers
   the whole command, so the stored copy is digested again with the summary of
   this call.  A receipt that matches the copy without any summary was written
@@ -43,7 +53,7 @@ def _stored_text_digest(payload: object, dropped_at_ms: object, text_digest: obj
     return text_digest
 
 
-def send_conflicts(
+def compare_send(
     connection: sqlite3.Connection,
     *,
     message_id: str,
@@ -53,20 +63,38 @@ def send_conflicts(
     reply_to: str | None,
     topic: object,
     block: dict[str, object],
-) -> bool:
-    """Whether the stored send *message_id* provably differs from this content."""
+) -> tuple[bool, str | None]:
+    """Whether *message_id* provably holds other content, and its conversation.
+
+    The conversation is None when no sender copy is left.
+    """
+
+    from mobe.core.domain.messaging.conversations.ids import default_conversation_id, endpoint_key
 
     row = connection.execute(
         "SELECT * FROM sender_copies WHERE message_id = ?", (message_id,)
     ).fetchone()
     if row is None:
-        return False
-    if conversation_id is not None and row["conversation_id"] != conversation_id:
-        return True
+        return False, None
+    stored_in = str(row["conversation_id"])
+    meant = conversation_id or default_conversation_id(
+        endpoint_key(row["sender"]), endpoint_key(row["recipient"])
+    )
+    differs = stored_in != meant or _body_differs(
+        row, text=text, reply_to=reply_to, topic=topic, block=block
+    ) or _summary_differs(connection, row, summary)
+    return differs, stored_in
+
+
+def _body_differs(
+    row: sqlite3.Row, *, text: str, reply_to: str | None, topic: object, block: dict[str, object],
+) -> bool:
     dropped = row["body_dropped_at_ms"] is not None
     text_digest = _stored_text_digest(
         row["payload"], row["body_dropped_at_ms"], row["body_text_sha256"]
     )
+    if text_digest is None and not dropped:
+        return False
     if text_digest is not None and text_digest != digest_text(text):
         return True
     body = json.loads(row["payload"])
@@ -76,15 +104,15 @@ def send_conflicts(
         return False
     if "topic" in body and body["topic"] != topic:
         return True
-    if {key: body[key] for key in _BLOCK_KEYS if key in body} != block:
-        return True
-    return _summary_differs(connection, row, summary)
+    return {key: body[key] for key in _BLOCK_KEYS if key in body} != block
 
 
 def _summary_differs(connection: sqlite3.Connection, row: sqlite3.Row, summary: str) -> bool:
     from mobe.core.domain.messaging.inbox.actor.custody.submit import DeliveryCustodySubmitMixin
     from mobe.core.domain.messaging.inbox.envelope import stored_message
 
+    if row["body_dropped_at_ms"] is not None:
+        return False
     digests = {
         str(receipt["command_digest"]) for receipt in connection.execute(
             "SELECT command_digest FROM actor_submission_receipts WHERE message_id = ?",
