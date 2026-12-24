@@ -9,8 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mobe.kernel import ProcessLiveness, ProcessLivenessState
 from mobe.core.app.processes.orphan_processes import OrphanProcessRegistry
+from mobe.core.app.processes.process_owner import ProcessOwner
 
 
 class _Process:
@@ -220,3 +223,45 @@ def test_unidentified_key_is_harness_scoped(tmp_path: Path) -> None:
         registry.observe_stop("pi:worker", object(), pid=None, marker=None)
         == "pi:worker:unidentified"
     )
+
+
+def _stopping(actor_host, births, *, pid=111, running=False, **extra):
+    """A wrapped process of pid 111 whose stop was asked for while it ran as ``pid``."""
+
+    handle = _AliveProcess(pid=111, marker="proc:1")
+    handle.running = running
+    vars(handle).update(extra)
+    owner = ProcessOwner(handle, actor_host=actor_host)
+    registry = OrphanProcessRegistry(identity_reader=births.get, cleanup_async=False)
+    registry.observe_start("pi:worker", owner, pid=111, marker="proc:1")
+    registry.observe_stop("pi:worker", owner, pid=pid, marker=births[pid])
+    return registry, owner
+
+
+def test_the_end_that_the_clean_up_saw_reaches_the_owner(actor_host) -> None:
+    births = {111: "proc:1"}
+    registry, owner = _stopping(actor_host, births)
+    births[111] = "proc:9"
+    assert owner.facts().liveness.state is ProcessLivenessState.ALIVE
+    registry.collect_once()
+    assert owner.facts().liveness.state is ProcessLivenessState.DEAD and not owner.facts().running
+
+
+def test_the_clean_up_looks_at_the_child_that_ran_when_the_stop_was_asked_for(actor_host) -> None:
+    """The first child was replaced while the worker ran; its end is not the end of the worker."""
+
+    births = {222: "proc:2"}
+    registry, owner = _stopping(actor_host, births, pid=222)
+    registry.collect_once()
+    assert [(row["pid"], row["state"]) for row in registry.status()] == [(222, "alive")]
+    assert owner.facts().liveness.state is ProcessLivenessState.ALIVE
+
+
+@pytest.mark.parametrize("extra", [{"running": True}, {"identities": lambda: ((111, "proc:1"), (333, "proc:3"))}],
+                         ids=["may-start-another-child", "more-than-one-program"])
+def test_the_end_of_one_child_is_not_the_end_of_the_process(actor_host, extra) -> None:
+    births = {111: "proc:1"}
+    registry, owner = _stopping(actor_host, births, **extra)
+    births[111] = "proc:9"
+    registry.collect_once()
+    assert owner.facts().liveness.state is not ProcessLivenessState.DEAD

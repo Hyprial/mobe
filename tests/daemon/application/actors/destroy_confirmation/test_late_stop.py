@@ -5,16 +5,21 @@ nothing of it runs, while a program that was never spawned keeps liveness UNKNOW
 """
 
 from dataclasses import replace
+from pathlib import Path
 from subprocess import Popen
 from threading import Event, Thread
 from time import monotonic
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.core.app.processes import orphan_processes
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
 from mobe.core.edge.api.request_catalog.agent.destroy.specs import ERROR_CODES
+from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.error.domain import DomainCommandError
-from mobe.kernel import DaemonRequestError, ProcessLiveness, ProcessLivenessState
+from mobe.kernel import DaemonRequestError, OwnedProcessGroup, ProcessLiveness, ProcessLivenessState
 from tests.daemon.application.actors.destroy_confirmation.test_review_recovery import _confirm, _detached_launch
 from tests.daemon.application.actors.destroy_confirmation.test_slow_start import (
     _close_test_applications as _close_test_applications,
@@ -93,100 +98,186 @@ class _Late:
         assert _refusal(self.slow.app) == ("LIFECYCLE_OPERATION_UNSETTLED", UNCONFIRMED)
         assert self.slow.sentinel.is_file() and self.harness.has_inflight_start("worker")
 
-    def end(self, how):
-        """The program ends by itself while its stop still fails, or the clean-up stops it."""
+    def end(self):
+        """The clean-up stops the program."""
 
-        self.may_stop = how == "cleanup"
-        if how == "own-exit":
-            self.process.running = False
+        self.may_stop = True
         self.collect()
         wait_until(lambda: self.stops == 2 and not self.harness.has_inflight_start("worker"), timeout=5)
         assert not self.process.running
 
 
-@pytest.mark.parametrize("how", ["own-exit", "cleanup"])
-def test_the_deletion_completes_once_the_late_process_has_ended(slow, monkeypatch, how):
+def test_the_deletion_completes_once_the_clean_up_stopped_the_late_process(slow, monkeypatch):
     late = _Late(slow, monkeypatch)
     late.refused()
-    late.end(how)
+    late.end()
     slow.finish()
 
 
-class _LateUnknown(_Late):
-    """Pi and Agy: UNKNOWN with a pid while they run, DEAD only after a stop that worked."""
+class _Client(_IdleClient):
+    """A connected client whose child ignores every request to stop."""
+
+    running = True
+
+    def __init__(self, pid):
+        self.pid = pid
+
+
+class _LateReal(_Late):
+    """A real ``StreamingTurnProcess`` and a real child that its stop cannot end.
+
+    ``direct`` has no liveness probe, like Pi and Agy; ``group`` probes its process
+    group, like Claude and Codex. Nobody reaps the child once the manager thread ended.
+    """
+
+    def __init__(self, slow, monkeypatch, shape):
+        self.shape, self.signals, self.child = shape, 0, None
+        super().__init__(slow, monkeypatch)
+        self.process.running = False
+        self.registry = self.harness._io._orphan_processes._registry
+        self.monkeypatch = monkeypatch
+        assert not self.real._thread.is_alive() and self.lives()
 
     def launch(self, spec):
-        process = super().launch(spec)
-        self.child, self.stopped, self.hold = Popen(["sleep", "60"]), False, Event()
-        self.hold.set()
-        process.pid, stop = self.child.pid, process.stop
+        self.start_process(spec)
+        self.child = Popen(["sleep", "120"], start_new_session=self.shape == "group")
+        group = OwnedProcessGroup(label="test")
+        if self.shape == "group":
+            group.register(self.child.pid)
+        self.real = StreamingTurnProcess(
+            harness="pi", label="test", thread_name="late-real", client_factory=lambda: _Client(self.child.pid),
+            stop_timeout_seconds=0.3, force_stop_join_seconds=0.3,
+            force_stop=self.signal, force_stopped=lambda: False,
+            liveness_probe=group.liveness if self.shape == "group" else None,
+            actor_host_fallback=standalone_actor_host_registry,
+        )
+        assert self.real.wait_ready(timeout=5)
+        stop = self.real.stop
 
-        def stop_process():
+        def counted_stop():
+            self.stops += 1
             stop()
-            assert self.hold.wait(20)
-            self.stopped = True
 
-        process.stop = stop_process
-        process.liveness = lambda: ProcessLiveness(
-            ProcessLivenessState.DEAD if self.stopped else ProcessLivenessState.UNKNOWN, observed=True, pid=process.pid)
-        return process
+        self.real.stop = counted_stop
+        assert self.returned.wait(10)
+        return self.real
 
-    def exit(self):
+    def signal(self):
+        self.signals += 1
+
+    def lives(self):
+        return Path(f"/proc/{self.child.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] not in "ZX"
+
+    def look(self, times=3):
+        for _ in range(times):
+            self.collect()
+            self.slow.client.reconcile()
+
+    def exit(self, *, reaped):
         self.child.kill()
-        self.child.wait()
-        self.process.running, self.may_stop = False, True
+        if reaped:
+            self.child.wait()
+        else:
+            wait_until(lambda: not self.lives(), timeout=5)
+
+    def settled(self):
+        self.look()
+        return not self.harness.has_inflight_start("worker")
 
 
-@pytest.fixture
-def unknown(slow, monkeypatch):
-    late = _LateUnknown(slow, monkeypatch)
+@pytest.fixture(params=["direct", "group"])
+def real(request, slow, monkeypatch):
+    late = _LateReal(slow, monkeypatch, request.param)
     yield late
-    late.hold.set()
     late.child.kill()
     late.child.wait()
 
 
-def _settled(slow, late):
-    late.exit()
-    for _ in range(3):
-        late.collect()
-    wait_until(lambda: not slow.harness.has_inflight_start("worker"), timeout=5)
-    assert late.stops == 2
+def test_a_stop_request_and_an_ended_thread_do_not_count_as_the_end(slow, real):
+    slow.now += 1000.0
+    real.look()
+    assert real.lives() and slow.starts == 1
+    real.refused()
+    real.look()
+    real.refused()
+    assert real.lives()
 
 
-def test_the_deletion_completes_once_a_process_of_unknown_liveness_has_ended(slow, unknown):
-    unknown.refused()
-    _settled(slow, unknown)
+@pytest.mark.parametrize("reaped", [True, False], ids=["reaped", "not-reaped"])
+def test_the_deletion_completes_once_the_program_itself_has_ended(slow, real, reaped):
+    real.refused()
+    real.exit(reaped=reaped)
+    stops, signals = real.stops, real.signals
+    assert real.settled()
+    real.look()
+    assert (real.stops, real.signals) == (stops, signals)
     slow.finish()
 
 
-def test_automatic_starts_resume_once_a_process_of_unknown_liveness_has_ended(slow, unknown):
+def test_automatic_starts_resume_once_the_program_itself_has_ended(slow, real):
     slow.now += 1000.0
-    slow.client.reconcile()
+    real.look()
     assert slow.starts == 1
-    _settled(slow, unknown)
+    real.exit(reaped=True)
 
     def adopted():
-        slow.client.reconcile()
+        real.look(1)
         return slow.record.process is not None
 
     wait_until(adopted, timeout=5)
     assert slow.starts == 2
 
 
-def test_the_last_stop_of_an_ended_process_does_not_hold_up_the_clean_up(slow, unknown):
-    unknown.hold.clear()
-    unknown.exit()
-    before = monotonic()
-    for _ in range(3):
-        unknown.collect()
-        slow.client.reconcile()
-    assert monotonic() - before < 2
-    wait_until(lambda: unknown.stops == 2, timeout=5)
-    unknown.refused()
-    unknown.hold.set()
-    wait_until(lambda: not slow.harness.has_inflight_start("worker"), timeout=5)
+@pytest.mark.parametrize("shape", ["direct", "group"])
+def test_a_managed_start_past_its_deadline_settles_once_the_program_has_ended(slow, monkeypatch, shape):
+    """Its own retries of the stop end too, without another stop or signal."""
+
+    late = object.__new__(_LateReal)
+    late.slow, late.harness, late.shape, late.stops, late.signals = slow, slow.harness, shape, 0, 0
+    late.collect, late.returned, launched = slow.harness._io._orphan_processes.collect_once, Event(), Event()
+    start, slow.launch = slow.launch, late.launch
+    late.start_process = lambda spec: (start(spec), launched.set())[0]
+    manager = slow.app._lifecycle_manager
+    engine = manager._effects_engine
+    monkeypatch.setattr(engine, "_completion_timeout", 0.05)
+    manager.submit(LifecycleOperation.create("late", slow.app._lifecycle_spec(slow.spec)))
+    try:
+        assert launched.wait(5)
+        with engine._started_lock:
+            engine._started["late"] = monotonic() - engine._operation_deadline - 1
+        wait_until(lambda: bool(slow.harness._lifecycle_ensure_failure_fences), timeout=5)
+        late.returned.set()
+        wait_until(lambda: late.stops >= 2, timeout=10)
+        slow.launcher.launches[0][2].running = False
+        late.refused()
+        late.exit(reaped=True)
+        assert late.settled()
+        stops, signals = late.stops, late.signals
+        assert manager.wait("late", timeout=15).error_code == "LIFECYCLE_OPERATION_TIMEOUT"
+        assert (late.stops, late.signals) == (stops, signals)
+        slow.finish()
+    finally:
+        late.returned.set()
+        late.child.kill()
+        late.child.wait()
+        late.real._force_stopped = lambda: True
+
+
+def test_a_reused_pid_counts_as_the_end_and_is_not_signalled(slow, real):
+    real.monkeypatch.setattr(real.registry, "_identity_reader", lambda pid: "proc:1")
+    signals = real.signals
+    assert real.settled()
+    assert real.lives() and real.signals == signals
     slow.finish()
+
+
+def test_an_unreadable_identity_does_not_count_as_the_end(slow, real):
+    real.monkeypatch.setattr(real.registry, "_identity_reader", lambda pid: None)
+    if real.shape == "direct":
+        real.monkeypatch.setattr(orphan_processes, "probe_process_group_or_pid", lambda pid: ProcessLiveness(
+            ProcessLivenessState.ALIVE, observed=True, pid=pid))
+    assert not real.settled()
+    real.refused()
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["still-running", "unknown"])
@@ -206,7 +297,7 @@ def test_automatic_starts_wait_for_the_end_of_the_late_process(slow, monkeypatch
     for _ in range(3):
         slow.client.reconcile()
         assert slow.starts == 1
-    late.end("cleanup")
+    late.end()
 
     def adopted():
         slow.client.reconcile()
@@ -223,7 +314,7 @@ def test_the_start_slot_is_freed_with_the_late_process(slow, monkeypatch):
     other = replace(slow.spec, member="second")
     with pytest.raises(DomainCommandError, match="start admission is full"):
         slow.client.start(other)
-    late.end("cleanup")
+    late.end()
     slow.client.start(other)
     assert slow.starts == 2 and not slow.harness._start_stops
 

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import threading
 import time
-from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from uuid import uuid4
@@ -260,10 +259,6 @@ class ProcessOwner:
             # mutable exception/traceback objects in completion messages.
             with self._guard:
                 self._errors[operation.operation_id] = error
-            with suppress(Exception):
-                if type(operation.command) is StopProcess and (facts := self._read_facts()).liveness.state is ProcessLivenessState.DEAD:
-                    with self._guard:
-                        self._facts = facts
             raise
 
     def _operate(self, command):
@@ -548,9 +543,9 @@ class ProcessOwner:
         if not self._effects.close(1.0) or not self._cell.stop(1.0):
             raise TimeoutError("process owner did not drain after stop")
 
-    def request_stop(self):
-        with suppress(RuntimeError):
-            self._submit(StopProcess())
+    def observe_end(self):
+        with self._guard:
+            self._facts, self._stop_reply = replace(self._facts, running=False, liveness=ProcessLiveness(ProcessLivenessState.DEAD, True)), self._stop_reply and replace(self._stop_reply, error=None)
 
     def detach(self, timeout=1.0):
         """Drain adapter custody without signaling a native process.
