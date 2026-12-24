@@ -94,12 +94,14 @@ def test_a_program_that_ended_by_itself_keeps_its_address(make_world, member) ->
     assert _address_now_and_after_one_more_restart(world, "program ended by itself") == (True, True)
 
 
-@pytest.mark.parametrize("member", ["editor", "writer"], ids=["named-member", "agent-itself"])
-def test_a_stop_by_the_user_takes_the_address_away(make_world, member) -> None:
+@pytest.mark.parametrize(("member", "published"), [("editor", False), ("writer", True)],
+                         ids=["named-member", "agent-itself"])
+def test_a_stop_by_the_user_keeps_only_the_address_of_the_agent_itself(make_world, member, published) -> None:
+    """A stopped Agent takes messages and sees them at its next start; only a deletion ends its address."""
     world = make_world(member)
     _run_once(world)
     world.app.handle("agent.stop", {"name": "writer"})
-    assert _address_now_and_after_one_more_restart(world, "stopped by the user") == (False, False)
+    assert _address_now_and_after_one_more_restart(world, "stopped by the user") == (published, published)
 
 
 @pytest.mark.parametrize("member", ["editor", "writer"], ids=["named-member", "agent-itself"])
