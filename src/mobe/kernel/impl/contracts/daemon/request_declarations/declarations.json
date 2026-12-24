@@ -7135,6 +7135,20 @@
     }
    },
    {
+    "description": "Reread the conversation list",
+    "kind": "success",
+    "name": "groups",
+    "params": {
+     "groups": true
+    },
+    "result": {
+     "epoch": "example-epoch",
+     "phase": "serving",
+     "seq": 2,
+     "type": "groups"
+    }
+   },
+   {
     "description": "Check the pinned catalog",
     "kind": "success",
     "name": "catalog",
@@ -47686,6 +47700,10 @@
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
+     },
+     "groups": {
+      "default": false,
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -47849,6 +47867,40 @@
        "phase"
       ],
       "type": "object"
+     },
+     {
+      "additionalProperties": false,
+      "properties": {
+       "epoch": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "enum": [
+         "bootstrap",
+         "restoring",
+         "serving",
+         "reconciled"
+        ],
+        "type": "string"
+       },
+       "seq": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "type": {
+        "const": "groups",
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "seq",
+       "epoch",
+       "phase"
+      ],
+      "type": "object"
      }
     ],
     "properties": {
@@ -47889,7 +47941,8 @@
        "reset",
        "catalog",
        "history",
-       "agents"
+       "agents",
+       "groups"
       ],
       "type": "string"
      },

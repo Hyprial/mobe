@@ -682,6 +682,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/feed_recovery/install.py": ("resident", ("new-module: attach the owner feed reader to the serving transport",)),
     "core/app/application/messaging/subscription/__init__.py": ("resident", ("new-module: authorize document and catalog subscriptions",)),
     "core/app/application/messaging/subscription/hub.py": ("resident", ("new-module: bound and coalesce process-local change notices",)),
+    "core/app/application/messaging/subscription/group_list.py": ("resident", ("new-module: group list revision rows and notice (#1892)",)),
     "core/edge/api/interface.py": ("resident", ("new-module: share subscription wire operations between daemon hosts",)),
     "core/edge/api/ipc/subscription/__init__.py": ("resident", ("new-module: serve cancellable local subscription streams",)),
     "core/edge/api/request_catalog/daemon/subscription.py": ("resident", ("new-module: declare the read-only subscription contract",)),
