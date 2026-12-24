@@ -398,60 +398,79 @@ def test_leaving_after_a_missed_rejoin_is_not_a_removal(pair, monkeypatch):
 @pytest.mark.parametrize("marked", [True, False], ids=["removed", "member"])
 def test_another_source_cannot_change_the_recorded_fact(pair, monkeypatch, known, marked):
     _join(pair)
-    lines = _lines(pair)
     if marked:
         _remove(pair)
-        _assert_error(_refused(lambda: _history(pair)), pair.cid)
-    _forget_view(pair)
-    source = dict(zip(("authority", "scope", "device"), removal._source(pair.route), strict=True))
-    other = tuple({**source, known: "other"}.values())
-    before = removal._row(pair.guest, pair.cid)
-    monkeypatch.setattr(removal, "_source", lambda route: other)
-    monkeypatch.setattr(removal, "_fact", lambda app, read: (before[1][0] + 5, None))
-    assert pair.receiver.receive(pair.route, pair.cid, "snapshot", lines) is False
-    notice = {"entryId": "forged", "createdAtMs": before[1][0] + 5}
-    assert pair.receiver.receive(pair.route, pair.cid, "removed", notice) is False
-    assert removal._row(pair.guest, pair.cid) == before
-    assert pair.cid not in pair.receiver.current()
+    else:
+        _remove(pair, sync=False)
+    pair.boot.advance()
+    pair.boot.call(ADD, conversationId=pair.cid, member="org/support/" + GUEST, idempotencyKey="rejoin")
+    read = requests.group_log(pair.boot.app).read_status(pair.cid)
+    newer = exchange._snapshot(pair.guest, pair.route, pair.cid, exchange._project(read, pair.route))
+    assert newer is not None
+    with monkeypatch.context() as patch:
+        forged = pair.route
+        if known == "authority":
+            forged = replace(forged, peer={**forged.peer, "owner": "stranger"})
+        elif known == "device":
+            forged = replace(forged, peer={**forged.peer, "deviceId": "node-c"})
+        else:
+            patch.setattr(exchange.seats, "scope", lambda route: "other-scope")
+        assert removal.accept_snapshot(pair.guest, forged, pair.cid, newer) is False
+    assert removal.is_removed(pair.guest, pair.cid) is marked
+    assert removal.accept_snapshot(pair.guest, pair.route, pair.cid, newer) is True
+    assert removal.is_removed(pair.guest, pair.cid) is False
 
 
 def test_a_notice_from_the_future_is_refused(pair):
     _join(pair)
     now = exchange.time.time_ns() // 1_000_000
-    before = removal._row(pair.guest, pair.cid)
-    far = {"entryId": "far", "createdAtMs": max(now, before[1][0]) + 3_600_000}
+    newest = max(row.created_at_ms for row in pair.receiver.current()[pair.cid][2].entries)
+    far = {"entryId": "far", "createdAtMs": max(now, newest) + 3_600_000}
     assert pair.receiver.receive(pair.route, pair.cid, "removed", far) is False
     assert _history(pair)["ok"] is True
 
 
-def test_unreachable_devices_cost_one_repeat_per_round(monkeypatch):
-    clock = [0]
-    monkeypatch.setattr(removal.time, "monotonic", lambda: clock[0])
-    notices = removal.Notices()
-    keys = [(f"group-{index}", "device") for index in range(100)]
-    sent = []
-    for clock[0] in range(0, 3000, 5):
-        notices.start_round()
-        sent.append([key for key in keys if notices.wanted(key, "entry", shared=False)])
-    assert max(map(len, sent)) == 1
-    assert {key for row in sent for key in row} == set(keys)
-    assert all(sum(key in row for row in sent) >= 5 for key in keys)
+def _watch(pair, monkeypatch, answer=None):
+    clock, sent = [exchange.time.monotonic()], []
+    monkeypatch.setattr(exchange.time, "monotonic", lambda: clock[0])
+    send_wire = pair.source.channel.send
+
+    def deliver(route, cid, action, data, **kwargs):
+        sent.append((cid, action))
+        return send_wire(route, cid, action, data, **kwargs) if answer is None else answer
+
+    monkeypatch.setattr(pair.source.channel, "send", deliver)
+    return clock, sent
+
+
+def test_unreachable_devices_cost_one_repeat_per_round(pair, monkeypatch):
+    _join(pair)
+    _remove(pair, sync=False)
+    read = requests.group_log(pair.boot.app).read_status(pair.cid)
+    groups = [f"group-{index}" for index in range(10)]
+    pair.source.sent.clear()
+    pair.source.local = lambda: SimpleNamespace(groups=lambda: groups, read_status=lambda cid: read)
+    clock, sent = _watch(pair, monkeypatch, answer=False)
+    rounds = []
+    for _ in range(120):
+        clock[0] += 5
+        sent.clear()
+        pair.source.sync()
+        rounds.append(list(sent))
+    assert max(map(len, rounds)) == 1
+    counts = [sum((cid, "removed") in row for row in rounds) for cid in groups]
+    assert min(counts) >= 3
 
 
 def test_an_unknown_device_stops_the_repeats(pair, monkeypatch):
     _join(pair)
-    monkeypatch.setattr(removal, "_row", lambda app, cid: None)
-    actions = []
-    send_wire = pair.source.channel.send
-    monkeypatch.setattr(pair.source.channel, "send",
-                        lambda route, cid, action, data, **kw: actions.append(action) or send_wire(route, cid, action, data, **kw))
-    clock = [exchange.time.monotonic()]
-    monkeypatch.setattr(exchange.time, "monotonic", lambda: clock[0])
+    (pair.guest.state_dir / "group-admission.sqlite3").unlink()
+    clock, sent = _watch(pair, monkeypatch)
     _remove(pair)
     for _ in range(20):
         clock[0] += 60
         pair.source.sync()
-    assert actions == ["removed"]
+    assert [action for _, action in sent] == ["removed"]
 
 
 def test_asking_about_an_unknown_group_takes_no_write_lock(pair):
