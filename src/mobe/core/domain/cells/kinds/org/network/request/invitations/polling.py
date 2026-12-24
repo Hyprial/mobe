@@ -42,10 +42,9 @@ class PollTarget:
                     box.cursor = cursor
                     box.save(home)
             else:
-                saved = read_private_mailbox(home, space_id)
                 write_private_mailbox(
                     home, org=org, space_id=space_id, issuer=self.issuer, mailbox_id=self.mailbox_id,
-                    state="active", now_ms=now_ms, cursor=cursor, replaces=saved.get("replaces"),
+                    state="active", now_ms=now_ms, cursor=cursor,
                 )
 
 

@@ -7,9 +7,16 @@
 #   update and reconciliation themselves. Background backfill retries the
 #   mailbox of an organization that has published none, and mailbox upkeep
 #   publishes the address of one that has.
+# - Activating an existing replica takes over the published mailbox on purpose:
+#   this device was just made an authority and answers for the account from now
+#   on. The commit still compares the mailbox it started from, so one published
+#   meanwhile by another device stays, and our address is not registered then.
+#   The policy lock covers the replacement, as for every other one.
 """Use the authenticated creator session to publish this device's v2 mailbox."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 import time
 
 from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
@@ -26,7 +33,11 @@ from ..request.policy import (
     commit_request_policy_set,
     execute_mailbox_create,
     notify_request_policy_enabled,
+    planned_mailbox,
+    policy_operation_lock,
     read_accept_requests,
+    record_mailbox,
+    settle_published_mailbox,
 )
 
 _IDENTITY_CODES = frozenset({ipc_errors.IDENTITY_CONFLICT, "PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"})
@@ -87,18 +98,27 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
             update_policy(service._fs, acl.space_id, add=service._node_id)
             service.reconcile_authorities(org)
         try:
-            plan = RequestPolicyPlan(org, root, root, "active", None, None, None, "ensure")
-            issuer, mailbox = execute_mailbox_create(service, plan)
-            address = OrgAddressV2(root, issuer, mailbox, authority_server_public(service, root))
-            if admission.principal() != principal:
-                raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
-            if replica is None:
-                pending = waiting(app).get(root)
-                if pending is None or (pending.address, pending.principal) != (address, principal):
-                    pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
-                app._org_waiting_authorities = {**waiting(app), root: pending}
-            else:
-                commit_request_policy_set(service, org, None, issuer=issuer, mailbox_id=mailbox)
+            with nullcontext() if replica is None else policy_operation_lock(Path(service._home), org):
+                ref, readable = (None, True) if replica is None else planned_mailbox(service._fs, root)
+                plan = RequestPolicyPlan(org, root, root, "active", None, *(ref or (None, None)), "ensure", readable)
+                issuer, mailbox = execute_mailbox_create(service, plan)
+                address = OrgAddressV2(root, issuer, mailbox, authority_server_public(service, root))
+                if admission.principal() != principal:
+                    raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
+                if replica is None:
+                    record_mailbox(service, org, root, issuer, mailbox)
+                    pending = waiting(app).get(root)
+                    if pending is None or (pending.address, pending.principal) != (address, principal):
+                        pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
+                    app._org_waiting_authorities = {**waiting(app), root: pending}
+                elif commit_request_policy_set(
+                    service, org, None, issuer=issuer, mailbox_id=mailbox, plan=plan,
+                ) is None:
+                    getattr(app, "_public_addresses", {}).pop(org, None)
+                    app._log("info", "org", "org.authority.active", orgId=root, waitingForSync=False)
+                    return True
+                else:
+                    settle_published_mailbox(service, org, root, issuer, mailbox)
             notify_request_policy_enabled(service, org, root)
             locator = encode_address_v2(address)
             if locator != record.join_address:

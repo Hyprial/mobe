@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+from pathlib import Path
 import time
 
 from mobe.core.runtime.ports import Scope, TailnetError
@@ -13,7 +14,7 @@ from . import AUTO, read_policy, update_policy
 from .login import waiting
 from ..binding import await_org_join_bodies
 from ..create.metadata import org_key_for_space_id
-from ..request.policy import commit_request_policy_set
+from ..request.policy import commit_request_policy_set, policy_operation_lock, settle_published_mailbox
 from ..request.ports import MailboxRequestInvalid, MailboxRequestItem
 
 PREFIX = "mobe-replica:v1:"
@@ -73,6 +74,8 @@ def supply(app, address, payload):
 
 
 def _finish(app, service, pending, target):
+    """Publish the address this device already registered while it had no directory to compare with."""
+
     root = pending.address.org_id
     org = pending.org
     if not has_replica(app, root):
@@ -93,9 +96,10 @@ def _finish(app, service, pending, target):
     updated = update_policy(service._fs, acl_id, add=service._node_id)
     service._tailnet_port().set_authorities(target, updated.authorities)
     service._publish_into(org)
-    commit_request_policy_set(
-        service, org, None, issuer=pending.address.issuer, mailbox_id=pending.address.mailbox_id,
-    )
+    issuer, mailbox_id = pending.address.issuer, pending.address.mailbox_id
+    with policy_operation_lock(Path(service._home), org):
+        commit_request_policy_set(service, org, None, issuer=issuer, mailbox_id=mailbox_id)
+        settle_published_mailbox(service, org, root, issuer, mailbox_id)
     waiting(app).pop(root, None)
     app._request_forwarding_reconcile("org-replica")
     app._log("info", "org", "org.authority.synced", orgId=root)

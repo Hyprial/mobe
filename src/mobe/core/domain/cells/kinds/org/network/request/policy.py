@@ -18,8 +18,13 @@
 # - Closing ``acceptRequests`` writes only ``acceptRequests: False`` and keeps
 #   ``requestMailbox`` open so existing members' new devices can still join.
 #   Only organization deletion closes the mailbox.
-# - A private record saved before its directory commit names the published
-#   mailbox it replaces, so backfill can finish that commit (2026-12-24).
+# - A replacement publishes first. The private record follows, and the
+#   credential of the replaced mailbox goes last, through a release marker, so
+#   an interruption at any step leaves something to repair from (2026-12-24).
+# - The plan carries the mailbox published when the work started. The commit
+#   compares it inside the actor turn and keeps a mailbox another device
+#   published since; that device receives the requests (2026-12-24).
+# - An unreadable directory is unknown, never "no mailbox published".
 # - While an authority waits for its organization to sync, ``org.address``
 #   answers only from a readable directory that accepts requests (2026-12-24).
 # - A saved mailbox is reused only after the issuer confirms it is open
@@ -65,18 +70,14 @@ from .address import (
     validate_org_id,
     validate_org_name,
 )
-from .invitations.upkeep import INVITE_PREFIX, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing
+from .invitations.upkeep import (
+    INVITE_PREFIX, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing, retire_leftovers,
+)
 from .ports import (
     MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, login_busy_text,
     mailbox_failure_cause,
 )
-from .store import (
-    MailboxStoreError,
-    forget_replaced_mailbox,
-    mailbox_space_lock,
-    read_private_mailbox,
-    write_private_mailbox,
-)
+from .store import mailbox_space_lock, write_private_mailbox
 
 if TYPE_CHECKING:
     from ..service import OrgNetworkError
@@ -84,6 +85,9 @@ if TYPE_CHECKING:
 _NON_ACTIVE_STATES = frozenset({"creating", "partial", "deleted"})
 _POLICY_OP_TIMEOUT_SECONDS = 30.0
 _PROBE_SECONDS = 10.0
+_UNUSABLE_CREDENTIAL = frozenset({
+    "capability-missing", "capability-corrupt", "capability-binding-differs", "capability-uid-differs",
+})
 _POLICY_OP_GUARD = threading.Lock()
 _POLICY_OP_LOCKS: dict[str, list[Any]] = {}
 
@@ -149,6 +153,7 @@ class RequestPolicyPlan:
     issuer: str | None
     mailbox_id: str | None
     action: str
+    directory_readable: bool = True
 
 
 def authority_server_public(service: Any, tailnet_id: str) -> str:
@@ -183,19 +188,30 @@ def _authority_key(row: TailnetRow | None, tailnet_id: str) -> str:
     )
 
 
-def _read_org_meta(fs: Any, space_id: str) -> dict[str, Any] | None:
+def _load_org_meta(fs: Any, space_id: str) -> dict[str, Any] | None:
+    """The organization record; None when there is none, and an error when it cannot be read."""
+
     from ..binding import OrgFsError
 
     try:
         raw = fs.read_text(space_id, ORG_META_DOC)
-        text = raw[0] if isinstance(raw, tuple) else raw
+    except OrgFsError as error:
+        if error.code == "unknown-doc":
+            return None
+        raise
+    record = json.loads(raw[0] if isinstance(raw, tuple) else raw)
+    if not isinstance(record, dict):
+        raise ValueError("The organization record is not an object.")
+    return record
+
+
+def _read_org_meta(fs: Any, space_id: str) -> dict[str, Any] | None:
+    from ..binding import OrgFsError
+
+    try:
+        return _load_org_meta(fs, space_id)
     except (OrgFsError, OSError, ValueError):
         return None
-    try:
-        record = json.loads(text)
-    except ValueError:
-        return None
-    return record if isinstance(record, dict) else None
 
 
 def read_accept_requests(fs: Any, space_id: str) -> bool:
@@ -210,7 +226,27 @@ def read_accept_requests(fs: Any, space_id: str) -> bool:
 def read_request_mailbox_ref(fs: Any, space_id: str) -> tuple[str, str] | None:
     """Read public ``(issuer, mailboxId)`` from ``directory/org.json`` when valid."""
 
-    record = _read_org_meta(fs, space_id)
+    return _mailbox_ref(_read_org_meta(fs, space_id))
+
+
+def published_mailbox(fs: Any, space_id: str) -> tuple[str, str] | None:
+    """Like ``read_request_mailbox_ref``, but raise when the directory cannot be read."""
+
+    return _mailbox_ref(_load_org_meta(fs, space_id))
+
+
+def planned_mailbox(fs: Any, space_id: str) -> tuple[tuple[str, str] | None, bool]:
+    """The published mailbox for a plan, and whether the directory could be read at all."""
+
+    from ..binding import OrgFsError
+
+    try:
+        return published_mailbox(fs, space_id), True
+    except (OrgFsError, OSError, ValueError):
+        return None, False
+
+
+def _mailbox_ref(record: dict[str, Any] | None) -> tuple[str, str] | None:
     if record is None or record.get("state") in _NON_ACTIVE_STATES:
         return None
     raw = record.get("requestMailbox")
@@ -432,7 +468,7 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool | None) -> R
     if state in {"creating", "partial"}:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} is {state}")
     tailnet_id = effective_tailnet_id(service._fs, service._home, org, space_id=space.space_id)
-    public_ref = read_request_mailbox_ref(service._fs, space.space_id)
+    public_ref, readable = planned_mailbox(service._fs, space.space_id)
     if accept is not False:
         _require_ports(service)
         return RequestPolicyPlan(
@@ -444,6 +480,7 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool | None) -> R
             issuer=public_ref[0] if public_ref is not None else None,
             mailbox_id=public_ref[1] if public_ref is not None else None,
             action="enable" if accept is True else "ensure",
+            directory_readable=readable,
         )
     return RequestPolicyPlan(
         org=org,
@@ -454,6 +491,7 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool | None) -> R
         issuer=public_ref[0] if public_ref is not None else None,
         mailbox_id=public_ref[1] if public_ref is not None else None,
         action="disable",
+        directory_readable=readable,
     )
 
 
@@ -491,8 +529,8 @@ def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
 
     try:
         ports.mailbox.list_requests(mailbox_id, limit=1, timeout=_PROBE_SECONDS)
-    except MailboxCapabilityMissing as error:
-        if error.detail != "capability-missing":
+    except (MailboxCapabilityMissing, MailboxPrincipalMismatch) as error:
+        if error.detail not in _UNUSABLE_CREDENTIAL:
             raise
         return False
     except MailboxError as error:
@@ -502,12 +540,19 @@ def _mailbox_is_open(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
     return True
 
 
-def obtain_mailbox(service: Any, ports: RequestMailboxPorts, local_id: str, issuer: str) -> str | None:
-    """The saved mailbox if the issuer still has it open; a closed one is left for ``replace_mailbox``."""
+def obtain_mailbox(
+    service: Any, ports: RequestMailboxPorts, local_id: str, issuer: str, *, published: str | None = None,
+) -> str | None:
+    """A mailbox of this home the issuer still has open: the published one first, then the newest held."""
 
-    found = _lookup_recovered(ports, local_id, issuer)
     try:
-        if found is None or releasing(service._home, found) or not _mailbox_is_open(ports, found):
+        if published is not None and not releasing(service._home, published) and _mailbox_is_open(ports, published):
+            return published
+        found = _lookup_recovered(ports, local_id, issuer)
+        if (
+            found is None or found == published or releasing(service._home, found)
+            or not _mailbox_is_open(ports, found)
+        ):
             return None
     except MailboxRateLimited as error:
         raise _creation_throttled(error.retry_after_ms or 5000) from None
@@ -551,66 +596,54 @@ def create_request_mailbox(service: Any, ports: RequestMailboxPorts, local_id: s
 
 
 def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, str]:
-    """Check live authority, recover or create mailbox, and record binding outside actor turns."""
+    """Check live authority, then recover or create the mailbox to publish, outside actor turns.
+
+    Nothing is recorded or released here: that waits for the directory commit.
+    """
 
     from ..service import OrgNetworkError
 
     if plan.accept is False:
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", "unexpected mailbox create transition")
+    if not plan.directory_readable:
+        raise _directory_unreadable(plan.org)
     ports = _require_ports(service)
     _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
     issuer = _resolve_deployed_issuer(service, ports)
-    now_ms = int(time.time() * 1000)
-    published = read_request_mailbox_ref(service._fs, plan.space_id)
-
-    def replaces(mailbox_id: str) -> str | None:
-        return None if published is None or published[1] == mailbox_id else published[1]
-
+    published = plan.mailbox_id if plan.issuer == issuer else None
     try:
-        recovered_id = obtain_mailbox(service, ports, plan.space_id, issuer)
+        recovered_id = obtain_mailbox(service, ports, plan.space_id, issuer, published=published)
         if recovered_id is not None:
-            with mailbox_space_lock(service._home, plan.space_id):
-                write_private_mailbox(
-                    service._home,
-                    org=plan.org,
-                    space_id=plan.space_id,
-                    issuer=issuer,
-                    mailbox_id=recovered_id,
-                    state="active",
-                    now_ms=now_ms,
-                    replaces=replaces(recovered_id),
-                )
             return issuer, recovered_id
-        with mailbox_space_lock(service._home, plan.space_id):
-            private = read_private_mailbox(service._home, plan.space_id)
-        if (
-            private is not None
-            and private["state"] == "active"
-            and private["issuer"] == issuer
-            and _mailbox_is_open(ports, private["mailboxId"])
-        ):
-            return issuer, private["mailboxId"]
-        created = replace_mailbox(service, ports, plan.space_id)
+        created = create_request_mailbox(service, ports, plan.space_id)
         created_issuer = validate_issuer(created.issuer)
         mailbox_id = validate_mailbox_id(created.mailbox_id)
         if created_issuer != issuer:
             raise OrgNetworkError(ipc_errors.IDENTITY_CONFLICT, "mailbox creation returned unexpected issuer")
-        with mailbox_space_lock(service._home, plan.space_id):
-            write_private_mailbox(
-                service._home,
-                org=plan.org,
-                space_id=plan.space_id,
-                issuer=created_issuer,
-                mailbox_id=mailbox_id,
-                state="active",
-                now_ms=now_ms,
-                replaces=replaces(mailbox_id),
-            )
         return created_issuer, mailbox_id
     except OrgNetworkError:
         raise
     except Exception as error:  # noqa: BLE001
         raise mailbox_failure(service._log, "open-requests", error) from None
+
+
+def _directory_unreadable(org: str) -> OrgNetworkError:
+    from ..service import OrgNetworkError
+
+    return OrgNetworkError("AUTHORITY_UNREACHABLE", f"the directory of org {org!r} cannot be read now")
+
+
+def _published_since(service: Any, plan: RequestPolicyPlan, chosen: tuple[str, str]) -> bool:
+    """Whether the directory now names a mailbox that is neither the planned nor the chosen one."""
+
+    from ..binding import OrgFsError
+
+    try:
+        current = published_mailbox(service._fs, plan.space_id)
+    except (OrgFsError, OSError, ValueError) as error:
+        raise _directory_unreadable(plan.org) from error
+    planned = None if plan.issuer is None or plan.mailbox_id is None else (plan.issuer, plan.mailbox_id)
+    return current not in (planned, chosen)
 
 
 def commit_request_policy_set(
@@ -620,8 +653,14 @@ def commit_request_policy_set(
     *,
     issuer: str | None = None,
     mailbox_id: str | None = None,
-) -> dict[str, Any]:
-    """Commit public policy into ``directory/org.json`` inside an actor turn (local-only)."""
+    plan: RequestPolicyPlan | None = None,
+) -> dict[str, Any] | None:
+    """Commit public policy into ``directory/org.json`` inside an actor turn (local-only).
+
+    With ``plan``, a mailbox published since it was prepared is kept. An ensure
+    then writes nothing and returns None; switching requests on writes only the
+    switch and reports ``mailboxKept``, which ``settle_commit`` takes out again.
+    """
 
     from ..lifecycle.binding import refuse_deleted_or_unbound
     from ..service import OrgNetworkError
@@ -637,32 +676,68 @@ def commit_request_policy_set(
     if state in {"creating", "partial"}:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} is {state}")
     patch: dict[str, Any] = {}
+    kept = False
     if accept is not None:
         patch["acceptRequests"] = accept
     if accept is not False:
         if issuer is None or mailbox_id is None:
             raise OrgNetworkError("AUTHORITY_UNREACHABLE", "missing mailbox metadata for enabled policy")
-        patch["requestMailbox"] = {
-            "issuer": validate_issuer(issuer),
-            "mailboxId": validate_mailbox_id(mailbox_id),
-        }
+        chosen = validate_issuer(issuer), validate_mailbox_id(mailbox_id)
+        kept = plan is not None and _published_since(service, plan, chosen)
+        if kept and accept is None:
+            return None
+        if not kept:
+            patch["requestMailbox"] = {"issuer": chosen[0], "mailboxId": chosen[1]}
     if state == "legacy-active":
         patch["state"] = "active"
     service._store.put_org_meta(org, patch)
     effective_accept = read_accept_requests(service._fs, space.space_id) if accept is None else accept
     service._log("info", "org", "org.request_policy.set", org=org, spaceId=space.space_id, accept=effective_accept)
-    return {"org": org, "accept": effective_accept}
+    return {"org": org, "accept": effective_accept, **({"mailboxKept": True} if kept else {})}
+
+
+def record_mailbox(service: Any, org: str, space_id: str, issuer: str, mailbox_id: str) -> None:
+    """Save which mailbox this device polls for the organization."""
+
+    try:
+        with mailbox_space_lock(service._home, space_id):
+            write_private_mailbox(
+                service._home, org=org, space_id=space_id, issuer=issuer, mailbox_id=mailbox_id,
+                state="active", now_ms=int(time.time() * 1000),
+            )
+    except Exception as error:  # noqa: BLE001
+        raise mailbox_failure(service._log, "open-requests", error) from None
+
+
+def settle_published_mailbox(service: Any, org: str, space_id: str, issuer: str, mailbox_id: str) -> None:
+    """After the directory commit: record the mailbox, then release those it replaced.
+
+    Backfill repeats both, so a failed release is only logged.
+    """
+
+    record_mailbox(service, org, space_id, issuer, mailbox_id)
+    try:
+        retire_leftovers(service._home, _require_ports(service), space_id, mailbox_id)
+    except Exception as error:  # noqa: BLE001
+        service._log("warn", "org", "org.mailbox.settle_failed", spaceId=space_id, errorClass=type(error).__name__)
+
+
+def settle_commit(
+    service: Any, plan: RequestPolicyPlan, result: dict[str, Any] | None, issuer: str, mailbox_id: str,
+) -> dict[str, Any] | None:
+    """Finish a commit outside the actor turn and return its public result."""
+
+    if result is None:
+        return None
+    if not result.pop("mailboxKept", False):
+        settle_published_mailbox(service, plan.org, plan.space_id, issuer, mailbox_id)
+    notify_request_policy_enabled(service, plan.org, plan.space_id)
+    return result
 
 
 def notify_request_policy_enabled(service: Any, org: str, space_id: str) -> None:
     """Notify the background mailbox worker outside actor turns after enable commit."""
 
-    published = read_request_mailbox_ref(service._fs, space_id)
-    if published is not None:
-        try:
-            forget_replaced_mailbox(service._home, space_id, published[1])
-        except MailboxStoreError:
-            service._log("warn", "org", "org.mailbox.settle_failed", spaceId=space_id)
     notify = getattr(service, "_on_request_policy_changed", None)
     if callable(notify):
         notify(org, space_id, True)
@@ -678,9 +753,8 @@ def set_request_policy(service: Any, org: str, accept: bool) -> dict[str, Any]:
         plan = prepare_request_policy_set(service, org, accept)
         if accept:
             issuer, mailbox_id = execute_mailbox_create(service, plan)
-            result = commit_request_policy_set(service, org, True, issuer=issuer, mailbox_id=mailbox_id)
-            notify_request_policy_enabled(service, org, plan.space_id)
-            return result
+            result = commit_request_policy_set(service, org, True, issuer=issuer, mailbox_id=mailbox_id, plan=plan)
+            return settle_commit(service, plan, result, issuer, mailbox_id)
         _require_authority_device(service, plan.org, plan.space_id)
         return commit_request_policy_set(service, org, False)
 
@@ -699,6 +773,11 @@ __all__ = [
     "prepare_request_policy_set",
     "read_accept_requests",
     "require_waiting_address",
+    "planned_mailbox",
+    "published_mailbox",
     "read_request_mailbox_ref",
+    "record_mailbox",
     "set_request_policy",
+    "settle_commit",
+    "settle_published_mailbox",
 ]

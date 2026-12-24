@@ -6,10 +6,8 @@
 #   records, operationId-keyed outer invite issuance state, and the rolling 24h
 #   approval quota ledger under ``<MOBE_HOME>/state/org/request-mailbox/``
 #   (0o700 dirs, 0o600 atomic JSON).
-# - A mailbox record saved before its directory commit names the published
-#   mailbox it replaces (optional ``replaces``), so an interrupted commit is
-#   told apart from a mailbox another device published since (2026-12-24).
-#   The field is dropped once the directory publishes the saved mailbox.
+# - A mailbox record is written after the directory publishes its mailbox, so
+#   it never names one that was not published by this device (2026-12-24).
 # - All locks are bounded and release in-process refcounts on timeout.
 """Private authority-side durable state for BetterAuth org-join mailboxes."""
 
@@ -150,7 +148,6 @@ def write_private_mailbox(
     state: str,
     now_ms: int,
     cursor: str | None = None,
-    replaces: str | None = None,
 ) -> dict[str, Any]:
     record = {
         "version": _STORE_VERSION,
@@ -161,19 +158,9 @@ def write_private_mailbox(
         "state": state,
         "cursor": cursor,
         "updatedAtMs": now_ms,
-        **({"replaces": replaces} if replaces is not None else {}),
     }
     _write_json(_mailbox_path(home, space_id), record)
     return record
-
-
-def forget_replaced_mailbox(home: Path, space_id: str, published_id: str) -> None:
-    """Drop ``replaces`` once the directory publishes the saved mailbox."""
-
-    with mailbox_space_lock(home, space_id):
-        saved = read_private_mailbox(home, space_id)
-        if saved is not None and saved["mailboxId"] == published_id and "replaces" in saved:
-            _write_json(_mailbox_path(home, space_id), {key: saved[key] for key in saved if key != "replaces"})
 
 
 def read_request_record(
@@ -326,7 +313,6 @@ __all__ = [
     "check_24h_quota",
     "deterministic_operation_id",
     "existing_seat_issuances",
-    "forget_replaced_mailbox",
     "mailbox_space_lock",
     "matches_invitation_issuance",
     "read_issuance_state",

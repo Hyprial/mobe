@@ -435,12 +435,13 @@ class OrgNetworkService(TailnetLifecycle):
         return prepare_request_policy_set(self, org, accept)
 
     def commit_request_policy_set(
-        self, org: str, accept: bool | None, *, issuer: str | None = None, mailbox_id: str | None = None
-    ) -> dict[str, Any]:
+        self, org: str, accept: bool | None, *, issuer: str | None = None, mailbox_id: str | None = None,
+        plan: Any = None,
+    ) -> dict[str, Any] | None:
         """Local OrgFS commit for ``org.request_policy.set`` (safe inside an actor turn)."""
         from .request import commit_request_policy_set
 
-        return commit_request_policy_set(self, org, accept, issuer=issuer, mailbox_id=mailbox_id)
+        return commit_request_policy_set(self, org, accept, issuer=issuer, mailbox_id=mailbox_id, plan=plan)
 
     def set_request_policy(self, org: str, accept: bool) -> dict[str, Any]:
         """Enable or disable BetterAuth mailbox join requests for ``org``."""

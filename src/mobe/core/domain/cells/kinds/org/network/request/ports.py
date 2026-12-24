@@ -237,6 +237,10 @@ class OrgRequestMailboxPort(Protocol):
         """Every mailbox this home can still operate."""
         ...
 
+    def holds_mailbox(self, mailbox_id: str) -> bool:
+        """Whether this home has a usable credential; raise while it cannot be read."""
+        ...
+
     def forget_mailbox_capability(self, mailbox_id: str) -> bool: ...
 
     def list_requests(

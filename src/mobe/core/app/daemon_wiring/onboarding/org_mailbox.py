@@ -77,6 +77,9 @@ class _AuthorityMailbox:
     def local_mailboxes(self):
         return self._mailbox.local_mailboxes()
 
+    def holds_mailbox(self, mailbox_id):
+        return self._mailbox.holds_mailbox(mailbox_id)
+
     def forget_mailbox_capability(self, mailbox_id):
         return self._mailbox.forget_mailbox_capability(mailbox_id)
 

@@ -20,8 +20,8 @@ from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
 from ..store import matches_invitation_issuance
 from ..policy import (
-    _require_authority_device, execute_mailbox_create, notify_request_policy_enabled, org_address,
-    org_mailbox_locator, policy_operation_lock, require_waiting_address,
+    _require_authority_device, execute_mailbox_create, org_address, org_mailbox_locator, policy_operation_lock,
+    require_waiting_address, settle_commit,
 )
 
 
@@ -115,7 +115,11 @@ def ipc_org_mailbox_locator(app: Any, org: str) -> dict[str, Any] | None:
 
 
 def ipc_org_mailbox_ensure(app: Any, org: str, *, replacing: str | None = None) -> dict[str, Any] | None:
-    """Ensure ``org`` has an open request mailbox without changing ``acceptRequests``."""
+    """Ensure ``org`` has an open request mailbox without changing ``acceptRequests``.
+
+    None means that nothing was written: the published mailbox is no longer the
+    one named by ``replacing``, or another device published one meanwhile.
+    """
     from ... import ipc
 
     actors = ipc._org_actors(app)
@@ -126,15 +130,14 @@ def ipc_org_mailbox_ensure(app: Any, org: str, *, replacing: str | None = None) 
         with policy_operation_lock(lock_home, org):
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(None)
-            if replacing is not None and plan.mailbox_id != replacing:
+            if replacing is not None and plan.directory_readable and plan.mailbox_id != replacing:
                 return None
             issuer, mailbox_id = execute_mailbox_create(service, plan)
             with actors.use_org(org) as actor:
                 result = actor.org_request_policy_commit(
-                    None, issuer=issuer, mailbox_id=mailbox_id
+                    None, issuer=issuer, mailbox_id=mailbox_id, plan=plan
                 )
-            notify_request_policy_enabled(service, plan.org, plan.space_id)
-            return result
+            return settle_commit(service, plan, result, issuer, mailbox_id)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error
     except Exception as error:  # noqa: BLE001
@@ -162,16 +165,15 @@ def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None =
         with policy_operation_lock(lock_home, org):
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(accept)
-            if replacing is not None and plan.mailbox_id != replacing:
+            if replacing is not None and plan.directory_readable and plan.mailbox_id != replacing:
                 return None
             if accept:
                 issuer, mailbox_id = execute_mailbox_create(service, plan)
                 with actors.use_org(org) as actor:
                     result = actor.org_request_policy_commit(
-                        True, issuer=issuer, mailbox_id=mailbox_id
+                        True, issuer=issuer, mailbox_id=mailbox_id, plan=plan
                     )
-                notify_request_policy_enabled(service, plan.org, plan.space_id)
-                return result
+                return settle_commit(service, plan, result, issuer, mailbox_id)
             _require_authority_device(service, plan.org, plan.space_id)
             with actors.use_org(org) as actor:
                 return actor.org_request_policy_commit(False)

@@ -8,17 +8,24 @@
 #   so the next sweep finishes the close.
 # - A marked mailbox is never used again.  Issuing checks ``still_usable``
 #   under the same lock that writes the marker.
-# - Public mailboxes are closed here only when marked by the deletion of their
-#   organization; idleness never closes them.
+# - Public mailboxes are closed here only when marked, by the deletion of their
+#   organization or after another one was published in their place; idleness
+#   never closes them.
 # - Marked mailboxes are tried last, so one the issuer keeps refusing cannot
 #   use up the attempts of a reclaim.
 # - A replaced mailbox no longer looks closed, so a failed publication cannot be
 #   found by polling.  The address is therefore checked against the registry on
 #   the first successful poll of each daemon run, and hourly after a failure.
-# - Backfill also commits a replacement saved before its directory commit, and
-#   retries an organization refused for a full account every six to seven hours.
-# - No policy lock is ever taken here: a caller may hold the policy lock of
-#   another organization.
+# - Backfill checks one rule on every scan (2026-12-24): this device must have
+#   a usable credential and a matching record for the mailbox the directory
+#   publishes. Otherwise it is rebuilt, unless another management device may be
+#   receiving; that is excluded when the mailbox was ours or this device is the
+#   only authority. Whatever cannot be read is unknown and waits for a later scan.
+# - Backfill retries an organization refused for a full account every six to
+#   seven hours.
+# - The policy lock is taken here only by a backfill scan, without waiting, so
+#   a mailbox about to be published is never released. No other function here
+#   takes one: a caller may hold the policy lock of another organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
 
 from collections.abc import Callable, Iterator, Mapping, Set
@@ -37,7 +44,6 @@ from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, org
 from mobe.kernel import FileLockBusy, ipc_errors
 from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (
-    forget_replaced_mailbox,
     MailboxStoreError, _digest, _read_json, _root, _write_json, mailbox_space_lock, read_private_mailbox,
     write_private_mailbox,
 )
@@ -160,6 +166,24 @@ def mark_deleted_org(home: Path, space_id: str) -> None:
     box = invitation_box(home, space_id)
     if box:
         _mark(home, space_id, box.address.mailbox_id)
+
+
+def retire_leftovers(home: Path, ports: RequestMailboxPorts, space_id: str, published_id: str) -> None:
+    """Mark the organization's other public mailboxes, now that ``published_id`` is published.
+
+    Call under the policy lock. Upkeep closes each one and forgets its credential.
+    """
+
+    leftovers = [
+        row.mailbox_id for row in ports.mailbox.local_mailboxes()
+        if row.org_id == space_id and row.mailbox_id != published_id
+    ]
+    if not leftovers:
+        return
+    with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
+        for mailbox_id in leftovers:
+            if not releasing(home, mailbox_id):
+                _mark(home, space_id, mailbox_id)
 
 
 def _idle_since(home: Path, space_id: str, row: Any) -> int:
@@ -476,6 +500,57 @@ def _owner_matches(app: Any, space_owner: object) -> bool:
     return bare in candidates
 
 
+def _is_sole_authority(app: Any, fs: Any, root: str) -> bool:
+    """Whether no other device can receive requests; raise when the policy cannot be read."""
+
+    from ...authorities import read_policy
+    from ...binding import OrgFsError
+
+    try:
+        policy, _ = read_policy(fs, fs.space_meta(root)["aclSpaceId"])
+    except OrgFsError as error:
+        if error.code != "unknown-doc":
+            raise
+        return True
+    return policy.authorities == (app.node_id,)
+
+
+def _retire_on_scan(app: Any, home: Path, fs: Any, org: str, space_id: str, published_id: str) -> None:
+    from ..policy import policy_operation_lock, published_mailbox
+
+    ports = app._request_mailbox_ports
+    if all(row.org_id != space_id or row.mailbox_id == published_id for row in ports.mailbox.local_mailboxes()):
+        return
+    with policy_operation_lock(home, org, timeout=0.0):
+        ref = published_mailbox(fs, space_id)
+        if ref is not None and ref[1] == published_id:
+            retire_leftovers(home, ports, space_id, published_id)
+
+
+def _needs_mailbox(app: Any, home: Path, fs: Any, org: str, space_id: str, root: str) -> bool:
+    """Apply the rebuild rule to one organization; raise when anything it depends on cannot be read."""
+
+    from ..policy import published_mailbox
+
+    ref = published_mailbox(fs, space_id)
+    if ref is None:
+        return True
+    try:
+        private = read_private_mailbox(home, space_id)
+    except MailboxStoreError:
+        private = None
+    recorded = private is not None and private["mailboxId"] == ref[1]
+    held = app._request_mailbox_ports.mailbox.holds_mailbox(ref[1])
+    if (
+        held and recorded and private["issuer"] == ref[0] and private["state"] == "active"
+        and not releasing(home, ref[1])
+    ):
+        with suppress(Exception):
+            _retire_on_scan(app, home, fs, org, space_id, ref[1])
+        return False
+    return held or recorded or _is_sole_authority(app, fs, root)
+
+
 def _backfill_candidates(
     app: Any,
     capped: set[str],
@@ -483,7 +558,6 @@ def _backfill_candidates(
 ) -> list[tuple[str, str]]:
     from ...authorities.login import waiting
     from ...create.sub_org import effective_tailnet_id
-    from ..policy import read_request_mailbox_ref
     from .polling import accepts_invitations
 
     runtime = getattr(app, "_orgfs_runtime", None)
@@ -507,27 +581,14 @@ def _backfill_candidates(
             continue
         if not accepts_invitations(fs, space_id):
             continue
-        ref = read_request_mailbox_ref(fs, space_id)
-        if ref is not None:
-            try:
-                private = read_private_mailbox(home_path, space_id)
-            except MailboxStoreError:
+        try:
+            root = effective_tailnet_id(fs, home_path, org, space_id=space_id)
+            if not _needs_mailbox(app, home_path, fs, org, space_id, root):
                 continue
-            if private is None:
-                continue
-            if private["mailboxId"] == ref[1]:
-                if "replaces" in private:
-                    with suppress(MailboxStoreError):
-                        forget_replaced_mailbox(home_path, space_id, ref[1])
-                unfinished = private["state"] != "active"
-            else:
-                unfinished = private["state"] == "active" and private.get("replaces") == ref[1]
-            if not unfinished or releasing(home_path, private["mailboxId"]):
-                continue
-        if is_live_authority is not None:
-            tailnet_id = effective_tailnet_id(fs, home_path, org, space_id=space_id)
-            if not is_live_authority(tailnet_id):
-                continue
+        except Exception:  # noqa: BLE001
+            continue
+        if is_live_authority is not None and not is_live_authority(root):
+            continue
         found.append((space_id, org))
     return found
 
