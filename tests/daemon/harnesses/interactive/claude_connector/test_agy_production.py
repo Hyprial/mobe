@@ -213,7 +213,8 @@ def test_a_shared_sign_in_reaches_the_member_as_a_copy(agy, tmp_path):
 
 
 @pytest.mark.parametrize(('change', 'message'), [
-    ('home', 'private home'), ('program', 'install agy'), ('arguments', 'install agy'),
+    ('home', 'private home'), ('program', 'install agy'),
+    ('arguments', 'does not take the arguments in the saved start command'),
 ])
 def test_a_start_that_cannot_work_says_why_and_opens_no_terminal(agy, change, message):
     spec = agy.member('editor')

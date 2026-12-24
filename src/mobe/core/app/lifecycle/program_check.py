@@ -107,17 +107,24 @@ def with_program(spec):
     return replace(spec, command=(found, *(spec.command or ())[1:]))
 
 
-def saved_program_gone_text(harness: str, name: str, member: str | None) -> str:
-    """The refusal of a wrapper of the user's that is gone. It names no path, and no command replaces the program."""
+def stop_then_start_text(harness: str, name: str, member: str | None) -> str:
+    """What stopping and starting again costs, and the two commands."""
 
     start = ["mobe", "agent", "start", harness, "--name", name]
     if member not in (None, name):
         start += ["--member", member]
     return (
+        "this stops every member of this Agent, clears their saved start settings, and the next start begins a new "
+        f"conversation: run '{shlex.join(['mobe', 'agent', 'stop', name])}', then '{shlex.join(start)}'."
+    )
+
+
+def saved_program_gone_text(harness: str, name: str, member: str | None) -> str:
+    """The refusal of a wrapper of the user's that is gone. It names no path, and no command replaces the program."""
+
+    return (
         f"The saved {harness} program is gone. Put it back where it was, then start the Agent again yourself. "
-        "If you no longer use it, note first that this stops every member of this Agent, clears their saved start "
-        f"settings, and the next start begins a new conversation: run '{shlex.join(['mobe', 'agent', 'stop', name])}', "
-        f"then '{shlex.join(start)}'."
+        f"If you no longer use it, note first that {stop_then_start_text(harness, name, member)}"
     )
 
 

@@ -18,6 +18,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from mobe.core.app.lifecycle.program_check import stop_then_start_text
 from mobe.core.edge.adapters.harness.agy.interface import prepare_agy_terminal
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import secure_private_directory, write_private_file_atomic
@@ -46,8 +47,11 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
         raise ValueError('agy needs a member name that is a valid folder name')
     command = spec.command or spec.resolved_command(('agy',))
     executable = shutil.which(command[0], path=environment.get('PATH'))
-    if len(command) != 1 or executable is None:
-        raise ValueError('agy was not found, or its command has arguments; install agy and start the agent again')
+    if executable is None:
+        raise ValueError('agy was not found; install agy and start the agent again')
+    if len(command) != 1:
+        raise ValueError('The agy terminal does not take the arguments in the saved start command. To start without '
+                         f'them, note first that {stop_then_start_text("agy", spec.name, member)}')
     home = secure_private_directory(Path(agent_home) / 'state' / 'agy' / member, create=True)
     server = dict(channel.mcp_server)
     server['env'] = {**server.get('env', {}), 'MOBE_WORKER_SESSION_REF': session_ref}
