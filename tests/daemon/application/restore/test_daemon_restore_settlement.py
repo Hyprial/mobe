@@ -436,7 +436,7 @@ def test_lost_settlement_times_out_within_the_derived_budget(
     the one signal that would have dispositioned the blocked start -- which
     is exactly the class of loss the backstop exists for.  The derived budget
     is ``(ceil(1/1) + 1) x 3 x 0.2s`` = 1.2s: bounded at all, which replaces
-    the ceiling U7 deleted.
+    the ceiling U7 deleted.  It must not end before the start limit either.
     """
 
     launcher = _GateLauncher(gated="c00")
@@ -464,7 +464,7 @@ def test_lost_settlement_times_out_within_the_derived_budget(
         managed.restore((_specs(1)))
     elapsed = time.monotonic() - started
 
-    assert elapsed < 3.0
+    assert 1.0 < elapsed < 3.0
 
 
 def test_restore_wait_is_locally_bounded_when_start_timers_are_disabled(
