@@ -12,7 +12,11 @@ import time
 import pytest
 import zenoh
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from mobe.core.runtime.ports.transport import TransportSession
 
 
 def _port() -> int:
@@ -170,6 +174,31 @@ def test_query_replies_support_frozen_payload_sizes(size: int) -> None:
     finally:
         registration.close()
         observer.close()
+        owner.close()
+
+
+def test_query_handler_can_put_with_a_timeout_on_the_same_session() -> None:
+    native = ZenohTransport(ZenohConfig())
+    owner = TransportSessionAuthority(
+        native,
+        scheduler_factory=create_generation_scheduler,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    transport: TransportSession = owner
+    received = queue.Queue()
+
+    def handler(key, payload):
+        transport.put("test/handler/put", payload, timeout=1)
+        yield key, b"reply"
+
+    try:
+        assert isinstance(transport, TransportSession)
+        transport.subscribe("test/handler/put", received.put)
+        transport.declare_query_handler("test/handler/query", handler)
+        replies = transport.query("test/handler/query", b"body", all_replies=True)
+        assert [reply.payload for reply in replies] == [b"reply"]
+        assert received.get(timeout=2).payload == b"body"
+    finally:
         owner.close()
 
 
