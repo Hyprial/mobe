@@ -24,6 +24,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.harnesses.actors.authority.support import _Process
 from tests.identity.agents.registry.entity.support import enable_routines
 from tests.support.restore_round import empty_terminal_host
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 from ..enumeration import _application
 

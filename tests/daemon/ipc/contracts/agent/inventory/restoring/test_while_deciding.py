@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.terminals import members
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 from .test_restoring_agents import _WAIT, _destroy, _eventually, _restore, _start, _stop, restarted  # noqa: F401
 
