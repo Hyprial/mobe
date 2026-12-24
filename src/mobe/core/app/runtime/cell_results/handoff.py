@@ -48,6 +48,9 @@ Decision notes:
 - The successor keeps the sender, conversation, intent, deadline and envelope of
   the caller's row, as the headless hop does.  In a group conversation it also
   keeps the fields that tie a row to its group message.
+- Because the sender is kept, the handed text also appears in the sender's own
+  conversation as if the sender had written it.  That must be solved before
+  agents can reach this module.
 """
 
 from __future__ import annotations

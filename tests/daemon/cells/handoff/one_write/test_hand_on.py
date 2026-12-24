@@ -256,9 +256,16 @@ def test_an_expired_row_is_not_handed_on(
 
 
 def test_a_finally_failed_row_is_not_handed_on(world: World) -> None:
+    source = world.inbox.harness_failure_original("m-1")
+    assert source is not None
     world.inbox.settle_harness_failure(
         ROUTER, "m-1", "FAILED", permanent=True, max_attempts=1, backoff_ms=(1,)
     )
+    assert world.inbox.harness_failure_original("m-1") == source
+    before = _dump(world.inbox)
+    result = world.inbox.hand_on(source, row("m-next", CODER))
+    assert (result.accepted, result.code) == (False, ipc_errors.MESSAGE_ACK_UNAVAILABLE)
+    assert _dump(world.inbox) == before
     assert _refused_without_a_write(world, ROUTER, "m-1") == "not_current_hop"
 
 

@@ -150,6 +150,8 @@ _PARSED = replace(_MESSAGE, payload=PARSED_PAYLOAD)
 _PARSED_CASES = [
     (p.SubmitMessageCommand("parsed", _PARSED), p.SubmissionCompleted, "message.payload"),
     (p.ReceiveMessageCommand("parsed", _PARSED), p.ReceiveCompleted, "message.payload"),
+    (p.HandOnMessageCommand("parsed", _PARSED, _MESSAGE), p.ReceiveCompleted, "source.payload"),
+    (p.HandOnMessageCommand("parsed", _MESSAGE, _PARSED), p.ReceiveCompleted, "successor.payload"),
     (p.AcceptCustodyCommand("parsed", _PARSED, "mailbox"), p.AcknowledgeCompleted, "message.payload"),
     (p.ReceiveSystemNoticeCommand("parsed", _PARSED), p.BoolMutationCompleted, "notice.payload"),
     (p.ReceiveProgressCommand("parsed", _PARSED), p.BoolMutationCompleted, "message.payload"),
