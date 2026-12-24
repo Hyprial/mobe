@@ -20,6 +20,9 @@
 #   give out is refused instead of pointing at the wrong entry.
 # - WAL with FULL, as in the inbox: a commit is one flush to disk and survives a
 #   power cut.
+# - ``complete`` is set once every conversation file has been compared, and is lost
+#   with the table.  From then on each operation of this device is recorded when
+#   it is written, so the table alone proves that an operation ID is unused.
 # - An entry of unknown kind is looked at again each time the index is opened, so
 #   that it counts as new once a later version can read it.
 """Device-local arrival order, lookups and reading positions of conversations."""
@@ -89,6 +92,15 @@ class ArrivalIndex:
     def _rows(self, query: str, values: Sequence[object]) -> list[tuple]:
         with self._lock:
             return self._db.execute(query, values).fetchall()
+
+    def complete(self) -> bool:
+        """Whether every conversation was compared since this table was made."""
+
+        return self._rows("PRAGMA user_version", ())[0][0] == 1
+
+    def set_complete(self) -> None:
+        with self._transaction() as db:
+            db.execute("PRAGMA user_version = 1")
 
     def missing(self, file: str, keys: Iterable[str]) -> list[str]:
         known = {key for (key,) in self._rows("SELECT key FROM entries WHERE file = ?", (file,))}

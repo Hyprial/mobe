@@ -499,3 +499,68 @@ def test_an_unreadable_conversation_does_not_stop_writing_to_others(device, monk
         unreadable.setattr(type(device.talk._files), "keys", fail)
         assert device.talk.send(ANN, BOB, "still sent", operation="2").state == "saved"
     assert texts(device.talk.history(ANN, HELPER)) == ["hello"]
+
+
+@pytest.mark.parametrize("used_by", ["send", "mark"])
+def test_an_operation_in_an_unreadable_conversation_is_not_used_again(device, monkeypatch, used_by) -> None:
+    sent = device.talk.send(ANN, HELPER, "hello", operation="first")
+    if used_by == "mark":
+        device.talk.mark(ANN, sent.id, "like", operation="used")
+    else:
+        device.talk.send(ANN, HELPER, "more", operation="used")
+    device.lose_index()
+    keys = type(device.talk._files).keys
+
+    def fail(files, name):
+        if name == sent.conversation:
+            raise StorageError("unavailable", {"message": "unreadable"})
+        return keys(files, name)
+
+    with monkeypatch.context() as unreadable:
+        unreadable.setattr(type(device.talk._files), "keys", fail)
+        with pytest.raises(Unavailable):
+            device.talk.send(ANN, BOB, "other", operation="used")
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, BOB, "other", operation="used")
+    with pytest.raises(NotFound):
+        device.talk.history(ANN, BOB)
+    if used_by == "send":
+        assert device.talk.send(ANN, HELPER, "more", operation="used").conversation == sent.conversation
+    assert device.talk.send(ANN, BOB, "other", operation="new").state == "saved"
+
+
+@pytest.mark.parametrize("used_by", ["send", "mark"])
+def test_an_operation_the_index_failed_to_record_is_not_used_elsewhere(device, monkeypatch, used_by) -> None:
+    sent = device.talk.send(ANN, HELPER, "hello", operation="first")
+
+    def fail(*arguments):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(ArrivalIndex, "add", fail)
+    if used_by == "mark":
+        device.talk.mark(ANN, sent.id, "like", operation="used")
+    else:
+        device.talk.send(ANN, HELPER, "more", operation="used")
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, BOB, "other", operation="used")
+    assert device.talk.send(ANN, BOB, "other", operation="new").state == "saved"
+
+
+def test_a_comparison_that_fails_after_recording_still_tells(device, monkeypatch) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    device.talk.mark(BOB, sent.id, "like", operation="m1")
+    device.lose_index()
+    told: list[str] = []
+    device.talk.watch(told.append)
+
+    def fail(*arguments):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ArrivalIndex, "ends", fail)
+        with pytest.raises(Unavailable):
+            device.talk.updates(BOB)
+    assert told == []
+    assert texts(device.talk.updates(BOB)) == ["hello"]
+    device.talk.updates(BOB)
+    assert told == [sent.conversation]

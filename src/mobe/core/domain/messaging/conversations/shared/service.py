@@ -21,15 +21,22 @@
 #   another thread is fine only without waiting for it (waiting deadlocks).
 # - Before the first write of a process, all conversations are compared with the
 #   index so a lost index still rejects an operation ID reused in another
-#   conversation and the next number of a message comes from the file.  One that
-#   cannot be read is skipped and tried again at the next write.  From
+#   conversation and the next number of a message comes from the file.  From
 #   then on the last number saved is remembered, so a failed index does not
 #   stop writing; it moves only when a write is saved, so a failed one leaves
 #   no gap.
+# - ``_unproven`` names the conversations that may hold an operation the index
+#   lacks: not readable while the index is being rebuilt, or saved to while the
+#   index failed.  A write looks into those files for its operation ID, and is
+#   refused as unavailable when one of them cannot be read.  With a complete
+#   index an unreadable conversation stops no other.  Accepted gap: the index
+#   fails, the process ends before the next comparison, and that file is then
+#   unreadable.
 # - New content is told to watchers only after its arrival is recorded on disk
 #   (``index``).  When recording fails, the next comparison records it (and
 #   adopts any new operations of existing marks) and tells them then.  Whoever
 #   records an entry or a new mark operation tells of it, so each is told once.
+#   ``_untold`` keeps that debt when a comparison fails after recording.
 # - An Agent address names a device.  Only the reader at that address has the
 #   message to handle; the same Agent elsewhere just stores the conversation.
 # - Transitional: a conversation may also be named by its old ``c.`` id, which
@@ -64,6 +71,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordUnavailable,
     conversation_attribution,
     conversation_cell_id,
+    unknown_commit_state,
 )
 from mobe.core.domain.messaging.conversations.shared import entries as stored
 from mobe.core.domain.messaging.conversations.shared.entries import Edit, Entry, Message, Unknown
@@ -145,6 +153,8 @@ class Conversations:
         self._changes: dict[str, int] = {}
         self._compared: dict[str, int] = {}
         self._compared_all = False
+        self._unproven: set[str] = set()
+        self._untold: set[str] = set()
         self._ends: dict[str, frozenset[str]] = {}
         self._links: set[tuple[str, str, str]] = set()
         self._watches: dict[Watch, Callable[[str], None]] = {}
@@ -195,7 +205,7 @@ class Conversations:
                 self._index.adopt(before)
                 earlier = before.fields["operations"]
             said = stored.token("mark", name, entry.key, label, str(bool(on)))
-            if not self._known(person, operation, said):
+            if not self._known(person, operation, said, name):
                 self._put(name, key, {
                     "kind": stored.MARK, "target": entry.key, "label": label, "on": bool(on),
                     "operations": [
@@ -442,6 +452,7 @@ class Conversations:
         """Save one new entry under the key of its author and operation."""
 
         key = self._own_key(by, _nonempty(operation, "operation"))
+        self._prove_unused(by, operation, name)
         if self._index.operation(self._operation_id(by, operation)) or self._index.locate(key) not in (None, name):
             raise InvalidContent("the operation ID was used for other content")
         fields = {**fields, "by": by, "at": self._after(last)}
@@ -479,7 +490,7 @@ class Conversations:
         except StorageError as error:
             if error.details.get("reason") != "entry-exists":
                 self._numbers.pop(name, None)
-                self._stale(name)
+                self._stale(name, unproven=unknown_commit_state(error) is not None)
                 raise
             there = self._entries(name, (key,)).get(key)
             if there is None or not stored.same_content(there.fields, fields):
@@ -503,10 +514,28 @@ class Conversations:
 
         return stored.token("operation", endpoint_key(by), self._device, operation)
 
-    def _known(self, by: str, operation: str, said: str) -> bool:
+    def _prove_unused(self, by: str, operation: str, name: str | None) -> None:
+        """Refuse an operation of another conversation that the index may not know."""
+
+        for other in tuple(self._unproven - {name}):
+            try:
+                self._compare(other)
+                continue
+            except sqlite3.Error:
+                own, digest = self._own_key(by, operation), self._operation_id(by, operation)
+            keys = self._files.keys(other)
+            marks = self._entries(other, [key for key in keys if key.startswith(f"{stored.MARK}.")]).values()
+            if own in keys or any(
+                item.partition(".")[0] == digest
+                for entry in marks if entry.kind == stored.MARK for item in entry.fields["operations"]
+            ):
+                raise InvalidContent("the operation ID was used for other content")
+
+    def _known(self, by: str, operation: str, said: str, name: str | None = None) -> bool:
         """Whether a ``done`` or ``mark`` is finished; other content under its ID is refused."""
 
-        earlier = self._index.operation(self._operation_id(by, _nonempty(operation, "operation")))
+        self._prove_unused(by, _nonempty(operation, "operation"), name)
+        earlier = self._index.operation(self._operation_id(by, operation))
         if self._index.locate(self._own_key(by, operation)) is not None or (earlier and earlier[0] != said):
             raise InvalidContent("the operation ID was used for other content")
         return earlier is not None
@@ -519,19 +548,24 @@ class Conversations:
             raise RuntimeError("a watch callback must not write to a conversation")
         with self._write, storage_failures():
             if not self._compared_all:
-                self._compared_all = self._compare_all()
+                self._compare_all()
             yield
 
-    def _compare_all(self) -> bool:
-        """Compare every conversation; False when one could not be, which does not stop the others."""
+    def _compare_all(self) -> None:
+        """Compare every conversation once; one that fails does not stop the others."""
 
-        complete = True
+        complete = self._index.complete()
+        failed = False
         for name in self._files.names():
             try:
                 self._compare(name)
             except (OSError, sqlite3.Error, RecordUnavailable, StorageError):
-                complete = False
-        return complete
+                failed = True
+                if not complete:
+                    self._unproven.add(name)
+        self._compared_all = complete or not failed
+        if not complete and not failed:
+            self._index.set_complete()
 
     def _compare(self, name: str) -> bool:
         """Record every entry of the file; looks at all keys once, at values only when new."""
@@ -540,21 +574,24 @@ class Conversations:
         if self._compared.get(name) == change:
             return True
         keys = self._files.keys(name)
-        added: list[str] = []
         missing = self._index.missing(name, keys)
-        if missing:
-            added = self._index.add(name, self._entries(name, missing).values())
+        if missing and self._index.add(name, self._entries(name, missing).values()):
+            self._untold.add(name)
         missing_set = set(missing)
         marks = [key for key in keys if key.startswith(f"{stored.MARK}.") and key not in missing_set]
-        adopted = False
         if marks:
             for entry in self._entries(name, marks).values():
                 if entry.kind == stored.MARK and self._index.adopt(entry):
-                    adopted = True
+                    self._untold.add(name)
         self._link(name, self._index.ends(name))
-        if keys:
-            self._compared[name] = change
-        if added or adopted:
+        with self._lock:
+            if keys:
+                self._compared[name] = change
+            if self._changes.get(name, 0) == change:
+                self._unproven.discard(name)
+            untold = name in self._untold
+            self._untold.discard(name)
+        if untold:
             self._tell(name)
         return bool(keys)
 
@@ -565,14 +602,16 @@ class Conversations:
         try:
             added = self._index.add(name, entries)
         except sqlite3.Error:
-            self._stale(name)
+            self._stale(name, unproven=True)
             return []
         self._link(name, [(entry.by, entry.fields.get("to")) for entry in entries if entry.kind == stored.MESSAGE])
         return added
 
-    def _stale(self, name: str) -> None:
+    def _stale(self, name: str, *, unproven: bool = False) -> None:
         with self._lock:
             self._changes[name] = self._changes.get(name, 0) + 1
+            if unproven:
+                self._unproven.add(name)
 
     def _changed(self, name: str, keys: tuple[str, ...] | None) -> None:
         """The store saved entries, from here or from another device."""
