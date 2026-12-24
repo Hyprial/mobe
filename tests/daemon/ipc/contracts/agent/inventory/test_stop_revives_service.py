@@ -8,7 +8,9 @@ child process, so no pid named here belongs to anything else.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -23,8 +25,10 @@ from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.app.terminals.members import _active_members
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.edge.adapters.harness.codex import interface
+from mobe.core.edge.api.mcp.channel import ownership
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
+from mobe.core.runtime.ports import ProcessLivenessState
 from mobe.kernel import DaemonRequestError, hc_core_socket_path
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
@@ -172,7 +176,8 @@ def test_a_refused_deletion_works_with_a_new_preview(terminals):
     assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
 
 
-def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(terminals, monkeypatch):
+@pytest.fixture
+def codex_worker(terminals, monkeypatch):
     app, service, start = terminals
     session = "codex-thread"
     client = SimpleNamespace(member_thread=lambda expected=None: session, connect=lambda: None, disconnect=lambda: None)
@@ -193,24 +198,79 @@ def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(terminals
         supervisor.ensure_running()
         monkeypatch.setattr(supervisor, "ensure_running_and_run_terminal", run_role)
         start("worker", "codex")
-        programs["tui"].kill()
-        programs["tui"].wait()
-        service.restart = "lost"
-        service.die()
-
-        with pytest.raises(DaemonRequestError):
-            app.handle("agent.stop", {"name": "worker"})
-        with pytest.raises(DaemonRequestError, match="was not deleted"):
-            _delete(app, "worker")
-        assert app.agents.get("worker") is not None and programs["app-server"].poll() is None
-
-        programs["app-server"].kill()
-        programs["app-server"].wait()
-        assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
+        yield app, service, programs
     finally:
         for process in programs.values():
             process.kill()
             process.wait()
+
+
+def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(codex_worker):
+    app, service, programs = codex_worker
+    programs["tui"].kill()
+    programs["tui"].wait()
+    service.restart = "lost"
+    service.die()
+
+    with pytest.raises(DaemonRequestError):
+        app.handle("agent.stop", {"name": "worker"})
+    with pytest.raises(DaemonRequestError, match="was not deleted"):
+        _delete(app, "worker")
+    assert app.agents.get("worker") is not None and programs["app-server"].poll() is None
+
+    programs["app-server"].kill()
+    programs["app-server"].wait()
+    assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
+
+
+def test_a_codex_member_with_one_listed_role_left_still_stops(codex_worker):
+    app, service, programs = codex_worker
+    process = app._harnesses.actor._records["codex:worker"].process
+    programs["app-server"].kill()
+    programs["app-server"].wait()
+    terminals = service.servers[-1]._terminals
+    ended, = [name for name, row in terminals.items() if row.pid == programs["app-server"].pid]
+    del terminals[ended]
+
+    process.stop()
+
+    assert service.methods().count("terminal.kill") == 1
+
+
+def test_a_list_that_fills_between_two_reads_does_not_end_the_program(terminals, monkeypatch):
+    app, service, start = terminals
+    start("worker")
+    process = app._harnesses.actor._records["claude:worker"].process
+    supervisor = app._member_terminal_supervisor
+    read, caller, empty = supervisor.member_roles_snapshot, threading.current_thread(), []
+
+    def first_read_empty(keys):
+        if threading.current_thread() is caller and empty:
+            empty.pop()
+            return ()
+        return read(keys)
+
+    monkeypatch.setattr(supervisor, "member_roles_snapshot", first_read_empty)
+    empty.append(True)
+    assert process.liveness().state is not ProcessLivenessState.DEAD
+    empty.append(True)
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        process.stop()
+    assert "terminal.kill" not in service.methods()
+
+
+def test_an_unconfirmed_process_is_not_offered_for_ending(terminals, monkeypatch):
+    app, service, start = terminals
+    start("worker")
+    service.restart = "lost"
+    service.die()
+    monkeypatch.setattr(ownership, "_owner_process_status", lambda *_: ownership._OwnerProcessStatus.UNKNOWN)
+
+    for stop, request in (("Not stopped", lambda: app.handle("agent.stop", {"name": "worker"})),
+                          ("was not deleted", lambda: _delete(app, "worker"))):
+        with pytest.raises(DaemonRequestError, match=f"{stop}.*cannot be confirmed") as refused:
+            request()
+        assert str(service.program.pid) not in str(refused.value) and "End process" not in str(refused.value)
 
 
 def test_stop_starts_the_service_once_and_the_program_is_gone(terminals):
@@ -230,7 +290,8 @@ def test_an_ended_program_beside_a_new_one_still_stops_without_a_start(terminals
     start("worker")
     server = service.servers[-1]
     (old,) = server._terminals.values()
-    server._terminals["newer"] = replace(old, address="newer", labels={**old.labels, "mobe.launch_id": uuid4().hex})
+    server._terminals["newer"] = replace(old, address="newer", pid=os.getpid(),
+                                          labels={**old.labels, "mobe.launch_id": uuid4().hex})
     old.state = "finished"
     calls = []
     monkeypatch.setattr(app._member_terminal_supervisor, "ensure_running", lambda: calls.append("ensure"))

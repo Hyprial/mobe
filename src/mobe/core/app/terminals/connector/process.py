@@ -51,17 +51,24 @@ class MemberProcess:
     def _stop_observed(self, *, ended_only=False):
         self.supervisor.stop_member_terminal(self.observed, ended_only=ended_only)
 
+    def own_terminals(self):
+        return (self.observed,)
+
     def _observed(self):
-        evidence = self._listed_evidence()
-        if evidence in (TerminalEvidence.ABSENT, TerminalEvidence.HOST_LOST) and unlisted_program_alive(
-                self.supervisor, self.observed.key, self.identities()):
-            return TerminalEvidence.UNKNOWN
+        key = self.observed.key
+        rows = self.supervisor.member_roles_snapshot((key, replace(key, role="app-server")))
+        evidence = self._listed_evidence(rows)
+        if evidence in (TerminalEvidence.ABSENT, TerminalEvidence.HOST_LOST):
+            mine = {(row.ref, row.core_id, row.launch_id) for row in self.own_terminals()}
+            listed = {row.process_pid for row in rows or () if (row.ref, row.core_id, row.launch_id) in mine}
+            if unlisted_program_alive(listed, self.identities()):
+                return TerminalEvidence.UNKNOWN
         return evidence
 
-    def _listed_evidence(self):
-        rows = self.supervisor.member_snapshot(self.observed.key)
+    def _listed_evidence(self, rows):
         if rows is None:
             return TerminalEvidence.UNKNOWN
+        rows = tuple(row for row in rows if row.key == self.observed.key)
         for row in rows:
             if (row.ref, row.core_id, row.launch_id) == (
                 self.observed.ref, self.observed.core_id, self.observed.launch_id,
