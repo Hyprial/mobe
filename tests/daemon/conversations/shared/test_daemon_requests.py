@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -189,3 +192,34 @@ def test_without_the_switch_every_hook_leaves_the_request_alone() -> None:
     assert shared_files.body_from_file(app, BOUND_TARGET, "m") is None
     assert shared_files.ack_in_file(app, BOUND_TARGET, "m") is None
     assert vars(app) == {}
+
+
+OPENERS = {"open_conversations", "_open_conversation_files", "compose_conversation_recorder"}
+
+
+def opening_calls(source: str) -> list[tuple[str, bool]]:
+    """The calls in ``source`` that can open conversation files, and whether each asks for it."""
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            words = {word.arg for word in node.keywords}
+            if name in OPENERS or "conversation_files" in words:
+                found.append((name, bool(words & {None, "conversation_files"})))
+    return found
+
+
+def test_no_product_code_turns_the_switch_on() -> None:
+    import mobe
+
+    default = inspect.signature(compose_conversation_recorder).parameters["conversation_files"]
+    assert default.default is False and default.kind is inspect.Parameter.KEYWORD_ONLY
+    assert opening_calls("wiring.compose_conversation_recorder(app, conversation_files=True)") == [
+        ("compose_conversation_recorder", True)]
+    calls = []
+    for path in Path(mobe.__file__).parent.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if any(name in source for name in (*OPENERS, "conversation_files")):
+            calls += opening_calls(source)
+    assert sorted(calls) == sorted((name, False) for name in OPENERS)
