@@ -141,6 +141,27 @@ describe('org request mailbox: request join flow', () => {
     expect(window.sessionStorage.length).toBe(0);
   });
 
+  it.each([
+    { reason: 'holder-not-ready', shown: '申请未完成：对方设备还没准备好', absent: '组织服务暂时离线' },
+    { reason: 'orgfs-closing', shown: '申请未完成：组织服务暂时离线', absent: '对方设备还没准备好' },
+  ])('explains unavailable/$reason after a request', async ({ reason, shown, absent }) => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST_EMPTY;
+      if (method === 'org.request') {
+        throw new DomainError('unavailable', 'unavailable', { reason }, diagnostics('dispatched', 'org.request'));
+      }
+      return {};
+    });
+    const { user } = await renderLive(port);
+    await openRequest();
+
+    fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), { target: { value: SAMPLE_ADDRESS } });
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(absent))).toBeNull();
+  });
+
   it('accepts matching operator decoration but submits the canonical v2 address bytes', async () => {
     let joined = false;
     const port = fakePort((method) => {

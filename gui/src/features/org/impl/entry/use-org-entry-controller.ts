@@ -26,7 +26,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { membershipNotice } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
-import { JOIN_FAILURES, JOIN_NOT_INVITED_FAILURE, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
+import {
+  JOIN_FAILURES,
+  JOIN_HOLDER_NOT_READY_FAILURE,
+  JOIN_NOT_INVITED_FAILURE,
+  ORG_COPY,
+  ORG_REQUEST_FAILURES,
+} from '../domain/copy';
 import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
 import {
@@ -398,7 +404,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     const known = result.kind === 'failed' && result.code
       ? (result.code === 'not-a-member' && result.reason === 'not-invited'
           ? JOIN_NOT_INVITED_FAILURE
-          : JOIN_FAILURES[result.code])
+          : result.code === 'unavailable' && result.reason === 'holder-not-ready'
+            ? JOIN_HOLDER_NOT_READY_FAILURE
+            : JOIN_FAILURES[result.code])
       : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
@@ -536,7 +544,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         if (result.code === 'RATE_LIMITED') {
           setRateLimitUntil(Date.now() + (result.retryAfterMs ?? 0));
         }
-        const known = result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
+        const known = result.code === 'unavailable' && result.reason === 'holder-not-ready'
+          ? JOIN_HOLDER_NOT_READY_FAILURE
+          : result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
         setOutcome({ tone: 'error', text: ORG_COPY.requestFailed(known?.reason ?? result.message), next: known?.next });
         return;
       }

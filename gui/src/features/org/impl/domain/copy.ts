@@ -556,3 +556,9 @@ export const JOIN_NOT_INVITED_FAILURE = {
   reason: '等待组织所有者确认超时。',
   next: '先在这里用同一条邀请再试一次；如果提示邀请已经用过，请向所有者要一条新邀请，并改用新的数据目录：MOBE_HOME=<新目录> mobe login && MOBE_HOME=<新目录> mobe org join -',
 } as const;
+
+export const JOIN_HOLDER_NOT_READY_FAILURE = {
+  reason: '对方设备还没准备好',
+  next: '请稍等一会儿再试',
+  retry: true,
+} as const;
