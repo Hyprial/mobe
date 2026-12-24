@@ -16,7 +16,7 @@ import pytest
 
 from mobe.core.app.terminals import members
 
-from .test_restoring_agents import _WAIT, _destroy, _eventually, _start, _stop, restarted  # noqa: F401
+from .test_restoring_agents import _WAIT, _destroy, _eventually, _restore, _start, _stop, restarted  # noqa: F401
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_a_decision_that_fails_shows_as_failed_and_a_start_repairs_it(
 
     with monkeypatch.context() as patch:
         patch.setattr(app, "_classify_restore_specs", _unreadable)
-        app._restore_harnesses()
+        _restore(app)
         app._settle_harness_restore()
 
     row = next(row for row in app._harnesses.status() if row["name"] == "foo")
