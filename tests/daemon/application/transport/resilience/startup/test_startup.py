@@ -158,8 +158,7 @@ def test_real_init_returns_before_delayed_adapter_is_ready_then_converges_online
             restarted = json.loads(invocation.stdout)
             assert restarted["running"] is True
             assert restarted["pid"] == owned.pid
-            assert restarted["phase"] == "serving"
-            assert restarted["restorePending"] is False
+            assert restarted["restorePending"] is (restarted["phase"] == "restoring")
             assert not ready_release.exists()
             # init returning no longer implies the restore thread has even
             # reached this adapter -- that ordering was the old coupling.

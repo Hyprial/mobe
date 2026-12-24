@@ -128,13 +128,30 @@ def test_ending_a_held_agent_starts_nothing(restarted, end) -> None:
     assert app.desired_state.load().harnesses == ()
 
 
-@pytest.mark.parametrize("end", [_destroy, _stop])
-def test_ending_a_starting_agent_leaves_no_process(restarted, end) -> None:
+def test_deleting_a_starting_agent_is_refused_until_its_start_has_ended(restarted) -> None:
+    """The refused deletion has begun; repeating it later finishes it."""
+
+    app, launches = restarted
+    _begin(app, launches)
+
+    with pytest.raises(DaemonRequestError) as refused:
+        _destroy(app)
+    launches.release.set()
+    _eventually(lambda: not app._harnesses.actor.has_inflight_start("foo"), "the start's end")
+
+    assert refused.value.code == ipc_errors.LIFECYCLE_OPERATION_UNSETTLED
+    assert _destroy(app)["ok"]
+    _eventually(lambda: launches.processes and not launches.live(), "the process's stop")
+    assert launches.starts == 1
+    assert app.desired_state.load().harnesses == ()
+
+
+def test_stopping_a_starting_agent_leaves_no_process(restarted) -> None:
     app, launches = restarted
     _begin(app, launches)
 
     with ThreadPoolExecutor(1) as pool:
-        ended = pool.submit(end, app)
+        ended = pool.submit(_stop, app)
         try:
             time.sleep(0.2)
         finally:
@@ -146,9 +163,8 @@ def test_ending_a_starting_agent_leaves_no_process(restarted, end) -> None:
     assert app.desired_state.load().harnesses == ()
 
 
-@pytest.mark.parametrize("end", [_destroy, _stop])
-def test_ending_an_agent_before_its_program_is_launched_leaves_none(
-    restarted, monkeypatch, end
+def test_stopping_an_agent_before_its_program_is_launched_leaves_none(
+    restarted, monkeypatch
 ) -> None:
     """The restore start is submitted, and its thread has not called the launcher."""
 
@@ -166,7 +182,7 @@ def test_ending_an_agent_before_its_program_is_launched_leaves_none(
     app._restore_harnesses()
     assert checking.wait(_WAIT)
     with ThreadPoolExecutor(1) as pool:
-        ended = pool.submit(end, app)
+        ended = pool.submit(_stop, app)
         try:
             wait([ended], timeout=1.0)
         finally:

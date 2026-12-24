@@ -931,8 +931,7 @@ def test_init_latency_independent_of_fleet_size(
         payload = json.loads(result.stdout)
         assert payload["ok"] is True
         assert payload["started"] is True
-        assert payload["phase"] == "serving"
-        assert payload["restorePending"] is False
+        assert payload["restorePending"] is (payload["phase"] == "restoring")
         assert elapsed < 5.0, (
             f"init took {elapsed:.1f}s against a parked {fleet}-connector "
             "restore; the wait is drifting back toward restore"
