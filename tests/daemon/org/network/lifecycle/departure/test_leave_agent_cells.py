@@ -7,10 +7,15 @@
 #   is what the one broadcast carries.
 # - Extra passes of the leaving device run in a helper thread with a join
 #   limit: a pass that could not get its lock fails the test and does not
-#   hang it.
+#   hang it. The limit guards against a hang and measures nothing.
 # - The case with a closed cell runtime calls the service directly. The actor
 #   steps after the leave need the cell runtime for other reasons, and the
-#   boundary under test is in the settle step.
+#   boundary under test is in the settle step. The cell thread is stopped and
+#   seen to have ended before the runtime is closed, so the case does not
+#   depend on the join limit inside closing.
+# - Being removed by the owner and leaving a deleted organization are driven
+#   through their own IPC entry points, with the injected function recorded
+#   on both devices.
 """A member's leave takes this device's Agent documents away first, and never depends on it."""
 
 from __future__ import annotations
@@ -25,9 +30,11 @@ from mobe.core.domain.cells.kinds.agent import Agent
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     _build_service,
     ipc_org_create,
+    ipc_org_delete,
     ipc_org_invite,
     ipc_org_join,
     ipc_org_leave,
+    ipc_org_remove,
 )
 from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -38,11 +45,12 @@ from tests.daemon.org.cell_actor.replica_support import link_replicas
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, BOB_OWNER
 from tests.daemon.org.network.lifecycle.departure.test_leave_orchestration import _make_pair
 from tests.support.org_keys import create_params, org_key
+from tests.support.tailnet_membership import confirm_ipc_removal
 
 LEAVE = f"directory/leaves/{BOB_OWNER}.json"
 INCOMPLETE = "cells.cell.leave_withdrawal_incomplete"
 FAILED = "org.org.leave.agent-withdrawal-failed"
-PASS_LIMIT_S = 30.0
+PASS_LIMIT_S = 60.0
 
 
 def _agent(owner: str, machine: str, actor: str) -> Agent:
@@ -95,10 +103,23 @@ def _confirm(j) -> dict:
     }
 
 
-def _recorded(j, monkeypatch, before=None) -> list:
+def _closed(rt) -> None:
+    """Stop the cell thread, see it end, then close the runtime."""
+    rt._stop.set()
+    rt._wake.set()
+    thread = rt._thread
+    if thread is not None:
+        thread.join(PASS_LIMIT_S)
+        assert not thread.is_alive()
+    assert rt.close() is True
+
+
+def _recorded(j, monkeypatch, before=None, app=None) -> list:
     """Record each call of the injected function; ``before`` runs ahead of a withdrawal."""
     calls: list = []
-    real = j.bob._agent_cell_departure
+    app = j.bob if app is None else app
+    real = app._agent_cell_departure
+    assert real is not None
 
     def departure(space_id, *, finished=False):
         calls.append(("finished" if finished else "withdraw", space_id))
@@ -106,7 +127,7 @@ def _recorded(j, monkeypatch, before=None) -> list:
             before()
         return real(space_id, finished=finished)
 
-    monkeypatch.setattr(j.bob, "_agent_cell_departure", departure)
+    monkeypatch.setattr(app, "_agent_cell_departure", departure)
     return calls
 
 
@@ -230,7 +251,7 @@ def test_a_leave_that_cannot_withdraw_ends_as_before(joined, monkeypatch, case):
 
         monkeypatch.setattr(j.bob, "_agent_cell_departure", broken)
     else:
-        _recorded(j, monkeypatch, before=lambda: j.rt.close())
+        _recorded(j, monkeypatch, before=lambda: _closed(j.rt))
 
     if case == "closed":
         receipt = _build_service(j.bob).leave(
@@ -313,3 +334,77 @@ def test_a_leave_that_waits_for_its_resume_keeps_the_space_quiet(joined, monkeyp
     _left(j, receipt)
     assert _documents(j.fs, j.sid, j.mine | {j.theirs}) == {j.theirs}
     assert _noise(j.bob) == []
+
+
+def test_not_a_member_and_a_failed_discard_keep_the_space_quiet(joined, monkeypatch):
+    """The request is refused because we are no member, and the copies cannot be discarded."""
+    j = joined
+    calls = _recorded(j, monkeypatch)
+    confirm = _confirm(j)
+    write = j.runtime.facade.write_text
+    refused: list = []
+
+    def no_member(space_id, path, text, *args, **kwargs):
+        if path == LEAVE:
+            refused.append(_marked(j))
+            raise OrgFsError("not-a-member")
+        return write(space_id, path, text, *args, **kwargs)
+
+    def refuse(*args, **kwargs):
+        raise OrgFsError("unavailable")
+
+    monkeypatch.setattr(j.runtime.facade, "write_text", no_member)
+    with monkeypatch.context() as broken:
+        broken.setattr(j.runtime, "discard_member_replicas", refuse)
+        with pytest.raises(DaemonRequestError) as failure:
+            ipc_org_leave(j.bob, confirm)
+
+    assert failure.value.code == "unavailable"
+    assert refused == [True] and calls == [("withdraw", j.sid)]
+    assert j.org not in read_left_orgs(j.bob.mobe_home)
+    for _ in range(3):
+        _pass(j.rt)
+    assert _marked(j)
+    assert _documents(j.fs, j.sid, j.mine | {j.theirs, LEAVE}) == {j.theirs}
+
+    receipt = ipc_org_leave(j.bob, confirm)
+
+    assert refused == [True, True]
+    assert calls == [("withdraw", j.sid)] * 2 + [("finished", j.sid)]
+    _left(j, receipt)
+    assert _documents(j.fs, j.sid, j.mine | {j.theirs, LEAVE}) == {j.theirs}
+    assert _noise(j.bob) == []
+
+
+def test_being_removed_by_the_owner_never_calls_the_withdrawal(joined, monkeypatch):
+    j = joined
+    ours = _recorded(j, monkeypatch)
+    theirs = _recorded(j, monkeypatch, app=j.owner)
+
+    removed = confirm_ipc_removal(
+        ipc_org_remove, j.owner, {"org": j.org, "user": f"user:{BOB_OWNER}"}
+    )
+
+    assert removed["phase"] == "complete"
+    for _ in range(2):
+        _pass(j.owner_rt)
+        _pass(j.rt)
+    assert ours == [] and theirs == []
+    assert not _marked(j) and _noise(j.bob) == []
+
+
+def test_leaving_a_deleted_organization_never_calls_the_withdrawal(joined, monkeypatch):
+    j = joined
+    ours = _recorded(j, monkeypatch)
+    theirs = _recorded(j, monkeypatch, app=j.owner)
+    preview = ipc_org_delete(j.owner, {"org": j.org})
+    deleted = ipc_org_delete(
+        j.owner, {"org": j.org, "confirmed": True, "operationId": preview["operationId"]}
+    )
+    assert deleted["phase"] == "complete"
+
+    departed = ipc_org_leave(j.bob, {"org": j.org, "confirmed": True})
+
+    assert departed["phase"] == "complete" and departed["reason"] == "org-deleted"
+    assert ours == [] and theirs == []
+    assert not _marked(j) and _noise(j.bob) == []

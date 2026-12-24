@@ -45,7 +45,7 @@ HOLDER = {
     "forget_cleanup",
 }
 DIRECT = {
-    "registered_agent_id": ("get_by_agent_id", "reads"),
+    "registered_agent_id": ("registered_agent_id", "reads"),
     "cell_cleanups": ("cell_cleanups", "reads"),
     "cleanup_current": ("cleanup_current", "reads"),
     "now_ms": ("now_ms", "reads"),
@@ -354,15 +354,22 @@ def test_holder_and_agent_directory_pass_the_choice_not_to_wait(tmp_path):
         assert isinstance(domains.agents, views.AgentDirectoryFacade)
         domains.agents.create("worker")
         domains.agents.destroy("worker")
+        living = domains.agents.create("helper")
         (record,) = domains.agents.cell_cleanups()
         holder = _RegistryHolder(domains.agents)
         holder.begin_pass()
         with lock_held(domains._registry):
+            assert holder.live(living.agent_id, wait=False) is None
+            assert holder.live(record.agent_id, wait=False) is None
             started = time.monotonic()
             assert holder.cleanup_current(record, wait=False) is None
             assert holder.cell_cleanups(wait=False) is None
             assert holder.forget_cleanup(record) is False
             assert time.monotonic() - started < PROMPT
+        assert holder.live(living.agent_id, wait=False) is True
+        assert holder.live(record.agent_id, wait=False) is False
+        assert holder.live(living.agent_id) is True
+        assert holder.live(record.agent_id) is False
         assert holder.cleanup_current(record, wait=False) is True
         assert holder.cleanup_current(record) is True
         assert holder.cell_cleanups(wait=False) == (record,)

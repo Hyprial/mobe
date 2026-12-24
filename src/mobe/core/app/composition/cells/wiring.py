@@ -206,7 +206,8 @@ class _RegistryHolder:
     """Snapshot membership once per pass. Requests and snapshot misses use live reads.
 
     A missing registry (including ``app.agents is None``) means unknown membership.
-    Keep the holder check installed so composition fails closed.
+    Keep the holder check installed so composition fails closed. A leave asks
+    ``live(wait=False)``: None while the registry lock is not free.
     """
 
     def __init__(self, agents: Any, home: Path | None = None) -> None:
@@ -255,10 +256,10 @@ class _RegistryHolder:
     def __call__(self, agent_id: str) -> bool | None:
         return None if self._ids is None else agent_id in self._ids
 
-    def live(self, agent_id: str) -> bool:
+    def live(self, agent_id: str, **how) -> bool | None:
         registered = getattr(self._agents, "registered_agent_id", None)
         if callable(registered):
-            return registered(agent_id)
+            return registered(agent_id, **how)
         lookup = getattr(self._agents, "by_agent_id", None)
         if callable(lookup):
             return lookup(agent_id) is not None

@@ -29,26 +29,36 @@ more, because a pass that read its space list before the first mark may have dro
 it. The runtime lock is never held across storage work. Without the pass lock inside
 the limit nothing is withdrawn. A document goes only when it is verified, belongs to
 this authority and names the device of one of two grants: the registry holds the Agent
-now and the local cell names that device, or a current cleanup record names it. The
-grant and the mark are asked again under the runtime lock before each of the two steps.
-Records stay. A storage error or a deferred read keeps that Agent's documents and the
-others continue; anything else ends the step and reaches the caller, which leaves
-anyway. A withdrawal that began and did not finish counts its Agent as kept.
+now and the local cell, which is not retired, names that device, or a current cleanup
+record names it. The grant and the mark are asked again under the runtime lock before
+each of the two steps. Records stay. A storage error or a deferred read keeps that
+Agent's documents and the others continue; anything else ends the step and reaches the
+caller, which leaves anyway. A withdrawal that began and did not finish counts its
+Agent as kept.
 
-Nothing about a cleanup record waits for the registry, neither the list nor the check
-of one record: a registry lock that is not free keeps that Agent, the event says
-``registry-busy`` and the others continue. When the list is not to be had, the records
-of the last pass stand in for it and are asked again one by one. Only the question
-whether an Agent is registered waits for the registry lock, as in every pass.
+In a leave nothing waits for the registry longer than the limit of the leave, and
+never while the runtime lock is held. Every question is asked without waiting: the list
+of records, the check of one record and whether an Agent is registered. A busy registry
+is asked again after a short pause, outside the runtime lock, until the limit: for the
+list, for each record and for the check before the first step of a document, because
+nothing has changed by then. Inside a withdrawal that has begun there is no second try:
+the document stays, its Agent is counted and the others continue. Without the list
+inside the limit nothing is withdrawn. While the membership of the first pass is not
+known the holder answers for no record, so every record with a document or a pending
+withdrawal here is kept and counted with its own reason. The event names one reason,
+the first that applies of ``registry-busy``, ``time-limit``, ``membership-unknown``
+and ``storage``.
 
 The leave reads with the writer bindings of the last pass, so it never remembers a
 rejection a pass would not make. A full write the pass finished is remembered as usual,
 also under the mark: the leave then withdraws it and drops the remembered copy with its
-node.
+node. While any space is marked a pass finishes no record: a document in that space
+was not looked at.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -66,6 +76,16 @@ if TYPE_CHECKING:
     from ..holder.copies import AgentCopies
 
 LEAVE_WITHDRAWAL_LIMIT_MS = 5_000
+REGISTRY_RETRY_MS = 20
+_REASONS = ("registry-busy", "time-limit", "membership-unknown", "storage")
+
+
+def _pause() -> None:
+    time.sleep(REGISTRY_RETRY_MS / 1000)
+
+
+def _why(reasons: set[str]) -> str:
+    return next(reason for reason in _REASONS if reason in reasons)
 
 
 class Retirement:
@@ -134,7 +154,8 @@ class Retirement:
             valid = {cid: record for cid, record in current.items() if record}
             if not valid:
                 return
-            targets = self.copies.write_spaces(CellScope.of_org())
+            scope = CellScope.of_org()
+            targets = self.copies.write_spaces(scope)
             pending = {
                 (cid, sid): (aid, node, version, path)
                 for cid, sid, aid, node, version, path in self.rt._cache.withdrawals()
@@ -189,6 +210,9 @@ class Retirement:
                         unfinished.add(cid)
                         if sid not in self.copies.leaving:
                             warn(*key, error)
+            everywhere = self.copies._targets[scope]
+            if self.copies.leaving or len(targets) != len(everywhere):
+                return
             listed = {space.space_id for space in targets}
             for cid in sorted(self._due - unfinished):
                 try:
@@ -423,6 +447,7 @@ class Departure:
         self.rt = copies.rt
         self.registry = copies.registry
         self._now = monotonic_ms
+        self._pause = _pause
 
     def run(self, sid: str) -> None:
         rt = self.rt
@@ -452,6 +477,17 @@ class Departure:
             kept=kept,
         )
 
+    def _ask(self, question, deadline: int):
+        """The answer of a registry that may be busy, asked again after a pause until the limit.
+
+        The caller holds no runtime lock while it waits here. None: it stayed busy.
+        """
+        while True:
+            answer = question()
+            if answer is not None or self._now() >= deadline:
+                return answer
+            self._pause()
+
     def _space(self, sid: str, deadline: int) -> tuple[int, int, str | None]:
         """Documents withdrawn, Agents kept, and why some were kept, or None."""
         rt = self.rt
@@ -467,15 +503,14 @@ class Departure:
         )
         if space is None:
             return 0, 0, None
-        records, busy = self._records()
         pending = {
             cid: (aid, node, path)
             for cid, at, aid, node, _, path in rt._cache.withdrawals()
             if at == sid
         }
         with rt._lock:
-            local = {
-                cid
+            ours = {
+                cid: cell.retired
                 for cid, cell in rt._cells.items()
                 if cell.kind == "agent" and cell.authority == rt._authority
             }
@@ -485,11 +520,18 @@ class Departure:
             for cid in listing[0].keys() | listing[1].keys()
         }
         named = listed.keys() | pending.keys()
-        kept = len(busy & named)
-        waited = bool(kept)
-        todo = (named & (local | records.keys() | pending.keys())) - busy
+        if not named:
+            return 0, 0, None
+        found = self._records(deadline)
+        if found is None:
+            return 0, len(named & (ours.keys() | pending.keys())), "registry-busy"
+        records, held = found
+        why = {reason for cid, reason in held.items() if cid in named}
+        kept = len(held.keys() & named)
+        living = {cid for cid, retired in ours.items() if not retired}
+        todo = (named & (living | records.keys() | pending.keys())) - held.keys()
         if self._now() >= deadline:
-            return 0, kept + len(todo), "time-limit"
+            return 0, kept + len(todo), _why(why | {"time-limit"})
         bindings = rt._pass_bindings or {rt._authority: rt._identity.writer}
         batch = (
             rt._mirror.agent_documents(space, set(todo), bindings.get, listing=listing)
@@ -500,7 +542,8 @@ class Departure:
         order = sorted(todo)
         for done, cid in enumerate(order):
             if self._now() >= deadline:
-                return len(withdrawn), kept + len(order) - done, "time-limit"
+                left = kept + len(order) - done
+                return len(withdrawn), left, _why(why | {"time-limit"})
             try:
                 result = batch.get(cid)
                 if isinstance(result, DocumentDeferred):
@@ -515,29 +558,29 @@ class Departure:
                     pending.get(cid),
                     records.get(cid),
                     withdrawn,
+                    deadline,
                 )
             except (StorageError, DocumentDeferred) as error:
                 kept += 1
-                waited = waited or getattr(error, "code", None) == "registry-busy"
-        if not kept:
-            return len(withdrawn), 0, None
-        return len(withdrawn), kept, "registry-busy" if waited else "storage"
+                busy = getattr(error, "code", None) == "registry-busy"
+                why.add("registry-busy" if busy else "storage")
+        return len(withdrawn), kept, _why(why) if kept else None
 
-    def _records(self) -> tuple[dict[str, object], set[str]]:
-        """Current records by cell, and the cells whose record a busy registry left open.
+    def _records(self, deadline: int):
+        """Current records by cell and the reason for each cell whose record stays open.
 
-        Nothing here waits for the registry. A list it cannot give now is replaced by
-        the records the last pass read; each one is asked again either way.
+        None: the registry did not give the list inside the limit. A record stays open
+        when the registry stayed busy for it, or while the membership of the first pass
+        is not known and the holder therefore answers for no record.
         """
-        retirement = self.copies.retirement
-        if not retirement.enabled:
-            return {}, set()
+        if not self.copies.retirement.enabled:
+            return {}, {}
         writer = self.rt._identity.writer
-        found = self.registry.cell_cleanups(wait=False)
+        found = self._ask(lambda: self.registry.cell_cleanups(wait=False), deadline)
         if found is None:
-            found = [r for r in (retirement._current or {}).values() if r is not None]
+            return None
         records: dict[str, object] = {}
-        busy: set[str] = set()
+        held: dict[str, str] = {}
         for record in found:
             try:
                 ours = record.reason and canonical_user_uri(record.owner) == writer
@@ -545,48 +588,88 @@ class Departure:
                 ours = False
             if not ours:
                 continue
-            current = self.registry.cleanup_current(record, wait=False)
+            cid = subject_cell_id("agent", record.agent_id)
+            if self.copies._lookup(record.agent_id) is None:
+                held[cid] = "membership-unknown"
+                continue
+            current = self._ask(
+                lambda: self.registry.cleanup_current(record, wait=False), deadline
+            )
             if current is None:
-                busy.add(subject_cell_id("agent", record.agent_id))
+                held[cid] = "registry-busy"
             elif current:
-                records[subject_cell_id("agent", record.agent_id)] = record
-        return records, busy
+                records[cid] = record
+        return records, held
+
+    def _registered(self, aid: str) -> bool | None:
+        """Whether the registry holds the Agent now; None while its lock is not free."""
+        live = getattr(self.registry, "live", None)
+        if not callable(live):
+            return self.copies._lookup(aid) is True
+        try:
+            return live(aid, wait=False)
+        except Exception as error:
+            self.rt._log(
+                "warn", "cell.agent_registry_failed", errorType=type(error).__name__
+            )
+            return False
 
     def _grant(self, sid: str, cid: str, aid: str, record):
-        """The device a document must name and the check before each step, or None."""
+        """The device a document must name and the check before each step, or None.
+
+        The check takes the runtime lock, asks without waiting and answers None while
+        the registry is busy. A retired local cell is no living Agent.
+        """
         rt = self.rt
         if record is not None:
             if record.agent_id != aid:
                 return None
             device = record.machine
 
-            def allowed() -> bool:
-                current = self.registry.cleanup_current(record, wait=False)
-                if current is None:
-                    raise StorageError("registry-busy")
-                return bool(current)
+            def allowed() -> bool | None:
+                return self.registry.cleanup_current(record, wait=False)
 
         else:
             local = rt.lookup(cid)
             if (
                 local is None
+                or local.retired
                 or local.authority != rt._authority
                 or local.binding.value != aid
             ):
                 return None
             device = local.param("agent.device")
 
-            def allowed() -> bool:
-                return self.copies._lookup(aid, live=True) is True
+            def allowed() -> bool | None:
+                return self._registered(aid)
+
+        def check() -> bool | None:
+            with rt._lock:
+                return allowed() if sid in self.copies.leaving else False
+
+        return device, check
+
+    def _first(self, check, deadline: int) -> bool:
+        """Before a withdrawal begins nothing has changed: a busy registry is asked again."""
+        answer = self._ask(check, deadline)
+        if answer is None:
+            raise StorageError("registry-busy")
+        return bool(answer)
+
+    @staticmethod
+    def _once(check) -> Callable[[], bool]:
+        """Inside a withdrawal that has begun a busy registry keeps the document."""
 
         def confirm() -> bool:
-            with rt._lock:
-                return sid in self.copies.leaving and allowed()
+            answer = check()
+            if answer is None:
+                raise StorageError("registry-busy")
+            return bool(answer)
 
-        return device, confirm
+        return confirm
 
     def _cell(
-        self, sid, cid, nodes, documents, blanks, pending, record, withdrawn
+        self, sid, cid, nodes, documents, blanks, pending, record, withdrawn, deadline
     ) -> None:
         """One journal row per cell and space: a row that stays belongs to its node, which
         may go on with it; a document at another node waits for a later attempt.
@@ -601,10 +684,10 @@ class Departure:
                 (b for b in blanks if b.node_id == journal and b.path == path), None
             )
             if grant is not None and blank is not None:
-                if erase(cid, sid, journal, blank.version, True, grant[1]):
+                if erase(cid, sid, journal, blank.version, True, self._once(grant[1])):
                     withdrawn.append(journal)
                     journal = None
-            elif grant is not None and journal not in nodes and grant[1]():
+            elif grant is not None and journal not in nodes and self._once(grant[1])():
                 self.copies.retirement._forget(cid, sid, journal)
                 journal = None
         for found in sorted(documents, key=lambda found: found.node_id != journal):
@@ -618,8 +701,10 @@ class Departure:
                 or not isinstance(device, str)
                 or not device
                 or device != grant[0]
-                or not grant[1]()
             ):
+                continue
+            confirm = self._once(grant[1])
+            if not (self._first(grant[1], deadline) if journal is None else confirm()):
                 continue
             if journal is None:
                 path = cell_path(
@@ -629,7 +714,7 @@ class Departure:
                 rt._cache.begin_withdrawal(cid, sid, aid, journal, found.version, path)
             elif journal != found.node_id:
                 raise StorageError("withdrawal-pending")
-            if erase(cid, sid, journal, found.version, False, grant[1]):
+            if erase(cid, sid, journal, found.version, False, confirm):
                 withdrawn.append(journal)
                 journal = None
         if journal is not None:

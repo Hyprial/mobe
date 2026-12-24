@@ -118,7 +118,8 @@ def test_a_destroyed_agent_keeps_its_record_through_the_crash(
     assert reg.cell_cleanups() == (record,)
 
 
-def test_before_the_first_pass_a_record_does_not_count(world, monkeypatch):
+def test_before_the_first_pass_a_record_is_kept_and_the_event_says_so(world):
+    """No pass saw the record before the restart: the document is the living one."""
     w = world
     assert w.reg.destroy("worker", cleanup_reason="destroyed")
     (record,) = w.reg.cell_cleanups()
@@ -127,13 +128,23 @@ def test_before_the_first_pass_a_record_does_not_count(world, monkeypatch):
     reg = w.registry()
     rt, log = w.start(reg)
     leave_agent_space(rt, w.sid)
+    unknown = {
+        "space": w.sid,
+        "reason": "membership-unknown",
+        "withdrawn": 0,
+        "kept": 1,
+    }
     assert present(w.fs, w.sid, path(w.a)) and not rt._cache.withdrawals()
-    assert reg.cell_cleanups() == (record,) and incomplete(log) == []
+    assert reg.cell_cleanups() == (record,) and incomplete(log) == [unknown]
     leave_agent_space(rt, w.sid, finished=True)
     passes(rt)
     leave_agent_space(rt, w.sid)
-    nothing_left(w, rt, log, [w.a])
-    assert reg.cell_cleanups() == (record,)
+    w.sync()
+    for fs in (w.fs, w.peer, w.member):
+        missing(fs, w.sid, path(w.a))
+    assert w.sid not in rt._cache.copies(w.a.cell_id)
+    assert not rt._cache.withdrawals() and incomplete(log) == [unknown]
+    assert reg.cell_cleanups() == (record,) and "cell.pass_failed" not in log.names()
 
 
 @pytest.mark.parametrize("method", ["drop_copy", "clear_withdrawal"])

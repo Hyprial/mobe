@@ -1,12 +1,14 @@
-"""A leave never waits for the registry when it asks about a cleanup record.
+"""In a leave nothing waits for the registry lock, and never under the runtime lock.
 
-Another thread owns the registry lock, as a registry command of this process does.
-The Agent whose record cannot be asked stays and is counted; the leave ends at once.
-Only a destroyed Agent is in the space here: the question whether a living Agent is
-registered waits for that lock, in a leave as in every pass.
+Another thread owns the real registry lock, as a registry command of this process
+does; no answer of the registry is replaced. The clock and the pause of the leave are
+injected: a pause is one second of the five-second limit, so no bound here is real
+time. In each pause the test notes whether the leaving thread owns the runtime lock,
+and a second thread takes that lock without waiting and asks ``rt.lookup``.
 """
 
-import time
+import json
+import threading
 from contextlib import ExitStack
 
 import pytest
@@ -14,98 +16,230 @@ import pytest
 from mobe.core.domain.cells.runtime import leave_agent_space
 from tests.daemon.cells.runtime.retirement.departure.test_departure import (
     INCOMPLETE,
+    crew,
     incomplete,
-    present,
     warnings,
 )
 from tests.daemon.cells.runtime.retirement.test_retirement import missing, path, read
 from tests.daemon.cells.runtime.retirement.test_retirement import world as world
-from tests.identity.agents.registry.cleanup.test_forget_busy import PROMPT, lock_held
+from tests.identity.agents.registry.cleanup.test_forget_busy import lock_held
+
+SECOND = 1000
+LIMIT = 5
+NOT_FREE = "the runtime lock was not free"
 
 
-def destroyed(w, seen=True):
-    """``worker`` is destroyed; with *seen* a pass has read its record and retired it."""
+class Wait:
+    """The clock and the pause of one runtime's leave; ``hold`` takes the registry lock.
+
+    After *free_after* pauses the registry lock is given back.
+    """
+
+    def __init__(self, rt, reg, cell_id, free_after):
+        self.rt = rt
+        self.reg = reg
+        self.cell_id = cell_id
+        self.free_after = free_after
+        self.now = 0
+        self.owned = []
+        self.answers = []
+        self.held = ExitStack()
+        departure = rt._agents.departure
+        departure._now = lambda: self.now
+        departure._pause = self.pause
+
+    def hold(self):
+        self.held.enter_context(lock_held(self.reg))
+
+    def _lookup(self):
+        if not self.rt._lock.acquire(blocking=False):
+            self.answers.append(NOT_FREE)
+            return
+        try:
+            self.answers.append(self.rt.lookup(self.cell_id))
+        finally:
+            self.rt._lock.release()
+
+    def pause(self):
+        self.owned.append(self.rt._lock._is_owned())
+        other = threading.Thread(target=self._lookup)
+        other.start()
+        other.join()
+        self.now += SECOND
+        if len(self.owned) == self.free_after:
+            self.held.close()
+
+
+@pytest.fixture
+def waits(world):
+    made = []
+
+    def make(rt, reg, free_after=None):
+        made.append(Wait(rt, reg, world.a.cell_id, free_after))
+        return made[-1]
+
+    try:
+        yield make
+    finally:
+        for wait in made:
+            wait.held.close()
+
+
+def living(w):
+    return w.reg, w.rt, w.log, ()
+
+
+def just_destroyed(w):
+    """No pass has seen the record: the document is still the living one."""
     assert w.reg.destroy("worker", cleanup_reason="destroyed")
-    (record,) = w.reg.cell_cleanups()
-    if seen:
-        w.rt.run_once()
-        w.sync()
-        assert read(w.member, w.sid, w.a).retired
-    return record
+    return w.reg, w.rt, w.log, w.reg.cell_cleanups()
 
 
-def kept_for_the_registry(w):
-    assert incomplete(w.log) == [
-        {"space": w.sid, "reason": "registry-busy", "withdrawn": 0, "kept": 1}
+def retired_and_restarted(w, first_pass=True):
+    """The retired cell comes from the cache of a reopened home."""
+    assert w.reg.destroy("worker", cleanup_reason="destroyed")
+    records = w.reg.cell_cleanups()
+    w.rt.run_once()
+    w.sync()
+    assert read(w.member, w.sid, w.a).retired
+    w.rt.close()
+    w.reg.close()
+    reg = w.registry()
+    rt, log = w.start(reg)
+    assert rt.lookup(w.a.cell_id).retired
+    if first_pass:
+        rt.run_once()
+    return reg, rt, log, records
+
+
+AGENTS = {
+    "living": living,
+    "just-destroyed": just_destroyed,
+    "retired-after-a-restart": retired_and_restarted,
+}
+
+
+def all_withdrawn(w, reg, rt, records):
+    w.sync()
+    for fs in (w.fs, w.peer, w.member):
+        missing(fs, w.sid, path(w.a))
+    assert reg.cell_cleanups() == records and not rt._cache.withdrawals()
+
+
+@pytest.mark.parametrize("free_after", [2, None], ids=["released", "never-released"])
+@pytest.mark.parametrize("since", ["the-start", "the-read"])
+@pytest.mark.parametrize("agent", sorted(AGENTS))
+def test_a_busy_registry_is_asked_again_outside_the_runtime_lock(
+    world, waits, monkeypatch, agent, since, free_after
+):
+    w = world
+    reg, rt, log, records = AGENTS[agent](w)
+    wait = waits(rt, reg, free_after)
+    local = rt.lookup(w.a.cell_id)
+    before = w.fs.read_text(w.sid, path(w.a))[0]
+    noise = warnings(log)
+    documents = rt._mirror.agent_documents
+    asked = []
+
+    def busy_after_the_read(space, cell_ids, writer_of, **options):
+        results = documents(space, cell_ids, writer_of, **options)
+        if not asked:
+            wait.hold()
+        asked.append(set(cell_ids))
+        return results
+
+    if since == "the-start":
+        wait.hold()
+    else:
+        monkeypatch.setattr(rt._mirror, "agent_documents", busy_after_the_read)
+    leave_agent_space(rt, w.sid)
+
+    assert not rt._pass_lock.locked() and not rt._lock._is_owned()
+    assert wait.owned == [False] * len(wait.owned)
+    assert wait.answers == [local] * len(wait.owned)
+    assert since == "the-start" or asked == [{w.a.cell_id}]
+    if free_after:
+        assert len(wait.owned) == free_after
+        assert incomplete(log) == [] and warnings(log) == noise
+    else:
+        assert len(wait.owned) == LIMIT and wait.now == LIMIT * SECOND
+        assert incomplete(log) == [
+            {"space": w.sid, "reason": "registry-busy", "withdrawn": 0, "kept": 1}
+        ]
+        assert warnings(log) == noise + [INCOMPLETE]
+        assert w.fs.read_text(w.sid, path(w.a))[0] == before
+        assert not rt._cache.withdrawals()
+        wait.held.close()
+        leave_agent_space(rt, w.sid)
+        assert len(wait.owned) == LIMIT and len(incomplete(log)) == 1
+    all_withdrawn(w, reg, rt, records)
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_before_the_first_pass_a_record_is_kept_and_counted(world, waits, busy):
+    """Until a pass has read the membership, the holder answers for no record."""
+    w = world
+    reg, rt, log, records = retired_and_restarted(w, first_pass=False)
+    wait = waits(rt, reg)
+    before = w.fs.read_text(w.sid, path(w.a))[0]
+    if busy:
+        wait.hold()
+    leave_agent_space(rt, w.sid)
+
+    reason = "registry-busy" if busy else "membership-unknown"
+    assert incomplete(log) == [
+        {"space": w.sid, "reason": reason, "withdrawn": 0, "kept": 1}
     ]
-    assert warnings(w.log) == [INCOMPLETE]
-    assert present(w.fs, w.sid, path(w.a)) and not w.rt._cache.withdrawals()
+    assert wait.owned == [False] * (LIMIT if busy else 0)
+    assert w.fs.read_text(w.sid, path(w.a))[0] == before
+    assert reg.cell_cleanups() == records and not rt._cache.withdrawals()
+    assert not rt._pass_lock.locked() and not rt._lock._is_owned()
+
+    wait.held.close()
+    leave_agent_space(rt, w.sid, finished=True)
+    rt.run_once()
+    leave_agent_space(rt, w.sid)
+    assert len(wait.owned) == (LIMIT if busy else 0) and len(incomplete(log)) == 1
+    all_withdrawn(w, reg, rt, records)
+
+
+def test_inside_a_withdrawal_that_has_begun_a_busy_registry_is_not_asked_again(
+    world, waits, monkeypatch
+):
+    """The first Agent stays between its two steps; the second waits one pause and goes."""
+    w = world
+    first, second = sorted(crew(w, "second-worker"), key=lambda agent: agent.cell_id)
+    wait = waits(w.rt, w.reg, free_after=1)
+    write = w.fs.write_text
+    blanked = []
+
+    def busy_once_a_blank_landed(sid, ref, text, **options):
+        written = write(sid, ref, text, **options)
+        if text == "{}":
+            if not blanked:
+                wait.hold()
+            blanked.append(ref)
+        return written
+
+    with monkeypatch.context() as m:
+        m.setattr(w.fs, "write_text", busy_once_a_blank_landed)
+        leave_agent_space(w.rt, w.sid)
+    w.sync()
+
+    assert len(blanked) == 2 and wait.owned == [False]
+    assert incomplete(w.log) == [
+        {"space": w.sid, "reason": "registry-busy", "withdrawn": 1, "kept": 1}
+    ]
+    assert json.loads(w.member.read_text(w.sid, path(first))[0]) == {}
+    missing(w.member, w.sid, path(second))
+    assert [(cid, sid) for cid, sid, *_ in w.rt._cache.withdrawals()] == [
+        (first.cell_id, w.sid)
+    ]
     assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
 
-
-def withdrawn_afterwards(w, record):
     leave_agent_space(w.rt, w.sid)
     w.sync()
     for fs in (w.fs, w.peer, w.member):
-        missing(fs, w.sid, path(w.a))
-    assert w.reg.cell_cleanups() == (record,) and not w.rt._cache.withdrawals()
-    assert len(incomplete(w.log)) == 1
-
-
-def test_a_busy_registry_keeps_the_agent_whose_record_is_listed(world):
-    w = world
-    record = destroyed(w)
-    with lock_held(w.reg):
-        started = time.monotonic()
-        leave_agent_space(w.rt, w.sid)
-        assert time.monotonic() - started < PROMPT
-    kept_for_the_registry(w)
-    withdrawn_afterwards(w, record)
-
-
-def test_a_registry_that_turns_busy_before_the_check_keeps_the_agent(
-    world, monkeypatch
-):
-    w = world
-    record = destroyed(w)
-    documents = w.rt._mirror.agent_documents
-    asked = []
-
-    with ExitStack() as held:
-
-        def busy_from_now_on(space, cell_ids, writer_of, **options):
-            results = documents(space, cell_ids, writer_of, **options)
-            if not asked:
-                held.enter_context(lock_held(w.reg))
-            asked.append(set(cell_ids))
-            return results
-
-        with monkeypatch.context() as m:
-            m.setattr(w.rt._mirror, "agent_documents", busy_from_now_on)
-            started = time.monotonic()
-            leave_agent_space(w.rt, w.sid)
-            assert time.monotonic() - started < PROMPT
-    assert asked == [{w.a.cell_id}]
-    kept_for_the_registry(w)
-    withdrawn_afterwards(w, record)
-
-
-@pytest.mark.parametrize("seen", [True, False])
-def test_without_the_list_the_records_of_the_last_pass_stand_in(
-    world, monkeypatch, seen
-):
-    w = world
-    record = destroyed(w, seen)
-    with monkeypatch.context() as m:
-        m.setattr(w.rt._agents.registry, "cell_cleanups", lambda **how: None)
-        leave_agent_space(w.rt, w.sid)
-    w.sync()
-    assert present(w.member, w.sid, path(w.a)) is (not seen)
-    assert incomplete(w.log) == [] and warnings(w.log) == []
-    assert w.reg.cell_cleanups() == (record,)
-    if not seen:
-        leave_agent_space(w.rt, w.sid)
-        w.sync()
-    for fs in (w.fs, w.peer, w.member):
-        missing(fs, w.sid, path(w.a))
-    assert w.reg.cell_cleanups() == (record,) and incomplete(w.log) == []
+        missing(fs, w.sid, path(first))
+    assert not w.rt._cache.withdrawals() and len(incomplete(w.log)) == 1
+    assert wait.owned == [False]

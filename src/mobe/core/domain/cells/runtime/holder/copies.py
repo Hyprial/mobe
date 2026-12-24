@@ -513,6 +513,7 @@ class AgentCopies:
             space=sid,
             observedRevision=incoming.revision,
         )
+        marked = False
         try:
             self._write(space, winner, (found.node_id, found.version))
             targets = self.write_spaces(winner.scope)
@@ -521,10 +522,13 @@ class AgentCopies:
         except StorageError as error:
             if error.code != "publication-deferred":
                 rt._write_failed(space, winner, error.code)
+            else:
+                marked = sid in self.leaving
         except Exception as error:
             rt._write_failed(space, winner, type(error).__name__)
         finally:
-            self.wait.attempted(key)
+            if not marked:
+                self.wait.attempted(key)
         return True
 
     def _write(

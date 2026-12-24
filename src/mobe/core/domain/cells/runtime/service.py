@@ -675,6 +675,8 @@ class CellRuntime:
             for kind in sorted(EAGER_KINDS):
                 try:
                     agents = self._agents if kind == "agent" else None
+                    if agents is not None and space.space_id in agents.leaving:
+                        continue
                     failed: dict[str, str] = {}
                     blanks = []
                     copies = self._mirror.scan(

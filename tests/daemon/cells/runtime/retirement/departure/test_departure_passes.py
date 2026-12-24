@@ -2,6 +2,10 @@
 
 The pass and the leave run on two threads here, as in the daemon. A pass is stopped at
 a chosen call, the leave is started and has marked the space before the pass goes on.
+
+No bound here is an upper limit on real time. A leave that waits for a pass gets a
+limit far above anything a test takes, so only the order of events decides. The waits
+with ``WAIT_S`` guard against a hang; they measure nothing.
 """
 
 import sqlite3
@@ -30,16 +34,18 @@ from tests.daemon.cells.runtime.retirement.test_retirement import missing, path,
 from tests.daemon.cells.runtime.retirement.test_retirement import world as world
 from tests.daemon.orgfs.coordinator.support import OWNER
 
-WAIT_S = 10.0
+WAIT_S = 60.0
+PATIENT_MS = 600_000
 
 
 class Leave:
     """The leaving thread. ``start`` returns once the space is marked."""
 
-    def __init__(self, w):
+    def __init__(self, w, monkeypatch):
         self.w = w
         self.errors = []
         self.thread = None
+        monkeypatch.setattr(retirement_module, "LEAVE_WITHDRAWAL_LIMIT_MS", PATIENT_MS)
 
     def _run(self):
         try:
@@ -68,7 +74,7 @@ def test_a_pass_past_its_checks_stops_at_the_last_one(world, monkeypatch):
     copies = w.rt._agents
     w.rt.update(cid, name="renamed")
     flush, stat, write = copies.flush, w.rt._mirror.stat, w.fs.write_text
-    leave = Leave(w)
+    leave = Leave(w, monkeypatch)
     inside, chosen, texts = [], [], []
 
     def in_flush(space, cell, writer_of):
@@ -114,7 +120,7 @@ def test_a_write_already_sent_is_finished_and_then_withdrawn(world, monkeypatch)
     cid = w.a.cell_id
     w.rt.update(cid, name="renamed")
     write = w.fs.write_text
-    leave = Leave(w)
+    leave = Leave(w, monkeypatch)
     texts = []
 
     def leave_before_it_lands(sid, ref, text, **options):
@@ -146,7 +152,7 @@ def test_a_retirement_in_flight_stops_without_a_warning(world, monkeypatch):
     assert w.reg.destroy("worker", cleanup_reason="destroyed")
     (record,) = w.reg.cell_cleanups()
     documents = w.rt._mirror.agent_documents
-    leave = Leave(w)
+    leave = Leave(w, monkeypatch)
 
     def leave_after_the_read(space, cell_ids, writer_of, **options):
         results = documents(space, cell_ids, writer_of, **options)
@@ -216,11 +222,12 @@ def test_a_hook_that_waits_for_the_leave_costs_the_limit_and_no_more(
     started = time.monotonic()
     leave_agent_space(w.rt, w.sid)
     waited = time.monotonic() - started
+    still_in_its_hook = running.is_alive() and w.rt._pass_lock.locked()
     left.set()
     running.join(WAIT_S)
 
     assert not running.is_alive()
-    assert limit_ms / 1000 * 0.9 <= waited < 5.0
+    assert still_in_its_hook and waited >= limit_ms / 1000 * 0.9
     assert incomplete(w.log) == [
         {"space": w.sid, "reason": "busy", "withdrawn": 0, "kept": 0}
     ]
@@ -328,7 +335,7 @@ def test_a_pass_that_dropped_the_mark_does_not_stop_the_leave(world, monkeypatch
     mine = crew(w, "second-worker")
     copies = w.rt._agents
     begin, spaces = copies.begin, w.fs.spaces
-    leave = Leave(w)
+    leave = Leave(w, monkeypatch)
     dropped = []
 
     def begin_with_a_list_that_lacks_the_space():
