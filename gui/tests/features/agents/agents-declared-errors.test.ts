@@ -159,6 +159,15 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
     )).text).toContain('结果未知');
   });
 
+  it('a keyed Agent is told to remove the service secret or use a Magpie model', () => {
+    const { text } = startFailureMessage(new AgentRequestError(
+      'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'secret=not-for-ui', 'dispatched',
+    ));
+    expect(text).toContain('撤掉');
+    expect(text).toContain('Magpie');
+    expect(text).not.toMatch(/登录|not-for-ui/);
+  });
+
   it('missing runtime points to installation and daemon PATH without exposing raw errors', () => {
     const { text } = startFailureMessage(new AgentRequestError(
       'HARNESS_BINARY_MISSING', 'private-path-and-key-sentinel', 'dispatched', null, true,

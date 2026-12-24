@@ -255,7 +255,7 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
-  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '这次启动需要本机登录或网关账号，启动未完成。请改用网关里已登录的模型，或先在运行它的电脑上登录。',
+  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '这个 Agent 带有 Key 或服务秘钥，不能在终端里使用，启动未完成。有服务秘钥时，请先撤掉它；只有模型 Key 时，改用 Magpie 模型即可。',
   TERMINAL_STILL_FINISHING: '上一个终端仍在退出，启动未完成。请稍后再试。',
   TERMINAL_HOST_UNAVAILABLE: '终端宿主未能承接本次启动，启动未完成。请稍后再试或重启 daemon。',
   TERMINAL_SOCKET_PATH_TOO_LONG: '终端连接路径过长，启动未完成。请缩短 mobe home 的路径。',
