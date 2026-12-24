@@ -33,7 +33,8 @@
 #   reader's.  It does not prove that the reader has seen the text.
 # - The start of a notice is kept in memory only (``_begun``), so one that was
 #   started and not finished comes again after a restart: if the start were
-#   saved, a restart before the Agent had the notice would lose it.  When the
+#   saved, a restart before the Agent had the notice would lose it.  An Agent that
+#   stopped may not have had it either, so only ``handled`` settles it.  When the
 #   operation cannot be recorded the start is taken back.  A repeat of a known
 #   operation after a restart starts it again.  A message is different: its start
 #   is saved, as work must not be done twice.
@@ -393,8 +394,9 @@ class Conversations:
         notice is forgotten at a restart.  With
         ``state="interrupted"`` it did not finish that message: ``reason`` is
         agent-stopped, agent-failed or mobe-restarted, and the message is not
-        given to it again.  A started notice is then simply settled: nobody is
-        told of it.  Both change nothing when the message is settled.
+        given to it again.  A started notice is not settled by that: it stays
+        started and so comes again after a restart, and nobody is told of it.
+        Both change nothing when the message is settled.
         The answer names the message that arrived last.
         """
 
@@ -524,14 +526,12 @@ class Conversations:
             self._tell(item.file)
 
     def _step(self, reader: str, name: str, item: Arrived, state: str, reason: str | None) -> None:
-        """Save in the file that an Agent started a message, or was interrupted in a message or notice."""
+        """Save in the file that an Agent started or was interrupted in a message; nothing for a notice."""
 
         if item.notice:
             with self._lock:
                 started = _begun_key(reader, item) in self._begun
-            if started:
-                self._settle(reader, name, [item], item.seq)
-            elif item in self._waiting(reader, name):
+            if not started and item in self._waiting(reader, name):
                 raise InvalidContent("only a notice that was started can be interrupted")
             return
         mine = progress.by_reader(self._progress(name)).get(stored.reader_key(reader), [])

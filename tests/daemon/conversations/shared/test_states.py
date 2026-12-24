@@ -399,8 +399,7 @@ def test_a_started_notice_comes_again_after_a_restart_until_it_is_done(devices) 
         assert mac.talk.updates(HELPER) == ()
 
 
-@pytest.mark.parametrize("end", [("handled", None), ("interrupted", "agent-stopped")])
-def test_a_started_notice_is_listed_as_started_until_it_is_settled(devices, end) -> None:
+def test_a_started_notice_is_listed_as_started_until_it_is_handled(devices) -> None:
     mac, pc = devices
     name = interrupted(mac, pc)
     mac.pull(pc, name)
@@ -413,11 +412,24 @@ def test_a_started_notice_is_listed_as_started_until_it_is_settled(devices, end)
     assert told == [name]
     assert [each.started for each in mac.talk.updates(HELPER)] == [True]
     assert mac.talk.updates(HELPER, started=False) == ()
-    step(mac, HELPER, *end)
+    step(mac, HELPER, "handled")
     assert mac.talk.updates(HELPER) == ()
     mac.lose_index()
     assert mac.talk.updates(HELPER) == ()
-    assert [entry["interrupted"] for entry in progress(mac, name) if entry["by"] == HELPER] == [{}]
+
+
+def test_a_notice_whose_agent_stopped_comes_again_after_a_restart(devices) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    mac.pull(pc, name)
+    first = mac.talk.updates(HELPER)[0]
+    step(mac, HELPER, "working")
+    step(mac, HELPER, "interrupted", "agent-stopped")
+    assert mac.talk.updates(HELPER, started=False) == ()
+    mac.restart()
+    again = mac.talk.updates(HELPER, started=False)
+    assert [(each.id, each.message.id) for each in again] == [(first.id, first.message.id)]
+    assert not [entry for entry in progress(mac, name) if entry["by"] == HELPER]
 
 
 def test_each_interrupted_agent_has_a_notice_of_its_own(devices) -> None:
@@ -887,7 +899,8 @@ class AnyOrder:
             each = self.random.choice(found)
             view.device.talk.done(
                 view.reader, each.position, operation=self.name(), state="interrupted", reason="agent-stopped")
-            view.stopped.add(view.key(each))
+            if not each.interrupted:
+                view.stopped.add(each.id)
 
     def finish(self) -> None:
         view = self.random.choice(self.views)
