@@ -1,7 +1,6 @@
 """Durable inbox SQLite state machine."""
 from mobe.core.domain.messaging.inbox.service.core import InboxServiceCoreMixin
 from mobe.core.domain.messaging.inbox.service.delivery import InboxServiceDeliveryMixin
-from mobe.core.domain.messaging.inbox.service.hand_on import InboxServiceHandOnMixin
 from mobe.core.domain.messaging.inbox.service.projection import InboxServiceProjectionMixin
 from mobe.core.domain.messaging.inbox.service.state import ConsumptionState
 from mobe.core.domain.messaging.inbox.service.policy import RetryPolicy
@@ -11,7 +10,6 @@ from mobe.core.domain.messaging.inbox.service.delivery.notices import _ExpiredSe
 class InboxService(
     InboxServiceCoreMixin,
     InboxServiceDeliveryMixin,
-    InboxServiceHandOnMixin,
     InboxServiceProjectionMixin,
 ):
     """Durable inbox SQLite state machine."""
