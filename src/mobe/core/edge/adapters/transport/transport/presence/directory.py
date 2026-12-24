@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from mobe.core.runtime.ports import ActorHostRegistryPort
+    from mobe.core.runtime.ports import ActorHostRegistryPort, PresenceDirectory
     from mobe.kernel import ActorHost
 
 
@@ -376,3 +376,7 @@ class LivelinessDirectory:
         if not self._authority.close():
             raise TimeoutError("presence authority did not drain")
         self._observation_sink = None
+
+
+def build_presence_directory(session, **options) -> PresenceDirectory:
+    return LivelinessDirectory(session, **options)
