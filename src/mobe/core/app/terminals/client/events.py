@@ -118,8 +118,9 @@ class HcEventSubscription:
     def close(self) -> None:
         """Close the stream, also while another thread is reading it.
 
-        A Windows pipe with a read in flight raises ``BlockingIOError`` after it
-        cancels that read; the reading thread then finishes the requested close.
+        A Windows pipe in use by another thread records the request, cancels its
+        I/O and raises ``BlockingIOError``; that thread closes the handle when it
+        lets go, at the latest when its read reaches its finite deadline.
         """
 
         with self._close_lock:

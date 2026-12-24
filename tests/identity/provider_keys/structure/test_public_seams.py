@@ -377,3 +377,28 @@ def test_a_shared_link_to_another_file_is_still_refused(tmp_path):
             SharedCredentialBinding("test-agent", "codex", native, designated, None)
         )
     assert raised.value.code == "SHARED_CREDENTIAL_DIVERGED"
+
+
+@pytest.mark.parametrize("route", ["link-chain", "directory-link"])
+def test_an_indirect_shared_link_to_another_file_is_still_refused(tmp_path, route):
+    designated = tmp_path / "synthetic-auth"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    other = elsewhere / "synthetic-auth"
+    for path in (designated, other):
+        path.write_text("SYNTHETIC-NOT-A-PROVIDER-CREDENTIAL")
+        path.chmod(0o600)
+    native = tmp_path / "auth.json"
+    if route == "link-chain":
+        middle = tmp_path / "middle"
+        middle.symlink_to(other)
+        native.symlink_to(middle)
+    else:
+        directory = tmp_path / "directory"
+        directory.symlink_to(elsewhere, target_is_directory=True)
+        native.symlink_to(directory / "synthetic-auth")
+    with pytest.raises(AgentRuntimeError) as raised:
+        validate_shared_credential_binding(
+            SharedCredentialBinding("test-agent", "codex", native, designated, None)
+        )
+    assert raised.value.code == "SHARED_CREDENTIAL_DIVERGED"

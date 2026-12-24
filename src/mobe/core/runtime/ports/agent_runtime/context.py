@@ -26,6 +26,7 @@ from mobe.kernel import (
     ipc_errors,
     is_agent_id_segment,
     parse_agent_uri,
+    posix_metadata_enforced,
     private_metadata_violation,
 )
 
@@ -475,7 +476,7 @@ def preflight_codex_credential(
 
 
 def _resolved_link(link: Path) -> Path:
-    """Where ``link`` leads, asked of the link itself.
+    """Where ``link`` leads, asked of the link itself; used on Windows only.
 
     ``os.readlink`` answers with the ``\\\\?\\`` form on Windows, which resolving
     keeps, so it never equals the resolved designated path.  Resolving the link
@@ -528,7 +529,10 @@ def validate_shared_credential_binding(binding: SharedCredentialBinding) -> None
         else native.parent / raw_destination
     ).resolve(strict=False)
     designated = target.resolve(strict=False)
-    if designated not in (destination, _resolved_link(native)):
+    matches = destination == designated
+    if not matches and not posix_metadata_enforced():
+        matches = _resolved_link(native) == designated
+    if not matches:
         raise AgentRuntimeError(
             f"{identity} points to {destination}, not designated target {target}",
             code=SHARED_CREDENTIAL_DIVERGED,
