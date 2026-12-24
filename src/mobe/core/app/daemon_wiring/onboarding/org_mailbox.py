@@ -31,7 +31,7 @@ from mobe.core.app.identity.org_join import current_principal, serving_principal
 from mobe.core.domain.cells.kinds.org.interface import (
     CallBudget, MailboxCapacityReached, MailboxCreationThrottled,
     MailboxRequester, NotLoggedIn, PrincipalMismatch, RequestMailboxPorts,
-    call_budget_seconds, step_caps,
+    call_budget_seconds, org_accept_requests, step_caps,
 )
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
     authority_service_for_app,
@@ -150,6 +150,9 @@ class OrgRequestAdmission:
         payload = ipc_org_mailbox_locator(self.app, org)
         return None if payload is None else payload["address"]
 
+    def accepts_requests(self, org):
+        return org_accept_requests(self.app._require_orgfs_runtime().facade, org)
+
     def open_mailbox(self, org, *, bound_principal=None, registry_claim=None, replacing=None):
         if self.app.network_isolated:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
@@ -198,6 +201,7 @@ class OrgRequestAdmission:
             if lifecycle is not None and result is not None:
                 lifecycle.policy_committed(
                     org, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
+                    address_may_wait=not accept,
                 )
             return result
 

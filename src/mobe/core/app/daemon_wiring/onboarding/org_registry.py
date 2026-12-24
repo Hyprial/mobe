@@ -13,6 +13,10 @@
 #   due-time queue of pending retries on that same thread. A terminal join error
 #   is scoped to its organization; identity and shutdown fences stop the pass.
 #   Calls without the callback keep the original synchronous error behavior.
+# - With acceptRequests off (2026-12-24), an unavailable mailbox address or a
+#   refused registry write does not fail discovery or turning the switch off.
+#   The registry keeps its address and the organization is marked unpublished,
+#   so mailbox upkeep publishes it again. Identity failures always raise.
 """App-layer composition seam for E1 organization UUID claim."""
 
 from __future__ import annotations
@@ -94,6 +98,9 @@ class _RegistryUnavailableForRequest(DaemonRequestError):
     def __init__(self, code: str, message: str, unavailable: OrgRegistryUnavailable) -> None:
         super().__init__(code, message)
         self.registry_diagnostics = unavailable.diagnostics()
+
+
+_IDENTITY_CODES = frozenset({ipc_errors.IDENTITY_CONFLICT, "PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"})
 
 
 def _registry_failure(error: OrgRegistryError) -> DaemonRequestError:
@@ -481,15 +488,41 @@ class OrgRegistryLifecycle:
         if fresh:
             self.admission.set_policy(org, True, bound_principal=principal, registry_claim=registry)
         else:
-            locator = self.admission.locator(org)
-            if locator is not None and locator != record.join_address:
-                self.require_current(principal)
-                registry.set_join_address(record.org_id, locator)
+            self._write_address(
+                registry, record, org, may_wait=lambda: not self.admission.accepts_requests(org),
+                require_current=lambda: self.require_current(principal),
+            )
         self.require_current(principal)
         registry.upsert_self(record.org_id)
 
+    def _write_address(
+        self, registry: Any, record: OrgRegistryRecord, org: str,
+        *, may_wait: Callable[[], bool], require_current: Callable[[], None],
+    ) -> None:
+        try:
+            locator = self.admission.locator(org)
+        except DaemonRequestError as error:
+            self._address_later(org, error, may_wait)
+            return
+        require_current()
+        if locator is None or locator == record.join_address:
+            return
+        try:
+            registry.set_join_address(record.org_id, locator)
+        except OrgRegistryError as error:
+            self._address_later(org, error, may_wait)
+
+    def _address_later(
+        self, org: str, error: DaemonRequestError | OrgRegistryError, may_wait: Callable[[], bool],
+    ) -> None:
+        if error.code in _IDENTITY_CODES or not may_wait():
+            raise error
+        self.app._log("info", "org", "org.registry.address_later", code=error.code)
+        getattr(self.app, "_public_addresses", {}).pop(org, None)
+
     def policy_committed(
         self, org: str, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
+        address_may_wait: bool = False,
     ) -> None:
         if space_id is None or not self.enabled:
             return
@@ -509,11 +542,10 @@ class OrgRegistryLifecycle:
             if record.creator is not None:
                 if registry_directory_id(self.app, org) != space_id:
                     raise OrgRegistryUnavailable("response-mismatch")
-                locator = self.admission.locator(org)
-                if bound_principal is not None:
-                    self.require_current(bound_principal)
-                if locator is not None and locator != record.join_address:
-                    registry.set_join_address(space_id, locator)
+                self._write_address(
+                    registry, record, org, may_wait=lambda: address_may_wait,
+                    require_current=lambda: None if bound_principal is None else self.require_current(bound_principal),
+                )
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
 
