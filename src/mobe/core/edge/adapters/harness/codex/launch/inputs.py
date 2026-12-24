@@ -12,6 +12,10 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   the sandbox, trust could run more than the member may (t1rd, 2026-12-24).
   Codex looks from the Git root down to the folder, and for a worktree also in
   the main checkout.  A ``.git`` folder without ``HEAD`` is no Git root to it.
+- When mobe cannot tell whether such a ``.codex`` exists, it counts as found.
+- ``trust_question_expected`` only forecasts Codex's question, so a config file
+  that cannot be read gives None, "unknown", and never stops a launch.  Paths are
+  compared as this system spells them (Windows: either slash, any case).
 - Under ``never`` Codex refuses MCP calls that need approval.  codex-cli 0.162.1
   was measured to refuse them even with this key set to ``approve``; the current
   upstream source accepts them.  Measure the installed version before use.
@@ -26,7 +30,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.core.runtime.ports.interface import codex_provider_configuration
+from mobe.core.runtime.ports.interface import codex_provider_configuration, main_checkout
 from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
 MOBE_MCP_SERVER_NAME = "mobe"
@@ -106,22 +110,38 @@ def workspace_trust(cwd: Path) -> dict[str, object]:
     return {"projects": {str(workspace): {"trust_level": "trusted"}}}
 
 
-def _project_settings(cwd: Path) -> Path | None:
-    """The first ``.codex`` that trusting *cwd* could activate."""
+def _git_root(workspace: Path) -> Path:
+    """The folder Codex takes for the Git root of *workspace*, itself outside Git."""
 
-    workspace = Path(cwd).resolve(strict=True)
     chain = (workspace, *workspace.parents)
-    root = next(
+    return next(
         (folder for folder in chain if (folder / ".git").is_file() or (folder / ".git" / "HEAD").exists()), workspace
     )
-    folders = [folder for folder in chain if folder.is_relative_to(root)]
-    pointer = root / ".git"
-    if pointer.is_file():
-        target = pointer.read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip()
-        git_dir = (root / target).resolve()
-        if git_dir.parent.name == "worktrees":
-            folders.append(git_dir.parents[2])
-    return next((folder / ".codex" for folder in folders if os.path.lexists(folder / ".codex")), None)
+
+
+def _present(path: Path) -> bool:
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _project_settings(cwd: Path) -> Path | None:
+    """The first ``.codex`` that trusting *cwd* could activate; ValueError when that cannot be told."""
+
+    workspace = Path(cwd).resolve(strict=True)
+    try:
+        root = _git_root(workspace)
+        folders = [folder for folder in (workspace, *workspace.parents) if folder.is_relative_to(root)]
+        main = main_checkout(root)
+        return next((folder / ".codex" for folder in (*folders, *([main] if main else ()))
+                     if _present(folder / ".codex")), None)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"Codex cannot run without asking here, because mobe cannot tell whether this project has its own "
+            f"Codex settings: {error}. Let this member ask, or choose another folder."
+        ) from error
 
 
 def trust_ahead(cwd: Path, *, permissions: str | None, mobe_workspace: bool) -> bool:
@@ -140,14 +160,30 @@ def trust_ahead(cwd: Path, *, permissions: str | None, mobe_workspace: bool) -> 
     return mobe_workspace and not os.path.lexists(Path(cwd).resolve(strict=True) / ".codex")
 
 
-def trust_question_expected(cwd: Path, native_root: Path) -> bool:
-    """Whether Codex's own config holds no answer for *cwd* or its Git root."""
+def _path_key(path: object) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
 
-    path = native_root / "config.toml"
-    projects = tomllib.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.exists() else {}
-    workspace = Path(cwd).resolve(strict=True)
-    root = next((folder for folder in (workspace, *workspace.parents) if (folder / ".git").exists()), workspace)
-    return not any("trust_level" in projects.get(str(folder), {}) for folder in (workspace, root))
+
+def trust_question_expected(cwd: Path, native_root: Path) -> bool | None:
+    """Whether Codex's own config holds no answer for *cwd* or its Git root; None when unknown."""
+
+    path, workspace = native_root / "config.toml", Path(cwd).resolve(strict=True)
+    try:
+        if path.is_symlink():
+            return None
+        projects = tomllib.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.exists() else {}
+        wanted = {_path_key(folder) for folder in (workspace, _git_root(workspace))}
+        if not isinstance(projects, dict):
+            return None
+        entries = [entry for folder, entry in projects.items() if _path_key(folder) in wanted]
+        if not all(isinstance(entry, dict) for entry in entries):
+            return None
+        levels = [entry["trust_level"] for entry in entries if "trust_level" in entry]
+    except (OSError, RecursionError, ValueError):
+        return None
+    if not all(level in ("trusted", "untrusted") for level in levels):
+        return None
+    return not levels
 
 
 def _interactive_server(

@@ -10,7 +10,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError
 from mobe.core.edge.adapters.harness.codex.launch import _validate_codex_native_load, build_codex_launch_inputs
-from mobe.core.edge.adapters.harness.codex.launch.inputs import trust_ahead
+from mobe.core.edge.adapters.harness.codex.launch.inputs import trust_ahead, trust_question_expected
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.harnesses.codex.launch.test_launch_inputs import _responses_for
 from tests.daemon.harnesses.codex.launch.test_member_terminals import prepare
@@ -139,6 +139,48 @@ def test_the_refusal_covers_every_folder_codex_loads_settings_from(tmp_path, pla
     (tmp_path / place / ".codex").mkdir()
     with pytest.raises(ValueError, match="has its own Codex settings"):
         trust_ahead(inner, permissions="no-ask-any", mobe_workspace=False)
+
+
+@pytest.mark.parametrize("content", [b"", b"gitdir:", b"nothing here", b"\xff"])
+def test_a_git_file_that_cannot_be_read_refuses_no_ask_only(root, content):
+    (root / ".git" / "HEAD").unlink()
+    (root / ".git").rmdir()
+    (root / ".git").write_bytes(content)
+    with pytest.raises(ValueError, match="cannot tell whether.*Let this member ask"):
+        member(root, permissions="no-ask-any")
+    assert member(root, permissions="ask").trust_question_expected is True
+    assert member(root).trust_question_expected is None
+
+
+@pytest.mark.parametrize("target", ["/worktrees/x", "../.git/modules/x"])
+def test_a_git_file_that_names_no_worktree_has_no_main_checkout(tmp_path, target):
+    (tmp_path / ".git").write_text(f"gitdir: {target}\n")
+    assert trust_ahead(tmp_path, permissions="no-ask-any", mobe_workspace=False) is True
+
+
+@pytest.mark.parametrize("content", [
+    "not toml [", b"\xff", "projects = []", "projects = 1", '[projects]\n"{root}" = 1',
+    '[projects."{root}"]\ntrust_level = ""', '[projects."{root}"]\ntrust_level = 1', "folder", "link",
+])
+def test_a_codex_config_that_cannot_be_read_is_unknown_and_never_stops_the_launch(root, content):
+    native = root / "native"
+    native.mkdir(mode=0o700)
+    path = native / "config.toml"
+    if content == "folder":
+        path.mkdir()
+    elif content == "link":
+        path.symlink_to(root / "elsewhere")
+    else:
+        text = content if isinstance(content, bytes) else content.replace("{root}", root.resolve().as_posix()).encode()
+        path.write_bytes(text)
+    assert trust_question_expected(root, native) is None
+
+
+def test_a_damaged_entry_of_another_folder_does_not_hide_the_answer(root):
+    native = root / "native"
+    native.mkdir(mode=0o700)
+    (native / "config.toml").write_text('[projects]\n"/other" = 1\n')
+    assert trust_question_expected(root, native) is True
 
 
 def test_settings_above_the_git_root_do_not_count(tmp_path):

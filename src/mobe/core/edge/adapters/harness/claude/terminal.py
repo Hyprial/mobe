@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from mobe.core.runtime.ports.interface import main_checkout
 from mobe.kernel import (
     HarnessLaunchSpec,
     child_state_environment,
@@ -153,13 +154,12 @@ def _json_object(path: Path) -> dict:
 def _trust_root(workspace: Path) -> Path:
     """The folder Claude looks trust up by: the main checkout's root, or *workspace* outside Git."""
 
-    root = next((folder for folder in (workspace, *workspace.parents) if (folder / ".git").exists()), workspace)
-    marker = root / ".git"
-    if marker.is_file():
-        target = (root / marker.read_text(encoding="utf-8").partition("gitdir:")[2].strip()).resolve()
-        if target.parent.name == "worktrees":
-            return target.parents[2]
-    return root
+    root = workspace
+    try:
+        root = next((folder for folder in (workspace, *workspace.parents) if (folder / ".git").exists()), workspace)
+        return main_checkout(root) or root
+    except _FILE_ERRORS:
+        return root
 
 
 def _trust_notes(path: Path) -> dict:

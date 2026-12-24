@@ -192,6 +192,17 @@ def test_a_question_is_expected_where_claude_looks_trust_up_elsewhere(tmp_path, 
     assert prepare(tmp_path, permissions="ask", **member).trust_question_expected is False
 
 
+@pytest.mark.parametrize("content", [
+    b"", b"gitdir:", b"nothing here", b"\xff", b"gitdir: /worktrees/x", b"gitdir: ../.git/modules/x",
+])
+def test_a_git_file_without_a_main_checkout_leaves_the_folder_itself(tmp_path, member, content):
+    inside = member["cwd"] / "worktrees" / "w"
+    inside.mkdir(parents=True)
+    (inside / ".git").write_bytes(content)
+    launch = prepare(tmp_path, permissions="no-ask-any", **(member | {"cwd": inside}))
+    assert launch.trust_question_expected is False
+
+
 def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(tmp_path, member):
     with pytest.raises(ValueError, match="not made by mobe"):
         prepare(tmp_path, permissions="ask", mobe_workspace=True, **member)
