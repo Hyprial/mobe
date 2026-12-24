@@ -15,7 +15,7 @@ import re
 from pathlib import PurePosixPath
 
 from mobe.core.engine.transfer.archive import session_files
-from mobe.core.runtime.ports.interface import binding_directory
+from mobe.core.runtime.ports.interface import AgentRuntimeContext, binding_directory
 from mobe.kernel import read_private_file, write_private_file_atomic
 
 TRANSCRIPT = "state/teleport-transcript.jsonl"
@@ -40,8 +40,8 @@ def _is_subagent_rollout(path):
     return isinstance(source, dict) and "subagent" in source
 
 
-def newer_transcript(spec, home):
-    """The newest conversation of the binding, when it is not the recorded one."""
+def _conversations(spec, home):
+    """The binding's conversations with their times, and those that are the recorded one."""
 
     root = binding_directory(spec, home)
     ref = spec.session_ref
@@ -67,12 +67,38 @@ def newer_transcript(spec, home):
     else:
         raise ValueError("Unsupported transcript format")
     times = {path: path.stat().st_mtime_ns for path in found}
-    kept = max(
-        (when for path, when in times.items() if ref and path.name.endswith(recorded)),
-        default=-1,
-    )
+    return times, [path for path in times if ref and path.name.endswith(recorded)]
+
+
+def recorded_transcript_saved(spec, home):
+    """Whether the recorded conversation of the binding has a file."""
+
+    return bool(_conversations(spec, home)[1])
+
+
+def newer_transcript(spec, home):
+    """The newest conversation of the binding, when it is not the recorded one."""
+
+    times, recorded = _conversations(spec, home)
+    kept = max((times[path] for path in recorded), default=-1)
     others = [path for path, when in times.items() if when > kept]
     return max(others, key=times.__getitem__, default=None)
+
+
+def pi_conversation_saved(spec, home):
+    """Whether Pi has written the recorded conversation, wherever its sign-in keeps it."""
+
+    if not spec.session_ref:
+        return False
+    if spec.model_binding is not None:
+        root = binding_directory(spec, home) / "sessions"
+    else:
+        root = AgentRuntimeContext.session_root_for(home, "pi")
+    try:
+        session_files.pi_session_file_in_dir(root, spec.session_ref)
+    except session_files.SessionFileNotFound:
+        return False
+    return True
 
 
 def export_transcript(spec, home):
@@ -155,7 +181,7 @@ def prepare_native_session(harness: str, home, cwd, session_ref: str | None) -> 
 
     if harness != "pi" or not session_ref:
         return
-    session_dir = home / "state" / "sessions" / "pi"
+    session_dir = AgentRuntimeContext.session_root_for(home, "pi")
     path = session_files.pi_session_file_in_dir(session_dir, session_ref)
     if path.resolve(strict=True) != path or not path.is_relative_to(session_dir):
         raise ValueError("Session transcript outside the native session directory")

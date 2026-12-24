@@ -3,6 +3,9 @@
 #   is off, and dormant landing (headless=False, status="running", interactive
 #   LogicalConfiguration, transcript installation, Pi native-session cwd rewrite)
 #   when TERMINAL_AGENT_TELEPORT_ENABLED is on.
+# - The native Pi case uses Pi's real folder and runs the application's own
+#   session check on the landed file; only the runtime context is a stand-in,
+#   with the session folder from the same function production uses.
 """Target-side dormant landing tests for terminal agents."""
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 import mobe.core.engine.teleport as teleport_pkg
+from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.model_binding.admission import (
     saved_session_model,
     select,
@@ -34,7 +38,7 @@ from mobe.core.engine.transfer.archive.session_files import (
 )
 from mobe.core.runtime.agent.desired_state.store import DesiredStateStore
 from mobe.core.runtime.ports import ModelProviderError
-from mobe.core.runtime.ports.interface import binding_directory
+from mobe.core.runtime.ports.interface import AgentRuntimeContext, binding_directory
 from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
 
 from ..stream.samples import make_home, stream
@@ -218,7 +222,7 @@ def test_target_lands_native_pi_terminal_and_rewrites_session_cwd(
     monkeypatch.setattr(teleport_pkg, "TERMINAL_AGENT_TELEPORT_ENABLED", True)
     app, service, home = target_env
     header = {"type": "session", "id": SESSION, "cwd": "/old/source/workspace"}
-    pi_rel = f"state/sessions/pi/2026-12-24_{SESSION}.jsonl"
+    pi_rel = f"state/pi/2026-12-24_{SESSION}.jsonl"
     pi_bytes = json.dumps(header).encode() + b'\n{"turn":1}\n'
     source = make_home(tmp_path / "source-native-pi", (*HOME_FILES, (pi_rel, pi_bytes, 0o600)))
     bundle = tmp_path / "bundle-native-pi"
@@ -246,7 +250,18 @@ def test_target_lands_native_pi_terminal_and_rewrites_session_cwd(
         landed_file = home / "agents" / AGENT / pi_rel
         first = json.loads(landed_file.read_bytes().splitlines()[0])
         checked.append((spec.headless, spec.status, first["cwd"]))
+        real_check(app, spec, session_ref)
 
+    def runtime_context(actor: str, harness: str, _cwd: str, _profile, **_kwargs):
+        root = AgentRuntimeContext.session_root_for(home / "agents" / actor, harness)
+        return SimpleNamespace(harness=harness, roots=SimpleNamespace(session_root=root))
+
+    app._agent_session_domains = SimpleNamespace(
+        agent=SimpleNamespace(prepare_runtime_context=runtime_context)
+    )
+    app._report_legacy_agent_home = None
+    app._report_agent_runtime_notices = lambda _context: None
+    real_check = DaemonApplication._require_resumable_session
     app._require_resumable_session = check_resumable
 
     service.prepare(prepare_request("op-pi", harness="pi", landing_mode="dormant"))
