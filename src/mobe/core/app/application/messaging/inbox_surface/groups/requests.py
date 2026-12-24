@@ -55,13 +55,13 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupMember,
     GroupRead,
     GroupState,
-    MemberCheck,
     SystemEvent,
     fold_group,
 )
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
+    MemberCheck,
     after_save,
     effective_can_publish,
     unknown_commit_state,
