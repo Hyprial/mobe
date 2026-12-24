@@ -21,7 +21,6 @@ import (
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"strings"
@@ -134,15 +133,6 @@ func VerifyDevice(server key.NodePrivate, c Context, mac [32]byte) bool {
 		return false
 	}
 	return hmac.Equal(expected[:], mac[:])
-}
-
-func DecodeBytes(s string) ([32]byte, bool) {
-	var value [32]byte
-	if len(s) != base64.RawURLEncoding.EncodedLen(len(value)) {
-		return value, false
-	}
-	n, err := base64.RawURLEncoding.Strict().Decode(value[:], []byte(s))
-	return value, err == nil && n == len(value)
 }
 
 func ParsePublic(text string) (key.NodePublic, error) {

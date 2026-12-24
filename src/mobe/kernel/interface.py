@@ -59,7 +59,6 @@ from mobe.kernel.impl.contracts.channels.forwarding import (
     SERVICE_RECONCILE_INTERVAL_SECONDS,
     SERVICE_REGISTRY_READ_TIMEOUT_SECONDS,
     TAILCAT_DERP_ENV,
-    address_notice_enabled,
     UNREVOKED_CODES,
 )
 from mobe.kernel.impl.contracts.channels.teleport_budget import TELEPORT_BUDGET, TeleportBudget
@@ -568,7 +567,6 @@ __all__ = [
     "FORWARDING_UP_ENV",
     "ForwardingConfigurationError",
     "TAILCAT_DERP_ENV",
-    "address_notice_enabled",
     "MEMBERSHIP_BUDGETS",
     "MODEL_GATEWAY_KIND",
     "UNREVOKED_CODES",

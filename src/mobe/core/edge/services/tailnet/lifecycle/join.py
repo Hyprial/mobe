@@ -10,9 +10,6 @@
 #   operation identity, authority pin mismatch / explicit repin rules, store-
 #   loss guard, shared deadline budgeting, permanent stale-code refusal, and
 #   degraded retry backoff semantics from forwarding/membership/migration.py.
-# - Address notice (#2699): a new invitation of the same managing device at another
-#   address continues a join. An initialized network keeps its recorded address; a join
-#   that never finished takes the address of the new invitation. See same_authority.
 """Recipient-side tailnet join, receipt resume, and degraded retry."""
 
 from __future__ import annotations
@@ -28,7 +25,6 @@ import uuid
 from ..maintenance import (
     durable_json_write,
     pin_authority,
-    same_authority,
     tailnet_settings,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
@@ -43,7 +39,7 @@ from mobe.core.runtime.ports import (
     ResumeReceipt,
     TailnetRow,
 )
-from mobe.kernel import address_notice_enabled, ipc_errors
+from mobe.kernel import ipc_errors
 
 from ..receipts import (
     clear_degraded_redemption,
@@ -227,24 +223,20 @@ def _redeem_entry(
     )
     new_invite = previous is None or previous_invite_id != invite_id
 
-    recorded = authority
     if (
         previous is not None
         and previous.get("params", {}).get("authority") != authority
     ):
-        known = previous.get("params", {}).get("authority")
         explicit_repin = (
             previous.get("state") == "complete"
             and new_invite
             and tailnet_settings(home)["authorities"].get(target.tailnet_id)
             == authority
         )
-        if not explicit_repin and not same_authority(known, authority):
+        if not explicit_repin:
             raise ForwardingSidecarError(
                 "Explicit re-pin required.", code="AUTHORITY_PIN_MISMATCH"
             )
-        if not explicit_repin and initialized:
-            recorded = known
 
     if not new_invite and previous_invite != invite_dict:
         raise ForwardingSidecarError(
@@ -252,13 +244,11 @@ def _redeem_entry(
             code="OPERATION_CONFLICT",
         )
 
-    params = {"tailnetId": target.tailnet_id, "authority": recorded}
+    params = {"tailnetId": target.tailnet_id, "authority": authority}
     path = receipt_path(home, target.tailnet_id)
     if new_invite:
         redemption_op_id = "redeem-" + invite_id
-        pin_authority(
-            home, target.tailnet_id, recorded, replace=not initialized
-        )
+        pin_authority(home, target.tailnet_id, authority)
         durable_json_write(
             path,
             {
@@ -428,14 +418,8 @@ def confirm_invitation(
         raise ForwardingSidecarError("Invalid invitation.", code="INVITE_INVALID")
     previous = read_receipt(home, target.tailnet_id)
     authority = _mutable(invite["authority"])
-    known = previous.get("params", {}).get("authority") if previous else None
-    complete = previous is not None and previous.get("state") == "complete"
-    superseded = (
-        address_notice_enabled() and previous is not None and "redemption" in previous
-        and previous.get("state") == "pending"
-    )
-    if previous is not None and not (
-        (complete or superseded) and same_authority(known, authority)
+    if previous is not None and (
+        previous.get("state") != "complete" or previous.get("params", {}).get("authority") != authority
     ):
         raise ForwardingSidecarError("Invitation cannot replace a pending join.", code="INVITE_INVALID")
     result = rpc.request(
@@ -444,19 +428,17 @@ def confirm_invitation(
         deadline=op.deadline,
     )
     if (
-        result.get("tailnetId") != target.tailnet_id or not same_authority(authority, result.get("authority"))
+        result.get("tailnetId") != target.tailnet_id or result.get("authority") != authority
         or not result.get("deviceId") or type(result.get("revision")) is not int
     ):
         raise ForwardingSidecarError("Missing confirmation receipt.", code="INVALID_STATUS")
-    pin_authority(home, target.tailnet_id, authority, replace=not complete)
-    if not complete:
+    pin_authority(home, target.tailnet_id, authority)
+    if previous is None:
         durable_json_write(receipt_path(home, target.tailnet_id), {
             "state": "complete",
             "params": {"tailnetId": target.tailnet_id, "authority": authority},
             "diagnostics": {"source": "invite-confirm-v1"},
         })
-    if superseded:
-        clear_degraded_redemption(home, tailnet_id=target.tailnet_id)
     return JoinReceipt(
         target, op.operation_id, invite["inviteId"], True,
         device_id=result["deviceId"], revision=result["revision"],

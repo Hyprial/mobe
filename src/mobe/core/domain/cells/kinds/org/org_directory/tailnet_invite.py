@@ -1,15 +1,8 @@
-"""Closed InviteV3 payload validation; no transport or OrgFS dependencies.
-
-``addressChanged`` marks an invitation whose managing device has another address than
-the members recorded. A version that does not know the field refuses the invitation, and
-so does this one while the address notice is off.
-"""
+"""Closed InviteV3 payload validation; no transport or OrgFS dependencies."""
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-
-from mobe.kernel import address_notice_enabled
 
 KEY = re.compile(r'nodekey:[0-9a-f]{64}\Z')
 AUTHORITY_FIELDS = {'owner', 'deviceId', 'masterPublic', 'serverPublic', 'address', 'controlPort'}
@@ -19,9 +12,7 @@ INVITE_FIELDS = {'version', 'tailnetId', 'authority', 'inviteId', 'token', 'expi
 def validate_tailnet_invite(
     value: object, *, space_id: str, allow_inherited: bool = False
 ) -> dict:
-    if not isinstance(value, Mapping) or set(value) - {'addressChanged'} != INVITE_FIELDS:
-        raise ValueError('tailnet invitation fields are invalid')
-    if 'addressChanged' in value and (value['addressChanged'] is not True or not address_notice_enabled()):
+    if not isinstance(value, Mapping) or set(value) != INVITE_FIELDS:
         raise ValueError('tailnet invitation fields are invalid')
     if type(value['version']) is not int or value['version'] != 3:
         raise ValueError('tailnet invitation version must be 3')

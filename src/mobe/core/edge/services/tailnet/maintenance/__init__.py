@@ -10,7 +10,6 @@ from .settings import (
     durable_json_write,
     pin_authority,
     private_inbound,
-    same_authority,
     tailnet_settings,
 )
 from .store import (
@@ -70,7 +69,6 @@ __all__ = [
     "pin_authority",
     "pinned_authority",
     "private_inbound",
-    "same_authority",
     "read_left_orgs",
     "read_receipt",
     "remediation",

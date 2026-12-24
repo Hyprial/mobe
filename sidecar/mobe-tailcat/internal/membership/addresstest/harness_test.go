@@ -5,7 +5,7 @@
 // old answers version 3 as the released sidecar does. saved sees every reply and may cut
 // the connection before it arrives. route may send a dial to another device. dials holds
 // every attempt in order. MOBE_ADDRESS_NOTICE is on for the whole package; tests
-// whose names start with TestTheSwitchOff turn it off.
+// whose names start with TestTheSwitch set it themselves.
 package addresstest
 
 import (

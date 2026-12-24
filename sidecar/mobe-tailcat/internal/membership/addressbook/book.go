@@ -4,7 +4,7 @@
 //
 // It works only while MOBE_ADDRESS_NOTICE is 1. That variable is for trials and is not a
 // setting for users. Without it Open returns nil, a nil Book does nothing, and the
-// sidecar dials, compares and issues invitations as before.
+// sidecar dials and compares as before.
 //
 // The file lies beside the membership store, because an older sidecar refuses a store with
 // fields it does not know. It holds the address this device had at its last start, the
@@ -17,10 +17,6 @@
 // Without the file, the address in the membership store tells which organizations missed a
 // change. A file that cannot be read counts as a change for everybody. Entries of devices
 // that are no longer active go away at the next start.
-//
-// A device that joins with a new invitation may have recorded the earlier address before,
-// in a join that did not finish. The managing device therefore tells every new member too,
-// as long as its address differs from the one in the membership store.
 //
 // Try dials the learned address and the recorded one, the one that worked last first. They
 // share the time of the caller. Both name the same server key, which the tunnel checks, so
@@ -168,22 +164,6 @@ func (b *Book) learn(server string, s stated) error {
 	}
 	delete(b.worked, server)
 	return nil
-}
-
-func (b *Book) Joined(server string, admitted bool) {
-	if b == nil || !admitted {
-		return
-	}
-	missed := slices.ContainsFunc(b.host.Peers(), func(p Peer) bool { return p.Member.ServerPublic == server && p.Missed })
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !missed || slices.Contains(b.saved.Pending, server) {
-		return
-	}
-	delete(b.due, server)
-	next := b.saved
-	next.Pending = append(slices.Clone(next.Pending), server)
-	_ = b.write(next)
 }
 
 func (b *Book) heard(server string, number int64) error {

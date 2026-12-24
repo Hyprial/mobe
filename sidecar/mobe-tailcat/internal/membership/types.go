@@ -204,19 +204,7 @@ type InviteV3 struct {
 	InviteID    string    `json:"inviteId"`
 	Token       string    `json:"token"`
 	ExpiresAtMs int64     `json:"expiresAtMs"`
-
-	AddressChanged addressChanged `json:"addressChanged,omitempty"`
 }
-
-type addressChanged bool
-
-func (c *addressChanged) UnmarshalJSON(data []byte) error {
-	if *c = string(data) == "true"; !bool(*c) || !addressbook.Enabled() {
-		return fail("BAD_REQUEST")
-	}
-	return nil
-}
-
 type Tailnet = storedTailnet[InvitationRecord]
 
 type storedTailnet[I any] struct {
@@ -608,7 +596,7 @@ func (m *Manager) answerCheck(conn net.Conn, r Request, pin Authority, self Send
 	if DecodeFields(data, &challenge) != nil || json.Unmarshal(r.Params, &p) != nil || p.Invite.Authority != pin {
 		return fail("BAD_REQUEST")
 	}
-	nonce, ok := redeemproof.DecodeBytes(challenge.Nonce)
+	nonce, ok := decodeProofBytes(challenge.Nonce)
 	if !ok {
 		return fail("BAD_REQUEST")
 	}
@@ -658,7 +646,6 @@ func (m *DecisionStore) checkInvite(conn net.Conn, r Request, peer string, serve
 	}
 	s := *r.Sender
 	m.mu.Lock()
-	p.Invite = m.recordedLocked(p.Invite)
 	issued, err := m.checkLocked(p, s, peer)
 	m.mu.Unlock()
 	if err != nil {
@@ -679,7 +666,7 @@ func (m *DecisionStore) checkInvite(conn net.Conn, r Request, peer string, serve
 	if DecodeFields(frame, &proof) != nil || proof.Op != "invite-proof" || proof.RequestID != r.RequestID || proof.V != PeerVersion {
 		return nil, fail("INVITE_INVALID")
 	}
-	mac, ok := redeemproof.DecodeBytes(proof.MAC)
+	mac, ok := decodeProofBytes(proof.MAC)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row, err := m.checkLocked(p, s, peer)

@@ -715,7 +715,7 @@ func (m *Manager) allowReplica(p replicaAllow) (json.RawMessage, error) {
 		return nil, fail("OPERATION_CONFLICT")
 	}
 	m.setSyncLink(p.TailnetID, &replicaLink{owner: p.Owner, peer: p.Peer})
-	return bounded(m.current(tn.Authority))
+	return bounded(tn.Authority)
 }
 
 func (m *Manager) acceptReplica(r Request, peer string) (json.RawMessage, error) {

@@ -86,7 +86,6 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 			_ = json.NewEncoder(conn).Encode(response(r, data, err))
 			return
 		}
-		m.addresses.Joined(r.Sender.ServerPublic, err == nil)
 		m.mu.Lock()
 		hook := m.changed
 		id, _ := paramsIdentity(r)
@@ -379,26 +378,6 @@ func sameAuthority(a, b Authority) bool {
 		b.Address = a.Address
 	}
 	return a == b
-}
-
-func (m *Manager) current(a Authority) Authority {
-	if addressbook.Enabled() && isAuthority(a, m.self) && m.self.Address != "" {
-		a.Address = m.self.Address
-	}
-	return a
-}
-
-func (m *Manager) currentInvite(inv InviteV3) InviteV3 {
-	now := m.current(inv.Authority)
-	inv.Authority, inv.AddressChanged = now, now != inv.Authority
-	return inv
-}
-
-func (m *DecisionStore) recordedLocked(inv InviteV3) InviteV3 {
-	if tn := m.store.Tailnets[inv.TailnetID]; tn != nil && sameAuthority(inv.Authority, tn.Authority) {
-		inv.Authority, inv.AddressChanged = tn.Authority, false
-	}
-	return inv
 }
 
 func (m *Manager) openAddresses(dial Dial) {
@@ -907,6 +886,15 @@ type proofFrame struct {
 	MAC       string `json:"mac"`
 }
 
+func decodeProofBytes(s string) ([32]byte, bool) {
+	var value [32]byte
+	if len(s) != base64.RawURLEncoding.EncodedLen(len(value)) {
+		return value, false
+	}
+	n, err := base64.RawURLEncoding.Strict().Decode(value[:], []byte(s))
+	return value, err == nil && n == len(value)
+}
+
 func proofContext(p RedeemParams, peer, master, scope, generation string, nonce [32]byte) redeemproof.Context {
 	return redeemproof.Context{
 		Peer: peer, AuthorityID: p.Invite.Authority.DeviceID,
@@ -922,7 +910,7 @@ func (m *Manager) answerChallenge(conn net.Conn, r Request, pin Authority, self 
 	if DecodeFields(data, &challenge) != nil || !ID(challenge.SpaceID, 1024) || !ID(challenge.Generation, 128) || json.Unmarshal(r.Params, &p) != nil || p.Invite.Authority != pin {
 		return fail("BAD_REQUEST")
 	}
-	nonce, ok := redeemproof.DecodeBytes(challenge.Nonce)
+	nonce, ok := decodeProofBytes(challenge.Nonce)
 	if !ok {
 		return fail("BAD_REQUEST")
 	}
