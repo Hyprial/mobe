@@ -1,31 +1,36 @@
-// A new session always receives the current peer mapping, including an empty
-// one: an explicit empty mapping is a decision the new session must honour.
-// Only test doubles consume this forwarding. The diagnostics hub is the sole
-// mapping owner for real sessions, which share it, so no remap is generated
-// here and no sink runs under the owner lock.
+// Installation publishes the attempt's own lifecycle events while ``inner``
+// is still held, before waiters wake and before any completion hook runs, so
+// no close or competing rebuild can overtake them. All values come from this
+// attempt: the candidate's zid and close-once flag, the configuration it
+// opened with, and the replay result just computed here. The lock order is
+// ``inner`` then the hub's sender; nothing takes ``inner`` holding a hub
+// lock, and delivery stays on the hub's own thread.
 use std::mem;
 use std::sync::Arc;
 
-use super::{error_type, short_error, EventSink, Inner, SessionOwner};
-use crate::{Session, SessionState, TransportEvent};
+use super::{error_type, short_error, Announce, Inner, Opened, SessionOwner};
+use crate::{SessionState, TransportEvent};
 
 impl Inner {
     pub(super) fn install_open_session(
         &mut self,
-        session: Arc<dyn Session>,
+        opened: Opened,
         event: TransportEvent,
-        sink: Option<EventSink>,
+        announced: crate::TransportConfig,
+        announce: Option<Announce>,
+        hub: &crate::diagnostics::DiagnosticHub,
     ) {
-        if let Some(sink) = sink {
-            session.set_event_sink(sink);
-        }
-        session.set_endpoint_peers(self.endpoint_peers.clone());
         for declaration in &mut self.declarations {
             if let Some(mut registration) = declaration.registration.take() {
                 registration.disarm();
             }
         }
-        self.session = Some(session);
+        let zid = opened
+            .session
+            .zid()
+            .unwrap_or_else(|| "unavailable".to_owned());
+        let attempts = u64::from(self.recovery_attempts) + 1;
+        self.session = Some(opened);
         self.state = SessionState::Open;
         self.generation += 1;
         self.recovery_attempts = 0;
@@ -35,6 +40,30 @@ impl Inner {
         }
         self.events.push(event);
         self.reopen_error = None;
+        let replay_error = self.recovery_last_error.clone();
+        let replay_error_type = self.recovery_error_type.clone();
+        match announce {
+            Some(Announce::Reconfigure(reason)) => {
+                hub.session_opened(&zid, &announced, reason);
+                hub.session_rebuilt(&zid, &announced);
+                if let Some(detail) = replay_error {
+                    hub.session_replay_failed(
+                        detail,
+                        replay_error_type.as_deref().unwrap_or("Native"),
+                    );
+                }
+            }
+            Some(Announce::Recovery) => {
+                if let Some(detail) = replay_error {
+                    hub.session_replay_failed(
+                        detail,
+                        replay_error_type.as_deref().unwrap_or("Native"),
+                    );
+                }
+                hub.session_reopened(&zid, attempts);
+            }
+            None => {}
+        }
         self.finish_foreground_rebuild(Ok(()));
     }
 
@@ -46,7 +75,12 @@ impl Inner {
     }
 
     fn replay_missing(&mut self) {
-        let session = self.session.as_deref().expect("open session for replay");
+        let session = self
+            .session
+            .as_ref()
+            .expect("open session for replay")
+            .session
+            .as_ref();
         let mut first_error = None;
         for declaration in self
             .declarations

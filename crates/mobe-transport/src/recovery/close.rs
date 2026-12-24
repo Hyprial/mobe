@@ -12,16 +12,14 @@ use std::time::{Duration, Instant};
 
 use super::{ensure_accepting, validate_rebuild, Inner, SessionOwner};
 use crate::deadline::{lock_before, remaining, TrackedGuard};
-use crate::{
-    Session, SessionFactory, SessionState, TransportError, TransportEvent, TransportResult,
-};
+use crate::{SessionFactory, SessionState, TransportError, TransportEvent, TransportResult};
 
 pub(super) const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
 const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
 impl Inner {
-    pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
+    pub(super) fn retire_session(&mut self) -> Option<super::Opened> {
         if let Some(session) = self.session.take() {
             self.retiring_session = Some(session);
         }
@@ -39,14 +37,14 @@ impl SessionOwner {
                 return Ok(());
             }
             inner.state = SessionState::Closing;
-            if let Some(session) = inner.session.as_ref().or(inner.retiring_session.as_ref()) {
-                session.stop_query_admission();
+            if let Some(opened) = inner.session.as_ref().or(inner.retiring_session.as_ref()) {
+                opened.session.stop_query_admission();
             }
             self.shared.query_changed.notify_all();
-            inner.finish_foreground_rebuild(Err(TransportError::Closed));
         }
         self.shared.recovery.cancel_and_join(end)?;
-        let session = {
+        self.wait_for_producer(end)?;
+        let opened = {
             let mut inner = self.shared.inner.lock_before(end)?;
             while inner.active_queries > 0 {
                 let (next, _) = inner.wait_timeout(&self.shared.query_changed, remaining(end)?);
@@ -57,14 +55,11 @@ impl SessionOwner {
                 .clone()
                 .or_else(|| inner.retiring_session.clone())
         };
-        if let Some(session) = session {
-            session.mark_closing("transport-close");
-            let zid = session.zid();
-            let key = super::session_key(&session);
-            let result = session.close(Some(remaining(end)?));
+        if let Some(opened) = opened {
+            opened.session.mark_closing("transport-close");
+            let result = opened.session.close(Some(remaining(end)?));
             if result.is_ok() {
-                let zid = zid.unwrap_or_else(|| "unavailable".to_owned());
-                self.emit_closed(&key, &zid, "transport-close");
+                self.emit_closed(&opened, "transport-close");
             }
             result?;
         }
@@ -75,6 +70,35 @@ impl SessionOwner {
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
         Ok(())
+    }
+
+    /// Wait for the candidate producer, if one is reserved, so its install
+    /// events are published or its candidate discarded before admission ends.
+    /// A close called from inside that attempt's own hook cannot wait for
+    /// itself: it cancels the installation instead.
+    fn wait_for_producer(&self, end: Instant) -> TransportResult<()> {
+        loop {
+            let rebuild = self
+                .shared
+                .inner
+                .lock_before(end)?
+                .foreground_rebuild
+                .clone();
+            let Some(rebuild) = rebuild else {
+                return Ok(());
+            };
+            if rebuild.is_producer_thread() || rebuild.in_hooks() {
+                return Ok(());
+            }
+            match rebuild.wait(end) {
+                Err(TransportError::Timeout) => {
+                    if self.shared.inner.lock_poison().foreground_rebuild.is_some() {
+                        return Err(TransportError::Timeout);
+                    }
+                }
+                _ => return Ok(()),
+            }
+        }
     }
 
     pub(super) fn wait_for_reconfigure_drain<'a>(
@@ -98,21 +122,23 @@ impl SessionOwner {
             drop(self.wait_for_reconfigure_drain(inner, end)?);
             inner = self.lock_open_session(end)?;
         }
-        let session = inner.session.clone().ok_or(TransportError::Closed)?;
-        if session.is_closed() {
+        let opened = inner.session.clone().ok_or(TransportError::Closed)?;
+        if opened.session.is_closed() {
             return Ok(inner);
         }
         inner.draining_for_reconfigure = true;
-        session.pause_query_admission();
+        opened.session.pause_query_admission();
         drop(inner);
 
-        let drained = session.wait_for_rebuild_queries(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET);
+        let drained = opened
+            .session
+            .wait_for_rebuild_queries(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET);
         let mut inner = self.shared.inner.lock_poison();
         inner.draining_for_reconfigure = false;
         self.shared.query_changed.notify_all();
         ensure_accepting(&inner)?;
         if let Err(error) = drained {
-            session.resume_query_admission();
+            opened.session.resume_query_admission();
             return Err(error);
         }
         Ok(inner)
@@ -121,10 +147,11 @@ impl SessionOwner {
     pub(super) fn finish_retiring_session(
         &self,
         factory: &dyn SessionFactory,
-        session: Option<Arc<dyn Session>>,
+        session: Option<super::Opened>,
         generation: u64,
     ) -> TransportResult<Option<TransportError>> {
-        let close_error = if let Some(session) = session {
+        let close_error = if let Some(opened) = session {
+            let session = opened.session;
             let end = Instant::now() + REBUILD_CLOSE_BUDGET;
             match factory.close_for_rebuild(Arc::clone(&session), Some(SESSION_CLOSE_BUDGET)) {
                 Err(TransportError::Timeout) => {
@@ -170,6 +197,39 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(result.unwrap(), Err(TransportError::Timeout));
         owner.close(Some(Duration::from_secs(2))).unwrap();
+    }
+
+    #[test]
+    fn close_finishes_while_another_threads_reconfigure_hook_is_parked() {
+        let owner = SessionOwner::with_factory(
+            TransportConfig::default(),
+            Arc::new(ZenohSessionFactory::default()),
+        )
+        .unwrap();
+        let (entered, entered_rx) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        let _registration = owner.on_rebuild(Arc::new(move || {
+            entered.send(()).unwrap();
+            let _ = release_rx.lock().unwrap().recv();
+        }));
+        let rebuilding = owner.clone();
+        let worker = thread::spawn(move || {
+            rebuilding.reconfigure(TransportConfig::default())
+        });
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let started = Instant::now();
+        let result = owner.close(Some(Duration::from_secs(5)));
+        release.send(()).unwrap();
+        assert_eq!(worker.join().unwrap(), Err(TransportError::Closed));
+        assert_eq!(result, Ok(()));
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "close waited for the parked hook: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(owner.health().state, SessionState::Closed);
     }
 }
 
@@ -270,17 +330,17 @@ mod holder_tests {
             .unwrap();
 
         wait_until("the closer reaching its query wait", || {
-            owner.health().state == SessionState::Closing
+            owner.shared.inner.wait_count() > 0
         });
         assert!(!closer.is_finished(), "the closer is still waiting");
+        assert!(
+            owner.shared.inner.try_lock_untracked(),
+            "the waiting closer released the lock, observed without touching the record"
+        );
         assert_eq!(
             owner.lock_holder(),
             None,
             "a closer waiting for its queries is not holding the lock"
-        );
-        assert!(
-            owner.shared.inner.try_lock().is_ok(),
-            "the waiting closer released the lock"
         );
 
         drop(query);
@@ -406,7 +466,7 @@ mod close_event_tests {
         );
         owner.close(Some(Duration::from_secs(5))).unwrap();
         let diagnostics = Arc::clone(owner.diagnostics());
-        diagnostics.stop(Instant::now() + Duration::from_secs(5)).unwrap();
+        diagnostics.stop(Instant::now() + Duration::from_secs(5));
         assert_eq!(
             seen.lock().unwrap().as_slice(),
             ["zenoh.session.closed"],

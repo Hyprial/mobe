@@ -50,6 +50,8 @@ pub(crate) fn lock_before<T>(mutex: &Mutex<T>, end: Instant) -> TransportResult<
 pub(crate) struct TrackedMutex<T> {
     inner: Mutex<T>,
     holder: Mutex<Option<Holder>>,
+    #[cfg(test)]
+    waits: std::sync::atomic::AtomicUsize,
 }
 
 struct Holder {
@@ -93,7 +95,21 @@ impl<T> TrackedMutex<T> {
         Self {
             inner: Mutex::new(value),
             holder: Mutex::new(None),
+            #[cfg(test)]
+            waits: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_count(&self) -> usize {
+        self.waits.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Test-only lock check that does not read, write or clear the holder
+    /// record, so observing a release cannot itself clear it.
+    #[cfg(test)]
+    pub(crate) fn try_lock_untracked(&self) -> bool {
+        self.inner.try_lock().is_ok()
     }
 
     /// Acquire with std's behaviour on a poisoned lock: the caller decides.
@@ -227,18 +243,6 @@ pub(crate) fn current_rebuild_holder() -> LockHolder {
     }
 }
 
-/// Read a record without queueing behind a writer that is descheduled.
-pub(crate) fn snapshot(slot: &Mutex<Option<LockHolder>>) -> Option<LockHolder> {
-    for _ in 0..100 {
-        match slot.try_lock() {
-            Ok(record) => return record.clone(),
-            Err(TryLockError::Poisoned(error)) => return error.into_inner().clone(),
-            Err(TryLockError::WouldBlock) => thread::yield_now(),
-        }
-    }
-    None
-}
-
 /// The guard of a ``TrackedMutex``. It derefs to the protected value like
 /// ``MutexGuard`` and clears the record when it is dropped.
 pub(crate) struct TrackedGuard<'a, T> {
@@ -255,6 +259,10 @@ impl<'a, T> TrackedGuard<'a, T> {
         condition: &Condvar,
         duration: Duration,
     ) -> (Self, WaitTimeoutResult) {
+        #[cfg(test)]
+        self.record
+            .waits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.record.clear();
         let guard = self.inner.take().expect("a waiting guard owns its lock");
         let (guard, result) = condition
@@ -271,6 +279,10 @@ impl<'a, T> TrackedGuard<'a, T> {
         duration: Duration,
         predicate: impl FnMut(&mut T) -> bool,
     ) -> (Self, WaitTimeoutResult) {
+        #[cfg(test)]
+        self.record
+            .waits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.record.clear();
         let guard = self.inner.take().expect("a waiting guard owns its lock");
         let (guard, result) = condition

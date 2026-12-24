@@ -16,11 +16,12 @@ Decision record (file header; no inline comments by repository rule):
   session's own close produces no link DELETE on either transport (measured
   on zenoh 1.9.0 and on the Python transport), so no such event is expected
   and none may be invented.
-- The slow-sink test parks the drain thread inside the Python sink while the
-  owner closes. Close stops admission and drains everything accepted before
-  its end marker on the drain thread, holding no transport lock. While the
-  sink is parked the close attempt keeps its deadline and times out; once the
-  sink is released a retry finishes the drain and every event is delivered.
+- The slow-sink tests park the drain thread inside the Python sink while the
+  owner closes, once on an early link event and once on the final ``closed``.
+  Close follows Python's ``join_stopped``: it stops admission, waits at most
+  one second for the backlog, logs ``zenoh.thread.still_running`` and returns
+  success within its own deadline. The parked events are delivered after the
+  sink is released, in acceptance order, with exactly one ``closed``.
 - The sink is supplied before the first session opens, so nothing is replayed
   to a later sink: a later sink sees later events only, and the binding's
   construction-time logging covers the events that preceded it.
@@ -31,6 +32,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import replace
+from queue import SimpleQueue
 
 
 from mobe.core.edge.adapters.transport.transport.native.selection import (
@@ -125,6 +127,11 @@ def test_a_peer_close_counts_a_link_delete_and_reports_the_link(impl: str) -> No
         assert isinstance(delete["ageMs"], int) and delete["ageMs"] >= 0
         assert delete["zenohLinkDeleteCount"] == 1
         assert delete["mapPeerRemapCount"] == 0
+        assert delete["peerNode"] is None
+        assert delete["localEphemeralPort"] is None
+        assert delete["peerMapPort"] is None, (
+            "an unmapped link attributes no peer and no ports"
+        )
         assert owner.link_diagnostic_counters() == {
             "map_peer_remap": 0,
             "zenoh_link_delete": 1,
@@ -147,6 +154,11 @@ def test_a_peer_close_counts_a_link_delete_and_reports_the_link(impl: str) -> No
         closed = owner_sink.named("zenoh.session.closed")
         assert closed and closed[-1]["reason"] == "transport-close"
         assert set(closed[-1]) == {"zid", "reason"}
+        deletes = [
+            fields
+            for fields in owner_sink.named("zenoh.link.event")
+            if fields["kind"] == "delete"
+        ]
         assert len(deletes) == 1, "an own close must not invent a link delete"
     finally:
         owner.close()
@@ -248,7 +260,40 @@ def test_a_late_sink_sees_later_events_only_without_a_stale_replay() -> None:
         native.close()
 
 
-def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str) -> None:
+def test_reconfigure_logs_without_a_callable(impl: str, caplog) -> None:
+    with caplog.at_level("INFO"):
+        native = build_native_transport(
+            replace(_default_config(), listen=()), implementation=impl, event_sink=None
+        )
+        try:
+            native.reconfigure_connect(())
+            messages = [
+                "zenoh.session.opened zid=",
+                "zenoh.session.closed zid=",
+                "zenoh.session.rebuilt zid=",
+            ]
+            assert wait_until(
+                lambda: all(
+                    any(
+                        record.getMessage().startswith(prefix)
+                        and record.__dict__.get("event") == prefix.split(" zid=")[0]
+                        for record in caplog.records
+                    )
+                    for prefix in messages
+                )
+            ), f"missing diagnostic logs on {impl}: {[r.getMessage() for r in caplog.records]}"
+            rebuilt = next(
+                record
+                for record in caplog.records
+                if record.getMessage().startswith("zenoh.session.rebuilt ")
+            )
+            assert rebuilt.__dict__["zid"]
+            assert rebuilt.__dict__["listen"] == []
+        finally:
+            native.close()
+
+
+def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str, caplog) -> None:
     endpoint = free_endpoint()
     owner_sink = Sink(park_on="zenoh.link.event")
     owner = open_with_sink(impl, owner_sink, listen=(endpoint,))
@@ -256,42 +301,58 @@ def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str) -> None:
     try:
         assert owner_sink.entered.wait(WAIT), "the sink was never entered"
         started = time.monotonic()
-        timed_out = False
-        try:
-            owner.close()
-        except (TimeoutError, RuntimeError):
-            timed_out = True
+        owner.close()
         elapsed = time.monotonic() - started
-        assert elapsed < 20.0, f"close waited {elapsed:.1f}s past its deadline"
+        assert elapsed < 10.0, f"close waited {elapsed:.1f}s past its budget"
         accepted = len(owner_sink.rows)
         owner_sink.leave.set()
-
-        def retry_close() -> bool:
-            deadline = time.monotonic() + WAIT
-            while True:
-                try:
-                    owner.close()
-                    return True
-                except (TimeoutError, RuntimeError):
-                    if time.monotonic() >= deadline:
-                        return False
-                    time.sleep(0.05)
-
-        assert retry_close(), "the close retry never finished the drain"
+        assert wait_until(
+            lambda: any(
+                record.getMessage().startswith("zenoh.thread.still_running")
+                for record in caplog.records
+            )
+        ), f"the busy event thread was not reported on {impl}"
         assert wait_until(
             lambda: bool(owner_sink.named("zenoh.session.closed"))
-        ), f"the drain did not finish on {impl}: {owner_sink.rows}"
+        ), f"the parked backlog was never delivered on {impl}: {owner_sink.rows}"
         closed = owner_sink.named("zenoh.session.closed")
-        assert closed[-1]["reason"] == "transport-close"
-        if impl == "rust":
-            assert timed_out, "a parked sink makes the Rust close time out, not hang"
-            assert len(owner_sink.rows) >= accepted + 1, (
-                "an event accepted before the end marker was discarded"
-            )
+        assert len(closed) == 1, f"closed must arrive exactly once: {closed}"
+        assert closed[0]["reason"] == "transport-close"
+        assert len(owner_sink.rows) >= accepted, "a queued event was discarded"
+        assert owner_sink.rows[-1][0] == "zenoh.session.closed", (
+            f"delivery kept acceptance order on {impl}: {owner_sink.rows}"
+        )
     finally:
         owner_sink.leave.set()
         peer.close()
         owner.close()
+
+
+def test_close_returns_while_the_final_closed_event_is_parked(impl: str) -> None:
+    sink = Sink(park_on="zenoh.session.closed")
+    session = open_with_sink(impl, sink, listen=())
+    try:
+        if impl == "python":
+            closer = threading.Thread(target=session.close)
+            closer.start()
+            assert sink.entered.wait(WAIT), (
+                "Python emits closed on its closing thread, so the callback "
+                "must be entered there; only Rust returns while it is parked"
+            )
+            sink.leave.set()
+            closer.join(WAIT)
+            assert not closer.is_alive(), "Python's close did not finish"
+        else:
+            started = time.monotonic()
+            session.close()
+            elapsed = time.monotonic() - started
+            assert elapsed < 10.0, f"close waited {elapsed:.1f}s on the final callback"
+            sink.leave.set()
+        assert wait_until(lambda: len(sink.named("zenoh.session.closed")) == 1)
+        assert sink.named("zenoh.session.closed")[0]["reason"] == "transport-close"
+    finally:
+        sink.leave.set()
+        session.close()
 
 
 def test_a_mapped_link_reports_its_peer_and_both_ports(impl: str) -> None:
@@ -328,3 +389,43 @@ def test_a_mapped_link_reports_its_peer_and_both_ports(impl: str) -> None:
         if peer is not None:
             peer.close()
         owner.close()
+
+
+def test_a_sink_may_close_the_session_through_the_authority() -> None:
+    """The indirect close of queue rule 7, on the real authority (rust only).
+
+    The sink runs on the event thread, not on an authority lane, so its close
+    is executed by the authority's control lane while the event thread waits
+    for it: the cycle a thread-id check alone cannot see. Close must finish
+    within its own budget; the event thread skips its own drain wait. The
+    trigger is ``rebuilt``: the Python transport delivers the initial
+    ``opened`` synchronously while the session is still being constructed.
+    Measured on Python, which stays unchanged: the same close raises the
+    authority's ``TimeoutError`` (``transport operation ... remains
+    accepted``), so this behavior is a Rust contract, not a parity one.
+    """
+
+    outcome = SimpleQueue()
+    holder = {}
+
+    def sink(event: str, fields: dict) -> None:
+        if event != "zenoh.session.rebuilt":
+            return
+        started = time.monotonic()
+        try:
+            holder["session"].close()
+        except Exception as error:
+            outcome.put((error, time.monotonic() - started))
+        else:
+            outcome.put((None, time.monotonic() - started))
+
+    session = open_with_sink("rust", sink)
+    holder["session"] = session
+    try:
+        session.reconfigure_connect((free_endpoint(),))
+        error, elapsed = outcome.get(timeout=WAIT)
+        assert error is None, f"close from the sink failed: {error}"
+        assert elapsed < WAIT / 2, f"close took {elapsed:.1f}s"
+        assert session.session_health()["closed"]
+    finally:
+        session.close()

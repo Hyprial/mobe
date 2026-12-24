@@ -79,10 +79,6 @@ pub trait Session: Send + Sync {
         0
     }
 
-    fn set_event_sink(&self, _sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {}
-
-    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
-
     /// Record why this session is being closed, for link DELETEs that arrive
     /// afterwards. Called before the native close starts.
     fn mark_closing(&self, _reason: &str) {}
@@ -282,7 +278,6 @@ impl SessionFactory for ZenohSessionFactory {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .unwrap_or_default();
-        let events = crate::events::EventRecorder::default();
         let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new(
             config.callback_queue_capacity,
         )?);
@@ -292,6 +287,10 @@ impl SessionFactory for ZenohSessionFactory {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let events = diagnostics
+            .as_ref()
+            .map(|hub| crate::events::EventRecorder::with_hub(Arc::clone(hub)))
+            .unwrap_or_default();
         let closing = crate::diagnostics::zenoh::close_reason();
         let listeners = diagnostics
             .as_ref()

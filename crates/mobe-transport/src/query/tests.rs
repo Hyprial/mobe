@@ -404,20 +404,22 @@ fn queued_queries_can_reply_or_finish_silently_after_the_native_callback_returns
 
 #[test]
 fn overflow_reporting_does_not_wait_for_the_event_sink() {
-    let session = open_session();
+    let mut session = open_session();
     let held = hold_workers(&session, 4);
-    let _registration = session
-        .declare_queryable("flood", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
-        .unwrap();
     let (entered, started) = channel();
     let (release, blocked) = channel::<()>();
     let blocked = Mutex::new(blocked);
-    session.set_event_sink(Arc::new(move |event| {
+    let hub = crate::diagnostics::DiagnosticHub::new(Some(Arc::new(move |event| {
         if event == TransportEvent::QueryableOverflow {
             entered.send(()).unwrap();
             let _ = blocked.lock().unwrap().recv();
         }
-    }));
+    })))
+    .unwrap();
+    session.events = crate::events::EventRecorder::with_hub(hub);
+    let _registration = session
+        .declare_queryable("flood", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
+        .unwrap();
     let backlog: Vec<_> = (0..256)
         .map(|_| submit(&session.session, "flood"))
         .collect();

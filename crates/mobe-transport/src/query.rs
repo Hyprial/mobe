@@ -470,10 +470,6 @@ impl Session for ZenohSession {
         self.events.count(event)
     }
 
-    fn set_event_sink(&self, sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {
-        self.events.set_sink(sink);
-    }
-
     fn mark_closing(&self, reason: &str) {
         crate::diagnostics::zenoh::mark_closing(&self.closing, reason);
     }

@@ -159,6 +159,7 @@ fn sample_kind(sample: &TransportSample) -> &'static str {
 #[pyclass(name = "Transport", module = "mobe._core.actors.transport")]
 pub(crate) struct Transport {
     inner: Arc<RustTransport>,
+    sink_phase: Arc<std::sync::atomic::AtomicU8>,
 }
 
 #[pymethods]
@@ -212,14 +213,16 @@ impl Transport {
         if let Some(sink) = event_sink.as_ref() {
             validate_callable(py, sink)?;
         }
+        let sink_phase = Arc::new(std::sync::atomic::AtomicU8::new(SINK_IDLE));
         let inner = RustTransport::with_factory_and_sink(
             config,
             Arc::new(mobe_transport::session::ZenohSessionFactory::default()),
-            Some(binding_event_sink(event_sink)),
+            Some(binding_event_sink(event_sink, Arc::clone(&sink_phase))),
         )
         .map_err(to_py_err)?;
         Ok(Self {
             inner: Arc::new(inner),
+            sink_phase,
         })
     }
 
@@ -448,7 +451,18 @@ impl Transport {
         label_thread(py);
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.close(deadline.map(bounded_wait)))
-            .map_err(to_py_err)
+            .map_err(to_py_err)?;
+        if self.inner.diagnostics_still_running()
+            && self.sink_phase.load(Ordering::Acquire) != SINK_LOGGER
+        {
+            let _ = transport_logger(py).and_then(|logger| {
+                logger.call_method1(
+                    "warning",
+                    ("zenoh.thread.still_running name=%s", "mobe-zenoh-events"),
+                )
+            });
+        }
+        Ok(())
     }
 
     fn reconfigure_connect(&self, py: Python<'_>, endpoints: Vec<String>) -> PyResult<()> {
@@ -571,7 +585,7 @@ impl Transport {
         label_thread(py);
         validate_callable(py, &sink)?;
         let transport = Arc::clone(&self.inner);
-        let sink = binding_event_sink(Some(sink));
+        let sink = binding_event_sink(Some(sink), Arc::clone(&self.sink_phase));
         py.detach(move || transport.set_event_sink(sink));
         Ok(())
     }
@@ -613,9 +627,18 @@ fn current_python_name(py: Python<'_>, holder: &mobe_transport::LockHolder) -> S
     current.unwrap_or_else(|_| holder.thread.clone())
 }
 
-fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
+const SINK_IDLE: u8 = 0;
+const SINK_LOGGER: u8 = 1;
+const SINK_CALLABLE: u8 = 2;
+
+fn binding_event_sink(
+    sink: Option<Py<PyAny>>,
+    phase: Arc<std::sync::atomic::AtomicU8>,
+) -> EventSink {
     Arc::new(move |event| {
-        let _ = Python::attach(|py| -> PyResult<()> {
+        crate::gate::mark_engine_thread();
+        phase.store(SINK_IDLE, Ordering::Release);
+        let _ = crate::gate::attach(|py| -> PyResult<()> {
             let name = event_name(&event);
             let fields = PyDict::new(py);
             if let TransportEvent::Diagnostic {
@@ -639,7 +662,9 @@ fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
                         }
                     }
                 }
+                phase.store(SINK_LOGGER, Ordering::Release);
                 log_diagnostic(py, name, &fields);
+                phase.store(SINK_IDLE, Ordering::Release);
             }
             if let TransportEvent::PutSlow {
                 key,
@@ -654,6 +679,7 @@ fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
                 extra.set_item("event", name)?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item("extra", extra)?;
+                phase.store(SINK_LOGGER, Ordering::Release);
                 let _ = transport_logger(py).and_then(|logger| {
                     logger.call_method(
                         "warning",
@@ -666,9 +692,13 @@ fn binding_event_sink(sink: Option<Py<PyAny>>) -> EventSink {
                         Some(&kwargs),
                     )
                 });
+                phase.store(SINK_IDLE, Ordering::Release);
             }
             if let Some(sink) = &sink {
-                sink.bind(py).call1((name, fields))?;
+                phase.store(SINK_CALLABLE, Ordering::Release);
+                let result = sink.bind(py).call1((name, fields));
+                phase.store(SINK_IDLE, Ordering::Release);
+                result?;
             }
             Ok(())
         });
@@ -749,6 +779,23 @@ fn log_diagnostic(py: Python<'_>, name: &str, fields: &Bound<'_, PyDict>) {
             .and_then(|value| value.str().ok().map(|text| text.to_string_lossy().into_owned()))
             .unwrap_or_default()
     };
+    let Some(message) = diagnostic_message(name, &text) else {
+        return;
+    };
+    let logged = (|| -> PyResult<()> {
+        let extra = fields.copy()?;
+        extra.set_item("event", name)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("extra", extra)?;
+        transport_logger(py)?.call_method("info", (message,), Some(&kwargs))?;
+        Ok(())
+    })();
+    let _ = logged;
+}
+
+/// The log text of one diagnostic event, with Python's own wording. Every
+/// name in ``mobe_transport::diagnostics::EVENT_NAMES`` has a format.
+fn diagnostic_message(name: &str, text: &dyn Fn(&str) -> String) -> Option<String> {
     let message = match name {
         "zenoh.session.opened" => format!(
             "zenoh.session.opened zid={} listen={} connect={}",
@@ -789,17 +836,51 @@ fn log_diagnostic(py: Python<'_>, name: &str, fields: &Bound<'_, PyDict>) {
             text("reason"),
             text("error")
         ),
-        _ => return,
+        "zenoh.session.reopened" => format!(
+            "zenoh.session.reopened zid={} attempts={}",
+            text("zid"),
+            text("attempts")
+        ),
+        "zenoh.session.replay_failed" => {
+            format!("zenoh.session.replay_failed detail={}", text("detail"))
+        }
+        _ => return None,
     };
-    let logged = (|| -> PyResult<()> {
-        let extra = fields.copy()?;
-        extra.set_item("event", name)?;
-        let kwargs = PyDict::new(py);
-        kwargs.set_item("extra", extra)?;
-        transport_logger(py)?.call_method("info", (message,), Some(&kwargs))?;
-        Ok(())
-    })();
-    let _ = logged;
+    Some(message)
+}
+
+#[cfg(test)]
+mod diagnostic_log_tests {
+    #[test]
+    fn every_diagnostic_name_has_a_log_format() {
+        for name in mobe_transport::diagnostics::EVENT_NAMES {
+            assert!(
+                super::diagnostic_message(name, &|_| "x".to_owned()).is_some(),
+                "no log format for {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_formats_match_the_python_transport() {
+        let fields = |key: &str| {
+            match key {
+                "zid" => "zid-1",
+                "attempts" => "2",
+                "detail" => "boom",
+                _ => "",
+            }
+            .to_owned()
+        };
+        assert_eq!(
+            super::diagnostic_message("zenoh.session.reopened", &fields).as_deref(),
+            Some("zenoh.session.reopened zid=zid-1 attempts=2")
+        );
+        assert_eq!(
+            super::diagnostic_message("zenoh.session.replay_failed", &fields).as_deref(),
+            Some("zenoh.session.replay_failed detail=boom")
+        );
+    }
 }
 
 fn to_py_err(error: TransportError) -> PyErr {

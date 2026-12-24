@@ -18,10 +18,31 @@ use crate::{
 pub(super) struct ForegroundRebuild {
     result: Mutex<Option<TransportResult<()>>>,
     finished: Condvar,
+    producer: Mutex<Option<std::thread::ThreadId>>,
+    in_hooks: std::sync::atomic::AtomicBool,
 }
 
 impl ForegroundRebuild {
-    fn wait(&self, end: Instant) -> TransportResult<()> {
+    pub(super) fn set_producer(&self) {
+        *lock_poison(&self.producer) = Some(std::thread::current().id());
+    }
+
+    pub(super) fn is_producer_thread(&self) -> bool {
+        *lock_poison(&self.producer) == Some(std::thread::current().id())
+    }
+
+    /// A producer running a user hook may be waiting on this very close,
+    /// directly or through the authority's control lane, so no close may
+    /// wait for it. The install is cancelled by the Closing state instead.
+    pub(super) fn in_hooks(&self) -> bool {
+        self.in_hooks.load(Ordering::Acquire)
+    }
+
+    pub(super) fn mark_hooks(&self) {
+        self.in_hooks.store(true, Ordering::Release);
+    }
+
+    pub(super) fn wait(&self, end: Instant) -> TransportResult<()> {
         let mut result = lock_before(&self.result, end)?;
         if result.is_none() {
             (result, _) = self
@@ -35,7 +56,12 @@ impl ForegroundRebuild {
 
 impl Inner {
     fn install_declaration(&mut self, replay: ReplayDeclaration) -> TransportResult<u64> {
-        let session = self.session.as_deref().ok_or(TransportError::Closed)?;
+        let session = self
+            .session
+            .as_ref()
+            .ok_or(TransportError::Closed)?
+            .session
+            .as_ref();
         let registration = replay(session)?;
         let id = self.next_declaration_id;
         self.next_declaration_id += 1;
@@ -50,6 +76,7 @@ impl Inner {
     pub(super) fn begin_foreground_rebuild(&mut self) -> Arc<ForegroundRebuild> {
         let rebuild = Arc::new(ForegroundRebuild::default());
         self.enter_rebuilding();
+        rebuild.set_producer();
         self.foreground_rebuild = Some(Arc::clone(&rebuild));
         rebuild
     }
@@ -65,8 +92,9 @@ impl Inner {
 struct Reopen {
     factory: Arc<dyn SessionFactory>,
     config: TransportConfig,
-    old_session: Option<Arc<dyn Session>>,
+    old_session: Option<super::Opened>,
     generation: u64,
+    rebuild: Arc<ForegroundRebuild>,
 }
 
 impl SessionOwner {
@@ -107,8 +135,8 @@ impl SessionOwner {
 
     fn current_session(&self, end: Instant) -> TransportResult<(Arc<dyn Session>, u64)> {
         let inner = self.lock_open_session(end)?;
-        let session = inner.session.as_ref().ok_or(TransportError::Closed)?;
-        Ok((Arc::clone(session), inner.generation))
+        let opened = inner.session.as_ref().ok_or(TransportError::Closed)?;
+        Ok((Arc::clone(&opened.session), inner.generation))
     }
 
     fn with_session<T>(
@@ -160,13 +188,14 @@ impl SessionOwner {
         }
         ensure_accepting(&inner)?;
         remaining(end)?;
+        let rebuild = inner.begin_foreground_rebuild();
         let reopen = Reopen {
             factory: Arc::clone(&inner.factory),
             config: inner.config.clone(),
             old_session: inner.retire_session(),
             generation,
+            rebuild: Arc::clone(&rebuild),
         };
-        let rebuild = inner.begin_foreground_rebuild();
         drop(inner);
         if let Err(error) = spawn(self.clone(), reopen) {
             self.fail_foreground_rebuild(
@@ -190,7 +219,13 @@ impl SessionOwner {
         error: TransportError,
     ) -> TransportResult<()> {
         let mut inner = self.shared.inner.lock_poison();
-        validate_rebuild(&inner, generation)?;
+        if inner.generation != generation {
+            return validate_rebuild(&inner, generation);
+        }
+        if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
+            inner.finish_foreground_rebuild(Err(error));
+            return Ok(());
+        }
         inner.state = SessionState::Degraded;
         inner.recovery_attempts = 0;
         inner.recovery_last_error = Some(short_error(&error));
@@ -207,18 +242,16 @@ impl SessionOwner {
             config,
             old_session,
             generation,
+            rebuild,
         } = reopen;
+        rebuild.set_producer();
         let _attempt = self.shared.rebuild.begin();
-        let old_zid = old_session
-            .as_ref()
-            .map(|session| session.zid().unwrap_or_else(|| "unavailable".to_owned()));
-        let old_key = old_session.as_ref().map(super::session_key);
-        if let Some(session) = old_session.as_ref() {
-            session.mark_closing("reconfigure");
+        if let Some(opened) = old_session.as_ref() {
+            opened.session.mark_closing("reconfigure");
         }
-        let closed = self.finish_retiring_session(factory.as_ref(), old_session, generation);
-        if let (Some(key), Some(zid)) = (old_key, old_zid) {
-            self.emit_closed(&key, &zid, "reconfigure");
+        let closed = self.finish_retiring_session(factory.as_ref(), old_session.clone(), generation);
+        if let Some(opened) = old_session.as_ref() {
+            self.emit_closed(opened, "reconfigure");
         }
         let session = match closed.and_then(|_| factory.open(&config)) {
             Ok(session) => session,
@@ -452,7 +485,7 @@ mod reopen_event_tests {
             names(&seen).contains(&"zenoh.session.rebuilt")
         });
         let diagnostics = Arc::clone(owner.diagnostics());
-        diagnostics.stop(Instant::now() + Duration::from_secs(5)).unwrap();
+        diagnostics.stop(Instant::now() + Duration::from_secs(5));
         assert_eq!(
             names(&seen),
             vec![
@@ -502,6 +535,6 @@ mod reopen_event_tests {
         );
         assert_eq!(holder.role, LockRole::Rebuild);
         let diagnostics = Arc::clone(owner.diagnostics());
-        diagnostics.stop(Instant::now() + Duration::from_secs(5)).unwrap();
+        diagnostics.stop(Instant::now() + Duration::from_secs(5));
     }
 }

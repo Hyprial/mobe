@@ -268,3 +268,18 @@ mod port_tests {
         assert_eq!(locator_port(""), None);
     }
 }
+
+/// Every diagnostic event name the transport can send. The binding's logger
+/// has a format for each, tested against this list.
+pub const EVENT_NAMES: &[&str] = &[
+    "zenoh.link.event",
+    "zenoh.transport.event",
+    "zenoh.forwarding.map_peer_remap",
+    "zenoh.diagnostic.dropped",
+    "zenoh.diagnostic.unavailable",
+    "zenoh.session.opened",
+    "zenoh.session.closed",
+    "zenoh.session.rebuilt",
+    "zenoh.session.reopened",
+    "zenoh.session.replay_failed",
+];

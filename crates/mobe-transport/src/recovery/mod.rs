@@ -114,8 +114,8 @@ struct Declaration {
 struct Inner {
     config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
-    session: Option<Arc<dyn Session>>,
-    retiring_session: Option<Arc<dyn Session>>,
+    session: Option<Opened>,
+    retiring_session: Option<Opened>,
     state: SessionState,
     rebuilding_since_ms: Option<u64>,
     generation: u64,
@@ -131,7 +131,6 @@ struct Inner {
     before_install_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
     after_install_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
     replay_completion_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
-    endpoint_peers: Vec<(String, String)>,
     next_declaration_id: u64,
 }
 
@@ -152,7 +151,6 @@ struct Shared {
     inner: TrackedMutex<Inner>,
     rebuild: std::sync::Arc<crate::deadline::RebuildRecord>,
     lock_wait_seconds: AtomicU64,
-    event_sink: Mutex<Option<EventSink>>,
     closing: Mutex<()>,
     query_changed: Condvar,
     recovery: Arc<RecoveryControl>,
@@ -212,17 +210,17 @@ impl SessionOwner {
         config.lock_wait_duration()?;
         let session = factory.open(&config)?;
         let zid = session.zid().unwrap_or_else(|| "unavailable".to_owned());
+        let opened = Opened::new(session);
         diagnostics.session_opened(&zid, &config, "initial");
         Ok(Self {
             shared: Arc::new(Shared {
                 diagnostics,
                 lock_wait_seconds: AtomicU64::new(config.lock_wait_seconds.to_bits()),
-                event_sink: Mutex::new(None),
                 rebuild: crate::deadline::RebuildRecord::new(),
                 inner: TrackedMutex::new(Inner {
                     config,
                     factory,
-                    session: Some(session),
+                    session: Some(opened),
                     retiring_session: None,
                     state: SessionState::Open,
                     rebuilding_since_ms: None,
@@ -239,7 +237,6 @@ impl SessionOwner {
                     before_install_hooks: Vec::new(),
                     after_install_hooks: Vec::new(),
                     replay_completion_hooks: Vec::new(),
-                    endpoint_peers: Vec::new(),
                     next_declaration_id: 1,
                 }),
                 closing: Mutex::new(()),
@@ -256,8 +253,8 @@ impl SessionOwner {
     pub fn health(&self) -> HealthSnapshot {
         let inner = self.shared.inner.lock_poison();
         let mut state = inner.state.clone();
-        if let Some(session) = inner.session.as_ref() {
-            if state == SessionState::Open && session.is_closed() {
+        if let Some(opened) = inner.session.as_ref() {
+            if state == SessionState::Open && opened.session.is_closed() {
                 state = SessionState::Closed;
             }
         }
@@ -284,7 +281,7 @@ impl SessionOwner {
             + inner
                 .session
                 .as_ref()
-                .map(|session| session.event_count(event))
+                .map(|opened| opened.session.event_count(event))
                 .unwrap_or(0)
     }
 
@@ -526,16 +523,12 @@ impl SessionOwner {
             )
         };
 
-        let old_zid = old_session
-            .as_ref()
-            .map(|session| session.zid().unwrap_or_else(|| "unavailable".to_owned()));
-        if let Some(session) = old_session.as_ref() {
-            session.mark_closing("reconfigure");
+        if let Some(opened) = old_session.as_ref() {
+            opened.session.mark_closing("reconfigure");
         }
-        let old_key = old_session.as_ref().map(session_key);
-        let closed = self.finish_retiring_session(factory.as_ref(), old_session, generation);
-        if let (Some(key), Some(zid)) = (old_key, old_zid) {
-            self.emit_closed(&key, &zid, "reconfigure");
+        let closed = self.finish_retiring_session(factory.as_ref(), old_session.clone(), generation);
+        if let Some(opened) = old_session.as_ref() {
+            self.emit_closed(opened, "reconfigure");
         }
         let close_error = match closed {
             Ok(close_error) => close_error,
@@ -603,6 +596,9 @@ impl SessionOwner {
             let mut inner = self.shared.inner.lock_poison();
             if matches!(inner.state, SessionState::Closed | SessionState::Closing) {
                 return Err(TransportError::Closed);
+            }
+            if inner.foreground_rebuild.is_some() {
+                return Err(unavailable());
             }
             if background && inner.state != SessionState::Degraded {
                 return Ok(());
@@ -676,17 +672,9 @@ impl SessionOwner {
 
     /// Replace the sink for later events only. Nothing is replayed: the hub
     /// had its sink before the first session opened.
+    /// One sink for every event of the transport, changed as a queue entry.
     pub fn set_event_sink(&self, sink: EventSink) {
-        let previous = {
-            let inner = self.shared.inner.lock_poison();
-            let previous = lock_poison(&self.shared.event_sink).replace(Arc::clone(&sink));
-            if let Some(session) = inner.session.as_ref() {
-                session.set_event_sink(Arc::clone(&sink));
-            }
-            previous
-        };
         self.shared.diagnostics.set_sink(sink);
-        drop(previous);
     }
 
     pub(crate) fn diagnostics(&self) -> &Arc<crate::diagnostics::DiagnosticHub> {
@@ -694,19 +682,11 @@ impl SessionOwner {
     }
 
     pub(crate) fn emit(&self, event: TransportEvent) {
-        let sink = lock_poison(&self.shared.event_sink).clone();
-        if let Some(sink) = sink {
-            sink(event);
-        }
+        self.shared.diagnostics.offer(event, false);
     }
 
     pub fn set_endpoint_peers(&self, peers: Vec<(String, String)>) {
-        self.shared.diagnostics.set_endpoint_peers(peers.clone());
-        let mut inner = self.shared.inner.lock_poison();
-        inner.endpoint_peers = peers.clone();
-        if let Some(session) = inner.session.as_ref() {
-            session.set_endpoint_peers(peers);
-        }
+        self.shared.diagnostics.set_endpoint_peers(peers);
     }
 
     pub fn link_diagnostic_counters(&self) -> crate::LinkCounters {
@@ -724,7 +704,7 @@ impl SessionOwner {
         self.shared.inner.lock_poison()
             .session
             .as_ref()
-            .map(|session| session.query_status())
+            .map(|opened| opened.session.query_status())
             .unwrap_or_default()
     }
 
@@ -746,12 +726,16 @@ impl SessionOwner {
         generation: u64,
         announce: Option<Announce>,
     ) -> TransportResult<()> {
+        let opened = Opened::new(session);
         let mut inner = self.shared.inner.lock_poison();
         let mut permission = validate_rebuild(&inner, generation);
         let mut after_hooks = Vec::new();
         if permission.is_ok() {
             let before_hooks = inner.before_install_hooks.clone();
             after_hooks = inner.after_install_hooks.clone();
+            if let Some(rebuild) = inner.foreground_rebuild.as_ref() {
+                rebuild.mark_hooks();
+            }
             drop(inner);
             for hook in before_hooks {
                 hook();
@@ -766,19 +750,19 @@ impl SessionOwner {
                 Some(Announce::Reconfigure(_)) => "transport-close-during-reconfigure",
                 _ => "recovery-race-close",
             };
-            session.mark_closing(reason);
-            let zid = session.zid();
-            let key = session_key(&session);
-            let _ = factory.close(session, Some(close::SESSION_CLOSE_BUDGET));
-            if matches!(announce, Some(Announce::Reconfigure(_))) {
-                if let Some(zid) = zid {
-                    self.emit_closed(&key, &zid, reason);
-                }
+            opened.session.mark_closing(reason);
+            let closed = factory.close(
+                Arc::clone(&opened.session),
+                Some(close::SESSION_CLOSE_BUDGET),
+            );
+            if closed.is_ok() && matches!(announce, Some(Announce::Reconfigure(_))) {
+                self.emit_closed(&opened, reason);
             }
+            let mut inner = self.shared.inner.lock_poison();
             if error == TransportError::Closed {
-                self.shared.inner.lock_poison().recovery_last_error =
-                    Some("recovery-race-close".to_owned());
+                inner.recovery_last_error = Some("recovery-race-close".to_owned());
             }
+            inner.finish_foreground_rebuild(Err(error.clone()));
             return Err(error);
         }
         self.shared
@@ -793,53 +777,35 @@ impl SessionOwner {
                 .any(|current| Arc::ptr_eq(current, hook))
         });
         inner.replay_completion_hooks = after_hooks;
-        let zid = session.zid().unwrap_or_else(|| "unavailable".to_owned());
-        let attempts = u64::from(inner.recovery_attempts) + 1;
-        self.finish_install(inner, session, event);
-        let (replay_error, replay_error_type) = {
-            let inner = self.shared.inner.lock_poison();
-            (
-                inner.recovery_last_error.clone(),
-                inner.recovery_error_type.clone(),
-            )
-        };
-        match announce {
-            Some(Announce::Reconfigure(reason)) => {
-                self.shared.diagnostics.session_opened(&zid, &announced, reason);
-                self.shared.diagnostics.session_rebuilt(&zid, &announced);
-                if let Some(detail) = replay_error {
-                    self.shared.diagnostics.session_replay_failed(
-                        detail,
-                        replay_error_type.as_deref().unwrap_or("Native"),
-                    );
-                }
-            }
-            Some(Announce::Recovery) => {
-                if let Some(detail) = replay_error {
-                    self.shared.diagnostics.session_replay_failed(
-                        detail,
-                        replay_error_type.as_deref().unwrap_or("Native"),
-                    );
-                }
-                self.shared.diagnostics.session_reopened(&zid, attempts);
-            }
-            None => {}
-        }
+        self.finish_install(inner, opened, event, announced, announce);
         Ok(())
     }
 
-    pub(crate) fn emit_closed(&self, key: &str, zid: &str, reason: &str) {
-        self.shared.diagnostics.session_closed_once(key, zid, reason);
+    pub(crate) fn emit_closed(&self, opened: &Opened, reason: &str) {
+        let zid = opened
+            .session
+            .zid()
+            .unwrap_or_else(|| "unavailable".to_owned());
+        self.shared
+            .diagnostics
+            .session_closed(&opened.closed, &zid, reason);
     }
 
     fn finish_install(
         &self,
         mut inner: TrackedGuard<'_, Inner>,
-        session: Arc<dyn Session>,
+        opened: Opened,
         event: TransportEvent,
+        announced: TransportConfig,
+        announce: Option<Announce>,
     ) {
-        let sink = lock_poison(&self.shared.event_sink).clone();
-        inner.install_open_session(session, event, sink);
+        inner.install_open_session(
+            opened,
+            event,
+            announced,
+            announce,
+            &self.shared.diagnostics,
+        );
         let needs_retry = inner.recovery_last_error.is_some();
         let hooks = inner.take_completed_replay_hooks();
         drop(inner);
@@ -865,8 +831,31 @@ pub(super) enum Announce {
     Recovery,
 }
 
-pub(super) fn session_key(session: &Arc<dyn Session>) -> String {
-    format!("{:p}", Arc::as_ptr(session))
+/// One opened candidate and its own close-once flag. The flag travels with
+/// the candidate through the installed and retiring slots and is cloned by
+/// competing closers, so no pointer, zid or generation can suppress a real
+/// close event, and no set of used keys has to be kept.
+pub(super) struct Opened {
+    pub session: Arc<dyn Session>,
+    pub closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Opened {
+    pub(super) fn new(session: Arc<dyn Session>) -> Self {
+        Self {
+            session,
+            closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+}
+
+impl Clone for Opened {
+    fn clone(&self) -> Self {
+        Self {
+            session: Arc::clone(&self.session),
+            closed: std::sync::Arc::clone(&self.closed),
+        }
+    }
 }
 
 fn needs_recovery(inner: &Inner) -> bool {
@@ -965,7 +954,7 @@ fn short_error(error: &TransportError) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::SessionOwner;
     use crate::{Session, SessionFactory, SessionState, TransportConfig, TransportResult};
     use std::sync::Arc;
@@ -980,7 +969,7 @@ mod tests {
         }
     }
 
-    pub(super) struct TestFactory;
+    pub(crate) struct TestFactory;
 
     impl SessionFactory for TestFactory {
         fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
@@ -1047,7 +1036,7 @@ mod recovery_event_tests {
 
     fn flush(owner: &SessionOwner) {
         let diagnostics = Arc::clone(owner.diagnostics());
-        diagnostics.stop(Instant::now() + Duration::from_secs(5)).unwrap();
+        diagnostics.stop(Instant::now() + Duration::from_secs(5));
     }
 
     #[test]
@@ -1110,5 +1099,171 @@ mod recovery_event_tests {
             matches!((failed, reopened), (Some(failed), Some(reopened)) if failed < reopened),
             "replay_failed comes before reopened: {names:?}"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod second_round_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::recovery::tests::TestFactory;
+
+    fn owner() -> (SessionOwner, Arc<Mutex<Vec<&'static str>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        let diagnostics = crate::diagnostics::DiagnosticHub::new(Some(Arc::new(
+            move |event| {
+                if let TransportEvent::Diagnostic { name, .. } = event {
+                    sink_seen.lock().unwrap().push(name);
+                }
+            },
+        )))
+        .unwrap();
+        let owner = SessionOwner::with_factory_and_diagnostics(
+            TransportConfig::default(),
+            Arc::new(TestFactory),
+            diagnostics,
+        )
+        .unwrap();
+        (owner, seen)
+    }
+
+    fn stop(owner: &SessionOwner) {
+        owner
+            .diagnostics()
+            .stop(Instant::now() + Duration::from_secs(5));
+    }
+
+    fn count(seen: &[&'static str], name: &str) -> usize {
+        seen.iter().filter(|current| **current == name).count()
+    }
+
+    #[test]
+    fn forty_reconfigures_report_forty_one_opens_and_forty_one_closes() {
+        let (owner, seen) = owner();
+        for _ in 0..40 {
+            owner.reconfigure(TransportConfig::default()).unwrap();
+        }
+        owner.close(Some(Duration::from_secs(5))).unwrap();
+        stop(&owner);
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(count(&seen, "zenoh.session.opened"), 41, "{seen:?}");
+        assert_eq!(count(&seen, "zenoh.session.closed"), 41, "{seen:?}");
+    }
+
+    #[test]
+    fn a_completion_hook_that_closes_still_sees_the_install_events_in_order() {
+        let (owner, seen) = owner();
+        let closing = owner.clone();
+        let _registration = owner.on_rebuild_complete(Arc::new(move || {
+            closing.close(Some(Duration::from_secs(5))).unwrap();
+        }));
+        owner.reconfigure(TransportConfig::default()).unwrap();
+        stop(&owner);
+        let seen = seen.lock().unwrap().clone();
+        let opened = seen
+            .iter()
+            .rposition(|name| *name == "zenoh.session.opened")
+            .expect("the installed session reports opened");
+        let rebuilt = seen
+            .iter()
+            .position(|name| *name == "zenoh.session.rebuilt")
+            .expect("the installed session reports rebuilt");
+        let last_closed = seen
+            .iter()
+            .rposition(|name| *name == "zenoh.session.closed")
+            .expect("the hook's close reports closed");
+        assert!(
+            opened < rebuilt && rebuilt < last_closed,
+            "opened, rebuilt, closed must stay in that order: {seen:?}"
+        );
+        assert_eq!(count(&seen, "zenoh.session.opened"), 2, "{seen:?}");
+        assert_eq!(count(&seen, "zenoh.session.closed"), 2, "{seen:?}");
+    }
+
+    #[test]
+    fn a_before_install_hook_that_closes_cancels_its_own_attempt() {
+        let (owner, seen) = owner();
+        let closing = owner.clone();
+        owner.set_before_install_hook(Arc::new(move || {
+            closing.close(Some(Duration::from_secs(2))).unwrap();
+        }));
+        let started = Instant::now();
+        let result = owner.reconfigure(TransportConfig::default());
+        assert!(result.is_err(), "the closed attempt cannot install");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "a hook closing its own attempt must not wait for itself"
+        );
+        stop(&owner);
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            !seen.contains(&"zenoh.session.rebuilt"),
+            "a cancelled installation reports no rebuilt: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_before_install_hook_closing_through_another_lane_cancels_its_own_attempt() {
+        let (owner, seen) = owner();
+        let closing = owner.clone();
+        owner.set_before_install_hook(Arc::new(move || {
+            let lane = closing.clone();
+            let started = Instant::now();
+            let result = std::thread::spawn(move || lane.close(Some(Duration::from_secs(2))))
+                .join()
+                .unwrap();
+            assert_eq!(
+                result,
+                Ok(()),
+                "a close on the authority's own lane must not wait for this hook"
+            );
+            assert!(started.elapsed() < Duration::from_secs(3));
+        }));
+        let result = owner.reconfigure(TransportConfig::default());
+        assert_eq!(result, Err(TransportError::Closed));
+        stop(&owner);
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            !seen.contains(&"zenoh.session.rebuilt"),
+            "a cancelled installation reports no rebuilt: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_completion_hook_closing_through_another_lane_sees_the_install_events() {
+        let (owner, seen) = owner();
+        let closing = owner.clone();
+        let _registration = owner.on_rebuild_complete(Arc::new(move || {
+            let lane = closing.clone();
+            std::thread::spawn(move || lane.close(Some(Duration::from_secs(5))))
+                .join()
+                .unwrap()
+                .unwrap();
+        }));
+        owner.reconfigure(TransportConfig::default()).unwrap();
+        stop(&owner);
+        let seen = seen.lock().unwrap().clone();
+        let opened = seen
+            .iter()
+            .rposition(|name| *name == "zenoh.session.opened")
+            .expect("the installed session reports opened");
+        let rebuilt = seen
+            .iter()
+            .position(|name| *name == "zenoh.session.rebuilt")
+            .expect("the installed session reports rebuilt");
+        let last_closed = seen
+            .iter()
+            .rposition(|name| *name == "zenoh.session.closed")
+            .expect("the lane's close reports closed");
+        assert!(
+            opened < rebuilt && rebuilt < last_closed,
+            "opened, rebuilt, closed must stay in that order: {seen:?}"
+        );
+        assert_eq!(count(&seen, "zenoh.session.opened"), 2, "{seen:?}");
+        assert_eq!(count(&seen, "zenoh.session.closed"), 2, "{seen:?}");
     }
 }
