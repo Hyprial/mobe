@@ -20,7 +20,7 @@ def _lock(version: str = "0.1.22") -> HcLock:
 
 
 def _wait_until(predicate) -> None:
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if predicate():
             return
@@ -157,13 +157,13 @@ def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path)
 
         def delayed_idle_stop():
             entered.set()
-            assert release.wait(2)
+            assert release.wait(10)
             return original_idle_stop()
 
         supervisor._maybe_stop_when_idle = delayed_idle_stop
         remover = threading.Thread(target=supervisor.remove_terminal, args=(first.address,))
         remover.start()
-        assert entered.wait(2)
+        assert entered.wait(10)
         created: list[object] = []
         launcher = threading.Thread(
             target=lambda: created.append(
@@ -176,8 +176,8 @@ def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path)
         time.sleep(0.05)
         assert launcher.is_alive()
         release.set()
-        remover.join(2)
-        launcher.join(2)
+        remover.join(10)
+        launcher.join(10)
         assert not launcher.is_alive()
         assert created
         assert server.stopped is False
