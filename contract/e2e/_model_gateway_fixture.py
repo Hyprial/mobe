@@ -17,9 +17,12 @@
 #   management key. Anything unread or unknown stops the run.
 # - Only the OpenAI address is set, because the stand-in speaks only that. Magpie
 #   translates other request forms for a custom provider with no address for them.
-# - Magpie processes of this fixture get a loopback proxy that refuses every host
-#   and notes it. models.dev and usemagpie.ai are Magpie's own background reads;
-#   any other host fails the run. The daemon's environment is not changed.
+# - The protection is the name check before the add and the address check after
+#   it. The refusing loopback proxy is only an extra: it covers the Magpie
+#   processes this fixture runs, not the daemon or any harness, and only requests
+#   that honour proxy variables, so it does not keep everything on this machine.
+#   It notes each host; models.dev and usemagpie.ai are Magpie's own background
+#   reads and any other host fails the run.
 # - The model-gateway exposure uses --proxy-protocol none: Magpie answers 400 to a
 #   connection that starts with a PROXY v2 header (KP-223), and the probe here
 #   records that answer instead of assuming it.

@@ -104,6 +104,8 @@ The upstream's provider name must not be in `magpie presets`, and every stored
 address must be loopback; otherwise step 11 fails before any prompt is sent.
 The runner's Magpie processes get a refusing loopback proxy, and a host other
 than `models.dev` or `usemagpie.ai` fails the run.
+The name and address checks are the protection; the proxy is an extra that
+covers only those Magpie processes.
 Before any daemon starts, a guard named `magpie` is placed first on every role's
 `PATH`. It passes only `gateway-key` and refuses everything else with exit 97,
 so a recipient daemon that finds its gateway offline cannot install or start a
