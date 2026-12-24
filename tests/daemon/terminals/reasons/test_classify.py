@@ -283,7 +283,7 @@ def test_hook_has_highest_priority() -> None:
 def test_status_has_priority_over_codex_error() -> None:
     result = classify_reason(
         "codex",
-        {"state": "error", "msg": "token has expired"},
+        {"state": "error", "msg": "sign-in has expired"},
         ERROR_TIME,
         codex_error={"message": "high demand", "codex_error_info": "internal_server_error"},
     )
@@ -376,7 +376,7 @@ def test_every_output_path_redacts_email_addresses() -> None:
             "codex",
             {"state": "error"},
             ERROR_TIME,
-            codex_error={"message": f"{first} token has expired", "codex_error_info": "unlisted"},
+            codex_error={"message": f"{first} sign-in has expired", "codex_error_info": "unlisted"},
         ),
         classify_reason("claude", {"state": "error", "msg": f"new failure from {first}"}, ERROR_TIME),
         classify_reason("claude", {"state": "done", "msg": f"chat mentions {first} and {second}"}, ERROR_TIME),

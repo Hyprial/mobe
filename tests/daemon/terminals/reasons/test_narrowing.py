@@ -1,13 +1,13 @@
 """Narrow rules: unseen wording is refused, documented wording keeps its class.
 
 Sources named per test. "samples" means the collected hc-only results, "docs"
-the Claude Code errors page at code.claude.com/docs/en/errors, and "codex"
-openai/codex at c38deaad741577294d6fc4769532ec6c3d07dc79. Real DST cases load
-America/New_York from the host and fail if it has no time zone data.
+the Claude Code errors page at code.claude.com/docs/en/errors, "hooks" its
+hooks page, and "codex" openai/codex at
+c38deaad741577294d6fc4769532ec6c3d07dc79. DST cases use a New York zone defined
+here with the 2026 rules, so they need no time zone data on the host.
 """
 
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone, tzinfo
 
 import pytest
 
@@ -17,6 +17,39 @@ from mobe.core.app.terminals.reasons.classifier import MAX_TEXT, _match
 
 ZONE = timezone(timedelta(hours=8))
 ERROR_TIME = datetime(2026, 12, 24, 8, 14, 54, tzinfo=ZONE)
+
+
+class NewYork2026(tzinfo):
+    """America/New_York for 2026: EDT from 8 March 07:00 to 1 November 06:00 UTC."""
+
+    def utcoffset(self, value):
+        if value is None:
+            return timedelta(hours=-5)
+        wall = value.replace(tzinfo=None, fold=0)
+        if datetime(2026, 3, 8, 2) <= wall < datetime(2026, 3, 8, 3):
+            summer = value.fold == 1
+        elif datetime(2026, 11, 1, 1) <= wall < datetime(2026, 11, 1, 2):
+            summer = value.fold == 0
+        else:
+            summer = datetime(2026, 3, 8, 3) <= wall < datetime(2026, 11, 1, 1)
+        return timedelta(hours=-4 if summer else -5)
+
+    def dst(self, value):
+        return self.utcoffset(value) - timedelta(hours=-5)
+
+    def tzname(self, value):
+        return "EDT" if self.dst(value) else "EST"
+
+    def fromutc(self, value):
+        instant = value.replace(tzinfo=None)
+        start, end = datetime(2026, 3, 8, 7), datetime(2026, 11, 1, 6)
+        local = instant + timedelta(hours=-4 if start <= instant < end else -5)
+        repeated = end <= instant < end + timedelta(hours=1)
+        return local.replace(tzinfo=self, fold=int(repeated))
+
+
+NEW_YORK = NewYork2026()
+ZONE_LOADER = "mobe.core.app.terminals.reasons.resume.ZoneInfo"
 
 
 def classify(harness, message, error_time=ERROR_TIME, **extra):
@@ -175,8 +208,7 @@ def test_repeated_hour_takes_the_first_instant_after_the_error(
 ) -> None:
     """Source: invented instants at the 2026 New York fall-back."""
 
-    zone = ZoneInfo("America/New_York")
-    error_time = datetime(2026, *error_utc, tzinfo=timezone.utc).astimezone(zone)
+    error_time = datetime(2026, *error_utc, tzinfo=timezone.utc).astimezone(NEW_YORK)
 
     result = classify("claude", f"You've hit your session limit · resets {value}", error_time)
 
@@ -191,15 +223,71 @@ def test_repeated_hour_takes_the_first_instant_after_the_error(
         ("Nov 7 10:00am (America/New_York)", datetime(2026, 10, 31, 14, 0, tzinfo=timezone.utc)),
     ],
 )
-def test_missing_local_time_and_real_seven_days(value, error_time) -> None:
+def test_missing_local_time_and_real_seven_days(value, error_time, monkeypatch) -> None:
     """Source: invented; the gap and a span of seven days and one hour."""
 
-    ZoneInfo("America/New_York")
+    monkeypatch.setattr(ZONE_LOADER, {"America/New_York": NEW_YORK}.__getitem__)
 
     result = classify("claude", f"You've hit your session limit · resets {value}", error_time)
 
     assert result.reason_class == "quota_unknown"
     assert result.resume_at is None
+
+
+@pytest.mark.parametrize(
+    ("utc", "local", "offset", "fold"),
+    [
+        ((1, 15, 12, 0), (1, 15, 7, 0), -5, 0),
+        ((3, 8, 6, 59), (3, 8, 1, 59), -5, 0),
+        ((3, 8, 7, 0), (3, 8, 3, 0), -4, 0),
+        ((7, 4, 12, 0), (7, 4, 8, 0), -4, 0),
+        ((11, 1, 5, 30), (11, 1, 1, 30), -4, 0),
+        ((11, 1, 6, 30), (11, 1, 1, 30), -5, 1),
+        ((11, 1, 7, 0), (11, 1, 2, 0), -5, 0),
+        ((12, 1, 12, 0), (12, 1, 7, 0), -5, 0),
+    ],
+)
+def test_the_test_zone_follows_new_york_2026(utc, local, offset, fold) -> None:
+    """Source: the US rule, second Sunday of March and first Sunday of November."""
+
+    value = datetime(2026, *utc, tzinfo=timezone.utc).astimezone(NEW_YORK)
+
+    assert value.replace(tzinfo=None) == datetime(2026, *local)
+    assert value.fold == fold
+    assert value.utcoffset() == timedelta(hours=offset)
+    assert value.astimezone(timezone.utc) == datetime(2026, *utc, tzinfo=timezone.utc)
+    skipped = datetime(2026, 3, 8, 2, 30, tzinfo=NEW_YORK)
+    assert skipped.utcoffset() == timedelta(hours=-5)
+    assert skipped.replace(fold=1).utcoffset() == timedelta(hours=-4)
+
+
+def test_model_not_found_hook() -> None:
+    """Source: hooks, StopFailure matcher values."""
+
+    result = classify("claude", "API Error: 500 Internal server error", hook_reason="model_not_found")
+
+    assert result.reason_class == "model"
+    assert result.source == "hook"
+
+
+@pytest.mark.parametrize("hook", ["rate_limit", "server_error"])
+def test_hooks_that_would_hide_the_text_are_not_rules(hook) -> None:
+    """Source: hooks for the values; sign-in wording is from the samples."""
+
+    result = classify("claude", "API Error: 502 sign-in has expired", hook_reason=hook)
+
+    assert result.reason_class == "login"
+    assert result.source == "status"
+
+
+@pytest.mark.parametrize(
+    ("harness", "message"),
+    [("claude", "account's rate limit"), ("codex", "token has expired")],
+)
+def test_wording_without_a_source_is_refused(harness, message) -> None:
+    """Source: none found, to prove a refusal."""
+
+    assert classify(harness, message).reason_class == "unrecognised"
 
 
 def test_naive_error_time_gives_no_time() -> None:

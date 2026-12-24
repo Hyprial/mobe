@@ -14,6 +14,10 @@ without a year that lies less than one minute before the error resumes one
 minute after the time named. Otherwise candidates must be later than the error.
 All are no more than seven days away. No wall clock or host zone is consulted.
 
+Windows has no time zone database and this package adds none, so there, without
+the ``tzdata`` package, a reset time with a named zone such as
+``(Asia/Shanghai)`` gives "quota, time unknown".
+
 Forms come from openai/codex ``codex-rs/protocol/src/error.rs``, the Claude
 Code errors documentation, and titles of public anthropics/claude-code issues.
 """

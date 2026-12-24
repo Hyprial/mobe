@@ -2,8 +2,13 @@
 
 Sources are tried in design order: Claude hook reason, hc kind and message, then
 Codex session error information. No screen text is accepted. A rule names only
-wording seen in collected samples, the Codex source or the Claude Code errors
-documentation, so anything else is ``unrecognised``. A text longer than
+wording seen in collected samples, the Codex source, Claude Code documentation,
+the title of a public anthropics/claude-code issue (``hit your limit``) or
+OpenAI's error code guide (``insufficient_quota``), so anything else is
+``unrecognised``. The Claude hook rules are two ``StopFailure`` error types,
+``authentication_failed`` and ``model_not_found``. ``rate_limit`` is not one,
+since it would hide the reset time in the text, nor is ``server_error``, which
+could hide "sign-in has expired" behind a 502. A text longer than
 ``MAX_TEXT`` is not matched, because a cut time could be read wrongly. An
 unusable quota resume time becomes ``quota_unknown``; no later rule is tried,
 since every time rule requires quota wording. All human-readable output is
