@@ -89,6 +89,6 @@ def no_proxy_warnings(environment: Mapping[str, str]) -> tuple[str, ...]:
     for name in refused:
         _LOG.warning("%s was not passed to the Agent: it may carry a credential", name)
     return tuple(
-        f"{name} 里有 ://、@、?、# 或换行，可能带有账号密码，没有传给 Agent。"
+        f"{name} was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password."
         for name in refused
     )

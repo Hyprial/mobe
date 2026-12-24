@@ -286,7 +286,7 @@ def test_no_proxy_never_refuses_a_terminal_start(
 ):
     environment = {} if value is None else {name: value}
     launch = ChildEnvironmentLaunch(CompleteChildEnvironment(tuple(environment.items())), channel.actor)
-    connector = Mock()
+    connector = Mock(return_value=Mock(startup_warnings=("earlier",)))
     launcher = HarnessLauncher(
         worker_channel_factory=Mock(return_value=channel),
         child_environment_factory=Mock(return_value=launch) if with_resolution else None,
@@ -305,4 +305,5 @@ def test_no_proxy_never_refuses_a_terminal_start(
     assert (name in caplog.text) is refused
     if refused:
         assert process.startup_warnings == (
-            f"{name} 里有 ://、@、?、# 或换行，可能带有账号密码，没有传给 Agent。",)
+            "earlier",
+            f"{name} was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password.",)

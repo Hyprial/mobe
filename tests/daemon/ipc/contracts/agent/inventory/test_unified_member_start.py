@@ -267,7 +267,7 @@ def test_start_result_names_an_unpassed_no_proxy_without_its_value(
     try:
         started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
         assert started['running']
-        assert 'NO_PROXY 里有 ://、@、?、# 或换行，可能带有账号密码，没有传给 Agent。' in started['warnings']
+        assert 'NO_PROXY was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password.' in started['warnings']
         assert 'synthetic-secret' not in str(started) and 'proxy.example' not in str(started)
         assert 'synthetic-secret' not in caplog.text
     finally:

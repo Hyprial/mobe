@@ -446,7 +446,7 @@ class HarnessLauncher:
             process = connector(spec, channel, replace(launch, environment=complete), {})
         warnings = no_proxy_warnings(environment)
         if warnings:
-            process.startup_warnings = warnings
+            process.startup_warnings = (*process.startup_warnings, *warnings)
         self._notify_created(process, on_created)
         return process
 
