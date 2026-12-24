@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -831,7 +832,7 @@ def test_claude_process_holder_selects_session_id_then_resume(
 
     def capture(spec, **kwargs):  # type: ignore[no-untyped-def]
         captured.append(kwargs)
-        return object()
+        return SimpleNamespace()
 
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.agent_sdk.create_claude_sdk_client", capture
