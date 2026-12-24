@@ -159,7 +159,12 @@ def test_a_conversation_left_in_the_old_folder_continues_there_when_both_have_co
 def test_a_folder_that_fails_only_once_is_not_taken_for_an_empty_one(case, two_folders, monkeypatch):
     app, *_, launch = case
     row, _, old = two_folders
-    folder, real, failures = converse(old, row, "talk").parent, os.scandir, []
+    transcript = converse(old, row, "talk")
+    if row.harness == "claude":
+        elsewhere = transcript.parent.with_name("-another-project")
+        elsewhere.mkdir()
+        transcript = transcript.rename(elsewhere / transcript.name)
+    folder, real, failures = transcript.parent, os.scandir, []
 
     def scandir(path="."):
         if not failures and Path(os.fspath(path)) == folder:
@@ -173,6 +178,26 @@ def test_a_folder_that_fails_only_once_is_not_taken_for_an_empty_one(case, two_f
             launch(row)
     assert failures and refused.value.data["reason"] == "unusable" and str(folder) in str(refused.value)
     assert execution_directory(row, launch(row)) == old
+
+
+@needs_permissions
+@pytest.mark.parametrize("two_folders", ["codex", "claude", "pi"], indirect=True)
+def test_a_link_that_leads_nowhere_does_not_stop_a_start(case, two_folders, tmp_path):
+    app, *_, launch = case
+    row, new, old = two_folders
+    closed = tmp_path / "closed"
+    (closed / "inside").mkdir(parents=True)
+    for root in (new, old):
+        searched = root / ("claude/projects" if row.harness == "claude" else "sessions")
+        (searched / "loop").symlink_to(searched / "loop")
+        (searched / "gone").symlink_to(tmp_path / "gone")
+        (searched / "locked").symlink_to(closed / "inside")
+    closed.chmod(0)
+    try:
+        check(app, row)
+        assert execution_directory(row, launch(row)) == old
+    finally:
+        closed.chmod(0o700)
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX process groups")
